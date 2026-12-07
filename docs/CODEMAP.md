@@ -85,7 +85,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/failover.rs` | cross-agent failover policy when an agent runs out of plan usage |
 | `crates/core/src/fakeguard.rs` | refuses a run with fake agent CLIs on PATH (or SEQ_FAKES) that would use the person's own data folder or chat store |
 | `crates/core/src/fsx.rs` | bounded reads of files that may be hostile (FIFOs, devices, huge files) |
-| `crates/core/src/gate_suggest.rs` | the checks a project already has (package.json scripts, cargo, go, pytest, make), read from its files and never run, for Settings > Checks |
+| `crates/core/src/gate_suggest.rs` | the checks a project already has (package.json scripts, cargo with or without nextest, go, pytest, make, dotnet, Pester), read from its files and never run, for Settings > Checks |
 | `crates/core/src/gatehook.rs` | git pre-push and post-merge hooks that run a project's gates, and the spool back to the store |
 | `crates/core/src/ghenv.rs` | which environment variable supplies a GitHub host's token (its name only, never the value), after T3 Code |
 | `crates/core/src/goals.rs` | a thread's goal (title, steps with owners and states, pause and stop); the agent's plan stands in without one |

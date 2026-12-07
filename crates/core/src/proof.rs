@@ -696,40 +696,179 @@ pub fn vacuous(command: &str) -> Option<&'static str> {
     trivial.then_some("cannot fail")
 }
 
-/// The kind of check one shell segment is, from its program and subcommand.
-fn need_of_segment(seg: &str) -> Option<Need> {
-    let words: Vec<String> = seg
-        .split_whitespace()
-        .map(|w| w.trim_matches(['"', '\'']).to_ascii_lowercase())
-        .collect();
-    let prog = words.first()?.replace('\\', "/");
-    let prog = prog
-        .rsplit('/')
-        .next()
-        .unwrap_or(&prog)
-        .trim_end_matches(".exe")
-        .trim_end_matches(".cmd")
-        .to_string();
-    let rest = &words[1..];
+/// The program a command's first word names: lower case, folder dropped, launcher suffixes off
+/// (`C:\tools\tsc.exe` is `tsc`, `npm.cmd` is `npm`, `run.Tests.ps1` is `run.tests`).
+fn program(word: &str) -> String {
+    let w = word.replace('\\', "/").to_ascii_lowercase();
+    let mut p = w.rsplit('/').next().unwrap_or(w.as_str()).to_string();
+    while let Some(e) = [".exe", ".cmd", ".bat", ".ps1"]
+        .iter()
+        .copied()
+        .find(|e| p.ends_with(e))
+    {
+        p.truncate(p.len() - e.len());
+    }
+    p
+}
+
+/// The inside of `s` when all of it is one wrapper — `{ .. }`, `( .. )` or `$( .. )` — quotes and nested pairs
+/// aside; `None` when `s` does not start with the opener or anything follows the closer.
+fn wrapped<'a>(s: &'a str, open: &str, close: char) -> Option<&'a str> {
+    if !s.starts_with(open) {
+        return None;
+    }
+    let b = s.as_bytes();
+    let (mut depth, mut i, mut sq, mut dq, mut esc) = (1usize, open.len(), false, false, false);
+    let tok = open.as_bytes()[open.len() - 1];
+    while i < b.len() {
+        let c = b[i];
+        if sq {
+            if c == b'\'' {
+                if b.get(i + 1) == Some(&b'\'') {
+                    i += 1;
+                } else {
+                    sq = false;
+                }
+            }
+        } else if dq {
+            if esc {
+                esc = false;
+            } else if c == b'\\' || c == b'`' {
+                esc = true;
+            } else if c == b'"' {
+                dq = false;
+            }
+        } else {
+            match c {
+                b'\'' => sq = true,
+                b'"' => dq = true,
+                c if c == tok => depth += 1,
+                c if c == close as u8 => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return s[i + 1..]
+                            .trim()
+                            .is_empty()
+                            .then(|| s[open.len()..i].trim());
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The command a PowerShell call operator or a wrapper that is the whole command hands the shell: `& cmd`,
+/// `& { .. }`, `& ( .. )`, `$( .. )` and a bare `{ .. }`/`( .. )` peel to what is inside, repeatedly.
+fn call_inner(command: &str) -> &str {
+    let mut s = command;
+    loop {
+        s = s.trim();
+        if let Some(rest) = s.strip_prefix('&') {
+            if !rest.starts_with('&') && !rest.starts_with('>') {
+                s = rest;
+                continue;
+            }
+        }
+        let inner = [("{", '}'), ("(", ')'), ("$(", ')')]
+            .iter()
+            .find_map(|(o, c)| wrapped(s, o, *c));
+        match inner {
+            Some(i) => s = i.trim(),
+            None => return s,
+        }
+    }
+}
+
+/// What a shell wrapper runs: `sh -c`/`bash -c`'s script and `pwsh`/`powershell`'s `-Command` script are read
+/// again (a check inside is the same check); `-File` and a bare script path count when the file is a test's;
+/// an `-EncodedCommand` is not read here, so it is no check.
+fn shell_need(prog: &str, args: &[&str]) -> Option<Need> {
+    let low: Vec<String> = args.iter().map(|a| a.to_ascii_lowercase()).collect();
+    for (i, a) in low.iter().enumerate() {
+        let n = a.trim_start_matches('-');
+        if n.is_empty() {
+            continue;
+        }
+        match prog {
+            // `-c`, or a flag cluster ending in it (`-lc`, `-ec`); options end at the script's name.
+            "sh" | "bash" => {
+                if !a.starts_with('-') {
+                    break;
+                }
+                let n = a.trim_start_matches('-');
+                if n.ends_with('c') && n[..n.len() - 1].chars().all(|c| c.is_ascii_alphabetic()) {
+                    return need_of(&args[i + 1..].join(" "));
+                }
+            }
+            "pwsh" | "powershell" => {
+                if "encodedcommand".starts_with(n) {
+                    return None;
+                }
+                if "command".starts_with(n) {
+                    return need_of(&args[i + 1..].join(" "));
+                }
+                if "file".starts_with(n) {
+                    return args
+                        .get(i + 1)
+                        .is_some_and(|p| is_test_path(p))
+                        .then_some(Need::Tests);
+                }
+            }
+            _ => {}
+        }
+    }
+    args.first()
+        .is_some_and(|p| is_test_path(p))
+        .then_some(Need::Tests)
+}
+
+/// The kind of check one command's words are, from its program and arguments.
+fn need_of_words(words: &[&str]) -> Option<Need> {
+    let prog = program(words.first()?);
+    let args = &words[1..];
+    if matches!(prog.as_str(), "sh" | "bash" | "pwsh" | "powershell") {
+        return shell_need(&prog, args);
+    }
+    if let Some(inner) = exec_words(&prog, args) {
+        return need_of_words(&inner);
+    }
+    let low: Vec<String> = args.iter().map(|a| a.to_ascii_lowercase()).collect();
     let any = |set: &[&str]| {
-        rest.iter().any(|w| {
+        low.iter().any(|w| {
             set.contains(&w.as_str()) || set.iter().any(|s| w.starts_with(&format!("{s}:")))
         })
     };
     const RUNNERS: &[&str] = &[
-        "pytest", "jest", "vitest", "mocha", "ava", "phpunit", "rspec", "ctest",
+        "pytest",
+        "jest",
+        "vitest",
+        "mocha",
+        "ava",
+        "phpunit",
+        "rspec",
+        "ctest",
+        "invoke-pester",
     ];
     const TASKS: &[&str] = &[
         "cargo", "npm", "pnpm", "yarn", "bun", "deno", "go", "make", "dotnet", "mvn", "gradle",
         "gradlew", "mix", "just", "npx",
     ];
+    // A runner counts in program position, as the module a `-m` runs (`python -m pytest`, `node --test`),
+    // or as the command a wrapper runs (`npx jest`, `uv run pytest`); named as a value it is no check.
+    let module = (prog == "py"
+        || prog
+            .strip_prefix("python")
+            .is_some_and(|r| r.chars().all(|c| c.is_ascii_digit() || c == '.')))
+        && low
+            .windows(2)
+            .any(|w| w[0] == "-m" && (RUNNERS.contains(&w[1].as_str()) || w[1] == "unittest"))
+        || matches!(prog.as_str(), "node" | "nodejs") && low.iter().any(|w| w == "--test");
     if RUNNERS.contains(&prog.as_str())
-        || rest
-            .iter()
-            .any(|w| RUNNERS.contains(&w.as_str()) || w == "unittest" || w == "--test")
+        || module
         || (TASKS.contains(&prog.as_str()) && any(&["test", "tests", "t", "nextest"]))
-        || (matches!(prog.as_str(), "sh" | "bash" | "pwsh" | "powershell")
-            && rest.first().is_some_and(|s| is_test_path(s)))
     {
         return Some(Need::Tests);
     }
@@ -749,14 +888,137 @@ fn need_of_segment(seg: &str) -> Option<Need> {
     None
 }
 
-/// The kind of check a command is: a test runner, a linter or a build, read from each of its shell segments
-/// (`cd app && npm test` is a test run; `cat tests/a.rs` is not a check at all).
+/// The command a wrapper runs, as words for [`need_of_words`]: `npx jest`, `npm exec jest`, `uv run pytest`,
+/// `env A=1 npm test`, `timeout 30 cargo test`, `coverage run -m pytest`. `None` when `prog` is no wrapper
+/// or names no inner command.
+fn exec_words<'a>(prog: &str, a: &'a [&'a str]) -> Option<Vec<&'a str>> {
+    // Flags whose next word is a value, not the command (`npx -p jest` installs jest and runs nothing).
+    const VALUE_FLAGS: &[&str] = &[
+        "-p",
+        "--package",
+        "--call",
+        "-u",
+        "--unset",
+        "-c",
+        "--chdir",
+        "-s",
+        "--split-string",
+        "-k",
+        "--kill-after",
+        "-n",
+        "--adjustment",
+        "--signal",
+        "-a",
+        "--argv0",
+        "--with",
+        "--with-editable",
+        "--directory",
+        "--project",
+        "--python",
+        "--constraints",
+        "--prefix",
+        "--filter",
+        "--cwd",
+        "--name",
+    ];
+    // The index of the first word that is no flag (`--` ends them, its value included), skipping the
+    // value of a [`VALUE_FLAGS`] flag.
+    let skip = |mut i: usize| -> usize {
+        while i < a.len() {
+            let w = a[i];
+            if w == "--" {
+                return i + 1;
+            }
+            if w.len() > 1 && w.starts_with('-') {
+                let lw = w.to_ascii_lowercase();
+                if !lw.contains('=')
+                    && VALUE_FLAGS
+                        .iter()
+                        .any(|f| f.trim_start_matches('-') == lw.trim_start_matches('-'))
+                {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            break;
+        }
+        i
+    };
+    // `prog`'s first positional word is one of `subs`; the inner command follows it.
+    let sub = |subs: &[&str]| -> Option<usize> {
+        let i = skip(0);
+        a.get(i)
+            .is_some_and(|w| subs.contains(&w.to_ascii_lowercase().as_str()))
+            .then(|| skip(i + 1))
+    };
+    let i = match prog {
+        "npx" | "bunx" | "pnpx" | "uvx" => skip(0),
+        "npm" | "pnpm" | "yarn" | "bun" => sub(&["exec", "dlx", "x"])?,
+        "bundle" | "composer" => sub(&["exec", "run", "run-script"])?,
+        "pipenv" | "poetry" | "uv" | "rye" | "pdm" | "hatch" | "conda" | "mamba" | "micromamba"
+        | "mise" | "devbox" | "pixi" | "pipx" => sub(&["run", "exec", "x"])?,
+        "env" => {
+            let mut j = skip(0);
+            while j < a.len() && !a[j].starts_with('-') && a[j].contains('=') {
+                j += 1;
+            }
+            j
+        }
+        "command" | "builtin" | "exec" | "time" | "nohup" | "setsid" => skip(0),
+        "nice" => {
+            let j = skip(0);
+            // `nice 5 cmd`'s niceness is a bare number before the command.
+            match a.get(j) {
+                Some(w) if !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) => j + 1,
+                _ => j,
+            }
+        }
+        "timeout" => skip(0) + 1,
+        "coverage" => {
+            // `coverage run -m pytest ..`: the module after `-m` is the program.
+            let j = skip(0);
+            if !a.get(j).is_some_and(|w| w.eq_ignore_ascii_case("run")) {
+                return None;
+            }
+            let m = a[j + 1..]
+                .iter()
+                .position(|w| *w == "-m")
+                .map(|p| j + 1 + p + 1)?;
+            return a.get(m..).map(<[&str]>::to_vec);
+        }
+        _ => return None,
+    };
+    a.get(i..).filter(|w| !w.is_empty()).map(<[&str]>::to_vec)
+}
+
+/// The kind of check one part of a parsed script is.
+fn need_of_part(part: &crate::lex::Part) -> Option<Need> {
+    let words: Vec<&str> = part.words.iter().map(|w| w.text.as_str()).collect();
+    need_of_words(&words)
+}
+
+/// The kind of check a command is, read as a POSIX shell or PowerShell reads it: `;`, `|`, `&&` and new lines
+/// split it, quotes keep a separator inside one word (`git commit -m "x; npm test"` is no check), and the `&`
+/// call operator, script blocks, `$( .. )` and `.cmd`/`.bat`/`.ps1` invocations read as the commands they run.
+/// `None` when no part is a test, lint or build runner.
 pub fn need_of(command: &str) -> Option<Need> {
-    command
-        .split(['\n', ';', '|', '&'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .find_map(need_of_segment)
+    need_of_inner(command)
+}
+
+fn need_of_inner(command: &str) -> Option<Need> {
+    use crate::lex::{shell_parts, Shell};
+    let c = call_inner(command);
+    for shell in [Shell::PowerShell, Shell::Posix] {
+        let Some(parts) = shell_parts(c, shell) else {
+            continue;
+        };
+        if let Some(n) = parts.iter().find_map(need_of_part) {
+            return Some(n);
+        }
+    }
+    // Neither shell read the script (an unclosed quote, a substitution, a background `&`): it is no check.
+    None
 }
 
 /// Whether a command is a check whose result says something about a change: a test, lint or build, or a step that names
@@ -781,6 +1043,7 @@ pub fn is_test_path(path: &str) -> bool {
         || name.contains(".test.")
         || name.contains(".spec.")
         || name.contains("_test.")
+        || name.ends_with(".tests.ps1")
         || name.starts_with("test_")
 }
 
@@ -2175,7 +2438,10 @@ fn doc_proof(t: &ThreadFacts, steps: &[Step], d: &Acc) -> DocProof {
 fn test_or_build(name: &str, a: &[&str]) -> Option<usize> {
     match (name, a.first().copied(), a.get(1).copied()) {
         ("cargo", Some("test" | "check" | "build" | "clippy"), _) => Some(1),
+        ("cargo", Some("nextest"), Some("run")) => Some(2),
         ("go", Some("test" | "build" | "vet"), _) => Some(1),
+        ("dotnet", Some("test" | "build"), _) => Some(1),
+        ("invoke-pester", ..) => Some(0),
         ("npm" | "pnpm" | "yarn", Some("test"), _) => Some(1),
         ("pnpm" | "yarn", Some("build"), _) => Some(1),
         ("npm" | "pnpm" | "yarn", Some("run"), Some("test" | "build")) => Some(2),
@@ -2186,31 +2452,155 @@ fn test_or_build(name: &str, a: &[&str]) -> Option<usize> {
     }
 }
 
-/// Whether a command the agent ran is a check of its change: some part of it is the project's own test or build runner
-/// ([`test_or_build`]), read as a POSIX shell or PowerShell reads it, with every argument known, none naming a program for
-/// it to run ([`runner_runs_a_program`]) and every argument from the runner's on a relative path that never climbs.
-/// `cd app && npm test | tail -5` is one; `echo npm test`, `npm test --prefix ../other` and `cargo test --config x` are not.
+/// Whether a command the agent ran is a check of its change: every part of it is the project's own test or build
+/// runner ([`test_or_build`]) or a no-op ([`harmless_part`]), read as a POSIX shell or PowerShell reads it, with every
+/// argument known, none naming a program for it to run ([`runner_runs_a_program`]) and every argument from the
+/// runner's on a relative path that never climbs, and no part writes a file. `cd app && npm test | tail -5` is one;
+/// `echo npm test`, `npm test --prefix ../other`, `cargo test --config x`, `npm test; rm -rf x` and
+/// `dotnet test > out` are not.
+/// `pwsh -Command` counts by the script it runs; `-EncodedCommand` and `-File` never do (the script is not read here).
 pub fn is_project_check(command: &str) -> bool {
-    use crate::lex::{command_name, shell_parts, Shell};
+    use crate::lex::{shell_parts, Shell};
+    let command = call_inner(command);
     [Shell::Posix, Shell::PowerShell].into_iter().any(|shell| {
-        shell_parts(command, shell).is_some_and(|parts| {
-            parts.iter().any(|p| {
-                p.words.split_first().is_some_and(|(name, args)| {
-                    let a: Vec<&str> = args.iter().map(|w| w.text.as_str()).collect();
-                    let name_text = command_name(name, shell);
-                    !name.dynamic
-                        && !args.iter().any(|w| w.dynamic)
-                        && !runner_runs_a_program(&name_text, &a)
-                        && test_or_build(&name_text, &a).is_some_and(|from| {
-                            a.get(from..)
-                                .unwrap_or_default()
-                                .iter()
-                                .all(|x| stays_here(option_value(x)))
-                        })
-                })
-            })
-        })
+        shell_parts(command, shell).is_some_and(|parts| project_check_script(&parts, shell))
     })
+}
+
+/// The commands a check's script may hold: at least one part a [`project_check_part`] runner, every other part a
+/// [`harmless_part`], and no part writing a file or running input it was not given.
+fn project_check_script(parts: &[crate::lex::Part], shell: crate::lex::Shell) -> bool {
+    let mut runner = false;
+    for p in parts {
+        if !p.writes.is_empty() || p.here_string || p.input_unknown || p.background {
+            return false;
+        }
+        if project_check_part(p, shell) {
+            runner = true;
+        } else if !harmless_part(p, shell) {
+            return false;
+        }
+    }
+    runner
+}
+
+/// What a check's script may run that changes nothing it proves: a folder move or a print (`cd`, `Set-Location`,
+/// `echo`, `Write-Output`), and — only as a pipe's far side, where it sees the check's output and nothing else — a
+/// read-only filter (`tail`, `Out-String`). Anything else, a shell or `Out-File` included, is not harmless.
+fn harmless_part(p: &crate::lex::Part, shell: crate::lex::Shell) -> bool {
+    const NO_OPS: &[&str] = &[
+        ":",
+        "cd",
+        "pwd",
+        "set-location",
+        "push-location",
+        "pop-location",
+        "get-location",
+        "echo",
+        "write-output",
+        "write-host",
+    ];
+    const FILTERS: &[&str] = &[
+        "tail",
+        "head",
+        "cat",
+        "grep",
+        "egrep",
+        "fgrep",
+        "rg",
+        "ag",
+        "ack",
+        "wc",
+        "sort",
+        "uniq",
+        "cut",
+        "tr",
+        "less",
+        "more",
+        "jq",
+        "yq",
+        "column",
+        "out-string",
+        "out-host",
+        "out-null",
+        "out-default",
+        "select-string",
+        "select-object",
+        "format-table",
+        "format-list",
+        "format-wide",
+        "format-custom",
+        "get-member",
+    ];
+    let Some((name, _)) = p.words.split_first() else {
+        return true;
+    };
+    if name.dynamic {
+        return false;
+    }
+    let n = crate::lex::command_name(name, shell);
+    let prog = runner_prog(&n);
+    NO_OPS.contains(&prog) || (p.piped && FILTERS.contains(&prog))
+}
+
+/// The program a runner name spells once its launcher suffix is off (`npm.cmd` is `npm`).
+fn runner_prog(name: &str) -> &str {
+    let mut n = name;
+    while let Some(e) = [".cmd", ".bat", ".ps1", ".exe"]
+        .iter()
+        .copied()
+        .find(|e| n.ends_with(e))
+    {
+        n = &n[..n.len() - e.len()];
+    }
+    n
+}
+
+/// One parsed command is a check: its program is a [`test_or_build`] runner (or `pwsh`/`powershell` running one),
+/// nothing in it is unknown, and its arguments stay in the run's folder.
+fn project_check_part(p: &crate::lex::Part, shell: crate::lex::Shell) -> bool {
+    let Some((name, args)) = p.words.split_first() else {
+        return false;
+    };
+    if name.dynamic || args.iter().any(|w| w.dynamic) {
+        return false;
+    }
+    let a: Vec<&str> = args.iter().map(|w| w.text.as_str()).collect();
+    let name_text = runner_prog(&crate::lex::command_name(name, shell)).to_string();
+    if runner_runs_a_program(&name_text, &a) {
+        return false;
+    }
+    if matches!(name_text.as_str(), "pwsh" | "powershell") {
+        return pwsh_project_check(&a);
+    }
+    test_or_build(&name_text, &a).is_some_and(|from| {
+        a.get(from..)
+            .unwrap_or_default()
+            .iter()
+            .all(|x| stays_here(option_value(x)))
+    })
+}
+
+/// Whether `pwsh`/`powershell`'s arguments run a check: `-Command`/`-c`'s script read again as a command
+/// (`pwsh -Command "npm test --prefix ../other"` is judged by what it runs), `-EncodedCommand` and `-File`
+/// never (the script is not read here), and every other argument a path that stays in the folder.
+fn pwsh_project_check(a: &[&str]) -> bool {
+    for (i, x) in a.iter().enumerate() {
+        if !stays_here(option_value(x)) {
+            return false;
+        }
+        let n = x.trim_start_matches('-').to_ascii_lowercase();
+        if n.is_empty() {
+            continue;
+        }
+        if "encodedcommand".starts_with(n.as_str()) || "file".starts_with(n.as_str()) {
+            return false;
+        }
+        if "command".starts_with(n.as_str()) {
+            return is_project_check(&a[i + 1..].join(" "));
+        }
+    }
+    false
 }
 
 /// The value of `--option=value`, or the word itself.

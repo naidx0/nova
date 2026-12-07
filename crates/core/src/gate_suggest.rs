@@ -1,6 +1,7 @@
 //! The checks a project already has, read from its own files and never run: a `package.json`'s test, lint, typecheck
-//! and build scripts (with the package manager its lockfile names), a Cargo package's `cargo test` and `cargo clippy`,
-//! a Go module's `go test ./...` and `go vet ./...`, a Python project's `pytest`, and a Makefile's `test` target.
+//! and build scripts (with the package manager its lockfile names), a Cargo package's `cargo test` or `cargo nextest
+//! run` and `cargo clippy`, a Go module's `go test ./...` and `go vet ./...`, a Python project's `pytest`, a Makefile's
+//! `test` target, a .NET project's `dotnet test`, and a Pester script's `pwsh -NoProfile -Command Invoke-Pester`.
 //! Settings > Checks offers each one with an Add, so setting a project's checks up is a press per check: clear
 //! and easy to set up.
 
@@ -103,6 +104,51 @@ fn uses_pytest(root: &Path) -> bool {
         || std::fs::read_to_string(root.join("tox.ini")).is_ok_and(|t| t.contains("[pytest]"))
 }
 
+/// The Windows runners a project has, from one bounded walk of its files: a .NET solution or project file
+/// (`dotnet test`), and a Pester script (`*.Tests.ps1`, run by `pwsh`). Hidden folders and the usual build and
+/// dependency folders are not read.
+fn windows_runners(root: &Path) -> (bool, bool) {
+    const DOTNET: [&str; 5] = ["sln", "slnx", "csproj", "fsproj", "vbproj"];
+    let (mut dotnet, mut pester) = (false, false);
+    let mut budget = 4000usize;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            budget = budget.saturating_sub(1);
+            if budget == 0 {
+                return (dotnet, pester);
+            }
+            let Ok(ft) = e.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if !n.starts_with('.')
+                    && !matches!(n.as_str(), "node_modules" | "target" | "bin" | "obj")
+                {
+                    stack.push(e.path());
+                }
+            } else if ft.is_file() {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.ends_with(".tests.ps1") {
+                    pester = true;
+                }
+                if e.path()
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| DOTNET.contains(&x.to_ascii_lowercase().as_str()))
+                {
+                    dotnet = true;
+                }
+            }
+        }
+    }
+    (dotnet, pester)
+}
+
 /// The checks `root` already has, in the order the page offers them: a name appears once (the first source wins), and
 /// nothing is offered for a folder that holds none of these files.
 pub fn suggest(root: &Path) -> Vec<Suggestion> {
@@ -112,8 +158,20 @@ pub fn suggest(root: &Path) -> Vec<Suggestion> {
     };
     let mut all = from_package_json(root);
     if root.join("Cargo.toml").is_file() {
-        all.push(s("Tests", "cargo test"));
+        let tests = if root.join(".config/nextest.toml").is_file() {
+            "cargo nextest run"
+        } else {
+            "cargo test"
+        };
+        all.push(s("Tests", tests));
         all.push(s("Lint", "cargo clippy"));
+    }
+    let (dotnet, pester) = windows_runners(root);
+    if dotnet {
+        all.push(s("Tests", "dotnet test"));
+    }
+    if pester {
+        all.push(s("Tests", "pwsh -NoProfile -Command Invoke-Pester"));
     }
     if root.join("go.mod").is_file() {
         all.push(s("Tests", "go test ./..."));
@@ -141,7 +199,9 @@ mod tests {
     fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         for (name, text) in files {
-            std::fs::write(dir.path().join(name), text).unwrap();
+            let f = dir.path().join(name);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
         }
         dir
     }
@@ -240,5 +300,49 @@ mod tests {
             )),
             [("Tests", "pytest")]
         );
+    }
+
+    /// The runners a project on Windows reaches for: `cargo nextest run` when the crate is nextest's, `dotnet test`
+    /// for a solution or project file, and Pester through `pwsh` for `*.Tests.ps1` scripts; a Cargo project with no
+    /// nextest config keeps `cargo test`.
+    #[test]
+    fn windows_projects_offer_their_own_runners() {
+        assert_eq!(
+            pairs(&suggest(
+                project(&[
+                    ("Cargo.toml", "[package]"),
+                    (".config/nextest.toml", "[store]"),
+                ])
+                .path()
+            )),
+            [("Tests", "cargo nextest run"), ("Lint", "cargo clippy")]
+        );
+        for file in [
+            "app.sln",
+            "app.slnx",
+            "lib.csproj",
+            "lib.fsproj",
+            "lib.vbproj",
+        ] {
+            assert_eq!(
+                pairs(&suggest(project(&[(file, "")]).path())),
+                [("Tests", "dotnet test")],
+                "{file}"
+            );
+        }
+        for dir in [
+            "Unit.Tests.ps1",
+            "tests/Unit.Tests.ps1",
+            "test/Unit.Tests.ps1",
+        ] {
+            assert_eq!(
+                pairs(&suggest(project(&[(dir, "Describe {}")]).path())),
+                [("Tests", "pwsh -NoProfile -Command Invoke-Pester")],
+                "{dir}"
+            );
+        }
+        // A script that is not a test script is no check.
+        assert!(suggest(project(&[("build.ps1", "x")]).path()).is_empty());
+        assert!(suggest(project(&[("tests/run.ps1", "x")]).path()).is_empty());
     }
 }
