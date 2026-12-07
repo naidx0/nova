@@ -4570,9 +4570,14 @@ owner's files ship, since a member's file is on the member's computer. After a m
 member's file again once it has pulled the bytes from that member anew (`HostSession::reverify_from`, when the member
 says Hello) and checked them chunk by chunk and whole against the announcement: it asks only a key that signed the
 announcement for that member (`Person::spoke_with` at the announcement's log entry), so neither another member nor a
-new key given the same member id is asked, and chunks it did not ask for are dropped. It pulls `MAX_UPLOADS_PER_MEMBER`
-at a time within the in-flight budget and starts the next as each ends, so every file the member shared comes back; one
-that fails (the member no longer has it) is not asked of that key again until its next Hello. A team chat moves when this computer runs its team (the person owns it). The retirement first checks
+new key given the same member id is asked, and chunks it did not ask for are dropped. A file whose bytes this chat had
+checked (`HostSaved::checked`) and that the host still holds under its hash serves again at the first such Hello
+without a pull; a hash cached on this computer for another chat is never proof. It pulls `MAX_UPLOADS_PER_MEMBER` at a
+time, within half the in-flight budget (`InFlightBlobBudget::reserve_background`), and starts the next as each ends, so
+every file the member shared comes back; a new file that member shares meanwhile takes the place of their newest such
+pull, which waits its turn. A member asked for a file it no longer has answers `BlobCancel` and the pull ends at once;
+one that fails is not asked of that key again until its next Hello, and one that gives up unanswered sends the member
+no `BlobCancel`, so it keeps its copy for that Hello. A team chat moves when this computer runs its team (the person owns it). The retirement first checks
 that the team would take the team op `move_host` naming the new host (a refusal changes nothing), and the save carries
 the team's chain as it stands. The new host takes the chain before the chat: kept when it verifies whole, names the
 chat's owner at the new host or at another of the person's computers, and is the chain it holds or ahead of it. The

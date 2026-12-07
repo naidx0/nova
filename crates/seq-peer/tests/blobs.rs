@@ -546,3 +546,194 @@ fn after_a_host_restart_every_file_a_member_shared_is_pulled_again() {
         );
     }
 }
+
+/// The host (seed 1) starts again from what it saved, with `store` as its disk. Nothing moves yet.
+fn restart_host(w: &mut World, store: Option<std::sync::Arc<Keep>>) {
+    let saved = serde_json::to_string(&w.host.saved()).unwrap();
+    let log = serde_json::to_string(&w.host.log_after(0)).unwrap();
+    let id = seq_peer::Identity::from_seed(&[1; 32]);
+    let consent = seq_peer::Consent::acknowledge(&id, crate::common::T0);
+    let mut host = seq_peer::HostSession::restore(
+        id,
+        &consent,
+        serde_json::from_str(&saved).unwrap(),
+        serde_json::from_str(&log).unwrap(),
+        w.now,
+    )
+    .unwrap();
+    if let Some(store) = store {
+        host.set_blob_store(store);
+    }
+    let k = w.host.key();
+    w.hub.disconnect(k);
+    w.host = host;
+    w.ht = w.hub.connect(k);
+}
+
+/// Member `i` says Hello to the restarted host and the host answers it (asking for the files it pulls again), and
+/// nothing else moves: the member has not answered yet.
+fn hello_only(w: &mut World, i: usize) {
+    let p = &mut w.peers[i];
+    p.s.pump(&mut p.t, &mut p.sink, w.now);
+    w.host.pump(&mut w.ht, &mut w.hsink, w.now);
+}
+
+/// Member `i` hears nothing and says nothing for `ms`, while everyone else goes on.
+fn away(w: &mut World, i: usize, ms: i64) {
+    let p = w.peers.remove(i);
+    w.run_for(ms, 100);
+    w.peers.insert(i, p);
+}
+
+fn failed(w: &mut World, hash: &str) -> Vec<String> {
+    (w.host.take_events().into_iter())
+        .filter_map(|e| match e {
+            HostEvent::BlobFailed { hash: h, detail } if h == hash => Some(detail),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A member who shares a new file while the host still pulls their earlier ones again gets it stored: the new
+/// file takes the place of a pull again, which waits its turn, instead of being refused.
+#[test]
+fn a_new_share_while_earlier_files_are_pulled_again_is_stored() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let bo = w.add(3, "bo", "Bo");
+    // Each file needs more than one answer, so the pulls are still going when the new file is announced.
+    let mut files = vec![];
+    for i in 0..(seq_peer::host::MAX_UPLOADS_PER_MEMBER + 2) {
+        let data = png((blob::MAX_WANT + 1) * CHUNK + i);
+        w.peers[ana]
+            .s
+            .share(&format!("old-{i}.png"), "image/png", &data, None, w.now)
+            .unwrap();
+        w.run_for(1_000, 50);
+        files.push((blob::file_hash(&data), data));
+    }
+    restart_host(&mut w, None);
+    hello_only(&mut w, ana);
+    let new = png(2 * CHUNK + 5);
+    w.peers[ana]
+        .s
+        .share("new.png", "image/png", &new, None, w.now)
+        .unwrap();
+    w.run_for(20_000, 100);
+    let refused: Vec<_> = (w.peers[ana].s.take_events().into_iter())
+        .filter(|e| {
+            matches!(
+                e,
+                MemberEvent::Receipt {
+                    state: ReceiptState::Refused { .. },
+                    ..
+                }
+            )
+        })
+        .collect();
+    assert!(refused.is_empty(), "{refused:?}");
+    files.push((blob::file_hash(&new), new));
+    for (i, (hash, data)) in files.iter().enumerate() {
+        w.peers[bo].s.fetch(hash, w.now).unwrap();
+        w.run_for(5_000, 50);
+        assert_eq!(w.peers[bo].s.file(hash), Some(&data[..]), "file {i}");
+    }
+}
+
+/// A host that checked a member's file before it stopped and still holds the bytes serves it again without asking
+/// the member for it (who here no longer has it).
+#[test]
+fn a_restarted_host_serves_a_members_file_it_still_holds_without_a_pull() {
+    let mut w = World::new(Policy::default());
+    let keep = std::sync::Arc::new(Keep::default());
+    w.host.set_blob_store(keep.clone());
+    let ana = w.add(2, "ana", "Ana");
+    let bo = w.add(3, "bo", "Bo");
+    let data = png(3 * CHUNK + 7);
+    let hash = blob::file_hash(&data);
+    w.peers[ana]
+        .s
+        .share("log.png", "image/png", &data, None, w.now)
+        .unwrap();
+    w.run_for(5_000, 50);
+    assert!(w.peers[ana].s.cancel_share(&hash, w.now));
+    w.settle();
+    restart_host(&mut w, Some(keep));
+    w.run_for(15_000, 100);
+    assert_eq!(failed(&mut w, &hash), Vec::<String>::new(), "no pull");
+    w.peers[bo].s.fetch(&hash, w.now).unwrap();
+    w.run_for(5_000, 50);
+    assert_eq!(w.peers[bo].s.file(&hash), Some(&data[..]));
+}
+
+/// A pull again that the member does not answer gives up after five requests, starts the next file, and leaves the
+/// member its copy (with no store, its only one): the file comes back once the member says Hello again.
+#[test]
+fn a_pull_again_that_gives_up_starts_the_next_and_leaves_the_member_its_copy() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let bo = w.add(3, "bo", "Bo");
+    let mut files = vec![];
+    for i in 0..=seq_peer::host::MAX_UPLOADS_PER_MEMBER {
+        let data = png(1_000 + i * 37);
+        w.peers[ana]
+            .s
+            .share(&format!("shot-{i}.png"), "image/png", &data, None, w.now)
+            .unwrap();
+        w.run_for(1_000, 50);
+        files.push((blob::file_hash(&data), data));
+    }
+    restart_host(&mut w, None);
+    hello_only(&mut w, ana);
+    away(&mut w, ana, 11_000);
+    w.run_for(2_000, 50);
+    let (last, rest) = files.split_last().unwrap();
+    let fetched = |w: &mut World, hash: &str| {
+        w.peers[bo].s.fetch(hash, w.now).unwrap();
+        w.run_for(3_000, 50);
+        w.peers[bo].s.file(hash).map(<[u8]>::to_vec)
+    };
+    assert_eq!(
+        fetched(&mut w, &last.0),
+        Some(last.1.clone()),
+        "the next one started"
+    );
+    w.reconnect(ana);
+    w.run_for(3_000, 50);
+    for (i, (hash, data)) in rest.iter().enumerate() {
+        assert_eq!(
+            fetched(&mut w, hash),
+            Some(data.clone()),
+            "file {i} came back"
+        );
+    }
+}
+
+/// A member asked for a file it no longer has says so at once, so the host does not hold a place for it while it
+/// asks five times; and it asks that member again only after its next Hello.
+#[test]
+fn a_file_the_member_no_longer_has_fails_at_once_and_is_asked_again_only_after_a_hello() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let data = png(2 * CHUNK);
+    let hash = blob::file_hash(&data);
+    w.peers[ana]
+        .s
+        .share("gone.png", "image/png", &data, None, w.now)
+        .unwrap();
+    w.run_for(2_000, 50);
+    assert!(w.peers[ana].s.cancel_share(&hash, w.now));
+    w.settle();
+    restart_host(&mut w, None);
+    w.run_for(1_000, 50);
+    assert_eq!(failed(&mut w, &hash).len(), 1, "it said so within a second");
+    w.run_for(30_000, 500);
+    assert!(failed(&mut w, &hash).is_empty(), "not asked again");
+    w.reconnect(ana);
+    w.run_for(1_000, 50);
+    assert_eq!(
+        failed(&mut w, &hash).len(),
+        1,
+        "asked again after its Hello"
+    );
+}

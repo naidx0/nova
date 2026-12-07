@@ -1646,6 +1646,13 @@ impl MemberSession {
                 .as_ref()
                 .is_some_and(|s| s.contains(&want.hash).unwrap_or(false));
         if !staged && !mine_on_disk {
+            // Say so, so the host frees the place it holds for this file at once instead of asking five times.
+            self.push_control(
+                Frame::BlobCancel {
+                    hash: want.hash.clone(),
+                },
+                now,
+            );
             return;
         }
         let picked: Vec<BlobChunk> = want
