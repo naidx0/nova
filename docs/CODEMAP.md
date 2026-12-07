@@ -55,7 +55,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/agent_commands.rs` | an agent's own slash commands and mode as it reported them (ACP), cleaned and kept per agent and folder and per thread under `agentmenu.`, and whether a message is one of its commands |
 | `crates/core/src/agent_slots.rs` | the app-wide cap on running agent CLIs, sized from cores and RAM: slots held per CLI, a depth reserve so every tree finishes, waiting turns, and the warm-pool size |
 | `crates/core/src/applink.rs` | in-app addresses a generated card may point at (`sequence://settings/<page>`, `sequence://setting/<key>`): parsed and checked, opened only when the person presses one |
-| `crates/core/src/approval.rs` | permission modes (Ask, Auto, Skip), the approval hub and the shell reader that judges commands; its folder `approval/` holds the parts split out of it |
+| `crates/core/src/approval.rs` | permission modes (Ask, Auto, Skip), the approval hub (a call judged by tool name and the run's seat, never by its command) and the read only refusals; its folder `approval/` holds the parts split out of it |
 | `crates/core/src/artifacts.rs` | artifacts agents produce (file writes, HTML): versions per key and line diffs |
 | `crates/core/src/asks.rs` | a form card: its fields (pick, picks, text, toggle; no secret field) and the person's answers, checked before either is stored; the approval question a card shows (`ApprovalRequest`, `label_for`) and the paths an edit names |
 | `crates/core/src/brain/` | the personal brain: Claude Code transcripts and memory files imported into brain.db with author tags and redaction, and the rule-based `query_user_brain` answer |
