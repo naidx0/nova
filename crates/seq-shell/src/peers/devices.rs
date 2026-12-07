@@ -3267,8 +3267,11 @@ impl Machine {
         }
         let online: Vec<KeyId> = self.net.peers().into_iter().map(|p| p.key).collect();
         for a in &self.dev.device_asks {
+            // The same guards as `retry_device_modes` and the placement: one it can never place stays past due.
             if a.status == DeviceAskStatus::Queued
-                && KeyId::from_hex(&a.recipient_key).is_some_and(|k| online.contains(&k))
+                && KeyId::from_hex(&a.recipient_key).is_some_and(|k| {
+                    online.contains(&k) && self.social.device_ask_sendable(&k, &a.id)
+                })
             {
                 add(a.last_mode_at + DEVICE_MODE_RETRY_MS);
             }
@@ -12870,6 +12873,7 @@ mod tests {
         // own yes, home is not linked here, and a retry no pass can place names no deadline.
         let home = p.home.key().to_hex();
         p.laptop.confirm_pairing(&home, true, now).unwrap();
+        assert!(p.laptop.social.device_ask_sendable(&p.home.key(), "m1"));
         let chat = p.chat();
         p.laptop.dev.device_asks.push(DeviceAskRecord {
             id: "m1".into(),

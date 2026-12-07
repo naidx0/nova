@@ -1491,6 +1491,12 @@ impl Social {
         self.device_ask_placed(to, message_id, mode, model, effort, &DevicePlace::default())
     }
 
+    /// Whether [`Social::device_ask_placed`] takes an ask for `to` with `message_id`: a linked computer that is not a
+    /// remote, and an id the frame allows.
+    pub fn device_ask_sendable(&self, to: &KeyId, message_id: &str) -> bool {
+        self.is_device(to) && !self.is_remote(to) && device_id_ok(message_id)
+    }
+
     /// [`Social::device_ask_with`] with where the prompt runs there ([`DevicePlace`]).
     pub fn device_ask_placed(
         &mut self,
@@ -1501,7 +1507,7 @@ impl Social {
         effort: Option<&str>,
         place: &DevicePlace,
     ) -> bool {
-        if !self.is_device(&to) || self.is_remote(&to) || !device_id_ok(message_id) {
+        if !self.device_ask_sendable(&to, message_id) {
             return false;
         }
         let f = SocialFrame::DeviceAsk {
