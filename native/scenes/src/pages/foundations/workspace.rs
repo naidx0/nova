@@ -52,7 +52,7 @@ const CURRENT: &str = "workspace.current";
 
 /// The current workspace's id as kept in the store (the sidebar reads it without an `App`), else the local setting.
 pub fn current_in(api: &nova_data::Api) -> Option<String> {
-    api.store.lock().ok().and_then(|s| s.kv(CURRENT).ok().flatten()).or_else(|| settings::get(CURRENT))
+    api.ui_store().lock().ok().and_then(|s| s.kv(CURRENT).ok().flatten()).or_else(|| settings::get(CURRENT))
 }
 
 /// Keeps workspace `id` as the current one in the store.
@@ -186,7 +186,7 @@ fn removed_key(ws: &str) -> String {
 
 /// The folders Remove took out of workspace `ws`, kept in the store so Add back can pull them in again.
 pub fn removed(api: &nova_data::Api, ws: &str) -> Vec<String> {
-    let kept = api.store.lock().ok().and_then(|s| s.kv(&removed_key(ws)).ok().flatten());
+    let kept = api.ui_store().lock().ok().and_then(|s| s.kv(&removed_key(ws)).ok().flatten());
     kept.and_then(|v| crate::json_from_str(&v).ok()).unwrap_or_default()
 }
 
