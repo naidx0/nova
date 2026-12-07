@@ -12,13 +12,15 @@
 // that read their fixtures' mtimes (seq-usage's habit window) see the checkout's own times. The stamp is removed before
 // the build and written again only after it succeeds: a build that failed half way saves no stamp, and the next run
 // rebuilds every local crate instead of trusting it. Without a stamp, or when its commit cannot be fetched, nothing is
-// touched and cargo rebuilds every local crate, as on a cold run.
+// touched and cargo rebuilds every local crate, as on a cold run. The stamp keeps only the local package variants the build
+// wrote after restore: an artifact left by another feature set may predate the commit even when its source paths do not.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const STAMP = "nova-built-from";
+const BUILD_START = "nova-build-start";
 export const OLD = new Date("2000-01-01T00:00:00Z");
 
 const git = (cwd, ...args) => spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
@@ -26,6 +28,8 @@ const list = (out) => out.split("\0").filter(Boolean);
 
 /** Dates the checkout's files for the target in `target`; returns what it did, for the log and the tests. */
 export function restore(repo, target, now = new Date()) {
+  fs.mkdirSync(target, { recursive: true });
+  fs.writeFileSync(path.join(target, BUILD_START), "");
   const stampFile = path.join(target, STAMP);
   if (!fs.existsSync(stampFile)) return { kind: "no-stamp" };
   const sha = fs.readFileSync(stampFile, "utf8").trim();
@@ -56,6 +60,18 @@ export function restore(repo, target, now = new Date()) {
 
 const norm = (f) => f.split(path.sep).join("/").replace(/\/$/, "");
 
+// Package name -> folder, for build scripts' relative paths and for distinguishing local fingerprints from registry ones.
+const packageDirs = (repo, tracked) => {
+  const dirs = new Map();
+  for (const f of tracked) {
+    if (path.posix.basename(f) !== "Cargo.toml") continue;
+    const pkg = /^\[package\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(fs.readFileSync(path.join(repo, f), "utf8"));
+    const m = pkg && /^\s*name\s*=\s*"([^"]+)"/m.exec(pkg[1]);
+    if (m) dirs.set(m[1], path.posix.dirname(f));
+  }
+  return dirs;
+};
+
 /** Repo-relative paths cargo checks for `target`: dep-info entries, and build-script rerun-if-changed paths (a folder
  *  with everything under it). Paths outside the repo (the registry, the toolchain) are left out. */
 export function cargoInputs(repo, target, tracked) {
@@ -72,14 +88,7 @@ export function cargoInputs(repo, target, tracked) {
     out.add(r);
     for (const e of fs.readdirSync(abs)) addTree(`${r}/${e}`);
   };
-  // Package name -> folder, for the build scripts' relative paths.
-  const pkgDir = new Map();
-  for (const f of tracked) {
-    if (path.posix.basename(f) !== "Cargo.toml") continue;
-    const pkg = /^\[package\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(fs.readFileSync(path.join(repo, f), "utf8"));
-    const m = pkg && /^\s*name\s*=\s*"([^"]+)"/m.exec(pkg[1]);
-    if (m) pkgDir.set(m[1], path.posix.dirname(f));
-  }
+  const pkgDir = packageDirs(repo, tracked);
   // Cargo's two layouts: deps/*.d and build/<pkg>-<hash>/output, or (cargo 1.100's build-dir layout)
   // build/<pkg>/<hash>/out/*.d and build/<pkg>/<hash>/run/stdout.
   const scriptOutput = (p) => {
@@ -122,11 +131,54 @@ export function cargoInputs(repo, target, tracked) {
   return out;
 }
 
+// A cached target can hold several feature variants of one package. Only variants this build wrote may carry its stamp.
+const pruneUnwritten = (repo, target) => {
+  const marker = path.join(target, BUILD_START);
+  if (!fs.existsSync(marker)) return;
+  const started = fs.statSync(marker).mtimeMs;
+  const files = git(repo, "ls-files", "-z");
+  if (files.status !== 0) throw new Error(`git ls-files failed: ${files.stderr}`);
+  const packages = new Set(packageDirs(repo, list(files.stdout).map(norm)).keys());
+  const written = (dir) => fs.readdirSync(dir, { withFileTypes: true }).some((e) => {
+    const p = path.join(dir, e.name);
+    return e.isDirectory() ? written(p) : fs.statSync(p).mtimeMs >= started;
+  });
+  const fingerprints = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      const m = /^(.+)-([0-9a-f]{16})$/.exec(e.name);
+      if (!m || !packages.has(m[1])) continue;
+      const p = path.join(dir, e.name);
+      if (written(p)) continue;
+      fs.rmSync(p, { recursive: true, force: true });
+      const deps = path.join(path.dirname(dir), "deps");
+      if (!fs.existsSync(deps)) continue;
+      for (const d of fs.readdirSync(deps, { withFileTypes: true })) {
+        const dep = /^(.+)-([0-9a-f]{16})\.d$/.exec(d.name);
+        if (dep && dep[2] === m[2] && dep[1].replaceAll("_", "-") === m[1].replaceAll("_", "-")) {
+          fs.rmSync(path.join(deps, d.name));
+        }
+      }
+    }
+  };
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      const p = path.join(dir, e.name);
+      if (e.name === ".fingerprint") fingerprints(p);
+      else if (e.name !== "incremental") walk(p);
+    }
+  };
+  walk(target);
+  fs.rmSync(marker);
+};
+
 /** Records HEAD as the commit `target` was built from. */
 export function stamp(repo, target) {
   const head = git(repo, "rev-parse", "HEAD");
   if (head.status !== 0) throw new Error(`git rev-parse HEAD failed: ${head.stderr}`);
   fs.mkdirSync(target, { recursive: true });
+  pruneUnwritten(repo, target);
   fs.writeFileSync(path.join(target, STAMP), head.stdout.trim() + "\n");
   return head.stdout.trim();
 }

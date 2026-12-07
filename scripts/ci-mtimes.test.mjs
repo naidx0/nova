@@ -67,6 +67,44 @@ test("what cargo checks and the built commit shares with HEAD is dated back; cha
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
 });
 
+test("a local variant the stamped build did not write cannot make restore trust its stale artifact", () => {
+  const r = repo();
+  try {
+    r.write("crates/a/Cargo.toml", '[package]\nname = "a"\nversion = "0.1.0"\n');
+    r.write("crates/a/src/lib.rs", "a");
+    r.git("add", "-A"); r.git("commit", "-qm", "one");
+    stamp(r.dir, r.target);
+    const fingerprints = path.join(r.target, "debug", ".fingerprint");
+    const deps = path.join(r.target, "debug", "deps");
+    const source = path.join(r.dir, "crates/a/src/lib.rs").replace(/ /g, "\\ ");
+    const variant = (hash) => {
+      const dir = path.join(fingerprints, `a-${hash}`);
+      const json = path.join(dir, "lib-a.json");
+      const dep = path.join(deps, `a-${hash}.d`);
+      fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(deps, { recursive: true });
+      fs.writeFileSync(json, "{}");
+      fs.writeFileSync(dep, `${path.join(deps, `liba-${hash}.rlib`)}: ${source}\n`);
+      const old = new Date("2020-01-01T00:00:00Z");
+      for (const p of [dir, json, dep]) fs.utimesSync(p, old, old);
+      return { dir, json, dep };
+    };
+    const stale = variant("0123456789abcdef");
+    const fresh = variant("fedcba9876543210");
+    assert.equal(restore(r.dir, r.target).kind, "dated");
+    // The build reuses one variant and rewrites its fingerprint; the other feature variant is left from an older build.
+    fs.writeFileSync(fresh.json, '{"built":true}');
+    fs.writeFileSync(fresh.dep, `${path.join(deps, "liba-fedcba9876543210.rlib")}: ${source}\n`);
+    stamp(r.dir, r.target);
+
+    assert.equal(restore(r.dir, r.target).kind, "dated");
+    assert.equal(fs.existsSync(stale.dir), false, "the stale variant must rebuild");
+    assert.equal(fs.existsSync(stale.dep), false, "its dep-info no longer vouches for its sources");
+    assert.equal(fs.existsSync(fresh.dir), true, "the variant the build wrote stays cached");
+    assert.equal(fs.existsSync(fresh.dep), true);
+    assert.equal(r.mtime("crates/a/src/lib.rs"), OLD.getTime(), "the unchanged fresh variant's source is still dated back");
+  } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
+});
+
 test("no stamp, a stamp that is not a commit, or a commit git cannot reach: nothing is dated, so every local crate rebuilds", () => {
   const r = repo();
   try {
