@@ -303,6 +303,9 @@ pub fn seq_call_read(tool: &str, input: &Value) -> bool {
         "team" => ["who", "board"].contains(&action()),
         "thread" => ["list", "read", "message"].contains(&action()),
         "worktree" => action() == "diff",
+        // `commands` is a file read; `affected` runs the checkout's own scripts/touched.mjs, code the
+        // run's question may have changed — too much trust for a read only run.
+        "repo" => action() == "commands",
         // The thread server's reads, which the merged server also serves under `mcp__seq__`.
         other => [
             "approve",
@@ -315,7 +318,6 @@ pub fn seq_call_read(tool: &str, input: &Value) -> bool {
             "memory_query",
             "memory_read",
             "query_user_brain",
-            "repo",
             "run_read",
             "run_search",
             "settings_read",
@@ -2244,6 +2246,25 @@ mod tests {
             );
         }
         assert!(asks.try_recv().is_err(), "nobody was asked");
+    }
+
+    /// `repo affected` runs the checkout's own `scripts/touched.mjs` — code the run's question may have
+    /// changed — so a read only run keeps `repo commands` (a file read) and is refused `affected` and every
+    /// other action, named or missing. The tool stays listed for the one read it serves.
+    #[test]
+    fn a_read_only_runs_repo_call_keeps_commands_and_refuses_affected() {
+        assert!(seq_call_read(
+            "mcp__seq__repo",
+            &json!({"action": "commands"})
+        ));
+        for input in [
+            json!({"action": "affected"}),
+            json!({"action": "affected", "paths": ["src/x.rs"]}),
+            json!({"action": "bogus"}),
+            json!({}),
+        ] {
+            assert!(!seq_call_read("mcp__seq__repo", &input), "{input}");
+        }
     }
 
     /// Full auto (Dec 4): every call of the person's own runs runs at once, whatever the mode, the seat (attended, a

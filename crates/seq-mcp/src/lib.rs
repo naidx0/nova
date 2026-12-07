@@ -1711,6 +1711,13 @@ fn read_only_descriptor(t: &mut rmcp::model::Tool) {
             &["diff"],
             &["action", "thread_id"],
         ),
+        // `affected` runs the checkout's own script — a write's trust — so a read only run is told of
+        // `commands` alone (paths is its argument, dropped with it).
+        "repo" => (
+            "Read-only repo answers: commands (build/test/gate commands).",
+            &["commands"],
+            &["action"],
+        ),
         _ => return,
     };
     t.description = Some(description.into());
