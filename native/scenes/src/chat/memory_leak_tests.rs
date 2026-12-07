@@ -181,7 +181,7 @@ fn open_full_drops_atlas_entry_after_close_animation(cx: &mut TestAppContext) {
     let full = super::shots::take_last_full_image().expect("open_full rendered an image");
     assert!(vcx.update(|window, _| window.has_image_atlas_entry(&full)), "control: full shot is in atlas while open");
     // Close the sheet and step through its fade-out animation (100 ms), then past completion.
-    vcx.update(|window, cx| nova_kit::overlays::close(window, cx));
+    vcx.update(nova_kit::overlays::close);
     nova_kit::motion::set_virtual_now(Some(t0 + Duration::from_millis(40)));
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     nova_kit::motion::set_virtual_now(Some(t0 + Duration::from_millis(400)));
