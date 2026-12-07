@@ -209,6 +209,9 @@ pub mod ease {
     pub const STEP: Ease = Ease::ms(220, Curve::Soft);
     /// A wheel notch scrolls smoothly over about this long.
     pub const WHEEL: Ease = Ease::ms(140, Curve::EaseOut);
+    /// A thread scrolling down to its newest line from the Scroll to end or New messages pill: a travel between two
+    /// places on screen (`in-out`), at most a screen of it shown ([`Glide::push_on`]).
+    pub const JUMP: Ease = Ease::ms(240, Curve::InOut);
     /// Light, dark or system: the whole window's colours cross-fade (a hard switch read as choppy).
     pub const THEME: Ease = Ease::ms(260, Curve::EaseOut);
     /// Spec `press` tier: pointer-down feedback, the only motion allowed under pointer-down.
@@ -449,8 +452,12 @@ pub struct Glide {
 impl Glide {
     /// A notch (or a fraction of one) of `px`, positive down the page.
     pub fn push(&mut self, px: f32, reduce: bool) {
+        self.push_on(px, ease::WHEEL, reduce);
+    }
+    /// `px` more to scroll on easing row `e` (a jump to the newest line on [`ease::JUMP`]); at once under reduced motion.
+    pub fn push_on(&mut self, px: f32, e: Ease, reduce: bool) {
         let mut pos = self.pos.unwrap_or_else(|| Tween::new(0.0));
-        pos.to(pos.target() + px, dur(ease::WHEEL.dur, reduce || resting()), ease::WHEEL.curve);
+        pos.to(pos.target() + px, dur(e.dur, reduce || resting()), e.curve);
         self.pos = Some(pos);
     }
     /// The distance to scroll on this frame, and whether more frames follow.
