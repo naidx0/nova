@@ -117,14 +117,10 @@ pub fn pills_for(entries: &[Entry], target: i64, me: &str, members: &[Member]) -
         .collect()
 }
 
-/// A person's prompt mode as a quiet mark: the access menu's own icon for it, with ask the fallback.
-pub(super) fn mode_icon(mode: &str) -> &'static str {
-    use nova_data::sequence_core::approval::Mode;
-    crate::pages::foundations::composer::access_icon(match mode {
-        "auto" => Mode::Auto,
-        "skip" => Mode::Skip,
-        _ => Mode::Ask,
-    })
+/// A person's mark: Ask's shield, whatever mode the roster keeps, because every tool call of their runs asks the owner
+/// (`Seat::Peer` in crates/core/src/approval.rs).
+pub(super) fn person_icon() -> &'static str {
+    crate::pages::foundations::composer::access_icon(nova_data::sequence_core::approval::Mode::Ask)
 }
 
 /// What a message's kind reads as beside its author ("" for plain channel talk, and for a prompt: its highlighted
@@ -1571,33 +1567,16 @@ impl PeerView {
         cx.notify();
     }
 
-    /// The roster menu of one person on the owner's machine (`peerperm`'s ModeMenu): their prompt mode —
-    /// Auto or Skip, Ask stays the unset fallback and is never offered — then the roster op the wire takes.
+    /// The roster menu of one person on the owner's machine: the roster op the wire takes. No mode: every tool call of
+    /// their runs asks the owner whatever the roster keeps.
     pub fn member_entries(&self, m: &Member, v: &Entity<PeerView>) -> Vec<MenuEntry> {
         let mut entries = Vec::new();
-        for (mode, word, icon) in [("auto", "Auto", "shield-check"), ("skip", "Skip", "zap")] {
-            let (v, mid) = (v.clone(), m.id.clone());
-            entries.push(MenuEntry::Item(
-                MenuItem::new(format!("mode-{mode}"), Lead::Icon(if m.mode == mode { "check" } else { icon }), word).on_select(move |_, cx| v.update(cx, |v, cx| v.set_mode(&mid, mode, cx))),
-            ));
-        }
         // The owner is permanent; this machine's own person never removes themselves here.
         if !m.me && m.role != "owner" {
             let (v, mid, name) = (v.clone(), m.id.clone(), m.name.clone());
-            entries.push(MenuEntry::Divider);
             entries.push(MenuEntry::Item(MenuItem::new("remove", Lead::Icon("trash"), format!("Remove {name}")).on_select(move |_, cx| v.update(cx, |v, cx| v.remove_member(&mid, cx)))));
         }
         entries
-    }
-
-    /// The owner's mode pick for a person (`peer_set_mode`): their next prompt runs with it.
-    pub fn set_mode(&mut self, member: &str, mode: &str, cx: &mut Context<Self>) {
-        let Some(p) = Self::node(cx) else { return };
-        match peers::set_mode(&p, &self.chat_id, member, mode) {
-            Ok(()) => self.refresh(cx),
-            Err(e) => nova_kit::overlays::toast(nova_kit::overlays::Toast::error(nova_data::plain_error(&e).0), cx),
-        }
-        cx.notify();
     }
 
     /// The owner's roster op on a person (`peer_member_op` `remove`): every machine's roster answers.
@@ -1833,13 +1812,13 @@ impl PeerView {
         col
     }
 
-    /// A person's prompt mode as one quiet mark after their name in the People list (the app's `peerperm` ModeIcon,
-    /// moved off the strip the chat drew on top); on the owner's machine it opens the person's menu.
+    /// One quiet mark after a person's name in the People list: Ask's shield ([`person_icon`]); on the owner's machine it
+    /// opens the person's menu.
     fn mode_mark(&mut self, i: usize, m: &Member, t: &nova_kit::Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if m.kind != "person" || m.mode.is_empty() {
             return None;
         }
-        let mark = nova_kit::icons::icon(mode_icon(&m.mode), 12., if m.mode_set { t.text2 } else { t.text3 });
+        let mark = nova_kit::icons::icon(person_icon(), 12., t.text3);
         if self.status.role != "host" {
             return Some(mark.into_any_element());
         }
@@ -4607,11 +4586,11 @@ mod tests {
             });
         }
 
-        /// "Member modes and roster operations" (#214): the chat owner's mode mark on a person opens the
-        /// app's one menu (Auto or Skip, like `peerperm`'s ModeMenu — Ask stays the unset fallback) plus the
-        /// roster op the wire supports, and each lands on both machines' rosters.
+        /// "Member modes and roster operations" (#214). Contract change: a friend's run asks the owner on every tool
+        /// call whatever mode the roster keeps (`Seat::Peer`), so the owner's mark on a person opens a menu with no
+        /// mode, only the roster op the wire supports, and it lands on both machines' rosters.
         #[gpui::test]
-        fn the_owner_sets_a_members_mode_and_removes_them(cx: &mut TestAppContext) {
+        fn the_owner_removes_a_member_and_is_offered_no_mode(cx: &mut TestAppContext) {
             init(cx);
             cx.executor().allow_parking();
             let net = MemNetwork::new();
@@ -4632,7 +4611,7 @@ mod tests {
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
             wait_view(cx, &view, |v| v.members.iter().any(|m| m.id == "bo"));
-            // The person's own menu: their prompt mode (Ask while unset) then the roster's one op.
+            // The person's own menu: the roster's one op, no mode.
             let words = view.read_with(cx, |v, _| {
                 let bo = v.members.iter().find(|m| m.id == "bo").unwrap();
                 assert_eq!((bo.mode.as_str(), bo.mode_set), ("ask", false), "unset mode is the ask fallback");
@@ -4644,12 +4623,7 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             });
-            assert_eq!(words, vec!["Auto", "Skip", "Remove Bo"]);
-            view.update(cx, |v, cx| v.set_mode("bo", "auto", cx));
-            wait_rm("Bo's mode lands on both rosters", &pa, &mut rm, |pa, rm| {
-                pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "bo" && p["mode"] == "auto"))
-                    && rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "bo" && p["mode"] == "auto"))
-            });
+            assert_eq!(words, vec!["Remove Bo"]);
             view.update(cx, |v, cx| v.remove_member("bo", cx));
             wait_rm("Bo is out on both machines", &pa, &mut rm, |pa, rm| {
                 pa.with(|m| m.members("c2")).is_ok_and(|ms| !ms.iter().any(|p| p["id"] == "bo"))

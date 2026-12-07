@@ -107,6 +107,8 @@ pub fn person_id_for(name: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     let s: String = s.trim_matches('-').chars().take(40).collect();
+    // The owner's own id: unchanged for existing chats. A peer's id is reserved where it is stored
+    // (`seq_peer::peer_person_id`).
     if s.is_empty() {
         "me".into()
     } else {
@@ -405,6 +407,10 @@ pub struct Machine {
     tap: Option<Tap>,
     #[cfg(test)]
     refuse: Option<Refuse>,
+    /// Tests: this machine acts as a team host of an older build, which drops a place move's frame kind
+    /// (`SocialFrame::PlaceMove`) it does not know.
+    #[cfg(test)]
+    pub(crate) drops_place_moves: bool,
     addr: Option<PeerAddr>,
     status_sent: Option<Value>,
     store_error: Option<String>,
@@ -424,6 +430,9 @@ pub struct Machine {
     pub(crate) team_dir: HashMap<KeyId, (String, Vec<seq_peer::social::TeamChatCard>)>,
     /// When a team's chain and chat list last went to each teammate.
     pub(crate) team_sent: HashMap<(KeyId, String), i64>,
+    /// Requests to the hosts of teams other people run to move this person's place to the host it picked, by team
+    /// (`peers/host_move.rs`).
+    pub(crate) place_asks: BTreeMap<String, super::host_move::PlaceAsk>,
     /// Workspace invites sent and received (`peers/ws_invites.rs`), when each owed frame last went, and which of
     /// the friends owed one were online at the last tick.
     pub(crate) ws: super::ws_invites::WsBook,
@@ -704,6 +713,8 @@ impl Machine {
             tap: None,
             #[cfg(test)]
             refuse: None,
+            #[cfg(test)]
+            drops_place_moves: false,
             addr: None,
             status_sent: None,
             store_error: None,
@@ -718,6 +729,7 @@ impl Machine {
             expected_teams: HashMap::new(),
             team_dir: HashMap::new(),
             team_sent: HashMap::new(),
+            place_asks: BTreeMap::new(),
             ws: Default::default(),
             ws_sent: HashMap::new(),
             ws_online: HashSet::new(),
@@ -832,6 +844,12 @@ impl Machine {
                 _ => self.note_error(format!("the saved team {tid} does not verify")),
             }
         }
+        self.place_asks = self
+            .db
+            .get(super::host_move::ASKS)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         self.load_ws();
         // A thread map or a sync place that does not read is set aside: runs and the sync go on from empty.
         let _ = super::github_link::kept::<BTreeMap<String, i64>>(self, "threads");
@@ -3209,6 +3227,13 @@ impl Machine {
                 SocialEvent::TeamRequest { from, request } => {
                     self.on_team_request(from, request, now)
                 }
+                SocialEvent::PlaceMove { from, request } => {
+                    #[cfg(test)]
+                    if self.drops_place_moves {
+                        continue;
+                    }
+                    self.on_place_move(from, request, now)
+                }
                 SocialEvent::TeamChats {
                     from,
                     team_id,
@@ -4500,5 +4525,22 @@ mod transport_status_tests {
             !evs.iter().any(|(n, _)| n == "devices://changed"),
             "nothing but the transport moved: {evs:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod reserved_id_tests {
+    /// The owner's own person id is computed from their name when none is stored yet: it stays what it always was
+    /// ("me" for a name that makes none), so existing chats keep it. Only a peer's id is reserved
+    /// (`seq_peer::peer_person_id`).
+    #[test]
+    fn the_owners_own_id_never_changes_and_a_peers_is_never_me() {
+        assert_eq!(super::person_id_for(""), "me");
+        assert_eq!(super::person_id_for("Me"), "me");
+        assert_eq!(super::person_id_for("Ada"), "ada");
+        for id in ["me", "Me", " me ", "ME"] {
+            assert_eq!(seq_peer::peer_person_id(id), "me-2", "{id:?}");
+        }
+        assert_eq!(seq_peer::peer_person_id("ada"), "ada");
     }
 }

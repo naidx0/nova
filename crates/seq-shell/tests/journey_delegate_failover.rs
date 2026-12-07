@@ -1522,6 +1522,11 @@ async fn a_lead_whose_reply_ends_waits_idle_and_its_threads_result_comes_back_as
         said.contains("The tasks you delegated have ended"),
         "{said}"
     );
+    // The owner's own lead's thread holds the owner's words: Retry there still works.
+    assert!(
+        api.turn_retry(child).is_ok(),
+        "the owner's child thread retries"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1678,5 +1683,218 @@ async fn a_queued_wake_turn_keeps_the_leads_mode() {
         },
     )
     .await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A friend's prompt (a peer's run, every call of which asks the owner) that delegates keeps its seat when the
+/// threads it started settle: the turn that brings it their results is still a friend's, so its tool call asks the
+/// owner, never runs as the owner's own unattended turn on full auto.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_friends_wake_turn_still_asks_the_owner() {
+    let dir = scratch("seq-journey-friend-wake");
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    let project = canonical(&dir.join("project"));
+    let (_live, api) = boot_connected(
+        &dir,
+        detected(&dir, &[("FAKE_WAKE_ASKS", "1".into())]),
+        Arc::new(seq_shell::NoEvents),
+    );
+    let chat = lead(&api, &project);
+    let release = dir.join("release");
+    // The friend's chat runs in Full access: a peer's seat asks the owner about every call all the same.
+    let turn = seq_shell::Turn {
+        thread_id: chat,
+        prompt: format!("LEAVE STREAM 40 1500 UNTIL {}", release.display()),
+        agent: "claude".into(),
+        mode: Mode::Skip,
+        model: None,
+        effort: None,
+        project: Some(project.to_string_lossy().into_owned()),
+        unattended: false,
+        role: None,
+        peer: true,
+        device: false,
+        teammate: None,
+        class: seq_usage::RunClass::ChatTurn,
+    };
+    seq_shell::start_turn(&api, turn, quiet(), None)
+        .await
+        .unwrap();
+    // The owner lets the friend's delegation and its thread through; nothing has woken the lead yet.
+    let allow_all = || {
+        for q in api.hub.pending_requests() {
+            api.hub
+                .respond(&q.id, sequence_core::approval::Decision::Allow);
+        }
+    };
+    wait_for_saying(
+        "the friend's reply to end while its thread runs",
+        || {
+            allow_all();
+            !working(&api, chat) && !api.thread_sessions(chat).unwrap().is_empty()
+        },
+        || seen_by(&api, chat),
+    )
+    .await;
+    std::fs::write(&release, "").unwrap();
+    let mut asked = None;
+    wait_for_saying(
+        "the friend's wake turn to ask the owner",
+        || {
+            assert!(
+                !turn_said(&messages(&api, chat), "wake tool allow"),
+                "a friend's wake turn ran its tool without asking the owner"
+            );
+            asked = api
+                .hub
+                .pending_requests()
+                .into_iter()
+                .find(|q| q.input["command"] == "git push");
+            if asked.is_none() {
+                allow_all();
+            }
+            asked.is_some()
+        },
+        || seen_by(&api, chat),
+    )
+    .await;
+    let q = asked.unwrap();
+    assert_eq!(
+        api.hub.whose_run(&q.run_id),
+        Some(sequence_core::approval::Whose::Friend),
+        "the wake turn is a friend's run"
+    );
+    api.hub
+        .respond(&q.id, sequence_core::approval::Decision::Deny);
+    wait_for_saying(
+        "the owner's no to reach the wake turn",
+        || turn_said(&messages(&api, chat), "wake tool deny"),
+        || seen_by(&api, chat),
+    )
+    .await;
+    // The thread the friend's lead started holds the friend's words: Retry there never sends them as the owner's.
+    let child = api.thread_sessions(chat).unwrap()[0].id;
+    wait_idle(&api, child).await;
+    assert!(
+        api.turn_retry(child).is_err(),
+        "a friend's child thread is retried as the owner's"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A friend's lead whose threads settle while the owner's own turn runs gets their results queued; the queued wake,
+/// sent from the back end once the chat is closed, is still a friend's run and asks the owner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_friends_queued_wake_turn_still_asks_the_owner() {
+    let dir = scratch("seq-journey-friend-queued-wake");
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    let project = canonical(&dir.join("project"));
+    let (_live, api) = boot_connected(
+        &dir,
+        detected(&dir, &[("FAKE_WAKE_ASKS", "1".into())]),
+        Arc::new(seq_shell::NoEvents),
+    );
+    let chat = lead(&api, &project);
+    let (thread_done, turn_done) = (dir.join("release-thread"), dir.join("release-turn"));
+    let turn = seq_shell::Turn {
+        thread_id: chat,
+        prompt: format!("LEAVE STREAM 120 500 UNTIL {}", thread_done.display()),
+        agent: "claude".into(),
+        mode: Mode::Skip,
+        model: None,
+        effort: None,
+        project: Some(project.to_string_lossy().into_owned()),
+        unattended: false,
+        role: None,
+        peer: true,
+        device: false,
+        teammate: None,
+        class: seq_usage::RunClass::ChatTurn,
+    };
+    seq_shell::start_turn(&api, turn, quiet(), None)
+        .await
+        .unwrap();
+    let allow_all = || {
+        for q in api.hub.pending_requests() {
+            api.hub
+                .respond(&q.id, sequence_core::approval::Decision::Allow);
+        }
+    };
+    wait_for_saying(
+        "the friend's reply to end while its thread runs",
+        || {
+            allow_all();
+            !working(&api, chat) && !api.thread_sessions(chat).unwrap().is_empty()
+        },
+        || seen_by(&api, chat),
+    )
+    .await;
+    // The owner's own turn runs when the thread settles, so the friend's wake queues behind it.
+    api.run_agent(
+        chat,
+        format!("STREAM 160 375 UNTIL {}", turn_done.display()),
+        "claude".into(),
+        Mode::Skip,
+        None,
+        None,
+        Some(project.to_string_lossy().into_owned()),
+        None,
+        None,
+        None,
+        quiet(),
+    )
+    .await
+    .unwrap();
+    std::fs::write(&thread_done, "").unwrap();
+    wait_for_saying(
+        "the friend's wake queued behind the owner's turn",
+        || {
+            allow_all();
+            api.queue_list(chat).is_ok_and(|q| q.len() == 1)
+        },
+        || seen_by(&api, chat),
+    )
+    .await;
+    let (sender, folder) = (api.clone(), project.to_string_lossy().into_owned());
+    tokio::spawn(async move {
+        let _ = sender
+            .queue_send_unattended(
+                chat,
+                "claude".into(),
+                Mode::Skip,
+                None,
+                None,
+                Some(folder),
+                None,
+                || false,
+            )
+            .await;
+    });
+    std::fs::write(&turn_done, "").unwrap();
+    let mut asked = None;
+    wait_for_saying(
+        "the friend's queued wake turn to ask the owner",
+        || {
+            assert!(
+                !turn_said(&messages(&api, chat), "wake tool allow"),
+                "a friend's queued wake turn ran its tool without asking the owner"
+            );
+            asked = api
+                .hub
+                .pending_requests()
+                .into_iter()
+                .find(|q| q.input["command"] == "git push");
+            asked.is_some()
+        },
+        || seen_by(&api, chat),
+    )
+    .await;
+    let q = asked.unwrap();
+    assert_eq!(
+        api.hub.whose_run(&q.run_id),
+        Some(sequence_core::approval::Whose::Friend)
+    );
+    api.hub
+        .respond(&q.id, sequence_core::approval::Decision::Deny);
     let _ = std::fs::remove_dir_all(&dir);
 }
