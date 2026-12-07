@@ -1609,13 +1609,17 @@ fn open_members(
             entries.push(MenuEntry::Divider);
             for (i, m) in people.into_iter().enumerate() {
                 let lead = Lead::Avatar(crate::chat::add::initials(&m.name).into(), crate::people::fill(crate::people::member_key(&m)));
-                let hint: SharedString = match m.role.as_str() {
-                    "owner" => "Owner".into(),
-                    "admin" => "Admin".into(),
-                    _ => share::MODES.iter().find(|(md, ..)| share::mode_word(*md) == if m.mode.is_empty() { "ask" } else { m.mode.as_str() }).map_or("Ask", |x| x.1).into(),
+                // A person's stored mode changes nothing (every call of their runs asks this person), so only a role shows.
+                let hint = match m.role.as_str() {
+                    "owner" => Some("Owner"),
+                    "admin" => Some("Admin"),
+                    _ => None,
                 };
                 let menu = share::person_entries(thread, &m, owner, admin);
-                let mut item = MenuItem::new(format!("share-person-{i}"), lead, m.name.clone()).hint(hint);
+                let mut item = MenuItem::new(format!("share-person-{i}"), lead, m.name.clone());
+                if let Some(h) = hint {
+                    item = item.hint(h);
+                }
                 if !menu.is_empty() {
                     item = item.on_select(move |window, cx| {
                         let menu = share::person_entries(thread, &m, owner, admin);

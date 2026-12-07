@@ -126,7 +126,7 @@ export function render({ plan, side, dir, repo, bin, run = sh, log = console.log
   return failed;
 }
 
-/** The scene the tile check draws: a chat, whose list anchored to its end settles over its first frames. */
+/** The scene the tile check draws: a chat, whose list anchored to its end once settled over its first frames. */
 export const SEAM_SCENE = "201lv";
 /** A quarter of the window's tile (px): the check's second drawing, its tile edges where the first had none. */
 export const SEAM_TILE = "702x432";
@@ -180,8 +180,10 @@ export function seamPixels(a, b, { tile = SEAM_TILE.split("x").map(Number), marg
 
 /** The tile check: `bin` draws the scene in window tiles and in quarter tiles, and the two must match away from the
  *  quarter tiles' edges ([`seamPixels`]). A tile drawn unlike its neighbours (a seam) moves with the tile edges, so a
- *  seam makes them differ. The control draws both with no settling frames, as the seam was made, and must find one,
- *  or the check proves nothing. Returns what is wrong. */
+ *  seam makes them differ. The control draws both with a seam planted on purpose (SEQUENCE_SHOT_SEAM=1: the shot build
+ *  draws the first tile off) and must find it, or the check proves nothing. It once drew with no settling frames and
+ *  relied on the chat's list settling late; once the list drew settled from its first frame, the control found
+ *  nothing. Returns what is wrong. */
 export function seam({ bin, dir, repo, run = sh, log = console.log }) {
   fs.mkdirSync(dir, { recursive: true });
   const problems = [];
@@ -200,7 +202,7 @@ export function seam({ bin, dir, repo, run = sh, log = console.log }) {
     return n;
   };
   if (differ("settled", { SEQUENCE_SHOT_SETTLE: "" }) > 0) problems.push(`${SEAM_SCENE}: its window tiles and quarter tiles differ: a tile is drawn unlike its neighbours`);
-  if (differ("control", { SEQUENCE_SHOT_SETTLE: "0" }) === 0) problems.push(`${SEAM_SCENE}: the control, drawn with no settling frames, found no seam: the check proves nothing`);
+  if (differ("control", { SEQUENCE_SHOT_SEAM: "1" }) === 0) problems.push(`${SEAM_SCENE}: the control, drawn with no settling frames, found no seam: the check proves nothing`);
   return problems;
 }
 
