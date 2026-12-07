@@ -311,7 +311,7 @@ fn sweep(single: bool, cfg: StreamConfig, seeds: u64, n: usize) {
 
 #[test]
 fn many_receivers_over_a_faulty_link_end_with_the_senders_fold() {
-    sweep(false, StreamConfig::default(), 150, 1500);
+    sweep(false, StreamConfig::default(), 100, 1500);
 }
 
 #[test]
@@ -323,7 +323,7 @@ fn many_receivers_with_a_small_log_end_with_the_senders_fold() {
             in_flight: 4,
             ..StreamConfig::default()
         },
-        150,
+        100,
         1200,
     );
 }

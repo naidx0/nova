@@ -470,16 +470,18 @@ impl ThreadFeed {
         out
     }
 
-    /// Whether any run already has a full `in_flight` window of cut batches ready to go:
-    /// waiting for `self.window` cannot coalesce any more batches into that item.
+    /// Whether a direct link has a run with a full `in_flight` window of cut batches ready to go: it goes without
+    /// waiting out the window. A relayed link waits all the same: its message budget is the scarce thing, and while it
+    /// waits acks come back, so the item that goes carries more.
     fn has_full_backlog(&self, runs: &Runs) -> bool {
-        runs.of(self.thread).any(|r| {
-            let Some(p) = self.places.iter().find(|p| p.run == r.s.run()) else {
-                return false;
-            };
-            p.flow.needs_send(&r.s)
-                && r.s.head().saturating_sub(p.flow.sent) >= r.s.config().in_flight
-        })
+        self.window <= DIRECT_MS
+            && runs.of(self.thread).any(|r| {
+                let Some(p) = self.places.iter().find(|p| p.run == r.s.run()) else {
+                    return false;
+                };
+                p.flow.needs_send(&r.s)
+                    && r.s.head().saturating_sub(p.flow.sent) >= r.s.config().in_flight
+            })
     }
 
     /// [`ThreadFeed::due`], each item handed to `send`: a run's place moves only when `send` says its item went.
@@ -509,6 +511,8 @@ impl ThreadFeed {
             p.joined &= r.s.head() > 0;
             let mut flow = p.flow.clone();
             let Some(item) = item_of(r, &mut flow, p.joined, at) else {
+                // Nothing owed: what the look settled (a rewind with nothing to resend) stays.
+                p.flow = flow;
                 continue;
             };
             tried = true;

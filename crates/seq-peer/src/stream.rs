@@ -16,6 +16,7 @@
 use sequence_core::{AgentEvent, StepStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::OnceLock;
 
 /// The host driver's authoritative terminal result, carried separately from process Exit codes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +104,9 @@ pub const EARLY_MAX: usize = 256;
 const SNAPSHOT_MIN_BATCHES: u64 = 16;
 /// Largest folded snapshot [`Flow::want`] sends automatically (safely under `MAX_AUTHORED_BYTES` and `ITEM_MAX`).
 const MAX_AUTO_SNAPSHOT_BYTES: usize = 192 * 1024;
+/// JSON escapes a byte to at most six (`\u0001`): a fold this small always serializes under
+/// [`MAX_AUTO_SNAPSHOT_BYTES`]; a bigger one is measured.
+const SURE_FIT_BYTES: usize = MAX_AUTO_SNAPSHOT_BYTES / 6;
 /// Conservative per-batch framing cost when comparing replaying kept batches against one folded snapshot.
 const PER_BATCH_OVERHEAD: usize = 160;
 
@@ -271,6 +275,8 @@ pub struct Streamer {
     log: VecDeque<StreamBatch>,
     folded: Vec<AgentEvent>,
     folded_bytes: usize,
+    /// The serialized length of `folded`, measured once per fold.
+    folded_json: OnceLock<usize>,
     finished: bool,
     finishing: bool,
     outcome: Option<PeerOutcome>,
@@ -295,6 +301,7 @@ impl Streamer {
             log: VecDeque::new(),
             folded: vec![],
             folded_bytes: 0,
+            folded_json: OnceLock::new(),
             finished: false,
             finishing: false,
             outcome: None,
@@ -402,9 +409,13 @@ impl Streamer {
         if !smaller {
             return false;
         }
-        // Worst-case JSON escaping is 6x; below 60 KiB the serialized snapshot always fits MAX_AUTO_SNAPSHOT_BYTES.
-        self.folded_bytes <= 60 * 1024
-            || crate::json_to_vec(&self.folded).is_ok_and(|b| b.len() <= MAX_AUTO_SNAPSHOT_BYTES)
+        self.folded_bytes <= SURE_FIT_BYTES || self.folded_json_len() <= MAX_AUTO_SNAPSHOT_BYTES
+    }
+
+    /// The serialized length of the fold (`usize::MAX` if it does not serialize), measured once until it changes.
+    fn folded_json_len(&self) -> usize {
+        *(self.folded_json)
+            .get_or_init(|| crate::json_to_vec(&self.folded).map_or(usize::MAX, |b| b.len()))
     }
 
     pub fn snapshot(&self) -> StreamSnapshot {
@@ -543,6 +554,7 @@ impl Streamer {
             stream_broke: last && self.broke,
         };
         self.next_seq += 1;
+        self.folded_json = OnceLock::new();
         for e in events {
             let delta = coalesce_delta(&mut self.folded, e);
             self.folded_bytes = self.folded_bytes.saturating_add_signed(delta);
@@ -595,7 +607,10 @@ pub struct Flow {
     pub sent: u64,
     progress_at: i64,
     resend_at: i64,
+    /// The link came back and what is owed goes again: the first send arms the resend debounce.
     rewound: bool,
+    /// A catch-up snapshot to this receiver could not go: it catches up by batches.
+    batches_only: bool,
 }
 
 impl Flow {
@@ -625,11 +640,17 @@ impl Flow {
             self.sent = self.acked;
             self.progress_at = now;
         }
-        if self.sent >= s.head() || self.sent - self.acked >= s.config().in_flight {
+        if self.sent >= s.head() {
+            // Nothing owed: a rewind before now has nothing to debounce.
+            self.rewound = false;
+            return None;
+        }
+        if self.sent - self.acked >= s.config().in_flight {
             return None;
         }
         let next = self.sent + 1;
-        if next < s.oldest() || (self.sent == self.acked && s.prefers_snapshot(next)) {
+        let auto = self.sent == self.acked && !self.batches_only && s.prefers_snapshot(next);
+        if next < s.oldest() || auto {
             return Some(Out::Snapshot(s.snapshot()));
         }
         s.batch(next).cloned().map(Out::Batch)
@@ -648,6 +669,17 @@ impl Flow {
             Out::Batch(b) => b.seq,
             Out::Snapshot(s) => s.upto,
         };
+    }
+
+    /// `out` could not go at all: it would not seal, or the transport refused its size. A catch-up snapshot the kept
+    /// batches can stand in for is not counted as sent, and this receiver catches up by batches from here; anything
+    /// else is passed over as sent.
+    pub fn refused(&mut self, out: &Out, s: &Streamer, now: i64) {
+        if matches!(out, Out::Snapshot(_)) && self.sent + 1 >= s.oldest() {
+            self.batches_only = true;
+            return;
+        }
+        self.sent(out, now);
     }
 
     pub fn on_cursor(&mut self, c: &StreamCursor, now: i64) {
@@ -791,7 +823,7 @@ impl StreamReceiver {
         if s.run != self.run || s.upto <= self.upto {
             return Accepted::Duplicate;
         }
-        self.events = s.events;
+        self.events = s.events.into_iter().map(visible_peer_text).collect();
         self.upto = s.upto;
         self.last = s.last;
         self.outcome = if s.last {

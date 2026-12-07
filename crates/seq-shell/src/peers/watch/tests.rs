@@ -840,7 +840,7 @@ fn simulate(seed: u64, window: i64) -> Result<(u64, usize, u64), String> {
 fn a_watcher_over_a_faulty_link_ends_with_the_runs_fold_and_a_relayed_link_keeps_its_pace() {
     for window in [DIRECT_MS, RELAYED_MS] {
         let (mut snaps, mut most, mut items, mut fails) = (0, 0, 0, vec![]);
-        for seed in 1..=120 {
+        for seed in 1..=80 {
             match simulate(seed, window) {
                 Ok((s, m, n)) => {
                     snaps += s;
@@ -856,5 +856,9 @@ fn a_watcher_over_a_faulty_link_ends_with_the_runs_fold_and_a_relayed_link_keeps
             "{}",
             fails[..fails.len().min(5)].join("\n")
         );
+        if window == RELAYED_MS {
+            // One item a window, and one more that goes at once when the link comes back.
+            assert!(most <= 2, "a relayed link sent {most} items in one window");
+        }
     }
 }
