@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bundle the native app as Nova.app, unsigned: the release binary, Info.plist (app.sequence.next,
-high resolution, the minimum macOS) and the app icon as Nova.icns from the Good Company n (day tile) in
+high resolution, the minimum macOS) and the app icon as Nova.icns from the Good Company icon (day tile) in
 docs/brand/nova/app-icon (16/32/64 full-bleed; 128–1024 on the 824/1024 macOS grid). Pillow writes the .icns; it has not been opened on a Mac.
 
   python3 native/tools/bundle_macos.py                       # on a Mac: cargo build --release, then bundle
@@ -63,7 +63,7 @@ def write_icns(path):
 
     frames = []
     for px in (32, 64, 128, 256, 512, 1024):  # every size an .icns holds (16 and 32 at 2x included)
-        src = MACOS_PNG / f"nova-n-day-macos-{px}.png"
+        src = MACOS_PNG / f"nova-icon-day-macos-{px}.png"
         frames.append(Image.open(src).convert("RGBA"))
     frames[-1].save(path, format="ICNS", append_images=frames[:-1])
 
