@@ -22,7 +22,8 @@ pub struct Facts {
     pub role: &'static str,
     /// The project folder the thread works in, when it was recorded.
     pub folder: Option<String>,
-    /// It is not a coding thread ([`crate::groupchat::routes_code`]): it reads code and hands each change to one.
+    /// It is not a coding thread ([`crate::groupchat::routes_code`]): it reads code and hands each change to one, unless
+    /// it is a read-only Pilot's ([`Self::read_only_pilot`]).
     pub codes_elsewhere: bool,
     /// The run is a read-only Pilot's: its children are read-only too, so it has no coding thread to hand a change to.
     pub read_only_pilot: bool,
@@ -50,8 +51,21 @@ pub fn facts(store: &Store, thread: i64, me: &str) -> Option<Facts> {
             thread,
             crate::groupchat::member_teammate(me).is_some(),
         ),
-        read_only_pilot: false,
+        read_only_pilot: read_only_pilot(store, thread, me),
     })
+}
+
+/// Whether the run's Pilot is read only (`pilots::apply` hands that to the hub as `set_run_pilot`): the Pilot `me` names, else
+/// the one the thread is the chat of, else its side-thread marker.
+fn read_only_pilot(store: &Store, thread: i64, me: &str) -> bool {
+    let id = crate::groupchat::member_teammate(me)
+        .map(str::to_string)
+        .or_else(|| store.dm_teammate(thread).ok().flatten());
+    let mate = match id {
+        Some(id) => store.teammate(&id).ok().flatten(),
+        None => store.thread_teammate(thread),
+    };
+    mate.is_some_and(|t| t.pilot.permission == Some(crate::pilots::Permission::ReadOnly))
 }
 
 /// The notice's one line for a run that is not a coding thread ([`Facts::codes_elsewhere`]).
@@ -89,7 +103,12 @@ pub fn tools_block(f: &Facts, tools: &[String]) -> String {
             .unwrap_or_default()
     );
     if f.codes_elsewhere {
-        s.push_str(CODES_ELSEWHERE_LINE);
+        // A read-only Pilot's children are read-only too: a hand-off to a coding thread would be refused.
+        s.push_str(if f.read_only_pilot {
+            READ_ONLY_PILOT_LINE
+        } else {
+            CODES_ELSEWHERE_LINE
+        });
     }
     let guided: Vec<&(&str, &str)> = GUIDE.iter().filter(|(n, _)| has(n)).collect();
     if !guided.is_empty() {
