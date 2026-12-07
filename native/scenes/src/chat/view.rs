@@ -154,6 +154,9 @@ pub const DRAFT_PAUSE: Duration = Duration::from_millis(400);
 /// How long a widened chat rests on its tail before it goes back to its newest page of rows (A2).
 pub const TRIM_AFTER: Duration = Duration::from_secs(30);
 
+/// Said when a search result picked while a turn runs can only open once the turn ends.
+pub const OPENS_AFTER_TURN: &str = "This result opens when the turn ends.";
+
 /// A hand scroll that leaves fewer items than this above the top of the view loads the page before (A2).
 const EARLY_AT: usize = 10;
 /// The person's own seat, as the back end names it (`role_in`: the owner where no member row says otherwise).
@@ -1136,12 +1139,13 @@ impl ThreadView {
 
     /// "Load earlier" (1057): the page before the loaded range is drawn over it, and the row on top stays on top.
     pub fn load_earlier(&mut self, cx: &mut Context<Self>) {
-        self.load_once(cx);
+        self.load_once(None, cx);
     }
 
     /// [`Self::load_earlier`]; whether a page landed. A running turn's rows are never read over: where only a whole
     /// read would fit, the load waits for the turn's end (`earlier_wait`).
-    fn load_once(&mut self, cx: &mut Context<Self>) -> bool {
+    /// With `to`, every row from that one on lands in the same read (a search result).
+    fn load_once(&mut self, to: Option<i64>, cx: &mut Context<Self>) -> bool {
         let (Some(api), Some(id)) = (nova_data::api(cx), self.model.real.as_ref().and_then(|r| r.thread_id)) else {
             return false;
         };
@@ -1155,7 +1159,7 @@ impl ThreadView {
         // where they were, so an item count from the end does not keep it in place.
         let top = self.list.logical_scroll_top();
         let kept = (top.item_ix..self.model.items.len()).find_map(|i| Some((row_id(&self.model.items[i])?, self.list.bounds_for_item(i)?)));
-        if let Some((cut, added, from, read)) = super::real::prepend(&api, id, dm, base, &mut self.model.items, first, drawn) {
+        if let Some((cut, added, from, read)) = super::real::prepend(&api, id, dm, base, &mut self.model.items, first, drawn, to) {
             self.list.splice(0..cut, added);
             self.shift_rows(cut, added);
             self.from = Some(from);
@@ -1171,7 +1175,7 @@ impl ThreadView {
             self.earlier_wait = true;
             return false;
         }
-        let Some((mut items, drawn, from)) = super::real::widen(&api, id, dm, base, first) else {
+        let Some((mut items, drawn, from)) = super::real::widen(&api, id, dm, base, first, to) else {
             return false;
         };
         // As opening a thread and a turn's end do: the answer keeps its "From your brain" card (T51).
@@ -1232,7 +1236,21 @@ impl ThreadView {
         (self.hover_at, self.peek_at, self.last_at) = (slot(self.hover_at), slot(self.peek_at), slot(self.last_at));
         (self.reacting, self.active_session) = (self.reacting.and_then(at), self.active_session.and_then(at));
         self.switch_live = self.switch_live.and_then(|(i, m)| Some((at(i)?, m)));
+        self.switch_pop = self.switch_pop.and_then(at);
         self.switch_anchors.borrow_mut().clear();
+        {
+            let mut anchors = self.anchors.borrow_mut();
+            *anchors = std::mem::take(&mut *anchors).into_iter().filter_map(|((k, i), b)| Some(((k, at(i)?), b))).collect();
+        }
+        let (dock, over) = self.dock_over.get();
+        self.dock_over.set(at(dock).map_or((0, 0.0), |d| (d, over)));
+        if let Some(c) = self.closing.as_mut() {
+            c.cards = c.cards.map(slot);
+            c.reacting = c.reacting.and_then(at);
+            // A minimap strip counts prompts, not items: the prompts that landed renumber it.
+            c.minimap = None;
+        }
+        self.minimap_hover = None;
         if let Some(f) = self.end_fix.as_mut() {
             match at(f.at.item_ix) {
                 Some(i) => f.at.item_ix = i,
@@ -1278,15 +1296,32 @@ impl ThreadView {
     /// A search result in view: the list scrolls to its item; a stored row not drawn yet has the pages up to it loaded
     /// first.
     pub fn reveal(&mut self, r: &super::search::Result, cx: &mut Context<Self>) {
-        let mut ix = r.item;
-        if let Some(row) = r.row {
-            while self.model.items.iter().all(|i| row_id(i).is_none_or(|k| k > row)) && self.load_once(cx) {}
-            ix = self.item_of_row(row);
-        }
-        if let Some(ix) = ix {
-            self.list.scroll_to_reveal_item(ix);
+        match r.row {
+            Some(row) => self.reveal_row(row, cx),
+            None => {
+                if let Some(ix) = r.item {
+                    self.list.scroll_to_reveal_item(ix);
+                }
+            }
         }
         cx.notify();
+    }
+
+    /// Stored row `row` on screen: the rows from it to the drawn ones land in one read first. A running turn that only
+    /// a whole read could load under keeps it for its end, and a toast says so.
+    fn reveal_row(&mut self, row: i64, cx: &mut Context<Self>) {
+        let drawn = |v: &Self| v.model.items.iter().any(|i| row_id(i).is_some_and(|k| k <= row));
+        if !drawn(self) && !self.load_once(Some(row), cx) && self.earlier_wait {
+            self.earlier_wait = false;
+            self.reveal_wait = Some(row);
+            nova_kit::overlays::toast(nova_kit::overlays::Toast::info(OPENS_AFTER_TURN), cx);
+            return;
+        }
+        if let Some(ix) = self.item_of_row(row) {
+            // The result is the place now, not the row that was on top.
+            self.keep_top = None;
+            self.list.scroll_to_reveal_item(ix);
+        }
     }
 
     /// Replaces the items (scene staging) and resets the list.
@@ -3775,6 +3810,13 @@ impl Render for ThreadView {
         let waited = self.earlier_wait && !self.running();
         if waited {
             self.earlier_wait = false;
+        }
+        let idle = !self.running();
+        if let Some(row) = self.reveal_wait.take_if(|_| idle) {
+            cx.defer_in(window, move |v, _, cx| {
+                v.reveal_row(row, cx);
+                cx.notify();
+            });
         }
         if (self.moved.take() || waited) && older && near_top {
             cx.defer_in(window, |v, _, cx| v.load_earlier(cx));

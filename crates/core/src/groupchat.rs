@@ -470,23 +470,30 @@ impl Store {
         self.message_authors_in(thread_id, i64::MIN, i64::MAX)
     }
 
-    /// A thread's text messages before message `before` whose body holds `needle` (any case), newest first, at most
-    /// `limit`: (id, role, body, created_at). A chat's search over the rows it has not drawn yet.
-    pub fn thread_text_matches(
+    /// A thread's text messages before message `before`, newest first, as their words (an agent's stored event read
+    /// for its text): (id, role, text, created_at), the first `limit` that `keep` takes. A chat's search over the
+    /// rows it has not drawn yet: `keep` matches every word of the query, folded as the chat folds it.
+    pub fn thread_texts_where(
         &self,
         thread_id: i64,
         before: i64,
-        needle: &str,
-        limit: i64,
+        limit: usize,
+        mut keep: impl FnMut(&str) -> bool,
     ) -> rusqlite::Result<Vec<(i64, String, String, i64)>> {
         let mut s = self.conn.prepare_cached(
-            "SELECT id,role,body,created_at FROM messages WHERE thread_id=?1 AND id<?2 AND kind='text' \
-             AND instr(lower(body),lower(?3))>0 ORDER BY id DESC LIMIT ?4",
+            "SELECT id,role,CASE WHEN role='agent' AND json_valid(body) THEN COALESCE(json_extract(body,'$.delta'),body) \
+             ELSE body END,created_at FROM messages WHERE thread_id=?1 AND id<?2 AND kind='text' ORDER BY id DESC",
         )?;
-        let r = s.query_map(params![thread_id, before, needle, limit], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?;
-        r.collect()
+        let mut rows = s.query(params![thread_id, before])?;
+        let mut out = Vec::new();
+        while out.len() < limit {
+            let Some(r) = rows.next()? else { break };
+            let text: String = r.get(2)?;
+            if keep(&text) {
+                out.push((r.get(0)?, r.get(1)?, text, r.get(3)?));
+            }
+        }
+        Ok(out)
     }
 
     /// [`Self::message_authors`] of the messages `from..=to` only: the page of the thread a chat draws.

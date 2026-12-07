@@ -1726,8 +1726,8 @@ fn item_row(i: &Item) -> Option<i64> {
 /// running turn, the tail) stays. A run cut by the page's edge folds once and a Day divider is drawn once. Returns the
 /// items that went, the items that came, the new first row and what the read took; `None` when neither fits.
 #[allow(clippy::type_complexity)] // one call site, an alias would not be reused
-pub fn prepend(api: &Api, id: i64, dm: bool, base: Mark, items: &mut Vec<Item>, first: i64, drawn: Option<Drawn>) -> Option<(usize, usize, i64, Drawn)> {
-    let (mut rows, older) = thread_page(api, id, Some(first), EARLIER).ok()?;
+pub fn prepend(api: &Api, id: i64, dm: bool, base: Mark, items: &mut Vec<Item>, first: i64, drawn: Option<Drawn>, to: Option<i64>) -> Option<(usize, usize, i64, Drawn)> {
+    let (mut rows, older) = earlier_rows(api, id, first, to)?;
     let start = rows.first()?.id;
     let next = ui_read(api, |s| s.messages(id, first - 1, PAGE).ok())?;
     let seam = next.iter().position(sent).and_then(|k| Some((k, items.iter().position(|i| item_row(i) == Some(next[k].id))? + 1)));
@@ -1753,12 +1753,25 @@ pub fn prepend(api: &Api, id: i64, dm: bool, base: Mark, items: &mut Vec<Item>, 
 
 /// The range from the page before row `first` on, drawn whole in one read (A2): "Load earlier" where no seam fits and
 /// nothing runs. Returns its items, what it drew and its first row.
-pub fn widen(api: &Api, id: i64, dm: bool, base: Mark, first: i64) -> Option<(Vec<Item>, Drawn, i64)> {
-    let (mut rows, older) = thread_page(api, id, Some(first), EARLIER).ok()?;
+pub fn widen(api: &Api, id: i64, dm: bool, base: Mark, first: i64, to: Option<i64>) -> Option<(Vec<Item>, Drawn, i64)> {
+    let (mut rows, older) = earlier_rows(api, id, first, to)?;
     let start = rows.first()?.id;
     rows.extend(ui_read(api, |s| s.messages(id, first - 1, i64::MAX).ok())?);
     let (items, drawn) = items_in(api, id, dm, base, None, None, 0, Some(Given { rows, older, top: false, quotes: true }))?;
     Some((items, drawn, start))
+}
+
+/// The rows a load draws before row `first`: the page before it, or with `to` every row from `to` on (a search result,
+/// in one read); and the cursor of the rows before them, when there are any.
+#[allow(clippy::type_complexity)] // one shape, read twice
+fn earlier_rows(api: &Api, id: i64, first: i64, to: Option<i64>) -> Option<(Vec<nova_data::sequence_core::store::Message>, Option<i64>)> {
+    let Some(to) = to.filter(|t| *t < first) else {
+        return thread_page(api, id, Some(first), EARLIER).ok();
+    };
+    let rows = ui_read(api, |s| s.messages_between(id, to, first).ok())?;
+    let start = rows.first()?.id;
+    let more = !thread_page(api, id, Some(start), 1).ok()?.0.is_empty();
+    Some((rows, more.then_some(start)))
 }
 
 /// The quote of stored row `row`, drawn alone: a reply quotes a row outside the drawn page too (A2).
