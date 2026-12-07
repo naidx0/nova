@@ -515,7 +515,7 @@ jobs:
       - name: measure the free disk before compilation
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         shell: pwsh
-        run: Get-PSDrive -Name C,D,E | Format-Table -AutoSize Name,Used,Free
+        run: Get-PSDrive -Name C,D,E
       - name: cap the restored target
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: node scripts/ci-mtimes.mjs cap native/target 20
