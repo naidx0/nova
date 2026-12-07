@@ -1576,4 +1576,66 @@ mod tests {
             "live gap resend must still fire immediately"
         );
     }
+
+    /// A catch-up snapshot that could not go (it would not seal, or the transport refused its size) is not taken as
+    /// sent: the receiver catches up by the batches still kept, and is not offered that snapshot again.
+    #[test]
+    fn a_snapshot_that_cannot_go_falls_back_to_the_kept_batches() {
+        let mut s = Streamer::new("r", "a", StreamConfig::default());
+        let mut now = 0i64;
+        for i in 0..40 {
+            s.push(text(&format!("word-{i:02} ")), now);
+            now += 60;
+            s.tick(now);
+        }
+        let mut flow = Flow {
+            acked: 1,
+            sent: 1,
+            ..Flow::default()
+        };
+        let snap = flow.want(&s, now).expect("catch-up owed");
+        assert!(matches!(snap, Out::Snapshot(_)), "control: {snap:?}");
+        flow.refused(&snap, &s, now);
+        assert_eq!(
+            flow.sent, 1,
+            "a snapshot that did not go is not counted as sent"
+        );
+        for seq in 2..=9 {
+            let out = flow.want(&s, now);
+            assert!(
+                matches!(&out, Some(Out::Batch(b)) if b.seq == seq),
+                "{out:?}"
+            );
+            flow.sent(&out.unwrap(), now);
+        }
+        // Later catch-ups by this receiver stay on batches too.
+        flow.on_cursor(
+            &StreamCursor {
+                run: "r".into(),
+                upto: 1,
+                resend: true,
+            },
+            now + RESEND_MS,
+        );
+        assert!(matches!(flow.want(&s, now + RESEND_MS), Some(Out::Batch(b)) if b.seq == 2));
+
+        // Control: past the kept log a snapshot is the only way, and one refused is passed over as before.
+        let mut gone = Flow::default();
+        let mut tiny = Streamer::new(
+            "t",
+            "a",
+            StreamConfig {
+                keep: 2,
+                ..StreamConfig::default()
+            },
+        );
+        for i in 0..5 {
+            tiny.push(text(&format!("w{i} ")), i * 60);
+            tiny.tick(i * 60 + 60);
+        }
+        let out = gone.want(&tiny, 400).unwrap();
+        assert!(matches!(out, Out::Snapshot(_)));
+        gone.refused(&out, &tiny, 400);
+        assert_eq!(gone.sent, tiny.head());
+    }
 }

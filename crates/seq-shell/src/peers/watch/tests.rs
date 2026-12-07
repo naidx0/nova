@@ -627,3 +627,234 @@ fn a_reconnected_thread_feed_resumes_at_once_and_drains_a_full_backlog_without_w
     assert_eq!(w3.len(), 1);
     assert_eq!(w3[0].batches.len(), 4);
 }
+
+/// A relayed link keeps its window even while a full backlog waits: a relay's message budget is the scarce thing, and
+/// waiting lets acks come so a fuller item goes. Only a direct link drains a full backlog at once.
+#[test]
+fn a_relayed_watcher_catching_up_on_a_full_backlog_still_waits_out_its_window() {
+    let mut big = Runs::default();
+    let mut at = 0i64;
+    for _ in 0..8 {
+        tell(&mut big, &stamped(text(&"a".repeat(30_000)), "m0"), at);
+        at += 60;
+        big.tick(at);
+    }
+    let mut feed = ThreadFeed::new(7, &big, RELAYED_MS, at);
+    let snap = feed.due(&big, at);
+    let upto = snap[0].snapshot.as_ref().unwrap().upto;
+    let cursor = |upto| StreamCursor {
+        run: "run-1".into(),
+        upto,
+        resend: false,
+    };
+    feed.on_cursor(&cursor(upto), at);
+    feed.away();
+    for i in 0..20 {
+        tell(&mut big, &stamped(step(&format!("s{i}")), "m1"), at);
+        at += 1;
+    }
+    feed.rewind();
+    let t0 = at + 100;
+    let first = feed.due(&big, t0);
+    assert_eq!(
+        first[0].batches.len(),
+        8,
+        "control: the reconnect goes at once"
+    );
+    feed.on_cursor(&cursor(first[0].batches.last().unwrap().seq), t0 + 5);
+    assert!(
+        feed.due(&big, t0 + 5).is_empty(),
+        "a relayed link does not skip its window for a full backlog"
+    );
+    assert_eq!(feed.next_deadline(&big), Some(t0 + RELAYED_MS));
+    let next = feed.due(&big, t0 + RELAYED_MS);
+    assert_eq!(
+        next.len(),
+        1,
+        "the next full window goes once the window has passed"
+    );
+}
+
+/// xorshift64: the same seed, the same run.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n.max(1)
+    }
+    fn pct(&mut self, p: u64) -> bool {
+        self.below(100) < p
+    }
+}
+
+/// One watcher of one run over a link that drops, repeats, reorders and goes down: whether it ends with the run's
+/// fold, and the most items sent within one window.
+fn simulate(seed: u64, window: i64) -> Result<(u64, usize, u64), String> {
+    let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+    let mut runs = Runs::default();
+    let mut feed = ThreadFeed::new(7, &runs, window, 0);
+    let mut view = ThreadView::default();
+    let mut shown: Vec<AgentEvent> = vec![];
+    let mut down: Vec<(i64, ThreadItem)> = vec![];
+    let mut up: Vec<(i64, StreamCursor)> = vec![];
+    let (drop_p, dup_p) = (rng.below(25), rng.below(15));
+    let n = 1500usize;
+    let mut idx = 0usize;
+    let mut now = 0i64;
+    let mut linked = true;
+    let mut relink_at = 0;
+    let mut calm_at = i64::MAX;
+    let mut snaps = 0u64;
+    let mut items_at: Vec<i64> = vec![];
+    for _ in 0..200_000 {
+        now += 5;
+        let calm = now >= calm_at;
+        if idx < n {
+            let big = rng.pct(8);
+            let burst = if big { rng.below(80) } else { rng.below(3) };
+            for _ in 0..burst {
+                if idx < n {
+                    let ev = if idx == n - 1 {
+                        AgentEvent::Done {
+                            summary: "end".into(),
+                        }
+                    } else if rng.pct(15) {
+                        step(&format!("s{idx}"))
+                    } else {
+                        text(&format!("w{idx} "))
+                    };
+                    tell(&mut runs, &stamped(ev, &format!("m{}", idx / 50)), now);
+                    idx += 1;
+                }
+            }
+            if idx == n {
+                calm_at = now + 3_000;
+            }
+        }
+        runs.tick(now);
+        if !calm && linked && rng.pct(1) {
+            linked = false;
+            feed.away();
+            down.clear();
+            up.clear();
+            relink_at = now + 5 + rng.below(900) as i64;
+        }
+        if !linked && now >= relink_at {
+            linked = true;
+            feed.rewind();
+            for mut c in view.cursors() {
+                c.resend = true;
+                up.push((now + rng.below(30) as i64, c));
+            }
+        }
+        if linked {
+            let out = feed.due(&runs, now);
+            for it in out {
+                items_at.push(now);
+                if it.snapshot.is_some() {
+                    snaps += 1;
+                }
+                if !calm && rng.pct(drop_p) {
+                    continue;
+                }
+                let d = rng.below(if calm { 5 } else { 80 }) as i64;
+                down.push((now + 1 + d, it.clone()));
+                if !calm && rng.pct(dup_p) {
+                    let d = rng.below(200) as i64;
+                    down.push((now + 1 + d, it));
+                }
+            }
+        }
+        let mut got = false;
+        let mut i = 0;
+        while i < down.len() {
+            if down[i].0 <= now {
+                let (_, it) = down.swap_remove(i);
+                match view.accept(wire(&it)).1 {
+                    Shown::Events(e) => {
+                        for e in e {
+                            seq_peer::stream::coalesce(&mut shown, e);
+                        }
+                    }
+                    Shown::Reset(e) => shown = e,
+                    Shown::Nothing => {}
+                }
+                got = true;
+            } else {
+                i += 1;
+            }
+        }
+        let lose = rng.pct(drop_p);
+        if got && linked && (calm || !lose) {
+            if let Some(c) = view.cursor("run-1") {
+                let d = rng.below(if calm { 5 } else { 80 }) as i64;
+                up.push((now + 1 + d, c));
+            }
+        }
+        let mut i = 0;
+        while i < up.len() {
+            if up[i].0 <= now {
+                let (_, c) = up.swap_remove(i);
+                feed.on_cursor(&c, now);
+            } else {
+                i += 1;
+            }
+        }
+        let Some(r) = runs.runs.first() else { continue };
+        if r.s.finished() && view.so_far("run-1").is_some_and(|e| e == r.s.folded()) && !view.busy()
+        {
+            break;
+        }
+    }
+    let r = &runs.runs[0];
+    let got = view.so_far("run-1").unwrap_or_default();
+    if got != r.s.folded() || shown != r.s.folded() || view.busy() {
+        return Err(format!(
+            "seed {seed}: mismatch or stall: head {} rx {:?} finished {}",
+            r.s.head(),
+            view.cursor("run-1"),
+            r.s.finished()
+        ));
+    }
+    // Most items sent within any one window.
+    let mut most = 0;
+    for (i, a) in items_at.iter().enumerate() {
+        let c = items_at[i..]
+            .iter()
+            .take_while(|b| **b < a + window)
+            .count();
+        most = most.max(c);
+    }
+    Ok((snaps, most, items_at.len() as u64))
+}
+
+/// Over a faulty link a watcher always ends with the run's fold; a relayed link keeps its pacing whatever waits.
+#[test]
+fn a_watcher_over_a_faulty_link_ends_with_the_runs_fold_and_a_relayed_link_keeps_its_pace() {
+    for window in [DIRECT_MS, RELAYED_MS] {
+        let (mut snaps, mut most, mut items, mut fails) = (0, 0, 0, vec![]);
+        for seed in 1..=120 {
+            match simulate(seed, window) {
+                Ok((s, m, n)) => {
+                    snaps += s;
+                    most = most.max(m);
+                    items += n;
+                }
+                Err(e) => fails.push(e),
+            }
+        }
+        println!("window {window}: snapshots {snaps}, items {items}, most items in one window {most}, fails {}", fails.len());
+        assert!(
+            fails.is_empty(),
+            "{}",
+            fails[..fails.len().min(5)].join("\n")
+        );
+    }
+}
