@@ -1014,6 +1014,7 @@ fn cross_device_bench_peer_session() {
     }
     assert_eq!(mem.s.stream("r_c").unwrap().text(), expected_c);
     let applied_before = mem.s.stream("r_c").unwrap().applied();
+    let upto_before = mem.s.stream("r_c").unwrap().upto();
 
     hub.disconnect(member_id.key());
     pump_both(&mut host, &mut mem, now);
@@ -1056,9 +1057,11 @@ fn cross_device_bench_peer_session() {
     }
     assert_eq!(mem.s.stream("r_c").unwrap().text(), expected_c);
     let applied_after = mem.s.stream("r_c").unwrap().applied();
+    let upto_after = mem.s.stream("r_c").unwrap().upto();
     let (rc_b, rc_f, _, _) = host.wire.snap();
     println!(
-        "BENCH peer_session reconnect(100 offline + 100 post): catchup={rec_ms:.2} ms wire={rc_b} B ({rc_f} f) applied_delta={} (expected 200)",
+        "BENCH peer_session reconnect(100 offline + 100 post): catchup={rec_ms:.2} ms wire={rc_b} B ({rc_f} f) upto_delta={} applied_batches={}",
+        upto_after - upto_before,
         applied_after - applied_before
     );
 

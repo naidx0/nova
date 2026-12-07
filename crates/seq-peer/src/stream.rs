@@ -99,6 +99,12 @@ pub const MAX_TEXT_PIECE: usize = 32 * 1024;
 pub const MAX_EVENT_BYTES: usize = 128 * 1024;
 /// Early batches a receiver keeps while it waits for a gap to fill.
 pub const EARLY_MAX: usize = 256;
+/// Minimum missed batches before [`Flow::want`] may switch to a compact folded snapshot while batches are still kept.
+const SNAPSHOT_MIN_BATCHES: u64 = 16;
+/// Largest folded snapshot [`Flow::want`] sends automatically (safely under `MAX_AUTHORED_BYTES` and `ITEM_MAX`).
+const MAX_AUTO_SNAPSHOT_BYTES: usize = 192 * 1024;
+/// Conservative per-batch framing cost when comparing replaying kept batches against one folded snapshot.
+const PER_BATCH_OVERHEAD: usize = 160;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamConfig {
@@ -226,6 +232,30 @@ pub fn coalesce(acc: &mut Vec<AgentEvent>, e: AgentEvent) {
     }
 }
 
+/// Fold `e` into `acc` and return the net change in [`size`] across `acc`.
+fn coalesce_delta(acc: &mut Vec<AgentEvent>, e: AgentEvent) -> isize {
+    let added = match (acc.last(), &e) {
+        (Some(AgentEvent::Text { .. }), AgentEvent::Text { delta }) => delta.len() as isize,
+        (Some(AgentEvent::Thinking { .. }), AgentEvent::Thinking { text }) => text.len() as isize,
+        (Some(old @ AgentEvent::Plan { .. }), AgentEvent::Plan { .. }) => {
+            size(&e) as isize - size(old) as isize
+        }
+        (
+            Some(
+                old @ AgentEvent::Step {
+                    id: Some(a),
+                    status: StepStatus::Running,
+                    ..
+                },
+            ),
+            AgentEvent::Step { id: Some(b), .. },
+        ) if a == b => size(&e) as isize - size(old) as isize,
+        _ => size(&e) as isize,
+    };
+    coalesce(acc, e);
+    added
+}
+
 /// The sending side of one run.
 #[derive(Debug, Clone)]
 pub struct Streamer {
@@ -344,6 +374,37 @@ impl Streamer {
     pub fn batch(&self, seq: u64) -> Option<&StreamBatch> {
         let i = seq.checked_sub(self.oldest())?;
         self.log.get(i as usize)
+    }
+
+    /// Whether catching a receiver up from batch `from` is smaller and faster as one folded snapshot
+    /// than replaying each kept batch individually.
+    fn prefers_snapshot(&self, from: u64) -> bool {
+        if self.single.is_some() || self.folded_bytes > MAX_AUTO_SNAPSHOT_BYTES {
+            return false;
+        }
+        let behind = self.head().saturating_sub(from.saturating_sub(1));
+        if behind < SNAPSHOT_MIN_BATCHES || behind <= self.cfg.in_flight {
+            return false;
+        }
+        let Some(start) = from.checked_sub(self.oldest()) else {
+            return true;
+        };
+        let mut replay_est = 0usize;
+        let mut smaller = false;
+        for b in self.log.iter().skip(start as usize) {
+            let b_size: usize = b.events.iter().map(size).sum();
+            replay_est = replay_est.saturating_add(b_size + PER_BATCH_OVERHEAD);
+            if replay_est >= self.folded_bytes {
+                smaller = true;
+                break;
+            }
+        }
+        if !smaller {
+            return false;
+        }
+        // Worst-case JSON escaping is 6x; below 60 KiB the serialized snapshot always fits MAX_AUTO_SNAPSHOT_BYTES.
+        self.folded_bytes <= 60 * 1024
+            || crate::json_to_vec(&self.folded).is_ok_and(|b| b.len() <= MAX_AUTO_SNAPSHOT_BYTES)
     }
 
     pub fn snapshot(&self) -> StreamSnapshot {
@@ -483,8 +544,8 @@ impl Streamer {
         };
         self.next_seq += 1;
         for e in events {
-            self.folded_bytes += size(&e);
-            coalesce(&mut self.folded, e);
+            let delta = coalesce_delta(&mut self.folded, e);
+            self.folded_bytes = self.folded_bytes.saturating_add_signed(delta);
         }
         if self.folded_bytes > self.cfg.fold_max {
             self.trim_fold();
@@ -534,6 +595,7 @@ pub struct Flow {
     pub sent: u64,
     progress_at: i64,
     resend_at: i64,
+    rewound: bool,
 }
 
 impl Flow {
@@ -567,7 +629,7 @@ impl Flow {
             return None;
         }
         let next = self.sent + 1;
-        if next < s.oldest() {
+        if next < s.oldest() || (self.sent == self.acked && s.prefers_snapshot(next)) {
             return Some(Out::Snapshot(s.snapshot()));
         }
         s.batch(next).cloned().map(Out::Batch)
@@ -577,6 +639,10 @@ impl Flow {
     pub fn sent(&mut self, out: &Out, now: i64) {
         if self.sent == self.acked {
             self.progress_at = now;
+        }
+        if self.rewound {
+            self.resend_at = now;
+            self.rewound = false;
         }
         self.sent = match out {
             Out::Batch(b) => b.seq,
@@ -595,12 +661,14 @@ impl Flow {
         if c.resend && now - self.resend_at >= RESEND_MS / 4 {
             self.sent = self.acked;
             self.resend_at = now;
+            self.rewound = false;
         }
     }
 
     /// The link went down and came back: what was in flight is gone.
     pub fn rewind(&mut self) {
         self.sent = self.acked;
+        self.rewound = true;
     }
 
     /// The receiver has the whole finished run.
@@ -1484,10 +1552,16 @@ mod tests {
         );
 
         // Control: normal packet loss without a prior rewind still triggers an immediate resend.
+        // Uses a 3-batch live streamer (below SNAPSHOT_MIN_BATCHES) so batches 1 and 2 go individually.
+        let mut s_live = Streamer::new("r", "a", StreamConfig::default());
+        for i in 0..3 {
+            s_live.push(text(&format!("live-{i} ")), i * 60);
+            s_live.tick(i * 60 + 60);
+        }
         let mut live = Flow::default();
-        let b1 = live.want(&s, 20_000).unwrap();
+        let b1 = live.want(&s_live, 20_000).unwrap();
         live.sent(&b1, 20_000);
-        let b2 = live.want(&s, 20_000).unwrap();
+        let b2 = live.want(&s_live, 20_000).unwrap();
         live.sent(&b2, 20_000);
         live.on_cursor(
             &StreamCursor {
@@ -1498,7 +1572,7 @@ mod tests {
             20_005,
         );
         assert!(
-            matches!(live.want(&s, 20_005), Some(Out::Batch(b)) if b.seq == 1),
+            matches!(live.want(&s_live, 20_005), Some(Out::Batch(b)) if b.seq == 1),
             "live gap resend must still fire immediately"
         );
     }

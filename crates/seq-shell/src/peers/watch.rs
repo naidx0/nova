@@ -470,12 +470,24 @@ impl ThreadFeed {
         out
     }
 
+    /// Whether any run already has a full `in_flight` window of cut batches ready to go:
+    /// waiting for `self.window` cannot coalesce any more batches into that item.
+    fn has_full_backlog(&self, runs: &Runs) -> bool {
+        runs.of(self.thread).any(|r| {
+            let Some(p) = self.places.iter().find(|p| p.run == r.s.run()) else {
+                return false;
+            };
+            p.flow.needs_send(&r.s)
+                && r.s.head().saturating_sub(p.flow.sent) >= r.s.config().in_flight
+        })
+    }
+
     /// [`ThreadFeed::due`], each item handed to `send`: a run's place moves only when `send` says its item went.
     pub fn due_with(&mut self, runs: &Runs, at: i64, mut send: impl FnMut(ThreadItem) -> bool) {
-        if self.away {
+        if self.away || at < self.retry_at {
             return;
         }
-        if self.sent_at.is_some_and(|s| at - s < self.window) || at < self.retry_at {
+        if self.sent_at.is_some_and(|s| at - s < self.window) && !self.has_full_backlog(runs) {
             return;
         }
         for r in runs.of(self.thread) {
@@ -533,6 +545,7 @@ impl ThreadFeed {
     /// The link came back: what was in flight may be gone.
     pub fn rewind(&mut self) {
         self.away = false;
+        self.sent_at = None;
         for p in &mut self.places {
             p.flow.rewind();
         }
@@ -554,10 +567,13 @@ impl ThreadFeed {
         if self.away {
             return None;
         }
-        let open = self
-            .sent_at
-            .map_or(0, |s| s + self.window)
-            .max(self.retry_at);
+        let open = if self.has_full_backlog(runs) {
+            self.retry_at
+        } else {
+            self.sent_at
+                .map_or(0, |s| s + self.window)
+                .max(self.retry_at)
+        };
         let waiting =
             runs.of(self.thread)
                 .any(|r| match self.places.iter().find(|p| p.run == r.s.run()) {
@@ -593,19 +609,18 @@ fn item_of(r: &Run, flow: &mut Flow, joined: bool, at: i64) -> Option<ThreadItem
     let mut cut = false;
     let mut next = joined.then(|| Out::Snapshot(r.s.snapshot()));
     while let Some(o) = next.take().or_else(|| flow.want(&r.s, at)) {
-        let o = match o {
+        let (o, n) = match o {
             Out::Snapshot(s) => {
-                let (s, c) = fitting(r, s);
+                let (s, c, len) = fitting(r, s);
                 cut = c;
                 bytes = 0;
                 item.batches.clear();
-                Out::Snapshot(s)
+                (Out::Snapshot(s), len)
             }
-            Out::Batch(b) => Out::Batch(fit_batch(b)),
-        };
-        let n = match &o {
-            Out::Batch(b) => json_len(b),
-            Out::Snapshot(s) => json_len(s),
+            Out::Batch(b) => {
+                let (b, len) = fit_batch(b);
+                (Out::Batch(b), len)
+            }
         };
         if bytes + n > ITEM_MAX && bytes > 0 {
             break;
@@ -633,11 +648,12 @@ fn item_of(r: &Run, flow: &mut Flow, joined: bool, at: i64) -> Option<ThreadItem
 }
 
 /// The run so far as it can go in one item: whole with its uids, or (too big) a note at a recent batch, the batches
-/// after it following as usual; and whether it was cut.
-fn fitting(r: &Run, s: StreamSnapshot) -> (StreamSnapshot, bool) {
+/// after it following as usual; whether it was cut, and its serialized byte length.
+fn fitting(r: &Run, s: StreamSnapshot) -> (StreamSnapshot, bool, usize) {
     let uids: usize = r.uids.iter().map(|(_, u)| u.len() + 3).sum();
-    if json_len(&s) + uids <= ITEM_MAX {
-        return (s, false);
+    let len = json_len(&s);
+    if len + uids <= ITEM_MAX {
+        return (s, false, len);
     }
     let upto =
         (r.s.head().saturating_sub(r.s.config().in_flight)).max(r.s.oldest().saturating_sub(1));
@@ -651,16 +667,21 @@ fn fitting(r: &Run, s: StreamSnapshot) -> (StreamSnapshot, bool) {
         outcome: s.outcome.filter(|_| whole),
         stream_broke: whole && s.stream_broke,
     };
-    (cut, true)
+    let cut_len = json_len(&cut);
+    (cut, true, cut_len)
 }
 
-/// A batch as it can go in one item: one too big keeps its run's end and says the rest is not shown live.
-fn fit_batch(mut b: StreamBatch) -> StreamBatch {
-    if json_len(&b) > ITEM_MAX {
+/// A batch as it can go in one item: one too big keeps its run's end and says the rest is not shown live, with its
+/// serialized byte length.
+fn fit_batch(mut b: StreamBatch) -> (StreamBatch, usize) {
+    let len = json_len(&b);
+    if len > ITEM_MAX {
         b.events.retain(ends_run);
         b.events.insert(0, AgentEvent::Raw { line: CUT.into() });
+        let cut_len = json_len(&b);
+        return (b, cut_len);
     }
-    b
+    (b, len)
 }
 
 /// What a thread item does to what the watcher's window shows.
