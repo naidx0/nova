@@ -322,12 +322,16 @@ struct Answering<'a> {
 
 impl Serve for Answering<'_> {
     fn call(&self, method: &str, args: &Value) -> Result<Value, Refusal> {
+        self.call_from(KeyId([0; 32]), method, args)
+    }
+
+    fn call_from(&self, from: KeyId, method: &str, args: &Value) -> Result<Value, Refusal> {
         self.served.fetch_add(1, SeqCst);
         if let Some(done) = super::host::answer(self.peers, method, args) {
             return done;
         }
         // A chat moving here from another of the person's computers (`host_move.rs`).
-        if let Some(r) = super::host_move::answer(self.peers, method, args) {
+        if let Some(r) = super::host_move::answer(self.peers, from, method, args) {
             return r;
         }
         let roots = (self.roots)(&self.store.lock().unwrap_or_else(|e| e.into_inner()));

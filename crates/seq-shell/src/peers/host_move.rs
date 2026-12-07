@@ -53,9 +53,14 @@ pub const TAKE: &str = "host_move_take";
 /// One part of a file the owner shared in a moved chat that the new host lacks (`{ chat, hash, part, parts, data }`,
 /// its bytes in base64); the last one makes the new host keep it.
 pub const FILE: &str = "host_move_file";
+/// Drop a provably stale copy of `chat` taken by a move that the old host later took back (`{ chat, seq? }`).
+pub const DROP: &str = "host_move_drop";
 /// A team this computer runs, with no team chat here, goes to the new host on its own: `{ team }` asks whether it can
 /// take it; `{ team, part, parts, data }` carries the team's chain in parts, and the last one makes it take it up.
 pub const TEAM: &str = "host_move_team";
+/// The refusal of a take when the copy the new host keeps does not continue into the incoming chat: the move is taken
+/// back, and asked again only once the chat has gone on or another host is picked.
+pub const DIVERGED: &str = "diverged";
 /// Most bytes of files one move ships: what a host keeps of one chat's files in memory, so they fit there.
 const MAX_FILES: u64 = if cfg!(test) {
     64 * 1024
@@ -72,6 +77,11 @@ const MAX_TAKING_CHATS: usize = 4;
 const EVERY_MS: i64 = 10_000;
 /// Where the moves this computer finished are kept: chat and the log entry of its move.
 const DONE: &str = "host_moves_done";
+/// Held moves this computer took back (`undo_move`): chat, target host, and the move's log entry number.
+const UNDONE: &str = "host_moves_undone";
+/// Moves a new host refused as [`DIVERGED`] and this computer took back: chat, target host, and the chat's head then.
+const REFUSED: &str = "host_moves_refused";
+
 /// Where the team moves this computer finished are kept: team and the hash of its chain's head once the new host has it
 /// (or, for a team moved with its chat, once the move was told: the hand-over brings it there).
 const TEAM_DONE: &str = "host_team_moves_done";
@@ -203,9 +213,10 @@ impl Machine {
         if due.is_empty() {
             return vec![];
         }
-        let done = self.moves_done();
+        let (done, refused) = (self.moves_done(), self.moves_refused());
         (due.into_iter())
             .filter(|(c, _, head)| !done.contains(&(c.clone(), *head)))
+            .filter(|(c, k, head)| !refused.contains(&(c.clone(), *k, *head)))
             .map(|(c, k, _)| (c, k))
             .collect()
     }
@@ -340,6 +351,61 @@ impl Machine {
 
     fn moves_done(&self) -> BTreeSet<(String, u64)> {
         self.db.get(DONE).ok().flatten().unwrap_or_default()
+    }
+
+    fn moves_undone(&self) -> BTreeSet<(String, KeyId, u64)> {
+        self.db.get(UNDONE).ok().flatten().unwrap_or_default()
+    }
+
+    fn moves_refused(&self) -> BTreeSet<(String, KeyId, u64)> {
+        self.db.get(REFUSED).ok().flatten().unwrap_or_default()
+    }
+
+    /// The new host `to` refused the held move of chat `chat` as [`DIVERGED`]: it never took it, so the move is taken
+    /// back without the record [`Machine::host_move_back`] keeps (nothing of it there to drop), and it is not asked
+    /// again until the chat goes on here or another host is picked.
+    pub(crate) fn host_move_refused(&mut self, chat: &str, to: KeyId) -> R<()> {
+        let held_to = self.hosted(chat).is_some_and(|s| {
+            s.move_held() && matches!(s.state(), HostState::Retired { host } if *host == to)
+        });
+        if !held_to || !self.with_host(chat, |s, _| s.undo_move())? {
+            return Ok(());
+        }
+        self.persist()?;
+        let head = self.hosted(chat).map(HostSession::head).unwrap_or(0);
+        let mut refused = self.moves_refused();
+        refused.retain(|(c, _, _)| c != chat);
+        refused.insert((chat.to_string(), to, head));
+        self.db.write(|t| t.put(REFUSED, &refused))
+    }
+
+    /// Clear any recorded taken-back moves of `chat` to `to`.
+    pub(crate) fn clear_move_undone(&mut self, chat: &str, to: KeyId) -> R<()> {
+        let mut undone = self.moves_undone();
+        let before = undone.len();
+        undone.retain(|(c, k, _)| !(c == chat && *k == to));
+        if undone.len() != before {
+            self.db.write(|t| t.put(UNDONE, &undone))?;
+        }
+        Ok(())
+    }
+
+    /// Whether this computer may ask `to` to drop a stale copy of `chat`: `Some(Some(seq))` when this computer recorded
+    /// taking back a move of `chat` to `to` at entry `seq`, `Some(None)` when its kept log holds no move of `chat` from
+    /// `to` to this computer (covers moves taken back by a previous build), and `None` otherwise so a stale copy never
+    /// drops the real chat.
+    pub(crate) fn may_drop_stale(&self, chat: &str, to: KeyId) -> Option<Option<u64>> {
+        if let Some(seq) = (self.moves_undone().into_iter())
+            .filter(|(c, k, _)| c == chat && *k == to)
+            .map(|(_, _, seq)| seq)
+            .max()
+        {
+            return Some(Some(seq));
+        }
+        let own_takeover = self
+            .hosted(chat)
+            .is_some_and(|s| s.stale_takeover_from(&to) || s.ever_took_over_from(&to));
+        (!own_takeover).then_some(None)
     }
 
     fn team_moves_done(&self) -> BTreeSet<(String, String)> {
@@ -580,20 +646,32 @@ impl Machine {
                 t.put(TEAM_DONE, &teams_done)?;
             }
             Ok(())
-        })
+        })?;
+        self.clear_move_undone(chat, to)
     }
 
-    /// The move of chat `chat`, not told yet, is taken back: the chat runs here again.
+    /// The move of chat `chat`, not told yet, is taken back: the chat runs here again, and the target and entry of the
+    /// taken-back move are remembered so a copy that computer took can be dropped if it is linked again.
     pub(crate) fn host_move_back(&mut self, chat: &str) -> R<()> {
+        let taken_back = self.hosted(chat).and_then(|s| match s.state() {
+            HostState::Retired { host } if s.move_held() => Some((*host, s.head() + 1)),
+            _ => None,
+        });
         if self.with_host(chat, |s, _| s.undo_move())? {
             self.persist()?;
+            if let Some((to, seq)) = taken_back {
+                let mut undone = self.moves_undone();
+                undone.insert((chat.to_string(), to, seq));
+                self.db.write(|t| t.put(UNDONE, &undone))?;
+            }
         }
         Ok(())
     }
 
-    /// The new host's side of a move: [`PREPARE`] and [`TAKE`].
+    /// The new host's side of a move: [`PREPARE`], [`TAKE`], [`FILE`], and [`DROP`].
     pub(crate) fn host_move_answer(
         &mut self,
+        from: KeyId,
         method: &str,
         args: &Value,
         now: i64,
@@ -602,6 +680,9 @@ impl Machine {
         let chat = args[id].as_str().unwrap_or_default().to_string();
         if !super::views::valid_id(&chat) {
             return Err(Refusal::new("invalid", format!("not a {id} id")));
+        }
+        if method == DROP {
+            return self.host_move_drop(from, &chat, args);
         }
         if self.consent.is_none() {
             // The person picked this computer as the host, and said yes to the notice on the computer that asks (it
@@ -629,9 +710,12 @@ impl Machine {
         }
         if self.taken(&chat) {
             // Only the computer that runs the chat asks to prepare: two running means one is a copy of a move taken
-            // back, which no member follows, and neither replaces the other.
+            // back, which no member follows; the old host drops a provably stale copy with [`DROP`] before preparing.
             if method == PREPARE {
-                return Err(refused("This computer runs that chat already."));
+                return Err(Refusal::new(
+                    "already_hosted",
+                    "This computer runs that chat already.",
+                ));
             }
             return Ok(self.took(&chat));
         }
@@ -643,8 +727,7 @@ impl Machine {
         let Some(text) = self.taking.put(&chat, args)? else {
             return Ok(json!({ "ok": true, "done": false }));
         };
-        self.take_up(&chat, &text, now).map_err(refused)?;
-        Ok(self.took(&chat))
+        self.take_up(from, &chat, &text, now)
     }
 
     /// A chat taken here: done, with the files the owner shared in it that this computer still lacks.
@@ -678,6 +761,47 @@ impl Machine {
         Ok(json!({ "ok": true, "done": true }))
     }
 
+    /// Drop a copy of `chat` only when it is provably stale: `from` is one of this person's computers, this computer
+    /// took `chat` by move from `from`, this computer took no move to `from` back, no member ever followed it, it has
+    /// sequenced nothing past that move (at `seq` when given), and no turn runs in it.
+    fn host_move_drop(&mut self, from: KeyId, chat: &str, args: &Value) -> Result<Value, Refusal> {
+        if !self.answering_keys().contains(&from) {
+            return Err(Refusal::new("forbidden", seq_peer::env::NOT_YOURS));
+        }
+        if self.joined_session(chat).is_some() {
+            return Err(refused("This computer is a member of that chat."));
+        }
+        let seq = if args["seq"].is_null() {
+            None
+        } else {
+            Some(
+                args["seq"]
+                    .as_u64()
+                    .ok_or_else(|| Refusal::new("invalid", "not a log entry"))?,
+            )
+        };
+        if self.hosted(chat).is_none() {
+            return Ok(json!({ "ok": true, "dropped": false }));
+        }
+        if self.turn_runs(chat) {
+            return Err(refused("a turn runs in that chat"));
+        }
+        let move_taken_back =
+            (self.moves_undone().into_iter()).any(|(c, k, _)| c == chat && k == from);
+        let stale = !move_taken_back
+            && self
+                .hosted(chat)
+                .is_some_and(|s| s.stale_takeover_from(&from) && seq.is_none_or(|n| s.head() == n));
+        if !stale {
+            return Err(Refusal::new(
+                "already_hosted",
+                "This computer runs that chat already.",
+            ));
+        }
+        self.forget_chat(chat).map_err(refused)?;
+        Ok(json!({ "ok": true, "dropped": true }))
+    }
+
     /// The new host's side of a team's move on its own ([`TEAM`]): yes to the question, then the chain part by part. At
     /// the last part it is kept when it checks out whole, names this computer the team's host and is the chain held
     /// here or ahead of it.
@@ -708,33 +832,50 @@ impl Machine {
         })
     }
 
-    fn take_up(&mut self, chat: &str, text: &str, now: i64) -> R<()> {
-        let b: Bundle = crate::json_from_str(text).map_err(|e| e.to_string())?;
+    /// Take up the chat `from` moves here, answering as [`TAKE`] does: refused as [`DIVERGED`] when the copy kept here
+    /// does not continue into it, and done with nothing more to take when this copy took that very move already (its
+    /// answer was lost) and has moved on since: the old host tells its move, and members follow on from here.
+    fn take_up(&mut self, from: KeyId, chat: &str, text: &str, now: i64) -> Result<Value, Refusal> {
+        let b: Bundle = crate::json_from_str(text).map_err(|e| refused(e.to_string()))?;
         if b.saved.roster.chat_id != chat {
-            return Err("that is another chat".into());
+            return Err(refused("that is another chat"));
         }
-        let consent = self.consent.clone().ok_or("no risk notice here")?;
+        let consent = self
+            .consent
+            .clone()
+            .ok_or_else(|| refused("no risk notice here"))?;
         let owner = b.saved.roster.owner().map(|o| o.id.clone());
         if b.saved.roster.team.is_some() && b.team.is_none() {
-            return Err("a team chat comes with its team's chain".into());
+            return Err(refused("a team chat comes with its team's chain"));
+        }
+        if let Some(current) = self.hosted(chat) {
+            if current.took_move(&from, &b.log) {
+                return Ok(json!({ "ok": true, "done": true, "want": [] }));
+            }
+            if !current.takeover_continues(&from, &b.saved.roster, &b.log) {
+                return Err(Refusal::new(
+                    DIVERGED,
+                    "the incoming chat does not continue the copy here",
+                ));
+            }
         }
         let team = (b.saved.roster.team.clone()).zip(b.team);
         let s = HostSession::take_over(self.id.clone(), &consent, b.saved, b.log, now)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| refused(e.to_string()))?;
         // The team before the chat: a chat taken here is never without its team's chain.
         if let Some((tid, entries)) = &team {
-            self.take_team(tid, &owner.unwrap_or_default(), entries)?;
+            (self.take_team(tid, &owner.unwrap_or_default(), entries)).map_err(refused)?;
         }
         // A chat this computer hosted before and moved away from comes back as the new save says.
         if self.hosted(chat).is_some() {
-            self.forget_chat(chat)?;
+            self.forget_chat(chat).map_err(refused)?;
         }
-        self.insert_hosted(s, b.meta)?;
+        self.insert_hosted(s, b.meta).map_err(refused)?;
         if let Some((tid, _)) = team {
             self.team_changed(&tid);
-            self.persist()?;
+            self.persist().map_err(refused)?;
         }
-        Ok(())
+        Ok(self.took(chat))
     }
 
     /// A team chat's chain from the computer it moves from: kept when it checks out whole, is team `tid`'s, names the
@@ -902,7 +1043,22 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         if !active {
             args["retired"] = json!(true);
         }
-        let ok = ask(to, PREPARE, args).map_err(|r| r.message)?;
+        let ok = match ask(to, PREPARE, args.clone()) {
+            Ok(v) => v,
+            Err(r) if active && r.code == "already_hosted" => {
+                let Some(seq) = peers.with_quiet(|m| Ok(m.may_drop_stale(chat, to)))? else {
+                    return Err(r.message);
+                };
+                let mut drop_args = json!({ "chat": chat });
+                if let Some(n) = seq {
+                    drop_args["seq"] = json!(n);
+                }
+                ask(to, DROP, drop_args).map_err(|e| e.message)?;
+                peers.with_quiet(|m| m.clear_move_undone(chat, to))?;
+                ask(to, PREPARE, args).map_err(|e| e.message)?
+            }
+            Err(r) => return Err(r.message),
+        };
         if team && ok["team"] != true {
             return Err("that computer cannot take a team chat yet".into());
         }
@@ -937,7 +1093,14 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
     let n = parts.len();
     for (i, data) in parts.into_iter().enumerate() {
         let args = json!({ "chat": chat, "part": i, "parts": n, "data": data });
-        let took = ask(to, TAKE, args).map_err(|r| r.message)?;
+        let took = match ask(to, TAKE, args) {
+            Ok(took) => took,
+            Err(r) if r.code == DIVERGED => {
+                peers.with(|m| m.host_move_refused(chat, to))?;
+                return Err(r.message);
+            }
+            Err(r) => return Err(r.message),
+        };
         if took["done"] == true {
             // Taken up and stored there (a chat taken before says so at its first part); then the files it lacks,
             // before the move is told, so members that follow find them there.
@@ -972,11 +1135,16 @@ fn ship_files(peers: &Peers, chat: &str, to: KeyId, want: &Value, ask: &mut Ask<
 }
 
 /// The answering side's entry for the `env` channel: `None` for a method that is not a move's.
-pub(crate) fn answer(peers: &Peers, method: &str, args: &Value) -> Option<Result<Value, Refusal>> {
-    if ![PREPARE, TAKE, FILE, TEAM].contains(&method) {
+pub(crate) fn answer(
+    peers: &Peers,
+    from: KeyId,
+    method: &str,
+    args: &Value,
+) -> Option<Result<Value, Refusal>> {
+    if ![PREPARE, TAKE, FILE, DROP, TEAM].contains(&method) {
         return None;
     }
-    let r = peers.with(|m| Ok(m.host_move_answer(method, args, now_ms())));
+    let r = peers.with(|m| Ok(m.host_move_answer(from, method, args, now_ms())));
     Some(r.unwrap_or_else(|e| Err(Refusal::new("unavailable", e))))
 }
 
