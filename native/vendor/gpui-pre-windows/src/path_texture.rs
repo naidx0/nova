@@ -90,7 +90,7 @@ pub(crate) fn texture_bytes(size: (u32, u32)) -> u64 {
 /// The texels to clear before a batch draws, as `[left, top, right, bottom]`; None when the batch fills the texture and
 /// clearing all of it is the same.
 pub(crate) fn clear_rect(texture: (u32, u32), batch_texels: (u32, u32)) -> Option<[i32; 4]> {
-    (batch_texels != texture).then(|| [0, 0, batch_texels.0 as i32, batch_texels.1 as i32])
+    (batch_texels != texture).then_some([0, 0, batch_texels.0 as i32, batch_texels.1 as i32])
 }
 
 /// The path shaders' `PathParams` constant buffer (register b2 in `shaders.hlsl`): 32 bytes, two 16-byte registers.
