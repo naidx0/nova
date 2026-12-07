@@ -1943,7 +1943,7 @@ fn the_team_host_lets_the_computer_a_place_left_go_after_the_hand_over() {
 /// team stays where it runs. Home is asked nothing of it and no team op names home, so the laptop still changes it.
 #[test]
 fn a_team_too_large_to_move_stays_where_it_runs() {
-    let mut r = Rig::new();
+    let r = Rig::new();
     let now = r.now;
     (r.laptop)
         .with(|m| m.team_create("acme", "Acme", now))
