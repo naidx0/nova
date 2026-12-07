@@ -34,7 +34,12 @@ pub struct Result {
     pub meta: SharedString,
     /// The thread item it points at, for scrolling to it.
     pub item: Option<usize>,
+    /// The stored row it points at when that row is not drawn yet (A2): picking it loads the pages up to it.
+    pub row: Option<i64>,
 }
+
+/// How many matches among the rows not drawn yet a search lists.
+const OLDER_HITS: i64 = 50;
 
 // The empty panel hangs this far under the field.
 const EMPTY_TOP: f32 = 120.;
@@ -69,19 +74,19 @@ pub fn scoped_results(items: &[Item], query: &str) -> Vec<Result> {
                     Who::Person { initials, fill, .. } => Hit::Person(initials.clone(), *fill),
                     Who::Pilot(m) => Hit::Pilot(*m),
                 };
-                out.push(Result { face, title: text.into(), meta: format!("{}, {time}", who.name()).into(), item: Some(i) });
+                out.push(Result { face, title: text.into(), meta: format!("{}, {time}", who.name()).into(), item: Some(i), row: None });
             }
             if let Some(b) = brain.as_ref().filter(|b| hit(&b.quote)) {
                 let m = match who {
                     Who::Pilot(m) => *m,
                     _ => Mark::Lead,
                 };
-                out.push(Result { face: Hit::Pilot(m), title: b.quote.clone(), meta: format!("{}, {}", m.name(), b.date).into(), item: Some(i) });
+                out.push(Result { face: Hit::Pilot(m), title: b.quote.clone(), meta: format!("{}, {}", m.name(), b.date).into(), item: Some(i), row: None });
             }
             if let Some(c) = chip.as_ref() {
                 for section in &c.sections {
                     if hit(section) && !docs.iter().any(|r: &Result| r.title == *section) {
-                        docs.push(Result { face: Hit::Doc, title: section.clone(), meta: format!("{}, {}", c.name, c.kind).into(), item: Some(i) });
+                        docs.push(Result { face: Hit::Doc, title: section.clone(), meta: format!("{}, {}", c.name, c.kind).into(), item: Some(i), row: None });
                     }
                 }
             }
@@ -91,9 +96,45 @@ pub fn scoped_results(items: &[Item], query: &str) -> Vec<Result> {
     out
 }
 
-/// Matches of `query` in the thread view `v` shows.
-pub fn thread_results(v: &ThreadView, query: &str, _cx: &App) -> Vec<Result> {
-    scoped_results(&v.model.items, query)
+/// Matches of `query` in the thread view `v` shows: its drawn items, then its stored text rows older than them (A2),
+/// read once per query.
+pub fn thread_results(v: &ThreadView, query: &str, cx: &App) -> Vec<Result> {
+    let mut out = scoped_results(&v.model.items, query);
+    let real = v.model.real.as_ref();
+    let (Some(id), Some(first), Some(api)) = (real.and_then(|r| r.thread_id), real.and_then(|r| r.drawn).and_then(|d| d.older).or(v.from), nova_data::api(cx)) else {
+        return out;
+    };
+    let q = query.trim().to_lowercase();
+    let Some(word) = q.split_whitespace().next() else {
+        return out;
+    };
+    if let Some((k, f, hits)) = v.search_rows.borrow().as_ref() {
+        if *k == q && *f == first {
+            out.extend(hits.iter().cloned());
+            return out;
+        }
+    }
+    let rows = super::real::ui_read(&api, |s| s.thread_text_matches(id, first, word, OLDER_HITS).unwrap_or_default());
+    let (me, mark, now) = (Who::me(), v.base_mark(), nova_data::now_ms());
+    let hits: Vec<Result> = rows
+        .into_iter()
+        .filter_map(|(row, role, body, at)| {
+            // An agent's stored text is its event or its words.
+            let text = crate::json_from_str::<serde_json::Value>(&body).ok().and_then(|j| j.get("delta").and_then(|d| d.as_str()).map(str::to_string)).unwrap_or(body);
+            let l = text.to_lowercase();
+            if !q.split_whitespace().all(|w| l.contains(w)) {
+                return None;
+            }
+            let (face, name) = match (&me, role.as_str()) {
+                (Who::Person { initials, fill, name }, "user") => (Hit::Person(initials.clone(), *fill), name.clone()),
+                _ => (Hit::Pilot(mark), mark.name().into()),
+            };
+            Some(Result { face, title: text.into(), meta: format!("{name}, {}", super::real::day_label(at, now)).into(), item: None, row: Some(row) })
+        })
+        .collect();
+    *v.search_rows.borrow_mut() = Some((q, first, hits.clone()));
+    out.extend(hits);
+    out
 }
 
 /// `text` with each case-insensitive match of the query's words in 600 weight.

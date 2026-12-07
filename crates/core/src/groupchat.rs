@@ -470,6 +470,25 @@ impl Store {
         self.message_authors_in(thread_id, i64::MIN, i64::MAX)
     }
 
+    /// A thread's text messages before message `before` whose body holds `needle` (any case), newest first, at most
+    /// `limit`: (id, role, body, created_at). A chat's search over the rows it has not drawn yet.
+    pub fn thread_text_matches(
+        &self,
+        thread_id: i64,
+        before: i64,
+        needle: &str,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<(i64, String, String, i64)>> {
+        let mut s = self.conn.prepare_cached(
+            "SELECT id,role,body,created_at FROM messages WHERE thread_id=?1 AND id<?2 AND kind='text' \
+             AND instr(lower(body),lower(?3))>0 ORDER BY id DESC LIMIT ?4",
+        )?;
+        let r = s.query_map(params![thread_id, before, needle, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        r.collect()
+    }
+
     /// [`Self::message_authors`] of the messages `from..=to` only: the page of the thread a chat draws.
     pub fn message_authors_in(
         &self,

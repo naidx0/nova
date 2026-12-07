@@ -564,7 +564,12 @@ fn trim(cx: &mut App) {
         s.resting.retain(|_, w| w.upgrade().is_some());
         s.resting.insert(k.clone(), v.downgrade());
         crate::pages::chat::forget_opened(k);
-        v.update(cx, |v, cx| v.trim_to_page(cx));
+        // Only a reader left on the tail: one up the thread comes back to where they were.
+        v.update(cx, |v, cx| {
+            if v.follows_tail() {
+                v.trim_to_page(cx);
+            }
+        });
         over -= 1;
     }
 }
