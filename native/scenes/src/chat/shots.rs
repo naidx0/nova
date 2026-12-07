@@ -472,3 +472,8 @@ pub(crate) fn set_thumb_budget(bytes: usize) {
 pub(crate) fn file_thumbs_len() -> usize {
     FILE_THUMBS.with_borrow(FrameCache::len)
 }
+
+#[cfg(test)]
+pub(crate) fn rev307c_file_thumb_budget(b: usize) {
+    FILE_THUMBS.with_borrow_mut(|c| c.set_budget(b));
+}

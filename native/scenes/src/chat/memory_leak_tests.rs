@@ -563,9 +563,10 @@ fn bot_card_forgets_its_frame_when_it_goes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_decoded_bot_frame_redraws_only_its_card(cx: &mut TestAppContext) {
     cx.update(nova_kit::theme::init);
-    struct Card(Option<super::bot_cards::Frame>);
+    struct Card(Option<super::bot_cards::Frame>, Rc<std::cell::Cell<usize>>);
     impl Render for Card {
         fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            self.1.set(self.1.get() + 1);
             let cards = super::bot_cards::Cards { frame: self.0.clone(), ..Default::default() };
             // As the chat's own Redraw does: the owner and the whole window.
             let redraw: super::bot_cards::Redraw = Rc::new(|w, _| w.refresh());
@@ -586,8 +587,9 @@ fn a_decoded_bot_frame_redraws_only_its_card(cx: &mut TestAppContext) {
         }
     }
     let renders = Rc::new(std::cell::Cell::new(0));
-    let r = renders.clone();
-    let (root, vcx) = cx.add_window_view(|_, cx| Root(cx.new(|_| Card(None)), cx.new(|_| Sibling(r))));
+    let card_renders = Rc::new(std::cell::Cell::new(0));
+    let (r, cr) = (renders.clone(), card_renders.clone());
+    let (root, vcx) = cx.add_window_view(|_, cx| Root(cx.new(|_| Card(None, cr)), cx.new(|_| Sibling(r))));
     let frame = super::bot_cards::Frame { working: true, png: Some(tiny_png(10)), at: "9:41".into(), caption: "Working".into() };
     let card = root.read_with(vcx, |r, _| r.0.clone());
     vcx.update(|window, cx| {
@@ -598,9 +600,152 @@ fn a_decoded_bot_frame_redraws_only_its_card(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     assert!(super::bot_cards::shown_frame("scout").is_none(), "control: nothing decoded yet");
-    let before = renders.get();
+    let (before, card_before) = (renders.get(), card_renders.get());
     vcx.run_until_parked();
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(super::bot_cards::shown_frame("scout").is_some(), "control: the frame decoded");
+    assert_eq!(card_renders.get(), card_before + 1, "the decoded frame did not redraw its own card once");
     assert_eq!(renders.get(), before, "the decoded frame redrew a cached sibling view");
+}
+
+struct Rev307cPic(std::path::PathBuf);
+impl Render for Rev307cPic {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let ws = crate::pages::surfaces::DiskWorkspace::new(self.0.parent().unwrap().to_path_buf());
+        let r = crate::pages::surfaces::files::picture(&ws, self.0.file_name().unwrap().to_str().unwrap());
+        crate::pages::surfaces::files::after_frame(window, cx);
+        div().size_full().children(r.map(|r| gpui::img(r.0).size_full()))
+    }
+}
+struct Rev307cRoot { a: gpui::Entity<Rev307cPic>, busy: gpui::Entity<Rev307cPic>, show_a: bool, cached: bool }
+impl Render for Rev307cRoot {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let a: Option<gpui::AnyElement> = self.show_a.then(|| if self.cached { gpui::AnyView::from(self.a.clone()).cached(gpui::StyleRefinement::default().size_full()).into_any_element() } else { self.a.clone().into_any_element() });
+        div().size_full().flex().child(div().size(gpui::px(100.)).children(a)).child(div().size(gpui::px(100.)).child(self.busy.clone()))
+    }
+}
+
+fn rev307c_run(cx: &mut TestAppContext, tag: &str, cached: bool, hide: bool) -> bool {
+    cx.update(nova_kit::theme::init);
+    let dir = temp_dir(tag);
+    for i in 0..12u8 {
+        std::fs::write(dir.join(format!("p{i}.png")), tiny_png(i + 1)).unwrap();
+    }
+    crate::pages::surfaces::files::set_decoded_budget(32 * 24 * 4);
+    let x = dir.join("p0.png");
+    let (root, vcx) = cx.add_window_view(|_, cx| Rev307cRoot { a: cx.new(|_| Rev307cPic(dir.join("p0.png"))), busy: cx.new(|_| Rev307cPic(dir.join("p1.png"))), show_a: true, cached })
+    ;
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(crate::pages::surfaces::files::rev307c_held(&x), "control: X decoded");
+    let a_alive = root.read_with(vcx, |r, _| r.a.clone());
+    if hide {
+        vcx.update(|window, cx| {
+            root.update(cx, |r, cx| { r.show_a = false; cx.notify(); });
+            window.draw(cx).clear(cx);
+        });
+    }
+    let busy = root.read_with(vcx, |r, _| r.busy.clone());
+    for i in 2..12u8 {
+        let p = dir.join(format!("p{i}.png"));
+        vcx.update(|window, cx| {
+            busy.update(cx, |b, cx| { b.0 = p; cx.notify(); });
+            window.draw(cx).clear(cx);
+        });
+    }
+    let held = crate::pages::surfaces::files::rev307c_held(&x);
+    drop(a_alive);
+    let _ = std::fs::remove_dir_all(&dir);
+    held
+}
+
+/// REV307C: a cached view still alive but out of the tree must not pin its picture.
+#[gpui::test]
+fn rev307c_alive_offtree_cached_view_releases(cx: &mut TestAppContext) {
+    assert!(!rev307c_run(cx, "r3c-cached-off", true, true), "X stayed pinned by an alive, off-tree cached view");
+}
+
+/// REV307C: same for an uncached view.
+#[gpui::test]
+fn rev307c_alive_offtree_plain_view_releases(cx: &mut TestAppContext) {
+    assert!(!rev307c_run(cx, "r3c-plain-off", false, true), "X stayed pinned by an alive, off-tree view");
+}
+
+/// REV307C control: a cached view still in the tree (frame reused) keeps X.
+#[gpui::test]
+fn rev307c_ontree_cached_view_keeps(cx: &mut TestAppContext) {
+    assert!(rev307c_run(cx, "r3c-cached-on", true, false), "X evicted while its cached view is on screen");
+}
+
+/// REV307C: a chip thumbnail drawn by a view that never calls shots::after_frame (doc_chip outside product_files).
+#[gpui::test]
+fn rev307c_file_thumbs_without_after_frame_never_sweep(cx: &mut TestAppContext) {
+    cx.update(nova_kit::theme::init);
+    let dir = temp_dir("r3c-chips");
+    for i in 0..40u8 {
+        std::fs::write(dir.join(format!("c{i}.png")), tiny_png(i)).unwrap();
+    }
+    struct Chips(std::path::PathBuf, u8);
+    impl Render for Chips {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let r = super::shots::file_thumb(&self.0.join(format!("c{}.png", self.1)));
+            div().size_full().children(r.map(|r| gpui::img(ImageSource::Render(r)).size_full()))
+        }
+    }
+    super::shots::rev307c_file_thumb_budget(32 * 24 * 4);
+    let (v, vcx) = cx.add_window_view(|_, _| Chips(dir.clone(), 0));
+    let start = super::shots::file_thumbs_len();
+    for i in 0..40u8 {
+        vcx.update(|window, cx| {
+            v.update(cx, |c, cx| { c.1 = i; cx.notify(); });
+            window.draw(cx).clear(cx);
+        });
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let held = super::shots::file_thumbs_len() - start;
+    // 40 distinct 32x24 pictures, 3 KiB each: far under the 32 MiB budget, so count the sweeps instead.
+    assert!(held <= 2, "held {held} thumbnails over a one-picture budget: FILE_THUMBS never swept");
+}
+
+/// REV307C: a key asked for after the view's after_frame (doc_chip after product_files in one render) is not owned by
+/// that view; once its cached frame is reused, the picture is evicted while on screen.
+#[gpui::test]
+fn rev307c_key_after_after_frame_is_evicted_on_screen(cx: &mut TestAppContext) {
+    cx.update(nova_kit::theme::init);
+    let dir = temp_dir("r3c-order");
+    for i in 0..12u8 {
+        std::fs::write(dir.join(format!("p{i}.png")), tiny_png(i + 1)).unwrap();
+    }
+    struct Two(std::path::PathBuf);
+    impl Render for Two {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let ws = crate::pages::surfaces::DiskWorkspace::new(self.0.clone());
+            let a = crate::pages::surfaces::files::picture(&ws, "p0.png");
+            crate::pages::surfaces::files::after_frame(window, cx);
+            let b = crate::pages::surfaces::files::picture(&ws, "p1.png");
+            div().size_full().children(a.map(|r| gpui::img(r.0).size_full())).children(b.map(|r| gpui::img(r.0).size_full()))
+        }
+    }
+    struct Root(gpui::Entity<Two>, gpui::Entity<Rev307cPic>);
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().size_full().flex().child(div().size(gpui::px(100.)).child(gpui::AnyView::from(self.0.clone()).cached(gpui::StyleRefinement::default().size_full()))).child(div().size(gpui::px(100.)).child(self.1.clone()))
+        }
+    }
+    crate::pages::surfaces::files::set_decoded_budget(32 * 24 * 4);
+    let (root, vcx) = cx.add_window_view(|_, cx| Root(cx.new(|_| Two(dir.clone())), cx.new(|_| Rev307cPic(dir.join("p2.png")))));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    let busy = root.read_with(vcx, |r, _| r.1.clone());
+    for i in 3..12u8 {
+        let p = dir.join(format!("p{i}.png"));
+        vcx.update(|window, cx| {
+            busy.update(cx, |b, cx| { b.0 = p; cx.notify(); });
+            window.draw(cx).clear(cx);
+        });
+    }
+    let (a, b) = (crate::pages::surfaces::files::rev307c_held(&dir.join("p0.png")), crate::pages::surfaces::files::rev307c_held(&dir.join("p1.png")));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(a, "control: the picture asked before after_frame stays");
+    assert!(b, "the picture asked after after_frame was evicted while its cached view is on screen");
 }

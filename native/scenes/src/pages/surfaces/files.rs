@@ -1380,6 +1380,11 @@ fn other(ws: &dyn Workspace, file: &str, cx: &App) -> AnyElement {
 }
 
 #[cfg(test)]
+pub(crate) fn rev307c_held(p: &std::path::Path) -> bool {
+    DECODED.with_borrow(|c| c.get(p).is_some())
+}
+
+#[cfg(test)]
 pub(crate) fn decoded_len() -> usize {
     DECODED.with_borrow(FrameCache::len)
 }
