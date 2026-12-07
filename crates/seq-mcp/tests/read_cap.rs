@@ -61,7 +61,7 @@ fn harness(store: sequence_core::Store) -> Arc<LocalHarness> {
 
 /// Message `i` of the seeded thread: every third one 20 KB, the rest short; each says which it is.
 fn message(i: usize) -> String {
-    let pad = if i % 3 == 0 { 20_000 } else { 300 };
+    let pad = if i.is_multiple_of(3) { 20_000 } else { 300 };
     format!("m{i:03} {}", "x".repeat(pad))
 }
 
