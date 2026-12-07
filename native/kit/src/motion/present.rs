@@ -311,6 +311,17 @@ struct Size {
     /// Opening or shutting since the last toggle, so the content fades with the share showing; a box that only follows
     /// its content's new size keeps what is already on screen whole.
     folding: bool,
+    /// A fold inside it moved on this render.
+    inside: bool,
+    /// A fold inside it moves, or has not yet been measured at rest: the box takes its content's own height, so only
+    /// the inner box moves. Let go once a frame measures the content still with nothing inside moving (a count of
+    /// renders let go early, as a list draws a row twice in a frame it measures).
+    nested: bool,
+}
+
+thread_local! {
+    /// A fold moved while the content around it was built ([`fold_live`]): the fold around it follows at once.
+    static NESTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A box that folds its content away and back: open, its height follows the content's own on [`spring::SIZE`], so a
@@ -351,13 +362,24 @@ pub fn fold_live(id: impl Into<ElementId>, open: bool, live: bool, content: impl
     }
     let drawn = h.map(|h| h.value().max(0.0));
     let mut outer = div().flex().flex_col().overflow_hidden();
+    if !open && drawn.is_none_or(|d| d <= 0.0 || reduce) {
+        return outer.h(crate::units::u(0.0));
+    }
+    // The content first, to learn whether a fold inside it moves; this fold's own move tells the fold around it.
+    let above = NESTED.with(|n| n.replace(false));
+    let body = content(window, cx);
+    let inside = NESTED.with(|n| n.replace(above || moving || n.get()));
+    let follow = state.update(cx, |s, _| {
+        s.inside = inside;
+        s.nested |= inside;
+        s.nested && !s.folding
+    });
     match (drawn, reduce) {
+        // A fold inside it moves: the box is its content's height, so one box moves and this one never trails it.
+        _ if follow && open => {}
         (Some(d), false) => outer = outer.h(crate::units::u(d)),
         _ if !open => outer = outer.h(crate::units::u(0.0)),
         _ => {}
-    }
-    if !open && drawn.is_none_or(|d| d <= 0.0 || reduce) {
-        return outer;
     }
     let probe = canvas(
         move |b, window, cx| {
@@ -367,13 +389,14 @@ pub fn fold_live(id: impl Into<ElementId>, open: bool, live: bool, content: impl
                 let resized = s.width.is_some_and(|was| (was - w).abs() > REST_PX);
                 s.width = Some(w);
                 if s.natural.is_some_and(|n| (n - hgt).abs() <= REST_PX) {
+                    s.nested &= s.inside;
                     return false;
                 }
                 s.natural = Some(hgt);
                 match &mut s.h {
                     None => s.h = Some(Sprung::new(hgt).resting_within(REST_PX)),
                     Some(h) if resized || reduce => h.set(if s.open { hgt } else { 0.0 }),
-                    Some(h) if s.open && live && !s.folding => h.set(hgt),
+                    Some(h) if s.open && (live || s.nested) && !s.folding => h.set(hgt),
                     Some(h) if s.open => h.to(hgt, spring::SIZE),
                     Some(_) => {}
                 }
@@ -391,7 +414,7 @@ pub fn fold_live(id: impl Into<ElementId>, open: bool, live: bool, content: impl
         (Some(d), Some(n)) if moving && folding && n > 0.0 => (d / n).clamp(0.0, 1.0),
         _ => 1.0,
     };
-    outer.child(div().relative().flex_none().opacity(share).child(content(window, cx)).child(probe))
+    outer.child(div().relative().flex_none().opacity(share).child(body).child(probe))
 }
 
 /// [`fold`] always open: a box whose height follows its content's (an expanding card or row, a growing panel).
@@ -740,6 +763,55 @@ mod tests {
         let red = gpui::red();
         let quads = cx.update(|w, _| w.painted_quads());
         quads.iter().filter_map(|q| q.background.as_solid()).filter(|c| (c.h - red.h).abs() < 1e-3 && c.s > 0.9).map(|c| c.a).reduce(f32::min)
+    }
+
+    /// A fold inside a fold (a run's group inside the run's steps).
+    struct Nested {
+        open: bool,
+    }
+
+    impl gpui::Render for Nested {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let open = self.open;
+            let body = move |window: &mut Window, cx: &mut App| {
+                let rows = |_: &mut Window, _: &mut App| div().children((0..4).map(|i| div().h(crate::units::u(30.0)).child(format!("Row {i}")))).into_any_element();
+                div().flex().flex_col().child(div().h(crate::units::u(20.0)).child("Head")).child(fold("nested-inner", open, rows, window, cx).debug_selector(|| "inner-box".into())).into_any_element()
+            };
+            div().size_full().flex().flex_col().child(fold("nested-outer", true, body, window, cx).debug_selector(|| "outer-box".into()))
+        }
+    }
+
+    /// A fold opening inside an open fold: the outer box takes each height the inner one reaches as it moves, so one
+    /// box moves and the outer never trails it on a spring of its own (clipping the inner rows as it caught up). Control:
+    /// half way the inner box is part open; at rest nothing asks for a frame.
+    #[gpui::test]
+    fn a_fold_inside_a_fold_moves_once(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init);
+        let (view, cx) = cx.add_window_view(|_, _| Nested { open: false });
+        let t0 = Instant::now();
+        at(t0, 0);
+        frame(cx);
+        frame(cx);
+        let h = |cx: &mut gpui::VisualTestContext, sel: &'static str| f32::from(cx.debug_bounds(sel).expect("drawn").size.height);
+        assert!((h(cx, "outer-box") - 20.0).abs() < 0.5, "control: shut, the outer box is its head");
+        view.update(cx, |v, cx| {
+            v.open = true;
+            cx.notify();
+        });
+        frame(cx);
+        for ms in [30, 60, 120] {
+            at(t0, ms);
+            frame(cx);
+            let (inner, outer) = (h(cx, "inner-box"), h(cx, "outer-box"));
+            assert!(inner > 1.0 && inner < 119.0, "control: {ms} ms in the inner box is part open: {inner}");
+            assert!((outer - (20.0 + inner)).abs() < 0.5, "{ms} ms in the outer box holds the head and the inner box as it is: {outer} for {inner}");
+        }
+        at(t0, 2000);
+        frame(cx);
+        frame(cx);
+        assert!((h(cx, "outer-box") - 140.0).abs() < 0.5, "open: the head and four rows");
+        assert_eq!(frame(cx), 0, "at rest it asks for no frame");
+        set_virtual_now(None);
     }
 
     /// DECISIONS, Motion: "something already on screen never fades out and back": an open box that grows
