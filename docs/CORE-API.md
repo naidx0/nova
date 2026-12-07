@@ -4575,8 +4575,18 @@ with `host_moved` instead. What the owner said and shared before the move stays 
 owner's `earlier` keys with the range of log entries it held, so a history page from the new host shows the owner's
 entries from before the move and the new host counts the files they shared as its own, while an entry a key signed for
 a place outside the ranges it held is refused as any stranger's. Members fetch the owner's files from the new host as before; only the
-owner's files ship, since a file a member added is served only until its host restarts (an announcement alone is no
-proof after one). A team chat moves when this computer runs its team (the person owns it). The retirement first checks
+owner's files ship, since a member's file is on the member's computer. After a move here or a restart, a host serves a
+member's file again once it has pulled the bytes from that member anew (`HostSession::reverify_from`, when the member
+says Hello) and checked them chunk by chunk and whole against the announcement: it asks only a key that signed the
+announcement for that member (`Person::spoke_with` at the announcement's log entry), so neither another member nor a
+new key given the same member id is asked, and chunks it did not ask for are dropped. A file whose bytes this chat had
+checked (`HostSaved::checked`) and that the host still holds under its hash serves again at the first such Hello
+without a pull; a hash cached on this computer for another chat is never proof. It pulls `MAX_UPLOADS_PER_MEMBER` at a
+time, within half the in-flight budget (`InFlightBlobBudget::reserve_background`), and starts the next as each ends, so
+every file the member shared comes back; a new file that member shares meanwhile takes the place of their newest such
+pull, which waits its turn. A member asked for a file it shared and no longer has answers `BlobCancel` (any other hash, nothing) and the pull ends at once;
+one that fails is not asked of that key again until its next Hello, and one that gives up unanswered sends the member
+no `BlobCancel`, so it keeps its copy for that Hello. A team chat moves when this computer runs its team (the person owns it). The retirement first checks
 that the team would take the team op `move_host` naming the new host (a refusal changes nothing), and the save carries
 the team's chain as it stands. The new host takes the chain before the chat: kept when it verifies whole, names the
 chat's owner at the new host or at another of the person's computers, and is the chain it holds or ahead of it. The
