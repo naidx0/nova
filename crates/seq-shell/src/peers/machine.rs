@@ -760,9 +760,25 @@ impl Machine {
         self.kept.clear();
         self.addr = None;
         self.restore_addrs();
+        self.restore_host_addrs();
         self.reopen_channels()?;
         self.sync_links();
         Ok(())
+    }
+
+    /// The network has just started and knows no one: each joined chat's host that a move named an address for goes
+    /// back in (a computer this one may never have met, so no other address of it is kept).
+    fn restore_host_addrs(&self) {
+        for j in self.joined.values() {
+            let (host, roster) = (j.s.host(), j.s.roster());
+            let moved_here = roster.is_some_and(|r| r.owner().is_some_and(|o| o.key == host));
+            if let Some(a) = roster
+                .and_then(|r| r.host_addr.clone())
+                .filter(|_| moved_here)
+            {
+                self.net.add_addr(host, a);
+            }
+        }
     }
 
     /// Whether the network runs (it starts when the person first uses peer chats).
@@ -2872,6 +2888,7 @@ impl Machine {
         let mut history: Vec<(u64, String)> = vec![];
         let mut ended = None;
         let mut declined = false;
+        let mut followed = false;
         for ev in evs {
             match ev {
                 MemberEvent::Welcome { epoch } => {
@@ -3105,10 +3122,17 @@ impl Machine {
                         json!({ "chat_id": chat, "hash": hash, "detail": peer_blob_failure_detail(&detail) }),
                     );
                 }
-                MemberEvent::HostFollowed { host } => self.emit(
-                    "peer://host_moved",
-                    json!({ "chat_id": chat, "host": host }),
-                ),
+                MemberEvent::HostFollowed { host, addr } => {
+                    // The new host may be a computer this one never met: the move says where it is.
+                    if let Some(a) = addr.filter(PeerAddr::valid) {
+                        self.net.add_addr(host, a);
+                    }
+                    followed = true;
+                    self.emit(
+                        "peer://host_moved",
+                        json!({ "chat_id": chat, "host": host }),
+                    )
+                }
                 MemberEvent::Ended { why } => {
                     ended = Some(why.clone());
                     self.device_chat_ended(chat);
@@ -3140,7 +3164,8 @@ impl Machine {
             let _ = self.forget_chat(chat);
             return;
         }
-        if let Some(Ended::Removed | Ended::Deleted) = ended {
+        // A chat that ended lets its host go; one that followed its owner keeps the new host instead of the old.
+        if followed || matches!(ended, Some(Ended::Removed | Ended::Deleted)) {
             self.sync_links();
         }
     }

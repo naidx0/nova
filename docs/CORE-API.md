@@ -2356,16 +2356,18 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 // project: the display name (the folder's name, else the chat's title), never the path; released: prompts started now.
 
 // PeerMember (people and agents; agents carry the payer computed locally by billing_owner)
-{ "id": "ana", "kind": "person", "name": "Ana", "role": "member", "key": "<64 hex>", "fingerprint": "...", "online": true,
-  "rung": "direct", "mode": "auto", "mode_set": true, "me": false, "guest": false }
+{ "id": "ana", "kind": "person", "name": "Ana", "role": "member", "key": "<64 hex>", "earlier": [], "fingerprint": "...",
+  "online": true, "rung": "direct", "mode": "auto", "mode_set": true, "me": false, "guest": false }
 { "id": "codex", "kind": "agent", "name": "Codex", "agent": "codex", "origin": { "how": "local_of", "owner": "ana" }, "billed_to": "ana",
   "owner": "ana", "owner_name": "Ana", "owner_chip": true, "pilot": null }
 // `pilot`: null, or the PilotCard its owner shared (`peer_share_pilot`): { "id": "juniper", "role": "Reviews pull requests",
 // "color": "#3366FF" } (`role` one plain line of at most 120 characters, `color` `#RRGGBB`; either is left out when empty).
 // The id is the Pilot's on its owner's machine and only that machine resolves it.
 // A person's `mode` is the one their prompts run with on the owner's agents (null for the chat's owner); `mode_set`
-// false means none was set (the fallback, "ask"); `me` marks this machine's person; `guest` a person this machine
-// does not trust (not a friend, teammate or own computer, in a chat that is not a team's): their prompts to its agents wait; a person's `rung` is the
+// false means none was set (the fallback, "ask"); `earlier`: the keys the person's chat moved away from (`move_host`), so
+// someone who knows them by an older computer's key still does; `me` marks this machine's person (its key, or one of
+// their `earlier` keys: on the computer a chat moved away from, the owner is still this person); `guest` a person this
+// machine does not trust (not a friend, teammate or own computer, in a chat that is not a team's): their prompts to its agents wait; a person's `rung` is the
 // `PeersStatus` rung of this machine's link to theirs (null when not connected, and for `me`). Agents come grouped by owner (the chat
 // owner's first); `owner_chip` says when the chat shows whose it is (its owner is not the chat's owner, or another agent
 // runs the same provider).
@@ -2423,7 +2425,10 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 // history page as live, and in none outside them. The owner's `key_from` (absent: 0) is this move's entry: the new key
 // speaks for them from there on, never for entries before it, so a key the chat comes back to never speaks for the
 // entries another of their computers held. The host logs it, then retires pointing at `key`. In a team chat the team's
-// chain names `key` for the owner too (the team op `move_host`; Moving the host says when).
+// chain names `key` for the owner too (the team op `move_host`; Moving the host says when). Optional
+// `"addr": { "relay": "https://…", "direct": ["ip:port"] }`: where the computer that holds `key` said it can be reached;
+// the roster keeps it as `host_addr` (an invalid one as none), and a member follows the new host with it, since it may
+// never have met that computer.
 
 // Access: { "history": true, "mode": "auto" }. `mode` (optional; "ask" | "auto" | "skip") is the chat owner's
 // choice only: in an admission (`admit`, `add_known`, a team `add`), in `set_access` (absent: keep the person's mode, so an
@@ -4524,8 +4529,11 @@ is none, "Your other computers are not connected on this one yet." before the ch
 **Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
 chat with other people this computer hosts moves there (never a link's chat, `dev-…`; a team chat as below). Three calls
 on this channel, answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }`
-answers `{ ok: true, team: true }` when the new host can take the chat (refused without the risk notice acknowledged
-there, when it is a member of the chat, or when it runs the chat already; `team`: it takes a team chat's chain too, and a
+answers `{ ok: true, team: true, addr }` (`addr`: where the new host can be reached now) when the new host can take the
+chat (refused when it is a member of the chat, or when it runs the chat already, and without the risk notice
+acknowledged there unless it is the host the person picked (`device_host`): then the yes the person gave on the asking
+computer, which hosts the chat, counts there too, and it signs its own record of it (`Machine::acknowledge`) before it
+answers, so a move never waits on a notice nothing on that computer shows; `team`: it takes a team chat's chain too, and a
 team chat goes only to a computer that says so; a team chat's move going on asks again with `retired: true`, answered
 `{ ok: true, team: true }` whether that computer took the chat or not, and ships nothing to one that does not say
 `team`, since it may run an older build by now), `host_move_take { chat, part, parts, data }` carries the retired chat's
@@ -4539,8 +4547,9 @@ carries each one's bytes as base64 in the same pieces, answering `{ ok: true, do
 checks them against the file's hash and keeps them (`HostSession::take_file`), and a file it does not lack answers
 `done: true` at once. The answering computer buffers parts of at most four chats at once (a file counts as its chat) and refuses past that. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
 roster snapshot included, fits in the parts (at most 1024) and that the owner's files it keeps come to at most 256 MiB
-(what a host keeps of one chat in memory), and prepare is asked (a refusal of any changes nothing), then, while the picked
-host is still that computer, the old host logs `move_host` held from the members (`HostSession::move_host`, kept as
+(what a host keeps of one chat in memory), and prepare is asked (a refusal of any changes nothing), then, while the move
+is still due to that computer, the old host logs `move_host` (with the `addr` prepare answered, else the last one that
+computer gave) held from the members (`HostSession::move_host`, kept as
 `HostSaved::moving`) and stores the chat retired (from here it never sequences again, so there is never a second active
 host; a save too large with its move or a store that fails takes the move back in memory, so the chat is not retired and
 nothing ships), then the save ships with the move last (`HostSession::move_save`) until
@@ -4559,7 +4568,9 @@ started or waiting to start, including a prompt held only because this machine c
 runs in; it moves at the next pass after. A retired host never releases a held prompt or opens a run stream, so nothing starts there after the move. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
 welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A member follows when the
 roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
-key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat
+key from its place in the log, with its replay marks, and resends what the old host refused. A member may never have met
+the new host (a friend of the owner's old computer only): it dials it at the roster's `host_addr`
+(`MemberEvent::HostFollowed`'s `addr`), given back to its network each time the app starts. An older build ends the chat
 with `host_moved` instead. What the owner said and shared before the move stays theirs: the old key is kept among the
 owner's `earlier` keys with the range of log entries it held, so a history page from the new host shows the owner's
 entries from before the move and the new host counts the files they shared as its own, while an entry a key signed for

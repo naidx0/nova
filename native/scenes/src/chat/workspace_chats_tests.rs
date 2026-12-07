@@ -80,7 +80,7 @@ fn a_channel_made_in_personal_stays_in_personal(cx: &mut TestAppContext) {
 fn a_peer_chats_settle_is_kept_across_rebuilds() {
     use crate::pages::foundations::sidebar_menu::settle_store;
     let api = nova_data::testing::boot_temp("peer-settle").api;
-    let chat = || nova_data::peers::Chat { chat_id: "c1".into(), title: "planning".into(), role: "host".into(), link: "online".into() };
+    let chat = || nova_data::peers::Chat { chat_id: "c1".into(), title: "planning".into(), role: "host".into(), link: "online".into(), moved_to: String::new() };
     settle_store(&api, "peer:c1", true).unwrap();
     assert!(crate::real::peer_row_in(&api, chat(), None, None).settled(), "the rebuilt row reads settled");
     settle_store(&api, "peer:c1", false).unwrap();

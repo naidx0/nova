@@ -665,6 +665,11 @@ impl Nova {
             }
         }
         if route == self.route {
+            // Pressed inside a sheet (a friend's Message in People) for what is open under it: no route change closes
+            // the sheet, so it goes here, or it stays over the place it just opened.
+            if nova_kit::overlays::open_id(cx).as_deref() == Some(pages::modal::ID) {
+                nova_kit::overlays::close_all(window, cx);
+            }
             // The open thread's own row, pressed again (Pointcast 08: the app reopens on it, box focused): the press
             // gave the row the keyboard and the route stays, so nothing else hands it back to the box.
             if let Some(key) = shown_thread(&route, cx).filter(|_| nova_kit::overlays::open_id(cx).is_none()) {

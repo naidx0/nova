@@ -45,6 +45,9 @@ impl Rig {
             net,
             others: vec![],
         };
+        // Bo reaches only computers he was given an address for, as on a real network: the laptop's comes with its
+        // friend code, home's only with the move.
+        r.net.by_address(r.bo.key());
         r.circle();
         r.friends();
         r.laptop
@@ -379,6 +382,55 @@ fn a_chat_moves_to_the_host_and_the_friend_in_it_follows() {
         .with_quiet(|m| Ok((m.identity().clone(), m.consent.clone().unwrap())))
         .unwrap();
     HostSession::restore(id, &consent, saved.0, saved.1, r.now).expect("home restores the chat");
+}
+
+/// Nobody acknowledged the shared chats notice on home: until the person picks it as the host it refuses a chat, and
+/// once picked it takes the chat on the yes they gave on the laptop (which hosts it), with its own signed record, so
+/// the move never waits on a notice nothing shows.
+#[test]
+fn a_host_picked_without_the_notice_takes_the_chat_on_the_yes_given_where_it_ran() {
+    let r = Rig::new();
+    r.home
+        .with_quiet(|m| {
+            m.consent = None;
+            Ok(())
+        })
+        .unwrap();
+    let asked = answer(&r.home, PREPARE, &json!({ "chat": CHAT })).unwrap();
+    assert!(asked.is_err(), "not the host: {asked:?}");
+    assert!(!r.home.with_quiet(|m| Ok(m.consented())).unwrap());
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    let (key, consent) = (r.home)
+        .with_quiet(|m| Ok((m.key(), m.consent.clone())))
+        .unwrap();
+    assert_eq!(consent.map(|c| c.machine), Some(key), "home's own record");
+}
+
+/// After the move the laptop still reads the owner as its own person (what they wrote there is this person's), and
+/// every list of the chat's people names the key the owner had before, so a friend who knows them by it still does.
+#[test]
+fn the_owner_stays_this_person_on_the_computer_the_chat_left() {
+    let mut r = Rig::new();
+    let key = |p: &Peers| p.with_quiet(|m| Ok(m.key())).unwrap();
+    let (home, laptop) = (key(&r.home), key(&r.laptop));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(CHAT).is_some_and(|s| s.host() == home)
+    });
+    let owner = |people: Vec<Value>| people.into_iter().find(|p| p["role"] == "owner").unwrap();
+    let on_laptop = owner(r.laptop.with_quiet(|m| m.members(CHAT)).unwrap());
+    assert_eq!(
+        (&on_laptop["key"], &on_laptop["earlier"], &on_laptop["me"]),
+        (&json!(home), &json!([laptop]), &json!(true))
+    );
+    let on_bo = owner(r.bo.members(CHAT).unwrap());
+    assert_eq!(
+        (&on_bo["key"], &on_bo["earlier"], &on_bo["me"]),
+        (&json!(home), &json!([laptop]), &json!(false))
+    );
 }
 
 #[test]
@@ -1526,4 +1578,42 @@ fn an_unpersisted_team_move_is_not_sent_before_it_is_stored() {
     r.until("home receives the team once stored", |r| {
         place(&r.home) == Some(home)
     });
+}
+
+/// The app of machine `m` quits and starts again on the same store and key.
+fn start_again(m: &mut Machine, net: &MemNetwork, name: &str, now: i64) -> R<()> {
+    use seq_peer::id::KeyVault as _;
+    m.shutdown();
+    let vault = MemVault::default();
+    vault.store(seq_peer::id::MACHINE_KEY_LABEL, &m.identity().secret_seed())?;
+    let db = std::mem::replace(&mut m.db, PeerDb::memory()?);
+    let net = net.clone();
+    let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
+    *m = Machine::with_db(db, &vault, name, f, now)?;
+    Ok(())
+}
+
+/// Bo's app starts again after the move, with the laptop gone for good: his network has forgotten every address, and
+/// he still reaches home, which he never met, from where the move said it is.
+#[test]
+fn the_friend_still_reaches_the_new_host_after_starting_again() {
+    let mut r = Rig::new();
+    let key = |p: &Peers| p.with_quiet(|m| Ok(m.key())).unwrap();
+    let (home, laptop) = (key(&r.home), key(&r.laptop));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(CHAT).is_some_and(|s| s.host() == home)
+    });
+    r.run(10);
+    r.net.cut(laptop, r.bo.key());
+    start_again(&mut r.bo, &r.net, "Bo", r.now).unwrap();
+    let head = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+            .unwrap()
+    };
+    let moved = head(&r.home);
+    r.bo.send(CHAT, "after a restart", &[], None, r.now)
+        .unwrap();
+    r.until("home logs Bo's message", |r| head(&r.home) > moved);
 }

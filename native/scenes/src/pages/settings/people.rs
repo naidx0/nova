@@ -7,6 +7,7 @@ use gpui::{div, AnyElement, App, AppContext, Div, Entity, Focusable, Interactive
 use nova_data::peers::{self, Chat, Code, Invitation, Join, Leads, Person, Preview};
 use nova_data::seq_shell::peers::devices::DeviceJoin;
 use nova_data::seq_shell::peers::host::ON_HOST;
+use nova_data::seq_shell::peers::views;
 use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
 use nova_data::{AppEvent, Peers};
 use nova_kit::controls::{dialog, Button, ButtonKind, PillSize, TextField, Toggle};
@@ -692,10 +693,20 @@ fn notice(cx: &App) -> Div {
     div().px(u(sp_7)).py(u(sp_6)).child(text)
 }
 
+/// What a chat row says under its title: where it runs, for a chat moved from here to another of this person's
+/// computers (named as `devices`, key and name, names them), else its host link state.
+fn chat_sub(c: &Chat, devices: &[(String, String)]) -> String {
+    if !c.moved_to.is_empty() {
+        let name = devices.iter().find(|(k, _)| *k == c.moved_to).map(|(_, n)| views::isolate(&views::clean_name(n, "Unnamed", 32)));
+        return format!("Runs on {}", name.as_deref().unwrap_or("another computer"));
+    }
+    if c.role == "host" { format!("Hosted here, {}", c.link) } else { c.link.clone() }
+}
+
 /// A chat row: its title, host link state, chevron into the thread.
-fn chat_row(i: usize, c: &Chat, cx: &App) -> AnyElement {
+fn chat_row(i: usize, c: &Chat, devices: &[(String, String)], cx: &App) -> AnyElement {
     let key = crate::chat::peer::key_of(&c.chat_id);
-    let sub = if c.role == "host" { format!("Hosted here, {}", c.link) } else { c.link.clone() };
+    let sub = chat_sub(c, devices);
     div()
         .debug_selector(move || format!("peer-chat-{i}"))
         .child(
@@ -978,14 +989,16 @@ fn share(cx: &mut App) -> Div {
             overlays::toast(Toast::done("Copied"), cx);
         });
         let until = nova_data::local_time(c.expires_at).map(|(.., h, m)| crate::pages::home::platform::clock(h, m)).unwrap_or_default();
-        col = col.child(
+        // The handle carries the code too, so a scripted run can read it (`note`).
+        let drawn = format!("people-code-value:{}", c.code);
+        col = col.child(div().debug_selector(move || drawn).child(
             row("people-code", c.code).flush()
                 .role(Role::BODY)
                 .sub(format!("Works once, until {until} tomorrow"))
                 .right(div().debug_selector(|| "people-code-link".into()).child(mono(c.link, 12., t.text2)))
                 .right(copy)
                 .last(true),
-        );
+        ));
     }
     col
 }
@@ -1205,7 +1218,7 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let p = node(cx);
     // A chat that is only you and a friend is theirs: their row's Message opens it, so it is not a shared chat here.
     let chats: Vec<Chat> = match &p {
-        Some(p) => chats.into_iter().filter(|c| peers::dm_partner(p, c).is_none_or(|k| !friends.iter().any(|f| f.key == k))).collect(),
+        Some(p) => chats.into_iter().filter(|c| !peers::dm_partner(p, c).iter().any(|k| friends.iter().any(|f| &f.key == k))).collect(),
         None => chats,
     };
     let mut page = div().flex().flex_col().gap(u(sp_8));
@@ -1297,8 +1310,12 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         return page;
     }
     let mut chats_sec = open_section("Shared chats", None, cx);
+    let devices: Vec<(String, String)> = match chats.iter().any(|c| !c.moved_to.is_empty()) {
+        true => nova_data::api(cx).and_then(|a| a.devices_list().ok()).map(|l| l.devices.into_iter().map(|d| (d.key, d.name)).collect()).unwrap_or_default(),
+        false => vec![],
+    };
     for (i, c) in chats.iter().enumerate() {
-        chats_sec = chats_sec.child(chat_row(i, c, cx));
+        chats_sec = chats_sec.child(chat_row(i, c, &devices, cx));
     }
     page.child(chats_sec)
 }
@@ -1323,6 +1340,17 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
+
+    /// A chat that moved from here to another of this person's computers names where it runs, not this computer's link.
+    #[test]
+    fn a_moved_chat_row_says_where_it_runs() {
+        let chat = |role: &str, moved_to: &str| Chat { chat_id: "c1".into(), title: "Launch".into(), role: role.into(), link: "online".into(), moved_to: moved_to.into() };
+        let devices = [("aa11".to_string(), "Studio PC".to_string())];
+        assert_eq!(chat_sub(&chat("host", "aa11"), &devices), "Runs on Studio PC");
+        assert_eq!(chat_sub(&chat("host", "ff99"), &devices), "Runs on another computer", "a computer not listed here");
+        assert_eq!(chat_sub(&chat("host", ""), &devices), "Hosted here, online");
+        assert_eq!(chat_sub(&chat("member", ""), &devices), "online");
+    }
 
     const T0: i64 = 1_792_600_000_000;
 
@@ -1502,6 +1530,34 @@ mod tests {
         });
         assert!(peers::invited(&p, &chat).is_empty());
         assert_eq!(vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).as_deref(), Some(chat.as_str()), "still the one chat");
+    }
+
+    /// Message pressed in the People sheet for the chat already open under it changed no route, so the sheet stayed up
+    /// over the chat and the press seemed to do nothing: the sheet goes and the chat shows.
+    #[gpui::test]
+    fn message_in_the_people_sheet_shows_the_chat_open_under_it(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "message-sheet", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let root = nova_data::testing::TestDir::new(format!("nova-people-message-sheet-{}", std::process::id()));
+        let mut bo = other(&net, root.path(), "Bo");
+        befriend(&p, &mut bo, cx);
+        let key = bo.m.key().to_hex();
+
+        let (nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::NewThread, Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| message(&key, "Bo", w, cx));
+        vcx.run_until_parked();
+        assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Dm(crate::real::person_key(&key).into()), "the chat with Bo is open");
+        vcx.update(|w, cx| nova.update(cx, |v, cx| v.go_to(Route::SettingsPage("people".into()), w, cx)));
+        vcx.run_until_parked();
+        assert_eq!(vcx.update(|_, cx| overlays::open_id(cx)).as_deref(), Some(crate::pages::modal::ID), "People opens as a sheet");
+        let pill = vcx.debug_bounds("friend-message-0").expect("the friend's Message");
+        vcx.simulate_click(pill.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Dm(crate::real::person_key(&key).into()), "the chat with Bo opens");
+        assert_eq!(vcx.update(|_, cx| overlays::open_id(cx)), None, "and the sheet goes, so the chat shows");
     }
 
     /// Messaging a friend once listed a thread named after them under Threads, beside their

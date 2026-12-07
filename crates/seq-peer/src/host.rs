@@ -31,7 +31,7 @@ use crate::stream::{
     Accepted, Flow, Out, PeerOutcome, StreamConfig, StreamCursor, StreamReceiver, Streamer,
 };
 use crate::team::{chat_permitted, Team, TeamRole};
-use crate::transport::{LinkEvent, Received, Route, Transport, TransportError};
+use crate::transport::{LinkEvent, PeerAddr, Received, Route, Transport, TransportError};
 use crate::wire::{
     has_unicode_tag_chars, places_shape_ok, valid_emoji, ApprovalNotice, ApprovalRecord,
     CallAttribution, DocCursor, DocUpdate, Frame, HoldWhy, MessageKind, Opened, Payload,
@@ -3712,13 +3712,19 @@ impl HostSession {
     /// chat is retired here at once (it sequences nothing more) and its move entry waits out of the log until
     /// [`HostSession::release_move`], once the new host has taken up [`HostSession::move_save`]. Until then
     /// [`HostSession::undo_move`] takes it back: no member followed, so a copy the new host took reaches nobody.
-    pub fn move_host(&mut self, key: KeyId, now: i64) -> Result<Vec<Change>, Denied> {
+    pub fn move_host(
+        &mut self,
+        key: KeyId,
+        addr: Option<PeerAddr>,
+        now: i64,
+    ) -> Result<Vec<Change>, Denied> {
         if self.state != HostState::Active {
             return Err(Denied::ChatDeleted);
         }
         let (before, own_seq, me) = (self.roster.clone(), self.own_seq, self.key());
-        let op = MemberOp::MoveHost { key };
+        let op = MemberOp::MoveHost { key, addr };
         let host_seq = self.head + 1;
+        // As the entry at `host_seq`: the old key stays the owner's in the log before it.
         let changes = self.roster.apply_at(&me, &op, now, host_seq)?;
         let entry = self.seal(Frame::MemberOp { op }, true, now).and_then(|e| {
             let entry = Box::new(e);
@@ -4246,7 +4252,7 @@ impl HostSession {
             .and_then(|inner| inner.verify().ok())
             .is_some_and(|o| {
                 o.key == old
-                    && matches!(o.payload.frame, Frame::MemberOp { op: MemberOp::MoveHost { key } } if key == me)
+                    && matches!(o.payload.frame, Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me)
             });
         if !moved {
             return Err(RestoreError::Log(
@@ -4311,7 +4317,7 @@ impl HostSession {
                 .and_then(|inner| inner.verify().ok())
                 .is_some_and(|o| {
                     o.key == me
-                        && matches!(o.payload.frame, Frame::MemberOp { op: MemberOp::MoveHost { key } } if Some(key) == to)
+                        && matches!(o.payload.frame, Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if Some(key) == to)
                 });
             if !held {
                 return Err(RestoreError::Log(

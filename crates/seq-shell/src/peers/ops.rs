@@ -1581,11 +1581,16 @@ impl Machine {
             .iter()
             .map(|p| {
                 let owner = p.role == seq_peer::Role::Owner;
+                // `earlier`: keys the person's chat moved away from. One of them this computer's: the chat moved from
+                // here to another computer of this person's, so the person is still the one here.
+                let earlier: Vec<KeyId> = p.earlier.iter().map(|e| e.key).collect();
+                let me = p.key == self.key() || earlier.contains(&self.key());
                 json!({ "id": p.id, "kind": "person", "name": p.name, "role": p.role, "key": p.key,
+                "earlier": earlier,
                 "fingerprint": p.key.fingerprint(), "online": p.key == self.key() || connected.contains(&p.key),
                 "rung": peers.iter().find(|x| x.key == p.key).and_then(|x| x.rung),
                 "access": p.access, "mode": (!owner).then(|| roster.mode_of(&p.id)),
-                "mode_set": p.access.mode.is_some(), "me": p.key == self.key(), "guest": guest(&p.key),
+                "mode_set": p.access.mode.is_some(), "me": me, "guest": guest(&p.key),
                 "tier": self.tiers.get(&p.key) })
             })
             .collect();

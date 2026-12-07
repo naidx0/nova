@@ -1026,6 +1026,32 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // A group chat the person moved to their other computer, on the computer it left: one card says where it runs.
+    Scene {
+        id: "peer-moved-away",
+        name: "peer-moved-away",
+        route: || {
+            crate::chat::peer::stage(crate::chat::peer::moved_away_fixture());
+            Route::Channel("peer:c2".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // The same chat on a friend's computer once the owner moved it (`peer://host_moved`): it goes on.
+    Scene {
+        id: "peer-host-moved",
+        name: "peer-host-moved",
+        route: || {
+            crate::chat::peer::stage(crate::chat::peer::host_moved_fixture());
+            Route::Channel("peer:c2".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // 1234: the sidebar head's back and forward chevrons, back live (the history holds Home), forward dimmed.
     Scene {
         id: "h1234",

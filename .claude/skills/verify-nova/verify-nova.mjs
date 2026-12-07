@@ -10,8 +10,9 @@
 //   node .claude/skills/verify-nova/verify-nova.mjs cleanup <run>         stops what the run started, removes its world, keeps evidence
 //   node .claude/skills/verify-nova/verify-nova.mjs run <script.txt> [launch options] [--timeout <s>]   all of the above in order
 //   node .claude/skills/verify-nova/verify-nova.mjs list                  this checkout's runs and their state
-//   node .claude/skills/verify-nova/verify-nova.mjs pair <a.txt> <b.txt> [launch options] [--timeout <s>]
-//                                                         two computers linked (by a fake GitHub account or a code), offline
+//   node .claude/skills/verify-nova/verify-nova.mjs pair <a.txt> <b.txt> [<c.txt>] [launch options] [--timeout <s>]
+//                                                         two computers linked (by a fake GitHub account or a code), offline;
+//                                                         a third script runs a third computer on the same relay
 //
 // Every run lives in <root>/<run>/: world/ (profile, data, home, fake CLIs; removed by cleanup) and evidence/ (kept).
 // <root> is $VERIFY_NOVA_ROOT, else target/verify-nova in this checkout. Exit 0 ok, 1 a check or step failed,
@@ -46,6 +47,8 @@ const READY = /first_frame_ms_since_process_start=/;
 export const DEVICE_NAME = WIN ? "Desk PC" : process.platform === "darwin" ? "Studio Mac" : "Build Box";
 // A paired run's second computer: another made-up name, so each window's Devices tells the two apart.
 export const SECOND_NAME = WIN ? "Studio PC" : process.platform === "darwin" ? "Desk Mac" : "Spare Box";
+// A trio's third computer (`pair a b c`): someone else's, so a chat between two people has its own name too.
+export const THIRD_NAME = WIN ? "Home PC" : process.platform === "darwin" ? "Home Mac" : "Home Box";
 
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26, ...opts });
 const say = (s) => console.log(s);
@@ -549,7 +552,7 @@ export const fillPair = (text, relay, share) => text.replaceAll("$RELAY", relay)
  *  account, each running its script (`$RELAY` in it is the relay's address). Fails on any request for a host that is
  *  not this machine, from either world. Every process it started is stopped in the end. */
 async function pair(scripts, o) {
-  if (scripts.length !== 2) die("pair needs two scripts: the first computer's and the second's", 2);
+  if (scripts.length !== 2 && scripts.length !== 3) die("pair needs two scripts (the first computer's and the second's) or three", 2);
   for (const s of scripts) settledOrDie(s);
   if (!doctor()) die("doctor failed: fix the build (`build`) before driving it");
   if (!exists(RELAY)) die(`no local relay at ${RELAY}: run \`build\``);
@@ -570,11 +573,13 @@ async function pair(scripts, o) {
     const share = path.join(ev, "share");
     fs.mkdirSync(share);
     const cage = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"].flatMap((k) => [`${k}=${gh.url}`, `${k.toLowerCase()}=${gh.url}`]);
-    for (const [i, device] of [DEVICE_NAME, SECOND_NAME].entries()) {
+    for (const [i, device] of [DEVICE_NAME, SECOND_NAME, THIRD_NAME].slice(0, scripts.length).entries()) {
       const script = path.join(ev, `script-${i + 1}.txt`);
       fs.writeFileSync(script, fillPair(fs.readFileSync(scripts[i], "utf8"), relay.url, share));
       // The update check reads its feed from the fake GitHub too, so it stays on this machine.
-      const env = [...o.env, `COMPUTERNAME=${device}`, `SEQUENCE_GITHUB_API=${gh.url}`, `SEQUENCE_UPDATE_FEED=${gh.url}/repos/example/app/releases`, `SEQUENCE_TEST_RELAY_CA=${ca}`, ...cage, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1"];
+      // The person's name is the system user's (`Api::user_name`): the owner's two computers are one made-up person,
+      // a third is someone else, so no shot shows the real one.
+      const env = [...o.env, `COMPUTERNAME=${device}`, `USERNAME=${i < 2 ? "Ana Ruiz" : "Sam Ortiz"}`, `USER=${i < 2 ? "Ana Ruiz" : "Sam Ortiz"}`, `SEQUENCE_GITHUB_API=${gh.url}`, `SEQUENCE_UPDATE_FEED=${gh.url}/repos/example/app/releases`, `SEQUENCE_TEST_RELAY_CA=${ca}`, ...cage, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1"];
       const { run, ok: up } = await launch(script, { ...o, run: `${name}-${i + 1}`, env });
       run.device = device;
       writeRun(run);
@@ -606,7 +611,7 @@ async function pair(scripts, o) {
     for (const r of runs) ok = cleanup(r.run) && ok;
     for (const h of helpers) { h.stdin?.end(); if (h.exitCode === null) killTree(h.pid); }
   }
-  say(`${name}: ${ok ? "both computers ran their scripts, nothing left this machine" : "FAILED"}; evidence in ${ev} and ${runs.map((r) => r.evidence).join(", ")}`);
+  say(`${name}: ${ok ? `all ${runs.length} computers ran their scripts, nothing left this machine` : "FAILED"}; evidence in ${ev} and ${runs.map((r) => r.evidence).join(", ")}`);
   return ok;
 }
 

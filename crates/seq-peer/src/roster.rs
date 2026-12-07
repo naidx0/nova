@@ -24,6 +24,7 @@
 //! ([`crate::team::chat_permitted`]) are logged by the host as `OnBehalf` entries, which only the chat owner's key
 //! may sign.
 use crate::id::{sha256_hex, KeyId};
+use crate::transport::PeerAddr;
 use crate::wire::CallAttribution;
 use sequence_core::approval::Mode;
 use sequence_core::group::{
@@ -172,6 +173,9 @@ pub struct Roster {
     /// What a new person may see unless the one adding them says otherwise (from the team's defaults).
     #[serde(default)]
     pub defaults: Access,
+    /// Where the computer the chat last moved to ([`MemberOp::MoveHost`]) said it can be reached then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_addr: Option<PeerAddr>,
     /// Hashes of open invite secrets. Never sent to members.
     #[serde(skip)]
     invites: Vec<Invite>,
@@ -270,6 +274,10 @@ pub enum MemberOp {
     /// owner key is the one the team enrolled, so the team names `key` first (`TeamOp::MoveHost`).
     MoveHost {
         key: KeyId,
+        /// Where the computer that holds `key` said it can be reached when the chat moved: members that never met it
+        /// dial it there ([`Roster::host_addr`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        addr: Option<PeerAddr>,
     },
     Rename {
         title: String,
@@ -499,6 +507,7 @@ impl Roster {
             removed: vec![],
             team: None,
             defaults: Access::default(),
+            host_addr: None,
             invites: vec![],
         }
     }
@@ -956,7 +965,7 @@ impl Roster {
                     to: to.clone(),
                 }]
             }
-            MemberOp::MoveHost { key } => {
+            MemberOp::MoveHost { key, addr } => {
                 permitted(me.role, Action::Transfer)?;
                 if *key == me.key {
                     return Err(Denied::BadRequest);
@@ -973,6 +982,7 @@ impl Roster {
                 self.removed.retain(|k| k != key);
                 self.removed.push(me.key);
                 self.person_mut(&me.id).key = *key;
+                self.host_addr = addr.clone().filter(PeerAddr::valid);
                 vec![Change::HostMoved {
                     id: me.id,
                     key: *key,
@@ -1302,7 +1312,7 @@ mod tests {
     fn a_moved_key_speaks_for_its_owner_only_before_the_move() {
         let (a, b) = (made_up(1), made_up(2));
         let mut r = Roster::new("c1", "Editor", "alex", "Alex", a, 1);
-        let to = |key| MemberOp::MoveHost { key };
+        let to = |key| MemberOp::MoveHost { key, addr: None };
         r.apply_at(&a, &to(b), 2, 5).unwrap();
         assert!(r.spoke_for(&a, "alex", 4) && !r.spoke_for(&a, "alex", 5));
         assert!(r.spoke_for(&b, "alex", 6));
@@ -1345,7 +1355,7 @@ mod tests {
     fn a_roster_saved_before_ranges_reads_as_before() {
         let (a, b) = (made_up(1), made_up(2));
         let mut r = Roster::new("c1", "Editor", "alex", "Alex", a, 1);
-        r.apply_at(&a, &MemberOp::MoveHost { key: b }, 2, 5)
+        r.apply_at(&a, &MemberOp::MoveHost { key: b, addr: None }, 2, 5)
             .unwrap();
         let j = crate::json_to_string(&r).unwrap();
         assert!(

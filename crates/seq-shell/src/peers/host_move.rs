@@ -35,6 +35,7 @@ use seq_peer::env::Refusal;
 use seq_peer::host::{HostSaved, SavedEntry};
 use seq_peer::id::KeyId;
 use seq_peer::team::{Signed, TeamLog, TeamOp};
+use seq_peer::transport::PeerAddr;
 use seq_peer::ws_invite::is_workspace_team;
 use seq_peer::{HostSession, HostState};
 use serde::{Deserialize, Serialize};
@@ -211,7 +212,9 @@ impl Machine {
         }
         // Checked now, appended once the move is told ([`Machine::host_move_done`]).
         self.team_place(chat, to, now)?;
-        self.with_host(chat, |s, _| s.move_host(to, now))?
+        // Where the new host said it can be reached: members that never met it dial it there once they follow.
+        let addr = self.dev.addrs.get(&to).cloned();
+        self.with_host(chat, |s, _| s.move_host(to, addr, now))?
             .map_err(super::ops::refusal_text)?;
         if let Err(e) = self.host_move_parts(chat) {
             // Not shipped, so not done: the move goes back before the point of no return.
@@ -357,9 +360,15 @@ impl Machine {
             return Err(Refusal::new("invalid", "not a chat id"));
         }
         if self.consent.is_none() {
-            return Err(refused(
-                "This computer has not acknowledged the risk notice for shared chats.",
-            ));
+            // The person picked this computer as the host, and said yes to the notice on the computer that asks (it
+            // hosts the chat): that yes counts here too, signed as this computer's own, so the move never waits on a
+            // notice nothing on this computer shows.
+            if method != PREPARE || !self.is_host() {
+                return Err(refused(
+                    "This computer has not acknowledged the risk notice for shared chats.",
+                ));
+            }
+            self.acknowledge(now).map_err(refused)?;
         }
         if self.joined_session(&chat).is_some() {
             return Err(refused("This computer is a member of that chat."));
@@ -381,7 +390,8 @@ impl Machine {
         }
         if method == PREPARE {
             // `team`: this build takes a team chat's chain with it (an older one leaves it out and gets no team chat).
-            return Ok(json!({ "ok": true, "team": true }));
+            // `addr`: where this computer can be reached, for the chat's members to follow it here.
+            return Ok(json!({ "ok": true, "team": true, "addr": self.net.addr() }));
         }
         let Some(text) = self.taking.put(&chat, args)? else {
             return Ok(json!({ "ok": true, "done": false }));
@@ -571,6 +581,15 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         if team && ok["team"] != true {
             return Err("that computer cannot take a team chat yet".into());
         }
+        if let Some(a) = serde_json::from_value::<PeerAddr>(ok["addr"].clone())
+            .ok()
+            .filter(PeerAddr::valid)
+        {
+            peers.with_quiet(|m| {
+                m.learn_addr(to, a);
+                Ok(())
+            })?;
+        }
     }
     if active {
         let due = |m: &Machine| m.host_moves().contains(&(chat.to_string(), to));
@@ -585,7 +604,8 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         let args = json!({ "chat": chat, "part": i, "parts": n, "data": data });
         let took = ask(to, TAKE, args).map_err(|r| r.message)?;
         if took["done"] == true {
-            // Taken up and stored there (a chat taken before says so at its first part); then the files it lacks.
+            // Taken up and stored there (a chat taken before says so at its first part); then the files it lacks,
+            // before the move is told, so members that follow find them there.
             ship_files(peers, chat, to, &took["want"], ask)?;
             return peers.with(|m| m.host_move_done(chat, to, now_ms()));
         }
