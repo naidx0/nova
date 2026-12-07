@@ -27,6 +27,8 @@ mod controls;
 mod face_stack;
 #[path = "file_links.rs"]
 mod file_links;
+#[path = "infer_list.rs"]
+mod infer_list;
 #[path = "focus.rs"]
 mod focus;
 #[path = "fonts.rs"]
