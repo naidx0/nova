@@ -27,9 +27,17 @@ sequence-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
+# seqd installs no logger and no tracing subscriber, so every log and tracing callsite in its dependencies (rmcp, the
+# ACP crates, process-wrap, notify) goes nowhere: compile them out of release (dev and test builds keep them).
+log = { version = "0.4", features = ["release_max_level_off"] }
+tracing = { version = "0.1", default-features = false, features = ["release_max_level_off"] }
 
 # harness_tools uses seq_providers::test_support: a daemon-only build (clippy -p sequence-daemon) needs the feature itself.
 [dev-dependencies]
 # Tests keep their secrets in a throwaway store, never the OS credential store (seq-vault `testing`).
 seq-vault = { path = "../seq-vault", features = ["testing"] }
 seq-providers = { path = "../seq-providers", features = ["test-support"] }
+
+# `log` and `tracing` are here for their release_max_level_off feature only, never called from seqd.
+[package.metadata.cargo-machete]
+ignored = ["log", "tracing"]
