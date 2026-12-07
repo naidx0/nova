@@ -82,9 +82,10 @@ pub(crate) async fn run_resume_due_loop(
     }
 }
 
-/// How long a background loop sleeps for a row due at `at` (Unix ms) when it is `now`, at most `cap_ms`.
+/// How long a background loop sleeps for a row due at `at` (Unix ms) when it is `now`: at most `cap_ms`, and at least
+/// [`PAST_DUE_FLOOR_MS`], so a row its pass left overdue never wakes it again a millisecond later.
 pub(crate) fn due_wait(at: i64, now: i64, cap_ms: i64) -> std::time::Duration {
-    std::time::Duration::from_millis(at.saturating_sub(now).clamp(1, cap_ms) as u64)
+    std::time::Duration::from_millis(at.saturating_sub(now).clamp(PAST_DUE_FLOOR_MS, cap_ms) as u64)
 }
 
 /// What [`start`] wires before it starts any background work: a limit a connector's call meets is kept in the store
