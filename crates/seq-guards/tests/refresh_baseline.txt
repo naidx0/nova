@@ -18,7 +18,7 @@
 4 native/scenes/src/chat/peer.rs
 2 native/scenes/src/chat/reactions.rs
 3 native/scenes/src/chat/remote_folders.rs
-3 native/scenes/src/chat/share.rs
+2 native/scenes/src/chat/share.rs
 4 native/scenes/src/chat/side.rs
 1 native/scenes/src/chat/stash.rs
 1 native/scenes/src/chat/strip.rs

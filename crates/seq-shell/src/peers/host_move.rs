@@ -2,7 +2,9 @@
 //! with other people that this computer hosts move there, so shared work keeps running on the computer that stays on.
 //! A link's chat between the person's own computers (`dev-…`) never moves. A team chat moves when this computer runs
 //! its team: the team's chain goes with the chat, and once the move is told the person's place in the team (and with it
-//! the team host) follows. One whose team another person runs, or a shared workspace's, stays.
+//! the team host) follows. One whose team another person runs moves once that person's machine, the team host, has
+//! moved the person's place there at this computer's request ([`PlaceAsk`]); a shared workspace's stays. A team this
+//! computer runs with no team chat here goes to the host on its own ([`TEAM`]).
 //!
 //! One chat moves in four steps, each safe to run again after a crash:
 //! 1. ask: the save and the files the owner shared fit what a move ships, and the new host says it can take the chat
@@ -53,6 +55,9 @@ pub const TAKE: &str = "host_move_take";
 pub const FILE: &str = "host_move_file";
 /// Drop a provably stale copy of `chat` taken by a move that the old host later took back (`{ chat, seq? }`).
 pub const DROP: &str = "host_move_drop";
+/// A team this computer runs, with no team chat here, goes to the new host on its own: `{ team }` asks whether it can
+/// take it; `{ team, part, parts, data }` carries the team's chain in parts, and the last one makes it take it up.
+pub const TEAM: &str = "host_move_team";
 /// Most bytes of files one move ships: what a host keeps of one chat's files in memory, so they fit there.
 const MAX_FILES: u64 = if cfg!(test) {
     64 * 1024
@@ -63,7 +68,7 @@ const MAX_FILES: u64 = if cfg!(test) {
 const PART: usize = if cfg!(test) { 4 * 1024 } else { 128 * 1024 };
 /// Most parts one save may have (a chat's save is a few MiB at most).
 const MAX_PARTS: usize = if cfg!(test) { 32 } else { 1024 };
-/// Most chats whose parts this computer buffers at once (a file's key is its chat's, before the slash).
+/// Most chats and teams whose parts this computer buffers at once ([`taking_chat`]).
 const MAX_TAKING_CHATS: usize = 4;
 /// How often the pump looks for a move due, and how long a move that failed waits to be tried again.
 const EVERY_MS: i64 = 10_000;
@@ -71,6 +76,24 @@ const EVERY_MS: i64 = 10_000;
 const DONE: &str = "host_moves_done";
 /// Held moves this computer took back (`undo_move`): chat, target host, and the move's log entry number.
 const UNDONE: &str = "host_moves_undone";
+
+/// Where the team moves this computer finished are kept: team and the hash of its chain's head once the new host has it
+/// (or, for a team moved with its chat, once the move was told: the hand-over brings it there).
+const TEAM_DONE: &str = "host_team_moves_done";
+
+/// Where this computer keeps its requests to move the person's place in teams other people run, by team.
+pub(crate) const ASKS: &str = "team_place_asks";
+/// Longest wait between two requests to a team host that does not take one.
+const ASK_MAX_MS: i64 = 5 * 60_000;
+
+/// A request to the host of a team another person runs to move this person's place to their computer `to`
+/// (`TeamOp::MoveHost`), kept until the team names `to`; sent again, less often each time, while it does not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PlaceAsk {
+    pub(crate) to: KeyId,
+    pub(crate) tries: u32,
+    pub(crate) next_at: i64,
+}
 
 /// What the new host takes up: the retired chat's save, its kept log and what the app keeps about it (never the
 /// project folder, which is a path on this computer), and for a team chat the team's chain.
@@ -87,7 +110,12 @@ struct Bundle {
 #[derive(Default)]
 pub(crate) struct Taking(HashMap<String, Vec<Option<String>>>);
 
+/// The move a key's parts count toward: a chat, a file of it (`chat/hash`) counting as its chat, or a team on its own
+/// (`/team/id`: a chat id has no slash, so the two never meet).
 fn taking_chat(key: &str) -> &str {
+    if key.starts_with('/') {
+        return key;
+    }
     key.split_once('/').map_or(key, |(chat, _)| chat)
 }
 
@@ -120,6 +148,15 @@ impl Taking {
             .remove(key)
             .map(|got| got.into_iter().flatten().collect()))
     }
+}
+
+/// A team's chain in parts, or refused when it is more than a move ships.
+fn team_chain_parts(log: &TeamLog) -> R<Vec<String>> {
+    let parts = split(&crate::json_to_string(log.entries()).map_err(|e| e.to_string())?);
+    if parts.len() > MAX_PARTS {
+        return Err("that team is too large to move".into());
+    }
+    Ok(parts)
 }
 
 /// `text` in pieces of at most [`PART`] bytes, cut on character boundaries.
@@ -179,11 +216,12 @@ impl Machine {
     }
 
     /// Where an active team chat goes: to the computer the team now names its owner with, when that is another of this
-    /// person's (the place moved with another of the team's chats, so this one follows it whatever the host is now); to
-    /// the host when this computer runs the team and is still that place (the place follows the chat). Nowhere when
-    /// another person runs the team (only that machine appends to it) or it is a shared workspace (whose host keeps more
-    /// than the chain), and not while the chat's own team does not name its owner here: a chat moved here holds the
-    /// team it came with, naming the computer it left, until that computer hands the team's move over.
+    /// person's (the place moved with another of the team's chats, or the team host moved it, so this one follows it
+    /// whatever the host is now); to the host when this computer runs the team and is still that place (the place
+    /// follows the chat), or when another person runs the team and has not been asked yet to move the place there
+    /// (only that machine appends to the team: [`Machine::ask_place`]). Nowhere for a shared workspace (whose host keeps
+    /// more than the chain), and not while the chat's own team does not name its owner here: a chat moved here holds
+    /// the team it came with, naming the computer it left, until that computer hands the team's move over.
     fn team_move(&self, s: &HostSession, to: Option<KeyId>, mine: &[KeyId]) -> Option<KeyId> {
         let team = self.teams.get(s.roster().team.as_deref()?)?.team();
         if team.deleted || is_workspace_team(team) {
@@ -195,7 +233,114 @@ impl Machine {
             let current = s.team_role(&owner.key).is_some();
             return (current && mine.contains(&place)).then_some(place);
         }
-        to.filter(|_| team.owner().map(|o| o.key) == Some(place))
+        if team.owner().map(|o| o.key) == Some(place) {
+            return to;
+        }
+        to.filter(|k| self.place_asks.get(&team.id).is_none_or(|a| a.to != *k))
+    }
+
+    /// Team `tid` of active chat `chat` when another person runs it and it names this computer for the chat's owner:
+    /// only that person's machine moves the owner's place.
+    fn place_held_here(&self, chat: &str) -> Option<String> {
+        let s = self
+            .hosted(chat)
+            .filter(|s| *s.state() == HostState::Active)?;
+        let tid = s.roster().team.clone()?;
+        let team = self.teams.get(&tid)?.team();
+        let me = self.key();
+        let here = team
+            .person(&s.roster().owner()?.id)
+            .is_some_and(|p| p.key == me);
+        let other = team.owner().is_some_and(|o| o.key != me);
+        (here && other && !team.deleted && !is_workspace_team(team)).then_some(tid)
+    }
+
+    /// Chat `chat`'s team is run by another person and names this computer for the chat's owner: the team host moves
+    /// the owner's place to `to` before the chat can go there. The request is kept ([`Machine::place_asks_tick`] sends
+    /// it); `false` for any other chat.
+    pub(crate) fn ask_place(&mut self, chat: &str, to: KeyId) -> R<bool> {
+        let Some(tid) = self.place_held_here(chat) else {
+            return Ok(false);
+        };
+        if self.place_asks.get(&tid).is_some_and(|a| a.to == to) {
+            return Ok(true);
+        }
+        let mut asks = self.place_asks.clone();
+        let ask = PlaceAsk {
+            to,
+            tries: 0,
+            next_at: 0,
+        };
+        asks.insert(tid, ask);
+        self.db.write(|t| t.put(ASKS, &asks))?;
+        self.place_asks = asks;
+        Ok(true)
+    }
+
+    /// The host of team `tid` while its request to move the place to `to` stands: `to` is still the host and one of
+    /// this person's computers, and an active chat of the team here still waits on it.
+    fn place_ask_host(&self, tid: &str, to: KeyId) -> Option<KeyId> {
+        let mine = self.device_host() == Some(to) && self.social.device_keys().contains(&to);
+        let waits =
+            (self.hosted_ids().iter()).any(|c| self.place_held_here(c).as_deref() == Some(tid));
+        let host = self.teams.get(tid)?.team().owner()?.key;
+        (mine && waits).then_some(host)
+    }
+
+    /// When a request is due next to a team host that is online (a host coming online wakes the pump anyway).
+    pub(crate) fn place_asks_deadline(&self) -> Option<i64> {
+        (self.place_asks.iter())
+            .filter(|(tid, a)| {
+                self.place_ask_host(tid, a.to)
+                    .is_some_and(|h| self.social.is_online(&h))
+            })
+            .map(|(_, a)| a.next_at)
+            .min()
+    }
+
+    /// Send each request that is due to its team host, signed now (a host takes a request only while it is recent),
+    /// and forget the ones that no longer stand: the team names `to` now (the chat moves), or the host or the chat
+    /// changed. Each wait is twice the one before, up to [`ASK_MAX_MS`].
+    pub(crate) fn place_asks_tick(&mut self, now: i64) {
+        if self.place_asks.is_empty() {
+            return;
+        }
+        let mut asks = self.place_asks.clone();
+        let mut sends = vec![];
+        asks.retain(|tid, a| {
+            let Some(host) = self.place_ask_host(tid, a.to) else {
+                return false;
+            };
+            if now >= a.next_at && self.social.is_online(&host) {
+                let op = TeamOp::MoveHost { key: a.to };
+                sends.push((host, TeamLog::request(&self.id, tid, op, now)));
+                a.next_at = now + (EVERY_MS << a.tries.min(5)).min(ASK_MAX_MS);
+                a.tries += 1;
+            }
+            true
+        });
+        if asks == self.place_asks {
+            return;
+        }
+        if let Err(e) = self.db.write(|t| t.put(ASKS, &asks)) {
+            self.note_error(e);
+            return;
+        }
+        self.place_asks = asks;
+        for (host, req) in sends {
+            self.social.send_place_move(host, &req);
+        }
+    }
+
+    /// What active chat `chat` waits on to move to the host: `{ on }`, the name of the person whose machine runs its
+    /// team and has not moved this person's place yet; null when it waits on nothing.
+    pub(crate) fn move_waiting(&self, chat: &str) -> Value {
+        let ask = self.place_held_here(chat).and_then(|tid| {
+            let a = self.place_asks.get(&tid)?;
+            let host = self.teams.get(&tid)?.team().owner()?;
+            (self.device_host() == Some(a.to)).then(|| json!({ "on": host.name }))
+        });
+        ask.unwrap_or(Value::Null)
     }
 
     fn moves_done(&self) -> BTreeSet<(String, u64)> {
@@ -233,6 +378,94 @@ impl Machine {
             .hosted(chat)
             .is_some_and(|s| s.stale_takeover_from(&to) || s.ever_took_over_from(&to));
         (!own_takeover).then_some(None)
+    }
+
+    fn team_moves_done(&self) -> BTreeSet<(String, String)> {
+        self.db.get(TEAM_DONE).ok().flatten().unwrap_or_default()
+    }
+
+    /// The teams that go to another computer of this person's on their own, each with that computer: one this computer
+    /// runs goes to the host when no chat of it runs here or holds a move (that chat's move carries the team); one whose
+    /// move this computer made goes on to the computer it names until that computer has its chain. Nothing while a
+    /// chain change waits to be stored.
+    pub(crate) fn team_host_moves(&self) -> Vec<(String, KeyId)> {
+        if self.teams_dirty {
+            return vec![];
+        }
+        let me = self.key();
+        let mine = self.social.device_keys();
+        let to = self.device_host().filter(|k| *k != me && mine.contains(k));
+        let chats = |tid: &str| {
+            (self.hosted_ids().iter()).any(|c| {
+                self.hosted(c).is_some_and(|s| {
+                    s.roster().team.as_deref() == Some(tid)
+                        && (*s.state() == HostState::Active || s.move_held())
+                })
+            })
+        };
+        let mut done = None;
+        let mut out = vec![];
+        for (tid, log) in &self.teams {
+            let t = log.team();
+            let Some(owner) = t.owner().map(|o| o.key) else {
+                continue;
+            };
+            if t.deleted || is_workspace_team(t) {
+                continue;
+            }
+            if owner == me {
+                if let Some(to) = to.filter(|_| !chats(tid)) {
+                    out.push((tid.clone(), to));
+                }
+                continue;
+            }
+            let made = mine.contains(&owner) && log.entries().last().is_some_and(|e| e.key == me);
+            let done = done.get_or_insert_with(|| self.team_moves_done());
+            if made && !done.contains(&(tid.clone(), log.head().to_string())) {
+                out.push((tid.clone(), owner));
+            }
+        }
+        out
+    }
+
+    /// Team `tid`, which this computer runs, goes to the host `to`: the team op naming it is appended and stored, and
+    /// this computer hands the move over to the team's people from now on.
+    pub(crate) fn team_host_move(&mut self, tid: &str, to: KeyId, now: i64) -> R<()> {
+        let runs = self
+            .teams
+            .get(tid)
+            .and_then(|l| l.team().owner())
+            .map(|o| o.key);
+        if runs != Some(self.key()) || !self.team_host_moves().contains(&(tid.to_string(), to)) {
+            return Err("the host changed while it was asked".into());
+        }
+        let req = TeamLog::request(&self.id, tid, TeamOp::MoveHost { key: to }, now);
+        // The chain with its team op must ship: past the append only `to` changes the team.
+        let mut moved = self
+            .teams
+            .get(tid)
+            .cloned()
+            .ok_or("that team is not here")?;
+        moved
+            .append(&self.id, &req, now)
+            .map_err(|e| format!("{e:?}"))?;
+        team_chain_parts(&moved)?;
+        self.append_team_request(tid, &req, now)?;
+        self.emit("peers://team", json!({ "team_id": tid }));
+        Ok(())
+    }
+
+    /// Team `tid`'s chain in parts, for the computer it moved to.
+    pub(crate) fn team_parts(&self, tid: &str) -> R<Vec<String>> {
+        team_chain_parts(self.teams.get(tid).ok_or("that team is not here")?)
+    }
+
+    /// The computer team `tid` moved to has its chain as it stands here: nothing more goes.
+    pub(crate) fn team_handed(&mut self, tid: &str) -> R<()> {
+        let head = self.teams.get(tid).ok_or("that team is not here")?.head();
+        let mut done = self.team_moves_done();
+        done.insert((tid.to_string(), head.to_string()));
+        self.db.write(|t| t.put(TEAM_DONE, &done))
     }
 
     /// Step 2: log the move of chat `chat` to computer `to` and store it retired. Nothing to do when it is retired
@@ -374,7 +607,18 @@ impl Machine {
         let head = self.hosted(chat).map(HostSession::head).unwrap_or(0);
         let mut done = self.moves_done();
         done.insert((chat.to_string(), head));
-        self.db.write(|t| t.put(DONE, &done))?;
+        // A team moved with its chat reaches the new host by the hand-over: not sent on its own as well.
+        let team = (self.hosted(chat).and_then(|s| s.roster().team.clone()))
+            .and_then(|tid| Some((tid.clone(), self.teams.get(&tid)?.head().to_string())));
+        let mut teams_done = self.team_moves_done();
+        let moved = team.is_some_and(|t| teams_done.insert(t));
+        self.db.write(|t| {
+            t.put(DONE, &done)?;
+            if moved {
+                t.put(TEAM_DONE, &teams_done)?;
+            }
+            Ok(())
+        })?;
         self.clear_move_undone(chat, to)
     }
 
@@ -404,9 +648,10 @@ impl Machine {
         args: &Value,
         now: i64,
     ) -> Result<Value, Refusal> {
-        let chat = args["chat"].as_str().unwrap_or_default().to_string();
+        let id = if method == TEAM { "team" } else { "chat" };
+        let chat = args[id].as_str().unwrap_or_default().to_string();
         if !super::views::valid_id(&chat) {
-            return Err(Refusal::new("invalid", "not a chat id"));
+            return Err(Refusal::new("invalid", format!("not a {id} id")));
         }
         if method == DROP {
             return self.host_move_drop(from, &chat, args);
@@ -415,12 +660,15 @@ impl Machine {
             // The person picked this computer as the host, and said yes to the notice on the computer that asks (it
             // hosts the chat): that yes counts here too, signed as this computer's own, so the move never waits on a
             // notice nothing on this computer shows.
-            if method != PREPARE || !self.is_host() {
+            if ![PREPARE, TEAM].contains(&method) || !self.is_host() {
                 return Err(refused(
                     "This computer has not acknowledged the risk notice for shared chats.",
                 ));
             }
             self.acknowledge(now).map_err(refused)?;
+        }
+        if method == TEAM {
+            return self.host_move_team(&chat, args);
         }
         if self.joined_session(&chat).is_some() {
             return Err(refused("This computer is a member of that chat."));
@@ -527,6 +775,29 @@ impl Machine {
         Ok(json!({ "ok": true, "dropped": true }))
     }
 
+    /// The new host's side of a team's move on its own ([`TEAM`]): yes to the question, then the chain part by part. At
+    /// the last part it is kept when it checks out whole, names this computer the team's host and is the chain held
+    /// here or ahead of it.
+    fn host_move_team(&mut self, tid: &str, args: &Value) -> Result<Value, Refusal> {
+        if args.get("data").is_none() {
+            return Ok(json!({ "ok": true }));
+        }
+        let Some(text) = self.taking.put(&format!("/team/{tid}"), args)? else {
+            return Ok(json!({ "ok": true, "done": false }));
+        };
+        let entries: Vec<Signed> = crate::json_from_str(&text)
+            .map_err(|_| Refusal::new("invalid", "not a team's chain"))?;
+        let log =
+            TeamLog::from_entries(&entries).map_err(|e| refused(format!("its team: {e:?}")))?;
+        let owner = (log.team().owner())
+            .filter(|o| o.key == self.key())
+            .map(|o| o.id.clone())
+            .ok_or_else(|| refused("That team does not name this computer its host."))?;
+        self.take_team(tid, &owner, &entries).map_err(refused)?;
+        self.team_changed(tid);
+        Ok(json!({ "ok": true, "done": true }))
+    }
+
     /// This computer hosts chat `chat` with the owner's key its own: a move here already happened.
     fn taken(&self, chat: &str) -> bool {
         self.hosted(chat).is_some_and(|s| {
@@ -610,10 +881,7 @@ impl Mover {
         let Some(env) = peers.env().cloned() else {
             return;
         };
-        if peers
-            .with_quiet(|m| Ok(m.host_moves().is_empty()))
-            .unwrap_or(true)
-        {
+        if !peers.with_quiet(|m| Ok(m.moves_due())).unwrap_or(false) {
             return;
         }
         self.busy.store(true, SeqCst);
@@ -637,10 +905,7 @@ impl Mover {
         if self.busy.load(SeqCst) || peers.env().is_none() {
             return None;
         }
-        let empty = peers
-            .with_quiet(|m| Ok(m.host_moves().is_empty()))
-            .unwrap_or(true);
-        if empty {
+        if !peers.with_quiet(|m| Ok(m.moves_due())).unwrap_or(false) {
             return None;
         }
         Some(
@@ -651,12 +916,19 @@ impl Mover {
     }
 }
 
+impl Machine {
+    /// A chat or a team goes to another computer.
+    fn moves_due(&self) -> bool {
+        !self.host_moves().is_empty() || !self.team_host_moves().is_empty()
+    }
+}
+
 /// Ask another computer: its key, the method, the arguments.
 pub(crate) type Ask<'a> = dyn FnMut(KeyId, &str, Value) -> Result<Value, Refusal> + 'a;
 
-/// Move every chat due ([`Machine::host_moves`]), asking the new host through `ask`. The machine is locked only for
-/// each step here, never while another computer is asked. A chat that cannot move now is left as it is for the next
-/// try, and the reason is noted.
+/// Move every chat due ([`Machine::host_moves`]), then every team due on its own ([`Machine::team_host_moves`]),
+/// asking the new host through `ask`. The machine is locked only for each step here, never while another computer is
+/// asked. A chat or team that cannot move now is left as it is for the next try, and the reason is noted.
 pub(crate) fn move_hosts(peers: &Peers, ask: &mut Ask<'_>) {
     let due = peers.with_quiet(|m| Ok(m.host_moves())).unwrap_or_default();
     for (chat, to) in due {
@@ -667,6 +939,41 @@ pub(crate) fn move_hosts(peers: &Peers, ask: &mut Ask<'_>) {
             });
         }
     }
+    let teams = (peers.with_quiet(|m| Ok(m.team_host_moves()))).unwrap_or_default();
+    for (tid, to) in teams {
+        if let Err(why) = move_team(peers, &tid, to, ask) {
+            let _ = peers.with_quiet(|m| {
+                m.note_error(format!("team {tid} did not move to the host yet: {why}"));
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Team `tid` goes to computer `to` on its own: when this computer runs it, the new host is asked first and the team op
+/// naming it appended (the point of no return: from here only `to` changes the team); then the chain goes there until
+/// it says it has it.
+fn move_team(peers: &Peers, tid: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
+    let runs = peers.with_quiet(|m| {
+        let owner = m.teams.get(tid).and_then(|l| l.team().owner());
+        Ok(owner.is_some_and(|o| o.key == m.key()))
+    })?;
+    if runs {
+        // Everything that can refuse the move is asked before the team op: a team named on a computer that never gets
+        // its chain runs nowhere.
+        peers.with_quiet(|m| m.team_parts(tid))?;
+        ask(to, TEAM, json!({ "team": tid })).map_err(|r| r.message)?;
+        peers.with(|m| m.team_host_move(tid, to, now_ms()))?;
+    }
+    let parts = peers.with_quiet(|m| m.team_parts(tid))?;
+    let n = parts.len();
+    for (i, data) in parts.into_iter().enumerate() {
+        let args = json!({ "team": tid, "part": i, "parts": n, "data": data });
+        if ask(to, TEAM, args).map_err(|r| r.message)?["done"] == true {
+            return peers.with(|m| m.team_handed(tid));
+        }
+    }
+    Err("the new host did not take every part of the team".into())
 }
 
 fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
@@ -723,10 +1030,20 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
     }
     if active {
         let due = |m: &Machine| m.host_moves().contains(&(chat.to_string(), to));
-        peers.with(|m| match due(m) {
-            true => m.host_move_retire(chat, to, now_ms()),
-            false => Err("the host changed while it was asked".into()),
+        let asked = peers.with(|m| {
+            if !due(m) {
+                return Err("the host changed while it was asked".into());
+            }
+            if m.ask_place(chat, to)? {
+                return Ok(true);
+            }
+            m.host_move_retire(chat, to, now_ms()).map(|()| false)
         })?;
+        if asked {
+            // The team host, another person's machine, moves this person's place first: the chat moves once the team
+            // names `to`.
+            return Ok(());
+        }
     }
     let parts = peers.with_quiet(|m| m.host_move_parts(chat))?;
     let n = parts.len();
@@ -773,7 +1090,7 @@ pub(crate) fn answer(
     method: &str,
     args: &Value,
 ) -> Option<Result<Value, Refusal>> {
-    if ![PREPARE, TAKE, FILE, DROP].contains(&method) {
+    if ![PREPARE, TAKE, FILE, DROP, TEAM].contains(&method) {
         return None;
     }
     let r = peers.with(|m| Ok(m.host_move_answer(from, method, args, now_ms())));

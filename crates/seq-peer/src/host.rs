@@ -1853,13 +1853,14 @@ impl HostSession {
                         frame,
                     };
                     let Ok(e) = SignedEnvelope::seal(&self.id, &p) else {
-                        flow.sent(&out, now);
+                        flow.refused(&out, &run.s, now);
                         continue;
                     };
                     match t.send(&Route::Peer(*k), e.to_bytes()) {
                         Ok(()) => flow.sent(&out, now),
                         Err(TransportError::Full | TransportError::Offline) => break,
-                        Err(_) => flow.sent(&out, now),
+                        Err(TransportError::TooLarge) => flow.refused(&out, &run.s, now),
+                        Err(TransportError::Closed) => flow.sent(&out, now),
                     }
                 }
             }

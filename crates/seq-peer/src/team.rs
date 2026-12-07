@@ -193,6 +193,11 @@ struct TeamInvite {
 /// Most people in a team, and open enrollment invites.
 pub const MAX_TEAM: usize = 256;
 pub const MAX_TEAM_INVITES: usize = 64;
+/// How long after someone's place moves to another of their computers the team still keeps the key it left
+/// ([`Team::moved`]): the hand-over, by the chain's clock.
+pub const HAND_OVER_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// Most keys [`Team::moved`] keeps, the newest.
+pub const MAX_MOVED: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Team {
@@ -216,6 +221,11 @@ pub struct Team {
     /// chain's clock (rebuilt by replaying the chain; not part of the shown state).
     #[serde(skip)]
     pub host_moved_at: Option<i64>,
+    /// The keys people's places moved from ([`TeamOp::MoveHost`]), each with its person's id and when, by the chain's
+    /// clock: those of the [`HAND_OVER_MS`] before the newest move, at most [`MAX_MOVED`] (rebuilt by replaying the
+    /// chain; not part of the shown state).
+    #[serde(skip)]
+    pub moved: Vec<(KeyId, String, i64)>,
 }
 
 /// A request to change the team. The actor is always the person whose machine key signed it.
@@ -381,6 +391,7 @@ impl Team {
             bots: vec![],
             invites: vec![],
             host_moved_at: None,
+            moved: vec![],
         }
     }
 
@@ -519,6 +530,12 @@ impl Team {
                 if me.role == TeamRole::Owner {
                     self.host_moved_at = Some(now);
                 }
+                self.moved
+                    .retain(|(_, _, at)| now < at.saturating_add(HAND_OVER_MS));
+                if self.moved.len() >= MAX_MOVED {
+                    self.moved.remove(0);
+                }
+                self.moved.push((me.key, me.id.clone(), now));
                 vec![TeamChange::HostMoved {
                     id: me.id,
                     key: *key,
@@ -703,6 +720,15 @@ pub struct TeamRequest {
     pub team: String,
     pub at: i64,
     pub op: TeamOp,
+}
+
+impl TeamRequest {
+    /// The request `req` signs, when its signature verifies.
+    pub fn open(req: &Signed) -> Option<TeamRequest> {
+        req.check(REQUEST_DOMAIN)
+            .then(|| crate::json_from_str(&req.body).ok())
+            .flatten()
+    }
 }
 
 /// What the team host countersigns: the request in its place in the chain.
@@ -1578,6 +1604,41 @@ mod tests {
             .unwrap();
         log.append(&alex2, &leave(&ana2), 9).unwrap();
         assert_eq!(replica.team(), log.team());
+        assert_eq!(TeamLog::from_entries(log.entries()).unwrap(), log);
+    }
+
+    /// Every move of someone's place leaves the key it left in `moved` for the hand-over: a move after the hand-over
+    /// forgets the ones before it, and however often a place moves the list stays bounded.
+    #[test]
+    fn the_keys_places_moved_from_are_kept_for_the_hand_over_and_bounded() {
+        let alex = Identity::from_seed(&[1; 32]);
+        let ana = Identity::from_seed(&[2; 32]);
+        let c = Consent::acknowledge(&alex, 1);
+        let mut log = TeamLog::create(&alex, &c, "acme", "Acme", "alex", "Alex", 1).unwrap();
+        enroll_member(&mut log, &alex, &ana, "ana", "Ana", "code-1", 2);
+        let mut from = ana;
+        for i in 0..40u8 {
+            let to = Identity::from_seed(&[100 + i; 32]);
+            let at = 10 + i64::from(i);
+            let mv = TeamLog::request(&from, "acme", TeamOp::MoveHost { key: to.key() }, at);
+            log.append(&alex, &mv, at).unwrap();
+            from = to;
+        }
+        assert!(
+            log.team().moved.len() <= MAX_MOVED,
+            "{}",
+            log.team().moved.len()
+        );
+        let last = log.team().moved.last().map(|(k, id, _)| (*k, id.clone()));
+        assert_eq!(
+            last,
+            Some((Identity::from_seed(&[138; 32]).key(), "ana".into()))
+        );
+        let at = 50 + HAND_OVER_MS;
+        let to = Identity::from_seed(&[200; 32]);
+        let mv = TeamLog::request(&from, "acme", TeamOp::MoveHost { key: to.key() }, at);
+        log.append(&alex, &mv, at).unwrap();
+        assert_eq!(log.team().moved, vec![(from.key(), "ana".into(), at)]);
         assert_eq!(TeamLog::from_entries(log.entries()).unwrap(), log);
     }
 
