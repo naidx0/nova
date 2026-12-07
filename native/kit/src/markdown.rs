@@ -1097,7 +1097,6 @@ mod tests {
             vcx.update(|window, cx| {
                 window.refresh();
                 window.draw(cx).clear(cx);
-                window.simulate_next_frame(cx);
             })
         };
         frame(vcx);

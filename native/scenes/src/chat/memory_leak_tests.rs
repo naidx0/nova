@@ -388,12 +388,12 @@ fn browser_tabs_drops_replaced_screenshot_from_atlas(cx: &mut TestAppContext) {
     assert!(!still_in_atlas, "replaced browser tab screenshot stayed in the GPU sprite atlas");
 }
 
-/// Redraws every view, then runs what the frame asked for after it (a cache's sweep).
+/// Redraws every view. No platform frame follows (a window the OS does not draw gets none): a cache's sweep must run
+/// on the draw alone.
 fn redraw(vcx: &mut gpui::VisualTestContext) {
     vcx.update(|window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
     });
 }
 
@@ -421,7 +421,6 @@ fn a_doc_page_with_twelve_images_decodes_each_once(cx: &mut TestAppContext) {
     crate::pages::surfaces::files::set_decoded_budget(0);
     let ctx = crate::pages::surfaces::doc::Ctx { folder: Some(dir.clone()), ..Default::default() };
     let (_, vcx) = cx.add_window_view(|_, _| Host(json!({"title": "Shots", "blocks": blocks}), ctx));
-    vcx.update(|window, cx| window.simulate_next_frame(cx));
     let first = crate::pages::surfaces::files::decodes();
     assert_eq!(first, 12, "control: each image decodes on the first draw");
     redraw(vcx);
@@ -454,7 +453,6 @@ fn twenty_step_shots_on_screen_decode_each_once(cx: &mut TestAppContext) {
     // Over budget from the first shot: what the frame draws is the floor.
     super::shots::set_thumb_budget(0);
     let (_, vcx) = cx.add_window_view(|_, _| Host(steps));
-    vcx.update(|window, cx| window.simulate_next_frame(cx));
     let first = super::shots::thumb_decodes();
     assert_eq!(first, 20, "control: each shot decodes on the first draw");
     redraw(vcx);
