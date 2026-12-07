@@ -212,6 +212,10 @@ pub struct Team {
     /// Hashes of open enrollment invites (rebuilt by replaying the chain; not part of the shown state).
     #[serde(skip)]
     invites: Vec<TeamInvite>,
+    /// When the team host last moved to another of the owner's computers ([`TeamOp::MoveHost`] by the owner), by the
+    /// chain's clock (rebuilt by replaying the chain; not part of the shown state).
+    #[serde(skip)]
+    pub host_moved_at: Option<i64>,
 }
 
 /// A request to change the team. The actor is always the person whose machine key signed it.
@@ -376,6 +380,7 @@ impl Team {
             defaults: TeamDefaults::default(),
             bots: vec![],
             invites: vec![],
+            host_moved_at: None,
         }
     }
 
@@ -511,6 +516,9 @@ impl Team {
                 }
                 // Not a removal: the person stays, so the old key does not join `removed`.
                 self.person_mut(&me.id).key = *key;
+                if me.role == TeamRole::Owner {
+                    self.host_moved_at = Some(now);
+                }
                 vec![TeamChange::HostMoved {
                     id: me.id,
                     key: *key,
@@ -1541,6 +1549,7 @@ mod tests {
         );
         assert_eq!(log.team().role_of(&ana2.key()), Some(TeamRole::Member));
         assert_eq!(log.team().removed, vec![rae.key()], "nobody left the team");
+        assert_eq!(log.team().host_moved_at, None, "the team host stays");
         let leave = |by: &Identity| TeamLog::request(by, "acme", TeamOp::Leave, 8);
         assert_eq!(
             log.clone().append(&alex, &leave(&ana), 8).err(),
@@ -1548,6 +1557,7 @@ mod tests {
         );
         // The owner moves: the move is the old host's last entry, the next ones are the new key's.
         log.append(&alex, &move_to(&alex, &alex2, 8), 8).unwrap();
+        assert_eq!(log.team().host_moved_at, Some(8));
         assert_eq!(
             log.clone().append(&alex, &leave(&ana2), 9).err(),
             Some(TeamError::NotTheHost)

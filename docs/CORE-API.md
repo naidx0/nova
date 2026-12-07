@@ -4565,7 +4565,10 @@ old computer let in with a team code before the move, who holds no chain yet, ta
 taken from the host the code came from, or from whoever that host moved the team to, when that host countersigned part
 of it. Until the new
 host has that chain, the chat runs there with the team as the save had it. From then on team changes are made on the
-new host; the old computer is out of that team. Not covered: a computer that kept a copy of a move taken back is never given the chat
+new host. The hand-over lasts 30 days from the move (`teams::HAND_OVER_MS`, `Team::host_moved_at` by the chain's clock):
+meanwhile the new host also sends the chain to the person's other computers, and the old one takes it and follows the
+team (someone the new host removes is no teammate of the old computer's either); then the old computer lets the team
+go, unless a chat of that team still runs there. Not covered: a computer that kept a copy of a move taken back is never given the chat
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
 whose new host is removed before it took the chat still leaves the chat on neither; a team chat whose team another
 person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one), and

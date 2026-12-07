@@ -1109,3 +1109,33 @@ fn a_teammate_let_in_before_the_team_moved_takes_it_after() {
         (r.teammate(true).team_view()).is_some_and(|v| v["name"] == "Acme Inc")
     });
 }
+
+/// While it hands the team's move over, the laptop follows the team as home changes it: someone home removes from the
+/// team is no teammate of the laptop's either. The hand-over ends a while after the move, and the laptop lets the team
+/// go.
+#[test]
+fn the_computer_a_team_moved_from_follows_it_then_lets_it_go() {
+    let mut r = Rig::new();
+    r.team();
+    r.cy = Some(machine(&r.net, "Cy"));
+    r.enroll(true);
+    let (home, cy) = (key(&r.home), r.teammate(true).key());
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("home runs the team", |r| place(&r.home) == Some(home));
+    let remove = json!({ "op": "remove", "member_id": cy.to_hex() });
+    let now = r.now;
+    r.home.with(|m| m.team_op(&remove, now)).unwrap();
+    let trusted = |r: &Rig| {
+        (r.laptop)
+            .with_quiet(|m| Ok(m.social.teammates().iter().any(|t| t.key == cy)))
+            .unwrap()
+    };
+    r.until("the laptop no longer counts Cy a teammate", |r| !trusted(r));
+    r.now = crate::peers::commands::now_ms() + crate::peers::teams::HAND_OVER_MS;
+    r.run(2);
+    let held = (r.laptop)
+        .with_quiet(|m| Ok(m.teams.contains_key("acme")))
+        .unwrap();
+    assert!(!held, "the hand-over is over");
+}
