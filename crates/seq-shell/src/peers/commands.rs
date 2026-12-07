@@ -3287,8 +3287,10 @@ mod tests {
         wait_passes(&passes, before_code + 1);
         let after_open = passes.load(SeqCst);
 
-        // Before the expiry, advancing halfway wakes nothing.
-        clock.advance(ttl / 2);
+        // Before the expiry, advancing less than the pump's 60 s DEADLINE_RECONCILE wakes nothing. The old
+        // ttl / 2 (150 s) crossed that reconcile, whose one wake per elapsed minute is correct (dbce09dc).
+        assert!(ttl > 30_000);
+        clock.advance(30_000);
         std::thread::sleep(Duration::from_millis(20));
         assert_eq!(
             passes.load(SeqCst),
