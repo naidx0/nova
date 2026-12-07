@@ -12,8 +12,9 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 # `nightly_tests_exist`.
 # path_texture_footprint starts the real app and waits for its first frame, then reads `footprint`: beside a full gate on
 # the same Mac the frame came late and the test failed with no change to the code it guards (trains 4 and 7, Nov 29
-# 2026, green alone on main three times). It measures memory, so it runs in the nightly with the machine quiet.
-default-filter = 'not binary_id(sequence::webview_keys) and not binary_id(sequence::path_texture_footprint)'
+# 2026, green alone on main three times). It measures memory, so it runs in the nightly with the machine quiet; the
+# binary's pure path-texture tests (no app, no window) run in every gate.
+default-filter = 'not binary_id(sequence::webview_keys) and not (binary_id(sequence::path_texture_footprint) and test(=path_textures_at_rest_cover_the_paths_not_the_window))'
 
 [profile.nightly]
 default-filter = 'all()'

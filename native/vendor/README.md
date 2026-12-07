@@ -46,6 +46,21 @@ around Scout's mark; 27 after). Locked by `app/tests/path_antialiasing.rs` (`--f
 **Dropping it.** Keep it while the owner's GPU resolves MSAA this way; upstream's MSAA path is the only
 other change to undo (`git log -p -- native/vendor/gpui-pre-windows/src/shaders.hlsl`).
 
+### The path texture covers the paths, not the window
+
+**What changes.** `path_texture.rs` (new, no Direct3D in it), `directx_renderer.rs`, `shaders.hlsl`: the supersampled
+path texture is made by the first batch of paths and sized to the largest batch since, in 256-texel steps, capped at the
+window supersampled; a window made smaller drops one it no longer fits. A batch draws from its top left (`PathParams`,
+register b2: its origin, size and texture coordinates per pixel), clears only its own texels (`ClearView`, or the whole
+texture when the batch fills it), and a batch with nothing on screen allocates and draws nothing. Every pixel samples
+the same 2x2 texels as before, shifted by whole texels. The Metal renderer's `ensure_path_textures` does the same.
+
+**Why.** The texture was twice the window on each axis from the first frame until a resize: 33.2 MB at 1080p, 132.7 MB
+at 4K, all of it cleared for every batch of paths. A 24 px mark at 4K now takes 256 KB. Locked by
+`app/tests/path_texture_footprint.rs` (sizes, growth, clipping, and the shader's coordinates at 1x, 1.5x and 2x).
+
+**Dropping it.** With the supersampling above, or when upstream sizes its path texture to the paths.
+
 ### The composition tree behind child windows
 
 **What changes.** `directx_renderer.rs`: `CreateTargetForHwnd(hwnd, false)` instead of `true`. With `true` GPUI's
