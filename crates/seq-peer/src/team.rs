@@ -722,6 +722,15 @@ pub struct TeamRequest {
     pub op: TeamOp,
 }
 
+impl TeamRequest {
+    /// The request `req` signs, when its signature verifies.
+    pub fn open(req: &Signed) -> Option<TeamRequest> {
+        req.check(REQUEST_DOMAIN)
+            .then(|| crate::json_from_str(&req.body).ok())
+            .flatten()
+    }
+}
+
 /// What the team host countersigns: the request in its place in the chain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamEntry {

@@ -4624,8 +4624,10 @@ while the team host is online. A team host of an older build does not know that 
 it cannot decode (`malformed`) and takes the frames after it, so that host never applies the move (it would apply a
 `TeamRequest` and never send the chain to the computer the place left), the team never names a computer the chat is
 not on, the chat stays where it runs, `move_waiting` names that person, and the request goes on with its waits. A team
-host of this build appends it and answers with the chain at once, to the computer that asked, also when it made the move
-already (an answer may be lost); and it still counts the computer the place left a teammate for 30 days from the move,
+host of this build appends it (checked as any team change, its signature included) and answers with the chain at once,
+to the computer that asked; a request for a move it made already (an answer may be lost) is answered only while the
+hand-over still reaches that computer (below: within 30 days, never a key removed from the team) and at most once per
+resend (every minute), else not at all; and it still counts the computer the place left a teammate for 30 days from the move,
 sending it the chain meanwhile, so a chain lost on the way or missed while this computer was down comes again
 (`Team::moved`, the newest 16 keys of the 30
 days before the last move; `Social::set_moved_from`, set by the team host's tick: past the 30 days, or once that key was

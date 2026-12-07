@@ -2050,3 +2050,54 @@ fn a_lost_answer_is_recovered_and_the_chat_moves() {
     r.move_to_home();
     assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
 }
+
+/// Bo runs the team "crew" and has moved Alex's place from the laptop to home, the chat with it.
+fn place_moved_home() -> Rig {
+    let mut r = Rig::new();
+    r.bo_team();
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo's team names home for Alex", |r| {
+        bo_place(r) == Some(home)
+    });
+    r.until("the laptop takes the chain that moved it", |r| {
+        crew_place(&r.laptop) == Some(home)
+    });
+    r.move_to_home();
+    r.run(3);
+    r
+}
+
+/// The laptop's request to move Alex's place to home, as it would send it again at `now`; and the frames Bo's machine
+/// has queued for the laptop once it took it.
+fn ask_again(r: &mut Rig, now: i64) -> usize {
+    let id = r.laptop.with_quiet(|m| Ok(m.identity().clone())).unwrap();
+    let op = TeamOp::MoveHost { key: key(&r.home) };
+    let req = TeamLog::request(&id, "crew", op, now);
+    r.bo.on_place_move(id.key(), req, now);
+    r.bo.social.pending_for(&id.key())
+}
+
+/// The hand-over is over: a request to move Alex's place, asked again from the laptop (still a friend of Bo's), gets
+/// no chain.
+#[test]
+fn a_place_move_asked_again_after_the_hand_over_gets_no_chain() {
+    let mut r = place_moved_home();
+    let laptop = key(&r.laptop);
+    let before = r.bo.social.pending_for(&laptop);
+    let now = r.now + crate::peers::teams::HAND_OVER_MS;
+    assert_eq!(ask_again(&mut r, now), before, "no chain went");
+}
+
+/// A move made already, asked for again twice within the resend: one chain goes, not two (a lost one comes with the
+/// hand-over's next resend).
+#[test]
+fn a_place_move_asked_again_twice_within_the_resend_gets_one_chain() {
+    let mut r = place_moved_home();
+    let laptop = key(&r.laptop);
+    let before = r.bo.social.pending_for(&laptop);
+    let now = r.now + crate::peers::teams::TEAM_RESEND_MS;
+    assert_eq!(ask_again(&mut r, now), before + 1, "the chain went");
+    assert_eq!(ask_again(&mut r, now + 1), before + 1, "and not again");
+}

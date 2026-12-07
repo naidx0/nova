@@ -590,11 +590,11 @@ impl Machine {
     }
 
     /// A teammate's computer asks this machine, its team's host, to move that person's place to another of their
-    /// computers (`SocialFrame::PlaceMove`): appended when the chain allows it, as any team change. The answer is the
-    /// chain, sent to that computer at once, also for a move made already (its answer may have been lost); the
-    /// hand-over sends it again later ([`moved_from`]).
+    /// computers (`SocialFrame::PlaceMove`): appended when the chain allows it, as any team change, and answered with
+    /// the chain at once. A move made already (its answer may have been lost) is answered only while that computer is
+    /// one the hand-over still reaches ([`moved_from`]) and a resend to it is due; the hand-over sends it again later.
     pub(crate) fn on_place_move(&mut self, from: KeyId, req: seq_peer::team::Signed, now: i64) {
-        let Ok(r) = serde_json::from_str::<seq_peer::team::TeamRequest>(&req.body) else {
+        let Some(r) = seq_peer::team::TeamRequest::open(&req) else {
             return;
         };
         let TeamOp::MoveHost { key } = r.op else {
@@ -608,7 +608,13 @@ impl Machine {
         };
         let made = (t.moved.iter())
             .any(|(k, id, _)| *k == from && t.person(id).is_some_and(|p| p.key == key));
-        if !made {
+        if made {
+            let reached = moved_from(t, now).any(|k| k == from);
+            let due = team_send_due(self.team_sent.get(&(from, r.team.clone())).copied(), now);
+            if !reached || !due {
+                return;
+            }
+        } else {
             if t.person_by_key(&from).is_none()
                 || self.append_team_request(&r.team, &req, now).is_err()
             {

@@ -835,6 +835,11 @@ impl Social {
         self.queue(to, &frame);
     }
 
+    /// How many frames wait here to go to `key`.
+    pub fn pending_for(&self, key: &KeyId) -> usize {
+        self.out.iter().filter(|(to, _)| to == key).count()
+    }
+
     pub fn is_online(&self, key: &KeyId) -> bool {
         self.online.contains(key)
     }
