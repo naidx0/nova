@@ -591,6 +591,15 @@ fn powershell_commands_are_known_the_same_way() {
         // A name that is only a value prints; it does not run.
         ("Write-Output \"npm test\"", None),
         ("\"npm test\"", None),
+        ("Write-Output Invoke-Pester", None),
+        ("Write-Output \"Invoke-Pester\"", None),
+        ("Write-Output pytest", None),
+        ("echo Invoke-Pester", None),
+        ("git commit -m pytest", None),
+        // A script neither shell reads is no check, however plainly a runner is named in it.
+        ("npm test \"unterminated", None),
+        ("npm test $(unclosed", None),
+        ("npm test `\n-Report foo", None),
     ] {
         assert_eq!(need_of(cmd), need, "{cmd}");
     }
@@ -1249,5 +1258,32 @@ fn a_windows_check_is_the_projects_own_test_or_build_runner() {
         "pwsh -Command \"npm test --prefix ../other\"",
     ] {
         assert!(!is_project_check(c), "{c}");
+    }
+}
+
+/// A check is runners and no-ops only: one part that writes, deletes or runs anything else keeps the whole
+/// command from proving the tree — `npm test; rm -rf x` tests, then destroys what it tested.
+#[test]
+fn a_project_check_has_no_part_that_writes_or_runs_anything_else() {
+    for c in [
+        "npm test; rm -rf x",
+        "npm test && rm -rf x",
+        "Invoke-Pester; Remove-Item x",
+        "dotnet test --logger x > out",
+        "npm test | Out-File x",
+        "npm test; pwsh -Command \"Get-Date\"",
+        "tail -5; npm test",
+    ] {
+        assert!(!is_project_check(c), "{c}");
+    }
+    for c in [
+        "npm test",
+        "cd x && npm test",
+        "Invoke-Pester",
+        "dotnet test",
+        "cargo test -p sequence-core 2>&1 | tail -30",
+        "Set-Location app; npm test 2>&1 | Out-String",
+    ] {
+        assert!(is_project_check(c), "{c}");
     }
 }
