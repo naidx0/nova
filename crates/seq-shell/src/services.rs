@@ -490,6 +490,7 @@ mod tests {
             let counts = Arc::new(crate::live::EventsPollCounts::default());
             let (stop_tx, stop_rx) = watch::channel(false);
             let task = tokio::spawn(Live::run_events_poll_loop(live, counts.clone(), stop_rx));
+            // wait: real idle time is the measure; a self-waking watcher loop only shows on a real clock
             tokio::time::sleep(Duration::from_secs(2)).await;
             let checks = counts.checks.load(Ordering::SeqCst);
             let pulls = counts.pulls.load(Ordering::SeqCst);
