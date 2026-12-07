@@ -6397,22 +6397,33 @@ impl Live {
 
     /// The events feeds' registration signature and whether any exist: `(hash of each events source's
     /// id/name/config, any)`. Cursor, sync stamps and errors are excluded — our own pulls rewrite them,
-    /// and they are no reason to pull again. `Err` when the corpus cannot be read.
-    fn feed_registrations(&self) -> Result<(u64, bool), ()> {
+    /// and they are no reason to pull again. `Err` when the corpus cannot be read. Read on `reader`, one
+    /// read-only connection the loop keeps: it never writes the files the loop watches, and a read never
+    /// waits (WAL readers take no lock), so it stays on the runtime thread with no busy retry or sleep.
+    fn feed_registrations(
+        &self,
+        reader: &mut Option<sequence_core::corpus::CorpusStore>,
+    ) -> Result<(u64, bool), ()> {
         use std::hash::{Hash, Hasher};
         let db = sequence_core::corpus::db_path(&self.data);
         if !db.is_file() {
+            *reader = None;
             return Ok((0, false));
         }
-        let corpus = sequence_core::corpus::CorpusStore::open(db).map_err(|_| ())?;
+        if reader.is_none() {
+            *reader = Some(sequence_core::corpus::CorpusStore::open_read_only(db).map_err(|_| ())?);
+        }
+        let sources = match reader.as_ref().map(|c| c.sources()) {
+            Some(Ok(sources)) => sources,
+            _ => {
+                // Opened again on the next check: the file may have been replaced under it.
+                *reader = None;
+                return Err(());
+            }
+        };
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let mut feeds = false;
-        for s in corpus
-            .sources()
-            .map_err(|_| ())?
-            .iter()
-            .filter(|s| s.kind == "events")
-        {
+        for s in sources.iter().filter(|s| s.kind == "events") {
             feeds = true;
             (s.id, &s.name, &s.config).hash(&mut h);
         }
@@ -6455,13 +6466,14 @@ impl Live {
         let mut last_sig: Option<u64> = None;
         let mut pull_at: Option<tokio::time::Instant> = None;
         let mut failures = 0u32;
+        let mut reader = None;
         loop {
             let notified = live.events_wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
             let now = tokio::time::Instant::now();
             counts.checks.fetch_add(1, Ordering::SeqCst);
-            let reg = live.feed_registrations();
+            let reg = live.feed_registrations(&mut reader);
             let sig = reg.as_ref().ok().map(|(s, _)| *s);
             let changed = sig.is_some() && sig != last_sig;
             let due = pull_at.is_some_and(|at| now >= at);

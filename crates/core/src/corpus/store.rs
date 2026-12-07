@@ -93,6 +93,17 @@ impl CorpusStore {
         Ok(CorpusStore { conn })
     }
 
+    /// A connection that only reads: no journal switch, no schema, no pragma, so it never writes the files. One kept
+    /// open sees every later commit; the events poll checks registrations on it each time the folder changes, where a
+    /// fresh [`CorpusStore::open`] would write the files and wake its own watcher.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
+        let flags =
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        Ok(CorpusStore {
+            conn: Connection::open_with_flags(path, flags)?,
+        })
+    }
+
     /// A transaction that holds the write lock from its start. A deferred one reads on the snapshot it began with, and
     /// SQLite refuses to turn that read into a write once another connection has written: "database is locked" at once,
     /// past the busy timeout. Taking the lock first waits for the other write and reads what it wrote.
@@ -323,6 +334,20 @@ fn purge_chunks(tx: &rusqlite::Transaction, doc_id: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::CorpusStore;
+
+    /// A read-only connection kept open sees what another connection commits later, and cannot write.
+    #[test]
+    fn a_read_only_store_sees_later_commits_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corpus.db");
+        drop(CorpusStore::open(&path).unwrap());
+        let reader = CorpusStore::open_read_only(&path).unwrap();
+        assert!(reader.sources().unwrap().is_empty());
+        let writer = CorpusStore::open(&path).unwrap();
+        writer.source("events", "feed", "", "").unwrap();
+        assert_eq!(reader.sources().unwrap().len(), 1);
+        assert!(reader.source("events", "other", "", "").is_err());
+    }
 
     /// A write that reads first (put_doc asks whether the document is stored already) while another connection writes:
     /// it waits for that write, as the busy timeout says, instead of failing "database is locked" at once. Red before:
