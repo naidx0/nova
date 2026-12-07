@@ -217,6 +217,10 @@ pub struct Live {
     pub runs: Mutex<HashMap<String, i64>>,
     /// The unique run currently using each side thread, for approval-aware `await` status.
     child_runs: Mutex<HashMap<i64, String>>,
+    /// The run each side thread was started for (`spawn_side_at`'s `Judge::Inherit`): outlives the child's run
+    /// state and its `child_runs` entry, so a read only run still names the side threads its own run made after
+    /// they finish; a thread made before it, or in another process, has none and a read only run is refused it.
+    thread_starts: Mutex<HashMap<i64, String>>,
     /// Threads whose turn is a Leave this plan: it only reads, so its agent starts without its shell and edit tools
     /// (Codex in its read-only sandbox). The provider refuses a write, not the hub (`leave::spawn_run`).
     pub(crate) plan_turns: Mutex<std::collections::HashSet<i64>>,
@@ -1056,6 +1060,7 @@ impl Live {
             fences: Mutex::default(),
             runs: Mutex::default(),
             child_runs: Mutex::default(),
+            thread_starts: Mutex::default(),
             plan_turns: Mutex::default(),
             children: Default::default(),
             turn_spawns: Default::default(),
@@ -1764,7 +1769,13 @@ impl Live {
         live.child_runs.lock().unwrap().insert(tid, run_id.clone());
         match judge {
             // A side thread is judged like the run that started it (an unattended lead stays unattended).
-            Judge::Inherit(from) => live.hub.inherit_run(&from, &run_id),
+            Judge::Inherit(from) => {
+                live.hub.inherit_run(&from, &run_id);
+                live.thread_starts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(tid, from);
+            }
             // The person who asked it, in their mode for this chat.
             Judge::Mode(m) => live.hub.set_run_mode(&run_id, m),
             // A routine: nobody is there now, so it is judged unattended in its pilot's mode, and what that
@@ -7847,6 +7858,22 @@ impl Harness for AppHarness {
             let s = live.store.lock().unwrap();
             let t =
                 sequence_core::team::owned(&s, parent, thread_id).map_err(HarnessError::NoTeam)?;
+            // A read only run continues only the side threads its own run started: the lead's tree is
+            // shared by every turn the lead takes, and a later read only turn must not unarchive and
+            // re-queue a thread an earlier run made. A thread no run claims is not its own (fail closed).
+            if live.hub.run_read_only(&caller.run_id)
+                && live
+                    .thread_starts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&thread_id)
+                    .map(String::as_str)
+                    != Some(caller.run_id.as_str())
+            {
+                return Err(HarnessError::NoTeam(format!(
+                    "thread {thread_id} is not one of this run's side threads."
+                )));
+            }
             if matches!(
                 ThreadStatus::parse(&t.status),
                 Some(ThreadStatus::Running | ThreadStatus::Queued)
@@ -15517,6 +15544,53 @@ first ask"
             (false, false, true)
         );
         assert_eq!(rule(none, (true, false), true, false), (true, false, false));
+    }
+    /// A read only run's `thread_message` continues only the side threads its own run started: ownership
+    /// is the run that made the thread, not the lead's whole tree, so a later read only turn of the same
+    /// lead cannot unarchive and re-queue an earlier run's finished child. The run that made it may.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_only_run_may_message_only_its_own_side_threads() {
+        let dir = scratch("ro-thread-own");
+        let app = live_app(&dir, vec![("codex", fake_bin("fake-codex"))]);
+        let live = &app.live;
+        let lead = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("lead", "codex", None)
+            .unwrap();
+        // Two read only turns of the same lead; r1 spawns the side thread, r2 comes later.
+        for run in ["r1", "r2"] {
+            live.runs.lock().unwrap().insert(run.into(), lead);
+            live.hub.set_run_mode(run, Mode::Auto);
+            live.hub.set_run_plan(run);
+        }
+        let h = AppHarness(live.clone());
+        let at = |run: &str| Caller {
+            run_id: run.into(),
+            depth: 0,
+        };
+        let id = h
+            .delegate(&at("r1"), &DelegateArgs::new("codex", "save notes"))
+            .await
+            .unwrap();
+        let tid = sequence_core::team::task_thread(&id).unwrap();
+        let r = h.await_task(&at("r1"), &id, 60_000).await.unwrap();
+        assert_eq!(r.status, TaskStatus::Done, "{r:?}");
+        // r2 may not take over r1's finished child.
+        match h.thread_message(&at("r2"), tid, "go").await {
+            Err(e) => assert!(
+                e.to_string().contains("this run's"),
+                "expected a run-ownership refusal, got {e}"
+            ),
+            Ok(again) => panic!("a later read only turn messaged r1's finished child: {again}"),
+        }
+        // r1 may continue its own.
+        let again = h.thread_message(&at("r1"), tid, "go").await.unwrap();
+        assert_eq!(sequence_core::team::task_thread(&again), Some(tid));
+        let r = h.await_task(&at("r1"), &again, 60_000).await.unwrap();
+        assert_eq!(r.status, TaskStatus::Done, "{r:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// `request_tools` in the app (`request_tool_in`): a tool this computer lacks is refused without a question; a yes (Skip
