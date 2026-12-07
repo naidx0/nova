@@ -180,6 +180,18 @@ fn the_scan_has_positive_and_negative_controls() {
     }
 }
 
+/// One app icon everywhere: the onboarding preview's icon is the bytes of the Dock's 32 px at 2x frame, both written by
+/// `site/scripts/make-icon.mjs`. A copy redrawn or left behind when the icon changes fails here.
+#[test]
+fn the_app_icon_in_the_app_is_the_dock_icon() {
+    let root = repo_root();
+    for mode in ["day", "night"] {
+        let app = fs::read(root.join(format!("native/scenes/assets/brand-icon-{mode}.png"))).unwrap();
+        let dock = fs::read(root.join(format!("docs/brand/nova/app-icon/nova-icon-{mode}-macos-64.png"))).unwrap();
+        assert!(app == dock, "native/scenes/assets/brand-icon-{mode}.png is not the Dock's 64 px {mode} frame");
+    }
+}
+
 /// The site marks the runtime installs are copies of `docs/brand/pilot` outputs: the same bytes
 /// `scripts/make-icon.py` writes. If a surface's mark file drifts from the package (edited by
 /// hand, a different face, a big file scaled down), this fails.

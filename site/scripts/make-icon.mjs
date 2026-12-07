@@ -8,6 +8,7 @@
 // Writes, from nothing but blend.js:
 //   docs/brand/concepts/good-company/logo/nova-icon-{day,night}.svg     the icon (512 box), the sky embedded
 //   docs/brand/nova/app-icon/nova-icon-{day,night}-macos-{32..1024}.png  macOS sizes (bundle_macos.py, make_windows_icon.py)
+//   native/scenes/assets/brand-icon-{day,night}.png                    the app's own copy, the 64 frame (its SVG renderer draws no images)
 // Then run `node scripts/make-brand.mjs` and `node scripts/make-raster.mjs` for the site's copies.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -104,5 +105,6 @@ for (const mode of ['day', 'night']) {
   // macOS: 32 and 64 are 16 and 32 at 2x, full bleed; 128 up stand on the 824/1024 grid.
   for (const px of [32, 64]) await png(icon(mode, jpg, SMALL(px)), px, path.join(ROOT, `docs/brand/nova/app-icon/nova-icon-${mode}-macos-${px}.png`));
   for (const px of [128, 256, 512, 1024]) await png(icon(mode, jpg, MACOS(px)), px, path.join(ROOT, `docs/brand/nova/app-icon/nova-icon-${mode}-macos-${px}.png`));
+  fs.copyFileSync(path.join(ROOT, `docs/brand/nova/app-icon/nova-icon-${mode}-macos-64.png`), path.join(ROOT, `native/scenes/assets/brand-icon-${mode}.png`));
 }
 await browser.close();
