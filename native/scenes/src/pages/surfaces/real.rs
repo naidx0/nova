@@ -304,7 +304,10 @@ pub fn heard(st: &mut PaneState, ev: &AppEvent, cx: &mut Context<PaneState>) {
         if src.is_some() {
             f.image = r.browser.as_ref().and_then(|prev| prev.image.clone());
         }
-        r.browser = Some(f.clone());
+        let old_browser = r.browser.replace(f.clone()).and_then(|prev| prev.image);
+        if let Some(old) = old_browser.filter(|o| f.image.as_ref().is_none_or(|n| !Arc::ptr_eq(n, o))) {
+            cx.drop_image(old, None);
+        }
         r.browser_running = true;
         // The run's own tab follows it; its first page opens one, marked with who opened it.
         if src.is_some() {
@@ -323,7 +326,10 @@ pub fn heard(st: &mut PaneState, ev: &AppEvent, cx: &mut Context<PaneState>) {
                     if let Some(r) = st.real.as_mut() {
                         if r.browser_seq == seq {
                             if let Some(frame) = r.browser.as_mut() {
-                                frame.image = image;
+                                let old = std::mem::replace(&mut frame.image, image.clone());
+                                if let Some(old) = old.filter(|o| image.as_ref().is_none_or(|n| !Arc::ptr_eq(n, o))) {
+                                    cx.drop_image(old, None);
+                                }
                                 moved = true;
                             }
                         }

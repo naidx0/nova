@@ -1188,6 +1188,12 @@ impl Render for Nova {
         if self.drawn.as_ref() != Some(&self.route) {
             let mut stepped = false;
             if self.drawn.is_some() {
+                // Release decoded off-screen images and flush evicted GPU atlas entries on route change.
+                crate::chat::shots::release_images(window);
+                crate::chat::bot_cards::release_images(window);
+                crate::pages::surfaces::files::release_images(window);
+                crate::pages::surfaces::model::release_images(window);
+                crate::pages::surfaces::browser_tabs::flush_evicted(window);
                 if nova_kit::overlays::open_serial(cx) <= self.seen_opens {
                     nova_kit::overlays::close_all(window, cx);
                 }

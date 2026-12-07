@@ -7,11 +7,12 @@
 //! adapter per card is where its Api lands.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::FluentBuilder, relative, AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui::{canvas, div, prelude::FluentBuilder, relative, AnyElement, App, Div, ImageSource, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_kit::controls::{dot, pill_tag, Button, PillSize};
 use nova_kit::typeface::{clip_line, label, Role};
 use nova_kit::units::{hair, radius, sp_2, sp_3, sp_4, sp_6, sp_8};
@@ -379,18 +380,74 @@ fn morning_card(m: &Morning, open: bool, cx: &App) -> Div {
         .child(rows)
 }
 
+/// Decoded Pilot computer frames kept at once; evicted frames leave RAM and the GPU sprite atlas.
+const KEEP_FRAMES: usize = 4;
+
+thread_local! {
+    static FRAMES: RefCell<VecDeque<(u64, Option<Arc<RenderImage>>)>> = const { RefCell::new(VecDeque::new()) };
+    static FRAMES_EVICTED: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn flush_evicted(window: &mut Window) {
+    for old in FRAMES_EVICTED.with(|e| std::mem::take(&mut *e.borrow_mut())) {
+        let _ = window.drop_image(old);
+    }
+}
+
+/// Releases all cached Pilot computer-card frames from CPU RAM and `window`'s GPU sprite atlas.
+pub(crate) fn release_images(window: &mut Window) {
+    flush_evicted(window);
+    for (_, img) in FRAMES.with(|f| std::mem::take(&mut *f.borrow_mut())) {
+        if let Some(old) = img {
+            let _ = window.drop_image(old);
+        }
+    }
+}
+
+fn decode_frame(png: &[u8]) -> Option<Arc<RenderImage>> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    png.hash(&mut h);
+    let key = h.finish();
+    FRAMES.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(entry) = c.iter().position(|(k, _)| *k == key).and_then(|pos| c.remove(pos)) {
+            let out = entry.1.clone();
+            c.push_back(entry);
+            return out;
+        }
+        let img = image::load_from_memory(png).ok().map(|i| {
+            let mut rgba = i.to_rgba8();
+            // GPUI's RenderImage is BGRA.
+            for p in rgba.pixels_mut() {
+                p.0.swap(0, 2);
+            }
+            Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
+        });
+        c.push_back((key, img.clone()));
+        while c.len() > KEEP_FRAMES {
+            if let Some((_, Some(old))) = c.pop_front() {
+                FRAMES_EVICTED.with(|e| e.borrow_mut().push(old));
+            }
+        }
+        img
+    })
+}
+
 fn frame_card(f: &Frame, open: bool, cx: &App) -> Div {
     let t = cx.theme().clone();
     let pill = pill_tag(if f.working { "Working" } else { "Idle" }, None, cx);
-    let screen: AnyElement = match &f.png {
-        Some(png) => gpui::img(std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.clone()))).size_full().into_any_element(),
+    let screen: AnyElement = match f.png.as_deref().and_then(decode_frame) {
+        Some(r) => gpui::img(ImageSource::Render(r)).size_full().into_any_element(),
         None => placeholder(cx).into_any_element(),
     };
+    let flush = canvas(|_, window, _| flush_evicted(window), |_, _, _, _| ()).absolute().size_0();
     card("bot-card-computer", open, cx)
         .child(head("Own computer", Some(pill.into_any_element()), cx))
         .child(
             div()
                 .debug_selector(|| "bot-computer-frame".into())
+                .relative()
                 .when(!open, |d| d.w_full())
                 .when(open, |d| d.w(u(OPEN_FRAME_W)).max_w_full())
                 .aspect_ratio(FRAME_RATIO)
@@ -398,7 +455,8 @@ fn frame_card(f: &Frame, open: bool, cx: &App) -> Div {
                 .border(hair(0.5))
                 .border_color(t.border_card)
                 .overflow_hidden()
-                .child(screen),
+                .child(screen)
+                .child(flush),
         )
         .child(
             div()

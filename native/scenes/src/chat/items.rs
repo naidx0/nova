@@ -2613,6 +2613,12 @@ pub(crate) fn link_views_len() -> usize {
     LINK_VIEWS.with(|m| m.borrow().len())
 }
 
+pub(crate) fn forget_link_view(id: gpui::EntityId) {
+    LINK_VIEWS.with(|m| {
+        m.borrow_mut().remove(&id.as_u64());
+    });
+}
+
 /// The file an answer names in code, so a preview or a file can be clicked: a path or
 /// a file name with a known extension, `src/lib.rs`, `README.md`, `/Users/me/site/notes.md`. Never a command, an
 /// identifier (`ui.coding`), a version (`1.2.3`), a glob or a web address; a page keeps its chip
@@ -5791,6 +5797,7 @@ fn product_files(products: &[DocChip], skip: &[usize], ui: &ItemUi, view: &Entit
             (image, el)
         })
         .collect();
+    super::shots::flush_evicted(window);
     Some(nova_kit::controls::attachment::arrange(format!("made-{ix}"), items))
 }
 

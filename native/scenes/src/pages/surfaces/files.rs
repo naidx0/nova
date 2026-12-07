@@ -488,7 +488,7 @@ fn viewer(
         ),
         Kind::Code => editor(st, ws, window, cx),
         Kind::Markdown => markdown(st, ws, &file, cx),
-        Kind::Image => image(ws, &file, cx),
+        Kind::Image => image(ws, &file, window, cx),
         Kind::Csv => csv(ws, &file, cx),
         Kind::Json => json(st, ws, &file, window, cx),
         Kind::Pdf => media::pdf(st, ws, &file, window, cx),
@@ -837,8 +837,12 @@ pub(super) fn md_blocks(key: &str, blocks: &[Block], cx: &App) -> Div {
 // ---------------------------------------------------------------------------------------------
 // Image (205): the image at its 2x size centred on the well, radius 6; fits the pane.
 
+/// Decoded full-size images kept at once; older entries leave RAM and the GPU sprite atlas.
+const KEEP_IMAGES: usize = 8;
+
 thread_local! {
-    static DECODED_CACHE: std::cell::RefCell<HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>> = Default::default();
+    static DECODED_CACHE: std::cell::RefCell<std::collections::VecDeque<(std::path::PathBuf, Option<Arc<RenderImage>>)>> = Default::default();
+    static DECODED_EVICTED: std::cell::RefCell<Vec<Arc<RenderImage>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -846,20 +850,49 @@ pub(crate) fn decoded_cache_len() -> usize {
     DECODED_CACHE.with(|c| c.borrow().len())
 }
 
-/// Decoded images by path, kept for the process (a pane shows a handful).
+/// Drops any evicted decoded images from `window`'s GPU sprite atlas.
+pub(crate) fn flush_evicted(window: &mut Window) {
+    let gone = DECODED_EVICTED.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    for old in gone {
+        let _ = window.drop_image(old);
+    }
+}
+
+/// Releases all decoded files-viewer images when leaving a screen.
+pub(crate) fn release_images(window: &mut Window) {
+    flush_evicted(window);
+    let kept = DECODED_CACHE.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    for (_, img) in kept {
+        if let Some(old) = img {
+            let _ = window.drop_image(old);
+        }
+    }
+}
+
+/// Decoded images by path, bounded LRU so opening many images never grows RAM or GPU atlas without bound.
 pub(super) fn decoded(path: &std::path::Path) -> Option<Arc<RenderImage>> {
     DECODED_CACHE.with(|c| {
-        c.borrow_mut()
-            .entry(path.to_path_buf())
-            .or_insert_with(|| {
-                let mut rgba = image::open(path).ok()?.to_rgba8();
-                // GPUI's RenderImage is BGRA.
-                for p in rgba.pixels_mut() {
-                    p.0.swap(0, 2);
-                }
-                Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
-            })
-            .clone()
+        let mut c = c.borrow_mut();
+        if let Some(entry) = c.iter().position(|(p, _)| p == path).and_then(|pos| c.remove(pos)) {
+            let out = entry.1.clone();
+            c.push_back(entry);
+            return out;
+        }
+        let img = image::open(path).ok().map(|i| {
+            let mut rgba = i.to_rgba8();
+            // GPUI's RenderImage is BGRA.
+            for p in rgba.pixels_mut() {
+                p.0.swap(0, 2);
+            }
+            Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
+        });
+        c.push_back((path.to_path_buf(), img.clone()));
+        while c.len() > KEEP_IMAGES {
+            if let Some((_, Some(old))) = c.pop_front() {
+                DECODED_EVICTED.with(|e| e.borrow_mut().push(old));
+            }
+        }
+        img
     })
 }
 
@@ -875,9 +908,11 @@ pub fn picture(ws: &dyn Workspace, file: &str) -> Option<(ImageSource, f32, f32)
     ))
 }
 
-fn image(ws: &dyn Workspace, file: &str, cx: &mut App) -> AnyElement {
+fn image(ws: &dyn Workspace, file: &str, window: &mut Window, cx: &mut App) -> AnyElement {
     let s = tokens(cx);
-    let body: AnyElement = match picture(ws, file) {
+    let pic = picture(ws, file);
+    flush_evicted(window);
+    let body: AnyElement = match pic {
         Some((src, w, h)) => div()
             .size_full()
             .bg(s.well)

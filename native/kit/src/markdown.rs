@@ -258,6 +258,9 @@ struct Kept {
     lines: Vec<(f32, f32)>,
 }
 
+/// Cap on remembered inline-code split layouts so scrolling long chats never grows `KEPT` unboundedly.
+const KEPT_CAP: usize = 512;
+
 thread_local! {
     static KEPT: std::cell::RefCell<std::collections::HashMap<SharedString, Kept>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
@@ -664,6 +667,9 @@ fn keep_code_whole(key: SharedString, layout: gpui::TextLayout, short: Vec<(usiz
                 .collect();
             let again = KEPT.with(|k| {
                 let mut k = k.borrow_mut();
+                if k.len() >= KEPT_CAP && !k.contains_key(&key) {
+                    k.clear();
+                }
                 let kept = k.entry(key.clone()).or_default();
                 let mut again = false;
                 if (kept.width - width).abs() > 0.5 {

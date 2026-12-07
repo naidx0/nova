@@ -508,6 +508,14 @@ pub fn thread(key: &str, cx: &mut App) -> Entity<ThreadView> {
         data::source(cx).thread(key)
     };
     let view = cx.new(|cx| ThreadView::new(model, cx));
+    let id = view.entity_id();
+    cx.observe_release(&view, move |_, cx| {
+        crate::pages::factory::split::forget(id, cx);
+        more::forget(id, cx);
+        dm::forget(id, cx);
+        items::forget_link_view(id);
+    })
+    .detach();
     if let Some(m) = STAGED.with(|s| s.get()) {
         if moment_key(m) == key {
             apply(m, &view, cx);

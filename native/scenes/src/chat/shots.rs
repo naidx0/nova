@@ -31,7 +31,7 @@ const CAPTION_H: f32 = 40.0;
 /// The most an event's own picture may hold; a bigger one is no shot.
 const MAX_SHOT_BYTES: usize = 4 * 1024 * 1024;
 /// Small copies kept decoded; the oldest leaves the GPU when more come.
-const KEEP_THUMBS: usize = 48;
+const KEEP_THUMBS: usize = 16;
 
 /// The shot a `screen` (computer use) or `browser` widget carries: a saved frame of a run with a plain id, or the
 /// browser's own picture. `None` for anything else, a run id that is not plain, or a picture too big.
@@ -260,8 +260,10 @@ fn thumb(shot: &Shot, window: &mut Window, cx: &App) -> Option<Arc<RenderImage>>
     let k = key(shot, root.as_deref());
     THUMBS.with(|c| {
         let mut c = c.borrow_mut();
-        if let Some((_, r)) = c.iter().find(|(x, _)| *x == k) {
-            return r.clone();
+        if let Some(entry) = c.iter().position(|(x, _)| *x == k).and_then(|pos| c.remove(pos)) {
+            let out = entry.1.clone();
+            c.push_back(entry);
+            return out;
         }
         let r = small(shot, root.as_deref()).map(render);
         c.push_back((k, r.clone()));
@@ -313,6 +315,30 @@ fn whole(shot: &Shot, root: Option<&Path>) -> Option<image::DynamicImage> {
 
 thread_local! {
     static FILE_THUMBS: RefCell<VecDeque<(PathBuf, Option<Arc<RenderImage>>)>> = const { RefCell::new(VecDeque::new()) };
+    static FILE_THUMBS_EVICTED: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Drops any evicted file thumbnails from `window`'s GPU sprite atlas.
+pub fn flush_evicted(window: &mut Window) {
+    let gone = FILE_THUMBS_EVICTED.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    for old in gone {
+        let _ = window.drop_image(old);
+    }
+}
+
+/// Releases all cached shot and attachment thumbnails from CPU RAM and `window`'s GPU sprite atlas.
+pub(crate) fn release_images(window: &mut Window) {
+    flush_evicted(window);
+    for (_, img) in THUMBS.with(|c| std::mem::take(&mut *c.borrow_mut())) {
+        if let Some(old) = img {
+            let _ = window.drop_image(old);
+        }
+    }
+    for (_, img) in FILE_THUMBS.with(|c| std::mem::take(&mut *c.borrow_mut())) {
+        if let Some(old) = img {
+            let _ = window.drop_image(old);
+        }
+    }
 }
 
 /// An image file's small copy for its attachment card, decoded once and kept while among the newest [`KEEP_THUMBS`];
@@ -320,14 +346,18 @@ thread_local! {
 pub fn file_thumb(path: &Path) -> Option<Arc<RenderImage>> {
     FILE_THUMBS.with(|c| {
         let mut c = c.borrow_mut();
-        if let Some((_, r)) = c.iter().find(|(p, _)| p == path) {
-            return r.clone();
+        if let Some(entry) = c.iter().position(|(p, _)| p == path).and_then(|pos| c.remove(pos)) {
+            let out = entry.1.clone();
+            c.push_back(entry);
+            return out;
         }
         let (w, h) = ((nova_kit::controls::attachment::IMAGE_MAX_W * 2.) as u32, (nova_kit::controls::attachment::IMAGE_MAX_H * 2.) as u32);
         let r = frame_file(path).map(|i| if i.width() > w || i.height() > h { i.resize(w, h, image::imageops::FilterType::Triangle) } else { i }).map(render);
         c.push_back((path.to_path_buf(), r.clone()));
         while c.len() > KEEP_THUMBS {
-            c.pop_front();
+            if let Some((_, Some(old))) = c.pop_front() {
+                FILE_THUMBS_EVICTED.with(|e| e.borrow_mut().push(old));
+            }
         }
         r
     })
@@ -389,7 +419,7 @@ pub fn open_full(shot: &Shot, caption: SharedString, window: &mut Window, cx: &m
             .child(nova_kit::controls::dialog::close("shot-full-close"))
             .into_any_element()
     })
-    .on_close(move |window, _| {
+    .on_gone(move |window, _| {
         let _ = window.drop_image(r.clone());
     });
     overlays::open(sheet, window, cx);

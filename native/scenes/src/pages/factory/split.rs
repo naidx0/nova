@@ -70,6 +70,15 @@ pub(crate) fn subs_len(cx: &App) -> usize {
     cx.try_global::<Splits>().map_or(0, |s| s.subs.len())
 }
 
+/// Drops the subscription and card state of a `ThreadView` that was released.
+pub(crate) fn forget(id: EntityId, cx: &mut App) {
+    if cx.has_global::<Splits>() {
+        let s = cx.global_mut::<Splits>();
+        s.subs.remove(&id);
+        s.by.remove(&id);
+    }
+}
+
 fn set(view: &Entity<ThreadView>, s: Option<State>, cx: &mut App) {
     let id = view.entity_id();
     let g = cx.default_global::<Splits>();

@@ -324,14 +324,21 @@ fn mesh_of(ws: &dyn Workspace, file: &str) -> Arc<Result<Mesh, String>> {
     v
 }
 
-fn frame_of(file: &str, mesh: &Mesh, turn: (f32, f32), ink: gpui::Hsla) -> Arc<RenderImage> {
+/// Releases the cached 3D model render from RAM and `window`'s GPU sprite atlas.
+pub(crate) fn release_images(window: &mut Window) {
+    if let Some((_, old)) = FRAME.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = window.drop_image(old);
+    }
+}
+
+fn frame_of(file: &str, mesh: &Mesh, turn: (f32, f32), ink: gpui::Hsla) -> (Arc<RenderImage>, Option<Arc<RenderImage>>) {
     let rgba = gpui::Rgba::from(ink);
     let ink8 = [rgba.r, rgba.g, rgba.b].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
     let key = (file.to_string(), (turn.0 * 100.0) as i32, (turn.1 * 100.0) as i32, u32::from_le_bytes([ink8[0], ink8[1], ink8[2], 0]));
     let mut f = FRAME.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((k, img)) = f.as_ref() {
         if *k == key {
-            return img.clone();
+            return (img.clone(), None);
         }
     }
     let (w, h) = ((VIEW_W * 2.0) as usize, (VIEW_H * 2.0) as usize);
@@ -342,12 +349,12 @@ fn frame_of(file: &str, mesh: &Mesh, turn: (f32, f32), ink: gpui::Hsla) -> Arc<R
     }
     let buf = image::RgbaImage::from_raw(w as u32, h as u32, px).expect("w * h * 4 bytes");
     let img = Arc::new(RenderImage::new(vec![image::Frame::new(buf)]));
-    *f = Some((key, img.clone()));
-    img
+    let replaced = f.replace((key, img.clone())).map(|(_, old)| old);
+    (img, replaced)
 }
 
 /// The pane's 3D view: the model on the well, its size under it, turned by dragging (a double-click rests it).
-pub fn view(st: &Entity<PaneState>, ws: &dyn Workspace, file: &str, _window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn view(st: &Entity<PaneState>, ws: &dyn Workspace, file: &str, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let s = tokens(cx);
     let mesh = mesh_of(ws, file);
@@ -356,7 +363,10 @@ pub fn view(st: &Entity<PaneState>, ws: &dyn Workspace, file: &str, _window: &mu
         Err(e) => return notice(e.clone(), cx).bg(s.well).into_any_element(),
     };
     let turn = st.read(cx).model_turn;
-    let image = frame_of(file, mesh, turn, t.primary);
+    let (image, replaced) = frame_of(file, mesh, turn, t.primary);
+    if let Some(old) = replaced {
+        let _ = window.drop_image(old);
+    }
     let (down, moved, rest) = (st.clone(), st.clone(), st.clone());
     let stats = format!(
         "{} triangles{SEP}{} vertices{}{SEP}drag to turn",

@@ -220,7 +220,8 @@ impl Tabs {
         if ix >= self.list.len() {
             return;
         }
-        self.list.remove(ix);
+        let gone = self.list.remove(ix);
+        queue_drop(gone.frame.and_then(|f| f.image), None);
         if ix < self.active || (ix == self.active && ix == self.list.len()) {
             self.active = self.active.saturating_sub(1);
         }
@@ -257,7 +258,8 @@ impl Tabs {
         let tab = &mut self.list[ix];
         tab.title = frame.title.clone().into();
         tab.url = frame.url.clone().into();
-        tab.frame = Some(frame);
+        let old = tab.frame.replace(frame).and_then(|f| f.image);
+        queue_drop(old, tab.frame.as_ref().and_then(|f| f.image.as_ref()));
         tab.seq = seq;
     }
 
@@ -265,11 +267,31 @@ impl Tabs {
     pub fn shot(&mut self, run: &str, seq: u64, image: Option<std::sync::Arc<gpui::RenderImage>>) -> bool {
         match self.list.iter_mut().find(|t| t.run.as_deref() == Some(run) && t.seq == seq).and_then(|t| t.frame.as_mut()) {
             Some(f) => {
-                f.image = image;
+                let old = std::mem::replace(&mut f.image, image);
+                queue_drop(old, f.image.as_ref());
                 true
             }
             None => false,
         }
+    }
+}
+
+thread_local! {
+    static EVICTED_SHOTS: RefCell<Vec<std::sync::Arc<gpui::RenderImage>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn queue_drop(old: Option<std::sync::Arc<gpui::RenderImage>>, keep: Option<&std::sync::Arc<gpui::RenderImage>>) {
+    if let Some(old) = old {
+        if keep.is_none_or(|k| !std::sync::Arc::ptr_eq(k, &old)) {
+            EVICTED_SHOTS.with(|e| e.borrow_mut().push(old));
+        }
+    }
+}
+
+/// Drops replaced or closed browser tab screenshots from `window`'s GPU sprite atlas.
+pub(crate) fn flush_evicted(window: &mut Window) {
+    for old in EVICTED_SHOTS.with(|e| std::mem::take(&mut *e.borrow_mut())) {
+        let _ = window.drop_image(old);
     }
 }
 

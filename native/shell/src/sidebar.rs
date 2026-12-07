@@ -1466,9 +1466,15 @@ pub fn on_rename(save: fn(&str)) {
     *SAVE_NAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(save);
 }
 
+/// The open profile-name field and its event/focus-out subscriptions (dropped together when editing ends).
+struct NameEdit {
+    area: gpui::Entity<nova_kit::controls::TextArea>,
+    _subs: [gpui::Subscription; 2],
+}
+
 /// Closes the name field, keeping what was typed when `keep` (Enter, a click away or focus leaving it) and the old name
 /// when not (Escape).
-fn finish_name(area: &gpui::Entity<nova_kit::controls::TextArea>, slot: &gpui::Entity<Option<gpui::Entity<nova_kit::controls::TextArea>>>, keep: bool, cx: &mut App) {
+fn finish_name(area: &gpui::Entity<nova_kit::controls::TextArea>, slot: &gpui::Entity<Option<NameEdit>>, keep: bool, cx: &mut App) {
     if slot.read(cx).is_none() {
         return;
     }
@@ -1504,7 +1510,7 @@ pub fn name_field_alive() -> bool {
 
 /// The name field bottom-left (a click on the name edits it): seeded with the name and focused;
 /// Enter or a click away saves a non-empty name (the kit's person, then the app's save) and closes, Escape closes.
-fn edit_name(slot: gpui::Entity<Option<gpui::Entity<nova_kit::controls::TextArea>>>, name: SharedString, window: &mut Window, cx: &mut App) {
+fn edit_name(slot: gpui::Entity<Option<NameEdit>>, name: SharedString, window: &mut Window, cx: &mut App) {
     use nova_kit::controls::{AreaStyle, TextArea, TextAreaEvent};
     let area = cx.new(|cx| {
         let mut a = TextArea::new("Your name", AreaStyle::line(14., 20.), cx);
@@ -1513,24 +1519,25 @@ fn edit_name(slot: gpui::Entity<Option<gpui::Entity<nova_kit::controls::TextArea
     });
     LAST_NAME_FIELD.with(|f| *f.borrow_mut() = Some(area.downgrade()));
     let s = slot.clone();
-    cx.subscribe(&area, {
+    let sub_area = cx.subscribe(&area, {
         let s = s.clone();
         move |area, e: &TextAreaEvent, cx| match e {
             TextAreaEvent::Submit => finish_name(&area, &s, true, cx),
             TextAreaEvent::Escape => finish_name(&area, &s, false, cx),
             _ => {}
         }
-    })
-    .detach();
+    });
     // The field stood there with its focus ring until Enter. Focus leaving it, as a click
     // elsewhere does, is the same as Enter.
     let handle = area.read(cx).focus_handle_ref().clone();
-    let away = area.clone();
-    window
-        .on_focus_out(&handle, cx, move |_, _, cx| finish_name(&away, &s, true, cx))
-        .detach();
+    let away = area.downgrade();
+    let sub_blur = window.on_focus_out(&handle, cx, move |_, _, cx| {
+        if let Some(area) = away.upgrade() {
+            finish_name(&area, &s, true, cx);
+        }
+    });
     window.focus(&handle, cx);
-    slot.update(cx, |v, _| *v = Some(area));
+    slot.update(cx, |v, _| *v = Some(NameEdit { area, _subs: [sub_area, sub_blur] }));
 }
 
 /// What the sidebar asks its owner to do.
@@ -3734,8 +3741,8 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
         })
         .child(pill_anchor.probe())
         .children(pill_parts(&model.usage, &fit, &t));
-    let slot = window.use_keyed_state("profile-name-edit", cx, |_, _| None::<gpui::Entity<nova_kit::controls::TextArea>>);
-    let field = slot.read(cx).clone();
+    let slot = window.use_keyed_state("profile-name-edit", cx, |_, _| None::<NameEdit>);
+    let field = slot.read(cx).as_ref().map(|e| e.area.clone());
     let editing = field.is_some();
     let name_el = match field {
         Some(area) => Some(div()

@@ -293,6 +293,12 @@ fn entering(recipe: Recipe, reduce: bool) -> Appear {
     a
 }
 
+pub(super) struct Closed {
+    pub(super) on_close: Option<OnClose>,
+    pub(super) on_gone: Option<OnClose>,
+    pub(super) restore: Option<FocusHandle>,
+}
+
 impl OverlayLayer {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         Self {
@@ -307,20 +313,21 @@ impl OverlayLayer {
         }
     }
 
-    pub(super) fn set_open(&mut self, overlay: Overlay, restore: Option<FocusHandle>, reduce: bool) {
+    pub(super) fn set_open(&mut self, overlay: Overlay, restore: Option<FocusHandle>, reduce: bool) -> Option<OnClose> {
         // People open things several times in a row, or close and open them at once: the same surface opened again
         // while it still leaves turns back in from where it is, keeping its measured size and place, so it never
         // replays its entrance or blanks for a measuring frame.
-        let (pose, measured, placed) = match self.closing.take_if(|o| o.overlay.id == overlay.id) {
-            Some(o) => (
+        let (pose, measured, placed, gone) = match self.closing.take_if(|o| o.overlay.id == overlay.id) {
+            Some(mut o) => (
                 o.pose.map(|mut p| {
                     p.show(reduce);
                     p
                 }),
                 o.measured,
                 o.placed,
+                o.overlay.on_gone.take(),
             ),
-            None => (matches!(overlay.kind, Kind::Sheet { .. } | Kind::Free).then(|| entering(recipe(&overlay.kind), reduce)), None, None),
+            None => (matches!(overlay.kind, Kind::Sheet { .. } | Kind::Free).then(|| entering(recipe(&overlay.kind), reduce)), None, None, None),
         };
         // Only a popover over a modal ([`super::open`]) or anything over anything ([`super::open_over`]) reaches here
         // with something open: it stacks.
@@ -329,24 +336,28 @@ impl OverlayLayer {
         if self.settled {
             self.settle();
         }
+        gone
     }
 
-    pub(super) fn take_open(&mut self, reduce: bool) -> Option<(Option<OnClose>, Option<FocusHandle>)> {
+    pub(super) fn take_open(&mut self, reduce: bool) -> Option<Closed> {
         self.focus_after = None;
         let mut o = self.open.take()?;
-        let out = (o.overlay.on_close.take(), o.restore.take());
+        let on_close = o.overlay.on_close.take();
+        let restore = o.restore.take();
         // A popover that was never shown (or a scene at rest) leaves at once; one on screen leaves from where it is in
         // its entrance (shrinking back as it fades, never from whole), a modal card too.
         let shown = match o.overlay.kind {
             Kind::Popover { .. } => o.placed.is_some(),
             Kind::Sheet { .. } | Kind::Free => true,
         };
-        if let (Some(pose), true, false, true) = (o.pose.as_mut(), shown, self.settled, self.under.is_empty()) {
+        let on_gone = if let (Some(pose), true, false, true) = (o.pose.as_mut(), shown, self.settled, self.under.is_empty()) {
             pose.hide(reduce);
-            self.closing = Some(o);
-        }
+            self.closing.replace(o).and_then(|mut old| old.overlay.on_gone.take())
+        } else {
+            o.overlay.on_gone.take()
+        };
         self.open = self.under.pop();
-        Some(out)
+        Some(Closed { on_close, on_gone, restore })
     }
 
     /// The live toasts' texts, oldest first (tests).
@@ -413,7 +424,9 @@ impl OverlayLayer {
         let pose = o.pose.unwrap_or(Appear::hidden(recipe(&o.overlay.kind)));
         pose.tick(window);
         if pose.gone() {
-            self.closing = None;
+            if let Some(f) = self.closing.take().and_then(|mut o| o.overlay.on_gone.take()) {
+                f(window, cx);
+            }
             // One more frame, so a window's checks see the ghost gone (a native view hidden under it shows again).
             if HOOKS.with_borrow(|h| !h.is_empty()) {
                 window.request_animation_frame();

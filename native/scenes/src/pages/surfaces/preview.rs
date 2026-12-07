@@ -298,7 +298,11 @@ fn real(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElement
     let stage: AnyElement = match (failure_line(&page), &page) {
         (Some(line), _) => failed(line, None, cx),
         // A Page is drawn natively, with no web view.
-        (None, Page::Doc(title, v)) => super::doc::view(title, v, &doc_ctx(st, cx), cx),
+        (None, Page::Doc(title, v)) => {
+            let el = super::doc::view(title, v, &doc_ctx(st, cx), cx);
+            super::files::flush_evicted(window);
+            el
+        }
         // The web view is a native child that takes every press over it: it stands clear of the divider's grab strip
         // (the page was hard to move). `preview-web` is its place, the same whether the
         // view opened or said why it could not (a test window hosts none).
@@ -717,7 +721,11 @@ fn live(st: &Entity<PaneState>, page: Page, window: &mut Window, cx: &mut App) -
         Page::Failed(_, why) => {
             return failed(format!("Could not open the preview: {why}"), None, cx)
         }
-        Page::Doc(title, v) => return super::doc::view(&title, &v, &doc_ctx(st, cx), cx),
+        Page::Doc(title, v) => {
+            let el = super::doc::view(&title, &v, &doc_ctx(st, cx), cx);
+            super::files::flush_evicted(window);
+            return el;
+        }
     };
     match super::web::slot(st, "preview", cx) {
         Some(slot) if slot.borrow().source == source => {

@@ -60,6 +60,12 @@ pub(crate) fn buttons_len(cx: &App) -> usize {
     cx.try_global::<Buttons>().map_or(0, |b| b.0.len())
 }
 
+pub(crate) fn forget(id: EntityId, cx: &mut App) {
+    if cx.has_global::<Buttons>() {
+        cx.global_mut::<Buttons>().0.remove(&id);
+    }
+}
+
 /// Put inside the more button's `relative` wrapper: records where it is drawn, so its menu opens under it.
 pub fn probe(view: EntityId) -> impl IntoElement {
     canvas(move |b, _, cx| { cx.default_global::<Buttons>().0.insert(view, b); }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
