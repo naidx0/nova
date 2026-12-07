@@ -1005,13 +1005,16 @@ impl ApprovalHub {
         } else if st.codes_elsewhere {
             // An ask nothing classified ([`UNCLASSIFIED_ASK`]) and a `seq` call its read-only scope does not
             // serve are refused like a write: the hub and the `seq` server share `seq_call_read`'s boundary.
+            // A connector ask gets the same positive read policy as a read only Pilot's or a plan turn's:
+            // only a call the app stamped a read runs ([`read_only_allows`]).
             let writes = WRITE_ASKS
                 .iter()
                 .any(|w| w.eq_ignore_ascii_case(tool.trim()));
             return (writes
                 || tool.trim().eq_ignore_ascii_case(UNCLASSIFIED_ASK)
-                || (tool.starts_with("mcp__seq__") && !seq_call_read(tool, input)))
-            .then_some(ONLY_READS);
+                || (tool.starts_with("mcp__seq__") && !seq_call_read(tool, input))
+                || (tool == crate::connectors::APPROVAL_TOOL && input["scope"] != "read"))
+                .then_some(ONLY_READS);
         } else {
             return None;
         };
@@ -2122,6 +2125,26 @@ mod tests {
                 "chat {tool}"
             );
         }
+        // A connector ask gets the same positive read policy as a Pilot's or a plan turn's: only a call the
+        // app stamped a read runs — a write stamp, and no stamp, are refused like a write.
+        for input in [
+            connector("send"),
+            connector("write"),
+            json!({"connector": "c1", "tool": "x"}),
+        ] {
+            assert_eq!(
+                hub.request_why("chat", crate::connectors::APPROVAL_TOOL, input.clone())
+                    .await,
+                (Decision::Deny, Some(ONLY_READS.to_string())),
+                "chat connector {input}"
+            );
+        }
+        assert_eq!(
+            hub.request_why("chat", crate::connectors::APPROVAL_TOOL, connector("read"))
+                .await,
+            (Decision::Allow, None),
+            "chat connector read"
+        );
         // The seq reads a run outside a coding thread may make still ask through: `seq_call_read` serves them.
         for (tool, input) in [
             ("mcp__seq__inbox", json!({})),
