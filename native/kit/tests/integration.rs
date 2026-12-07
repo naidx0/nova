@@ -118,6 +118,7 @@ fn every_test_file_is_registered() {
         "inter_weights.rs",
         "item_row.rs",
         "key_ring_position.rs",
+        "metal_shaders.rs",
         "no_shadow_ring.rs",
         "one_chat_box.rs",
         "one_popup_shell.rs",
