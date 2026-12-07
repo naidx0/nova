@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // CI only: lets a cached cargo target dir skip the crates whose sources did not change.
 //
-//   node scripts/ci-mtimes.mjs restore <target-dir>   after the cache is restored, before the build
-//   node scripts/ci-mtimes.mjs stamp <target-dir>     after the build succeeded
+//   node scripts/ci-mtimes.mjs cap <target-dir> <max-gib>  after the cache is restored, before restore
+//   node scripts/ci-mtimes.mjs restore <target-dir>        after the cache is restored, before the build
+//   node scripts/ci-mtimes.mjs stamp <target-dir>          after the build succeeded
 //
 // Cargo decides a local crate (a workspace member, a vendored path dependency) is stale when a file it read is newer than
 // its last build. A fresh checkout makes every file new, so a restored target dir would rebuild all of them. `stamp` writes
@@ -12,7 +13,8 @@
 // that read their fixtures' mtimes (seq-usage's habit window) see the checkout's own times. The stamp is removed before
 // the build and written again only after it succeeds: a build that failed half way saves no stamp, and the next run
 // rebuilds every local crate instead of trusting it. Without a stamp, or when its commit cannot be fetched, nothing is
-// touched and cargo rebuilds every local crate, as on a cold run.
+// touched and cargo rebuilds every local crate, as on a cold run. `cap` uses bytes, not mtimes: it drops incremental output CI
+// never reads and resets an oversized target, so a cache saved on main holds one build's variants rather than every older one.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -52,6 +54,26 @@ export function restore(repo, target, now = new Date()) {
     if (watched.has(d) && fs.existsSync(path.join(repo, d))) fs.utimesSync(path.join(repo, d), now, now);
   }
   return { kind: "dated", sha, old, changed: fresh };
+}
+
+/** Drops disabled incremental output and resets a target over `maxBytes`; returns its measured post-trim size. */
+export function capTarget(target, maxBytes) {
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) throw new Error("the target byte cap must be positive");
+  if (!fs.existsSync(target)) return { kind: "empty", bytes: 0 };
+  fs.rmSync(path.join(target, "debug", "incremental"), { recursive: true, force: true });
+  const size = (dir) => {
+    let bytes = 0;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) bytes += size(p);
+      else if (e.isFile()) bytes += fs.statSync(p).size;
+    }
+    return bytes;
+  };
+  const bytes = size(target);
+  if (bytes <= maxBytes) return { kind: "kept", bytes };
+  fs.rmSync(target, { recursive: true, force: true });
+  return { kind: "reset", bytes };
 }
 
 const norm = (f) => f.split(path.sep).join("/").replace(/\/$/, "");
@@ -132,14 +154,19 @@ export function stamp(repo, target) {
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [cmd, target] = process.argv.slice(2);
-  if (!["restore", "stamp"].includes(cmd) || !target) {
-    console.error("usage: node scripts/ci-mtimes.mjs restore|stamp <target-dir>");
+  const [cmd, target, limit] = process.argv.slice(2);
+  const cap = Number(limit) * 1024 ** 3;
+  if (!["restore", "stamp", "cap"].includes(cmd) || !target || (cmd === "cap" && (!limit || !Number.isFinite(cap) || cap <= 0))) {
+    console.error("usage: node scripts/ci-mtimes.mjs restore|stamp <target-dir> | cap <target-dir> <max-gib>");
     process.exit(2);
   }
   const repo = process.cwd();
   if (cmd === "stamp") console.log(`${target}: built from ${stamp(repo, path.resolve(target))}`);
-  else {
+  else if (cmd === "cap") {
+    const r = capTarget(path.resolve(target), cap);
+    const state = { empty: "starting cold", kept: `within the ${limit} GiB cap`, reset: `over the ${limit} GiB cap: rebuilding cold` }[r.kind];
+    console.log(`${target}: ${r.bytes} bytes, ${state}`);
+  } else {
     const r = restore(repo, path.resolve(target));
     const say = {
       "no-stamp": "no stamp: every local crate rebuilds",
