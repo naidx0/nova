@@ -47,10 +47,10 @@ pub fn frame_pad(half_w: f32) -> f32 {
 pub(crate) static SKY_DAY_JPG: &[u8] = include_bytes!("../../../assets/sky-day.jpg");
 static SKY_NIGHT_JPG: &[u8] = include_bytes!("../../../assets/sky-night.jpg");
 
-/// Good Company BRAND 4: the logo files themselves, never the word retyped. The app icon (day, or night in dark) and
-/// the n with eyes.
-static ICON_DAY_SVG: &[u8] = include_bytes!("../../../assets/brand-icon-day.svg");
-static ICON_NIGHT_SVG: &[u8] = include_bytes!("../../../assets/brand-icon-night.svg");
+/// Good Company BRAND 4: the logo files themselves, never the word retyped. The app icon (day, or night in dark) is the
+/// Dock's own 32 px at 2x frame, a PNG: its sky wash is an image, which the SVG renderer does not draw.
+static ICON_DAY_PNG: &[u8] = include_bytes!("../../../assets/brand-icon-day.png");
+static ICON_NIGHT_PNG: &[u8] = include_bytes!("../../../assets/brand-icon-night.png");
 static MARK_SVG: &[u8] = include_bytes!("../../../assets/brand-mark.svg");
 // Brand rule 4: paper letters on night, as in nova-wordmark-on-night.svg.
 static MARK_NIGHT_SVG: &[u8] = include_bytes!("../../../assets/brand-mark-night.svg");
@@ -81,6 +81,26 @@ fn logo(bytes: &'static [u8], size: f32, sel: &'static str, window: &Window, cx:
         let r = cx.svg_renderer().render_parsed(&svg, gpui::SvgSize::ExactSize(gpui::size(dim, dim))).ok()?;
         DRAWN.with(|d| d.borrow_mut().push((key.0, key.1, r.clone())));
         Some(r)
+    });
+    let d = div().flex_none().size(u(size));
+    match image {
+        Some(r) => d.child(img(ImageSource::Render(r)).size_full().object_fit(ObjectFit::Contain).debug_selector(move || sel.into())),
+        None => d,
+    }
+}
+
+/// The app icon at `size` CSS px, decoded once per mode.
+fn app_icon(dark: bool, size: f32, sel: &'static str) -> gpui::Div {
+    thread_local! {
+        static ICONS: std::cell::RefCell<[Option<Arc<RenderImage>>; 2]> = const { std::cell::RefCell::new([None, None]) };
+    }
+    let i = usize::from(dark);
+    let image = ICONS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c[i].is_none() {
+            c[i] = decode(if dark { ICON_NIGHT_PNG } else { ICON_DAY_PNG });
+        }
+        c[i].clone()
     });
     let d = div().flex_none().size(u(size));
     match image {
@@ -252,9 +272,9 @@ impl Preview {
             .pt(u(sp_8))
             .child({
                 // The app's own icon heads the sidebar, not an empty circle.
-                let icon = if t.mode == nova_kit::theme::Mode::Dark { ICON_NIGHT_SVG } else { ICON_DAY_SVG };
+                let dark = t.mode == nova_kit::theme::Mode::Dark;
                 div().flex_none().h(u(ROW_H)).px(u(sp_4)).flex().items_center().gap(u(sp_4))
-                    .child(div().debug_selector(|| "onb-preview-app-icon".into()).child(logo(icon, AVATAR, "onb-preview-app-icon-img", window, cx)))
+                    .child(div().debug_selector(|| "onb-preview-app-icon".into()).child(app_icon(dark, AVATAR, "onb-preview-app-icon-img")))
                     .child(block(SKETCH_WORKSPACE, LINE_H, &t).debug_selector(|| "onb-preview-skel-workspace".into()))
             });
         // The nav rows are the app's own words (as the section labels are), so they are drawn, not sketched.
@@ -617,8 +637,7 @@ pub fn company(c: &Company, pane: Option<(String, gpui::AnyElement, Vec<String>)
     let row = || div().flex_none().h(u(ROW_H)).px(u(sp_4)).flex().items_center().gap(u(sp_4)).overflow_hidden();
     let name = |s: SharedString| div().flex_1().min_w_0().overflow_hidden().child(label(s, Role::BODY, t.text1).whitespace_nowrap().text_ellipsis());
     let slot = |el: gpui::AnyElement| div().flex_none().size(u(AVATAR)).flex().items_center().justify_center().child(el);
-    let app_icon = if t.mode == nova_kit::theme::Mode::Dark { ICON_NIGHT_SVG } else { ICON_DAY_SVG };
-    let head_row = row().child(logo(app_icon, AVATAR, "company-app-icon", window, cx)).child(match &c.name {
+    let head_row = row().child(app_icon(t.mode == nova_kit::theme::Mode::Dark, AVATAR, "company-app-icon")).child(match &c.name {
         Some(n) => arriving(name(n.clone()), "company-name", window, cx).debug_selector(|| "company-name".into()),
         None => bone(Some(SKETCH_WORKSPACE), LINE_H, 0.02, window, cx),
     });
@@ -948,6 +967,19 @@ mod tests {
         assert!(!night.contains("#141414"), "no ink letters on night: they vanish");
         assert!(night.contains("#f5f5f5"), "paper letters on night, as the night wordmark");
         assert_eq!(day.matches("#7cc4ff").count(), night.matches("#7cc4ff").count(), "the same sky eyes");
+    }
+
+    #[test]
+    fn the_app_icon_is_the_dock_icon() {
+        // One picture everywhere: the preview's icon is the bytes the Dock's 32 px at 2x frame is made of
+        // (site/scripts/make-icon.mjs writes both), and it decodes.
+        let book = |m: &str| std::fs::read(format!("{}/../../docs/brand/nova/app-icon/nova-icon-{m}-macos-64.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        assert_eq!(ICON_DAY_PNG, book("day").as_slice(), "day");
+        assert_eq!(ICON_NIGHT_PNG, book("night").as_slice(), "night");
+        assert_ne!(ICON_DAY_PNG, ICON_NIGHT_PNG, "control: the two modes are different pictures");
+        for png in [ICON_DAY_PNG, ICON_NIGHT_PNG] {
+            assert!(decode(png).is_some(), "the icon decodes");
+        }
     }
 
     #[test]
