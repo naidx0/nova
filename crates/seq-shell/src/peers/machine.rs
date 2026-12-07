@@ -553,6 +553,7 @@ impl Machine {
         add(self.ws_next_deadline(now));
         add(self.restarted.iter().map(|c| c.expires_at).min());
         add(self.mail.next_deadline(now));
+        add(self.device_next_deadline(now));
         for h in self.hosted.values() {
             add(h.s.next_deadline(now));
             if h.meta.project.is_some() {

@@ -754,7 +754,13 @@ impl Api {
     }
 
     pub fn turn_resume_at(&self, thread_id: i64, at: Option<i64>) -> C<TurnNext> {
-        self.store.lock().unwrap().turn_resume_at(thread_id, at)
+        let out = self.store.lock().unwrap().turn_resume_at(thread_id, at)?;
+        if at.is_some() {
+            if let Some(live) = self.live.get() {
+                live.resume_wake.notify_one();
+            }
+        }
+        Ok(out)
     }
 
     pub fn turn_switch_model(

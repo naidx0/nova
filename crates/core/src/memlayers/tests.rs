@@ -3855,6 +3855,21 @@ fn the_team_outbox_keeps_unsent_notes() {
     assert!(s.mem_team_pending("dev-other").unwrap().is_empty());
 }
 
+/// A note queued by another process (the seqd harness) cannot reach the app's pump notify: the store
+/// leaves a sentinel next to its file that the pump's watcher wakes on (review MUST3).
+#[test]
+fn a_queued_team_note_leaves_a_sentinel_the_pump_can_watch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("seq.db");
+    let s = Store::open(&path).unwrap();
+    s.mem_team_queue("dev-chat", "one", "first", 1).unwrap();
+    let sentinel = std::path::PathBuf::from(format!("{}.team-outbox", path.display()));
+    assert!(
+        sentinel.is_file(),
+        "the outbox sentinel exists: {sentinel:?}"
+    );
+}
+
 #[test]
 fn provenance_proves_a_logged_note_and_names_an_edit_or_a_link_that_skipped_the_log() {
     let (s, w1, _, _) = setup();

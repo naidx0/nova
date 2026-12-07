@@ -454,6 +454,21 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// Earliest scheduled `resume_at` in Unix milliseconds the shell's resume loop can act on (`None` when none is
+    /// scheduled). A resume on a thread that is working, stopped, archived or gone is not a wake: [`Store::turns_due`]
+    /// skips or lapses it, and a past-due row here would spin the loop's wait to a millisecond. The loop's bounded
+    /// reconciliation and its wake on a run's end cover the row once its thread can take it.
+    pub fn next_resume_at(&self) -> Result<Option<i64>, ApiError> {
+        let next: Option<i64> = self.conn.query_row(
+            "SELECT MIN(tn.resume_at) FROM turn_next tn JOIN threads t ON t.id=tn.thread_id \
+             WHERE tn.resume_at IS NOT NULL AND t.archived=0 AND t.status<>'stopped' \
+             AND t.status NOT IN ('queued','running','waiting')",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(next)
+    }
 }
 
 #[cfg(test)]
@@ -763,5 +778,24 @@ mod tests {
             s.turns_due(2_000).unwrap().is_empty(),
             "the lapsed timers do not come back"
         );
+    }
+
+    /// An overdue resume on a thread that is working is not a wake time: the shell's resume loop sleeps
+    /// until `next_resume_at`, and a past-due blocked row would spin it at a millisecond. The row wakes the
+    /// loop once its thread can take the turn again (the run's end tells the loop).
+    #[test]
+    fn next_resume_at_skips_a_thread_that_is_working() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("busy", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "again").unwrap();
+        s.turn_resume_at(t, Some(1_000)).unwrap();
+        s.set_status(t, "running").unwrap();
+        assert_eq!(
+            s.next_resume_at().unwrap(),
+            None,
+            "a working thread's overdue resume is not a wake"
+        );
+        s.set_status(t, "done").unwrap();
+        assert_eq!(s.next_resume_at().unwrap(), Some(1_000));
     }
 }

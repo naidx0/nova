@@ -3330,6 +3330,17 @@ impl Store {
         }
         Ok(ids)
     }
+
+    /// Earliest time (epoch ms) an unarchived finished sub-agent thread becomes due for [`Self::archive_idle`]
+    /// (`None` when none exists).
+    pub fn next_idle_archive_at(&self, idle_ms: i64) -> Result<Option<i64>> {
+        let min_updated: Option<i64> = self.conn.query_row(
+            "SELECT MIN(updated_at) FROM threads WHERE parent_id IS NOT NULL AND kind='chat' AND status='done' AND archived=0",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(min_updated.map(|at| at.saturating_add(idle_ms)))
+    }
     /// Settle the threads a run that died left working (closing the app kills every CLI tree, and only an `exit` event
     /// settles a thread): each "running", "queued" or "waiting" thread becomes "failed" with `reason` as its last agent
     /// error and a persisted exit event. The markers are dated at the thread's last activity and `updated_at` is

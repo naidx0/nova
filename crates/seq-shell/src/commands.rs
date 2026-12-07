@@ -180,7 +180,10 @@ impl Api {
                     }
                 }
             }
-            sequence_core::scheduler::ClaimOutcome::Queued(run) => Ok(run),
+            sequence_core::scheduler::ClaimOutcome::Queued(run) => {
+                live.automations_wake.notify_one();
+                Ok(run)
+            }
             sequence_core::scheduler::ClaimOutcome::Skipped(run) => Err(run.note),
             sequence_core::scheduler::ClaimOutcome::AlreadyClaimed => {
                 Err("That manual request was already claimed".into())
@@ -279,6 +282,13 @@ impl Api {
                 "thread://archived",
                 crate::archived_event(thread_id, archived, source),
             );
+            // A restored thread can be swept again once it idles out: the archive loop may be parked
+            // with no deadline, so the restore has to reach it.
+            if !archived {
+                if let Some(live) = self.live.get() {
+                    live.idle_archive_wake.notify_one();
+                }
+            }
         }
         Ok(changed)
     }
@@ -1308,10 +1318,17 @@ impl Api {
         // queued here, sealed and couriered by the chat's host, materialized on every machine.
         if scope == "team" {
             if let Some(chat) = thread.and_then(|t| s.mem_team_chat(t)) {
-                return s
+                let res = s
                     .mem_team_queue(&chat, key, body, seq_accounts::now_ms())
                     .map(|_| ())
                     .map_err(e);
+                drop(s);
+                if res.is_ok() {
+                    if let Ok(p) = self.peers() {
+                        p.wake().notify();
+                    }
+                }
+                return res;
             }
         }
         let place = Place {

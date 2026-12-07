@@ -218,8 +218,8 @@ fn serve(h: CorpusHandle) {
             Ok((fresh, m.answering_keys()))
         });
         let Ok((fresh, circle)) = state else {
-            // The node is not up (yet): look again on the next event.
-            wake.wait(seen, Some(Duration::from_secs(5)));
+            // The node is not up (yet): wait for an event rather than polling on a timer.
+            wake.wait(seen, None);
             continue;
         };
         if let Some((g, t, w)) = fresh {

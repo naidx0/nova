@@ -1001,24 +1001,34 @@ async fn a_run_pays_for_watching_only_what_a_watcher_needs() {
     let here = start(&laptop);
     let lc = copy_of(&laptop, &uid);
     until("the laptop reads the studio's shell", || {
-        there.wake.notify();
-        here.live_status(lc).is_some()
+        let ready = here.live_status(lc).is_some();
+        if !ready {
+            there.wake.notify();
+        }
+        ready
     })
     .await;
-    quiet(&there).await;
+    // Wait until both channels settle (no pending INIT_RETRY handshake look or shell reread due in the window).
+    settled(&[("laptop", &here), ("studio", &there)]).await;
     let (tx, rx) = mpsc::channel(32);
     let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
     // Contract change: the run's first word used to wake no pass. A run that starts is a boundary now (the thread it
     // runs in moved to running, and the shell the laptop watches says so at once), so its words are counted after it.
+    let before_start = there.passes.load(SeqCst);
     tx.send(text("Reading ")).await.unwrap();
-    quiet(&there).await;
+    until("the studio heard the run start", || {
+        there.passes.load(SeqCst) > before_start
+    })
+    .await;
+    settled(&[("laptop", &here), ("studio", &there)]).await;
     let was = costs();
     words(&tx, 3).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let woke = there.passes.load(SeqCst) - was.0;
     assert!(
         woke <= 1,
-        "with no thread watched, a run's words wake no pass: {woke}"
+        "with no thread watched, a run's words wake no pass: {woke}; {}",
+        ledgers(&[("laptop", &here), ("studio", &there)])
     );
     tx.send(end()).await.unwrap();
     drop(tx);

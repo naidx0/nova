@@ -1003,8 +1003,8 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             Ok((fresh, m.answering_keys(), m.device_name()))
         });
         let Ok((fresh, circle, name)) = state else {
-            // The node is not up (yet): look again on the next event.
-            h.wake.wait(seen, Some(Duration::from_secs(5)));
+            // The node is not up (yet): wait for an event rather than polling on a timer.
+            h.wake.wait(seen, None);
             continue;
         };
         let side = h.side.get();

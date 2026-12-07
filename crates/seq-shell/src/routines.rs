@@ -320,16 +320,41 @@ pub fn start_automations(live: Arc<Live>, lock_path: &Path) {
         .events
         .send("automation://scheduler", serde_json::json!({"active":true}));
     crate::gitwatch::start(live.clone(), lock_path.with_file_name("git-triggers.json"));
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
+        let _keep = stop_tx;
+        run_automations_loop(
+            live,
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            stop_rx,
+        )
+        .await;
+    });
+}
+
+pub(crate) async fn run_automations_loop(
+    live: Arc<Live>,
+    passes: Arc<std::sync::atomic::AtomicU64>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    loop {
+        let notified = live.automations_wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        passes.fetch_add(1, Ordering::SeqCst);
         tick_automations(&live);
-        let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
-        every.tick().await;
-        loop {
-            tokio::select! {
-                _ = every.tick() => tick_automations(&live),
+        // Bounded reconciliation at the old 30 s cadence: a schedule written by another process (seqd, the
+        // CLI, a second app instance) is invisible to the notify.
+        tokio::select! {
+            _ = &mut notified => {}
+            _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
             }
         }
-    });
+    }
 }
 
 pub fn scheduler_error(live: &Live, error: String) {
@@ -837,6 +862,7 @@ fn hold_questions(live: &Arc<Live>) {
                     }
                     Ok(Some(_)) => {
                         let _ = record_held_write(&ROUTINE_APPROVAL_STATUS, Ok(()));
+                        live.teammates_wake.notify_one();
                         emit_routine_approval_list_changed(&live);
                     }
                 }
@@ -1085,44 +1111,133 @@ fn resume_approved(live: &Arc<Live>) {
 
 /// Start the scheduler on the app's runtime.
 pub fn start(live: Arc<Live>) {
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::unbounded_channel();
     if EVENTS.set(tx).is_err() {
         return;
     }
     hold_questions(&live);
     resume_approved(&live);
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
-        // The window and its listeners first, so the first run shows in the rail.
-        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-        tick(&live, Some("app_start"));
-        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
-        every.tick().await;
-        loop {
-            tokio::select! {
-                _ = every.tick() => tick(&live, None),
-                Some(ev) = rx.recv() => tick(&live, Some(&ev)),
+        let _keep = stop_tx;
+        run_teammates_loop(
+            live,
+            rx,
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            stop_rx,
+        )
+        .await;
+    });
+}
+
+pub(crate) async fn run_teammates_loop(
+    live: Arc<Live>,
+    mut rx: mpsc::UnboundedReceiver<String>,
+    passes: Arc<std::sync::atomic::AtomicU64>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    // The window and its listeners first, so the first run shows in the rail.
+    tokio::select! {
+        _ = tokio::time::sleep(std::time::Duration::from_secs(20)) => {}
+        changed = stop.changed() => {
+            if changed.is_err() || *stop.borrow() {
+                return;
             }
         }
-    });
+    }
+    tick(&live, Some("app_start"));
+    passes.fetch_add(1, Ordering::SeqCst);
+    // The periodic tick keeps an absolute deadline: event wakes must not push it out, or routines starve
+    // while completions keep arriving. It is also the bounded reconciliation at the old 60 s cadence — a
+    // routine or held question written by another process is invisible to the notify.
+    let mut tick_at = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let notified = live.teammates_wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        tokio::select! {
+            _ = tokio::time::sleep_until(tick_at) => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                tick(&live, None);
+                tick_at = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+            }
+            _ = &mut notified => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                tick(&live, None);
+            }
+            Some(ev) = rx.recv() => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                tick(&live, Some(&ev));
+            }
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Finished sub-agent threads archive themselves once idle for the saved minutes (Settings, Agents; 0 is off). Checked once a
 /// minute; the UI hears `thread://archived` for each.
 pub fn start_idle_archive(live: Arc<Live>) {
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
-        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
-        loop {
-            every.tick().await;
-            let minutes =
-                sequence_core::router::load(&crate::agents::settings_path()).archive_idle_minutes;
-            for id in idle_sweep(&live.store, minutes) {
-                let _ = live.events.send(
-                    "thread://archived",
-                    crate::archived_event(id, true, sequence_core::store::ArchiveSource::Sweep),
-                );
+        let _keep = stop_tx;
+        run_idle_archive_loop(
+            live,
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            stop_rx,
+        )
+        .await;
+    });
+}
+
+pub(crate) async fn run_idle_archive_loop(
+    live: Arc<Live>,
+    passes: Arc<std::sync::atomic::AtomicU64>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    loop {
+        let notified = live.idle_archive_wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        passes.fetch_add(1, Ordering::SeqCst);
+        let minutes =
+            sequence_core::router::load(&crate::agents::settings_path()).archive_idle_minutes;
+        for id in idle_sweep(&live.store, minutes) {
+            let _ = live.events.send(
+                "thread://archived",
+                crate::archived_event(id, true, sequence_core::store::ArchiveSource::Sweep),
+            );
+        }
+        // Bounded reconciliation at the old 60 s cadence: a thread finishing in another process, or an
+        // unarchive the notify missed, is invisible until the next pass. `next` still wakes it sooner when
+        // an archive falls due.
+        let wait = if minutes == 0 {
+            std::time::Duration::from_secs(60)
+        } else {
+            live.store
+                .lock()
+                .ok()
+                .and_then(|s| {
+                    s.next_idle_archive_at(i64::from(minutes) * 60_000)
+                        .ok()
+                        .flatten()
+                })
+                .map(|at| crate::services::due_wait(at, now_ms(), 60_000))
+                .unwrap_or(std::time::Duration::from_secs(60))
+        };
+        tokio::select! {
+            _ = &mut notified => {}
+            _ = tokio::time::sleep(wait) => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
             }
         }
-    });
+    }
 }
 
 /// One idle-archive pass: the threads it archived. Off (`minutes == 0`) never takes the store lock, so the minute

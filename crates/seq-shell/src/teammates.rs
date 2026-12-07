@@ -451,6 +451,9 @@ impl Api {
             t
         };
         changed(self);
+        if let Some(live) = self.live.get() {
+            live.teammates_wake.notify_one();
+        }
         Ok(t)
     }
 
@@ -488,6 +491,9 @@ impl Api {
             t
         };
         changed(self);
+        if let Some(live) = self.live.get() {
+            live.teammates_wake.notify_one();
+        }
         Ok(t)
     }
 

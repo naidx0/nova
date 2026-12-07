@@ -118,6 +118,7 @@ impl PeersApp {
 
     pub(crate) fn set_env(&self, h: super::env::EnvHandle) {
         let _ = self.env.set(h);
+        self.wake.notify();
     }
 
     pub(crate) fn attach_alwayson(&self, notify: Arc<tokio::sync::Notify>) {
@@ -200,11 +201,40 @@ pub fn start_with(
     }
 }
 
+/// Time as the peer pump waits on it: real wall time in the app, a fake clock in tests.
+pub(crate) trait PumpClock: Send + Sync + 'static {
+    fn now_ms(&self) -> i64;
+    fn wait(&self, wake: &Wake, observed: u64, limit: Option<Duration>) -> bool;
+}
+
+struct RealPumpClock;
+
+impl PumpClock for RealPumpClock {
+    fn now_ms(&self) -> i64 {
+        now_ms()
+    }
+    fn wait(&self, wake: &Wake, observed: u64, limit: Option<Duration>) -> bool {
+        wake.wait(observed, limit)
+    }
+}
+
 /// Pump on transport or command notifications, bounded by the machine's next timer.
 pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
+    let passes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = spawn_pump_with(live, peers, Arc::new(RealPumpClock), passes, stop);
+}
+
+fn spawn_pump_with(
+    live: Arc<crate::live::Live>,
+    peers: Peers,
+    clock: Arc<dyn PumpClock>,
+    passes: Arc<std::sync::atomic::AtomicU64>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> Option<std::thread::JoinHandle<()>> {
     peers.attach_alwayson(live.alwayson.clone());
     if !peers.running() {
-        return;
+        return None;
     }
     // Delivered person-to-person chat messages notify through the same store the notification center reads; a
     // store that cannot be reached means no row is written (fail closed), never a stuck pump.
@@ -232,244 +262,332 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
         });
     }
     live.notify_alwayson();
-    if let Ok(Some(network_wake)) = peers.with_quiet(|m| Ok(m.transport_wake())) {
-        let app_wake = peers.wake.clone();
-        if let Err(error) = std::thread::Builder::new()
-            .name("peer-wake-bridge".into())
-            .spawn(move || {
-                let mut observed = network_wake.generation();
-                // Cover traffic that arrived after the pump's last pass but before this bridge started.
-                app_wake.notify();
-                loop {
-                    network_wake.wait(observed, None);
-                    observed = network_wake.generation();
-                    app_wake.notify();
-                }
-            })
-        {
-            // The main pump still has its two-second safety timeout if the bridge cannot start.
-            eprintln!("could not start peer wake bridge: {error}");
-        }
-    }
     let mut seen = std::collections::HashMap::new();
     let mut mover = super::host_move::Mover::default();
+    let bridge_gen = Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
+    let mut bridged_gen: Option<u64> = None;
+    let mut bridge_failed = false;
     std::thread::Builder::new()
         .name("peer-pump".into())
-        .spawn(move || loop {
-            let (wake, observed) = peers.pump_wake();
-            let now = now_ms();
-            // The chats this computer hosts go to the person's host when it is another computer.
-            mover.tick(&peers, now);
-            let Ok((events, runs, git, answers, deadline, links)) = peers.with_pump(|m| {
-                m.pump(now)?;
-                Ok((
-                    m.take_events(),
-                    m.take_runs(),
-                    m.git_due(now),
-                    m.take_device_answers(),
-                    m.next_deadline(now),
-                    m.net.peers(),
-                ))
-            }) else {
-                wake.wait(observed, Some(Duration::from_secs(2)));
-                continue;
-            };
-            // A live peer link is contact too: the person whose contact card carries its key is seen now.
-            let due: Vec<KeyId> = links
-                .iter()
-                .map(|l| l.key)
-                .filter(|k| seen_due(&mut seen, *k, now))
-                .collect();
-            if !due.is_empty() {
-                if let Ok(store) = live.store.lock() {
-                    for k in &due {
-                        let _ = store.note_contact_key(&k.to_hex());
+        .spawn(move || {
+            // A `memory_write` team note queued by another process (the seqd harness) leaves a sentinel
+            // next to the store; watching it wakes the pump to courier the outbox. While the outbox is
+            // non-empty the wait below is bounded so a missed signal still retries.
+            use notify::Watcher as _;
+            // Only a file store can have a writer in another process; an in-memory one has none to watch for.
+            let outbox_db = live.store.lock().ok().and_then(|s| s.db_path());
+            let outbox_possible = outbox_db.is_some();
+            let team_outbox_watch = outbox_db.and_then(|db| {
+                let sentinel = std::path::PathBuf::from(format!("{db}.team-outbox"));
+                let name = sentinel.file_name()?.to_os_string();
+                let dir = sentinel.parent()?.to_path_buf();
+                let app_wake = peers.wake.clone();
+                notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                    let hit = matches!(&res, Ok(ev) if ev
+                            .paths
+                            .iter()
+                            .any(|p| p.file_name() == Some(name.as_os_str())));
+                    if hit {
+                        app_wake.notify();
                     }
-                }
-            }
-            // A shared workspace's chain changed here: the store's joined workspaces follow.
-            if events.iter().any(|(n, _)| n == "peers://team") {
-                if let Ok(held) = peers.with(|m| Ok(m.ws_held())) {
-                    if let Ok(store) = live.store.lock() {
-                        let _ = held.reconcile(&store);
-                    }
-                }
-            }
-            for (name, payload) in events {
-                if name == "peer://team_note" {
-                    // A note the chat's host ordered: materialize it into the shared brain (S10). Deduped by
-                    // uid; a replayed log entry writes nothing twice.
-                    let chat = payload["chat_id"].as_str().unwrap_or_default();
-                    if let Ok(store) = live.store.lock() {
-                        let _ = store.mem_team_note(
-                            chat,
-                            payload["uid"].as_str().unwrap_or_default(),
-                            payload["by"].as_str().unwrap_or_default(),
-                            payload["topic"].as_str().unwrap_or_default(),
-                            payload["text"].as_str().unwrap_or_default(),
-                            now,
-                        );
-                    }
-                }
-                if name == "peer://doc_update" {
-                    // A shared doc's edit the chat's host ordered: merge it (#1677). A replay merges to the same doc.
-                    use base64::Engine;
-                    let update = base64::engine::general_purpose::STANDARD
-                        .decode(payload["update"].as_str().unwrap_or_default())
-                        .unwrap_or_default();
-                    if let Ok(store) = live.store.lock() {
-                        let _ = crate::docs::apply(
-                            &store,
-                            payload["uid"].as_str().unwrap_or_default(),
-                            payload["chat_id"].as_str().unwrap_or_default(),
-                            payload["title"].as_str().unwrap_or_default(),
-                            &update,
-                            now,
-                        );
-                    }
-                }
-                if name == "peer://doc_sync" {
-                    // A member of a chat this machine hosts lacks its doc edits: the chat's docs go out whole below.
-                    if let Ok(store) = live.store.lock() {
-                        let _ = crate::docs::resend_chat(
-                            &store,
-                            payload["chat_id"].as_str().unwrap_or_default(),
-                        );
-                    }
-                }
-                if name == "peer://message" {
-                    // Share-thread S3: a member's line in a shared thread's chat is kept in the thread itself, so
-                    // the owner reads it where they work; the open thread draws it at once.
-                    let (chat, from) = (
-                        payload["chat_id"].as_str().unwrap_or_default(),
-                        payload["from"].as_str().unwrap_or_default(),
-                    );
-                    let author = peers
-                        .with_quiet(|m| Ok(m.shared_line_author(chat, from)))
+                })
+                .ok()
+                .and_then(|mut w| {
+                    w.watch(&dir, notify::RecursiveMode::NonRecursive)
                         .ok()
-                        .flatten();
-                    if let (Some(who), Some(seq)) = (author, payload["host_seq"].as_u64()) {
-                        let text = payload["text"].as_str().unwrap_or_default();
+                        .map(|()| w)
+                })
+            });
+            let outbox_watch_failed = outbox_possible && team_outbox_watch.is_none();
+            loop {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                let (wake, observed) = peers.pump_wake();
+                let now = clock.now_ms();
+                // The chats this computer hosts go to the person's host when it is another computer.
+                mover.tick(&peers, now);
+                let Ok((events, runs, git, answers, deadline, links, fresh_wake)) = peers
+                    .with_pump(|m| {
+                        m.pump(now)?;
+                        let net_gen = m.net_gen();
+                        let fresh_wake =
+                            (Some(net_gen) != bridged_gen).then(|| (net_gen, m.transport_wake()));
+                        Ok((
+                            m.take_events(),
+                            m.take_runs(),
+                            m.git_due(now),
+                            m.take_device_answers(),
+                            m.next_deadline(now),
+                            m.net.peers(),
+                            fresh_wake,
+                        ))
+                    })
+                else {
+                    passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    clock.wait(&wake, observed, None);
+                    continue;
+                };
+                if let Some((net_gen, network_wake)) = fresh_wake {
+                    bridge_gen.store(net_gen, std::sync::atomic::Ordering::SeqCst);
+                    bridged_gen = Some(net_gen);
+                    if let Some(network_wake) = network_wake {
+                        let app_wake = peers.wake.clone();
+                        let cur_gen = bridge_gen.clone();
+                        let spawned = std::thread::Builder::new()
+                            .name("peer-wake-bridge".into())
+                            .spawn(move || {
+                                let mut observed = network_wake.generation();
+                                // Cover traffic that arrived after the pump's last pass but before this bridge started.
+                                app_wake.notify();
+                                while cur_gen.load(std::sync::atomic::Ordering::SeqCst) == net_gen {
+                                    network_wake.wait(observed, None);
+                                    observed = network_wake.generation();
+                                    app_wake.notify();
+                                }
+                            });
+                        bridge_failed = spawned.is_err();
+                        if let Err(error) = spawned {
+                            // Fall back to a bounded safety wake only when the bridge thread cannot start.
+                            eprintln!("could not start peer wake bridge: {error}");
+                        }
+                    } else {
+                        bridge_failed = false;
+                    }
+                }
+                // A live peer link is contact too: the person whose contact card carries its key is seen now.
+                let due: Vec<KeyId> = links
+                    .iter()
+                    .map(|l| l.key)
+                    .filter(|k| seen_due(&mut seen, *k, now))
+                    .collect();
+                if !due.is_empty() {
+                    if let Ok(store) = live.store.lock() {
+                        for k in &due {
+                            let _ = store.note_contact_key(&k.to_hex());
+                        }
+                    }
+                }
+                // A shared workspace's chain changed here: the store's joined workspaces follow.
+                if events.iter().any(|(n, _)| n == "peers://team") {
+                    if let Ok(held) = peers.with(|m| Ok(m.ws_held())) {
+                        if let Ok(store) = live.store.lock() {
+                            let _ = held.reconcile(&store);
+                        }
+                    }
+                }
+                for (name, payload) in events {
+                    if name == "peer://team_note" {
+                        // A note the chat's host ordered: materialize it into the shared brain (S10). Deduped by
+                        // uid; a replayed log entry writes nothing twice.
+                        let chat = payload["chat_id"].as_str().unwrap_or_default();
+                        if let Ok(store) = live.store.lock() {
+                            let _ = store.mem_team_note(
+                                chat,
+                                payload["uid"].as_str().unwrap_or_default(),
+                                payload["by"].as_str().unwrap_or_default(),
+                                payload["topic"].as_str().unwrap_or_default(),
+                                payload["text"].as_str().unwrap_or_default(),
+                                now,
+                            );
+                        }
+                    }
+                    if name == "peer://doc_update" {
+                        // A shared doc's edit the chat's host ordered: merge it (#1677). A replay merges to the same doc.
+                        use base64::Engine;
+                        let update = base64::engine::general_purpose::STANDARD
+                            .decode(payload["update"].as_str().unwrap_or_default())
+                            .unwrap_or_default();
+                        if let Ok(store) = live.store.lock() {
+                            let _ = crate::docs::apply(
+                                &store,
+                                payload["uid"].as_str().unwrap_or_default(),
+                                payload["chat_id"].as_str().unwrap_or_default(),
+                                payload["title"].as_str().unwrap_or_default(),
+                                &update,
+                                now,
+                            );
+                        }
+                    }
+                    if name == "peer://doc_sync" {
+                        // A member of a chat this machine hosts lacks its doc edits: the chat's docs go out whole below.
+                        if let Ok(store) = live.store.lock() {
+                            let _ = crate::docs::resend_chat(
+                                &store,
+                                payload["chat_id"].as_str().unwrap_or_default(),
+                            );
+                        }
+                    }
+                    if name == "peer://message" {
+                        // Share-thread S3: a member's line in a shared thread's chat is kept in the thread itself, so
+                        // the owner reads it where they work; the open thread draws it at once.
+                        let (chat, from) = (
+                            payload["chat_id"].as_str().unwrap_or_default(),
+                            payload["from"].as_str().unwrap_or_default(),
+                        );
+                        let author = peers
+                            .with_quiet(|m| Ok(m.shared_line_author(chat, from)))
+                            .ok()
+                            .flatten();
+                        if let (Some(who), Some(seq)) = (author, payload["host_seq"].as_u64()) {
+                            let text = payload["text"].as_str().unwrap_or_default();
+                            let kept =
+                                live.store.lock().ok().and_then(|s| {
+                                    keep_shared_line(&s, chat, seq, from, &who, text)
+                                });
+                            if let Some((thread, before, id)) = kept {
+                                live.thread_tools_changed(thread, before, id);
+                            }
+                        }
+                    }
+                    if name == "peers://device_line" {
                         let kept = live
                             .store
                             .lock()
                             .ok()
-                            .and_then(|s| keep_shared_line(&s, chat, seq, from, &who, text));
+                            .and_then(|s| keep_device_line(&s, &payload));
                         if let Some((thread, before, id)) = kept {
                             live.thread_tools_changed(thread, before, id);
                         }
                     }
-                }
-                if name == "peers://device_line" {
-                    let kept = live
-                        .store
-                        .lock()
-                        .ok()
-                        .and_then(|s| keep_device_line(&s, &payload));
-                    if let Some((thread, before, id)) = kept {
-                        live.thread_tools_changed(thread, before, id);
+                    if wakes_alwayson(&name) {
+                        live.notify_alwayson();
+                    }
+                    if let Some(payload) = on_device_event(&live, &peers, &name, &payload) {
+                        let _ = live.events.send(&name, payload);
                     }
                 }
-                if wakes_alwayson(&name) {
-                    live.notify_alwayson();
-                }
-                if let Some(payload) = on_device_event(&live, &peers, &name, &payload) {
-                    let _ = live.events.send(&name, payload);
-                }
-            }
-            // Shared docs edited while their chat was not live go out whole once it is (#1677).
-            let unsent = live
-                .store
-                .lock()
-                .ok()
-                .and_then(|s| s.docs_unsent().ok())
-                .unwrap_or_default();
-            for d in unsent {
-                let Ok(update) = live
+                // Shared docs edited while their chat was not live go out whole once it is (#1677).
+                let unsent = live
                     .store
                     .lock()
-                    .map_err(|e| e.to_string())
-                    .and_then(|s| crate::docs::full_update(&s, &d.uid))
-                else {
-                    continue;
-                };
-                if peers
-                    .with_quiet(|m| m.doc_update(&d.chat, &d.uid, &d.title, &update, now))
-                    .is_ok()
-                {
-                    if let Ok(s) = live.store.lock() {
-                        let _ = s.doc_unsent(&d.uid, false);
-                    }
-                }
-            }
-            // Team notes a `memory_write` queued while its chat was not live go out on the chat's session;
-            // a chat that still cannot take them keeps them for the next round.
-            if let Ok((chats, me)) =
-                peers.with_quiet(|m| Ok((m.note_chats(), m.me.person_id.clone())))
-            {
-                for chat in chats {
-                    let pending = live
+                    .ok()
+                    .and_then(|s| s.docs_unsent().ok())
+                    .unwrap_or_default();
+                for d in unsent {
+                    let Ok(update) = live
                         .store
                         .lock()
-                        .ok()
-                        .and_then(|s| s.mem_team_pending(&chat).ok())
-                        .unwrap_or_default();
-                    for (id, topic, text) in pending {
-                        let sent = peers
-                            .with_quiet(|m| {
-                                m.team_note(&chat, &format!("tn:{me}:{id}"), &topic, &text, now)
-                            })
-                            .is_ok();
-                        if !sent {
-                            break;
-                        }
+                        .map_err(|e| e.to_string())
+                        .and_then(|s| crate::docs::full_update(&s, &d.uid))
+                    else {
+                        continue;
+                    };
+                    if peers
+                        .with_quiet(|m| m.doc_update(&d.chat, &d.uid, &d.title, &update, now))
+                        .is_ok()
+                    {
                         if let Ok(s) = live.store.lock() {
-                            let _ = s.mem_team_sent(id);
+                            let _ = s.doc_unsent(&d.uid, false);
                         }
                     }
                 }
-            }
-            // A linked computer's answers to approvals of runs it started here, checked by the glue.
-            if !answers.is_empty() {
-                if let Some(app) = live.api() {
-                    for (id, allow) in answers {
-                        let d = if allow {
-                            sequence_core::approval::Decision::Allow
-                        } else {
-                            sequence_core::approval::Decision::Deny
-                        };
-                        app.hub.respond(&id, d);
+                // Team notes a `memory_write` queued while its chat was not live go out on the chat's session;
+                // a chat that still cannot take them keeps them for the next round. `notes_waiting` bounds the
+                // wait below so a note the sentinel missed still retries.
+                let mut notes_waiting = false;
+                if let Ok((chats, me)) =
+                    peers.with_quiet(|m| Ok((m.note_chats(), m.me.person_id.clone())))
+                {
+                    for chat in chats {
+                        // A failed read counts as waiting: the bounded retry below covers it rather
+                        // than parking on notes nobody saw.
+                        let pending = live.store.lock().ok().map(|s| s.mem_team_pending(&chat));
+                        notes_waiting |= !matches!(&pending, Some(Ok(p)) if p.is_empty());
+                        let pending = pending.and_then(|r| r.ok()).unwrap_or_default();
+                        for (id, topic, text) in pending {
+                            let sent = peers
+                                .with_quiet(|m| {
+                                    m.team_note(&chat, &format!("tn:{me}:{id}"), &topic, &text, now)
+                                })
+                                .is_ok();
+                            if !sent {
+                                break;
+                            }
+                            if let Ok(s) = live.store.lock() {
+                                let _ = s.mem_team_sent(id);
+                            }
+                        }
                     }
                 }
-            }
-            for r in runs {
-                start_run(&live, peers.clone(), r);
-            }
-            for (chat, dir, fetch) in git {
-                let peers = peers.clone();
-                std::thread::spawn(move || {
-                    let g = super::git::SystemGit;
-                    let fetched = fetch.then(|| {
-                        super::git::Git::run(&g, &dir, &seq_peer::workspace::FETCH_ARGS)
-                            .map(|(ok, _)| ok)
-                            .unwrap_or(false)
+                // A linked computer's answers to approvals of runs it started here, checked by the glue.
+                if !answers.is_empty() {
+                    if let Some(app) = live.api() {
+                        for (id, allow) in answers {
+                            let d = if allow {
+                                sequence_core::approval::Decision::Allow
+                            } else {
+                                sequence_core::approval::Decision::Deny
+                            };
+                            app.hub.respond(&id, d);
+                        }
+                    }
+                }
+                for r in runs {
+                    start_run(&live, peers.clone(), r);
+                }
+                for (chat, dir, fetch) in git {
+                    let peers = peers.clone();
+                    std::thread::spawn(move || {
+                        let g = super::git::SystemGit;
+                        let fetched = fetch.then(|| {
+                            super::git::Git::run(&g, &dir, &seq_peer::workspace::FETCH_ARGS)
+                                .map(|(ok, _)| ok)
+                                .unwrap_or(false)
+                        });
+                        let state = super::git::read_status(&g, &dir).ok();
+                        let _ = peers.with(|m| {
+                            m.git_done(&chat, fetched, state, now_ms());
+                            Ok(())
+                        });
                     });
-                    let state = super::git::read_status(&g, &dir).ok();
-                    let _ = peers.with(|m| {
-                        m.git_done(&chat, fetched, state, now_ms());
-                        Ok(())
-                    });
-                });
+                }
+                passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                const FALLBACK: Duration = Duration::from_secs(2);
+                const OUTBOX_RETRY: Duration = Duration::from_secs(30);
+                // Deadlines are wall-clock milliseconds turned into a sleep: a clock jump during the
+                // sleep would strand them, so recompute at least once a minute while any is pending.
+                const DEADLINE_RECONCILE: Duration = Duration::from_secs(60);
+                let next_at = [
+                    deadline,
+                    mover.next_deadline(&peers, now),
+                    seen_next_deadline(&seen, &links),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
+                let timeout = match (next_at, bridge_failed || outbox_watch_failed) {
+                    (Some(at), true) => Some(deadline_wait(at, clock.now_ms()).min(FALLBACK)),
+                    (Some(at), false) => {
+                        Some(deadline_wait(at, clock.now_ms()).min(DEADLINE_RECONCILE))
+                    }
+                    (None, true) => Some(FALLBACK),
+                    (None, false) => None,
+                };
+                let timeout = if notes_waiting {
+                    Some(timeout.map_or(OUTBOX_RETRY, |t| t.min(OUTBOX_RETRY)))
+                } else {
+                    timeout
+                };
+                clock.wait(&wake, observed, timeout);
             }
-            let fallback = Duration::from_secs(2);
-            let timeout = deadline
-                .map(|at| {
-                    Duration::from_millis(at.saturating_sub(now_ms()).max(1) as u64).min(fallback)
-                })
-                .unwrap_or(fallback);
-            wake.wait(observed, Some(timeout));
         })
-        .ok();
+        .ok()
+}
+
+/// How long the pump sleeps for a deadline at `at` (Unix ms) when it is `now`: a deadline still past after the pass
+/// that was due for it waits the floor ([`crate::services::PAST_DUE_FLOOR_MS`]), never a 1 ms spin.
+fn deadline_wait(at: i64, now: i64) -> Duration {
+    let left = at.saturating_sub(now);
+    let ms = if left > 0 {
+        left
+    } else {
+        crate::services::PAST_DUE_FLOOR_MS
+    };
+    Duration::from_millis(ms as u64)
 }
 
 /// What a linked computer's events mean here (17d): a run asked of it shows in its side thread and ends it; a new link
@@ -2198,6 +2316,17 @@ fn seen_due(seen: &mut std::collections::HashMap<KeyId, i64>, key: KeyId, now: i
     due
 }
 
+/// Earliest time a currently connected peer's contact-seen refresh is due (`None` when no peer is connected).
+fn seen_next_deadline(
+    seen: &std::collections::HashMap<KeyId, i64>,
+    links: &[super::net::PeerLinkView],
+) -> Option<i64> {
+    links
+        .iter()
+        .filter_map(|l| seen.get(&l.key).map(|at| at.saturating_add(30_000)))
+        .min()
+}
+
 /// The events that can change the always-on watcher's want(): the device list, and `peers://status` — a
 /// computer that dials at the transport layer alone never touches `devices://changed`, but the status carries
 /// the live links (`net.peers()`) that presence reads.
@@ -2983,5 +3112,232 @@ mod tests {
         for name in ["peers://team", "peer://message", ""] {
             assert!(!wakes_alwayson(name), "{name}");
         }
+    }
+
+    struct FakePumpClock {
+        ms: std::sync::atomic::AtomicI64,
+    }
+
+    impl FakePumpClock {
+        fn new(start_ms: i64) -> Arc<Self> {
+            Arc::new(Self {
+                ms: std::sync::atomic::AtomicI64::new(start_ms),
+            })
+        }
+        fn advance(&self, ms: i64) {
+            self.ms.fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl PumpClock for FakePumpClock {
+        fn now_ms(&self) -> i64 {
+            self.ms.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn wait(&self, wake: &Wake, observed: u64, limit: Option<Duration>) -> bool {
+            let until = limit.map(|d| self.now_ms().saturating_add(d.as_millis() as i64));
+            loop {
+                if wake.generation() != observed {
+                    return true;
+                }
+                if until.is_some_and(|u| self.now_ms() >= u) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    /// A deadline the pass just made did not clear stays in the past: waiting the 1 ms it used to spun the pump
+    /// (review round 2 MUST-B). A past-due deadline waits at least the floor; a future one waits exactly its time.
+    #[test]
+    fn a_past_due_deadline_waits_the_floor_not_one_millisecond() {
+        let now = 1_700_000_000_000;
+        assert!(deadline_wait(now - 60_000, now) >= Duration::from_millis(250));
+        assert!(deadline_wait(now, now) >= Duration::from_millis(250));
+        assert_eq!(deadline_wait(now + 40, now), Duration::from_millis(40));
+    }
+
+    fn wait_passes(passes: &std::sync::atomic::AtomicU64, want: u64) {
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while passes.load(std::sync::atomic::Ordering::SeqCst) < want
+            && std::time::Instant::now() < end
+        {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Ten idle minutes with no peers and nothing pending must produce zero pump passes; a real event wakes at once.
+    #[test]
+    fn ten_idle_minutes_with_no_peers_produce_zero_pump_passes() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+        let live = crate::live::Live::new_in(
+            store,
+            sequence_core::approval::ApprovalHub::new(Mode::Auto).0,
+            Default::default(),
+            std::path::PathBuf::new(),
+            std::path::PathBuf::new(),
+            Arc::new(crate::NoEvents),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            Box::new(Vec::new),
+        );
+        let net = super::super::net::MemNetwork::new();
+        let vault = crate::peers::testing::MemVault::default();
+        let peers_dir = dir.path().join("peers");
+        let n = net.clone();
+        let peers = Arc::new(start_with(
+            &peers_dir,
+            &vault,
+            Box::new(move |id, _| Ok(Box::new(n.join(id.key())))),
+            "Idle",
+            None,
+        ));
+        peers.with_quiet(|m| m.go_online()).unwrap();
+
+        let clock = FakePumpClock::new(1_700_000_000_000);
+        let passes = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = spawn_pump_with(
+            live,
+            peers.clone(),
+            clock.clone(),
+            passes.clone(),
+            stop.clone(),
+        )
+        .unwrap();
+
+        wait_passes(&passes, 1);
+        // Let the wake bridge's initial startup notify settle into at most one pass.
+        std::thread::sleep(Duration::from_millis(20));
+        let at_start = passes.load(SeqCst);
+
+        // Advance ten fake minutes in 2-second steps: any periodic fallback fires repeatedly.
+        for _ in 0..300 {
+            clock.advance(2_000);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let idle_passes = passes.load(SeqCst) - at_start;
+        assert_eq!(
+            idle_passes, 0,
+            "ten idle minutes with no peers must produce zero pump passes"
+        );
+
+        // Control: a real command event still wakes the pump immediately.
+        let before_event = passes.load(SeqCst);
+        let _ = peers.with(|_| Ok(()));
+        wait_passes(&passes, before_event + 1);
+        assert!(
+            passes.load(SeqCst) > before_event,
+            "a real event must wake the idle peer pump at once"
+        );
+
+        stop.store(true, SeqCst);
+        peers.wake().notify();
+        handle.join().unwrap();
+    }
+
+    /// Pending peer state-machine deadlines (for example an open pairing code's expiry) still wake the pump on time,
+    /// and once nothing remains pending the pump returns to zero idle wakeups.
+    #[test]
+    fn peer_pump_wakes_for_pending_deadline_and_returns_to_idle_after() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+        let live = crate::live::Live::new_in(
+            store,
+            sequence_core::approval::ApprovalHub::new(Mode::Auto).0,
+            Default::default(),
+            std::path::PathBuf::new(),
+            std::path::PathBuf::new(),
+            Arc::new(crate::NoEvents),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            Box::new(Vec::new),
+        );
+        let net = super::super::net::MemNetwork::new();
+        let vault = crate::peers::testing::MemVault::default();
+        let peers_dir = dir.path().join("peers");
+        let n = net.clone();
+        let peers = Arc::new(start_with(
+            &peers_dir,
+            &vault,
+            Box::new(move |id, _| Ok(Box::new(n.join(id.key())))),
+            "Host",
+            None,
+        ));
+        let start_ms = 1_700_000_000_000;
+        peers.with_quiet(|m| m.acknowledge(start_ms)).unwrap();
+        peers.with_quiet(|m| m.go_online()).unwrap();
+
+        let clock = FakePumpClock::new(start_ms);
+        let passes = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = spawn_pump_with(
+            live,
+            peers.clone(),
+            clock.clone(),
+            passes.clone(),
+            stop.clone(),
+        )
+        .unwrap();
+
+        wait_passes(&passes, 1);
+        std::thread::sleep(Duration::from_millis(20));
+
+        // Open a friend pairing code: its expiry becomes a real deadline on the pump.
+        let before_code = passes.load(SeqCst);
+        let invite = peers
+            .with(|m| {
+                m.create_invite(
+                    "friend",
+                    None,
+                    false,
+                    Some(seq_peer::codes::MIN_TTL_MS),
+                    start_ms,
+                )
+            })
+            .unwrap();
+        let expires_at = invite["expires_at"].as_i64().unwrap();
+        let ttl = expires_at - start_ms;
+        assert!(ttl > 0);
+        wait_passes(&passes, before_code + 1);
+        let after_open = passes.load(SeqCst);
+
+        // Before the expiry, advancing less than the pump's 60 s DEADLINE_RECONCILE wakes nothing. The old
+        // ttl / 2 (150 s) crossed that reconcile, whose one wake per elapsed minute is correct (dbce09dc).
+        assert!(ttl > 30_000);
+        clock.advance(30_000);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            passes.load(SeqCst),
+            after_open,
+            "pump must not wake before the pending code deadline"
+        );
+
+        // Reaching the expiry wakes the pump to expire the code.
+        clock.advance(expires_at - clock.now_ms() + 1_000);
+        wait_passes(&passes, after_open + 1);
+        assert!(
+            passes.load(SeqCst) > after_open,
+            "pump must wake when a pending deadline arrives"
+        );
+
+        // Once the code expired and nothing else is pending, 10 more idle minutes wake nothing.
+        let after_expiry = passes.load(SeqCst);
+        for _ in 0..60 {
+            clock.advance(10_000);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            passes.load(SeqCst) - after_expiry,
+            0,
+            "pump must return to zero idle wakeups once the deadline has passed"
+        );
+
+        stop.store(true, SeqCst);
+        peers.wake().notify();
+        handle.join().unwrap();
     }
 }

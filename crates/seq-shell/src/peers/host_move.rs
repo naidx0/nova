@@ -529,10 +529,29 @@ impl Mover {
                     env.call(to, method, args, seq_peer::env::TIMEOUT)
                 });
                 busy.store(false, SeqCst);
+                peers.wake().notify();
             });
         if spawned.is_err() {
             self.busy.store(false, SeqCst);
         }
+    }
+
+    /// Next retry time when a chat still waits to move (`None` while idle or already moving).
+    pub(crate) fn next_deadline(&self, peers: &Peers, now: i64) -> Option<i64> {
+        if self.busy.load(SeqCst) || peers.env().is_none() {
+            return None;
+        }
+        let empty = peers
+            .with_quiet(|m| Ok(m.host_moves().is_empty()))
+            .unwrap_or(true);
+        if empty {
+            return None;
+        }
+        Some(
+            self.last
+                .saturating_add(EVERY_MS)
+                .max(now.saturating_add(20)),
+        )
     }
 }
 

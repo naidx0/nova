@@ -190,6 +190,7 @@ impl Syncer {
             })?;
             if moved {
                 self.peers.notify_alwayson();
+                self.peers.wake().notify();
                 self.events.emit("devices://changed", serde_json::json!({}));
             }
         }

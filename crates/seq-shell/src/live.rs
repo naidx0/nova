@@ -258,6 +258,13 @@ pub struct Live {
     pub taps: Arc<Taps>,
     /// Wakes the always-on keep-awake watcher on run, host, peer-presence, or preference changes.
     pub(crate) alwayson: Arc<Notify>,
+    /// Wakes background service loops when relevant state changes instead of polling at idle.
+    pub(crate) resume_wake: Arc<Notify>,
+    pub(crate) pr_wake: Arc<Notify>,
+    pub(crate) events_wake: Arc<Notify>,
+    pub(crate) automations_wake: Arc<Notify>,
+    pub(crate) teammates_wake: Arc<Notify>,
+    pub(crate) idle_archive_wake: Arc<Notify>,
 }
 
 /// A run's live event with the uid of the stored message it is, or joins (a streamed reply's): the uid the message
@@ -815,6 +822,15 @@ pub fn data_dir() -> PathBuf {
 /// How many delegated tasks `Live` remembers once they are no longer running.
 const TASKS_KEPT: usize = 256;
 
+/// What the events poll loop did, for its tests: `checks` counts each read of the feed registrations (one per loop
+/// iteration), `pulls` each feed pass, `parked` each time it went back to wait.
+#[derive(Default)]
+pub(crate) struct EventsPollCounts {
+    pub(crate) checks: AtomicU64,
+    pub(crate) pulls: AtomicU64,
+    pub(crate) parked: AtomicU64,
+}
+
 impl Live {
     /// Reads providers' secret environment variables from `vault` instead of the OS credential store (tests).
     pub fn set_provider_vault(
@@ -882,6 +898,10 @@ impl Live {
     pub(crate) fn clear_run_context(&self, run_id: &str) {
         self.runs.lock().unwrap().remove(run_id);
         self.notify_alwayson();
+        self.idle_archive_wake.notify_one();
+        // A timed resume its thread could not take while it worked is due again now (`next_resume_at` skips
+        // working threads, so nothing else would wake the loop for it).
+        self.resume_wake.notify_one();
         self.secrets.lock().unwrap().remove(run_id);
         self.connector_runs.lock().unwrap().remove(run_id);
         self.connector_tokens.lock().unwrap().retain(
@@ -1072,6 +1092,12 @@ impl Live {
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),
             taps: Default::default(),
             alwayson: Arc::new(Notify::new()),
+            resume_wake: Arc::new(Notify::new()),
+            pr_wake: Arc::new(Notify::new()),
+            events_wake: Arc::new(Notify::new()),
+            automations_wake: Arc::new(Notify::new()),
+            teammates_wake: Arc::new(Notify::new()),
+            idle_archive_wake: Arc::new(Notify::new()),
             starts: Mutex::default(),
             sessions: Default::default(),
             aliases: Mutex::default(),
@@ -5838,6 +5864,7 @@ impl Live {
                 let _ = s.set_session_pr(tid, url);
                 let _ = s.set_session_pr_state(tid, Some("open"));
             }
+            self.pr_wake.notify_one();
             if let Some(view) = self.worktree_view(tid) {
                 self.emit_worktree(tid, "ship", &view, json!({ "pr": url }));
             }
@@ -5880,15 +5907,29 @@ impl Live {
             Ok(Ok(st)) => {
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
-                let changed = {
+                let (changed, was_eligible) = {
                     let s = self.store.lock().unwrap();
                     let was = s.session_pr_state(tid).ok().flatten();
+                    let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
                     if !st.url.is_empty() {
                         let _ = s.set_session_pr(tid, &st.url);
                     }
-                    was.as_deref() != Some(st.state.as_str())
+                    let eligible = |pr: &str, state: Option<&str>| {
+                        !pr.is_empty() && !matches!(state, Some("merged" | "closed"))
+                    };
+                    (
+                        was.as_deref() != Some(st.state.as_str()),
+                        eligible(&stored, was.as_deref()),
+                    )
                 };
+                // Wake the poll only when this read made the thread newly eligible for it: this read runs
+                // inside the poll's own pass, so a notify on every open request would spin the loop.
+                let now_eligible =
+                    !st.url.is_empty() && !matches!(st.state.as_str(), "merged" | "closed");
+                if now_eligible && !was_eligible {
+                    self.pr_wake.notify_one();
+                }
                 if changed {
                     if let Some(view) = self.worktree_view(tid) {
                         self.emit_worktree(tid, "ship", &view, json!({ "pr_state": st.state }));
@@ -6138,6 +6179,7 @@ impl Live {
                 .map_err(crate::e)?;
             new
         };
+        self.pr_wake.notify_one();
         Ok(json!({ "thread_id": new, "title": title, "pr": url }))
     }
 
@@ -6191,12 +6233,10 @@ impl Live {
         ONCE.get_or_init(|| {
             let live = self.clone();
             let path = std::env::var_os("PATH").unwrap_or_default();
+            let (stop_tx, stop_rx) = watch::channel(false);
             crate::rt::spawn(async move {
-                let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
-                loop {
-                    every.tick().await;
-                    live.pr_poll_pass(path.clone()).await;
-                }
+                let _keep = stop_tx;
+                Self::run_pr_poll_loop(live, path, Arc::new(AtomicU64::new(0)), stop_rx).await;
             });
         });
     }
@@ -6327,20 +6367,175 @@ impl Live {
         self.thread_tools_changed(tid, first - 1, last);
     }
 
+    /// Poll open pull-request threads on a bounded timer at the old minute cadence, plus the notify for an
+    /// immediate local read: a request stored by another process (a second app instance, seqd) is invisible
+    /// to the notify, so the timer never parks.
+    pub(crate) async fn run_pr_poll_loop(
+        live: Arc<Live>,
+        path: std::ffi::OsString,
+        passes: Arc<AtomicU64>,
+        mut stop: watch::Receiver<bool>,
+    ) {
+        loop {
+            let notified = live.pr_wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            passes.fetch_add(1, Ordering::SeqCst);
+            live.pr_poll_pass(path.clone()).await;
+            tokio::select! {
+                _ = &mut notified => {}
+                // wait: production poll cadence; pr_poll_pass itself skips threads with nothing in play
+                _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     /// The app's events-plugin feed poll, once per process (started by `services::start`): the
     /// same minute's cadence as the pull-request poll — a feed of inbound events, not a webhook.
     pub fn start_events_poll(self: &Arc<Self>) {
         static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         ONCE.get_or_init(|| {
             let live = self.clone();
+            let (stop_tx, stop_rx) = watch::channel(false);
             crate::rt::spawn(async move {
-                let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
-                loop {
-                    every.tick().await;
-                    live.events_poll_pass().await;
-                }
+                let _keep = stop_tx;
+                Self::run_events_poll_loop(live, Default::default(), stop_rx).await;
             });
         });
+    }
+
+    /// The events feeds' registration signature and whether any exist: `(hash of each events source's
+    /// id/name/config, any)`. Cursor, sync stamps and errors are excluded — our own pulls rewrite them,
+    /// and they are no reason to pull again. `Err` when the corpus cannot be read. Read on `reader`, one
+    /// read-only connection the loop keeps: it never writes the files the loop watches, and a read never
+    /// waits (WAL readers take no lock), so it stays on the runtime thread with no busy retry or sleep.
+    fn feed_registrations(
+        &self,
+        reader: &mut Option<sequence_core::corpus::CorpusStore>,
+    ) -> Result<(u64, bool), ()> {
+        use std::hash::{Hash, Hasher};
+        let db = sequence_core::corpus::db_path(&self.data);
+        if !db.is_file() {
+            *reader = None;
+            return Ok((0, false));
+        }
+        if reader.is_none() {
+            *reader = Some(sequence_core::corpus::CorpusStore::open_read_only(db).map_err(|_| ())?);
+        }
+        let sources = match reader.as_ref().map(|c| c.sources()) {
+            Some(Ok(sources)) => sources,
+            _ => {
+                // Opened again on the next check: the file may have been replaced under it.
+                *reader = None;
+                return Err(());
+            }
+        };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut feeds = false;
+        for s in sources.iter().filter(|s| s.kind == "events") {
+            feeds = true;
+            (s.id, &s.name, &s.config).hash(&mut h);
+        }
+        Ok((h.finish(), feeds))
+    }
+
+    /// Poll registered events-plugin feeds on a timer only while at least one exists; park at idle.
+    /// corpus.db file events only wake the signature check — the poll's own cursor and document writes
+    /// touch the same files, so raw events must not count as a pull.
+    pub(crate) async fn run_events_poll_loop(
+        live: Arc<Live>,
+        counts: Arc<EventsPollCounts>,
+        mut stop: watch::Receiver<bool>,
+    ) {
+        use notify::{RecursiveMode, Watcher as _};
+        let wake = live.events_wake.clone();
+        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            let relevant = match res {
+                Ok(ev) => ev.paths.iter().any(|p| {
+                    p.file_name().is_some_and(|n| {
+                        n == "corpus.db" || n == "corpus.db-wal" || n == "corpus.db-journal"
+                    })
+                }),
+                Err(_) => true,
+            };
+            if relevant {
+                wake.notify_one();
+            }
+        })
+        .ok()
+        .and_then(|mut w| {
+            w.watch(&live.data, RecursiveMode::NonRecursive)
+                .ok()
+                .map(|()| w)
+        });
+        let watcher_failed = watcher.is_none();
+        // The signature at the last pull, and when the next bounded pull is due (`None` parks until a
+        // registration change, a notify, or stop). A feed keeps the old minute cadence; a corpus that
+        // cannot be read retries with backoff.
+        let mut last_sig: Option<u64> = None;
+        let mut pull_at: Option<tokio::time::Instant> = None;
+        let mut failures = 0u32;
+        let mut reader = None;
+        loop {
+            let notified = live.events_wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let now = tokio::time::Instant::now();
+            counts.checks.fetch_add(1, Ordering::SeqCst);
+            let reg = live.feed_registrations(&mut reader);
+            let sig = reg.as_ref().ok().map(|(s, _)| *s);
+            let changed = sig.is_some() && sig != last_sig;
+            let due = pull_at.is_some_and(|at| now >= at);
+            if changed || due {
+                counts.pulls.fetch_add(1, Ordering::SeqCst);
+                live.events_poll_pass().await;
+                match &reg {
+                    Ok((s, feeds)) => {
+                        last_sig = Some(*s);
+                        failures = 0;
+                        pull_at = (*feeds || watcher_failed)
+                            .then(|| now + std::time::Duration::from_secs(60));
+                    }
+                    Err(()) => {
+                        failures = failures.saturating_add(1);
+                        let shift = failures.min(4);
+                        pull_at = Some(
+                            now + std::time::Duration::from_secs(5 << shift)
+                                .min(std::time::Duration::from_secs(60)),
+                        );
+                    }
+                }
+            } else if reg.is_err() && pull_at.is_none() {
+                failures = failures.saturating_add(1);
+                pull_at = Some(now + std::time::Duration::from_secs(5));
+            }
+            counts.parked.fetch_add(1, Ordering::SeqCst);
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = async {
+                    match pull_at {
+                        Some(at) => {
+                            // wait: bounded reconciliation — feeds pull once a minute, unreadable corpus backs off
+                            tokio::time::sleep(
+                                at.saturating_duration_since(tokio::time::Instant::now()),
+                            )
+                            .await
+                        }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     /// One action on side thread `tid`'s worktree, for its lead's `worktree` tool and the app's commands: `diff` (the
@@ -7772,6 +7967,9 @@ impl Harness for AppHarness {
                 sequence_core::store::ArchiveSource::Tool,
             ),
         );
+        if !archived {
+            self.0.idle_archive_wake.notify_one();
+        }
         Ok(t)
     }
 
@@ -7969,6 +8167,7 @@ impl Harness for AppHarness {
                 "thread://archived",
                 json!({ "thread_id": thread_id, "archived": false }),
             );
+            live.idle_archive_wake.notify_one();
         }
         let permit = live.slots.try_acquire(parent);
         if permit.is_some() {
@@ -19584,6 +19783,64 @@ for line in sys.stdin:
             let s = live.store.lock().unwrap();
             assert_eq!(s.session_pr_state(open).unwrap().as_deref(), Some("open"));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A re-read of a request already in play must not wake the poll: `thread_pr_status` runs inside the
+    /// poll's own pass, so a notify on every read spins it. The wake is for a thread that becomes newly
+    /// eligible — here one whose stored state said `merged` while `gh` says open.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pr_status_wakes_the_poll_only_when_a_thread_newly_opens() {
+        let dir = scratch("pr-wake");
+        let project = wt_project(&dir);
+        let json = r#"{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","createdAt":"2026-11-17T10:00:00Z","headRefName":"seq/4","baseRefName":"main","reviewDecision":"APPROVED","body":"Does it.","statusCheckRollup":[]}"#;
+        let (_bin, path) = fake_gh_view(&dir, json, None);
+        let app = live_app(&dir, vec![]);
+        let live = app.live.clone();
+        let folder = project.to_string_lossy().into_owned();
+        let mk = |title: &str, state: Option<&str>| {
+            let tid = live
+                .store
+                .lock()
+                .unwrap()
+                .create_thread_as(title, "codex", None, "chat", Some(&folder))
+                .unwrap();
+            let s = live.store.lock().unwrap();
+            s.set_session_pr(tid, "https://example.test/o/r/pull/9")
+                .unwrap();
+            s.set_session_pr_state(tid, state).unwrap();
+            tid
+        };
+        let open = mk("Open", Some("open"));
+        let was_merged = mk("Landed then reopened", Some("merged"));
+
+        // Arm a waiter, spend any stored permit first, read, then see whether the read woke the poll.
+        async fn read_and_watched(live: &Arc<Live>, tid: i64, path: std::ffi::OsString) -> bool {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(10),
+                live.pr_wake.notified(),
+            )
+            .await;
+            let notified = live.pr_wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            live.thread_pr_status(tid, path).await;
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut notified)
+                .await
+                .is_ok()
+        }
+
+        // Control: the merged-stored thread's read wakes the poll (it is newly eligible).
+        assert!(
+            read_and_watched(&live, was_merged, path.clone()).await,
+            "a thread becoming newly eligible wakes the poll"
+        );
+        // The already-open thread's identical read must not.
+        assert!(
+            !read_and_watched(&live, open, path.clone()).await,
+            "a re-read of an open request stays quiet"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

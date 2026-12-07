@@ -1629,11 +1629,15 @@ pub async fn start_turn_inner(
                         .map(|s| s * 1_000)
                         .filter(|ms| *ms > routines::now_ms())
                     {
-                        let _ = lv2
+                        if lv2
                             .store
                             .lock()
                             .unwrap()
-                            .turn_resume_at(thread_id, Some(at));
+                            .turn_resume_at(thread_id, Some(at))
+                            .is_ok()
+                        {
+                            lv2.resume_wake.notify_one();
+                        }
                     }
                 }
                 // Warm for the thread's next turn only when the turn finished and its records are stored.
