@@ -346,7 +346,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         with:
-          drive-size: 25GB
+          drive-size: 40GB
           workspace-copy: true
           trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -487,7 +487,7 @@ jobs:
       # The build runs on a Dev Drive (ReFS, trusted, so Defender does not scan every object file), a copy of the checkout.
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         with:
-          drive-size: 25GB
+          drive-size: 40GB
           workspace-copy: true
           trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -510,6 +510,15 @@ jobs:
           restore-keys: |
             native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
             native-${{ runner.os }}-
+      # A restored target that fills the 25 GB dev drive is worse than a cold build. Drop disabled incremental output and
+      # reset above 20 GiB; main's save then holds only the current build instead of accumulating older variants.
+      - name: measure the free disk before compilation
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: pwsh
+        run: Get-PSDrive -Name C,D,E
+      - name: cap the restored target
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs cap native/target 20
       - name: date the unchanged sources back
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: node scripts/ci-mtimes.mjs restore native/target
@@ -530,6 +539,11 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
+      - name: measure the target before saving
+        if: always() && steps.build.outcome == 'success'
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: du -sh native/target
       # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
       # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
       # older entry of the family.
@@ -553,7 +567,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         with:
-          drive-size: 25GB
+          drive-size: 40GB
           workspace-copy: true
           trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -577,6 +591,9 @@ jobs:
           restore-keys: |
             native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
             native-${{ runner.os }}-
+      - name: cap the restored target
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs cap native/target 20
       - name: date the unchanged sources back
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: node scripts/ci-mtimes.mjs restore native/target

@@ -942,6 +942,9 @@ pub fn keep_shared_line(
     text: &str,
 ) -> Option<(i64, i64, i64)> {
     use sequence_core::group::ChatMember;
+    // Never "me", the store's word for the owner (`seq_peer::peer_person_id`).
+    let from = seq_peer::peer_person_id(from);
+    let from = from.as_str();
     let thread = chat.strip_prefix('n')?.parse::<i64>().ok()?;
     s.thread(thread).ok().flatten()?;
     let mark = format!("share:kept:{chat}");
@@ -964,6 +967,8 @@ pub fn keep_shared_line(
         .ok()?;
     let _ = s.set_kv(&mark, &host_seq.to_string());
     let _ = s.set_kv(&kept_key(thread, from), &id.to_string());
+    // The owner's resume is over once a friend has spoken: it would send the newest prompt, theirs, as the owner's.
+    let _ = s.turn_resume_at(thread, None);
     Some((thread, before, id))
 }
 
@@ -1266,7 +1271,8 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
             req.run.clone(),
             req.prompt.agent.clone(),
         );
-        let asked = req.prompt.from.clone();
+        // The friend's id as their kept line and turn are stored: never "me", the owner's word.
+        let asked = seq_peer::peer_person_id(&req.prompt.from);
         let Some(app) = live.api() else {
             let _ = peers.with(|m| {
                 m.run_failed(&chat, &run, "the app is still starting", now_ms());

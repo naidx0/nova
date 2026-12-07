@@ -1756,7 +1756,7 @@ impl ThreadView {
                 if let Ok(Some(next)) = api.queue_after_turn(id, &reply) {
                     // A message the app queued (a fix turn, a lead's wake) is sent held, never as the person's.
                     if let (false, Some(who)) = (next.auto, next.who.clone()) {
-                        let _ = api.send_held(id, next.text, who);
+                        let _ = api.send_held(id, next.text, who, next.origin);
                         return;
                     }
                     this.update(cx, |v, cx| if next.auto { v.auto_continue(next.turn, cx) } else { v.real_send(next.text, vec![], cx) }).ok();
@@ -1775,13 +1775,11 @@ impl ThreadView {
         if verb == seq_shell::chat::SendVerb::Queue {
             return;
         }
-        let Some(text) = api.queue_list(id).ok().and_then(|l| l.into_iter().find(|x| x.id == q)).map(|x| x.text) else { return };
-        // Sent first, then the old row goes: a send that fails keeps the message where it was.
-        if let Err(e) = api.queue_send(id, &text, verb) {
+        // The row itself goes first, so a message the app queued (a lead's wake) keeps who queued it and its run.
+        if let Err(e) = api.queue_send_queued(id, q, verb) {
             nova_kit::overlays::toast(nova_kit::overlays::Toast::error(e.to_string()), cx);
             return;
         }
-        let _ = api.queue_remove(q);
         self.reload_goal(cx);
         if verb == seq_shell::chat::SendVerb::Steer {
             self.end_turn(cx);
@@ -4792,6 +4790,31 @@ mod tests {
         wait_ticking(cx, &view, |_| true);
         step_until(cx, "use the v2 API instead answered", |cx| stored_answer(cx, id, "use the v2 API instead"));
         assert!(stored_answer(cx, id, "use the v2 API instead"), "{:?}", stored(cx, id));
+    }
+
+    /// Steer now on a message the app queued (a lead's wake) sends that row as it is: who queued it and the run it was
+    /// sent for go with it, never sent again as the person's own message on the person's seat.
+    #[gpui::test]
+    fn steer_on_a_wake_keeps_it_the_apps_never_the_persons(cx: &mut TestAppContext) {
+        let (view, cx, id) = queued_thread(cx, "pill-steer-wake", "STREAM 40 50", "then the docs");
+        let api = cx.update(|_, cx| nova_data::api(cx).unwrap());
+        {
+            let s = api.store.lock().unwrap();
+            let mine = s.queue_list(id).unwrap()[0].id;
+            assert!(s.queue_remove(mine).unwrap());
+            let own = nova_data::sequence_core::approval::Origin::default();
+            s.queue_add_in(id, "the tasks ended", Some("Sub-threads"), None, Some(&own)).unwrap();
+        }
+        view.update(cx, |v, cx| v.reload_goal(cx));
+        cx.run_until_parked();
+        view.update(cx, |v, cx| v.send_queued(0, seq_shell::chat::SendVerb::Steer, cx));
+        step_until(cx, "the wake was sent", |_| api.store.lock().unwrap().queue_list(id).unwrap().is_empty() && api.store.lock().unwrap().last_prompt_author(id).unwrap().is_some_and(|(_, at)| at > 0) && stored_has(&api, id, "the tasks ended"));
+        let who = api.store.lock().unwrap().last_prompt_author(id).unwrap().and_then(|(w, _)| w);
+        assert_eq!(who.as_deref(), Some("Sub-threads"), "the wake went as the app's, not the person's");
+    }
+
+    fn stored_has(api: &seq_shell::Api, id: i64, text: &str) -> bool {
+        api.store.lock().unwrap().messages(id, 0, 1_000).unwrap().iter().any(|m| m.role == "user" && m.body == text)
     }
 
     /// Steer shows on the queued ghost at rest and one click, with no hover first, sends it into the

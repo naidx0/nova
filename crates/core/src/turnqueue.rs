@@ -119,22 +119,31 @@ impl Store {
             params![thread_id, text, last + 1, now(), who],
         )?;
         let id = self.conn.last_insert_rowid();
+        // A removed row's id is given out again: what it was queued for, and in, is not this one's.
+        self.delete_kv(&queue_origin_key(id))?;
+        self.delete_kv(&queue_mode_key(id))?;
         self.changed(Change::Queue { thread_id });
         self.queue_item(id)
     }
 
     /// [`Self::queue_add_as`] for a turn that runs in `mode` whoever sends it (a lead's wake turn,
     /// queued behind the person's turn, keeps the mode the lead delegated in, not the mode the queue is sent with).
+    /// With `origin`, the turn also keeps the run it is sent for ([`crate::approval::Origin`]): it goes to the turn with
+    /// the row ([`Self::queue_take_next_with_origin`]), never through a slot of the thread's another turn could take.
     pub fn queue_add_in(
         &self,
         thread_id: i64,
         text: &str,
         who: Option<&str>,
         mode: Option<crate::approval::Mode>,
+        origin: Option<&crate::approval::Origin>,
     ) -> Result<QueueItem, ApiError> {
         let item = self.queue_add_as(thread_id, text, who)?;
         if let Some(m) = mode.and_then(|m| serde_json::to_string(&m).ok()) {
             self.set_kv(&queue_mode_key(item.id), &m)?;
+        }
+        if let Some(o) = origin.and_then(|o| serde_json::to_string(o).ok()) {
+            self.set_kv(&queue_origin_key(item.id), &o)?;
         }
         Ok(item)
     }
@@ -238,6 +247,15 @@ impl Store {
     /// The next message to send, taken off the queue: `None` while the thread runs, waits on a question or is queued for
     /// a slot, while its goal is paused, or when nothing is queued. A shell calls it when a turn ends.
     pub fn queue_take_next(&self, thread_id: i64) -> Result<Option<QueueItem>, ApiError> {
+        Ok(self.queue_take_next_with_origin(thread_id)?.map(|(q, _)| q))
+    }
+
+    /// [`Self::queue_take_next`], with the run the message was queued for ([`Self::queue_add_in`]); one whose record
+    /// does not read back is [`crate::approval::Origin::unknown`], never wider than it was.
+    pub fn queue_take_next_with_origin(
+        &self,
+        thread_id: i64,
+    ) -> Result<Option<(QueueItem, Option<crate::approval::Origin>)>, ApiError> {
         let t = self.thread_or_refuse(thread_id)?;
         if working(&t) || self.goal_paused(thread_id)? {
             return Ok(None);
@@ -259,13 +277,33 @@ impl Store {
             self.set_kv(&next_mode_key(thread_id), &m)?;
             self.delete_kv(&k)?;
         }
+        let k = queue_origin_key(head.id);
+        let origin = self.kv(&k)?.map(|o| {
+            serde_json::from_str(&o).unwrap_or_else(|_| crate::approval::Origin::unknown())
+        });
+        if origin.is_some() {
+            self.delete_kv(&k)?;
+        }
         self.changed(Change::Queue { thread_id });
-        Ok(Some(head))
+        Ok(Some((head, origin)))
     }
 }
 
+/// Why [`Store::turn_retry`] refuses a newest prompt no turn of the owner's on this computer vouched for: a friend's,
+/// or one sent from another computer.
+pub const NOT_YOURS_TO_RETRY: &str =
+    "This message was not sent from here by you: Retry it from the computer it was sent on, or ask whoever wrote it.";
+
 pub(crate) fn queue_mode_key(id: i64) -> String {
     format!("queue.mode.{id}")
+}
+
+pub(crate) fn queue_origin_key(id: i64) -> String {
+    format!("queue.origin.{id}")
+}
+
+pub(crate) fn own_prompt_key(thread_id: i64) -> String {
+    format!("turn.own_prompt.{thread_id}")
 }
 
 pub(crate) fn access_key(thread_id: i64) -> String {
@@ -397,15 +435,25 @@ impl Store {
         if working(&t) {
             return Err(ApiError::conflict("The turn is still running."));
         }
+        // Only the prompt a turn of the owner's vouched for ([`Self::mark_own_prompt`], that row by its id) is sent again on
+        // their seat; never the newest row because it is newest, has no author or says "me" (a friend's line kept after
+        // it, or a line another computer synced here, is never theirs). With no such row, nothing: fail closed.
+        let mark = self.kv(&own_prompt_key(thread_id))?;
+        let (id, at) = mark
+            .as_deref()
+            .and_then(|m| m.split_once(':'))
+            .and_then(|(i, a)| Some((i.parse::<i64>().ok()?, a.parse::<i64>().ok()?)))
+            .ok_or_else(|| ApiError::conflict(NOT_YOURS_TO_RETRY))?;
+        // The row as it was marked: a deleted row's id given to a newer row (no AUTOINCREMENT) differs in its time.
         let prompt: String = self
             .conn
             .query_row(
-                "SELECT body FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' ORDER BY id DESC LIMIT 1",
-                [thread_id],
+                "SELECT body FROM messages WHERE id=?1 AND thread_id=?2 AND created_at=?3 AND role='user' AND kind='text'",
+                params![id, thread_id, at],
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or_else(|| ApiError::conflict("There is no message to send again."))?;
+            .ok_or_else(|| ApiError::conflict(NOT_YOURS_TO_RETRY))?;
         let next = self.turn_next_get(thread_id)?;
         let last = self.last_turn_identity(thread_id);
         let (agent, model) = match (next.agent, next.model) {
@@ -420,6 +468,24 @@ impl Store {
             agent,
             model,
         })
+    }
+
+    /// Prompt row `row_id` of `thread_id` is the owner's own, recorded by a turn of theirs on this computer (typed here, queued,
+    /// their linked computer's, a routine's, or a child thread's whose lead is theirs): [`Self::turn_retry`] may send it
+    /// again on their seat. Nothing else is ever sent again.
+    pub fn mark_own_prompt(&self, thread_id: i64, row_id: i64) -> Result<(), ApiError> {
+        let at: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT created_at FROM messages WHERE id=?1 AND thread_id=?2 AND role='user' AND kind='text'",
+                params![row_id, thread_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(at) = at {
+            self.set_kv(&own_prompt_key(thread_id), &format!("{row_id}:{at}"))?;
+        }
+        Ok(())
     }
 
     /// Every timed resume due at `now_ms` whose thread is not running, as the retry to send; each is taken (its time
@@ -663,8 +729,11 @@ mod tests {
             "conflict",
             "nothing to send again"
         );
-        s.add_message(t, "user", "text", "Ship the pricing editor")
+        let own = s
+            .add_message(t, "user", "text", "Ship the pricing editor")
             .unwrap();
+        // Changed contract (#327 round 2): only a prompt a turn of the owner's vouched for is sent again.
+        s.mark_own_prompt(t, own).unwrap();
         s.add_message(t, "agent", "text", "Sending Composer 2.")
             .unwrap();
         s.remember_turn_identity(t, "cursor", "auto");
@@ -766,7 +835,9 @@ mod tests {
             .unwrap();
         s.discard_thread(deleted).unwrap();
         let ok = s.create_thread("fine", "claude", None).unwrap();
-        s.add_message(ok, "user", "text", "again").unwrap();
+        let own = s.add_message(ok, "user", "text", "again").unwrap();
+        // Changed contract (#327 round 2): only a prompt a turn of the owner's vouched for is sent again.
+        s.mark_own_prompt(ok, own).unwrap();
         s.turn_resume_at(ok, Some(1_000)).unwrap();
         let due = s.turns_due(1_000).unwrap();
         assert_eq!(
