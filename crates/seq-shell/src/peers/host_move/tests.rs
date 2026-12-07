@@ -2313,7 +2313,9 @@ fn a_move_back_continues_when_the_new_host_has_trimmed_the_log() {
             .map_err(|e| e.to_string())
         })
         .unwrap();
-    r.laptop.with(|m| m.take_up(home, CHAT, &text, T0)).unwrap();
+    r.laptop
+        .with(|m| m.take_up(home, CHAT, &text, T0).map_err(|e| e.message))
+        .unwrap();
     assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
     assert_eq!(
         Rig::state(&r.home),
@@ -2446,7 +2448,7 @@ fn a_chat_moved_through_a_third_computer_comes_back_after_its_log_is_trimmed() {
     r.host_on(&r.laptop);
     let text = bundle_to(&desk, laptop);
     r.laptop
-        .with(|m| m.take_up(desk_key, CHAT, &text, T0))
+        .with(|m| m.take_up(desk_key, CHAT, &text, T0).map_err(|e| e.message))
         .unwrap();
     assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
     assert_eq!(
@@ -2480,7 +2482,9 @@ fn an_older_fork_past_the_kept_log_never_replaces_the_retired_copy() {
     );
     r.host_on(&r.laptop);
     let text = bundle_to(&desk, laptop);
-    let took = r.laptop.with(|m| m.take_up(desk_key, CHAT, &text, T0));
+    let took = r
+        .laptop
+        .with(|m| m.take_up(desk_key, CHAT, &text, T0).map_err(|e| e.message));
     assert!(took.is_err(), "the older fork was taken up");
     assert_eq!(
         Rig::state(&r.laptop),
@@ -2507,19 +2511,117 @@ fn an_older_fork_in_another_order_never_replaces_the_retired_copy() {
     r.home.with(|m| m.forget_chat(CHAT)).unwrap();
     let text = bundle_to(&desk, home);
     r.home
-        .with(|m| m.take_up(desk_key, CHAT, &text, T0))
+        .with(|m| m.take_up(desk_key, CHAT, &text, T0).map_err(|e| e.message))
         .unwrap();
     assert_eq!(head_of(&r.home), Some(fork_at + 2));
     let mut b: Bundle = crate::json_from_str(&bundle_to(&r.home, laptop)).unwrap();
     b.log.reverse();
     let text = crate::json_to_string(&b).unwrap();
-    let took = r.laptop.with(|m| m.take_up(home, CHAT, &text, T0));
+    let took = r
+        .laptop
+        .with(|m| m.take_up(home, CHAT, &text, T0).map_err(|e| e.message));
     assert!(took.is_err(), "the older fork was taken up");
     assert_eq!(
         Rig::state(&r.laptop),
         Some(HostState::Retired { host: home })
     );
     assert_eq!(said(&r.laptop), live_texts);
+}
+
+fn held(p: &Peers) -> bool {
+    p.with_quiet(|m| Ok(m.hosted(CHAT).unwrap().move_held()))
+        .unwrap()
+}
+
+/// The desk's older fork moved on to the den, so the desk holds a retired copy the live chat does not continue. Home,
+/// which runs the chat, is asked to move it to the desk: the desk refuses the take, home takes its move back and runs
+/// the chat as before, and it asks the desk again only once the chat has gone on.
+#[test]
+fn a_move_onto_a_retired_fork_is_taken_back_and_not_asked_again() {
+    let mut r = Rig::new();
+    let desk = r.third();
+    let fork_at = fork_setup(&mut r, &desk);
+    let live_texts = said(&r.home);
+    let den = r.third();
+    let (home, desk_key, den_key) = (key(&r.home), key(&desk), key(&den));
+    r.host_on(&den);
+    let den_peers = den.clone();
+    move_hosts(&desk, &mut |_, method, args| {
+        answer(&den_peers, desk_key, method, &args).unwrap()
+    });
+    assert_eq!(
+        Rig::state(&desk),
+        Some(HostState::Retired { host: den_key })
+    );
+    r.host_on(&desk);
+    let desk_peers = desk.clone();
+    let mut asked = vec![];
+    let pass = |asked: &mut Vec<String>| {
+        move_hosts(&r.home, &mut |_, method, args| {
+            asked.push(method.to_string());
+            answer(&desk_peers, home, method, &args).unwrap()
+        })
+    };
+    pass(&mut asked);
+    assert_eq!(asked.first().map(String::as_str), Some(PREPARE));
+    assert_eq!(asked.last().map(String::as_str), Some(TAKE));
+    let first = asked.len();
+    pass(&mut asked);
+    pass(&mut asked);
+    assert_eq!(asked.len(), first, "asked again: {asked:?}");
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    assert!(!held(&r.home));
+    assert_eq!(head_of(&r.home), Some(fork_at + 3));
+    assert_eq!(said(&r.home), live_texts);
+    assert_eq!(
+        Rig::state(&desk),
+        Some(HostState::Retired { host: den_key })
+    );
+    // The desk never took the move: nothing here would ask it to drop a copy of it.
+    let undone = r.home.with_quiet(|m| Ok(m.moves_undone())).unwrap();
+    assert!(undone.iter().all(|(_, k, _)| *k != desk_key), "{undone:?}");
+    // The chat goes on: home asks again (and is refused again).
+    say(&r.home, "later");
+    pass(&mut asked);
+    assert_eq!(asked.len(), 2 * first, "{asked:?}");
+    assert_eq!(asked[first], PREPARE);
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    assert!(!asked.iter().any(|m| m == DROP));
+}
+
+/// Home takes the laptop's move but its answer is lost, and before the laptop asks again the person picks the desk and
+/// home moves the chat on. Home took that very move, so it says so: the laptop tells its move, and Bo follows the chat
+/// home and on to the desk.
+#[test]
+fn a_move_whose_answer_was_lost_completes_after_the_new_host_moved_on() {
+    let mut r = Rig::new();
+    let desk = r.third();
+    let (laptop, home, desk_key) = (key(&r.laptop), key(&r.home), key(&desk));
+    let home_peers = r.home.clone();
+    r.host_on(&r.home);
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        lost(answer(&home_peers, laptop, method, &args).unwrap())
+    });
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    assert!(held(&r.laptop));
+    r.host_on(&desk);
+    let desk_peers = desk.clone();
+    move_hosts(&r.home, &mut |_, method, args| {
+        answer(&desk_peers, home, method, &args).unwrap()
+    });
+    assert_eq!(Rig::state(&desk), Some(HostState::Active));
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        answer(&home_peers, laptop, method, &args).unwrap()
+    });
+    assert!(!held(&r.laptop), "the laptop's move is still held");
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    r.until("Bo follows the chat on to the desk", |r| {
+        r.bo.joined_session(CHAT)
+            .is_some_and(|s| s.host() == desk_key)
+    });
 }
 
 /// Bo shared files before the move. Only the owner's files ship with it, so home has no bytes of Bo's files until Bo

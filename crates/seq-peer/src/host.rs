@@ -3950,6 +3950,50 @@ impl HostSession {
         })
     }
 
+    /// Whether this copy took the very move `log` ends with already, and has gone on or moved on since: `from`'s move
+    /// to this computer, the same signed entry at the same number, with every entry both keep the same. When this copy
+    /// has trimmed that entry, the owner's ranges here show `from` handing the chat to this key at that number.
+    pub fn took_move(&self, from: &KeyId, log: &[SavedEntry]) -> bool {
+        let me = self.key();
+        let chat = &self.roster.chat_id;
+        let mut incoming = BTreeMap::new();
+        for e in log {
+            let Ok(Some(inner)) = open_saved(&e.entry, from, chat, e.seq) else {
+                return false;
+            };
+            incoming.insert(e.seq, inner);
+        }
+        let Some((&at, last)) = incoming.last_key_value() else {
+            return false;
+        };
+        let moved_here = (last.clone()).verify().ok().is_some_and(|o| {
+            o.key == *from
+                && matches!(
+                    o.payload.frame,
+                    Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me
+                )
+        });
+        if !moved_here || self.head < at {
+            return false;
+        }
+        let mut kept = false;
+        for k in &self.log {
+            let Some(next) = incoming.get(&k.seq) else {
+                continue;
+            };
+            let bytes = String::from_utf8_lossy(&k.bytes);
+            if open_saved(&bytes, &me, chat, k.seq).ok().flatten().as_ref() != Some(next) {
+                return false;
+            }
+            kept |= k.seq == at;
+        }
+        kept || self.roster.owner().is_some_and(|o| {
+            o.earlier.iter().any(|e| e.key == *from && e.until == at)
+                && ((o.key == me && o.key_from == at)
+                    || o.earlier.iter().any(|e| e.key == me && e.from == at))
+        })
+    }
+
     /// Whether this chat is a copy taken by move ([`HostSession::take_over`]) from `from` that no member ever followed
     /// and that has sequenced nothing past the move: safe to drop only when `from` took that move back.
     pub fn stale_takeover_from(&self, from: &KeyId) -> bool {

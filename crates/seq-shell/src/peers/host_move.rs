@@ -58,6 +58,9 @@ pub const DROP: &str = "host_move_drop";
 /// A team this computer runs, with no team chat here, goes to the new host on its own: `{ team }` asks whether it can
 /// take it; `{ team, part, parts, data }` carries the team's chain in parts, and the last one makes it take it up.
 pub const TEAM: &str = "host_move_team";
+/// The refusal of a take when the copy the new host keeps does not continue into the incoming chat: the move is taken
+/// back, and asked again only once the chat has gone on or another host is picked.
+pub const DIVERGED: &str = "diverged";
 /// Most bytes of files one move ships: what a host keeps of one chat's files in memory, so they fit there.
 const MAX_FILES: u64 = if cfg!(test) {
     64 * 1024
@@ -76,6 +79,8 @@ const EVERY_MS: i64 = 10_000;
 const DONE: &str = "host_moves_done";
 /// Held moves this computer took back (`undo_move`): chat, target host, and the move's log entry number.
 const UNDONE: &str = "host_moves_undone";
+/// Moves a new host refused as [`DIVERGED`] and this computer took back: chat, target host, and the chat's head then.
+const REFUSED: &str = "host_moves_refused";
 
 /// Where the team moves this computer finished are kept: team and the hash of its chain's head once the new host has it
 /// (or, for a team moved with its chat, once the move was told: the hand-over brings it there).
@@ -208,9 +213,10 @@ impl Machine {
         if due.is_empty() {
             return vec![];
         }
-        let done = self.moves_done();
+        let (done, refused) = (self.moves_done(), self.moves_refused());
         (due.into_iter())
             .filter(|(c, _, head)| !done.contains(&(c.clone(), *head)))
+            .filter(|(c, k, head)| !refused.contains(&(c.clone(), *k, *head)))
             .map(|(c, k, _)| (c, k))
             .collect()
     }
@@ -349,6 +355,28 @@ impl Machine {
 
     fn moves_undone(&self) -> BTreeSet<(String, KeyId, u64)> {
         self.db.get(UNDONE).ok().flatten().unwrap_or_default()
+    }
+
+    fn moves_refused(&self) -> BTreeSet<(String, KeyId, u64)> {
+        self.db.get(REFUSED).ok().flatten().unwrap_or_default()
+    }
+
+    /// The new host `to` refused the held move of chat `chat` as [`DIVERGED`]: it never took it, so the move is taken
+    /// back without the record [`Machine::host_move_back`] keeps (nothing of it there to drop), and it is not asked
+    /// again until the chat goes on here or another host is picked.
+    pub(crate) fn host_move_refused(&mut self, chat: &str, to: KeyId) -> R<()> {
+        let held_to = self.hosted(chat).is_some_and(|s| {
+            s.move_held() && matches!(s.state(), HostState::Retired { host } if *host == to)
+        });
+        if !held_to || !self.with_host(chat, |s, _| s.undo_move())? {
+            return Ok(());
+        }
+        self.persist()?;
+        let head = self.hosted(chat).map(HostSession::head).unwrap_or(0);
+        let mut refused = self.moves_refused();
+        refused.retain(|(c, _, _)| c != chat);
+        refused.insert((chat.to_string(), to, head));
+        self.db.write(|t| t.put(REFUSED, &refused))
     }
 
     /// Clear any recorded taken-back moves of `chat` to `to`.
@@ -699,8 +727,7 @@ impl Machine {
         let Some(text) = self.taking.put(&chat, args)? else {
             return Ok(json!({ "ok": true, "done": false }));
         };
-        self.take_up(from, &chat, &text, now).map_err(refused)?;
-        Ok(self.took(&chat))
+        self.take_up(from, &chat, &text, now)
     }
 
     /// A chat taken here: done, with the files the owner shared in it that this computer still lacks.
@@ -805,38 +832,50 @@ impl Machine {
         })
     }
 
-    fn take_up(&mut self, from: KeyId, chat: &str, text: &str, now: i64) -> R<()> {
-        let b: Bundle = crate::json_from_str(text).map_err(|e| e.to_string())?;
+    /// Take up the chat `from` moves here, answering as [`TAKE`] does: refused as [`DIVERGED`] when the copy kept here
+    /// does not continue into it, and done with nothing more to take when this copy took that very move already (its
+    /// answer was lost) and has moved on since: the old host tells its move, and members follow on from here.
+    fn take_up(&mut self, from: KeyId, chat: &str, text: &str, now: i64) -> Result<Value, Refusal> {
+        let b: Bundle = crate::json_from_str(text).map_err(|e| refused(e.to_string()))?;
         if b.saved.roster.chat_id != chat {
-            return Err("that is another chat".into());
+            return Err(refused("that is another chat"));
         }
-        let consent = self.consent.clone().ok_or("no risk notice here")?;
+        let consent = self
+            .consent
+            .clone()
+            .ok_or_else(|| refused("no risk notice here"))?;
         let owner = b.saved.roster.owner().map(|o| o.id.clone());
         if b.saved.roster.team.is_some() && b.team.is_none() {
-            return Err("a team chat comes with its team's chain".into());
+            return Err(refused("a team chat comes with its team's chain"));
         }
         if let Some(current) = self.hosted(chat) {
+            if current.took_move(&from, &b.log) {
+                return Ok(json!({ "ok": true, "done": true, "want": [] }));
+            }
             if !current.takeover_continues(&from, &b.saved.roster, &b.log) {
-                return Err("the incoming chat does not continue the copy here".into());
+                return Err(Refusal::new(
+                    DIVERGED,
+                    "the incoming chat does not continue the copy here",
+                ));
             }
         }
         let team = (b.saved.roster.team.clone()).zip(b.team);
         let s = HostSession::take_over(self.id.clone(), &consent, b.saved, b.log, now)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| refused(e.to_string()))?;
         // The team before the chat: a chat taken here is never without its team's chain.
         if let Some((tid, entries)) = &team {
-            self.take_team(tid, &owner.unwrap_or_default(), entries)?;
+            (self.take_team(tid, &owner.unwrap_or_default(), entries)).map_err(refused)?;
         }
         // A chat this computer hosted before and moved away from comes back as the new save says.
         if self.hosted(chat).is_some() {
-            self.forget_chat(chat)?;
+            self.forget_chat(chat).map_err(refused)?;
         }
-        self.insert_hosted(s, b.meta)?;
+        self.insert_hosted(s, b.meta).map_err(refused)?;
         if let Some((tid, _)) = team {
             self.team_changed(&tid);
-            self.persist()?;
+            self.persist().map_err(refused)?;
         }
-        Ok(())
+        Ok(self.took(chat))
     }
 
     /// A team chat's chain from the computer it moves from: kept when it checks out whole, is team `tid`'s, names the
@@ -1054,7 +1093,14 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
     let n = parts.len();
     for (i, data) in parts.into_iter().enumerate() {
         let args = json!({ "chat": chat, "part": i, "parts": n, "data": data });
-        let took = ask(to, TAKE, args).map_err(|r| r.message)?;
+        let took = match ask(to, TAKE, args) {
+            Ok(took) => took,
+            Err(r) if r.code == DIVERGED => {
+                peers.with(|m| m.host_move_refused(chat, to))?;
+                return Err(r.message);
+            }
+            Err(r) => return Err(r.message),
+        };
         if took["done"] == true {
             // Taken up and stored there (a chat taken before says so at its first part); then the files it lacks,
             // before the move is told, so members that follow find them there.
