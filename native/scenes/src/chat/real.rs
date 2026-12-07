@@ -707,6 +707,14 @@ pub fn merge_tails(items: &mut Vec<Item>) -> bool {
 }
 
 impl Builder {
+    /// Items `0..cut` of the list it builds on gave way to `added` others (A2's earlier page): the items it points at
+    /// move with them.
+    pub fn shift(&mut self, cut: usize, added: usize) {
+        let at = |i: usize| (i >= cut).then(|| i - cut + added);
+        self.said = self.said.and_then(|(i, span, byte)| Some((at(i)?, span, byte)));
+        self.touched = self.touched.and_then(at);
+    }
+
     pub fn new(dm: bool, base: Mark) -> Self {
         Self { dm, base, speaker: base, live: false, open_text: false, activity_at: None, joined: Vec::new(), names: Vec::new(), touched: None, echo: (String::new(), 0), react: Default::default(), said: None, turn: None, open_call: None, pending: None, thinks: false, edited: Vec::new(), marks: None, read_marks: None, connectors: None, read_connectors: None }
     }
@@ -1513,21 +1521,20 @@ pub(super) fn replies_state(states: &[String], ago: Option<String>) -> String {
     }
 }
 
-fn group_authors(api: &Api, id: i64) -> HashMap<i64, (Mark, Option<SharedString>)> {
-    let said = ui_read(api, |s| s.message_authors(id).unwrap_or_default());
+fn group_authors(api: &Api, id: i64, said: &[(i64, String)]) -> HashMap<i64, (Mark, Option<SharedString>)> {
     if said.is_empty() {
         return HashMap::new();
     }
     let mates = ui_read(api, |s| s.teammates().unwrap_or_default());
     // A handoff's thread speaks with its channel's members.
     let members = chat_of(api, ui_read(api, |s| s.handoff_thread(id).ok().flatten()).map_or(id, |h| h.parent_id));
-    said.into_iter()
+    said.iter()
         .filter_map(|(msg, author)| {
-            if let Some(t) = member_teammate(&author).and_then(|mate| mates.iter().find(|t| t.id == mate)) {
-                return Some((msg, (mark_of(t), None)));
+            if let Some(t) = member_teammate(author).and_then(|mate| mates.iter().find(|t| t.id == mate)) {
+                return Some((*msg, (mark_of(t), None)));
             }
-            let agent = members.iter().find(|m| m.id == author && m.kind == MemberKind::Agent)?.agent.clone()?;
-            Some((msg, (agent_mark(&agent), Some(agent.into()))))
+            let agent = members.iter().find(|m| m.id == *author && m.kind == MemberKind::Agent)?.agent.clone()?;
+            Some((*msg, (agent_mark(&agent), Some(agent.into()))))
         })
         .collect()
 }
@@ -1615,10 +1622,15 @@ pub struct Drawn {
     pub read: usize,
     /// The oldest drawn row's id when older rows wait before it (1057): the cursor of the page before.
     pub older: Option<i64>,
+    /// Author and product rows the read took from the store (A2's test hook).
+    pub side: usize,
 }
 
-/// The rows a thread draws at once (1057): past them the newest page is drawn under [`OLDER`], never cut silently.
-pub const PAGE: i64 = 4000;
+/// The rows a thread draws at once (1057): past them the newest page is drawn under [`OLDER`], never cut silently. A
+/// long chat opens on this page and reads earlier ones as the reader goes up (A2).
+pub const PAGE: i64 = 150;
+/// The rows one "Load earlier" reads, by the pill or by scrolling near the top (A2).
+pub const EARLIER: i64 = 200;
 /// The pill over a thread's drawn rows when older rows wait before them: a click draws the page before (1057).
 pub const OLDER: &str = "Load earlier";
 
@@ -1681,6 +1693,113 @@ pub fn items_drawn(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
 
 /// [`items_drawn`] of the range a view loaded: with `from` every row from that id on, else the newest `page` (1057).
 pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn>, from: Option<i64>, page: i64) -> Option<(Vec<Item>, Drawn)> {
+    items_in(api, id, dm, base, after, from, page, None)
+}
+
+/// Rows a read is given instead of reading them (A2): the earlier page and the drawn rows it is drawn with, or one
+/// row a reply quotes.
+struct Given {
+    rows: Vec<nova_data::sequence_core::store::Message>,
+    older: Option<i64>,
+    /// The top of a range: only the items its rows make, no tail under them.
+    top: bool,
+    /// A reply quoting a row these rows do not hold reads that row (never inside such a read itself).
+    quotes: bool,
+}
+
+/// A stored message the person sent: the turn starts again from it, so no builder state crosses it (A2's seam).
+fn sent(m: &nova_data::sequence_core::store::Message) -> bool {
+    m.role == "user" && m.kind == "text" && m.body.trim() != nova_data::seq_shell::chat::AUTO_CONTINUE
+}
+
+/// The stored row an item was drawn for, when it names one.
+fn item_row(i: &Item) -> Option<i64> {
+    match i {
+        Item::Message { id, .. } | Item::Bubble { id, .. } => *id,
+        _ => None,
+    }
+}
+
+/// "Load earlier" without drawing the loaded range again (A2): the page before row `first` (the oldest drawn) is drawn
+/// with the drawn rows up to the first the person sent, and stands in for the items those rows made. With no such row
+/// near, it is drawn with every row the cursor `drawn` drew, and stands in for their items; what came after them (a
+/// running turn, the tail) stays. A run cut by the page's edge folds once and a Day divider is drawn once. Returns the
+/// items that went, the items that came, the new first row and what the read took; `None` when neither fits.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)] // one call site, an alias would not be reused
+pub fn prepend(api: &Api, id: i64, dm: bool, base: Mark, items: &mut Vec<Item>, first: i64, drawn: Option<Drawn>, to: Option<i64>) -> Option<(usize, usize, i64, Drawn)> {
+    let (mut rows, older) = earlier_rows(api, id, first, to)?;
+    let start = rows.first()?.id;
+    let next = ui_read(api, |s| s.messages(id, first - 1, PAGE).ok())?;
+    let seam = next.iter().position(sent).and_then(|k| Some((k, items.iter().position(|i| item_row(i) == Some(next[k].id))? + 1)));
+    let (cut, more) = match seam {
+        Some((k, cut)) => (cut, next.into_iter().take(k + 1).collect()),
+        None => {
+            let d = drawn.filter(|d| d.len - d.tail <= items.len())?;
+            let all = ui_read(api, |s| s.messages(id, first - 1, i64::MAX).ok())?;
+            (d.len - d.tail, all.into_iter().filter(|m| m.id <= d.last_id).collect::<Vec<_>>())
+        }
+    };
+    let last = seam.map(|_| more.last().map(|m: &nova_data::sequence_core::store::Message| m.id));
+    rows.extend(more);
+    let (mut head, read) = items_in(api, id, dm, base, None, None, 0, Some(Given { rows, older, top: true, quotes: true }))?;
+    if last.is_some_and(|l| head.last().and_then(item_row) != l) {
+        return None;
+    }
+    super::items::settle_waits(&mut head);
+    let added = head.len();
+    items.splice(0..cut, head);
+    Some((cut, added, start, read))
+}
+
+/// The range from the page before row `first` on, drawn whole in one read (A2): "Load earlier" where no seam fits and
+/// nothing runs. Returns its items, what it drew and its first row.
+pub fn widen(api: &Api, id: i64, dm: bool, base: Mark, first: i64, to: Option<i64>) -> Option<(Vec<Item>, Drawn, i64)> {
+    let (mut rows, older) = earlier_rows(api, id, first, to)?;
+    let start = rows.first()?.id;
+    rows.extend(ui_read(api, |s| s.messages(id, first - 1, i64::MAX).ok())?);
+    let (items, drawn) = items_in(api, id, dm, base, None, None, 0, Some(Given { rows, older, top: false, quotes: true }))?;
+    Some((items, drawn, start))
+}
+
+/// The rows a load draws before row `first`: the page before it, or with `to` every row from `to` on (a search result,
+/// in one read); and the cursor of the rows before them, when there are any.
+#[allow(clippy::type_complexity)] // one shape, read twice
+fn earlier_rows(api: &Api, id: i64, first: i64, to: Option<i64>) -> Option<(Vec<nova_data::sequence_core::store::Message>, Option<i64>)> {
+    let Some(to) = to.filter(|t| *t < first) else {
+        return thread_page(api, id, Some(first), EARLIER).ok();
+    };
+    let rows = ui_read(api, |s| s.messages_between(id, to, first).ok())?;
+    let start = rows.first()?.id;
+    let more = !thread_page(api, id, Some(start), 1).ok()?.0.is_empty();
+    Some((rows, more.then_some(start)))
+}
+
+/// The quote of stored row `row`, drawn alone: a reply quotes a row outside the drawn page too (A2).
+fn quote_row(api: &Api, id: i64, dm: bool, base: Mark, row: i64) -> Option<super::data::Quote> {
+    let m = ui_read(api, |s| s.messages(id, row - 1, 1).ok()).into_iter().flatten().find(|m| m.id == row)?;
+    let (items, _) = items_in(api, id, dm, base, None, None, 0, Some(Given { rows: vec![m], older: None, top: true, quotes: false }))?;
+    items.iter().find_map(super::data::Quote::of).filter(|q| q.id == Some(row))
+}
+
+/// Where a view trims back to its newest page (A2): the item of the first message the person sent among the newest
+/// [`PAGE`] rows, what stands over it from then on (the pill, and in a direct thread its Day), and that row's id.
+pub fn trim_at(api: &Api, id: i64, dm: bool, items: &[Item]) -> Option<(usize, Vec<Item>, i64)> {
+    let (rows, older) = thread_page(api, id, None, PAGE).ok()?;
+    older?;
+    let r = rows.iter().find(|m| sent(m))?;
+    let ix = items.iter().position(|i| item_row(i) == Some(r.id))?;
+    let cut = if ix > 0 && matches!(items[ix - 1], Item::Day(_)) { ix - 1 } else { ix };
+    let mut head = vec![Item::System(OLDER.into())];
+    if dm && cut == ix {
+        head.push(Item::Day(day_label(r.created_at, nova_data::now_ms())));
+    }
+    (cut > head.len()).then_some((cut, head, r.id))
+}
+
+/// [`items_range`], or the rows it is `given` (A2).
+#[allow(clippy::too_many_arguments)]
+fn items_in(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn>, from: Option<i64>, page: i64, given: Option<Given>) -> Option<(Vec<Item>, Drawn)> {
+    let (top, quotes, load) = given.as_ref().map_or((false, true, false), |g| (g.top, g.quotes, true));
     // A live row drawn before: the whole thread is read again (1198).
     let after = after.filter(|d| !d.live);
     let mut b = Builder::of_thread(api, id, dm, base);
@@ -1690,22 +1809,15 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
     let mut auto_n = 1u32;
     let now = nova_data::now_ms();
     let mut day = after.and_then(|d| day_of(d.last_at));
-    if dm {
+    // A load of earlier rows reads nothing new: it marks nothing seen.
+    if dm && !load {
         let _ = api.thread_mark_seen(id, None);
     }
-    let authors = group_authors(api, id);
-    // A chat's people other than the viewer speak under their own names.
-    let people: HashMap<i64, ChatMember> = {
-        let members = chat_of(api, id);
-        let said = ui_read(api, |s| s.message_authors(id).unwrap_or_default());
-        said.into_iter()
-            .filter_map(|(msg, a)| members.iter().find(|m| m.id == a && m.kind == MemberKind::Person && m.id != "me").map(|m| (msg, m.clone())))
-            .collect()
-    };
-    let (mut messages, cursor) = match after {
-        Some(d) => (ui_read(api, |s| s.messages(id, d.last_id, PAGE).ok())?, d.older),
+    let (mut messages, cursor) = match (given, after) {
+        (Some(g), _) => (g.rows, g.older),
+        (None, Some(d)) => (ui_read(api, |s| s.messages(id, d.last_id, i64::MAX).ok())?, d.older),
         // A history that cannot be read says so instead of leaving the page blank (T90).
-        None => from.map_or_else(|| thread_page(api, id, None, page), |f| rows_from(api, id, f)).unwrap_or_else(|e| {
+        (None, None) => from.map_or_else(|| thread_page(api, id, None, page), |f| rows_from(api, id, f)).unwrap_or_else(|e| {
             items.push(Item::Verified { ok: false, text: format!("Could not read this thread: {}", short_error(&e)).into() });
             (Vec::new(), None)
         }),
@@ -1717,12 +1829,28 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
         let shown: std::collections::HashSet<i64> = ui_read(api, |s| messages.iter().filter(|m| s.message_uid(m.id).ok().flatten().is_some_and(|u| live.contains(&u))).map(|m| m.id).collect());
         messages.retain(|m| !shown.contains(&m.id));
     }
+    // The authors of the drawn rows only, never the whole thread's (A2).
+    let (lo, hi) = (messages.first().map_or(0, |m| m.id), messages.last().map_or(-1, |m| m.id));
+    let said = if lo <= hi { ui_read(api, |s| s.message_authors_in(id, lo, hi).unwrap_or_default()) } else { Vec::new() };
+    let authors = group_authors(api, id, &said);
+    let mut side = said.len();
+    // A chat's people other than the viewer speak under their own names.
+    let people: HashMap<i64, ChatMember> = {
+        let members = chat_of(api, id);
+        said.into_iter()
+            .filter_map(|(msg, a)| members.iter().find(|m| m.id == a && m.kind == MemberKind::Person && m.id != "me").map(|m| (msg, m.clone())))
+            .collect()
+    };
     if after.is_none() && cursor.is_some() {
         items.push(Item::System(OLDER.into()));
     }
     // Products made beside rows still under the pill wait with them.
     let since = if after.is_none() && cursor.is_some() { messages.first().map_or(last, |m| m.created_at - 1) } else { last };
-    let mut products = ui_read(api, |s| s.thread_products(id).unwrap_or_default()).into_iter().filter(move |p| p.created_at > since).peekable();
+    // The top of a range draws the products up to its last row; the rows after it draw the rest.
+    let until = if top { messages.last().map_or(i64::MAX, |m| m.created_at) } else { i64::MAX };
+    let products = ui_read(api, |s| s.thread_products_in(id, since, until).unwrap_or_default());
+    side += products.len();
+    let mut products = products.into_iter().peekable();
     let read = messages.len();
     // An edit's artifact is stored before its step row, and a sub-thread's report copies its artifacts up: the files this
     // thread and its sub-threads edited are known before the products.
@@ -1812,7 +1940,7 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
             .collect();
         for item in items.iter_mut() {
             if let Item::Message { id: Some(k), quote, .. } | Item::Bubble { id: Some(k), quote, .. } = item {
-                *quote = replies.get(k).and_then(|to| by_id.get(to)).cloned();
+                *quote = replies.get(k).and_then(|to| by_id.get(to).cloned().or_else(|| quotes.then(|| quote_row(api, id, dm, base, *to)).flatten()));
             }
         }
     }
@@ -1888,6 +2016,15 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
             k += 1;
             keep
         });
+    }
+    if top {
+        items.truncate(body);
+        // A plan the person answered closes in the loaded rows as in a full read.
+        super::leave::settle(api, &mut items);
+        let len = items.len();
+        return Some((items, Drawn { last_id, last_at: last, len, tail: 0, live: false, read, older: cursor, side }));
+    }
+    if dm {
         let mine = match items.last() {
             Some(Item::Bubble { .. }) => Some(true),
             Some(Item::PilotLine { question: None, .. }) => Some(false),
@@ -1935,7 +2072,7 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
         });
     }
     let live = open || items[..body].iter().any(|i| matches!(i, Item::Thinking { .. }) || i.live_session());
-    let drawn = Drawn { last_id, last_at: last, len: items.len(), tail: items.len() - body, live, read, older: cursor };
+    let drawn = Drawn { last_id, last_at: last, len: items.len(), tail: items.len() - body, live, read, older: cursor, side };
     super::leave::settle(api, &mut items);
     Some((items, drawn))
 }
@@ -2123,7 +2260,7 @@ pub fn own_prompts(api: &Api, id: i64) -> Vec<String> {
 /// `thread://tools` brings while the thread is open (Nova MCP slice 2). A Pilot's post among them reads as its line.
 pub fn tool_rows_after(api: &Api, id: i64, items: &mut Vec<Item>, base: Mark, after: i64, upto: i64) {
     let rows = ui_read(api, |s| s.messages(id, after, (upto - after).clamp(1, 500)).unwrap_or_default());
-    let authors = group_authors(api, id);
+    let authors = group_authors(api, id, &ui_read(api, |s| s.message_authors(id).unwrap_or_default()));
     // A card's answer comes after it: the picks for these rows are among the rows after them (1056).
     let picks = ui_read(api, |s| picks_of(&s.messages(id, after, 4000).unwrap_or_default()));
     let mut b = Builder::of_thread(api, id, false, base);
@@ -4619,7 +4756,8 @@ mod tests {
         let t = {
             let s = api.store.lock().unwrap();
             let t = s.create_thread("Long", "claude", None).unwrap();
-            for i in 0..4001 {
+            // One page and a row (the page was 4000 rows before A2 drew 150 at once).
+            for i in 0..=super::PAGE {
                 s.add_message(t, "user", "text", &format!("row-{i:04}")).unwrap();
             }
             t
@@ -4627,7 +4765,7 @@ mod tests {
         let (mut items, d) = super::items_drawn(&api, t, false, nova_kit::icons::Mark::Shipper, None).unwrap();
         assert!(matches!(items.first(), Some(Item::System(s)) if s.as_ref() == super::OLDER), "{:?}", items.first());
         assert!(!format!("{items:?}").contains("row-0000"), "the oldest row waits on the earlier page");
-        let first = api.thread_messages(t, Some(2), None).unwrap()[0].id - 3998;
+        let first = api.thread_messages(t, Some(2), None).unwrap()[0].id - (super::PAGE - 2);
         assert_eq!(d.older, Some(first), "the cursor is the oldest drawn row");
         // A turn ends: the drawn range [first, ..] grows by its row, the same as a full read of that range.
         api.store.lock().unwrap().add_message(t, "agent", "text", "done").unwrap();
@@ -4636,7 +4774,7 @@ mod tests {
         super::append_drawn(&mut items, d, more);
         let got = format!("{items:?}");
         assert!(matches!(items.first(), Some(Item::System(s)) if s.as_ref() == super::OLDER), "the marker stays on top");
-        assert!(got.contains("row-0001") && got.contains("row-4000") && got.contains("done"), "nothing drawn is lost, the reply is added");
+        assert!(got.contains("row-0001") && got.contains(&format!("row-{:04}", super::PAGE)) && got.contains("done"), "nothing drawn is lost, the reply is added");
     }
 
     // ---- 1057 slice 2: "Load earlier" ----

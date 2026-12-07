@@ -3885,6 +3885,31 @@ impl Store {
         self.fill_runs(thread_id, &mut rows)?;
         Ok(rows)
     }
+    /// The messages from `from_id` up to (not with) `before_id`, oldest first: the rows between a search result and
+    /// the oldest one a reader has.
+    pub fn messages_between(
+        &self,
+        thread_id: i64,
+        from_id: i64,
+        before_id: i64,
+    ) -> Result<Vec<Message>> {
+        let mut s = self.conn.prepare_cached("SELECT id,thread_id,role,kind,body,created_at FROM messages WHERE thread_id=?1 AND id>=?2 AND id<?3 ORDER BY id")?;
+        let r = s.query_map(params![thread_id, from_id, before_id], |r| {
+            Ok(Message {
+                id: r.get(0)?,
+                thread_id: r.get(1)?,
+                role: r.get(2)?,
+                kind: r.get(3)?,
+                body: r.get(4)?,
+                created_at: r.get(5)?,
+                run_id: None,
+            })
+        })?;
+        let mut rows = r.collect::<Result<Vec<_>>>()?;
+        self.fill_runs(thread_id, &mut rows)?;
+        Ok(rows)
+    }
+
     /// The `limit` messages just before `before_id`, oldest first: the page before the one a reader already has.
     pub fn messages_before(
         &self,
