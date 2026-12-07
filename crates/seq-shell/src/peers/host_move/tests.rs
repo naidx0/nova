@@ -1844,3 +1844,75 @@ fn a_team_place_moved_before_a_crash_still_takes_the_chat_there_after_the_restar
             .is_some_and(|s| s.host() == home)
     });
 }
+
+/// The laptop runs the team "acme" (Bo is in it) with no team chat on it. Home becomes the host: the team goes there on
+/// its own, its chain handed to home over the person's own channel, and the laptop hands the move over to Bo. Team
+/// changes are made on home from then on and reach Bo; after a restart the laptop has nothing more to send.
+#[test]
+fn a_team_with_no_chat_here_moves_to_the_host_on_its_own() {
+    let mut r = Rig::new();
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.team_create("acme", "Acme", now))
+        .unwrap();
+    r.enroll(false);
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    assert_eq!(place(&r.laptop), Some(laptop));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(place(&r.home), Some(home), "home runs the team");
+    assert_eq!(place(&r.laptop), Some(home));
+    r.until("Bo takes the team from the laptop's hand-over", |r| {
+        (r.bo.teams.get("acme")).is_some_and(|l| l.team().owner().map(|o| o.key) == Some(home))
+    });
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    let now = r.now;
+    assert!(r.laptop.with(|m| m.team_op(&rename, now)).is_err());
+    r.home.with(|m| m.team_op(&rename, now)).unwrap();
+    r.until("Bo has the team as home changed it", |r| {
+        r.bo.team_view().is_some_and(|v| v["name"] == "Acme Inc")
+    });
+    restart(&r.laptop, &r.net, r.now);
+    r.host_on(&r.home.clone());
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        panic!("{method} asked of home: the team moved already")
+    });
+}
+
+/// A team chat of the laptop's team "acme" still runs on the laptop (home turns it down for now): the team stays with
+/// it and is never handed on its own. The chat's move carries the team, and nothing more is sent after it.
+#[test]
+fn a_team_whose_chat_still_runs_here_moves_only_with_that_chat() {
+    let mut r = Rig::new();
+    r.team();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        if args["chat"] == TEAM_CHAT {
+            return Err(Refusal::new("refused", "Not now."));
+        }
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert!(!asked.iter().any(|m| m == TEAM), "{asked:?}");
+    assert_eq!(
+        place(&r.laptop),
+        Some(laptop),
+        "the team stays with its chat"
+    );
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    asked.clear();
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert!(!asked.iter().any(|m| m == TEAM), "{asked:?}");
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(
+        place(&r.laptop),
+        Some(home),
+        "the chat's move carried the team"
+    );
+}
