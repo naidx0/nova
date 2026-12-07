@@ -58,7 +58,7 @@ refusal_kinds! {
 /// The run limits [`Refusal::ModeForbids`] names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forbidden {
-    /// A read-only Pilot may only read, search and run the project's checks.
+    /// A read-only Pilot has no shell and changes no file: it reads, searches, shows and delegates read-only children.
     ReadOnlyPilot,
     /// A run nobody is at may not change the person's data.
     NobodyAtRun,

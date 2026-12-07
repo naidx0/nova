@@ -4,12 +4,13 @@
 // evidence report: C:/dev/verify-reports/<timestamp>.md (VERIFY_REPORTS overrides the folder), logs and screenshots in
 // the folder of the same name. Exit 0 only when every step passed; 1 on any failure; 64 on a usage error.
 //
-// Usage: node scripts/verify.mjs <touched|preflight|fast|rust|all> [--base REF] [--no-tiers]
+// Usage: node scripts/verify.mjs <touched|preflight|fast|rust|all> [--base REF] [--no-tiers] [--clippy]
 //                                [--min-free-mb N] [--ram-wait MINUTES]
 //        node scripts/verify.mjs known-red [--base REF]          (the tests on the known-red list: red on a base commit itself)
 //        node scripts/verify.mjs batch <add|list|drop|run> ...   (scripts/batch.mjs: big checks of several branches as one batch)
 //   touched  only what the changed paths need (git diff against --base plus uncommitted): the rules are in scripts/touched.mjs and
 //         every skipped check names the rule that skipped it. Lanes run this; `all` runs once per integration and before a release.
+//         On macOS clippy is left out (CI runs it); --clippy puts it back.
 //         --checks small|big runs only the small checks or only the big ones (the BIG_CHECKS list, empty while the Tauri
 //         shell is retired); --defer-big [--ticket N] runs the small ones and queues the big ones for the next batch
 //         (docs/WORKFLOW.md "Batched big checks")
@@ -182,7 +183,12 @@ export function portHolder(port, platform = process.platform, run = (cmd, args) 
 export { stamp };
 
 /** Which checks a touched run runs (--checks): all, small (every check but BIG_CHECKS) or big (only BIG_CHECKS). */
-export function wantCheck(which = "all") {
+export function wantCheck(which = "all", { platform = process.platform, clippy = false } = {}) {
+  const want = wantWhich(which);
+  return platform === "darwin" && !clippy ? (c) => c !== "clippy" && want(c) : want;
+}
+
+function wantWhich(which) {
   if (which === "all") return () => true;
   if (which === "small") return (c) => !BIG_CHECKS.includes(c);
   if (which === "big") return (c) => BIG_CHECKS.includes(c);
@@ -190,6 +196,11 @@ export function wantCheck(which = "all") {
   if (which === "native") return (c) => c === "native tests";
   if (which === "no-native") return (c) => c !== "native tests";
   throw new Error(`--checks ${which}: one of all, small, big, native, no-native`);
+}
+
+/** The line a touched run prints when it leaves clippy out (the Mac never runs it, CI does), or null. */
+export function clippyNote(platform, flags) {
+  return platform === "darwin" && !flags.clippy ? "clippy skipped on macOS: CI runs it (--clippy forces it)" : null;
 }
 
 /** A usage error in the flags of `mode`, or null. Checked before a Run exists, so a bad flag starts nothing. */
@@ -1662,7 +1673,9 @@ async function touched(r) {
   const inp = (kind) => { if (!r.cache) return null; try { inputs = inputs ?? p.inputs; return inputs[kind]; } catch (e) { r.notes.push(`result cache off: ${e.message.split("\n")[0]}`); r.cache = null; return null; } };
   const ran = {}; // check -> steps
   const mark = (check, s) => { if (s) (ran[check] ??= []).push(s); return s; };
-  const which = r.flags.checks ?? (r.flags["defer-big"] ? "small" : "all"), want = wantCheck(which);
+  const which = r.flags.checks ?? (r.flags["defer-big"] ? "small" : "all"), want = wantCheck(which, { clippy: !!r.flags.clippy });
+  const clippyOff = clippyNote(process.platform, r.flags);
+  if (clippyOff && p.selected.clippy) { console.log(`  ${clippyOff}`); r.notProved.push("clippy: left to CI on the Mac (--clippy runs it here)"); }
   if (which !== "all") {
     r.checks = r.flags["defer-big"] ? "small; the big ones are queued for a batch (--defer-big)" : `${which} only (--checks ${which})`;
     if (which === "native" || which === "no-native") r.notProved.push(which === "native" ? "every check but the native tests: the other half of this split gate ran them on the second runner" : "the native tests: the other half of this split gate ran them on the Mac");
@@ -1699,7 +1712,7 @@ async function touched(r) {
   ].filter(Boolean);
   await runTiers(r, tier1, tier2, { tiers: !r.flags["no-tiers"], classify: classifyReds });
   await r.inline("comment warnings (non-blocking)", async () => { const c = diffComments(r.baseSha, ROOT); return { ok: true, facts: c.note ? [c.note] : c.warnings.length ? c.warnings : ["no warnings"] }; });
-  const outcome = (c) => { const st = ran[c] ?? []; if (!st.length) return r.skipped.includes(c) ? "skipped: tier 1 red" : want(c) ? "not run (see notes)" : r.flags["defer-big"] ? "deferred to the batch queue" : `not in this run (--checks ${which})`; if (st.every((s) => s.cached)) return `cached (green at ${st[0].cached.report ?? "?"})`; return st.map((s) => `${s.n} ${s.cached ? "cached" : s.ok ? (s.flaky ? "pass (flaky)" : "pass") : "FAIL"}`).join(", "); };
+  const outcome = (c) => { const st = ran[c] ?? []; if (!st.length) return r.skipped.includes(c) ? "skipped: tier 1 red" : want(c) ? "not run (see notes)" : c === "clippy" && clippyOff ? "not run on macOS (CI runs it; --clippy forces it)" : r.flags["defer-big"] ? "deferred to the batch queue" : `not in this run (--checks ${which})`; if (st.every((s) => s.cached)) return `cached (green at ${st[0].cached.report ?? "?"})`; return st.map((s) => `${s.n} ${s.cached ? "cached" : s.ok ? (s.flaky ? "pass (flaky)" : "pass") : "FAIL"}`).join(", "); };
   const cell = (v) => v.replaceAll("|", "/");
   r.sections.push(["## What `touched` selected", "", `${p.changed.length} changed paths against ${r.baseSha.slice(0, 12)} (committed and uncommitted).${p.everything ? " An unmapped path selected everything." : ""}`, "", "| Path | Rule |", "|---|---|", ...p.rules.slice(0, 60).map((x) => `| ${x.path} | ${x.rule} |`), ...(p.rules.length > 60 ? [`| and ${p.rules.length - 60} more | |`] : []), "",
     ...(p.widened.length ? ["Widened by shared inputs:", "", "| Path | Widened to |", "|---|---|", ...p.widened.map((w) => `| ${w.path} | ${cell(w.why)} |`), ""] : []),
@@ -2685,7 +2698,7 @@ export async function main(argv, modes = MODES) {
     process.stdout.write(`verify test: ${[c.cmd, ...c.args].map((a) => (/[\s|()]/.test(a) ? `'${a}'` : a)).join(" ")}\n`);
     return runSlotted([c.cmd, ...c.args], { cwd: ROOT, pool: true, priority: lightPriority({ mode: "test", names: rest.slice(1), cmd: [c.cmd, ...c.args] }) });
   }
-  for (let i = 0; i < rest.length; i++) { const k = rest[i].replace(/^--/, ""); if (["allow-release-marker", "keep-profile", "no-cache", "defer-big", "no-tiers"].includes(k)) flags[k] = true; else flags[k] = rest[++i]; }
+  for (let i = 0; i < rest.length; i++) { const k = rest[i].replace(/^--/, ""); if (["allow-release-marker", "keep-profile", "no-cache", "defer-big", "no-tiers", "clippy"].includes(k)) flags[k] = true; else flags[k] = rest[++i]; }
   if (!modes[mode]) { console.error("usage: node scripts/verify.mjs <touched|fast|rust|all> [--base REF] [--no-cache] [--no-tiers] [--checks all|small|big] [--defer-big [--ticket N]] [--branch NAME] [--min-free-mb N] [--ram-wait MINUTES]\n       node scripts/verify.mjs batch <add|list|drop|run> (scripts/batch.mjs)\n       node scripts/verify.mjs known-red [--base REF]\n       node scripts/verify.mjs stats [--day YYYY-MM-DD]\n       node scripts/verify.mjs slot -- <command> (waits its turn in the machine's heavy-job queue)\n       node scripts/verify.mjs test <package> [test name ...] (that package's tests, in its own workspace, in the slot)"); return 64; }
   const bad = flagError(mode, flags);
   if (bad) { console.error(bad); return 64; }
@@ -2742,10 +2755,10 @@ export async function main(argv, modes = MODES) {
 }
 
 /** True when a touched selection includes any cargo step (clippy, guards, rust/native tests, or cargo fmt --all). */
-export function needsHeavySlot(plan, flags = {}) {
+export function needsHeavySlot(plan, flags = {}, platform = process.platform) {
   if (!plan?.run) return true;
   const which = flags.checks ?? (flags["defer-big"] ? "small" : "all");
-  const want = wantCheck(which);
+  const want = wantCheck(which, { platform, clippy: !!flags.clippy });
   const run = plan.run;
   return Boolean(
     (run.fmtAll && want("fmt")) ||

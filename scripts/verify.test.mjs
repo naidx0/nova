@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { testCheckout, recordHold, longJob, holdKey, LONG_HOLD_S, lightEnv, heavyHeld, holdTarget, cargoTests, cargoIncomplete, cargoTestCheck, cargoTestFacts, nextestSummary, nodeTests, sceneCompare, unexpectedScenes, packagesFor, listeners, portHolder, NOT_PROVED, main, wantCheck, flagError, stepClass, deriveTimeouts, LIMIT_FLOOR_MS, LIMIT_CEIL_MS, warmTarget, nativeTarget, pruneTargets, reclaimSlots, withSccache, cargoTestStart, redRerunCommands, pruneStaleObjects, healStaleOutputs, healTarget, claimReportId, healPool, Run, testCommand, classifyReds, knownRedFile, readKnownRed, recordKnownRed, waitForRam, vmStatAvailableMb, freeRamMb, MIN_FREE_MB, baseRunEnv, stepTimeouts, treeKey, pathsHash, readLedger, appendLedger, runClass, classifyRuns, statsFor, statsMain, samePass, warnIdentical, ledgerEntry, withDevVenv, runTiers, finish, awakeTimer, nextestReds, redFilter, redRunArgs, lastReds, liveReds, repeatReds, nativeWarm } from "./verify.mjs";
+import { testCheckout, recordHold, longJob, holdKey, LONG_HOLD_S, lightEnv, heavyHeld, holdTarget, cargoTests, cargoIncomplete, cargoTestCheck, cargoTestFacts, nextestSummary, nodeTests, sceneCompare, unexpectedScenes, packagesFor, listeners, portHolder, NOT_PROVED, main, wantCheck, needsHeavySlot, clippyNote, flagError, stepClass, deriveTimeouts, LIMIT_FLOOR_MS, LIMIT_CEIL_MS, warmTarget, nativeTarget, pruneTargets, reclaimSlots, withSccache, cargoTestStart, redRerunCommands, pruneStaleObjects, healStaleOutputs, healTarget, claimReportId, healPool, Run, testCommand, classifyReds, knownRedFile, readKnownRed, recordKnownRed, waitForRam, vmStatAvailableMb, freeRamMb, MIN_FREE_MB, baseRunEnv, stepTimeouts, treeKey, pathsHash, readLedger, appendLedger, runClass, classifyRuns, statsFor, statsMain, samePass, warnIdentical, ledgerEntry, withDevVenv, runTiers, finish, awakeTimer, nextestReds, redFilter, redRunArgs, lastReds, liveReds, repeatReds, nativeWarm } from "./verify.mjs";
 import { BIG_CHECKS } from "./batch.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
@@ -60,9 +60,28 @@ test("BIG_CHECKS is the two cargo test workspaces", () => {
 });
 
 test("wantCheck selects small and big correctly", () => {
-  assert.equal(wantCheck("small")("clippy"), true);
-  assert.equal(wantCheck("all")("anything"), true);
+  // Platform is injected: on the Mac clippy is left out (the next test), so these pin linux.
+  assert.equal(wantCheck("small", { platform: "linux" })("clippy"), true);
+  assert.equal(wantCheck("all", { platform: "linux" })("anything"), true);
   assert.throws(() => wantCheck("nope"));
+});
+
+test("touched leaves clippy out on darwin (CI runs it); linux, win32 and --clippy keep it", () => {
+  for (const which of ["all", "small", "no-native"]) {
+    assert.equal(wantCheck(which, { platform: "darwin" })("clippy"), false, `darwin ${which}`);
+    for (const platform of ["linux", "win32"]) assert.equal(wantCheck(which, { platform })("clippy"), true, `${platform} ${which}`);
+    assert.equal(wantCheck(which, { platform: "darwin", clippy: true })("clippy"), true, `darwin --clippy ${which}`);
+  }
+  // Negative control: darwin drops clippy only, every other check stays.
+  for (const c of ["fmt", "guards", "script tests", "rust tests"]) assert.equal(wantCheck("all", { platform: "darwin" })(c), true, c);
+  // A selected clippy is not a heavy-slot reason on darwin; on linux it is.
+  const plan = { run: { fmtAll: false, guards: false, native: false }, selected: { clippy: "x" } };
+  assert.equal(needsHeavySlot(plan, {}, "darwin"), false);
+  assert.equal(needsHeavySlot(plan, { clippy: true }, "darwin"), true);
+  assert.equal(needsHeavySlot(plan, {}, "linux"), true);
+  assert.equal(clippyNote("darwin", {}), "clippy skipped on macOS: CI runs it (--clippy forces it)");
+  assert.equal(clippyNote("darwin", { clippy: true }), null);
+  assert.equal(clippyNote("linux", {}), null);
 });
 
 test("flagError validates touched flags", () => {
@@ -1696,7 +1715,8 @@ test("needsHeavySlot skips the queue only when no cargo step is selected (clippy
   const base = { run: { fmtAll: false, guards: false, native: false, siteTests: true, tools: true }, selected: { "site tests": "site" } };
   assert.equal(needsHeavySlot(base), false, "non-cargo checks skip the heavy slot");
   assert.equal(needsHeavySlot({ run: { ...base.run, guards: true }, selected: { guards: "docs" } }), true, "guards still queues");
-  assert.equal(needsHeavySlot({ run: base.run, selected: { clippy: "crates" } }), true, "clippy still queues");
+  // Platform pinned: on the Mac clippy is not run, so it is no queue reason there (the darwin test above).
+  assert.equal(needsHeavySlot({ run: base.run, selected: { clippy: "crates" } }, {}, "linux"), true, "clippy still queues");
   assert.equal(needsHeavySlot({ run: { ...base.run, native: true }, selected: { "native tests": "native" } }), true, "native still queues");
   assert.equal(needsHeavySlot({ run: base.run, selected: { "rust tests": "crates" } }, { "defer-big": true }), false, "deferred rust tests alone skip slot");
   assert.equal(needsHeavySlot(null), true, "missing plan fails closed to heavy slot");
