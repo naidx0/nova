@@ -336,7 +336,7 @@ impl Api {
     pub fn thread_marks(
         &self,
     ) -> R<std::collections::HashMap<i64, sequence_core::store::ThreadMark>> {
-        self.store.lock().unwrap().thread_marks().map_err(e)
+        self.ui_store().lock().unwrap().thread_marks().map_err(e)
     }
 
     /// Rename a thread in the store (the sidebar's Rename), so the Overview and the next start read the new name.
@@ -380,7 +380,7 @@ impl Api {
 
     /// The projects the person added, oldest first.
     pub fn projects_list(&self) -> R<Vec<sequence_core::store::ProjectRow>> {
-        self.store.lock().unwrap().projects().map_err(e)
+        self.ui_store().lock().unwrap().projects().map_err(e)
     }
 
     /// Add a project (a folder that exists) and return the list. The same id is kept once.
@@ -498,7 +498,7 @@ impl Api {
     }
 
     pub fn chats_list(&self) -> R<Vec<sequence_core::store::Chat>> {
-        self.store.lock().unwrap().chats().map_err(e)
+        self.ui_store().lock().unwrap().chats().map_err(e)
     }
 
     pub fn chat_create(&self, id: String, title: String) -> R<()> {
@@ -522,7 +522,11 @@ impl Api {
     }
 
     pub fn chat_members(&self, chat_id: String) -> R<Vec<sequence_core::group::ChatMember>> {
-        self.store.lock().unwrap().chat_members(&chat_id).map_err(e)
+        self.ui_store()
+            .lock()
+            .unwrap()
+            .chat_members(&chat_id)
+            .map_err(e)
     }
 
     /// `{ agent member id, Attribution }` for each agent in the chat: who pays for its usage.

@@ -40,8 +40,9 @@ fn with<T>(app: &Api, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
 }
 
 impl Api {
+    /// A plain read on the UI's reader (ticket 1055): the sidebar lists them on the main thread while a turn writes.
     pub fn workspaces_list(&self, person: Option<String>) -> R<Vec<Workspace>> {
-        with(self, |s| list_in(s, person.as_deref()))
+        list_in(&self.ui_store().lock().unwrap(), person.as_deref())
     }
     pub fn workspace_teammates(&self, workspace: String, person: String) -> R<Vec<Member>> {
         with(self, |s| teammates_in(s, &workspace, &person))
