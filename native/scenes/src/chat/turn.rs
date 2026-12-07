@@ -119,7 +119,7 @@ fn same_row(a: &Item, b: &Item) -> bool {
 /// ([`ThreadView::end_probe`]). No height the list may not have measured is read.
 pub(crate) struct EndFix {
     /// Where the list waits until then: the merged reply, at the reader's offset in their row.
-    at: gpui::ListOffset,
+    pub(super) at: gpui::ListOffset,
     /// The reply's words up to the end of the reader's row, laid out in the merged reply's own row.
     upto: Vec<super::data::Span>,
     /// The reader's row, as it was drawn.
