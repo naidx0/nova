@@ -8004,7 +8004,7 @@ mod tests {
             .unwrap();
         let no = s.turn_retry(t).unwrap_err();
         assert_eq!(
-            (&*no.code, &*no.message),
+            (no.code, &*no.message),
             ("conflict", crate::turnqueue::NOT_YOURS_TO_RETRY)
         );
         s.turn_resume_at(t, Some(1_000)).unwrap();
