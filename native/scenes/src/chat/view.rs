@@ -6906,6 +6906,10 @@ mod tests {
         cx.simulate_mouse_move(pill.center(), None, gpui::Modifiers::none());
         cx.simulate_click(pill.center(), gpui::Modifiers::none());
         frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
+        frame(cx);
         frame(cx);
         assert!(view.read_with(cx, |v, _| v.follows_tail()), "the pill lands the reader on the tail");
         assert!(cx.debug_bounds("scroll-to-end-pill").is_none(), "and goes");
@@ -7065,6 +7069,10 @@ mod tests {
         // A scroll back to the tail dismisses it.
         cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to_end()));
         frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
+        frame(cx);
         assert!(
             cx.debug_bounds("new-messages").is_none(),
             "caught up: it dismisses itself"
@@ -7093,6 +7101,10 @@ mod tests {
             .expect("the pill is back")
             .center();
         cx.simulate_click(at, gpui::Modifiers::none());
+        frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
         frame(cx);
         frame(cx);
         assert!(
@@ -7331,6 +7343,10 @@ mod tests {
             "two messages below, the system row is not one"
         );
         cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to_end()));
+        frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
         frame(cx);
         assert!(
             cx.debug_bounds("new-messages").is_none(),
