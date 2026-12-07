@@ -1073,20 +1073,6 @@ impl Machine {
                 "only a friend or teammate can be invited directly: send an invitation code".into(),
             );
         }
-        let (person_id, name) = self
-            .social
-            .friends()
-            .iter()
-            .find(|f| f.key == k)
-            .map(|f| (f.person_id.clone(), f.name.clone()))
-            .or_else(|| {
-                self.social
-                    .teammates()
-                    .iter()
-                    .find(|t| t.key == k)
-                    .map(|t| (t.person_id.clone(), t.name.clone()))
-            })
-            .ok_or("not a friend or teammate")?;
         let (host, addr, title, roster) = if let Some(s) = self.hosted(chat_id) {
             (
                 self.key(),
@@ -1100,6 +1086,30 @@ impl Machine {
         } else {
             return Err(format!("chat {chat_id} is not on this machine"));
         };
+        // In a team or shared-workspace chat, use the member's enrolled id from that team's chain first (a shared
+        // workspace enrolls friends under their machine key hex rather than their friend card's `person_id`).
+        let from_team = roster
+            .team
+            .as_deref()
+            .and_then(|tid| self.teams.get(tid))
+            .and_then(|l| l.team().person_by_key(&k))
+            .map(|p| (p.id.clone(), p.name.clone()));
+        let (person_id, name) = from_team
+            .or_else(|| {
+                self.social
+                    .friends()
+                    .iter()
+                    .find(|f| f.key == k)
+                    .map(|f| (f.person_id.clone(), f.name.clone()))
+            })
+            .or_else(|| {
+                self.social
+                    .teammates()
+                    .iter()
+                    .find(|t| t.key == k)
+                    .map(|t| (t.person_id.clone(), t.name.clone()))
+            })
+            .ok_or("not a friend or teammate")?;
         let id = free_id(&roster, &person_id, &k);
         let op = MemberOp::AddKnown {
             id,

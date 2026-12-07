@@ -335,12 +335,17 @@ impl Machine {
     /// chain this machine has (a shorter, forked or rewritten chain is refused). A first chain comes from the host a
     /// team code came from, and the code's host signed part of it; the social layer hands on a chain from the host it
     /// moved the team to only when that is a key this machine already knows.
-    pub(crate) fn on_team_chain(&mut self, from: KeyId, entries: Vec<seq_peer::team::Signed>) {
+    pub(crate) fn on_team_chain(
+        &mut self,
+        from: KeyId,
+        entries: Vec<seq_peer::team::Signed>,
+        now: i64,
+    ) {
         let Ok(log) = TeamLog::from_entries(&entries) else {
             return;
         };
         let tid = log.team().id.clone();
-        self.take_team_chain(from, log, entries);
+        self.take_team_chain(from, log, entries, now);
         // The answer says how much of the chain this machine holds now: its host learns who caught up with a move.
         let me = self.key();
         let held = (self.teams.get(&tid))
@@ -351,7 +356,13 @@ impl Machine {
         }
     }
 
-    fn take_team_chain(&mut self, from: KeyId, log: TeamLog, entries: Vec<seq_peer::team::Signed>) {
+    fn take_team_chain(
+        &mut self,
+        from: KeyId,
+        log: TeamLog,
+        entries: Vec<seq_peer::team::Signed>,
+        now: i64,
+    ) {
         let t = log.team();
         let held = (self.teams.get(&t.id)).and_then(|l| l.team().owner().map(|o| o.key));
         let waited = self.expected_teams.get(&t.id).copied();
@@ -394,6 +405,14 @@ impl Machine {
             .retain(|h, (t, _)| *t != tid || people.iter().any(|p| p.key == *h));
         self.teams.insert(tid.clone(), log);
         let _ = self.save_teams();
+        if self
+            .teams
+            .get(&tid)
+            .and_then(|l| l.team().owner())
+            .is_some_and(|o| o.key == me)
+        {
+            self.activate_moved_team_state(&tid, now);
+        }
         for c in self.hosted_ids() {
             let team = self.teams.get(&tid).map(|l| l.team().clone());
             if let Some(team) = team {
@@ -471,7 +490,7 @@ impl Machine {
                 !handing_over(l.team(), now) || all
             })
             .map(TeamLog::team)
-            .filter(|t| !runs(self, &t.id))
+            .filter(|t| !runs(self, &t.id) && !self.ws.has_parting(&t.id))
             .map(|t| t.id.clone())
             .collect();
         if over.is_empty() {

@@ -2227,3 +2227,626 @@ fn a_place_move_asked_again_twice_within_the_resend_gets_one_chain() {
     assert_eq!(ask_again(&mut r, now), before + 1, "the chain went");
     assert_eq!(ask_again(&mut r, now + 1), before + 1, "and not again");
 }
+
+impl Rig {
+    /// Make `p` and `friend` friends via a friend code on `p`.
+    fn befriend(&mut self, p: &Peers, cy: bool) {
+        let now = self.now;
+        let made = p
+            .with(|m| m.create_invite("friend", None, false, None, now))
+            .unwrap();
+        let code = made["code"].as_str().unwrap().to_string();
+        let maker = p.clone();
+        let r = self
+            .teammate_mut(cy)
+            .redeem_blocking(&code, true, now, || {
+                maker.with_quiet(|m| m.pump(now)).unwrap()
+            })
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        self.run(3);
+        let key_hex = self.teammate(cy).key().to_hex();
+        let joins = p.with_quiet(|m| Ok(m.pending_joins())).unwrap();
+        let join = joins.iter().find(|j| j["key"] == key_hex.as_str()).unwrap();
+        let req = join["request"].as_str().unwrap().to_string();
+        let now = self.now;
+        p.with(|m| m.approve_join(&req, true, now)).unwrap();
+        self.now += REDEEM_RETRY_MS;
+        let maker_hex = key(p).to_hex();
+        self.until("friend hears the yes", |r| {
+            r.teammate(cy).list_friends()["friends"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["key"] == maker_hex.as_str())
+        });
+    }
+
+    /// The laptop shares a workspace "Studio", invites Bo and waits for Bo to join; returns the workspace team id.
+    fn shared_workspace(&mut self) -> String {
+        let now = self.now;
+        let tid = self.laptop.with(|m| m.ws_share("Studio", now)).unwrap();
+        let bo_hex = self.bo.key().to_hex();
+        let inv = self
+            .laptop
+            .with(|m| m.ws_invite(&tid, &bo_hex, seq_peer::team::TeamRole::Member, now))
+            .unwrap();
+        let inv_id = inv["id"].as_str().unwrap().to_string();
+        self.until("Bo receives workspace invite", |r| {
+            r.bo.ws_invites(r.now)["received"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["id"] == inv_id.as_str())
+        });
+        let now = self.now;
+        assert!(self.bo.ws_join(&inv_id, now).unwrap());
+        self.until("Bo joins the shared workspace", |r| {
+            r.bo.teams
+                .get(&tid)
+                .is_some_and(|l| l.team().person_by_key(&r.bo.key()).is_some())
+        });
+        tid
+    }
+
+    /// The laptop hosts [`TEAM_CHAT`] in workspace `tid` and Bo joins it.
+    fn workspace_chat(&mut self, tid: &str) {
+        let now = self.now;
+        let bo_hex = self.bo.key().to_hex();
+        self.laptop
+            .with(|m| {
+                m.host_chat(
+                    TEAM_CHAT,
+                    "Studio Chat",
+                    None,
+                    &[],
+                    Mode::Ask,
+                    Some(tid),
+                    now,
+                )?;
+                m.invite_to_chat(TEAM_CHAT, &bo_hex, now)
+            })
+            .unwrap();
+        self.until("Bo gets the workspace chat invitation", |r| {
+            r.bo.invitations.iter().any(|i| i.chat_id == TEAM_CHAT)
+        });
+        self.bo
+            .accept_invite(TEAM_CHAT, true, None, self.now)
+            .unwrap();
+        self.until("Bo is welcomed to the workspace chat", |r| {
+            r.bo.members(TEAM_CHAT).is_ok_and(|m| {
+                m.iter()
+                    .any(|p| p["id"] == "bo" || p["key"] == r.bo.key().to_hex())
+            })
+        });
+    }
+}
+
+/// The computer workspace `tid` held on `p` names as its owner (host).
+fn ws_owner(p: &Peers, tid: &str) -> Option<KeyId> {
+    p.with_quiet(|m| {
+        Ok(m.teams
+            .get(tid)
+            .and_then(|l| l.team().owner().map(|o| o.key)))
+    })
+    .unwrap()
+}
+
+/// A shared workspace's chat moves to the picked host with its workspace chain; Bo follows the chat and takes
+/// workspace changes (role changes) from the new host.
+#[test]
+fn a_shared_workspace_chat_moves_with_its_workspace_chain_and_members_follow() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    let tid = r.shared_workspace();
+    r.workspace_chat(&tid);
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    let due = r.laptop.with_quiet(|m| Ok(m.host_moves())).unwrap();
+    assert!(due.contains(&(TEAM_CHAT.to_string(), home)), "{due:?}");
+    r.move_to_home();
+    assert_eq!(
+        state_of(&r.laptop, TEAM_CHAT),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    r.until("Bo follows the workspace chat home", |r| {
+        r.bo.joined_session(TEAM_CHAT)
+            .is_some_and(|s| s.host() == home)
+    });
+    r.until("home owns the shared workspace", |r| {
+        ws_owner(&r.home, &tid) == Some(home)
+    });
+    r.until("Bo sees home as workspace owner", |r| {
+        r.bo.teams
+            .get(&tid)
+            .and_then(|l| l.team().owner().map(|o| o.key))
+            == Some(home)
+    });
+    // Home changes Bo's role in the workspace; laptop cannot.
+    let bo_hex = r.bo.key().to_hex();
+    let now = r.now;
+    assert!(r
+        .laptop
+        .with(|m| m.ws_set_role(&tid, &bo_hex, seq_peer::team::TeamRole::Admin, now))
+        .is_err());
+    r.home
+        .with(|m| m.ws_set_role(&tid, &bo_hex, seq_peer::team::TeamRole::Admin, now))
+        .unwrap();
+    r.until("Bo receives role change from home", |r| {
+        r.bo.teams
+            .get(&tid)
+            .and_then(|l| l.team().role_of(&r.bo.key()))
+            == Some(seq_peer::team::TeamRole::Admin)
+    });
+}
+
+/// A shared workspace with no chat on the old host moves to the picked host on its own (`host_move_team`).
+#[test]
+fn a_shared_workspace_with_no_chat_moves_to_the_host_on_its_own() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    let tid = r.shared_workspace();
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(ws_owner(&r.home, &tid), Some(home));
+    assert_eq!(ws_owner(&r.laptop, &tid), Some(home));
+    r.until(
+        "Bo takes the moved workspace from the laptop's hand-over",
+        |r| {
+            r.bo.teams
+                .get(&tid)
+                .and_then(|l| l.team().owner().map(|o| o.key))
+                == Some(home)
+        },
+    );
+    let bo_hex = r.bo.key().to_hex();
+    let now = r.now;
+    r.home
+        .with(|m| m.ws_set_role(&tid, &bo_hex, seq_peer::team::TeamRole::Admin, now))
+        .unwrap();
+    r.until("Bo takes role change from home", |r| {
+        r.bo.teams
+            .get(&tid)
+            .and_then(|l| l.team().role_of(&r.bo.key()))
+            == Some(seq_peer::team::TeamRole::Admin)
+    });
+    restart(&r.laptop, &r.net, r.now);
+    r.host_on(&r.home.clone());
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        panic!("{method} asked of home: the shared workspace moved already")
+    });
+}
+
+/// Bo hosts a shared workspace; Alex's laptop is a member and hosts a chat in it. When home becomes the host, the
+/// laptop asks Bo's machine (`PlaceMove`) to move Alex's place to home, then moves the chat home.
+#[test]
+fn a_shared_workspace_chat_whose_workspace_another_person_runs_moves_once_they_move_the_place() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    let now = r.now;
+    let tid = r.bo.ws_share("Bo Studio", now).unwrap();
+    let inv =
+        r.bo.ws_invite(
+            &tid,
+            &laptop.to_hex(),
+            seq_peer::team::TeamRole::Member,
+            now,
+        )
+        .unwrap();
+    let inv_id = inv["id"].as_str().unwrap().to_string();
+    r.until("laptop receives Bo's workspace invite", |r| {
+        r.laptop
+            .with_quiet(|m| Ok(m.ws_invites(r.now)["received"].as_array().unwrap().len()))
+            .unwrap()
+            == 1
+    });
+    let now = r.now;
+    assert!(r.laptop.with(|m| m.ws_join(&inv_id, now)).unwrap());
+    r.until("laptop joins Bo's shared workspace", |r| {
+        r.laptop
+            .with_quiet(|m| Ok(m.teams.contains_key(&tid)))
+            .unwrap()
+    });
+    r.workspace_chat(&tid);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
+    r.until("Bo's workspace moves Alex's place to home", |r| {
+        r.bo.teams
+            .get(&tid)
+            .and_then(|l| l.team().person_by_key(&home))
+            .is_some()
+    });
+    r.until(
+        "laptop receives the chain moving Alex's place to home",
+        |r| {
+            r.laptop
+                .with_quiet(|m| {
+                    Ok(m.teams
+                        .get(&tid)
+                        .and_then(|l| l.team().person_by_key(&home))
+                        .is_some())
+                })
+                .unwrap()
+        },
+    );
+    r.move_to_home();
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(TEAM_CHAT)
+            .is_some_and(|s| s.host() == home)
+    });
+}
+
+/// Open workspace invites on the old host: friends of the new host receive a fresh invite from the new host and can
+/// join while the old host is offline; friends only of the old host receive a clean withdrawal instead of hanging.
+#[test]
+fn shared_workspace_invites_move_to_friends_of_the_new_host_and_close_on_the_old() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    r.cy = Some(machine(&r.net, "Cy"));
+    let laptop_peers = r.laptop.clone();
+    let home_peers = r.home.clone();
+    // Bo is friends with BOTH laptop and home; Cy is friends ONLY with laptop.
+    r.befriend(&home_peers, false);
+    r.befriend(&laptop_peers, true);
+    let now = r.now;
+    let tid = r.laptop.with(|m| m.ws_share("Studio", now)).unwrap();
+    let (bo_hex, cy_hex) = (r.bo.key().to_hex(), r.teammate(true).key().to_hex());
+    let bo_inv = r
+        .laptop
+        .with(|m| m.ws_invite(&tid, &bo_hex, seq_peer::team::TeamRole::Admin, now))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let cy_inv = r
+        .laptop
+        .with(|m| m.ws_invite(&tid, &cy_hex, seq_peer::team::TeamRole::Member, now))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    r.until("Bo and Cy receive laptop's invites", |r| {
+        let has = |m: &Machine, id: &str| {
+            m.ws_invites(r.now)["received"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["id"] == id)
+        };
+        has(&r.bo, &bo_inv) && has(r.teammate(true), &cy_inv)
+    });
+    let home = key(&r.home);
+    let laptop = key(&r.laptop);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(ws_owner(&r.home, &tid), Some(home));
+    // Cy's invite on laptop is withdrawn cleanly.
+    r.until("Cy's stale invite from laptop is cleared", |r| {
+        r.teammate(true).ws_invites(r.now)["received"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    });
+    // Now laptop sleeps (cut off from Bo): Bo still gets home's fresh invite and joins as Admin!
+    r.net.cut(laptop, r.bo.key());
+    r.until("Bo receives home's fresh workspace invite", |r| {
+        r.bo.ws_invites(r.now)["received"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["from"] == home.to_hex().as_str() && i["team"] == tid.as_str())
+    });
+    let new_id = r.bo.ws_invites(r.now)["received"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["from"] == home.to_hex().as_str() && i["team"] == tid.as_str())
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let now = r.now;
+    assert!(r.bo.ws_join(&new_id, now).unwrap());
+    r.until("Bo joins the workspace on home as Admin", |r| {
+        r.bo.teams
+            .get(&tid)
+            .and_then(|l| l.team().role_of(&r.bo.key()))
+            == Some(seq_peer::team::TeamRole::Admin)
+    });
+}
+
+/// An open workspace join code handed out before the move keeps working on the new host while the laptop is offline;
+/// a pending code already submitted to the old host is declined cleanly.
+#[test]
+fn open_workspace_join_codes_work_on_the_new_host_and_pending_ones_decline() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    r.cy = Some(machine(&r.net, "Cy"));
+    let tid = r.shared_workspace();
+    let now = r.now;
+    let into = json!({ "into": "team", "team_id": tid, "role": "member" });
+    let open_code = r
+        .laptop
+        .with(|m| m.create_invite("invitation", Some(into.clone()), true, None, now))
+        .unwrap()["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pending_code = r
+        .laptop
+        .with(|m| m.create_invite("invitation", Some(into), false, None, now))
+        .unwrap()["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Cy submits a join on `pending_code` before the move (so it is Pending on laptop).
+    let laptop_peers = r.laptop.clone();
+    let pending = r
+        .teammate_mut(true)
+        .redeem_blocking(&pending_code, true, now, || {
+            laptop_peers.with_quiet(|m| m.pump(now)).unwrap()
+        })
+        .unwrap();
+    assert_eq!(pending["reply"], "pending", "{pending}");
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(ws_owner(&r.home, &tid), Some(home));
+    // Cy's pending request on laptop gets Declined cleanly on retry.
+    r.now += REDEEM_RETRY_MS;
+    r.until("Cy's pending code is declined cleanly", |r| {
+        r.teammate(true).waits() == 0
+    });
+    // Now laptop shuts down: Cy redeems `open_code` (handed out before the move) straight against home and joins!
+    r.laptop
+        .with_quiet(|m| {
+            m.shutdown();
+            Ok(())
+        })
+        .unwrap();
+    let home_peers = r.home.clone();
+    let now = r.now;
+    let joined = r
+        .teammate_mut(true)
+        .redeem_blocking(&open_code, true, now, || {
+            home_peers.with_quiet(|m| m.pump(now)).unwrap()
+        })
+        .unwrap();
+    assert_eq!(joined["reply"], "accepted", "{joined}");
+    r.now += crate::peers::teams::TEAM_RESEND_MS;
+    r.until("Cy joins the workspace via the moved code on home", |r| {
+        r.teammate(true)
+            .teams
+            .get(&tid)
+            .is_some_and(|l| l.team().owner().map(|o| o.key) == Some(home))
+    });
+}
+
+/// An older build that does not advertise `workspace: true` is never sent a shared workspace or its chat: both stay
+/// safely on the laptop without retiring or appending `MoveHost`.
+#[test]
+fn an_older_build_without_workspace_support_gets_no_shared_workspace_or_chat() {
+    let mut r = Rig::new();
+    let tid = r.shared_workspace();
+    r.workspace_chat(&tid);
+    let laptop = key(&r.laptop);
+    r.host_on(&r.home.clone());
+    let mut methods = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if args["chat"] == TEAM_CHAT || args["team"] == tid.as_str() {
+            methods.push(method.to_string());
+        }
+        match method {
+            // Older build: knows `team`, not `workspace`.
+            PREPARE => Ok(json!({ "ok": true, "team": true })),
+            TEAM => Ok(json!({ "ok": true })),
+            _ => answer(&r.home, method, &args).unwrap(),
+        }
+    });
+    assert_eq!(methods, [PREPARE], "nothing of the workspace chat shipped");
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(ws_owner(&r.laptop, &tid), Some(laptop));
+    assert_eq!(ws_owner(&r.home, &tid), None);
+}
+
+/// A member removed from a shared workspace before the move still receives the removal chain from the old host even
+/// after the remaining members catch up with the move.
+#[test]
+fn a_removed_workspace_member_still_receives_parting_chain_after_move() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    let tid = r.shared_workspace();
+    let (laptop, home, bo) = (key(&r.laptop), key(&r.home), r.bo.key());
+    r.net.cut(laptop, bo);
+    let now = r.now;
+    r.laptop
+        .with(|m| m.ws_remove(&tid, &bo.to_hex(), now))
+        .unwrap();
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(ws_owner(&r.home, &tid), Some(home));
+    // Home is the only remaining member and has caught up, yet laptop still keeps the chain for parting Bo.
+    for _ in 0..3 {
+        r.now += crate::peers::teams::TEAM_RESEND_MS;
+        r.run(10);
+    }
+    assert!(
+        r.laptop
+            .with_quiet(|m| Ok(m.teams.contains_key(&tid)))
+            .unwrap(),
+        "laptop keeps the workspace chain while parting Bo is still pending"
+    );
+    r.net.mend(laptop, bo);
+    r.now += crate::peers::teams::TEAM_RESEND_MS;
+    r.until(
+        "Bo receives the removal chain and drops the workspace",
+        |r| !r.bo.teams.contains_key(&tid),
+    );
+}
+
+/// An older build that does not advertise `workspace: true` on `host_move_team` is never sent a workspace-only move:
+/// no `MoveHost` is appended and the workspace stays on the laptop.
+#[test]
+fn an_older_build_without_workspace_support_gets_no_workspace_only_move() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    let tid = r.shared_workspace();
+    let laptop = key(&r.laptop);
+    r.host_on(&r.home.clone());
+    let mut team_calls = 0;
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if method == TEAM && args["team"] == tid.as_str() {
+            team_calls += 1;
+            assert!(args.get("data").is_none(), "no parts sent to older build");
+            return Ok(json!({ "ok": true }));
+        }
+        answer(&r.home, method, &args).unwrap()
+    });
+    assert_eq!(team_calls, 1);
+    assert_eq!(ws_owner(&r.laptop, &tid), Some(laptop));
+    assert_eq!(ws_owner(&r.home, &tid), None);
+}
+
+/// A workspace chat move taken back before `host_move_done` never activates staged workspace invites or open join
+/// codes on the removed computer, and the laptop keeps its open invites and codes intact.
+#[test]
+fn a_moved_workspace_chat_taken_back_never_sends_staged_invites_or_codes() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    r.cy = Some(machine(&r.net, "Cy"));
+    let laptop_peers = r.laptop.clone();
+    let home_peers = r.home.clone();
+    r.befriend(&laptop_peers, true);
+    r.befriend(&home_peers, true);
+    let tid = r.shared_workspace();
+    r.workspace_chat(&tid);
+    let now = r.now;
+    let cy_hex = r.teammate(true).key().to_hex();
+    r.laptop
+        .with(|m| m.ws_invite(&tid, &cy_hex, seq_peer::team::TeamRole::Member, now))
+        .unwrap();
+    let into = json!({ "into": "team", "team_id": tid, "role": "member" });
+    r.laptop
+        .with(|m| m.create_invite("invitation", Some(into), true, None, now))
+        .unwrap();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.host_on(&r.home.clone());
+    // Home takes the chat up (staging invites and codes) but its `done` answer is lost.
+    move_hosts(
+        &r.laptop,
+        &mut |_, method, args| match answer(&home_peers, method, &args).unwrap() {
+            Ok(v) if v["done"] == true => {
+                Err(Refusal::new("offline", "That computer did not answer."))
+            }
+            a => a,
+        },
+    );
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    // Home does NOT own the workspace yet, so it sent no invite and opened no team code.
+    let open_team_codes = |p: &Peers| {
+        p.with_quiet(|m| {
+            Ok(m.list_invites()
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| c["state"]["state"] == "open" && c["target"]["into"] == "team")
+                .count())
+        })
+        .unwrap()
+    };
+    assert!(
+        r.home
+            .with_quiet(|m| Ok(m.ws_invites(r.now)["sent"].as_array().unwrap().is_empty()))
+            .unwrap(),
+        "home must not send staged invites before owning the workspace"
+    );
+    assert_eq!(
+        open_team_codes(&r.home),
+        0,
+        "home must not open staged codes before owning the workspace"
+    );
+    // Unlink home so laptop takes the move back: laptop keeps owning the workspace, its open invite, and its open code.
+    let now = r.now;
+    r.laptop
+        .with(|m| m.unlink(&home.to_hex(), now).map(|_| ()))
+        .unwrap();
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        panic!("{method} asked of a removed computer")
+    });
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(ws_owner(&r.laptop, &tid), Some(laptop));
+    assert_eq!(
+        r.laptop
+            .with_quiet(|m| Ok(m.ws_invites(r.now)["sent"].as_array().unwrap().len()))
+            .unwrap(),
+        2
+    );
+    assert_eq!(open_team_codes(&r.laptop), 1);
+}
+
+/// When a shared workspace moves WITH a workspace chat (`Bundle`), staged open workspace invites and open join codes
+/// activate on the new host once the moved chain naming the new host arrives via hand-over.
+#[test]
+fn a_workspace_chat_move_activates_staged_invites_and_codes_once_the_chain_moves() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    r.cy = Some(machine(&r.net, "Cy"));
+    let laptop_peers = r.laptop.clone();
+    let home_peers = r.home.clone();
+    r.befriend(&laptop_peers, true);
+    r.befriend(&home_peers, true);
+    let tid = r.shared_workspace();
+    r.workspace_chat(&tid);
+    let now = r.now;
+    let cy_hex = r.teammate(true).key().to_hex();
+    r.laptop
+        .with(|m| m.ws_invite(&tid, &cy_hex, seq_peer::team::TeamRole::Member, now))
+        .unwrap();
+    let into = json!({ "into": "team", "team_id": tid, "role": "member" });
+    let open_code = r
+        .laptop
+        .with(|m| m.create_invite("invitation", Some(into), true, None, now))
+        .unwrap()["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    r.until("home owns the workspace after hand-over", |r| {
+        ws_owner(&r.home, &tid) == Some(home)
+    });
+    // Home activated the staged workspace invite for Cy (who is friends with home) and the staged join code.
+    r.until(
+        "Cy receives home's fresh invite after chat-carried move",
+        |r| {
+            r.teammate(true).ws_invites(r.now)["received"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["from"] == home.to_hex().as_str() && i["team"] == tid.as_str())
+        },
+    );
+    // Shut down laptop: a fresh joiner redeems `open_code` straight on home.
+    r.laptop
+        .with_quiet(|m| {
+            m.shutdown();
+            Ok(())
+        })
+        .unwrap();
+    let mut dan = machine(&r.net, "Dan");
+    let now = r.now;
+    let joined = dan
+        .redeem_blocking(&open_code, true, now, || {
+            home_peers.with_quiet(|m| m.pump(now)).unwrap()
+        })
+        .unwrap();
+    assert_eq!(joined["reply"], "accepted", "{joined}");
+}

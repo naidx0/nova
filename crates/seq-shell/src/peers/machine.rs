@@ -438,6 +438,11 @@ pub struct Machine {
     pub(crate) ws: super::ws_invites::WsBook,
     pub(crate) ws_sent: HashMap<String, i64>,
     pub(crate) ws_online: HashSet<KeyId>,
+    /// Open team invitation codes carried with a chat/team host move, kept in memory only (never written to disk):
+    /// `staged_codes` waits on the new host until it owns the team; `handing_over_codes` waits on the old host until
+    /// `host_move_team` finishes shipping.
+    pub(crate) staged_codes: HashMap<String, Vec<super::host_move::MovedCode>>,
+    pub(crate) handing_over_codes: HashMap<String, Vec<super::host_move::MovedCode>>,
     /// Requests for access this machine sent, by chat: the frame's number, for its answer.
     pub(crate) access_asked: HashMap<String, u64>,
     /// An agent's board change or handoff (chat, frame number) that waits for the host's answer.
@@ -733,6 +738,8 @@ impl Machine {
             ws: Default::default(),
             ws_sent: HashMap::new(),
             ws_online: HashSet::new(),
+            staged_codes: HashMap::new(),
+            handing_over_codes: HashMap::new(),
             access_asked: HashMap::new(),
             waits: HashMap::new(),
             online: false,
@@ -2692,6 +2699,10 @@ impl Machine {
         self.codes.insert(id, (code, handle));
     }
 
+    pub(crate) fn open_code_of(&self, id: &str) -> Option<&Code> {
+        self.codes.get(id).map(|(c, _)| c)
+    }
+
     pub(crate) fn close_code(&mut self, id: &str) {
         self.codes.remove(id);
     }
@@ -3223,7 +3234,7 @@ impl Machine {
                     let friends = self.social.friends().to_vec();
                     let _ = self.save("friends", &friends);
                 }
-                SocialEvent::Team { from, entries } => self.on_team_chain(from, entries),
+                SocialEvent::Team { from, entries } => self.on_team_chain(from, entries, now),
                 SocialEvent::TeamRequest { from, request } => {
                     self.on_team_request(from, request, now)
                 }

@@ -1,10 +1,11 @@
 //! Moving the host: when the person picks another of their computers as the host (`device_host`), the group chats
 //! with other people that this computer hosts move there, so shared work keeps running on the computer that stays on.
-//! A link's chat between the person's own computers (`dev-…`) never moves. A team chat moves when this computer runs
-//! its team: the team's chain goes with the chat, and once the move is told the person's place in the team (and with it
-//! the team host) follows. One whose team another person runs moves once that person's machine, the team host, has
-//! moved the person's place there at this computer's request ([`PlaceAsk`]); a shared workspace's stays. A team this
-//! computer runs with no team chat here goes to the host on its own ([`TEAM`]).
+//! A link's chat between the person's own computers (`dev-…`) never moves. A team or shared-workspace chat moves when
+//! this computer runs its team: the team's chain (and any open workspace invites and open team join codes) goes with
+//! the chat, and once the move is told the person's place in the team (and with it the team host) follows. One whose
+//! team or shared workspace another person runs moves once that person's machine, the team host, has moved the person's
+//! place there at this computer's request ([`PlaceAsk`]). A team or shared workspace this computer runs with no chat
+//! here goes to the host on its own ([`TEAM`]).
 //!
 //! One chat moves in four steps, each safe to run again after a crash:
 //! 1. ask: the save and the files the owner shared fit what a move ships, and the new host says it can take the chat
@@ -31,14 +32,17 @@
 //! in the chat it runs in.
 use super::commands::{now_ms, Peers};
 use super::machine::{ChatMeta, Machine};
+use super::ws_invites::MovedWsInvite;
 use crate::R;
 use base64::Engine as _;
+use seq_peer::code::{Code, CodeKind};
+use seq_peer::codes::{CodeState, Target, MAX_OPEN_CODES};
 use seq_peer::env::Refusal;
 use seq_peer::host::{HostSaved, SavedEntry};
 use seq_peer::id::KeyId;
-use seq_peer::team::{Signed, TeamLog, TeamOp};
+use seq_peer::team::{Signed, TeamLog, TeamOp, TeamRole};
 use seq_peer::transport::PeerAddr;
-use seq_peer::ws_invite::is_workspace_team;
+use seq_peer::ws_invite::WORKSPACE_TEAM_PREFIX;
 use seq_peer::{HostSession, HostState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -90,8 +94,19 @@ pub(crate) struct PlaceAsk {
     pub(crate) next_at: i64,
 }
 
+/// An open `Target::Team` invitation code (and join link) carried to the new host (kept in memory only, never on disk).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct MovedCode {
+    code: String,
+    role: TeamRole,
+    auto_accept: bool,
+    created_at: i64,
+    expires_at: i64,
+}
+
 /// What the new host takes up: the retired chat's save, its kept log and what the app keeps about it (never the
-/// project folder, which is a path on this computer), and for a team chat the team's chain.
+/// project folder, which is a path on this computer), and for a team or shared-workspace chat its team chain, open
+/// workspace invites and open team join codes.
 #[derive(Serialize, Deserialize)]
 struct Bundle {
     saved: HostSaved,
@@ -99,6 +114,29 @@ struct Bundle {
     meta: ChatMeta,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<Vec<Signed>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ws_invites: Vec<MovedWsInvite>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    codes: Vec<MovedCode>,
+}
+
+/// Payload for [`TEAM`] when carrying a shared workspace (or a team with open join codes) to a build that advertises
+/// `workspace: true`.
+#[derive(Serialize, Deserialize)]
+struct TeamBundle {
+    entries: Vec<Signed>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ws_invites: Vec<MovedWsInvite>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    codes: Vec<MovedCode>,
+}
+
+/// Either a legacy team chain (`Vec<Signed>`) from an older build or a [`TeamBundle`].
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TeamPayload {
+    Legacy(Vec<Signed>),
+    Bundle(TeamBundle),
 }
 
 /// Parts of saves on their way here, by chat (and of files, by chat and hash).
@@ -145,13 +183,33 @@ impl Taking {
     }
 }
 
-/// A team's chain in parts, or refused when it is more than a move ships.
-fn team_chain_parts(log: &TeamLog) -> R<Vec<String>> {
-    let parts = split(&crate::json_to_string(log.entries()).map_err(|e| e.to_string())?);
+/// A team's chain (and any open workspace invites and team join codes) in parts, or refused when it is more than a
+/// move ships.
+fn team_payload_parts(
+    log: &TeamLog,
+    ws_invites: &[MovedWsInvite],
+    codes: &[MovedCode],
+    use_bundle: bool,
+) -> R<Vec<String>> {
+    let text = if use_bundle && (!ws_invites.is_empty() || !codes.is_empty()) {
+        crate::json_to_string(&TeamBundle {
+            entries: log.entries().to_vec(),
+            ws_invites: ws_invites.to_vec(),
+            codes: codes.to_vec(),
+        })
+        .map_err(|e| e.to_string())?
+    } else {
+        crate::json_to_string(log.entries()).map_err(|e| e.to_string())?
+    };
+    let parts = split(&text);
     if parts.len() > MAX_PARTS {
         return Err("that team is too large to move".into());
     }
     Ok(parts)
+}
+
+fn is_workspace_id(tid: &str) -> bool {
+    tid.starts_with(WORKSPACE_TEAM_PREFIX)
 }
 
 /// `text` in pieces of at most [`PART`] bytes, cut on character boundaries.
@@ -210,16 +268,16 @@ impl Machine {
             .collect()
     }
 
-    /// Where an active team chat goes: to the computer the team now names its owner with, when that is another of this
-    /// person's (the place moved with another of the team's chats, or the team host moved it, so this one follows it
-    /// whatever the host is now); to the host when this computer runs the team and is still that place (the place
-    /// follows the chat), or when another person runs the team and has not been asked yet to move the place there
-    /// (only that machine appends to the team: [`Machine::ask_place`]). Nowhere for a shared workspace (whose host keeps
-    /// more than the chain), and not while the chat's own team does not name its owner here: a chat moved here holds
-    /// the team it came with, naming the computer it left, until that computer hands the team's move over.
+    /// Where an active team or shared-workspace chat goes: to the computer the team now names its owner with, when that
+    /// is another of this person's (the place moved with another of the team's chats, or the team host moved it, so
+    /// this one follows it whatever the host is now); to the host when this computer runs the team and is still that
+    /// place (the place follows the chat), or when another person runs the team and has not been asked yet to move the
+    /// place there (only that machine appends to the team: [`Machine::ask_place`]). Never while the chat's own team
+    /// does not name its owner here: a chat moved here holds the team it came with, naming the computer it left, until
+    /// that computer hands the team's move over.
     fn team_move(&self, s: &HostSession, to: Option<KeyId>, mine: &[KeyId]) -> Option<KeyId> {
         let team = self.teams.get(s.roster().team.as_deref()?)?.team();
-        if team.deleted || is_workspace_team(team) {
+        if team.deleted {
             return None;
         }
         let owner = s.roster().owner()?;
@@ -247,7 +305,7 @@ impl Machine {
             .person(&s.roster().owner()?.id)
             .is_some_and(|p| p.key == me);
         let other = team.owner().is_some_and(|o| o.key != me);
-        (here && other && !team.deleted && !is_workspace_team(team)).then_some(tid)
+        (here && other && !team.deleted).then_some(tid)
     }
 
     /// Chat `chat`'s team is run by another person and names this computer for the chat's owner: the team host moves
@@ -372,7 +430,7 @@ impl Machine {
             let Some(owner) = t.owner().map(|o| o.key) else {
                 continue;
             };
-            if t.deleted || is_workspace_team(t) {
+            if t.deleted {
                 continue;
             }
             if owner == me {
@@ -390,8 +448,192 @@ impl Machine {
         out
     }
 
-    /// Team `tid`, which this computer runs, goes to the host `to`: the team op naming it is appended and stored, and
-    /// this computer hands the move over to the team's people from now on.
+    /// Open `Target::Team` codes held here for team `tid` (both live open codes and any snapshotted while
+    /// `host_move_team` finishes shipping).
+    fn open_team_codes_for(&self, tid: &str) -> Vec<MovedCode> {
+        let mut out: Vec<MovedCode> = self
+            .book
+            .codes()
+            .iter()
+            .filter(|c| c.state == CodeState::Open)
+            .filter_map(|c| {
+                let Some(Target::Team { team_id, role, .. }) = &c.target else {
+                    return None;
+                };
+                if team_id != tid || *role == TeamRole::Owner {
+                    return None;
+                }
+                let code = self.open_code_of(&c.id)?;
+                Some(MovedCode {
+                    code: code.display(),
+                    role: *role,
+                    auto_accept: c.auto_accept,
+                    created_at: c.created_at,
+                    expires_at: c.expires_at,
+                })
+            })
+            .collect();
+        if let Some(handing) = self.handing_over_codes.get(tid) {
+            for c in handing {
+                if !out.iter().any(|x| x.code == c.code) {
+                    out.push(c.clone());
+                }
+            }
+        }
+        out.truncate(MAX_OPEN_CODES);
+        out
+    }
+
+    /// Team `tid` moved away from this computer: close and revoke its open codes (snapshotting them into
+    /// `handing_over_codes` when `snapshot` is true so `host_move_team` can ship them), and decline any pending
+    /// requests so waiting joiners get a clean `Declined` instead of hanging on a host that can no longer enroll them.
+    fn retire_moved_team_codes(&mut self, tid: &str, snapshot: bool, now: i64) {
+        if snapshot {
+            let codes = self.open_team_codes_for(tid);
+            if !codes.is_empty() {
+                self.handing_over_codes.insert(tid.into(), codes);
+            }
+        }
+        let open_ids: Vec<String> = self
+            .book
+            .codes()
+            .iter()
+            .filter(|c| {
+                c.state == CodeState::Open
+                    && matches!(&c.target, Some(Target::Team { team_id, .. }) if team_id == tid)
+            })
+            .map(|c| c.id.clone())
+            .collect();
+        for id in open_ids {
+            self.book.revoke(&id);
+            self.close_code(&id);
+        }
+        let pending_reqs: Vec<String> = self
+            .book
+            .pending()
+            .iter()
+            .filter(|r| matches!(&r.target, Some(Target::Team { team_id, .. }) if team_id == tid))
+            .map(|r| r.id.clone())
+            .collect();
+        for req in pending_reqs {
+            let _ = self.book.decline(&req, now);
+        }
+        self.sync_codes(now);
+    }
+
+    /// Chat `chat` moved away from this computer: close its open chat codes and decline pending requests on this host.
+    fn retire_moved_chat_codes(&mut self, chat: &str, now: i64) {
+        let open_ids: Vec<String> = self
+            .book
+            .codes()
+            .iter()
+            .filter(|c| {
+                c.state == CodeState::Open
+                    && matches!(&c.target, Some(Target::Chat { chat_id, .. }) if chat_id == chat)
+            })
+            .map(|c| c.id.clone())
+            .collect();
+        for id in open_ids {
+            self.book.revoke(&id);
+            self.close_code(&id);
+        }
+        let pending_reqs: Vec<String> = self
+            .book
+            .pending()
+            .iter()
+            .filter(|r| matches!(&r.target, Some(Target::Chat { chat_id, .. }) if chat_id == chat))
+            .map(|r| r.id.clone())
+            .collect();
+        for req in pending_reqs {
+            let _ = self.book.decline(&req, now);
+        }
+        self.sync_codes(now);
+    }
+
+    /// Stage open workspace invites and team join codes carried with a move onto this computer; activated immediately
+    /// when this computer already owns `tid`, otherwise once the moved chain naming this computer arrives.
+    fn stage_moved_team_state(
+        &mut self,
+        tid: &str,
+        ws_invites: Vec<MovedWsInvite>,
+        codes: Vec<MovedCode>,
+        now: i64,
+    ) {
+        if is_workspace_id(tid) {
+            self.ws_stage_moved(tid, ws_invites, now);
+        }
+        if !codes.is_empty() {
+            let entry = self.staged_codes.entry(tid.into()).or_default();
+            for c in codes.into_iter().take(MAX_OPEN_CODES) {
+                if c.role != TeamRole::Owner
+                    && c.expires_at > now
+                    && entry.len() < MAX_OPEN_CODES
+                    && !entry.iter().any(|x| x.code == c.code)
+                {
+                    entry.push(c);
+                }
+            }
+        }
+        if self
+            .teams
+            .get(tid)
+            .and_then(|l| l.team().owner())
+            .is_some_and(|o| o.key == self.key())
+        {
+            self.activate_moved_team_state(tid, now);
+        }
+    }
+
+    /// Activate staged workspace invites and open team join codes for `tid` now that this computer owns `tid`.
+    pub(crate) fn activate_moved_team_state(&mut self, tid: &str, now: i64) {
+        let Some(team) = self.teams.get(tid).map(|l| l.team().clone()) else {
+            return;
+        };
+        if team.owner().map(|o| o.key) != Some(self.key()) {
+            return;
+        }
+        if is_workspace_id(tid) {
+            self.ws_activate_staged(tid, now);
+        }
+        let Some(codes) = self.staged_codes.remove(tid) else {
+            return;
+        };
+        let mut opened = false;
+        for c in codes.into_iter().take(MAX_OPEN_CODES) {
+            if c.role == TeamRole::Owner {
+                continue;
+            }
+            let Ok(parsed) = Code::parse(&c.code) else {
+                continue;
+            };
+            if parsed.kind() != CodeKind::Invitation {
+                continue;
+            }
+            let target = Target::Team {
+                team_id: tid.into(),
+                name: team.name.clone(),
+                role: c.role,
+            };
+            if let Ok(Some(open)) = self.book.import_team_code(
+                parsed.clone(),
+                target,
+                c.auto_accept,
+                c.created_at,
+                c.expires_at,
+                now,
+            ) {
+                self.open_code(open.id, parsed);
+                opened = true;
+            }
+        }
+        if opened {
+            self.sync_codes(now);
+        }
+    }
+
+    /// Team `tid`, which this computer runs, goes to the host `to`: the team op naming it is appended and stored, open
+    /// workspace invites and team join codes are retired here (and snapshotted for shipping), and this computer hands
+    /// the move over to the team's people from now on.
     pub(crate) fn team_host_move(&mut self, tid: &str, to: KeyId, now: i64) -> R<()> {
         let runs = self
             .teams
@@ -402,7 +644,7 @@ impl Machine {
             return Err("the host changed while it was asked".into());
         }
         let req = TeamLog::request(&self.id, tid, TeamOp::MoveHost { key: to }, now);
-        // The chain with its team op must ship: past the append only `to` changes the team.
+        // The chain with its team op (and any invites/codes) must ship: past the append only `to` changes the team.
         let mut moved = self
             .teams
             .get(tid)
@@ -411,15 +653,40 @@ impl Machine {
         moved
             .append(&self.id, &req, now)
             .map_err(|e| format!("{e:?}"))?;
-        team_chain_parts(&moved)?;
+        let ws_invites = if is_workspace_id(tid) {
+            self.ws_open_invites_for(tid, now)
+        } else {
+            vec![]
+        };
+        let codes = self.open_team_codes_for(tid);
+        team_payload_parts(&moved, &ws_invites, &codes, true)?;
         self.append_team_request(tid, &req, now)?;
+        if is_workspace_id(tid) {
+            self.ws_withdraw_moved(tid, true, now);
+        }
+        self.retire_moved_team_codes(tid, true, now);
         self.emit("peers://team", json!({ "team_id": tid }));
         Ok(())
     }
 
     /// Team `tid`'s chain in parts, for the computer it moved to.
     pub(crate) fn team_parts(&self, tid: &str) -> R<Vec<String>> {
-        team_chain_parts(self.teams.get(tid).ok_or("that team is not here")?)
+        self.team_parts_with(tid, true, now_ms())
+    }
+
+    fn team_parts_with(&self, tid: &str, use_bundle: bool, now: i64) -> R<Vec<String>> {
+        let log = self.teams.get(tid).ok_or("that team is not here")?;
+        let ws_invites = if use_bundle && is_workspace_id(tid) {
+            self.ws_open_invites_for(tid, now)
+        } else {
+            vec![]
+        };
+        let codes = if use_bundle {
+            self.open_team_codes_for(tid)
+        } else {
+            vec![]
+        };
+        team_payload_parts(log, &ws_invites, &codes, use_bundle)
     }
 
     /// The computer team `tid` moved to has its chain as it stands here: nothing more goes.
@@ -427,7 +694,10 @@ impl Machine {
         let head = self.teams.get(tid).ok_or("that team is not here")?.head();
         let mut done = self.team_moves_done();
         done.insert((tid.to_string(), head.to_string()));
-        self.db.write(|t| t.put(TEAM_DONE, &done))
+        self.db.write(|t| t.put(TEAM_DONE, &done))?;
+        self.ws_clear_handing_over(tid);
+        self.handing_over_codes.remove(tid);
+        Ok(())
     }
 
     /// Step 2: log the move of chat `chat` to computer `to` and store it retired. Nothing to do when it is retired
@@ -490,15 +760,30 @@ impl Machine {
             project: None,
             ..self.chat_meta(chat).cloned().unwrap_or_default()
         };
-        let team = (s.roster().team.as_ref())
+        let tid = s.roster().team.as_deref();
+        let team = tid
             .and_then(|t| self.teams.get(t))
             .map(|l| l.entries().to_vec());
+        let owns_team = tid
+            .and_then(|t| self.teams.get(t))
+            .and_then(|l| l.team().owner())
+            .is_some_and(|o| o.key == self.key());
+        let ws_invites = match tid {
+            Some(t) if owns_team && is_workspace_id(t) => self.ws_open_invites_for(t, now_ms()),
+            _ => vec![],
+        };
+        let codes = match tid {
+            Some(t) if owns_team => self.open_team_codes_for(t),
+            _ => vec![],
+        };
         let (saved, log) = s.move_save();
         let bundle = Bundle {
             saved,
             log,
             meta,
             team,
+            ws_invites,
+            codes,
         };
         let text = crate::json_to_string(&bundle).map_err(|e| e.to_string())?;
         let parts = split(&text);
@@ -559,6 +844,10 @@ impl Machine {
         // Nothing to store when the release is stored already.
         self.persist()?;
         if let Some(tid) = moved_team {
+            if is_workspace_id(&tid) {
+                self.ws_withdraw_moved(&tid, false, now);
+            }
+            self.retire_moved_team_codes(&tid, false, now);
             if let Some(t) = self.teams.get(&tid).map(|l| l.team().clone()) {
                 self.social.set_team(&t);
                 self.team_changed(&tid);
@@ -566,6 +855,7 @@ impl Machine {
                 self.emit("peers://team", json!({ "team_id": tid }));
             }
         }
+        self.retire_moved_chat_codes(chat, now);
         let head = self.hosted(chat).map(HostSession::head).unwrap_or(0);
         let mut done = self.moves_done();
         done.insert((chat.to_string(), head));
@@ -615,7 +905,7 @@ impl Machine {
             self.acknowledge(now).map_err(refused)?;
         }
         if method == TEAM {
-            return self.host_move_team(&chat, args);
+            return self.host_move_team(&chat, args, now);
         }
         if self.joined_session(&chat).is_some() {
             return Err(refused("This computer is a member of that chat."));
@@ -624,8 +914,9 @@ impl Machine {
             return self.host_move_file(&chat, args);
         }
         if method == PREPARE && args["retired"] == true {
-            // A move going on asks only whether this build takes a team chat's chain, whether it took the chat or not.
-            return Ok(json!({ "ok": true, "team": true }));
+            // A move going on asks only whether this build takes a team/workspace chat's chain, whether it took the
+            // chat or not.
+            return Ok(json!({ "ok": true, "team": true, "workspace": true }));
         }
         if self.taken(&chat) {
             // Only the computer that runs the chat asks to prepare: two running means one is a copy of a move taken
@@ -637,8 +928,14 @@ impl Machine {
         }
         if method == PREPARE {
             // `team`: this build takes a team chat's chain with it (an older one leaves it out and gets no team chat).
+            // `workspace`: this build also takes a shared workspace's invites and open join codes.
             // `addr`: where this computer can be reached, for the chat's members to follow it here.
-            return Ok(json!({ "ok": true, "team": true, "addr": self.net.addr() }));
+            return Ok(json!({
+                "ok": true,
+                "team": true,
+                "workspace": true,
+                "addr": self.net.addr(),
+            }));
         }
         let Some(text) = self.taking.put(&chat, args)? else {
             return Ok(json!({ "ok": true, "done": false }));
@@ -678,18 +975,22 @@ impl Machine {
         Ok(json!({ "ok": true, "done": true }))
     }
 
-    /// The new host's side of a team's move on its own ([`TEAM`]): yes to the question, then the chain part by part. At
-    /// the last part it is kept when it checks out whole, names this computer the team's host and is the chain held
-    /// here or ahead of it.
-    fn host_move_team(&mut self, tid: &str, args: &Value) -> Result<Value, Refusal> {
+    /// The new host's side of a team's or shared workspace's move on its own ([`TEAM`]): yes to the question, then the
+    /// chain (and any open workspace invites and join codes) part by part. At the last part it is kept when it checks
+    /// out whole, names this computer the team's host and is the chain held here or ahead of it.
+    fn host_move_team(&mut self, tid: &str, args: &Value, now: i64) -> Result<Value, Refusal> {
         if args.get("data").is_none() {
-            return Ok(json!({ "ok": true }));
+            return Ok(json!({ "ok": true, "workspace": true }));
         }
         let Some(text) = self.taking.put(&format!("/team/{tid}"), args)? else {
             return Ok(json!({ "ok": true, "done": false }));
         };
-        let entries: Vec<Signed> = crate::json_from_str(&text)
-            .map_err(|_| Refusal::new("invalid", "not a team's chain"))?;
+        let (entries, ws_invites, codes) = match crate::json_from_str::<TeamPayload>(&text)
+            .map_err(|_| Refusal::new("invalid", "not a team's chain"))?
+        {
+            TeamPayload::Legacy(entries) => (entries, vec![], vec![]),
+            TeamPayload::Bundle(b) => (b.entries, b.ws_invites, b.codes),
+        };
         let log =
             TeamLog::from_entries(&entries).map_err(|e| refused(format!("its team: {e:?}")))?;
         let owner = (log.team().owner())
@@ -697,6 +998,7 @@ impl Machine {
             .map(|o| o.id.clone())
             .ok_or_else(|| refused("That team does not name this computer its host."))?;
         self.take_team(tid, &owner, &entries).map_err(refused)?;
+        self.stage_moved_team_state(tid, ws_invites, codes, now);
         self.team_changed(tid);
         Ok(json!({ "ok": true, "done": true }))
     }
@@ -724,6 +1026,7 @@ impl Machine {
         // The team before the chat: a chat taken here is never without its team's chain.
         if let Some((tid, entries)) = &team {
             self.take_team(tid, &owner.unwrap_or_default(), entries)?;
+            self.stage_moved_team_state(tid, b.ws_invites, b.codes, now);
         }
         // A chat this computer hosted before and moved away from comes back as the new save says.
         if self.hosted(chat).is_some() {
@@ -854,21 +1157,34 @@ pub(crate) fn move_hosts(peers: &Peers, ask: &mut Ask<'_>) {
 }
 
 /// Team `tid` goes to computer `to` on its own: when this computer runs it, the new host is asked first and the team op
-/// naming it appended (the point of no return: from here only `to` changes the team); then the chain goes there until
-/// it says it has it.
+/// naming it appended (the point of no return: from here only `to` changes the team); then the chain (and any open
+/// workspace invites and join codes) goes there until it says it has it.
 fn move_team(peers: &Peers, tid: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
+    let workspace = is_workspace_id(tid);
     let runs = peers.with_quiet(|m| {
         let owner = m.teams.get(tid).and_then(|l| l.team().owner());
         Ok(owner.is_some_and(|o| o.key == m.key()))
     })?;
+    let mut supports_bundle = false;
     if runs {
         // Everything that can refuse the move is asked before the team op: a team named on a computer that never gets
         // its chain runs nowhere.
         peers.with_quiet(|m| m.team_parts(tid))?;
-        ask(to, TEAM, json!({ "team": tid })).map_err(|r| r.message)?;
+        let ok = ask(to, TEAM, json!({ "team": tid })).map_err(|r| r.message)?;
+        supports_bundle = ok["workspace"] == true;
+        if workspace && !supports_bundle {
+            return Err("that computer cannot take a shared workspace yet".into());
+        }
         peers.with(|m| m.team_host_move(tid, to, now_ms()))?;
+    } else if workspace {
+        // A shared workspace move resuming after a stop asks again: the new host may run an older build by now.
+        let ok = ask(to, TEAM, json!({ "team": tid })).map_err(|r| r.message)?;
+        supports_bundle = ok["workspace"] == true;
+        if !supports_bundle {
+            return Err("that computer cannot take a shared workspace yet".into());
+        }
     }
-    let parts = peers.with_quiet(|m| m.team_parts(tid))?;
+    let parts = peers.with_quiet(|m| m.team_parts_with(tid, supports_bundle, now_ms()))?;
     let n = parts.len();
     for (i, data) in parts.into_iter().enumerate() {
         let args = json!({ "team": tid, "part": i, "parts": n, "data": data });
@@ -883,11 +1199,13 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
     if peers.with_quiet(|m| Ok(m.key() == to))? {
         return peers.with(|m| m.host_move_back(chat));
     }
-    let (active, team) = peers.with_quiet(|m| {
+    let (active, team, workspace) = peers.with_quiet(|m| {
         let s = m.hosted(chat);
+        let tid = s.and_then(|s| s.roster().team.as_deref());
         Ok((
             s.is_some_and(|s| *s.state() == HostState::Active),
-            s.is_some_and(|s| s.roster().team.is_some()),
+            tid.is_some(),
+            tid.is_some_and(is_workspace_id),
         ))
     })?;
     if active {
@@ -897,7 +1215,7 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         peers.with_quiet(|m| m.host_move_files_fit(chat))?;
     }
     if active || team {
-        // A team chat's move going on asks again: the new host may run an older build by now.
+        // A team or workspace chat's move going on asks again: the new host may run an older build by now.
         let mut args = json!({ "chat": chat });
         if !active {
             args["retired"] = json!(true);
@@ -905,6 +1223,9 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         let ok = ask(to, PREPARE, args).map_err(|r| r.message)?;
         if team && ok["team"] != true {
             return Err("that computer cannot take a team chat yet".into());
+        }
+        if workspace && ok["workspace"] != true {
+            return Err("that computer cannot take a shared workspace yet".into());
         }
         if let Some(a) = serde_json::from_value::<PeerAddr>(ok["addr"].clone())
             .ok()
