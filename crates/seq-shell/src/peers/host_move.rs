@@ -363,9 +363,9 @@ impl Machine {
     }
 
     /// Whether this computer may ask `to` to drop a stale copy of `chat`: `Some(Some(seq))` when this computer recorded
-    /// taking back a move of `chat` to `to` at entry `seq`, `Some(None)` when its roster records no takeover of `chat`
-    /// from `to` (covers moves taken back by a previous build), and `None` otherwise so a stale copy never drops the
-    /// real chat.
+    /// taking back a move of `chat` to `to` at entry `seq`, `Some(None)` when its kept log holds no move of `chat` from
+    /// `to` to this computer (covers moves taken back by a previous build), and `None` otherwise so a stale copy never
+    /// drops the real chat.
     pub(crate) fn may_drop_stale(&self, chat: &str, to: KeyId) -> Option<Option<u64>> {
         if let Some(seq) = (self.moves_undone().into_iter())
             .filter(|(c, k, _)| c == chat && *k == to)

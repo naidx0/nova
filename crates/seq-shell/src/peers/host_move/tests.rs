@@ -2274,6 +2274,42 @@ fn an_older_fork_never_makes_the_live_host_drop_its_chat() {
     assert_eq!(said(&r.laptop), live_texts);
 }
 
+/// The chat went laptop, home, desk. The desk's move to the laptop is taken back by a build that kept no record of it.
+/// The laptop spoke for the owner before any move but never moved the chat to the desk, so the desk still asks the
+/// laptop to drop its stale copy and the move goes on.
+#[test]
+fn a_take_back_without_a_record_drops_the_copy_of_an_earlier_host_that_never_moved_here() {
+    let mut r = Rig::new();
+    let desk = r.third();
+    let (laptop, home, desk_key) = (key(&r.laptop), key(&r.home), key(&desk));
+    r.host_on(&r.home);
+    r.move_to_home();
+    r.host_on(&desk);
+    let (desk_peers, laptop_peers) = (desk.clone(), r.laptop.clone());
+    move_hosts(&r.home, &mut |_, method, args| {
+        answer(&desk_peers, home, method, &args).unwrap()
+    });
+    assert_eq!(Rig::state(&desk), Some(HostState::Active));
+    r.host_on(&r.laptop);
+    move_hosts(&desk, &mut |_, method, args| {
+        lost(answer(&laptop_peers, desk_key, method, &args).unwrap())
+    });
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    desk.with(|m| m.host_move_back(CHAT)).unwrap();
+    desk.with(|m| m.clear_move_undone(CHAT, laptop)).unwrap();
+    assert_eq!(Rig::state(&desk), Some(HostState::Active));
+    let mut drops = vec![];
+    move_hosts(&desk, &mut |_, method, args| {
+        if method == DROP {
+            drops.push(args.clone());
+        }
+        answer(&laptop_peers, desk_key, method, &args).unwrap()
+    });
+    assert_eq!(drops, [json!({ "chat": CHAT })]);
+    assert_eq!(Rig::state(&desk), Some(HostState::Retired { host: laptop }));
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+}
+
 /// Bo runs the team "crew"; Alex's laptop is in it and hosts a team chat Bo is in. Home becomes the host: the chat
 /// cannot go there while the team names the laptop for Alex, and only Bo's machine changes the team. The laptop asks
 /// it to move Alex's place to home and the chat says on whom it waits; once Bo's chain comes back with the move, the
