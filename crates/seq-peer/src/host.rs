@@ -3799,22 +3799,45 @@ impl HostSession {
         true
     }
 
-    /// Whether the kept log holds any move of this chat from `from` to this computer's key.
+    /// Whether the owner's roster records this computer taking the chat from `from`.
     pub fn ever_took_over_from(&self, from: &KeyId) -> bool {
         let me = self.key();
-        self.log.iter().any(|k| {
+        *from != me
+            && self
+                .roster
+                .owner()
+                .is_some_and(|o| o.key == me && o.earlier.iter().any(|e| e.key == *from))
+    }
+
+    /// Whether an incoming move from `from` carries every entry this copy keeps: the same signed inner entry at the
+    /// same number. At the current head only `from`'s own move to this computer may differ.
+    pub fn takeover_continues(&self, from: &KeyId, log: &[SavedEntry]) -> bool {
+        let me = self.key();
+        let chat = &self.roster.chat_id;
+        let mut incoming = BTreeMap::new();
+        for e in log {
+            let Ok(Some(inner)) = open_saved(&e.entry, from, chat, e.seq) else {
+                return false;
+            };
+            incoming.insert(e.seq, inner);
+        }
+        self.log.iter().all(|k| {
+            let Some(next) = incoming.get(&k.seq) else {
+                return false;
+            };
             let bytes = String::from_utf8_lossy(&k.bytes);
-            open_saved(&bytes, &me, &self.roster.chat_id, k.seq)
-                .ok()
-                .flatten()
-                .and_then(|inner| inner.verify().ok())
-                .is_some_and(|o| {
-                    o.key == *from
-                        && matches!(
-                            o.payload.frame,
-                            Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me
-                        )
-                })
+            let Ok(Some(current)) = open_saved(&bytes, &me, chat, k.seq) else {
+                return false;
+            };
+            &current == next
+                || (k.seq == self.head
+                    && (next.clone()).verify().ok().is_some_and(|o| {
+                        o.key == *from
+                            && matches!(
+                                o.payload.frame,
+                                Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me
+                            )
+                    }))
         })
     }
 

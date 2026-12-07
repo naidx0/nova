@@ -2090,6 +2090,133 @@ fn a_stale_copy_without_an_undone_record_is_dropped_without_a_seq() {
     assert_eq!(Rig::state(&r.home), Some(HostState::Active));
 }
 
+fn lost(a: Result<Value, Refusal>) -> Result<Value, Refusal> {
+    match a {
+        Ok(v) if v["done"] == true => Err(Refusal::new("offline", "That computer did not answer.")),
+        a => a,
+    }
+}
+
+fn said(p: &Peers) -> Vec<String> {
+    let mut v = p
+        .with_quiet(|m| {
+            Ok(m.history(CHAT, 10_000)?
+                .iter()
+                .filter(|h| h["kind"] == "message")
+                .filter_map(|h| h["text"].as_str().map(str::to_string))
+                .collect::<Vec<_>>())
+        })
+        .unwrap();
+    v.sort();
+    v
+}
+
+fn say(p: &Peers, text: &str) {
+    p.with(|m| {
+        m.with_host(CHAT, |s, sink| s.local_text(text, &[], sink, T0))?
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn head_of(p: &Peers) -> Option<u64> {
+    p.with_quiet(|m| Ok(m.hosted(CHAT).map(HostSession::head)))
+        .unwrap()
+}
+
+/// Set up an older fork on the desk while the live chat, with two messages the desk lacks, has moved to home.
+/// Return the fork point.
+fn fork_setup(r: &mut Rig, desk: &Peers) -> u64 {
+    let (laptop, home, desk_key, bo) = (key(&r.laptop), key(&r.home), key(desk), r.bo.key());
+    let (desk_peers, home_peers) = (desk.clone(), r.home.clone());
+    r.net.cut(laptop, bo);
+    r.net.cut(home, bo);
+    r.net.cut(desk_key, bo);
+    // The desk takes the chat up, its answer is lost, the person removes it, and the laptop takes the move back.
+    r.host_on(desk);
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        lost(answer(&desk_peers, laptop, method, &args).unwrap())
+    });
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: desk_key })
+    );
+    assert_eq!(Rig::state(desk), Some(HostState::Active));
+    let now = r.now;
+    r.laptop
+        .with(|m| m.unlink(&desk_key.to_hex(), now).map(|_| ()))
+        .unwrap();
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        panic!("{method} asked of a computer that is no longer the person's")
+    });
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    let fork_at = head_of(&r.laptop).unwrap();
+    // The chat goes on on the laptop while the desk is away.
+    say(&r.laptop, "first while the desk was away");
+    say(&r.laptop, "second while the desk was away");
+    assert_eq!(head_of(&r.laptop), Some(fork_at + 2));
+    // The chat moves to home and the move completes.
+    r.host_on(&r.home);
+    r.move_to_home();
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    assert_eq!(head_of(&r.home), Some(fork_at + 3));
+    let texts = said(&r.home);
+    assert_eq!(
+        texts,
+        [
+            "first while the desk was away",
+            "second while the desk was away"
+        ]
+    );
+    // The desk's older copy cannot move directly to home either.
+    move_hosts(desk, &mut |_, method, args| {
+        answer(&home_peers, desk_key, method, &args).unwrap()
+    });
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    assert_eq!(head_of(&r.home), Some(fork_at + 3));
+    fork_at
+}
+
+/// An older fork must not replace a retired copy and then make the live host drop its newer history through a no-seq
+/// drop meant for moves taken back by older builds.
+#[test]
+fn an_older_fork_never_makes_the_live_host_drop_its_chat() {
+    let mut r = Rig::new();
+    let desk = r.third();
+    let (laptop, home, desk_key) = (key(&r.laptop), key(&r.home), key(&desk));
+    let (home_peers, laptop_peers) = (r.home.clone(), r.laptop.clone());
+    let fork_at = fork_setup(&mut r, &desk);
+    let live_texts = said(&r.home);
+    // Link the desk again and pick the laptop. Its retired copy is newer than the desk's older fork.
+    r.circle();
+    r.host_on(&r.laptop);
+    move_hosts(&desk, &mut |_, method, args| {
+        answer(&laptop_peers, desk_key, method, &args).unwrap()
+    });
+    // Pick home again. An accepted older fork would now ask home to drop the live chat without a seq.
+    r.host_on(&r.home);
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&home_peers, laptop, method, &args).unwrap()
+    });
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    assert_eq!(head_of(&r.home), Some(fork_at + 3));
+    assert_eq!(said(&r.home), live_texts, "home lost its newer messages");
+    assert!(!asked.contains(&DROP.to_string()), "no drop requested");
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home }),
+        "the older fork never replaced the retired copy"
+    );
+    assert_eq!(said(&r.laptop), live_texts);
+}
+
 /// Bo runs the team "crew"; Alex's laptop is in it and hosts a team chat Bo is in. Home becomes the host: the chat
 /// cannot go there while the team names the laptop for Alex, and only Bo's machine changes the team. The laptop asks
 /// it to move Alex's place to home and the chat says on whom it waits; once Bo's chain comes back with the move, the

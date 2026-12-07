@@ -363,9 +363,9 @@ impl Machine {
     }
 
     /// Whether this computer may ask `to` to drop a stale copy of `chat`: `Some(Some(seq))` when this computer recorded
-    /// taking back a move of `chat` to `to` at entry `seq`, `Some(None)` when this computer never took `chat` from `to`
-    /// in its kept log (covers moves taken back by a previous build), and `None` otherwise so a stale copy never drops
-    /// the real chat.
+    /// taking back a move of `chat` to `to` at entry `seq`, `Some(None)` when its roster records no takeover of `chat`
+    /// from `to` (covers moves taken back by a previous build), and `None` otherwise so a stale copy never drops the
+    /// real chat.
     pub(crate) fn may_drop_stale(&self, chat: &str, to: KeyId) -> Option<Option<u64>> {
         if let Some(seq) = (self.moves_undone().into_iter())
             .filter(|(c, k, _)| c == chat && *k == to)
@@ -699,7 +699,7 @@ impl Machine {
         let Some(text) = self.taking.put(&chat, args)? else {
             return Ok(json!({ "ok": true, "done": false }));
         };
-        self.take_up(&chat, &text, now).map_err(refused)?;
+        self.take_up(from, &chat, &text, now).map_err(refused)?;
         Ok(self.took(&chat))
     }
 
@@ -805,7 +805,7 @@ impl Machine {
         })
     }
 
-    fn take_up(&mut self, chat: &str, text: &str, now: i64) -> R<()> {
+    fn take_up(&mut self, from: KeyId, chat: &str, text: &str, now: i64) -> R<()> {
         let b: Bundle = crate::json_from_str(text).map_err(|e| e.to_string())?;
         if b.saved.roster.chat_id != chat {
             return Err("that is another chat".into());
@@ -814,6 +814,11 @@ impl Machine {
         let owner = b.saved.roster.owner().map(|o| o.id.clone());
         if b.saved.roster.team.is_some() && b.team.is_none() {
             return Err("a team chat comes with its team's chain".into());
+        }
+        if let Some(current) = self.hosted(chat) {
+            if !current.takeover_continues(&from, &b.log) {
+                return Err("the incoming chat does not continue the copy here".into());
+            }
         }
         let team = (b.saved.roster.team.clone()).zip(b.team);
         let s = HostSession::take_over(self.id.clone(), &consent, b.saved, b.log, now)
