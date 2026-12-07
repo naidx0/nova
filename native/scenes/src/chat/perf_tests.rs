@@ -376,3 +376,32 @@ fn the_tail_scans_read_only_the_last_turn(cx: &mut TestAppContext) {
         assert!(q <= turn && a <= turn && l <= turn, "a {}-row thread whose last turn is {turn} rows: the question read {q}, the approval {a}, the shelf {l}", items.len());
     });
 }
+
+/// A waiting approval and a waiting rate limit stay shown above the person's newer line (review S1 and S2): a send
+/// declines only the newest of two waiting approvals, and a send refused before it was stored (local runs off, no
+/// project) still posts the person's line; the older card and the resume shelf, with its only Cancel, keep waiting.
+#[gpui::test]
+fn an_older_approval_and_a_rate_limit_stay_open_above_the_persons_line(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+    });
+    let (view, cx): (Entity<ThreadView>, _) = cx.add_window_view(move |_, cx| ThreadView::new(data::source(cx).thread("site-launch"), cx));
+    let approval = Item::PilotLine {
+        mark: nova_kit::icons::Mark::Lead,
+        text: "".into(),
+        citations: vec![],
+        question: Some(data::Question { title: "Run npm test?".into(), options: vec![("Allow".into(), false), ("Deny".into(), false)], other: "ap1".into(), detail: "npm test".into(), picked: None }),
+        id: None,
+        reactions: vec![],
+    };
+    let mut limited = Item::message(Who::Pilot(nova_kit::icons::Mark::Lead), "11:42", vec![]);
+    if let Item::Message { rate_limit, .. } = &mut limited {
+        *rate_limit = Some(data::RateLimit { title: "Lead hit its usage limit".into(), body: "Resets at 12:00.".into(), resume: "Resume when it resets".into(), switch_to: "".into() });
+    }
+    view.update(cx, |v, _| v.set_items(vec![Item::bubble("check the build"), approval, limited, Item::bubble("and the docs")]));
+    view.read_with(cx, |v, _| {
+        assert!(v.approval_open(), "the older approval still waits above the person's line");
+        assert_eq!(super::items::waiting_limit(&v.model.items).map(|(ix, _)| ix), Some(2), "the resume shelf still waits above the person's line");
+    });
+}
