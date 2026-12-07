@@ -2267,7 +2267,19 @@ impl Machine {
 
     /// A turn runs here in `chat` (or waits to start), from a prompt in the chat or the owner's own turn.
     pub(crate) fn turn_runs(&self, chat: &str) -> bool {
+        let stored = |key: &String| key.split_once('/').is_some_and(|(c, _)| c == chat);
+        let held = self
+            .hosted
+            .get(chat)
+            .is_some_and(|h| h.s.held().iter().any(|p| p.why == HoldWhy::SinkUnavailable))
+            || self.joined.get(chat).is_some_and(|j| {
+                j.s.held()
+                    .iter()
+                    .any(|(id, _)| j.s.held_why(*id) == HoldWhy::SinkUnavailable)
+            });
         self.active.keys().any(|(c, _)| c == chat)
+            || self.queued.keys().chain(self.begun.keys()).any(stored)
+            || held
     }
 
     /// Approval `id` of run `run` in `chat` waits now, and the run started from `from`'s prompt.
@@ -4424,6 +4436,59 @@ mod invitations_view_tests {
             v[1]["fingerprint"],
             json!(host.fingerprint()),
             "the host's, as before"
+        );
+    }
+}
+
+#[cfg(test)]
+mod transport_status_tests {
+    use super::*;
+    use crate::peers::net::MemNetwork;
+    use crate::peers::testing::MemVault;
+
+    const T0: i64 = 1_792_600_000_000;
+
+    /// A computer that dials at the transport layer alone — no link, no chat, no device row — still shows in
+    /// `peers://status`: the status carries `net.peers()`, which is the presence the always-on watcher's
+    /// `want()` reads. The pump wakes it on this event, not only on `devices://changed` (PR 292 re-review).
+    #[test]
+    fn a_transport_only_connect_emits_a_status_event() {
+        let net = MemNetwork::new();
+        let shared = net.clone();
+        let f: NetFactory =
+            Box::new(move |id, _| Ok(Box::new(shared.join(id.key())) as Box<dyn Net>));
+        let mut m = Machine::with_db(
+            PeerDb::memory().unwrap(),
+            &MemVault::default(),
+            "Home",
+            f,
+            T0,
+        )
+        .unwrap();
+        m.go_online().unwrap();
+        m.pump(T0).unwrap();
+        let _ = m.take_events();
+
+        let peer = Identity::from_seed(&[7; 32]).key();
+        let their = net.join(peer);
+        their.allow(m.key());
+        m.net.keep(peer);
+        m.pump(T0 + 20).unwrap();
+
+        let evs = m.take_events();
+        let status = evs.iter().find(|(n, _)| n == "peers://status");
+        assert!(
+            status.is_some(),
+            "a transport-only connect still emits the status the pump wakes on: {evs:?}"
+        );
+        assert_eq!(
+            status.unwrap().1["peers"].as_array().map(Vec::len),
+            Some(1),
+            "the dialed peer is the change"
+        );
+        assert!(
+            !evs.iter().any(|(n, _)| n == "devices://changed"),
+            "nothing but the transport moved: {evs:?}"
         );
     }
 }

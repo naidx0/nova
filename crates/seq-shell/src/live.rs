@@ -125,7 +125,9 @@ pub(crate) const OPEN_STOPPED: &str = "sequence: stopped while queued for an age
 #[derive(Clone, Copy)]
 enum Opening<'a> {
     Run,
-    Chat,
+    /// A chat turn's open: the id of the Pilot the turn is for (named directly, or the DM's) when it
+    /// is one, so the session's identity keys on the same Pilot the brief is for.
+    Chat(Option<&'a str>),
     Member(&'a str),
 }
 
@@ -250,6 +252,8 @@ pub struct Live {
     aliases: Mutex<HashMap<String, String>>,
     /// Who watches a thread's live run here: each gets its events stamped with their messages' uids.
     pub taps: Arc<Taps>,
+    /// Wakes the always-on keep-awake watcher on run, host, peer-presence, or preference changes.
+    pub(crate) alwayson: Arc<Notify>,
 }
 
 /// A run's live event with the uid of the stored message it is, or joins (a streamed reply's): the uid the message
@@ -816,8 +820,14 @@ impl Live {
         *self.provider_vault.lock().unwrap() = vault;
     }
 
-    fn activate_run(&self, run_id: &str, thread_id: i64) -> bool {
+    /// Wakes the always-on keep-awake watcher after a change to active runs, peers, or the keep-awake preference.
+    pub fn notify_alwayson(&self) {
+        self.alwayson.notify_one();
+    }
+
+    pub(crate) fn activate_run(&self, run_id: &str, thread_id: i64) -> bool {
         self.runs.lock().unwrap().insert(run_id.into(), thread_id);
+        self.notify_alwayson();
         let mut fences = self.fences.lock().unwrap();
         if fences.contains_key(run_id) {
             return false;
@@ -865,8 +875,9 @@ impl Live {
         fence
     }
 
-    fn clear_run_context(&self, run_id: &str) {
+    pub(crate) fn clear_run_context(&self, run_id: &str) {
         self.runs.lock().unwrap().remove(run_id);
+        self.notify_alwayson();
         self.secrets.lock().unwrap().remove(run_id);
         self.connector_runs.lock().unwrap().remove(run_id);
         self.connector_tokens.lock().unwrap().retain(
@@ -1055,6 +1066,7 @@ impl Live {
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),
             taps: Default::default(),
+            alwayson: Arc::new(Notify::new()),
             starts: Mutex::default(),
             sessions: Default::default(),
             aliases: Mutex::default(),
@@ -2781,14 +2793,16 @@ impl Live {
         extra: Vec<String>,
         project: Option<PathBuf>,
     ) -> Result<OpenedSession, String> {
-        let how = Opening::Chat;
+        let how = Opening::Chat(None);
         self.open_with(
             agent, program, thread_id, run_id, 0, extra, project, how, None,
         )
         .await
     }
 
-    /// [`Live::open_chat`], with the run's stop receiver racing the machine-wide slot wait.
+    /// [`Live::open_chat`], with the run's stop receiver racing the machine-wide slot wait. `pilot`
+    /// is the turn's own Pilot (named directly, or the thread's DM), the same one
+    /// [`crate::teammates::turn_brief`] writes its `<sequence>` lines for.
     #[allow(clippy::too_many_arguments)]
     pub async fn open_chat_stoppable(
         self: &Arc<Self>,
@@ -2798,9 +2812,10 @@ impl Live {
         run_id: &str,
         extra: Vec<String>,
         project: Option<PathBuf>,
+        pilot: Option<&str>,
         stop: &mut oneshot::Receiver<()>,
     ) -> Result<OpenedSession, String> {
-        let how = Opening::Chat;
+        let how = Opening::Chat(pilot);
         self.open_with(
             agent,
             program,
@@ -2832,10 +2847,10 @@ impl Live {
         if !self.hub.has_policy(run_id) {
             return Err(sequence_core::refusal::Refusal::Unseated.message());
         }
-        let (chat, mate) = match how {
-            Opening::Chat => (true, None),
-            Opening::Member(mate) => (false, Some(mate)),
-            Opening::Run => (false, None),
+        let (chat, mate, pilot) = match how {
+            Opening::Chat(pilot) => (true, None, pilot),
+            Opening::Member(mate) => (false, Some(mate), Some(mate)),
+            Opening::Run => (false, None, None),
         };
         // Establish cleanup ownership before any fallible project, resume, connector or private
         // config work. If setup fails, a fresh run is synchronously revoked by Drop; failover
@@ -2893,18 +2908,6 @@ impl Live {
         } else if let Ok(cwd) = std::env::current_dir() {
             spec.cwd = cwd;
         }
-        let (launches, strict) = self.connector_launches(agent, thread_id, run_id, depth, mate);
-        // Full auto, but a friend's run: its agent starts in its own asking mode and each ask reaches the person. A run
-        // from the person's own paired computer is theirs.
-        spec.asks = self.hub.is_friend(run_id);
-        let vault = self.provider_vault.lock().unwrap().clone();
-        provider_env_into(
-            &mut spec,
-            &self.store.lock().unwrap(),
-            vault.as_ref(),
-            agent,
-        );
-        spec.setup_tools = self.hub.run_setup_tools(run_id);
         // Coding goes to coding threads: a run that is not one reads, and hands every code change to one through
         // `delegate`; a coding thread keeps every tool.
         {
@@ -2929,7 +2932,32 @@ impl Live {
         if self.hub.run_read_only(run_id) {
             spec.codes_elsewhere = true;
         }
-        let shaped = self.session_identity(thread_id, agent, &account_id, &spec, &launches, strict);
+        // The run's effective read only — its Pilot's own, its plan turn's or its being outside a coding thread — is
+        // decided before its connectors launch, so the thread scope they carry says the same (the seq server's own
+        // caps gate reads `Caps::read_only` again at every call and listing).
+        let read_only = self.hub.run_read_only(run_id) || self.hub.run_codes_elsewhere(run_id);
+        let (launches, strict) =
+            self.connector_launches(agent, thread_id, run_id, depth, mate, read_only);
+        // Full auto, but a friend's run: its agent starts in its own asking mode and each ask reaches the person. A run
+        // from the person's own paired computer is theirs.
+        spec.asks = self.hub.is_friend(run_id);
+        let vault = self.provider_vault.lock().unwrap().clone();
+        provider_env_into(
+            &mut spec,
+            &self.store.lock().unwrap(),
+            vault.as_ref(),
+            agent,
+        );
+        spec.setup_tools = self.hub.run_setup_tools(run_id);
+        let shaped = self.session_identity(
+            thread_id,
+            agent,
+            &account_id,
+            &spec,
+            &launches,
+            strict,
+            pilot,
+        );
         let resume = shaped
             .clone()
             .filter(|_| mate.is_none() && self.native_resume_on());
@@ -2970,7 +2998,8 @@ impl Live {
         let (launches, strict) = if identity == run_id {
             (launches, strict)
         } else {
-            self.connector_launches(agent, thread_id, &identity, depth, mate)
+            // The identity is not the turn's run id: its scope takes the turn's read only, not flags it never had.
+            self.connector_launches(agent, thread_id, &identity, depth, mate, read_only)
         };
         let mut unclaimed =
             Unclaimed((identity != run_id).then(|| (self.as_ref(), identity.clone())));
@@ -3126,7 +3155,7 @@ impl Live {
                     store
                         .lock()
                         .ok()
-                        .and_then(|store| seq_mcp::thread::scope_block(&store, &scope))
+                        .and_then(|store| seq_mcp::thread::scope_block(&store, &scope, true))
                 }) as seq_providers::WhereBlock
             });
         }
@@ -3625,6 +3654,7 @@ impl Live {
 
     /// What shaped a session (agent, account, canonical folder and the configuration fingerprint): the identity a native
     /// resume and a warm session must both match. `None` when it cannot be verified.
+    #[allow(clippy::too_many_arguments)]
     fn session_identity(
         &self,
         thread_id: i64,
@@ -3633,9 +3663,22 @@ impl Live {
         spec: &SessionSpec,
         launches: &[sequence_core::connectors::Launch],
         strict: bool,
+        pilot: Option<&str>,
     ) -> Option<ResumeContext> {
         let s = self.store.lock().unwrap();
-        let persona = s.thread_teammate(thread_id);
+        // The same Pilot the turn's brief is for: named directly, a member run's or the thread's DM
+        // marker, else the side-thread `teammate` marker. Only a lead's turn is `None` and keys on
+        // the roster note its brief renders; a Pilot's turn keys on the persona, so an edit the
+        // persona renders (its instructions) always changes the key.
+        let persona = pilot
+            .and_then(|id| s.teammate(id).ok().flatten())
+            .or_else(|| s.thread_teammate(thread_id))
+            .or_else(|| {
+                s.dm_teammate(thread_id)
+                    .ok()
+                    .flatten()
+                    .and_then(|id| s.teammate(&id).ok().flatten())
+            });
         let roster = if persona.is_none() {
             s.teammates().ok()?
         } else {
@@ -3654,6 +3697,9 @@ impl Live {
     /// The person's connectors this run gets (Settings > Connectors): for this agent, its teammate's own switches when the
     /// thread is a teammate's, none for a delegated run unless the connector allows sub-agents; and whether only Nova's
     /// list loads. Each is a `seqd connector-run` line that names secrets, never holds them.
+    /// The connectors and the thread's own tools a run launches with. `read_only` is the turn's effective read only
+    /// (its Pilot's own, its plan turn's or its being outside a coding thread), decided before this call: the scope
+    /// must not read it off `run_id`, which may be a warm session's identity, not the turn's run.
     fn connector_launches(
         &self,
         agent: &str,
@@ -3661,6 +3707,7 @@ impl Live {
         run_id: &str,
         depth: u32,
         mate: Option<&str>,
+        read_only: bool,
     ) -> (Vec<sequence_core::connectors::Launch>, bool) {
         let s = self.store.lock().unwrap();
         let all = s.connectors().unwrap_or_default();
@@ -3705,7 +3752,7 @@ impl Live {
             target,
             &pilot,
             s.db_path().as_deref(),
-            self.hub.run_read_only(run_id),
+            read_only,
             self.hub.run_on_its_own(run_id),
             Some((&socket, run_id)),
         );
@@ -4100,6 +4147,10 @@ fn resume_config_id(
     if spec.codes_elsewhere {
         permission.push_str(":codes-elsewhere");
     }
+    // The roster is in the key because a lead's brief renders `lead_note`; hashing the note itself
+    // keeps Pilot edits the brief never renders (colour, mark, model, routine) from evicting warm
+    // sessions and breaking native resume.
+    let roster_note = sequence_core::teammates::lead_note(roster);
     let identity = crate::json_to_vec(&(
         agent,
         program.to_string_lossy(),
@@ -4109,7 +4160,7 @@ fn resume_config_id(
         strict,
         connectors,
         persona,
-        roster,
+        roster_note,
     ))
     .ok()?;
     let fingerprint = sequence_core::resume::config_fingerprint(&identity);
@@ -6864,17 +6915,25 @@ impl Harness for AppHarness {
             .await
             .unwrap_or(false)
         };
+        // A read only run (a read only Pilot's, a plan turn's or a run outside a coding thread's) is told so, and
+        // keeps no browser, screen or tool asks: a click or keystroke asks nothing and is a real mutation.
+        let read_only = self.0.hub.run_read_only(&caller.run_id)
+            || self.0.hub.run_codes_elsewhere(&caller.run_id);
         // A tool the person has not switched on can still be asked for, and a yes turns it on
         // for this run (`request_tools`), so the list stays lean until an agent needs one.
-        let (browser, computer, ask_tools) = tool_caps(
-            switches,
-            (
-                self.0.hub.run_tool_on(&caller.run_id, "browser"),
-                self.0.hub.run_tool_on(&caller.run_id, "computer"),
-            ),
-            crate::browser::chrome::ChromeDriver::available(),
-            self.0.computer.get().is_some(),
-        );
+        let (browser, computer, ask_tools) = if read_only {
+            (false, false, false)
+        } else {
+            tool_caps(
+                switches,
+                (
+                    self.0.hub.run_tool_on(&caller.run_id, "browser"),
+                    self.0.hub.run_tool_on(&caller.run_id, "computer"),
+                ),
+                crate::browser::chrome::ChromeDriver::available(),
+                self.0.computer.get().is_some(),
+            )
+        };
         // A teammate's direct message reads the workspace and nothing else (UI wave 2 slice 10).
         let dm = mapped_run_thread(&self.0.runs, &caller.run_id)
             .ok()
@@ -6901,6 +6960,7 @@ impl Harness for AppHarness {
             team,
             brain,
             corpus,
+            read_only,
         }
     }
 
@@ -10065,7 +10125,7 @@ mod tests {
             (dm, member)
         };
         let here = |thread: i64| {
-            let (launches, _) = live.connector_launches("claude", thread, "run-t", 0, None);
+            let (launches, _) = live.connector_launches("claude", thread, "run-t", 0, None, false);
             let l = launches
                 .iter()
                 .find(|l| l.name == sequence_core::threadtools::SERVER)
@@ -10076,6 +10136,35 @@ mod tests {
         };
         assert!(here(dm), "a DM run's steps show in the DM");
         assert!(!here(member), "a member run acts in its channel");
+    }
+
+    /// The thread scope a run launches with says the run's effective read only (a read only Pilot's, a plan turn's
+    /// or a run outside a coding thread's), decided before the launches are built: a warm chat session's identity is
+    /// not the turn's run id, so the caller passes it rather than the scope reading flags off the wrong id.
+    #[tokio::test]
+    async fn a_read_only_runs_thread_scope_is_marked_at_launch() {
+        let dir = scratch("thread-scope-read-only");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let marked = |read_only: bool| {
+            let (launches, _) =
+                live.connector_launches("claude", thread, "run-t", 0, None, read_only);
+            launches
+                .iter()
+                .find(|l| l.name == sequence_core::threadtools::SERVER)
+                .expect("the thread's own tools")
+                .env
+                .iter()
+                .any(|(k, v)| k == sequence_core::threadtools::ENV_READ_ONLY && v == "1")
+        };
+        assert!(marked(true), "a read only run's thread scope is read only");
+        assert!(!marked(false), "a writable run's scope stays writable");
     }
 
     /// Gmail and Drive reach Pilots through the agent's own connectors. A row an older build installed for one of them
@@ -10107,7 +10196,7 @@ mod tests {
             }
             s.create_thread("t", "claude", None).unwrap()
         };
-        let (got, _) = live.connector_launches("claude", thread, "run-t", 0, None);
+        let (got, _) = live.connector_launches("claude", thread, "run-t", 0, None, false);
         let names: Vec<&str> = got
             .iter()
             .map(|l| l.name.as_str())
@@ -10139,7 +10228,7 @@ mod tests {
             s.put_connector(&c).unwrap();
             s.create_thread("t", "claude", None).unwrap()
         };
-        let (before, _) = live.connector_launches("claude", thread, "run-t", 0, None);
+        let (before, _) = live.connector_launches("claude", thread, "run-t", 0, None, false);
         assert!(before.iter().any(|l| l.name == "seqc_gh"));
         live.store
             .lock()
@@ -10149,7 +10238,7 @@ mod tests {
                 &json!({"tools_enabled": {"c-gh": false, "browser": true}}),
             )
             .unwrap();
-        let (after, _) = live.connector_launches("claude", thread, "run-t", 0, None);
+        let (after, _) = live.connector_launches("claude", thread, "run-t", 0, None, false);
         assert!(!after.iter().any(|l| l.name == "seqc_gh"));
 
         live.runs.lock().unwrap().insert("run-t".into(), thread);
@@ -11170,7 +11259,8 @@ mod tests {
     }
 
     /// A session opened before a harness tools change is never resumed with its stale tool list: the fingerprint is
-    /// not the pre-contract fingerprint of the same launch shape.
+    /// not the pre-contract fingerprint of the same launch shape. The roster rides in it as the note the lead's brief
+    /// renders ([`sequence_core::teammates::lead_note`]), not the raw rows.
     #[test]
     fn resume_identity_changes_with_the_harness_contract() {
         let spec = SessionSpec::new(
@@ -11199,7 +11289,7 @@ mod tests {
             false,
             Vec::<(&String, &String, Vec<&String>)>::new(),
             &persona,
-            &roster,
+            sequence_core::teammates::lead_note(&roster),
         ))
         .unwrap();
         let suffix = format!(":harness-v{}", seq_mcp::HARNESS_CONTRACT_VERSION);
@@ -11306,6 +11396,185 @@ mod tests {
             "another turn's run id is the same connector"
         );
         assert_ne!(base, id(&spec, &[], &Some(mate)), "persona");
+    }
+
+    /// Lead turns hash only the roster fields `lead_note` actually renders into the lead prompt:
+    /// editing visual or schedule fields on a Pilot keeps lead `resume_config_id` identical so warm
+    /// sessions and native resume stay valid, while changing rendered fields updates the key.
+    #[test]
+    fn lead_resume_key_ignores_unrendered_pilot_fields_and_tracks_rendered_ones() {
+        let spec = SessionSpec::new(
+            fake_bin("fake-codex"),
+            AccountEnv {
+                provider: "codex".into(),
+                account_id: "acc".into(),
+                config_dir: scratch("lead-roster-key"),
+                ..AccountEnv::default()
+            },
+        );
+        let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+            "id": "juniper",
+            "name": "Juniper",
+            "role": "design",
+            "color": "#0A84FF",
+            "head": "square",
+            "agent": "codex"
+        }))
+        .unwrap();
+        let key = |roster: &[sequence_core::teammates::Teammate]| {
+            resume_config_id("codex", &spec, &[], false, &None, roster).unwrap()
+        };
+        let base = key(std::slice::from_ref(&mate));
+
+        // Unrendered fields (colour, head shape, avatar mark, model, routines, instructions) must not
+        // invalidate lead warm sessions or native resume.
+        let mut unrendered = mate.clone();
+        unrendered.color = "#FF3B30".into();
+        unrendered.head = sequence_core::teammates::Head::Hexagon;
+        unrendered.job = "craft interfaces".into();
+        unrendered.model = Some("gpt-6.1-sol".into());
+        unrendered.effort = Some("high".into());
+        unrendered.created_at += 1_000;
+        unrendered.pilot.mark = Some(sequence_core::pilots::Mark {
+            family: "star".into(),
+            lines: 3,
+            angle: 45,
+            seed: 7,
+            colour: Some(2),
+        });
+        unrendered.pilot.instructions = Some("be concise".into());
+        unrendered.routine = Some(sequence_core::teammates::Routine {
+            every_minutes: Some(30),
+            prompt: "check inbox".into(),
+            enabled: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            base,
+            key(&[unrendered]),
+            "unrendered Pilot edits must keep lead resume_config_id identical"
+        );
+
+        // Rendered fields (`name`, `role` when `routing` is unset, `routing`, local vs remote device)
+        // change what `lead_note` renders and must change `resume_config_id`.
+        let mut renamed = mate.clone();
+        renamed.name = "Cedar".into();
+        assert_ne!(base, key(&[renamed]), "rendered name change");
+
+        let mut rerole = mate.clone();
+        rerole.role = "security".into();
+        assert_ne!(base, key(&[rerole]), "rendered role change");
+
+        let mut routed = mate.clone();
+        routed.routing = Some("reviews pull requests".into());
+        let routed_key = key(std::slice::from_ref(&routed));
+        assert_ne!(base, routed_key, "rendered routing change");
+        // While routing overrides role in `lead_note`, changing role alone does not alter the rendered line.
+        routed.role = "other".into();
+        assert_eq!(
+            routed_key,
+            key(&[routed]),
+            "unrendered role edit while routing is set"
+        );
+
+        let mut remote = mate.clone();
+        remote.device = Some(sequence_core::teammates::Device {
+            key: "a".repeat(64),
+            name: "workstation".into(),
+        });
+        assert_ne!(
+            base,
+            key(std::slice::from_ref(&remote)),
+            "remote teammate excluded"
+        );
+        assert_eq!(
+            key(&[]),
+            key(&[remote]),
+            "remote-only roster renders identically to an empty roster"
+        );
+    }
+
+    /// A Pilot DM's warm session must be keyed on the same Pilot its brief is: a DM marks its thread
+    /// with `dm.thread.<n>`, not the side-thread `teammate` marker, so without it `session_identity`
+    /// treats the turn as a lead and an edit only the persona renders — the Pilot's instructions —
+    /// leaves the key identical. The warm session then keeps the stale persona until
+    /// `PERSONA_RESEND_EVERY` forces a resend, seven turns late.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dm_turns_warm_session_drops_when_its_pilots_persona_changes() {
+        let dir = scratch("warm-dm-persona");
+        let codex = fake_bin("fake-codex");
+        let app = live_app(&dir, vec![("codex", codex.clone())]);
+        let live = &app.live;
+        let dm = {
+            let s = live.store.lock().unwrap();
+            let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+                "id": "juniper", "name": "Juniper", "agent": "codex"
+            }))
+            .unwrap();
+            s.put_teammate(&mate).unwrap();
+            crate::dm::open(&s, &mate, None).unwrap()
+        };
+        let first = chat_turn(live, dm, "codex", &codex, "ask 1", vec![]).await;
+        assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
+        let second = chat_turn(live, dm, "codex", &codex, "ask 2", vec![]).await;
+        assert!(second.warm, "control: the DM's second turn stays warm");
+        {
+            let s = live.store.lock().unwrap();
+            let mut mate = s.teammate("juniper").unwrap().unwrap();
+            mate.pilot.instructions = Some("answer in one word".into());
+            s.put_teammate(&mate).unwrap();
+        }
+        let third = chat_turn(live, dm, "codex", &codex, "ask 3", vec![]).await;
+        assert!(
+            !third.warm,
+            "the edited persona must not be served by the session holding the old one"
+        );
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A Pilot named directly in a plain chat has no marker of any kind: `session_identity` keys its
+    /// turn on the Pilot the turn is for (the `pilot` `open_chat_stoppable` is handed), so an
+    /// instructions edit changes that turn's key while a lead turn's roster-note key stays put.
+    #[test]
+    fn a_named_pilot_turns_resume_key_tracks_its_persona() {
+        let dir = scratch("named-pilot-key");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let chat = {
+            let s = live.store.lock().unwrap();
+            let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+                "id": "juniper", "name": "Juniper", "role": "design", "agent": "codex"
+            }))
+            .unwrap();
+            s.put_teammate(&mate).unwrap();
+            s.create_thread("chat", "codex", None).unwrap()
+        };
+        let spec = SessionSpec::new(
+            fake_bin("fake-codex"),
+            AccountEnv {
+                provider: "codex".into(),
+                account_id: "acc".into(),
+                config_dir: dir.join("home"),
+                ..AccountEnv::default()
+            },
+        );
+        let key = |pilot: Option<&str>| {
+            live.session_identity(chat, "codex", "acc", &spec, &[], false, pilot)
+                .unwrap()
+                .config_id
+        };
+        let (pilot_key, lead_key) = (key(Some("juniper")), key(None));
+        assert_ne!(pilot_key, lead_key, "a Pilot's turn is not the lead's");
+        {
+            let s = live.store.lock().unwrap();
+            let mut mate = s.teammate("juniper").unwrap().unwrap();
+            mate.pilot.instructions = Some("answer in one word".into());
+            s.put_teammate(&mate).unwrap();
+        }
+        assert_ne!(pilot_key, key(Some("juniper")), "the persona's key");
+        assert_eq!(lead_key, key(None), "lead_note never rendered instructions");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A Claude run's scratch folder is inside bounds for Auto. The app tells the hub which
@@ -11817,7 +12086,7 @@ first ask"
         );
         let acp_notice = seq_mcp::environment_notice(&store, &scope, caps, 0, Some(false));
         spec.instructions = Some(acp_notice.clone());
-        let block = seq_mcp::thread::scope_block(&store, &scope).unwrap();
+        let block = seq_mcp::thread::scope_block(&store, &scope, true).unwrap();
         spec.where_block = Some(std::sync::Arc::new(move || Some(block.clone())));
         let mut acp = seq_providers::open(isolated(spec)).await.unwrap();
         acp.prompt(&turn_prompt("gemini", false, Some(&role), "first ask"))
@@ -14927,6 +15196,58 @@ first ask"
         assert!(mate.teammate, "{mate:?}");
         // A run the app does not know is told nothing extra.
         assert!(!h.caps(&at("caps-unknown")).await.teammate);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A read only run (a read only Pilot's, a plan turn's or a run outside a coding thread's) is told so in its
+    /// caps: the `seq` server then serves it reads only (`Caps::read_only`), and it gets no browser, screen or
+    /// `request_tools` — browser actions that ask nothing (typing, same-domain clicks) are real mutations. A run the
+    /// hub does not mark keeps what the person switched on.
+    #[tokio::test]
+    async fn a_read_only_run_is_told_so_and_gets_no_browser_screen_or_asks() {
+        let dir = scratch("run-caps-ro");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        for run in ["ro-pilot", "ro-plan", "ro-chat", "ro-plain"] {
+            live.runs.lock().unwrap().insert(run.into(), thread);
+        }
+        live.hub.set_run_pilot("ro-pilot", true, &[]);
+        live.hub.set_run_plan("ro-plan");
+        live.hub.set_run_codes_elsewhere("ro-chat");
+        // The tools switched on: a read only run is still told no browser, no screen and nothing to ask for.
+        seq_mcp::ToolSwitches {
+            browser: true,
+            computer: true,
+        }
+        .save(&live.data.join(seq_mcp::TOOL_SWITCHES_FILE))
+        .unwrap();
+        let h = AppHarness(live.clone());
+        let at = |run: &str| Caller {
+            run_id: run.into(),
+            depth: 0,
+        };
+        for run in ["ro-pilot", "ro-plan", "ro-chat"] {
+            let caps = h.caps(&at(run)).await;
+            assert!(caps.read_only, "{run}: {caps:?}");
+            assert!(
+                !caps.browser && !caps.computer && !caps.ask_tools,
+                "{run}: {caps:?}"
+            );
+        }
+        let plain = h.caps(&at("ro-plain")).await;
+        assert!(!plain.read_only, "{plain:?}");
+        assert_eq!(
+            plain.browser,
+            crate::browser::chrome::ChromeDriver::available(),
+            "{plain:?}"
+        );
+        assert_eq!(plain.computer, live.computer.get().is_some(), "{plain:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -21455,7 +21776,8 @@ for line in sys.stdin:
         live.store.lock().unwrap().put_connector(&c).unwrap();
         for (agent, searched) in [("claude", false), ("codex", true)] {
             let thread = thread_of(live, agent);
-            let (launches, _) = live.connector_launches(agent, thread, "run-search", 0, None);
+            let (launches, _) =
+                live.connector_launches(agent, thread, "run-search", 0, None, false);
             let l = launches
                 .iter()
                 .find(|l| l.args.contains(&"c-mail".to_string()));
@@ -21508,7 +21830,7 @@ for line in sys.stdin:
         // The private config each run writes for Claude (its connectors beside `seq`), and its connector entries.
         let config = |run: &str| -> Value {
             assert!(live.activate_run(run, thread));
-            let (mut launches, _) = live.connector_launches("claude", thread, run, 0, None);
+            let (mut launches, _) = live.connector_launches("claude", thread, run, 0, None, false);
             scope_connector_launches(&mut launches, &live.seqd, |id| {
                 live.connector_secret_for(run, id)
             });

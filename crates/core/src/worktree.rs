@@ -13,7 +13,7 @@
 //! repository environment variables (`GIT_DIR` and the like) removed. The folders under the data folder are checked for
 //! links and junctions before anything is made or removed there. Calls on one repository are serialised in this process.
 use crate::control::{Gate, NewGateRun};
-use crate::process::{hide_console, run_bounded, BoundedOutput};
+use crate::process::{hide_console, run_bounded, run_bounded_input, BoundedOutput};
 use crate::sync::Mutex;
 use crate::writing::Written;
 use serde::Serialize;
@@ -146,6 +146,18 @@ pub(crate) fn git_with(
     env: &[(&str, &Path)],
     max_out: usize,
 ) -> Result<BoundedOutput, String> {
+    git_with_input(dir, args, None, timeout, env, max_out)
+}
+
+/// [`git_with`], with `input` (when given) on git's stdin.
+pub(crate) fn git_with_input(
+    dir: &Path,
+    args: &[&str],
+    input: Option<&[u8]>,
+    timeout: Duration,
+    env: &[(&str, &Path)],
+    max_out: usize,
+) -> Result<BoundedOutput, String> {
     let mut c = Command::new("git");
     hide_console(&mut c);
     // The repository is the folder named here, never one an inherited variable points at.
@@ -171,7 +183,8 @@ pub(crate) fn git_with(
         .arg(dir)
         .args(["-c", "core.longpaths=true", "-c", "core.quotepath=false"])
         .args(args);
-    let out = run_bounded(c, timeout, max_out).map_err(|e| format!("git is not available: {e}"))?;
+    let out = run_bounded_input(c, input, timeout, max_out)
+        .map_err(|e| format!("git is not available: {e}"))?;
     if out.timed_out {
         return Err(format!(
             "git {} took longer than {} seconds and was stopped",

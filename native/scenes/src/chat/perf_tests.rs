@@ -94,7 +94,7 @@ fn bench(n: usize, cx: &mut TestAppContext) {
     }
     line("scroll", n, &mut scroll, 0);
 
-    // Theme switch through its crossfade.
+    // Theme switch through its crossfade, a display frame every 16 ms (it steps on the display's frames).
     cx.update(|window, cx| {
         use crate::pages::foundations::settings::{choose_theme, ThemeChoice};
         let to = if cx.theme().mode == nova_kit::Mode::Dark { ThemeChoice::Light } else { ThemeChoice::Dark };
@@ -105,6 +105,7 @@ fn bench(n: usize, cx: &mut TestAppContext) {
         at(t0, t);
         cx.executor().advance_clock(Duration::from_millis(16));
         cx.run_until_parked();
+        cx.update(|window, cx| window.simulate_next_frame(cx));
         fade.push(frame(cx));
     }
     line("theme_switch", n, &mut fade, 0);

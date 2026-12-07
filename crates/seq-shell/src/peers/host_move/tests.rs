@@ -261,6 +261,36 @@ impl Rig {
 }
 
 const TEAM_CHAT: &str = "t1";
+/// Parts buffered for a move are bounded by chat, not by key: a file of a chat already moving is part of that chat,
+/// a fifth chat is refused, and finishing a chat frees its place.
+#[test]
+fn taking_parts_of_too_many_chats_is_refused() {
+    let mut taking = Taking::default();
+    let part = |part| json!({ "part": part, "parts": 2, "data": "x" });
+    for c in 0..4 {
+        assert_eq!(taking.put(&format!("c{c}"), &part(0)).unwrap(), None);
+    }
+    assert_eq!(
+        taking.put("c0/a-file-hash", &part(0)).unwrap(),
+        None,
+        "a file of a chat already moving is not another chat"
+    );
+    assert!(
+        taking.put("c4", &part(0)).is_err(),
+        "a fifth chat moving here is refused"
+    );
+    assert_eq!(
+        taking
+            .put("c3", &json!({ "part": 1, "parts": 2, "data": "y" }))
+            .unwrap(),
+        Some("xy".to_string())
+    );
+    assert_eq!(
+        taking.put("c4", &part(0)).unwrap(),
+        None,
+        "a finished chat frees its place"
+    );
+}
 
 #[test]
 fn a_chat_moves_to_the_host_and_the_friend_in_it_follows() {
@@ -460,6 +490,69 @@ fn a_chat_too_large_to_move_keeps_running_where_it_is() {
     assert!(asked.is_empty(), "home was not asked: {asked:?}");
 }
 
+/// A save that fits before the move but not with the move's own entry and roster never retires: the laptop keeps
+/// running the chat, and nothing ships home.
+#[test]
+fn a_save_that_would_outgrow_the_parts_with_its_move_never_retires() {
+    fn measure(r: &Rig) -> (usize, usize) {
+        r.laptop
+            .with_quiet(|m| {
+                m.host_move_parts(CHAT)
+                    .map(|parts| (parts.len(), parts.iter().map(String::len).sum::<usize>()))
+            })
+            .unwrap()
+    }
+    fn say(r: &mut Rig, text: &str) {
+        r.bo.send(CHAT, text, &[], None, r.now).unwrap();
+        r.until("the laptop logs it", |r| {
+            r.laptop
+                .with_quiet(|m| m.host_move_parts(CHAT))
+                .unwrap()
+                .concat()
+                .contains(text)
+        });
+    }
+
+    let mut r = Rig::new();
+    r.run(2);
+    let chunk = "x".repeat(PART);
+    let first = format!("f0 {chunk}");
+    let before = measure(&r).1;
+    say(&mut r, &first);
+    let len = measure(&r).1;
+    let overhead = len - before - first.len();
+    for i in 1..MAX_PARTS + 2 {
+        if measure(&r).0 == MAX_PARTS - 1 {
+            break;
+        }
+        say(&mut r, &format!("f{i} {chunk}"));
+    }
+    let (parts, len) = measure(&r);
+    assert_eq!(parts, MAX_PARTS - 1, "one part short of the limit");
+    let target = MAX_PARTS * PART - 64;
+    let last_len = target
+        .checked_sub(len + overhead)
+        .expect("the filler leaves room for one more message");
+    let last = format!("z{}", "y".repeat(last_len - 1));
+    say(&mut r, &last);
+    let (parts, len) = measure(&r);
+    assert_eq!(parts, MAX_PARTS, "the save still fits: {len} bytes");
+    assert!(
+        MAX_PARTS * PART - len < 1024,
+        "the move's own growth crosses the limit"
+    );
+    r.host_on(&r.home.clone());
+    let home = r.home.clone();
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&home, method, &args).expect("a move's method")
+    });
+    assert_eq!(asked, [PREPARE], "nothing of the chat was shipped");
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert_eq!(Rig::state(&r.home), None);
+}
+
 /// The laptop shares a text file in the chat: its hash.
 fn share(r: &Rig, name: &str, bytes: &[u8]) -> String {
     let shared = (r.laptop)
@@ -611,6 +704,69 @@ fn a_chat_with_a_turn_running_moves_once_the_turn_ends() {
     assert_eq!(due(&r), vec![(CHAT.to_string(), home)]);
     r.move_to_home();
     assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+}
+
+/// A prompt that waits for a folder is a turn waiting to start: while it waits the chat stays here, home is asked
+/// nothing, and even a pass that came past that check does not retire it.
+#[test]
+fn a_chat_with_a_prompt_waiting_for_a_folder_does_not_move() {
+    let mut r = Rig::new();
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    let agents = [(
+        "claude".to_string(),
+        "Claude".to_string(),
+        "claude".to_string(),
+    )];
+    (r.laptop)
+        .with(|m| {
+            m.set_runner(true);
+            m.host_chat(CHAT, "Docs", None, &agents, Mode::Ask, None, T0)
+        })
+        .unwrap();
+    r.until("Bo sees the agent", |r| {
+        r.bo.members(CHAT).is_ok_and(|m| {
+            m.iter()
+                .any(|p| p["kind"] == "agent" && p["id"] == "claude")
+        })
+    });
+    let now = r.now;
+    r.bo.send(
+        CHAT,
+        "@claude look at the docs",
+        &["claude".into()],
+        None,
+        now,
+    )
+    .unwrap();
+    r.until("the prompt waits for a folder", |r| {
+        r.laptop
+            .with_quiet(|m| Ok(m.waiting_for_folder(CHAT).len()))
+            .unwrap()
+            == 1
+    });
+    assert!(
+        r.laptop.with_quiet(|m| Ok(m.turn_runs(CHAT))).unwrap(),
+        "a prompt waiting to start is a turn"
+    );
+    r.host_on(&r.home.clone());
+    assert!(
+        r.laptop
+            .with_quiet(|m| Ok(m.host_moves()))
+            .unwrap()
+            .is_empty(),
+        "nothing moves while the turn waits to start"
+    );
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        asked.push(method.to_string());
+        Err(Refusal::new("offline", "That computer did not answer."))
+    });
+    assert!(asked.is_empty(), "home was not asked: {asked:?}");
+    assert!(r
+        .laptop
+        .with(|m| m.host_move_retire(CHAT, home, T0))
+        .is_err());
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
 }
 
 /// A retirement the store cannot keep did not happen: the chat runs here as before, in memory and in the store, home

@@ -1897,6 +1897,9 @@ impl HostSession {
     /// members' cards can show it working. Refused like an event is (roster, run cap): the refused side cannot be
     /// told through the path that refused.
     pub fn agent_started(&mut self, run: &str, agent: &str) -> Result<(), Refusal> {
+        if self.state != HostState::Active {
+            return Err(Refusal::ChatDeleted);
+        }
         if !self.roster.may_run_here(agent, &self.person) {
             if let Some(r) = self.runs.get_mut(run) {
                 r.s.mark_broke();
@@ -3554,6 +3557,9 @@ impl HostSession {
         sink: &mut dyn PromptSink,
         now: i64,
     ) -> Result<(), String> {
+        if self.state != HostState::Active {
+            return Err("that chat does not run here any more".into());
+        }
         let i = self
             .held
             .iter()

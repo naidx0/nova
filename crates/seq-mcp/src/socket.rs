@@ -32,12 +32,10 @@ impl SocketHarness {
             }
         }
         {
-            let (r, mut w) = sequence_core::ipc::connect(&self.path)
+            let payload = format!("{req}\n");
+            let (r, _w) = sequence_core::ipc::connect_and_write(&self.path, payload.as_bytes())
                 .await
                 .map_err(|e| HarnessError::Failed(format!("harness unreachable: {e}")))?;
-            w.write_all(format!("{req}\n").as_bytes())
-                .await
-                .map_err(|e| HarnessError::Failed(e.to_string()))?;
             let line = sequence_core::ipc::bounded_line(
                 &mut BufReader::new(r),
                 sequence_core::ipc::REQUEST_LINE_MAX,
@@ -57,13 +55,26 @@ impl SocketHarness {
 
 #[async_trait]
 impl Harness for SocketHarness {
-    /// The host's capabilities for this run. A host that does not answer (unreachable, or older than `caps`) gets the
-    /// lean list: fail closed.
+    /// The host's capabilities for this run. Fails closed: a failed request, a reply that is not a `Caps`,
+    /// and a reply that never says `read_only` all mean the run only reads. Only an explicit
+    /// `read_only: false` opens its writes.
     async fn caps(&self, caller: &Caller) -> Caps {
-        match self.call(json!({"op":"caps","caller":caller})).await {
-            Ok(v) => serde_json::from_value(v).unwrap_or_default(),
-            Err(_) => Caps::default(),
-        }
+        let Ok(v) = self.call(json!({"op":"caps","caller":caller})).await else {
+            return Caps {
+                read_only: true,
+                ..Caps::default()
+            };
+        };
+        // `read_only: false` is honored only when the whole payload decodes: a reply the Caps shape
+        // rejects is a failed answer, and a failed answer is read only.
+        let Ok(mut caps) = serde_json::from_value::<Caps>(v.clone()) else {
+            return Caps {
+                read_only: true,
+                ..Caps::default()
+            };
+        };
+        caps.read_only = v.get("read_only") != Some(&Value::Bool(false));
+        caps
     }
     async fn approve(&self, caller: &Caller, tool: &str, input: &Value) -> Decision {
         self.approve_why(caller, tool, input).await.0
@@ -743,9 +754,12 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
 pub async fn serve_socket(path: &Path, h: Arc<dyn Harness>) -> std::io::Result<()> {
     let l = sequence_core::ipc::bind(path)?;
     loop {
-        let (r, mut w) = l.accept().await?;
+        let conn = l.accept().await?;
         let h = h.clone();
         tokio::spawn(async move {
+            let Ok((r, mut w)) = conn.authenticate().await else {
+                return;
+            };
             let Some(line) = sequence_core::ipc::bounded_line(
                 &mut BufReader::new(r),
                 sequence_core::ipc::REQUEST_LINE_MAX,
@@ -978,5 +992,139 @@ mod lifecycle_tests {
         let response = call.await.unwrap();
         assert!(response.to_string().contains("run ended"));
         assert!(harness.begin_run_call("socket-run", "").is_err());
+    }
+
+    /// A canned reply to whatever one request line brings (a host that is not the harness).
+    async fn canned_host(dir: &tempfile::TempDir, reply: &'static str) -> SocketHarness {
+        let path = dir.path().join("harness.sock");
+        let listener = sequence_core::ipc::bind(&path).unwrap();
+        tokio::spawn(async move {
+            while let Ok(conn) = listener.accept().await {
+                let Ok((r, mut w)) = conn.authenticate().await else {
+                    continue;
+                };
+                let mut br = BufReader::new(r);
+                if sequence_core::ipc::bounded_line(&mut br, sequence_core::ipc::REQUEST_LINE_MAX)
+                    .await
+                    .is_some()
+                {
+                    let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+                }
+            }
+        });
+        for _ in 0..50 {
+            if path.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        SocketHarness { path }
+    }
+
+    /// A caps request that fails, a reply that is not a `Caps`, and a reply that never says `read_only` all
+    /// mean the run only reads: only an explicit `read_only: false` opens its writes. Controls: the explicit
+    /// false keeps writes open, and the rest of the answer still decodes.
+    #[tokio::test]
+    async fn a_caps_answer_that_fails_or_lacks_read_only_means_read_only() {
+        let caller = Caller {
+            run_id: "r1".into(),
+            depth: 0,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let dead = SocketHarness {
+            path: dir.path().join("never-listened.sock"),
+        };
+        assert!(dead.caps(&caller).await.read_only, "no answer");
+        for (reply, what) in [
+            ("not json at all", "a reply that is not JSON"),
+            ("{\"ok\": \"junk\"}", "a reply that is not a Caps"),
+            (
+                "{\"ok\": {\"browser\": true}}",
+                "a Caps that never says read_only",
+            ),
+            (
+                "{\"ok\": {\"read_only\": \"yes\"}}",
+                "a read_only that is not a bool",
+            ),
+            (
+                "{\"ok\": {\"read_only\": false, \"browser\": \"yes\"}}",
+                "a Caps that fails to decode beside read_only: false",
+            ),
+            ("{\"error\": \"older host\"}", "an error reply"),
+        ] {
+            let h = canned_host(&dir, reply).await;
+            let caps = h.caps(&caller).await;
+            assert!(caps.read_only, "{what} must mean read only");
+        }
+        // Only the explicit false opens writes; the rest of the reply still decodes.
+        let h = canned_host(&dir, "{\"ok\": {\"read_only\": false, \"browser\": true}}").await;
+        let caps = h.caps(&caller).await;
+        assert!(!caps.read_only, "an explicit read_only false opens writes");
+        assert!(caps.browser, "the rest of the answer still decodes");
+        let h = canned_host(&dir, "{\"ok\": {\"read_only\": true}}").await;
+        assert!(h.caps(&caller).await.read_only);
+    }
+
+    #[tokio::test]
+    async fn serve_socket_does_not_stall_on_silent_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("harness.sock");
+        let approver: Approver = Arc::new(|_| async { Decision::Allow }.boxed());
+        let spawner: Spawner = Arc::new(|_| async { Err("unused".into()) }.boxed());
+        let harness: Arc<dyn Harness> = Arc::new(LocalHarness::new(
+            sequence_core::Store::memory_db().unwrap(),
+            approver,
+            spawner,
+            crate::DEFAULT_MAX_DEPTH,
+        ));
+        let serve_path = path.clone();
+        let srv = tokio::spawn(async move {
+            let _ = serve_socket(&serve_path, harness).await;
+        });
+        for _ in 0..50 {
+            #[cfg(unix)]
+            let ready = path.exists();
+            #[cfg(not(unix))]
+            let ready =
+                std::fs::read_to_string(&path).is_ok_and(|s| s.split_whitespace().count() >= 2);
+            if ready {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(path.exists(), "socket endpoint created");
+
+        // Open a silent raw connection that never sends a token or request line.
+        #[cfg(unix)]
+        let _silent = tokio::net::UnixStream::connect(&path).await.unwrap();
+        #[cfg(not(unix))]
+        let _silent = {
+            let txt = std::fs::read_to_string(&path).unwrap();
+            let port: u16 = txt.split_whitespace().next().unwrap().parse().unwrap();
+            tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap()
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+        let client = SocketHarness { path };
+        let caller = Caller {
+            run_id: "r1".into(),
+            depth: 0,
+        };
+        let t0 = std::time::Instant::now();
+        let decision = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            client.approve(&caller, "Bash", &json!({})),
+        )
+        .await
+        .expect("valid client timed out");
+        let elapsed = t0.elapsed();
+        assert_eq!(decision, Decision::Allow);
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "silent client stalled SocketHarness RPC for {elapsed:?}"
+        );
+        srv.abort();
     }
 }

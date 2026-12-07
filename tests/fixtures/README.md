@@ -29,6 +29,7 @@ answer.
 | `FAKE_SHOT=1` | Answers as an agent instead of echoing. |
 | `FAKE_CONTEXT_TOKENS=188000` | How full the context is after each turn (here, nearly full). |
 | `FAKE_REPLY_FILE=<file>` | Claude only: that file's words as the answer, streamed a word or two at a time. |
+| `FAKE_TOOL_FIRST=1` | Claude only: the message's `TOOL <Name> <json>` lines are called before the answer, not after it. |
 | `FAKE_LIMIT_V2=1`, `FAKE_ERROR=1`, `FAKE_CRASH=1` | A used-up plan, a failed turn, a CLI that dies mid-run. |
 
 A message with the word `approve` in it makes the agent ask before it runs `git fetch`, so the ask and both answers to

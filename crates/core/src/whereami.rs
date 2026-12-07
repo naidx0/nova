@@ -213,9 +213,12 @@ pub fn render(c: &Card) -> String {
 }
 
 /// The block for an agent's turn in `thread`: [`RULES`], a blank line, then the card. `None` when the thread does not
-/// exist. Only the card varies between turns. When the thread has a worktree recorded, the card is also refreshed in
-/// its `.sequence/WORKSPACE.md` (W4, best effort: a file problem never fails the turn).
-pub fn where_you_are(store: &Store, thread: i64, ctx: &Context) -> Option<String> {
+/// exist. Only the card varies between turns. `siblings` lists the other sessions' titles in the card: a channel the
+/// agent can ask again (the `whereami` tool, a per-prompt card update) passes true, while a channel fixed at session
+/// start (MCP instructions, `developerInstructions`) passes false so a sibling made or renamed between turns never
+/// changes bytes a provider prompt cache must match. When the thread has a worktree recorded, the full card is also
+/// refreshed in its `.sequence/WORKSPACE.md` (W4, best effort: a file problem never fails the turn).
+pub fn where_you_are(store: &Store, thread: i64, ctx: &Context, siblings: bool) -> Option<String> {
     let t = store.thread(thread).ok()??;
     let parent = t.parent_id.and_then(|p| store.thread(p).ok().flatten());
     let workspace = store
@@ -245,15 +248,11 @@ pub fn where_you_are(store: &Store, thread: i64, ctx: &Context) -> Option<String
             MemberKind::Agent => format!("{} (agent)", m.name),
         })
         .collect();
-    // Sibling sessions: the other threads under the same parent (or under this thread when it is the parent).
-    let root = t.parent_id.unwrap_or(t.id);
-    let others = store
-        .threads()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|o| o.id != t.id && !o.archived && (o.parent_id == Some(root) || o.id == root))
-        .map(|o| o.title)
-        .collect();
+    let others = if siblings {
+        sibling_titles(store, &t)
+    } else {
+        Vec::new()
+    };
     let card = Card {
         workspace,
         place,
@@ -268,11 +267,43 @@ pub fn where_you_are(store: &Store, thread: i64, ctx: &Context) -> Option<String
         others,
     };
     let rendered = render(&card);
-    // W4: the card is also the thread's worktree `.sequence/WORKSPACE.md`, refreshed when it changes.
+    // W4: the card is also the thread's worktree `.sequence/WORKSPACE.md`, refreshed when it changes — always the
+    // full card: the agent reads the file first (the generated AGENTS.md says so), so a session start's
+    // sibling-free variant must not leave the seed card there, nor strip the sibling line back out.
     if let Some((dir, _)) = store.thread_worktree(thread).ok().flatten() {
-        crate::workspace_md::sync_in(std::path::Path::new(&dir), &rendered);
+        let file_card = if siblings {
+            rendered.clone()
+        } else {
+            render(&Card {
+                others: sibling_titles(store, &t),
+                ..card
+            })
+        };
+        crate::workspace_md::sync_in(std::path::Path::new(&dir), &file_card);
     }
     Some(format!("{RULES}\n\n{rendered}"))
+}
+
+/// The card's `others` for `thread`: the sibling-session titles [`where_you_are`] renders. Empty when
+/// the thread is gone.
+pub fn siblings(store: &Store, thread: i64) -> Vec<String> {
+    match store.thread(thread).ok().flatten() {
+        Some(t) => sibling_titles(store, &t),
+        None => Vec::new(),
+    }
+}
+
+/// The card's `others`: titles of the other unarchived threads under the same parent — or under `t`
+/// itself when it is the parent — in store order.
+fn sibling_titles(store: &Store, t: &crate::store::Thread) -> Vec<String> {
+    let root = t.parent_id.unwrap_or(t.id);
+    store
+        .threads()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|o| o.id != t.id && !o.archived && (o.parent_id == Some(root) || o.id == root))
+        .map(|o| o.title)
+        .collect()
 }
 
 /// `block` (as [`where_you_are`] returns it: [`RULES`], a blank line, the card) without the rules —

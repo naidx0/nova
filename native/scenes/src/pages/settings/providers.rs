@@ -688,7 +688,7 @@ fn open_custom_form(kind: &str, cx: &mut App) {
             let mut f = TextField::new(hint, Role::BODY, cx).pill();
             f.on_change(|_, _, cx| {
                 prefs(cx).form_error = None;
-                cx.refresh_windows()
+                super::state::redraw(cx)
             });
             f
         })
@@ -696,7 +696,7 @@ fn open_custom_form(kind: &str, cx: &mut App) {
     let fields = [field("claude-opus-5-5"), field("Opus 5.5"), field("low, medium, high")];
     prefs(cx).form = Some((kind.to_string(), fields));
     prefs(cx).form_error = None;
-    cx.refresh_windows();
+    super::state::redraw(cx);
 }
 
 /// The longest id, name or levels text a custom model takes.
@@ -734,7 +734,7 @@ fn add_custom(cx: &mut App) {
     let problem = custom_problem(&listed, &prefs(cx).custom, &kind, &id, &name, &efforts);
     if let Some(p) = problem {
         prefs(cx).form_error = Some(p);
-        return cx.refresh_windows();
+        return super::state::redraw(cx);
     }
     let efforts = efforts.split(',').map(str::trim).filter(|e| !e.is_empty()).map(String::from).collect();
     let mut list = prefs(cx).custom.clone();
@@ -756,7 +756,7 @@ fn copy_from(id: &str, name: &SharedString, cx: &mut App) {
     if n.read(cx).is_empty() {
         prefs(cx).form_error = Some(("name-taken", format!("{name} is already listed: give it a name of its own.")));
     }
-    cx.refresh_windows();
+    super::state::redraw(cx);
 }
 
 /// The form's "Copy from": a kit menu of the provider's models.
@@ -796,7 +796,7 @@ fn custom_form(kind: &str, fields: [Entity<TextField>; 3], models: Vec<(String, 
     let add = if ready { add.on_click(|_, _, cx| add_custom(cx)) } else { add.disabled() };
     let cancel = Button::new(ElementId::Name(format!("models-{kind}-cancel").into()), ButtonKind::Text).label("Cancel").on_click(|_, _, cx| {
         prefs(cx).form = None;
-        cx.refresh_windows();
+        super::state::redraw(cx);
     });
     let save_sel = format!("models-{kind}-save");
     let footer = div().flex().items_center().gap(u(sp_4)).child(copy_menu(kind, models)).child(div().flex_1()).child(cancel).child(div().debug_selector(move || save_sel).child(add));
@@ -824,7 +824,7 @@ fn models_fold(mut card: Div, kind: &str, window: &mut Window, cx: &mut App) -> 
         None => {
             let f = cx.new(|cx| {
                 let mut f = TextField::new("Search models", Role::BODY, cx).pill();
-                f.on_change(|_, _, cx| cx.refresh_windows());
+                f.on_change(|_, _, cx| super::state::redraw(cx));
                 f
             });
             prefs(cx).search.insert(kind.to_string(), f.clone());
@@ -3723,6 +3723,7 @@ fn sign_in_lines(kind: &str, window: &mut Window, cx: &mut App) -> Div {
 }
 
 pub fn page(open: &str, window: &mut Window, cx: &mut App) -> Div {
+    super::state::watch(window);
     let staged;
     let open = match open.strip_suffix("/models-custom") {
         Some(kind) => {
