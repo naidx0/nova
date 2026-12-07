@@ -442,7 +442,9 @@ impl Whose {
 
 /// What a turn the app starts on a run's behalf (a lead's wake turn) keeps of that run, so it is never judged wider than
 /// the run was ([`ApprovalHub::origin`], [`ApprovalHub::keep_origin`]): a friend's stays a friend's, in its own folder,
-/// and a run that only read still only reads. A run the hub never seated is [`Origin::unknown`].
+/// and a run that only read still only reads. A run the hub never seated is [`Origin::unknown`]. It keeps only limits:
+/// what loosens a run (its Pilot's full autonomy, the tools the person turned on for it, a bot's chat scope) is not
+/// carried, so the turn is never wider than its run, at most narrower.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
     /// A friend's prompt started it ([`Seat::Peer`]): the turn is a friend's run too.
