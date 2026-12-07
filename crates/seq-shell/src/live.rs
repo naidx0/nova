@@ -7370,6 +7370,12 @@ impl Harness for AppHarness {
         if friend && placed.is_some() {
             return Err(HarnessError::Failed(FRIEND_COMPUTER_REFUSED.into()));
         }
+        // A read only run hands its hold to nothing: the device ask carries an approval mode, not the
+        // restriction, so a delegation placed on a linked computer is refused rather than run writable there.
+        // A run outside a coding thread still places its coding child — handing coding off is what it is for.
+        if placed.is_some() && live.hub.run_read_only(&caller.run_id) {
+            return Err(HarnessError::Failed(READ_ONLY_COMPUTER_REFUSED.into()));
+        }
         // Coding goes to coding threads: a handoff from a run that is not one works in the folder it names, the lead's,
         // or the newest coding thread's, else the person picks; and on the model it names, the person's default for
         // that agent, else the person picks. Each pick is one question card, asked once.
@@ -8796,6 +8802,10 @@ const FRIEND_FOLDER_REFUSED: &str =
 
 /// Why a friend's run may not hand work to a Pilot on a linked computer: that computer would take it as the person's own.
 const FRIEND_COMPUTER_REFUSED: &str = "A friend's run hands no work to another computer.";
+
+/// Why a read only run may not hand work to a Pilot on a linked computer: the device ask carries an approval
+/// mode, not the read-only hold, so it would run writable there.
+const READ_ONLY_COMPUTER_REFUSED: &str = "A read only run hands no work to another computer.";
 
 /// A Pilot's side thread is named by that Pilot's task: when an open thread already has its
 /// `title` (two Pilots asked for "Open items"), the Pilot's name leads it, so the two read apart in Threads.
@@ -15248,6 +15258,71 @@ first ask"
             "{plain:?}"
         );
         assert_eq!(plain.computer, live.computer.get().is_some(), "{plain:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A read only run hands no work to a linked computer: the device ask carries an approval mode, not the
+    /// read-only hold, so a plan turn's and a read only Pilot's `delegate` to a teammate that resolves to a
+    /// linked computer is refused before it leaves this one. Controls: the same task from a run that may write
+    /// reaches the link (its own "not running" refusal), and a run outside a coding thread still places its
+    /// coding child there — handing coding off is what it is for.
+    #[tokio::test]
+    async fn a_read_only_run_is_refused_a_linked_computer() {
+        let dir = scratch("ro-device");
+        let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+        let live = &app.live;
+        let chat = {
+            let s = live.store.lock().unwrap();
+            let home: sequence_core::teammates::Teammate = serde_json::from_value(
+                json!({ "id": "home", "name": "Home", "agent": "claude", "device": { "key": "k-studio", "name": "Studio Mac" } }),
+            )
+            .unwrap();
+            s.put_teammate(&home).unwrap();
+            s.create_thread_as("shared", "claude", None, "chat", None)
+                .unwrap()
+        };
+        let task = DelegateArgs {
+            teammate: Some("home".into()),
+            ..DelegateArgs::new("", "list the keys")
+        };
+        let call = |run: &str| {
+            live.runs.lock().unwrap().insert(run.into(), chat);
+            let caller = Caller {
+                run_id: run.into(),
+                depth: 0,
+            };
+            let (h, t) = (AppHarness(live.clone()), task.clone());
+            async move { h.delegate(&caller, &t).await }
+        };
+        for run in ["ro-plan", "ro-pilot", "own", "ro-chat"] {
+            live.hub.set_run_mode(run, Mode::Auto);
+        }
+        live.hub.set_run_plan("ro-plan");
+        live.hub.set_run_pilot("ro-pilot", true, &[]);
+        live.hub.set_run_codes_elsewhere("ro-chat");
+        for run in ["ro-plan", "ro-pilot"] {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), call(run))
+                .await
+                .expect("a refusal asks nobody")
+            {
+                Err(HarnessError::Failed(why)) => {
+                    assert_eq!(why, READ_ONLY_COMPUTER_REFUSED, "{run}")
+                }
+                other => panic!("{run}: {other:?}"),
+            }
+        }
+        // The runs that may hand work off reach the link itself: it, not the read-only hold, answers.
+        for run in ["own", "ro-chat"] {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), call(run))
+                .await
+                .expect("the link answers at once")
+            {
+                Err(HarnessError::Failed(why)) => {
+                    assert_eq!(why, "Peer chats are not running on this computer.", "{run}")
+                }
+                other => panic!("{run}: {other:?}"),
+            }
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
