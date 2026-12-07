@@ -10,6 +10,7 @@ use seq_peer::id::{Identity, KeyId};
 use seq_peer::mailbox::{self as mb, Drop, Item, Refusal, SignedList};
 use seq_peer::transport::{LinkStatus, Received, Route, Transport, TransportError, Wake};
 use seq_peer::wire::{Frame, SignedEnvelope};
+#[cfg(any(test, feature = "testing"))]
 use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;

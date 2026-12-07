@@ -9,17 +9,18 @@ import time
 
 d = pathlib.Path(os.environ["FAKE_SSH_DIR"])
 n = len(list(d.glob("argv.*")))
-(d / f"argv.{n}").write_text("\n".join(sys.argv[1:]) + "\n")
+# Bytes, not text: text mode records "\r\n" on Windows, which is not what Nova passed or wrote.
+(d / f"argv.{n}").write_bytes(("\n".join(sys.argv[1:]) + "\n").encode())
 out = d / "stdout"
 if out.exists():
     while not (d / "ready").exists():
         time.sleep(0.01)
     sys.stdout.write(out.read_text())
     sys.stdout.flush()
-    line = sys.stdin.readline()
+    line = sys.stdin.buffer.readline()
     if not line:
         sys.exit(1)
-    (d / f"stdin.{n}").write_text(line)
+    (d / f"stdin.{n}").write_bytes(line)
 err = d / "stderr"
 if err.exists():
     sys.stderr.write(err.read_text())

@@ -198,7 +198,17 @@ fn a_pilots_own_step_runs_with_nobody_asked_whatever_the_default_permission(cx: 
         assert!(ended(), "the step ran to its end: {rows:?}");
         (asked, listed, rows)
     };
-    let ran = |rows: &[String]| rows.iter().any(|r| r.contains("ask 0 Bash: allow"));
+    // The reply streams in deltas that a slow machine can split anywhere (claude.rs joins them within 50 ms only).
+    let ran = |rows: &[String]| {
+        let said: String = (rows.iter())
+            .filter_map(|r| serde_json::from_str::<nova_data::sequence_core::AgentEvent>(r).ok())
+            .filter_map(|ev| match ev {
+                nova_data::sequence_core::AgentEvent::Text { delta } => Some(delta),
+                _ => None,
+            })
+            .collect();
+        said.contains("ask 0 Bash: allow")
+    };
 
     assert_eq!(cx.update(state).value("permissions"), crate::pages::settings::data::FULL_ACCESS_WORD, "a fresh profile starts on Full access");
     for on in [true, false] {
