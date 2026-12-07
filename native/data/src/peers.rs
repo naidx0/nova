@@ -697,6 +697,8 @@ pub struct Status {
     pub host_key: String,
     /// Where a chat that ended with "host_moved" went: that computer's key.
     pub moved_to: String,
+    /// The name of the team owner whose computer the move to the person's picked host waits on; empty when none waits.
+    pub move_waiting: String,
 }
 
 fn status_of(s: &Value) -> Status {
@@ -711,6 +713,7 @@ fn status_of(s: &Value) -> Status {
         ended: s["ended"]["why"].as_str().unwrap_or_default().into(),
         host_key: s["host_key"].as_str().unwrap_or_default().into(),
         moved_to: s["ended"]["host"].as_str().filter(|_| s["ended"]["why"] == "host_moved").unwrap_or_default().into(),
+        move_waiting: s["move_waiting"]["on"].as_str().unwrap_or_default().into(),
     }
 }
 
@@ -1440,5 +1443,8 @@ mod tests {
         let moved = status_of(&json!({ "role": "host", "host_key": "aa", "ended": { "why": "host_moved", "host": "bb" } }));
         assert_eq!((moved.host_key.as_str(), moved.moved_to.as_str()), ("aa", "bb"), "the chat went to computer bb");
         assert_eq!(status_of(&json!({ "ended": { "why": "deleted", "host": "bb" } })).moved_to, "", "only a move names where");
+        let waits = status_of(&json!({ "role": "host", "move_waiting": { "on": "Bo" } }));
+        assert_eq!(waits.move_waiting, "Bo", "the team owner whose computer the move waits on");
+        assert_eq!(status_of(&json!({ "role": "host", "move_waiting": null })).move_waiting, "", "nothing waits");
     }
 }
