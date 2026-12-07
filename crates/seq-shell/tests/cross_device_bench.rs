@@ -1,5 +1,5 @@
-//! Deterministic cross-device benchmark over the real seq-peer and seq-shell paths (in-process transport only,
-//! no real network or accounts).
+//! Cross-device benchmark over the real seq-peer and seq-shell paths (in-process transport only, no real network or
+//! accounts). Its times are wall clock and move with the machine's load; say the load with any number quoted.
 //!
 //! Measures:
 //!   (a) connect: link to watch ready and first delta delivered;
@@ -8,8 +8,9 @@
 //!   (d) catch-up: watcher offline while 2,000 deltas happen, then reconnects: time, wire bytes, and whether the host
 //!       replayed individual batches or sent a compact snapshot.
 //!
-//! Run filtered:
-//!   cargo nextest run --locked -p seq-shell --test shell_suite -E 'test(cross_device_bench)' --no-capture
+//! Without `SEQ_BENCH` (the test suite) the live stream in (b) is 50 deltas and D2 has 600 text deltas, so the run
+//! stays short; the numbers to quote come from the full run:
+//!   SEQ_BENCH=1 cargo nextest run --locked -p seq-shell --test shell_suite -E 'test(cross_device_bench)' --no-capture
 use seq_peer::code::Code;
 use seq_peer::codes::RedeemStep;
 use seq_peer::id::{Identity, KeyId};
@@ -618,8 +619,9 @@ async fn cross_device_bench_env_live() {
         "BENCH env connect: pair={pair_ms:.2} ms watch_ready={connect_watch_ms:.2} ms first_delta={connect_first_ms:.2} ms host_wire={c_tx_b} B ({c_tx_f} f) watcher_wire={w_tx_b} B ({w_tx_f} f)"
     );
 
-    // (b) Per-delta latency and wire overhead: 600 deltas paced at 5 ms (~200 tok/s).
-    let n_deltas = 600usize;
+    // (b) Per-delta latency and wire overhead: 600 deltas paced at 5 ms (~200 tok/s); 50 in the test suite.
+    let full = std::env::var_os("SEQ_BENCH").is_some();
+    let n_deltas = if full { 600 } else { 50 };
     // Wait briefly for any initial shell/first-delta acks to settle, then snapshot counters.
     tokio::time::sleep(Duration::from_millis(60)).await;
     studio.wire.reset();
@@ -642,7 +644,7 @@ async fn cross_device_bench_env_live() {
         tx.send(AgentEvent::Text { delta: chunk }).await.unwrap();
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    until("all 600 deltas delivered", || {
+    until("all deltas delivered", || {
         win.text_after_last_done(lc) == expected_b
     })
     .await;
@@ -661,7 +663,7 @@ async fn cross_device_bench_env_live() {
             idx += 1;
         }
     }
-    assert_eq!(lat_ms.len(), n_deltas, "measured all 600 deltas");
+    assert_eq!(lat_ms.len(), n_deltas, "measured every delta");
     let (p50, p95, p99, max_ms) = (
         pct(&lat_ms, 0.50),
         pct(&lat_ms, 0.95),
@@ -674,7 +676,7 @@ async fn cross_device_bench_env_live() {
     let bytes_per_delta = wire_tx_b as f64 / n_deltas as f64;
     let overhead_bytes = wire_tx_b.saturating_sub(payload_bytes as u64);
     println!(
-        "BENCH env stream(600 deltas, 5ms pacing): wall={stream_total_ms:.1} ms p50={p50:.2} ms p95={p95:.2} ms p99={p99:.2} ms max={max_ms:.2} ms | payload={payload_bytes} B plain_json={plain_b} B wire_tx={wire_tx_b} B ({wire_tx_f} f, {push_f} pushes, {push_batches} batches, {push_snaps} snaps) wire_ack={ack_tx_b} B ({ack_tx_f} f) | wire/delta={bytes_per_delta:.1} B framing_overhead={overhead_bytes} B ({:.2}x)",
+        "BENCH env stream({n_deltas} deltas, 5ms pacing): wall={stream_total_ms:.1} ms p50={p50:.2} ms p95={p95:.2} ms p99={p99:.2} ms max={max_ms:.2} ms | payload={payload_bytes} B plain_json={plain_b} B wire_tx={wire_tx_b} B ({wire_tx_f} f, {push_f} pushes, {push_batches} batches, {push_snaps} snaps) wire_ack={ack_tx_b} B ({ack_tx_f} f) | wire/delta={bytes_per_delta:.1} B framing_overhead={overhead_bytes} B ({:.2}x)",
         wire_tx_b as f64 / payload_bytes as f64
     );
 
@@ -695,7 +697,7 @@ async fn cross_device_bench_env_live() {
     let last_off_marker = "off-099 ";
     until("host stored offline deltas", || {
         let s = studio.store.lock().unwrap();
-        s.messages(t, 0, 100)
+        s.messages(t, 0, 20)
             .unwrap()
             .iter()
             .any(|m| m.body.contains(last_off_marker))
@@ -753,7 +755,7 @@ async fn cross_device_bench_env_live() {
     }
     until("host stored D1 deltas", || {
         let s = studio.store.lock().unwrap();
-        s.messages(t, 0, 500)
+        s.messages(t, 0, 20)
             .unwrap()
             .iter()
             .any(|m| m.body.contains("d1-1999 sleep chunk "))
@@ -773,7 +775,8 @@ async fn cross_device_bench_env_live() {
         "BENCH env catchup D1(2000 deltas / 200 steps): time={d1_ms:.2} ms mode={d1_mode} payload={d1_payload} B plain={d1_plain_b} B wire={d1_wire_b} B ({d1_wire_f} f, {d1_pushes} pushes, {d1_batches} batches, {d1_snaps} snaps)"
     );
 
-    // Sub-case D2: 2,000 text deltas + 600 step boundaries (~601 batches, above keep=512).
+    // Sub-case D2: 2,000 text deltas (600 in the test suite) + 600 step boundaries (~601 batches, above keep=512).
+    let d2_n = if full { 2000 } else { 600 };
     net.cut(laptop.key, studio.key);
     until("watcher off for D2", || {
         watch_env.live_status(lc).as_deref() == Some(OFF)
@@ -781,7 +784,7 @@ async fn cross_device_bench_env_live() {
     .await;
     let mut want_d2 = want_d1.clone();
     let mut d2_payload = 0usize;
-    for i in 0..2000usize {
+    for i in 0..d2_n {
         let chunk = format!("d2-{i:04} sleep chunk ");
         d2_payload += chunk.len();
         want_d2.push_str(&chunk);
@@ -792,10 +795,10 @@ async fn cross_device_bench_env_live() {
     }
     until("host stored D2 deltas", || {
         let s = studio.store.lock().unwrap();
-        s.messages(t, 0, 2000)
+        s.messages(t, 0, 20)
             .unwrap()
             .iter()
-            .any(|m| m.body.contains("d2-1999 sleep chunk "))
+            .any(|m| m.body.contains(&format!("d2-{:04} sleep chunk ", d2_n - 1)))
     })
     .await;
     studio.wire.reset();
@@ -811,7 +814,7 @@ async fn cross_device_bench_env_live() {
     let (d2_plain_b, d2_pushes, d2_batches, d2_snaps) = inspect_env_pushes(&studio.tap, tap_d2);
     let d2_mode = if d2_snaps > 0 { "snapshot" } else { "batches" };
     println!(
-        "BENCH env catchup D2(2000 deltas / 600 steps): time={d2_ms:.2} ms mode={d2_mode} payload={d2_payload} B plain={d2_plain_b} B wire={d2_wire_b} B ({d2_wire_f} f, {d2_pushes} pushes, {d2_batches} batches, {d2_snaps} snaps)"
+        "BENCH env catchup D2({d2_n} deltas / 600 steps): time={d2_ms:.2} ms mode={d2_mode} payload={d2_payload} B plain={d2_plain_b} B wire={d2_wire_b} B ({d2_wire_f} f, {d2_pushes} pushes, {d2_batches} batches, {d2_snaps} snaps)"
     );
 
     tx.send(AgentEvent::Done {
