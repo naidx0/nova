@@ -1804,4 +1804,43 @@ mod tests {
         let home = nova.read_with(cx, |n, _| n.model.nav.iter().find(|i| i.route == Route::Home).and_then(|i| i.meta.clone()).map(|m| m.to_string()));
         assert_eq!(home.as_deref(), Some("1"), "coalesced burst still reflects latest waiting count");
     }
+
+    /// A send's turn writes under the writer store (a first message can sweep the whole log first, 0.3 to 2 s on a
+    /// 7,000-row store); the turn's events rebuild the sidebar on the main thread meanwhile. Its reads go to the UI
+    /// reader, so the rebuild (`sidebar` and the menu's `apply`, as `follow_data` runs them) never waits on the writer.
+    #[gpui::test]
+    fn the_sidebar_rebuilds_while_the_writer_lock_is_held(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("sidebar-off-writer"), cx));
+        cx.executor().allow_parking();
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let t = api.create_thread("Launch".into(), "claude".into(), None, None, None).unwrap();
+        {
+            let s = api.store.lock().unwrap();
+            let m: Teammate = nova_data::serde_json::from_value(nova_data::serde_json::json!({ "id": "ada", "name": "Ada", "agent": "claude" })).unwrap();
+            s.put_teammate(&m).unwrap();
+            s.set_thread_settled(t, true, 1).unwrap();
+        }
+        api.teammate_dm("ada".into(), None).unwrap();
+        api.chat_create("g1".into(), "Crew".into()).unwrap();
+        let before = sidebar(&api);
+        assert!(before.direct.iter().any(|d| d.name.as_ref() == "Ada"), "the specimen lists its Pilot");
+        // The writer, held as a long write holds it, for up to 3 s; let go once the rebuild is done.
+        let store = api.store.clone();
+        let (held, rx) = std::sync::mpsc::channel();
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let h = std::thread::spawn(move || {
+            let _s = store.lock().unwrap();
+            held.send(()).unwrap();
+            let _ = wait.recv_timeout(std::time::Duration::from_secs(3));
+        });
+        rx.recv().unwrap();
+        let at = std::time::Instant::now();
+        let mut model = sidebar(&api);
+        cx.update(|cx| crate::pages::foundations::sidebar_menu::apply(&mut model, cx));
+        let took = at.elapsed().as_millis();
+        let _ = done.send(());
+        h.join().unwrap();
+        assert!(took < 1500, "the sidebar rebuild waited {took} ms on the held writer store");
+        assert_eq!(model.direct.len(), before.direct.len(), "and read the same rows");
+    }
 }
