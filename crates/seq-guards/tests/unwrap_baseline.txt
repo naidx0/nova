@@ -7,7 +7,7 @@
 8 crates/seq-shell/src/browser/cdp.rs
 22 crates/seq-shell/src/browser/chrome.rs
 7 crates/seq-shell/src/browser/page.rs
-57 crates/seq-shell/src/chat.rs
+56 crates/seq-shell/src/chat.rs
 2 crates/seq-shell/src/check_fix.rs
 1 crates/seq-shell/src/cli_job.rs
 74 crates/seq-shell/src/commands.rs
