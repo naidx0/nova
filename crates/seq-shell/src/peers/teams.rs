@@ -247,7 +247,8 @@ impl Machine {
     /// A chain arrived: kept only if it checks out whole, is run by its sender (or by whoever runs the chain held here
     /// or the host a team code came from, handing over its move to a new host), has this machine in it, and extends the
     /// chain this machine has (a shorter, forked or rewritten chain is refused). A first chain comes from the host a
-    /// team code came from, or from whoever that host moved the team to: the code's host countersigned part of it.
+    /// team code came from, and the code's host signed part of it; the social layer hands on a chain from the host it
+    /// moved the team to only when that is a key this machine already knows.
     pub(crate) fn on_team_chain(&mut self, from: KeyId, entries: Vec<seq_peer::team::Signed>) {
         let Ok(log) = TeamLog::from_entries(&entries) else {
             return;
