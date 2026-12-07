@@ -4619,11 +4619,7 @@ in the team: only it appends to the chain. Once the new host said it takes the c
 keeps a request (`host_move::PlaceAsk`, `team_place_asks` in its peer state, so it outlives a restart) and sends the
 team host the team op `move_host` naming the new host (`SocialFrame::TeamRequest`, signed by this computer's key as any
 teammate's change), signed again each time it goes (a team host takes a request only while it is recent): at once, then
-10 s later, then twice as long each time up to 5 minutes, and only while the team host is online and its chain said it
-takes such a move: the team's chain frame (`SocialFrame::Team`) carries `place_moves: true` from a team host of this
-build, and this computer keeps the last word of each host (`team_place_hosts` in its peer state). An older team host's
-chain says nothing: it would apply the move and never send the chain to the computer the place left, so it is never
-asked, and the chat stays where it runs with `move_waiting` naming that person. The team host appends it
+10 s later, then twice as long each time up to 5 minutes, and only while the team host is online. The team host appends it
 and still counts the computer the place left a teammate for 30 days from the move, sending it the chain meanwhile, so a
 chain lost on the way or missed while this computer was down comes again (`Team::moved`, the newest 16 keys of the 30
 days before the last move; `Social::set_moved_from`, set by the team host's tick: past the 30 days, or once that key was

@@ -78,8 +78,6 @@ const TEAM_DONE: &str = "host_team_moves_done";
 
 /// Where this computer keeps its requests to move the person's place in teams other people run, by team.
 pub(crate) const ASKS: &str = "team_place_asks";
-/// Where this computer keeps the team hosts that said they take a place move ([`Machine::place_hosts`]).
-pub(crate) const PLACE_HOSTS: &str = "team_place_hosts";
 /// Longest wait between two requests to a team host that does not take one.
 const ASK_MAX_MS: i64 = 5 * 60_000;
 
@@ -284,23 +282,18 @@ impl Machine {
         (mine && waits).then_some(host)
     }
 
-    /// A team host this computer may ask now: online, and its chain said it takes a place move (an older build would
-    /// apply it and never tell this computer, leaving the team on a computer its chat does not run on).
-    fn may_ask(&self, host: &KeyId) -> bool {
-        self.social.is_online(host) && self.place_hosts.contains(host)
-    }
-
-    /// When a request is due next to a team host this computer may ask (a host coming online, or its chain, wakes the
-    /// pump anyway).
+    /// When a request is due next to a team host that is online (a host coming online wakes the pump anyway).
     pub(crate) fn place_asks_deadline(&self) -> Option<i64> {
         (self.place_asks.iter())
-            .filter(|(tid, a)| (self.place_ask_host(tid, a.to)).is_some_and(|h| self.may_ask(&h)))
+            .filter(|(tid, a)| {
+                self.place_ask_host(tid, a.to)
+                    .is_some_and(|h| self.social.is_online(&h))
+            })
             .map(|(_, a)| a.next_at)
             .min()
     }
 
-    /// Send each request that is due to its team host when it may be asked ([`Machine::may_ask`]), signed now (a host
-    /// takes a request only while it is recent),
+    /// Send each request that is due to its team host, signed now (a host takes a request only while it is recent),
     /// and forget the ones that no longer stand: the team names `to` now (the chat moves), or the host or the chat
     /// changed. Each wait is twice the one before, up to [`ASK_MAX_MS`].
     pub(crate) fn place_asks_tick(&mut self, now: i64) {
@@ -313,7 +306,7 @@ impl Machine {
             let Some(host) = self.place_ask_host(tid, a.to) else {
                 return false;
             };
-            if now >= a.next_at && self.may_ask(&host) {
+            if now >= a.next_at && self.social.is_online(&host) {
                 let op = TeamOp::MoveHost { key: a.to };
                 sends.push((host, TeamLog::request(&self.id, tid, op, now)));
                 a.next_at = now + (EVERY_MS << a.tries.min(5)).min(ASK_MAX_MS);

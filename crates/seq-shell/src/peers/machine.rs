@@ -427,9 +427,6 @@ pub struct Machine {
     /// Requests to the hosts of teams other people run to move this person's place to the host it picked, by team
     /// (`peers/host_move.rs`).
     pub(crate) place_asks: BTreeMap<String, super::host_move::PlaceAsk>,
-    /// Team hosts whose chain said they take a teammate's place move (`SocialFrame::Team`'s `place_moves`), as last
-    /// heard from each.
-    pub(crate) place_hosts: HashSet<KeyId>,
     /// Workspace invites sent and received (`peers/ws_invites.rs`), when each owed frame last went, and which of
     /// the friends owed one were online at the last tick.
     pub(crate) ws: super::ws_invites::WsBook,
@@ -725,7 +722,6 @@ impl Machine {
             team_dir: HashMap::new(),
             team_sent: HashMap::new(),
             place_asks: BTreeMap::new(),
-            place_hosts: HashSet::new(),
             ws: Default::default(),
             ws_sent: HashMap::new(),
             ws_online: HashSet::new(),
@@ -843,10 +839,6 @@ impl Machine {
         self.place_asks = self
             .db
             .get(super::host_move::ASKS)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        self.place_hosts = (self.db.get(super::host_move::PLACE_HOSTS))
             .ok()
             .flatten()
             .unwrap_or_default();
@@ -3223,11 +3215,7 @@ impl Machine {
                     let friends = self.social.friends().to_vec();
                     let _ = self.save("friends", &friends);
                 }
-                SocialEvent::Team {
-                    from,
-                    entries,
-                    place_moves,
-                } => self.on_team_chain(from, entries, place_moves),
+                SocialEvent::Team { from, entries } => self.on_team_chain(from, entries),
                 SocialEvent::TeamRequest { from, request } => {
                     self.on_team_request(from, request, now)
                 }

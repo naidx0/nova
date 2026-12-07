@@ -270,33 +270,11 @@ impl Machine {
     /// chain this machine has (a shorter, forked or rewritten chain is refused). A first chain comes from the host a
     /// team code came from, and the code's host signed part of it; the social layer hands on a chain from the host it
     /// moved the team to only when that is a key this machine already knows.
-    pub(crate) fn on_team_chain(
-        &mut self,
-        from: KeyId,
-        entries: Vec<seq_peer::team::Signed>,
-        place_moves: bool,
-    ) {
+    pub(crate) fn on_team_chain(&mut self, from: KeyId, entries: Vec<seq_peer::team::Signed>) {
         let Ok(log) = TeamLog::from_entries(&entries) else {
             return;
         };
         let t = log.team();
-        // What the team's host said of itself: whether this computer may ask it to move this person's place. Kept, so
-        // a restart need not wait for its next chain.
-        if t.owner().is_some_and(|o| o.key == from) {
-            let changed = match place_moves {
-                true => self.place_hosts.insert(from),
-                false => self.place_hosts.remove(&from),
-            };
-            let hosts = &self.place_hosts;
-            if changed {
-                if let Err(e) = self
-                    .db
-                    .write(|w| w.put(super::host_move::PLACE_HOSTS, hosts))
-                {
-                    self.note_error(e);
-                }
-            }
-        }
         let held = (self.teams.get(&t.id)).and_then(|l| l.team().owner().map(|o| o.key));
         let waited = self.expected_teams.get(&t.id).copied();
         let ran = |k: KeyId| entries.iter().any(|e| e.key == k);
