@@ -53,11 +53,13 @@ fn tick_once(
     .map_err(|e| e.to_string())
 }
 
-/// How long `cli_job` sleeps before looking again: until the next 6 h check is due, or 60 s when deferred.
+/// How long `cli_job` sleeps before looking again: until the next 6 h check is due, capped at 1 h so a
+/// deferred pass or a clock jump cannot strand it, or 60 s when deferred.
 fn next_sleep_ms(clis: &Clis, now: i64) -> u64 {
     const MIN_MS: i64 = 60_000;
+    const MAX_MS: i64 = 60 * 60 * 1000;
     clis.next_due_ms(now)
-        .map(|ms| ms.clamp(MIN_MS, seq_clis::CHECK_EVERY_MS) as u64)
+        .map(|ms| ms.clamp(MIN_MS, MAX_MS) as u64)
         .unwrap_or(MIN_MS as u64)
 }
 
@@ -176,17 +178,18 @@ mod tests {
         assert_eq!(scans.get(), 2, "six hours on it scans again");
     }
 
-    /// After a completed check, the CLI update thread sleeps until the next check is due rather than waking every 60 s.
+    /// After a completed check, the CLI update thread sleeps at most 1 h rather than the full 6 h until
+    /// the next check is due, so a deferred pass or clock jump cannot strand it.
     #[test]
-    fn cli_job_sleeps_until_next_check_after_completed_pass() {
+    fn cli_job_sleeps_at_most_one_hour_after_completed_pass() {
         let clis = Clis::memory().unwrap();
         let t = 1_800_000_000_000;
         let scan = || vec![install("claude", "2.1.300")];
         assert!(tick_once(&clis, scan, &FakeHttp, &Idle, t, |_| {}).unwrap());
         let wait = next_sleep_ms(&clis, t + 1_000);
         assert!(
-            wait >= (seq_clis::CHECK_EVERY_MS - 60_000) as u64,
-            "expected sleep near 6 h after a completed pass, got {wait} ms"
+            wait >= (60 * 60 * 1000 - 60_000) as u64 && wait <= 60 * 60 * 1000,
+            "expected sleep capped at 1 h after a completed pass, got {wait} ms"
         );
     }
 }
