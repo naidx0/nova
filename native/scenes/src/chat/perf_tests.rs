@@ -316,6 +316,47 @@ fn a_streaming_frame_builds_each_drawn_row_once(cx: &mut TestAppContext) {
     }
 }
 
+/// The list's height still follows a short thread's rows when a frame skips its height pass (council 102w and 104r):
+/// while a reply streams into a short thread, every frame either keeps the first post exactly where it started or, once
+/// the talk overflows, keeps the newest row on the foot. A list sized by last frame's rows ran a frame behind them and
+/// pushed the talk up by the newest line.
+#[gpui::test]
+fn a_short_thread_growing_by_a_stream_stays_top_aligned(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+    });
+    let (view, cx): (Entity<ThreadView>, _) = cx.add_window_view(move |_, cx| {
+        let mut v = ThreadView::new(data::source(cx).thread("site-launch"), cx);
+        v.set_items(vec![Item::message(Who::priya(), "11:42", spans("Message 0")), Item::message(Who::me(), "11:42", spans("Message 1"))]);
+        v
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    for _ in 0..3 {
+        frame(cx);
+    }
+    let rows = cx.debug_bounds("thread-rows").expect("the thread's body");
+    let top = f32::from(cx.debug_bounds("msg-mark-0").expect("the first post's face").top() - rows.top());
+    assert!(top <= 64.0, "control: a short thread starts at the top: {top} px under the body's top");
+    let (mut top_frames, mut foot_frames) = (0, 0);
+    for i in 0..120 {
+        cx.update(|_, cx| view.update(cx, |v, cx| v.bench_text(&format!("A line of the reply, word {i}.\n\n"), cx)));
+        frame(cx);
+        let rows = cx.debug_bounds("thread-rows").expect("the thread's body");
+        let last = view.read_with(cx, |v, _| v.model.items.len() - 1);
+        let newest = cx.debug_bounds(Box::leak(format!("msg-row-{last}").into_boxed_str())).expect("the streaming reply is drawn");
+        let at_top = cx.debug_bounds("msg-mark-0").is_some_and(|f| (f32::from(f.top() - rows.top()) - top).abs() <= 0.5);
+        let on_foot = f32::from(rows.bottom() - newest.bottom()) <= 48.0;
+        // The list is as tall as its rows: the newest is drawn whole, not cut by a list a line short.
+        let list = view.read_with(cx, |v, _| v.list.viewport_bounds());
+        let whole = newest.bottom() <= list.bottom() + gpui::px(0.5);
+        assert!((at_top && whole) || on_foot, "delta {i}: the talk neither starts at the top whole nor ends on the foot: newest {newest:?} in the list {list:?} in {rows:?}");
+        top_frames += usize::from(at_top && !on_foot);
+        foot_frames += usize::from(on_foot && !at_top);
+    }
+    assert!(top_frames > 0 && foot_frames > 0, "control: the reply grew from a short thread into a long one ({top_frames} short frames, {foot_frames} long)");
+}
+
 /// The per-frame tail scans (the docked question, a waiting approval, the rate-limit shelf) read the thread's last
 /// turn, back to the person's newest send, not the whole thread: a send answers the docked question, declines a
 /// waiting approval and supersedes a scheduled resume, so nothing they look for lies above it.

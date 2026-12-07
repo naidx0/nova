@@ -244,6 +244,20 @@ own. Locked by `native/app/tests/nested_pump.rs` (`window_display_change`).
 
 **Dropping it.** With the Windows patch above.
 
+### An Infer list lays its rows out once a frame
+
+**What changes.** `src/elements/list.rs`: in `ListSizingBehavior::Infer`, `request_layout` skips its `layout_items` pass
+when the rows measured last frame already fill the height the list had then (`infer_width` keeps the widest row of the
+last pass it ran). The list is that tall either way, and `prepaint` lays the visible rows out as before.
+
+**Why.** Plan A1: the chat's list is Infer (a short thread reads from the top, a long one fills the body), so every
+frame built each visible row twice, once to size the list and once to paint it, and a streaming reply paid that per
+token. A short thread still runs both passes, so its height follows its rows. Locked by
+`native/scenes/src/chat/perf_tests.rs` (`a_streaming_frame_builds_each_drawn_row_once`) and the chat view's short and
+long thread tests.
+
+**Dropping it.** When upstream's Infer list stops laying out in `request_layout`, or the chat leaves Infer.
+
 ## gpui-pre-scheduler 0.3.11 (patched)
 
 Upstream: `gpui-pre-scheduler` 0.3.11 on crates.io, Zed's `scheduler` at zed@f816e1f (Apache-2.0,

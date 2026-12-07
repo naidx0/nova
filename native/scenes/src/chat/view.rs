@@ -2505,17 +2505,14 @@ impl ThreadView {
     }
 
     /// The waiting approval card the person is looking at, and its tag: the newest, nearest the composer (PR 1261:
-    /// never an older Ship card above it).
+    /// never an older Ship card above it). Only the last turn's: a send declines the card that waits.
     fn shown_approval(&self) -> Option<(usize, SharedString)> {
         let ask = nova_data::sequence_core::threadtools::ASK_TAG;
-        self.model.items.iter().enumerate().rev().find_map(|(ix, i)| {
-            items::touched();
-            match i {
-                Item::PilotLine {
-                    question: Some(q), ..
-                } if q.picked.is_none() && (is_approval_id(&q.other) || (q.other.starts_with(ask) && items::is_approval(q))) => Some((ix, q.other.clone())),
-                _ => None,
-            }
+        items::last_turn(&self.model.items).find_map(|(ix, i)| match i {
+            Item::PilotLine {
+                question: Some(q), ..
+            } if q.picked.is_none() && (is_approval_id(&q.other) || (q.other.starts_with(ask) && items::is_approval(q))) => Some((ix, q.other.clone())),
+            _ => None,
         })
     }
 
@@ -2678,13 +2675,10 @@ impl ThreadView {
     }
 
     /// The open question the person is asked now (approvals and walk-away cards keep their pills in the timeline): the
-    /// newest unanswered one, the paged one when a turn asked several.
+    /// newest unanswered one of the last turn (a send answers the docked one), the paged one when a turn asked several.
     pub(crate) fn open_question(&self) -> Option<usize> {
-        let open = |i: usize| {
-            items::touched();
-            matches!(&self.model.items[i], Item::PilotLine { question: Some(q), .. } if q.picked.is_none() && !items::is_approval(q) && !super::leave::is_card(q))
-        };
-        let last = (0..self.model.items.len()).rev().find(|&i| open(i))?;
+        let open = |i: usize| matches!(&self.model.items[i], Item::PilotLine { question: Some(q), .. } if q.picked.is_none() && !items::is_approval(q) && !super::leave::is_card(q));
+        let last = items::last_turn(&self.model.items).map(|(i, _)| i).find(|&i| open(i))?;
         Some(
             items::questions(&self.model.items, last)
                 .and_then(|r| self.shown_question(&r))
@@ -3773,7 +3767,8 @@ impl Render for ThreadView {
         let docked = self.docked_question();
         self.sync_box_ask(docked, cx);
         let approval_open = self.approval_open();
-        let solo = items::one_voice(&self.model.items);
+        // Only a coding thread or one drawn as turns reads `solo` (a lean reply's name line).
+        let solo = (self.coding || self.turns) && items::one_voice(&self.model.items);
         let first_run_live = crate::pages::foundations::first_run::active_on_thread(self.real_thread(), cx);
         // The run ended with this chat open: the guide is let go, and its chat is a real chat from here.
         if self.setup && !first_run_live && crate::pages::foundations::first_run::retired_on_thread(self.real_thread(), cx) {

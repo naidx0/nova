@@ -73,6 +73,8 @@ struct StateInner {
     measuring_behavior: ListMeasuringBehavior,
     item_measurement_ready: Option<Box<dyn Fn(usize, &App) -> bool>>,
     follow_state: FollowState,
+    /// The widest row the last Infer height pass laid out, kept for a frame that skips that pass.
+    infer_width: Pixels,
 }
 
 #[derive(Clone, Copy)]
@@ -325,6 +327,7 @@ impl ListState {
             measuring_behavior: ListMeasuringBehavior::default(),
             item_measurement_ready: None,
             follow_state: FollowState::default(),
+            infer_width: px(0.),
         })));
         state.splice(0..0, item_count);
         state
@@ -1492,15 +1495,22 @@ impl Element for List {
                         window.rem_size(),
                     );
 
-                    let layout_response = state.layout_items(
-                        None,
-                        available_height,
-                        &padding,
-                        &mut self.render_item,
-                        window,
-                        cx,
-                    );
-                    let max_element_width = layout_response.max_item_width;
+                    // The rows measured last frame already fill the height the list had: it stays that tall
+                    // whatever this frame's rows measure, so prepaint lays the visible rows out once instead of twice.
+                    let fills = state.last_layout_bounds.is_some()
+                        && state.items.summary().height >= available_height;
+                    if !fills {
+                        let layout_response = state.layout_items(
+                            None,
+                            available_height,
+                            &padding,
+                            &mut self.render_item,
+                            window,
+                            cx,
+                        );
+                        state.infer_width = layout_response.max_item_width;
+                    }
+                    let max_element_width = state.infer_width;
 
                     let summary = state.items.summary();
                     let total_height = summary.height;
