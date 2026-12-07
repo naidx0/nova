@@ -6,7 +6,7 @@
 pub fn decode(bytes: &[u8]) -> Option<image::DynamicImage> {
     #[cfg(target_os = "macos")]
     if matches!(image::guess_format(bytes), Ok(image::ImageFormat::Gif | image::ImageFormat::WebP)) {
-        let first = gpui::decode_with_system(bytes)?.into_iter().next()?;
+        let first = gpui::decode_first_with_system(bytes)?;
         return Some(image::DynamicImage::ImageRgba8(first.into_buffer()));
     }
     image::load_from_memory(bytes).ok()
