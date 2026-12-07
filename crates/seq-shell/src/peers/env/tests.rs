@@ -536,3 +536,84 @@ fn a_hosted_chat_moves_to_the_host_over_the_channel_in_parts() {
     assert_eq!(moved, HostState::Retired { host: studio.key });
     assert_eq!(state(&studio), Some((HostState::Active, head)));
 }
+
+/// The person runs a team on the laptop and hosts a chat in it there. The studio becomes the host: the chat goes there
+/// over this channel with the team's chain, then the person's place in the team (and with it the team host) goes too,
+/// the laptop handing the chain over, and from then on the studio changes the team and the laptop does not.
+#[test]
+fn a_team_chat_moves_to_the_host_over_the_channel_with_its_team() {
+    use seq_peer::team::TeamRole;
+    use seq_peer::HostState;
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    for p in [&laptop, &studio] {
+        p.peers
+            .with_quiet(|m| {
+                m.acknowledge(now_ms())?;
+                m.set_device_host(Some(studio.key));
+                Ok(())
+            })
+            .unwrap();
+    }
+    let mode = sequence_core::approval::Mode::Ask;
+    laptop
+        .peers
+        .with(|m| {
+            m.team_create("acme", "Acme", now_ms())?;
+            m.host_chat("c1", "Docs", None, &[], mode, Some("acme"), now_ms())?;
+            for i in 0..40 {
+                let text = format!("note {i} for the team");
+                m.with_host("c1", |s, sink| s.local_text(&text, &[], sink, now_ms()))?
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let due = laptop.peers.with_quiet(|m| Ok(m.host_moves())).unwrap();
+    assert_eq!(due, vec![("c1".to_string(), studio.key)]);
+    let here = start(&laptop);
+    let _there = start(&studio);
+    crate::peers::host_move::move_hosts(&laptop.peers, &mut |to, method, args| {
+        here.call(to, method, args, WAIT)
+    });
+    let state = |p: &Pc| {
+        p.peers
+            .with_quiet(|m| Ok(m.hosted("c1").map(|s| (s.state().clone(), s.head()))))
+            .unwrap()
+    };
+    let (moved, head) = state(&laptop).unwrap();
+    assert_eq!(moved, HostState::Retired { host: studio.key });
+    assert_eq!(state(&studio), Some((HostState::Active, head)));
+    // The studio holds the team and runs it, and its chat has the team as it stands; the laptop is out of it.
+    let role = |p: &Pc| {
+        p.peers
+            .with_quiet(|m| Ok(m.team_view().map(|v| v["me"].clone())))
+            .unwrap()
+    };
+    for _ in 0..500 {
+        if role(&studio) == Some(json!("owner")) {
+            break;
+        }
+        for p in [&laptop, &studio] {
+            p.peers.with_quiet(|m| m.pump(now_ms())).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(role(&studio), Some(json!("owner")));
+    assert_eq!(role(&laptop), None);
+    let in_chat = (studio.peers)
+        .with_quiet(|m| Ok(m.hosted("c1").unwrap().team_role(&studio.key)))
+        .unwrap();
+    assert_eq!(in_chat, Some(TeamRole::Owner));
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    assert!(
+        laptop.peers.with(|m| m.team_op(&rename, now_ms())).is_err(),
+        "the laptop no longer changes the team"
+    );
+    studio.peers.with(|m| m.team_op(&rename, now_ms())).unwrap();
+    let name = (studio.peers)
+        .with_quiet(|m| Ok(m.team_view().unwrap()["name"].clone()))
+        .unwrap();
+    assert_eq!(name, "Acme Inc");
+}

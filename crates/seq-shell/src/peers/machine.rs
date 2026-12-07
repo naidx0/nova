@@ -378,6 +378,8 @@ pub struct Machine {
     hosted: BTreeMap<String, Hosted>,
     joined: BTreeMap<String, Joined>,
     pub(crate) teams: BTreeMap<String, TeamLog>,
+    /// The chains changed since they were stored: the next store keeps them, in one write with the chats.
+    pub(crate) teams_dirty: bool,
     pub(crate) invitations: Vec<ChatInvitation>,
     /// The owner's override of a person's tier here (`set_tier`, Nov 24): it wins over trusted and guest in every chat.
     pub(crate) tiers: BTreeMap<KeyId, seq_peer::Inbound>,
@@ -683,6 +685,7 @@ impl Machine {
             hosted: BTreeMap::new(),
             joined: BTreeMap::new(),
             teams: BTreeMap::new(),
+            teams_dirty: false,
             invitations: vec![],
             tiers: BTreeMap::new(),
             allowed: HashSet::new(),
@@ -799,6 +802,8 @@ impl Machine {
                 self.social.add_friend(f);
             }
         }
+        // After the devices: a team whose owner's place moved from here to another of them keeps its people here.
+        self.load_devices(now)?;
         let teams: BTreeMap<String, Vec<seq_peer::team::Signed>> =
             self.db.get("teams")?.unwrap_or_default();
         for (tid, entries) in teams {
@@ -810,7 +815,6 @@ impl Machine {
                 _ => self.note_error(format!("the saved team {tid} does not verify")),
             }
         }
-        self.load_devices(now)?;
         self.load_ws();
         // A thread map or a sync place that does not read is set aside: runs and the sync go on from empty.
         let _ = super::github_link::kept::<BTreeMap<String, i64>>(self, "threads");
@@ -3544,10 +3548,12 @@ impl Machine {
             });
         }
         let asks_dirty = self.device_asks_dirty();
-        if changes.is_empty() && !asks_dirty && !self.queued_dirty {
+        if changes.is_empty() && !asks_dirty && !self.queued_dirty && !self.teams_dirty {
             self.clean();
             return Ok(());
         }
+        let teams: Option<BTreeMap<&String, &[seq_peer::team::Signed]>> = (self.teams_dirty)
+            .then(|| (self.teams.iter()).map(|(k, l)| (k, l.entries())).collect());
         let asks = self.device_asks_snapshot();
         let (queued, begun, queued_dirty) = (&self.queued, &self.begun, self.queued_dirty);
         let placed = &self.placed;
@@ -3565,8 +3571,12 @@ impl Machine {
             if asks_dirty {
                 t.put("device_asks", &asks)?;
             }
+            if let Some(teams) = &teams {
+                t.put("teams", teams)?;
+            }
             Ok(())
         })?;
+        self.teams_dirty = false;
         for c in changes {
             if let Some(h) = self.hosted.get_mut(&c.chat) {
                 h.saved = c.saved;

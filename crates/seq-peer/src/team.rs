@@ -20,7 +20,8 @@
 //! The team's state is a chain of entries. Each request is signed by the person who makes it; the team owner's
 //! machine (the team host) checks it, orders it and countersigns it together with the hash of the entry before.
 //! Every machine replays the chain from its first entry and reaches the same state, re-checking every request against
-//! the roles at that point, so the team host can order and refuse requests but never forge one.
+//! the roles at that point, so the team host can order and refuse requests but never forge one. A person's place moves
+//! to another of their own computers by [`TeamOp::MoveHost`]; the owner's takes the team host with it.
 use crate::consent::{Consent, ConsentError};
 use crate::id::{hex, sha256_hex, unhex, verify, Identity, KeyId};
 use crate::roster::{invite_hash, permitted, Action, Denied, Role};
@@ -211,6 +212,10 @@ pub struct Team {
     /// Hashes of open enrollment invites (rebuilt by replaying the chain; not part of the shown state).
     #[serde(skip)]
     invites: Vec<TeamInvite>,
+    /// When the team host last moved to another of the owner's computers ([`TeamOp::MoveHost`] by the owner), by the
+    /// chain's clock (rebuilt by replaying the chain; not part of the shown state).
+    #[serde(skip)]
+    pub host_moved_at: Option<i64>,
 }
 
 /// A request to change the team. The actor is always the person whose machine key signed it.
@@ -246,6 +251,12 @@ pub enum TeamOp {
     },
     Transfer {
         to: String,
+    },
+    /// The signer's place moves to another of their own computers (the host they picked): `key` speaks for them in the
+    /// team from now on, and the old key for nobody. When the owner moves, the team host moves with them: the entries
+    /// after this one are countersigned by `key`. Never onto a key someone in the team has, nor one removed from it.
+    MoveHost {
+        key: KeyId,
     },
     Rename {
         name: String,
@@ -293,6 +304,11 @@ pub enum TeamChange {
     OwnerTransferred {
         from: String,
         to: String,
+    },
+    /// Person `id`'s place moved to their computer `key` ([`TeamOp::MoveHost`]).
+    HostMoved {
+        id: String,
+        key: KeyId,
     },
     Renamed {
         name: String,
@@ -364,6 +380,7 @@ impl Team {
             defaults: TeamDefaults::default(),
             bots: vec![],
             invites: vec![],
+            host_moved_at: None,
         }
     }
 
@@ -488,6 +505,23 @@ impl Team {
                 vec![TeamChange::OwnerTransferred {
                     from: me.id,
                     to: to.clone(),
+                }]
+            }
+            TeamOp::MoveHost { key } => {
+                if *key == me.key || self.removed.contains(key) {
+                    return Err(Denied::BadRequest);
+                }
+                if self.person_by_key(key).is_some() {
+                    return Err(Denied::AlreadyMember);
+                }
+                // Not a removal: the person stays, so the old key does not join `removed`.
+                self.person_mut(&me.id).key = *key;
+                if me.role == TeamRole::Owner {
+                    self.host_moved_at = Some(now);
+                }
+                vec![TeamChange::HostMoved {
+                    id: me.id,
+                    key: *key,
                 }]
             }
             TeamOp::Rename { name } => {
@@ -1470,6 +1504,81 @@ mod tests {
         );
         let copy = TeamLog::from_entries(log.entries()).unwrap();
         assert_eq!(copy.team(), log.team());
+    }
+
+    #[test]
+    fn a_place_moves_to_another_computer_and_the_team_host_moves_with_the_owner() {
+        let alex = Identity::from_seed(&[1; 32]);
+        let ana = Identity::from_seed(&[2; 32]);
+        let rae = Identity::from_seed(&[3; 32]);
+        let (alex2, ana2) = (
+            Identity::from_seed(&[11; 32]),
+            Identity::from_seed(&[12; 32]),
+        );
+        let c = Consent::acknowledge(&alex, 1);
+        let mut log = TeamLog::create(&alex, &c, "acme", "Acme", "alex", "Alex", 1).unwrap();
+        enroll_member(&mut log, &alex, &ana, "ana", "Ana", "code-1", 2);
+        enroll_member(&mut log, &alex, &rae, "rae", "Rae", "code-2", 4);
+        let rm = TeamOp::Remove {
+            member_id: "rae".into(),
+        };
+        log.append(&alex, &TeamLog::request(&alex, "acme", rm, 6), 6)
+            .unwrap();
+        let move_to = |by: &Identity, to: &Identity, at| {
+            TeamLog::request(by, "acme", TeamOp::MoveHost { key: to.key() }, at)
+        };
+        // Never onto a key someone in the team has, the key it has, or a key removed from the team.
+        for (to, why) in [
+            (&alex, Denied::AlreadyMember),
+            (&ana, Denied::BadRequest),
+            (&rae, Denied::BadRequest),
+        ] {
+            assert_eq!(
+                log.clone().append(&alex, &move_to(&ana, to, 7), 7).err(),
+                Some(TeamError::Denied(why))
+            );
+        }
+        // A member's place moves: her new key is her, with her role, and her old key changes nothing.
+        let (_, ch) = log.append(&alex, &move_to(&ana, &ana2, 7), 7).unwrap();
+        assert_eq!(
+            ch,
+            vec![TeamChange::HostMoved {
+                id: "ana".into(),
+                key: ana2.key()
+            }]
+        );
+        assert_eq!(log.team().role_of(&ana2.key()), Some(TeamRole::Member));
+        assert_eq!(log.team().removed, vec![rae.key()], "nobody left the team");
+        assert_eq!(log.team().host_moved_at, None, "the team host stays");
+        let leave = |by: &Identity| TeamLog::request(by, "acme", TeamOp::Leave, 8);
+        assert_eq!(
+            log.clone().append(&alex, &leave(&ana), 8).err(),
+            Some(TeamError::Denied(Denied::NotATeamMember))
+        );
+        // The owner moves: the move is the old host's last entry, the next ones are the new key's.
+        log.append(&alex, &move_to(&alex, &alex2, 8), 8).unwrap();
+        assert_eq!(log.team().host_moved_at, Some(8));
+        assert_eq!(
+            log.clone().append(&alex, &leave(&ana2), 9).err(),
+            Some(TeamError::NotTheHost)
+        );
+        let mut replica = TeamLog::from_entries(log.entries()).unwrap();
+        let entry = TeamEntry {
+            team: "acme".into(),
+            index: log.entries().len() as u64,
+            prev: log.head().into(),
+            at: 9,
+            request: leave(&ana2),
+        };
+        let body = crate::json_to_string(&entry).unwrap();
+        let by_old = Signed::make(&alex, ENTRY_DOMAIN, body.clone());
+        assert_eq!(replica.accept(&by_old).err(), Some(TeamError::NotTheHost));
+        replica
+            .accept(&Signed::make(&alex2, ENTRY_DOMAIN, body))
+            .unwrap();
+        log.append(&alex2, &leave(&ana2), 9).unwrap();
+        assert_eq!(replica.team(), log.team());
+        assert_eq!(TeamLog::from_entries(log.entries()).unwrap(), log);
     }
 
     #[test]
