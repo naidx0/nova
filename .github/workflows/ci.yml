@@ -40,7 +40,6 @@ concurrency:
 # for a desk, not a fresh runner.
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: "--cfg diag_rebuild"
   # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::,
   # whose imports keep this machine's peer key; a Linux runner has no Secret Service). They run on macOS alone; Linux
   # runs every other one. A change to a module these tests name runs them too (scripts/ci-changes.mjs).
@@ -347,7 +346,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         with:
-          drive-size: 60GB
+          drive-size: 25GB
           workspace-copy: true
           trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -488,7 +487,7 @@ jobs:
       # The build runs on a Dev Drive (ReFS, trusted, so Defender does not scan every object file), a copy of the checkout.
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         with:
-          drive-size: 60GB
+          drive-size: 25GB
           workspace-copy: true
           trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -511,12 +510,6 @@ jobs:
           restore-keys: |
             native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
             native-${{ runner.os }}-
-      - name: DIAG disk after-restore
-        if: always()
-        shell: pwsh
-        run: |
-          Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Name -in 'C','D','E' } | ForEach-Object { '{0}: used {1:N1} GB free {2:N1} GB' -f $_.Name, ($_.Used/1GB), ($_.Free/1GB) }
-          '{0:N1} GB target' -f ((Get-ChildItem -Recurse -Force "$env:DEV_DRIVE_WORKSPACE\native\target" -File | Measure-Object Length -Sum).Sum/1GB)
       - name: date the unchanged sources back
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: node scripts/ci-mtimes.mjs restore native/target
@@ -532,12 +525,6 @@ jobs:
           cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
           test -f native/target/debug/sequence.exe
           node scripts/ci-mtimes.mjs stamp native/target
-      - name: DIAG disk after-build
-        if: always()
-        shell: pwsh
-        run: |
-          Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Name -in 'C','D','E' } | ForEach-Object { '{0}: used {1:N1} GB free {2:N1} GB' -f $_.Name, ($_.Used/1GB), ($_.Free/1GB) }
-          '{0:N1} GB target' -f ((Get-ChildItem -Recurse -Force "$env:DEV_DRIVE_WORKSPACE\native\target" -File | Measure-Object Length -Sum).Sum/1GB)
       # On main the native clippy runs here too, before the save, so the target native-clippy restores carries its build.
       - name: clippy (native), so main's target carries it
         if: github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
@@ -566,7 +553,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         with:
-          drive-size: 60GB
+          drive-size: 25GB
           workspace-copy: true
           trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable

@@ -60,7 +60,7 @@ jobs:
           fetch-depth: 2
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         with:
-          drive-size: 60GB
+          drive-size: 25GB
           workspace-copy: true
           trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
