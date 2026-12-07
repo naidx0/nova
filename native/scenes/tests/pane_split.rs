@@ -114,6 +114,10 @@ fn reopening_the_pane_slides_it_in(cx: &mut TestAppContext) {
     let close = vcx.debug_bounds("pane-close").expect("the pane's close");
     vcx.simulate_click(close.center(), Modifiers::none());
     frames(vcx);
+    // Contract change (B1 fluid motion): closing slides the pane out on the drawer token, where it was cut in one
+    // frame; the slide runs out before the shut page is read.
+    nova_kit::motion::run_out();
+    frames(vcx);
     assert!(vcx.debug_bounds("pane-chat").is_none(), "shut");
     // Contract change (the </> header button is dropped, Code is in the + menu): the pane opens again from the + menu's pick.
     let plus = vcx.debug_bounds("hdr-panels").expect("the +");

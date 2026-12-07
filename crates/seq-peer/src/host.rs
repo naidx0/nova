@@ -26,7 +26,7 @@ use crate::prompt::{
     RunSettings,
 };
 use crate::read::{ReadReply, ReadWant};
-use crate::roster::{permitted, Access, Action, Change, Denied, MemberOp, Roster};
+use crate::roster::{permitted, Access, Action, Change, Denied, MemberOp, OwnerStep, Roster};
 use crate::stream::{
     Accepted, Flow, Out, PeerOutcome, StreamConfig, StreamCursor, StreamReceiver, Streamer,
 };
@@ -3888,6 +3888,147 @@ impl HostSession {
         true
     }
 
+    /// Whether the kept log holds any move of this chat from `from` to this computer's key. Not the owner's `earlier`
+    /// keys: those name every computer that ever ran the chat, not only the ones that moved it here.
+    pub fn ever_took_over_from(&self, from: &KeyId) -> bool {
+        let me = self.key();
+        self.log.iter().any(|k| {
+            let bytes = String::from_utf8_lossy(&k.bytes);
+            open_saved(&bytes, &me, &self.roster.chat_id, k.seq)
+                .ok()
+                .flatten()
+                .and_then(|inner| inner.verify().ok())
+                .is_some_and(|o| {
+                    o.key == *from
+                        && matches!(
+                            o.payload.frame,
+                            Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me
+                        )
+                })
+        })
+    }
+
+    /// Whether an incoming move from `from` continues this copy: every overlapping entry is the same signed inner
+    /// entry at the same number. Current entries the caller has trimmed do not block it. With no overlap, only a retired copy may move back, and only
+    /// from the computer it moved to or when the incoming owner (`roster`) took that key at this copy's own move: an
+    /// older fork that ran past the kept log never passed through it.
+    pub fn takeover_continues(&self, from: &KeyId, roster: &Roster, log: &[SavedEntry]) -> bool {
+        let me = self.key();
+        let chat = &self.roster.chat_id;
+        let mut incoming = BTreeMap::new();
+        for e in log {
+            let Ok(Some(inner)) = open_saved(&e.entry, from, chat, e.seq) else {
+                return false;
+            };
+            incoming.insert(e.seq, inner);
+        }
+        // The oldest incoming entry, in whatever order the save lists them.
+        let Some(first) = log.iter().map(|e| e.seq).min() else {
+            return false;
+        };
+        if !self.log.iter().any(|k| k.seq >= first) {
+            let HostState::Retired { host } = &self.state else {
+                return false;
+            };
+            // This copy's move: the held one is not in the log yet.
+            let at = self.head + u64::from(self.moving.is_some());
+            return host == from
+                || roster.owner().is_some_and(|o| {
+                    (o.key == *host && o.key_from == at)
+                        || o.earlier.iter().any(|e| e.key == *host && e.from == at)
+                });
+        }
+        self.log.iter().filter(|k| k.seq >= first).all(|k| {
+            let Some(next) = incoming.get(&k.seq) else {
+                return false;
+            };
+            let bytes = String::from_utf8_lossy(&k.bytes);
+            let Ok(Some(current)) = open_saved(&bytes, &me, chat, k.seq) else {
+                return false;
+            };
+            &current == next
+        })
+    }
+
+    /// Whether this copy took the very move `log` ends with already, and has gone on or moved on since: `from`'s move
+    /// to this computer, the same signed entry at the same number, with every entry both keep the same. When this copy
+    /// has trimmed that entry, the owner's ranges here show `from` handing the chat to this key at that number.
+    pub fn took_move(&self, from: &KeyId, log: &[SavedEntry]) -> bool {
+        let me = self.key();
+        let chat = &self.roster.chat_id;
+        let mut incoming = BTreeMap::new();
+        for e in log {
+            let Ok(Some(inner)) = open_saved(&e.entry, from, chat, e.seq) else {
+                return false;
+            };
+            incoming.insert(e.seq, inner);
+        }
+        let Some((&at, last)) = incoming.last_key_value() else {
+            return false;
+        };
+        let moved_here = (last.clone()).verify().ok().is_some_and(|o| {
+            o.key == *from
+                && matches!(
+                    o.payload.frame,
+                    Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me
+                )
+        });
+        if !moved_here || self.head < at {
+            return false;
+        }
+        let mut kept = false;
+        for k in &self.log {
+            let Some(next) = incoming.get(&k.seq) else {
+                continue;
+            };
+            let bytes = String::from_utf8_lossy(&k.bytes);
+            if open_saved(&bytes, &me, chat, k.seq).ok().flatten().as_ref() != Some(next) {
+                return false;
+            }
+            kept |= k.seq == at;
+        }
+        kept || self.roster.owner().is_some_and(|o| {
+            o.earlier.iter().any(|e| e.key == *from && e.until == at)
+                && ((o.key == me && o.key_from == at)
+                    || o.earlier.iter().any(|e| e.key == me && e.from == at))
+        })
+    }
+
+    /// Whether this chat is a copy taken by move ([`HostSession::take_over`]) from `from` that no member ever followed
+    /// and that has sequenced nothing past the move: safe to drop only when `from` took that move back.
+    pub fn stale_takeover_from(&self, from: &KeyId) -> bool {
+        let me = self.key();
+        if self.state != HostState::Active
+            || *from == me
+            || self.head == 0
+            || self.roster.owner().map(|o| o.key) != Some(me)
+            || !self.runs.is_empty()
+            || !self.inbound.is_empty()
+            || !self.uploads.is_empty()
+            || self
+                .peers
+                .values()
+                .any(|p| p.online || p.acked >= self.head)
+        {
+            return false;
+        }
+        let Some(last) = self.log.back().filter(|k| k.seq == self.head) else {
+            return false;
+        };
+        let bytes = String::from_utf8_lossy(&last.bytes);
+        open_saved(&bytes, &me, &self.roster.chat_id, self.head)
+            .ok()
+            .flatten()
+            .and_then(|inner| inner.verify().ok())
+            .is_some_and(|o| {
+                o.key == *from
+                    && matches!(
+                        o.payload.frame,
+                        Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me
+                    )
+            })
+    }
+
     /// The owner's own note for the chat's shared brain: sealed like a member's, ordered into the same log.
     /// `uid` is the sender's own id (an outbox row's, say): a retried send materializes once.
     pub fn send_team_note(
@@ -4427,7 +4568,8 @@ impl HostSession {
         log.sort_by_key(|e| e.seq);
         let skip = log.len().saturating_sub(LOG_KEEP);
         let mut kept = VecDeque::new();
-        let mut artifacts = HashMap::new();
+        let mut artifact_metas: Vec<(KeyId, BlobMeta, u64)> = Vec::new();
+        let mut owner_steps: Vec<OwnerStep> = Vec::new();
         let mut own_seq = saved.own_seq;
         let mut next: HashMap<KeyId, u64> = HashMap::new();
         let mut dated: Vec<(KeyId, u64, i64)> = Vec::new();
@@ -4466,22 +4608,23 @@ impl HostSession {
                         // The numbers its earlier membership used are not this one's: it starts at 1 again (822).
                         next.remove(&k);
                     }
+                    match op {
+                        MemberOp::MoveHost { key, .. } => {
+                            owner_steps.push(OwnerStep::Move {
+                                seq: e.seq,
+                                from: o.key,
+                                to: *key,
+                            });
+                        }
+                        MemberOp::Transfer { .. } => {
+                            owner_steps.push(OwnerStep::Transfer { seq: e.seq });
+                        }
+                        _ => {}
+                    }
                 }
                 if let Frame::ArtifactMeta { meta } = &o.payload.frame {
                     if blob::validate_meta(meta).is_ok() {
-                        // The owner's own file, shared from this computer or, before a move here, from an earlier one.
-                        let owners = o.key == me
-                            || (saved.roster.person(&saved.person))
-                                .is_some_and(|p| p.spoke_with(&o.key, e.seq));
-                        artifacts.insert(
-                            meta.hash.clone(),
-                            (
-                                meta.clone(),
-                                e.seq,
-                                owners && meta.from == saved.person,
-                                o.key,
-                            ),
-                        );
+                        artifact_metas.push((o.key, meta.clone(), e.seq));
                     }
                 }
                 if o.payload.frame.sequenced() && o.payload.seq > 0 {
@@ -4512,6 +4655,21 @@ impl HostSession {
             }
             _ => {}
         }
+        let first_seq = kept.front().map(|k| k.seq);
+        let mut roster = saved.roster;
+        if saved.moving.is_none() {
+            roster.rebuild_earlier(saved.head, first_seq, &owner_steps);
+        }
+        let mut artifacts = HashMap::new();
+        for (key, meta, seq) in artifact_metas {
+            // The owner's own file, shared from this computer or, before a move here, from an earlier one.
+            let owners = key == me
+                || (roster.person(&saved.person)).is_some_and(|p| p.spoke_with(&key, seq));
+            artifacts.insert(
+                meta.hash.clone(),
+                (meta.clone(), seq, owners && meta.from == saved.person, key),
+            );
+        }
         let mut rosters: Vec<(u64, Roster)> = saved
             .rosters
             .into_iter()
@@ -4519,7 +4677,11 @@ impl HostSession {
             .collect();
         rosters.sort_by_key(|(h, _)| *h);
         if rosters.is_empty() {
-            rosters.push((saved.head, saved.roster.clone()));
+            rosters.push((saved.head, roster.clone()));
+        } else {
+            for (h, r) in &mut rosters {
+                r.rebuild_earlier(*h, first_seq, &owner_steps);
+            }
         }
         let mut peers = HashMap::new();
         for p in saved.peers {
@@ -4550,7 +4712,7 @@ impl HostSession {
         for (k, seq, at) in dated {
             let admitted = admits.get(&k).copied().unwrap_or(0);
             match peers.get_mut(&k) {
-                Some(p) if seq > admitted && saved.roster.person_by_key(&k).is_some() => {
+                Some(p) if seq > admitted && roster.person_by_key(&k).is_some() => {
                     p.latest_at = Some(p.latest_at.map_or(at, |l| l.max(at)));
                 }
                 _ => {
@@ -4563,7 +4725,7 @@ impl HostSession {
         // from the kept roster snapshots (859); one they do not show either counts as now: fail closed. So does one
         // that is not the last kept entry letting that key in (1008): a save with a hole in its snapshots (a removal's
         // missing) reads two memberships as one, and its start is the first join.
-        for person in &saved.roster.people {
+        for person in &roster.people {
             if person.key != me && peers.get(&person.key).is_none_or(|p| p.joined_at == 0) {
                 let admitted = admits.get(&person.key);
                 if let Some(h) = joined_by(&rosters, &person.key).filter(|h| admitted == Some(h)) {
@@ -4578,12 +4740,12 @@ impl HostSession {
         }
         // Only members and people the host is waiting for keep a peer state.
         peers.retain(|k, _| {
-            saved.roster.person_by_key(k).is_some() || saved.access.iter().any(|a| a.key == *k)
+            roster.person_by_key(k).is_some() || saved.access.iter().any(|a| a.key == *k)
         });
         let mut s = HostSession::open(
             id,
             consent,
-            ChatSpec::new(&chat, &saved.roster.title, &saved.person, ""),
+            ChatSpec::new(&chat, &roster.title, &saved.person, ""),
             saved.policy,
             now,
         )
@@ -4591,7 +4753,7 @@ impl HostSession {
             OpenError::Consent(c) => RestoreError::Consent(c),
             OpenError::Team(_) => RestoreError::NotOurs,
         })?;
-        s.roster = saved.roster;
+        s.roster = roster;
         s.own_seq = own_seq;
         s.log = kept;
         s.artifacts = artifacts;

@@ -144,6 +144,10 @@ impl Refusal {
 /// What a computer answers from.
 pub trait Serve {
     fn call(&self, method: &str, args: &Value) -> Result<Value, Refusal>;
+    /// Same as [`Serve::call`], with the authenticated circle computer `from` that asked.
+    fn call_from(&self, _from: KeyId, method: &str, args: &Value) -> Result<Value, Refusal> {
+        self.call(method, args)
+    }
 }
 
 /// What came back for a question.
@@ -534,7 +538,7 @@ impl Endpoint {
                         }
                         true => {
                             self.stats.served += 1;
-                            match serve.call(&method, &args) {
+                            match serve.call_from(from, &method, &args) {
                                 Ok(value) => Frame::Reply { id, value },
                                 Err(r) => Frame::Refused {
                                     id,

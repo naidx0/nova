@@ -792,6 +792,286 @@ fn a_held_move_stays_held_across_a_restart() {
     assert_eq!(w.peers[ana].s.host(), key(9), "told once released");
 }
 
+/// A chat moved by a previous build has no `earlier` keys or `key_from` in its saved roster or roster snapshots.
+/// Restoring it rebuilds the owner's missing `earlier` ranges from the `move_host` entries in the kept log, so friends
+/// paging history see the owner's messages and files from before the move, while each key still speaks only in the
+/// entries it held.
+#[test]
+fn restoring_a_chat_moved_by_an_older_build_rebuilds_earlier_keys_for_history() {
+    let mut w = World::new(Policy::default());
+    w.host
+        .local_text("said on the old computer", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.host
+        .share("plan.txt", "text/plain", b"the plan", None, w.now)
+        .unwrap();
+    let bo = w.add(3, "bo", "Bo");
+    w.peers[bo]
+        .s
+        .send_text("bo before the move", &[], w.now)
+        .unwrap();
+    w.settle();
+    w.move_host(9);
+    let move_seq = w.retired[0].0.head();
+    w.settle();
+    w.host
+        .local_text("said on the new computer", &[], &mut w.hsink, w.now)
+        .unwrap();
+    // Simulate a save written by the previous build: no `earlier`, no `key_from`, in roster or snapshots.
+    let mut saved = w.host.saved();
+    let log = w.host.log_after(0);
+    for r in std::iter::once(&mut saved.roster).chain(saved.rosters.iter_mut().map(|(_, r)| r)) {
+        for p in &mut r.people {
+            p.earlier.clear();
+            p.key_from = 0;
+        }
+    }
+    let id = Identity::from_seed(&[9; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    w.host = HostSession::restore(id, &consent, saved, log, w.now).unwrap();
+    let owner = w.host.roster().owner().unwrap();
+    assert_eq!(
+        owner.earlier,
+        [seq_peer::roster::EarlierKey {
+            key: key(1),
+            from: 0,
+            until: move_seq,
+        }]
+    );
+    assert_eq!(owner.key_from, move_seq);
+    assert!(!w.host.roster().spoke_for(&key(1), "alex", move_seq));
+    assert!(!w.host.roster().spoke_for(&key(9), "alex", move_seq - 1));
+    let plan_hash = seq_peer::blob::file_hash(b"the plan");
+    assert_eq!(
+        w.host.files_missing(),
+        std::slice::from_ref(&plan_hash),
+        "owner's pre-move file is recognized as the owner's"
+    );
+    w.host.take_file(b"the plan").unwrap();
+    assert_eq!(w.host.own_files().len(), 1);
+    let ana = w.add(2, "ana", "Ana");
+    let ev = w.peers[ana].s.take_events();
+    assert!(dropped(&ev).is_empty(), "{:?}", dropped(&ev));
+    assert_eq!(
+        past(&ev),
+        [
+            "said on the old computer",
+            "plan.txt",
+            "bo before the move",
+            "said on the new computer"
+        ]
+    );
+}
+
+/// Taking over a chat whose earlier move was made by a previous build (missing `earlier` and `key_from` in the shipped
+/// save) rebuilds every move in the kept log and narrows any over-wide range to what the log proves.
+#[test]
+fn taking_over_a_chat_moved_before_by_an_older_build_rebuilds_earlier_keys() {
+    let mut w = World::new(Policy::default());
+    w.host
+        .local_text("on first computer", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.move_host(9);
+    let m1 = w.retired[0].0.head();
+    w.host
+        .local_text("on second computer", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.host.move_host(key(8), None, w.now).unwrap();
+    let (mut saved, log) = w.host.move_save();
+    let m2 = saved.head;
+    // Simulate a save whose first move came from a previous build: key 9's earlier range was widened to 0..m2 and
+    // key 1 was missing completely.
+    for r in std::iter::once(&mut saved.roster).chain(saved.rosters.iter_mut().map(|(_, r)| r)) {
+        if let Some(o) = r.people.iter_mut().find(|p| p.id == "alex") {
+            o.earlier = if o.key == key(8) {
+                vec![seq_peer::roster::EarlierKey {
+                    key: key(9),
+                    from: 0,
+                    until: m2,
+                }]
+            } else {
+                vec![]
+            };
+            o.key_from = 0;
+        }
+    }
+    let id = Identity::from_seed(&[8; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    let took = HostSession::take_over(id, &consent, saved, log, w.now).unwrap();
+    let owner = took.roster().owner().unwrap();
+    assert_eq!(owner.key, key(8));
+    assert_eq!(owner.key_from, m2);
+    assert_eq!(
+        owner.earlier,
+        [
+            seq_peer::roster::EarlierKey {
+                key: key(1),
+                from: 0,
+                until: m1,
+            },
+            seq_peer::roster::EarlierKey {
+                key: key(9),
+                from: m1,
+                until: m2,
+            },
+        ]
+    );
+    assert!(took.roster().spoke_for(&key(1), "alex", m1 - 1));
+    assert!(!took.roster().spoke_for(&key(1), "alex", m1));
+    assert!(took.roster().spoke_for(&key(9), "alex", m1));
+    assert!(!took.roster().spoke_for(&key(9), "alex", m1 - 1));
+    assert!(!took.roster().spoke_for(&key(9), "alex", m2));
+    assert!(!took.roster().spoke_for(&key(8), "alex", m2 - 1));
+}
+
+/// Rebuilding `earlier` from a trimmed log never widens a range past the first kept entry, never invents a range when
+/// the move is the first kept entry, and preserves already-recorded narrower ranges from before the trim.
+#[test]
+fn rebuilding_earlier_from_a_trimmed_log_never_widens_past_what_the_log_proves() {
+    let mut w = World::new(Policy::default());
+    w.host
+        .local_text("first", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.move_host(9);
+    let m1 = w.retired[0].0.head();
+    w.host
+        .local_text("mid 1", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.host
+        .local_text("mid 2", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.move_host(8);
+    let m2 = w.retired[1].0.head();
+    w.host.local_text("last", &[], &mut w.hsink, w.now).unwrap();
+
+    let id = Identity::from_seed(&[8; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    let full_saved = w.host.saved();
+    let full_log = w.host.log_after(0);
+
+    // Case A: trimmed log starts at m1 + 2 (Move 1 scrolled off), roster has no earlier/key_from.
+    let first_kept = m1 + 2;
+    let trimmed: Vec<_> = full_log
+        .iter()
+        .filter(|e| e.seq >= first_kept)
+        .cloned()
+        .collect();
+    let mut old_saved = full_saved.clone();
+    for r in
+        std::iter::once(&mut old_saved.roster).chain(old_saved.rosters.iter_mut().map(|(_, r)| r))
+    {
+        for p in &mut r.people {
+            p.earlier.clear();
+            p.key_from = 0;
+        }
+    }
+    let restored =
+        HostSession::restore(id.clone(), &consent, old_saved, trimmed.clone(), w.now).unwrap();
+    let owner = restored.roster().owner().unwrap();
+    assert_eq!(owner.key_from, m2);
+    assert_eq!(
+        owner.earlier,
+        [seq_peer::roster::EarlierKey {
+            key: key(9),
+            from: first_kept,
+            until: m2,
+        }]
+    );
+    assert!(restored.roster().spoke_for(&key(9), "alex", first_kept));
+    assert!(
+        !restored.roster().spoke_for(&key(9), "alex", first_kept - 1),
+        "never widened before the first kept log entry"
+    );
+
+    // Case B: roster already has the full earlier ranges from the current build -> trimmed log preserves them.
+    let preserved =
+        HostSession::restore(id.clone(), &consent, full_saved.clone(), trimmed, w.now).unwrap();
+    assert_eq!(
+        preserved.roster().owner().unwrap().earlier,
+        full_saved.roster.owner().unwrap().earlier
+    );
+
+    // Case C: trimmed log starts AT m2 (no entries before m2) -> key_from = m2, no invented earlier range.
+    let at_move: Vec<_> = full_log.iter().filter(|e| e.seq >= m2).cloned().collect();
+    let mut bare = full_saved;
+    for r in std::iter::once(&mut bare.roster).chain(bare.rosters.iter_mut().map(|(_, r)| r)) {
+        for p in &mut r.people {
+            p.earlier.clear();
+            p.key_from = 0;
+        }
+    }
+    let at_m2 = HostSession::restore(id, &consent, bare, at_move, w.now).unwrap();
+    let owner = at_m2.roster().owner().unwrap();
+    assert_eq!(owner.key_from, m2);
+    assert!(owner.earlier.is_empty());
+}
+
+/// An ownership transfer (`Transfer`) stops the `MoveHost` chain: the previous owner's earlier keys never attach to the
+/// new owner.
+#[test]
+fn rebuilding_earlier_stops_at_an_ownership_transfer() {
+    let mut w = World::new(Policy::default());
+    w.host
+        .local_text("alice on 1", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.move_host(9);
+    let _bo = w.add(2, "bo", "Bo");
+    w.host
+        .local_op(MemberOp::Transfer { to: "bo".into() }, w.now)
+        .unwrap();
+    let transfer_seq = w.host.head();
+    // Simulate a chat hosted by Bo (key 2) after Transfer, who then moved to key 8 on an older build.
+    // Build the moved log cleanly by having Bo move key 2 -> key 8.
+    let mut saved = w.host.saved();
+    let mut log = w.host.log_after(0);
+    // Re-sign log as key 2 so Bo hosts after transfer, then Bo logs MoveHost to key 8.
+    let bo_id = Identity::from_seed(&[2; 32]);
+    let bo_consent = Consent::acknowledge(&bo_id, w.now);
+    for e in &mut log {
+        let p = SignedEnvelope::open(e.entry.as_bytes()).unwrap().payload;
+        e.entry = String::from_utf8(SignedEnvelope::seal(&bo_id, &p).unwrap().to_bytes()).unwrap();
+    }
+    saved.person = "bo".into();
+    saved.state = seq_peer::host::SavedState::Active;
+    let mut bo_host = HostSession::restore(bo_id, &bo_consent, saved, log, w.now).unwrap();
+    bo_host
+        .local_text("bo on 2", &[], &mut w.hsink, w.now)
+        .unwrap();
+    bo_host.move_host(key(8), None, w.now).unwrap();
+    let (mut moved_saved, moved_log) = bo_host.move_save();
+    let bo_move_seq = moved_saved.head;
+    for r in std::iter::once(&mut moved_saved.roster)
+        .chain(moved_saved.rosters.iter_mut().map(|(_, r)| r))
+    {
+        for p in &mut r.people {
+            p.earlier.clear();
+            p.key_from = 0;
+        }
+    }
+    let id8 = Identity::from_seed(&[8; 32]);
+    let consent8 = Consent::acknowledge(&id8, w.now);
+    let took = HostSession::take_over(id8, &consent8, moved_saved, moved_log, w.now).unwrap();
+    let owner = took.roster().owner().unwrap();
+    assert_eq!(owner.id, "bo");
+    assert_eq!(owner.key, key(8));
+    assert_eq!(owner.key_from, bo_move_seq);
+    assert_eq!(
+        owner.earlier,
+        [seq_peer::roster::EarlierKey {
+            key: key(2),
+            from: transfer_seq,
+            until: bo_move_seq,
+        }]
+    );
+    assert!(
+        !owner
+            .earlier
+            .iter()
+            .any(|e| e.key == key(1) || e.key == key(9)),
+        "Alice's keys never attach to Bo"
+    );
+}
+
 /// Only the owner's files ship with the move: a friend's files are on the friend's computer. Once the friend follows,
 /// the new host pulls every one of them again, past the few it pulls at once, and checks each as any upload, so the
 /// rest of the chat still gets them.

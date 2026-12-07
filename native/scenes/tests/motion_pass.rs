@@ -378,6 +378,42 @@ fn the_details_pane_slides_in_and_out_on_the_drawer(cx: &mut TestAppContext) {
     cx.update(|_, cx| cx.set_reduce_motion(false));
 }
 
+/// B1: closing the coding pane cut it away in one frame. It slides out to the right edge on the drawer token at its own
+/// width (it moves, it does not squeeze) as the chat widens behind it, then nothing asks for a frame. Under reduced
+/// motion it is gone at once.
+#[gpui::test]
+fn closing_the_coding_pane_slides_it_out(cx: &mut TestAppContext) {
+    let (_nova, cx, mut clk) = open(cx, Route::Thread("site-launch".into(), "signup-form".into()));
+    cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+    settle(cx, &mut clk);
+    let (tabs, chat) = (bounds(cx, "pane-tabs"), bounds(cx, "pane-chat"));
+    let t0 = clk;
+    click_frozen(cx, t0, "pane-close");
+    motion::set_virtual_now(Some(t0 + motion::ease::DRAWER.dur / 2));
+    next_frame(cx);
+    let mid = cx.debug_bounds("pane-tabs").expect("halfway out, the pane is still drawn");
+    assert!(frames(cx) > 0, "still sliding halfway through");
+    assert!(mid.left() > tabs.left() + px(20.), "it leaves towards the right edge: {mid:?} from {tabs:?}");
+    assert!(near(mid.size.width, tabs.size.width), "at its own width, it slides rather than squeezes: {mid:?} vs {tabs:?}");
+    let wide = bounds(cx, "pane-chat");
+    assert!(wide.size.width > chat.size.width + px(20.), "the chat widens behind it: {wide:?} from {chat:?}");
+    clk = t0 + motion::ease::DRAWER.dur;
+    settle(cx, &mut clk);
+    assert!(cx.debug_bounds("pane-tabs").is_none() && cx.debug_bounds("pane-chat").is_none(), "gone once it has slid out");
+    assert!(cx.debug_bounds("pane-closed-chat").is_some(), "the thread has the page back");
+
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    click_frozen(cx, clk, "hdr-panels");
+    click_frozen(cx, clk, "panels-changes");
+    settle(cx, &mut clk);
+    assert!(cx.debug_bounds("pane-tabs").is_some(), "control: open again");
+    click_frozen(cx, clk, "pane-close");
+    assert!(cx.debug_bounds("pane-tabs").is_none() && cx.debug_bounds("pane-closed-chat").is_some(), "less motion: gone on its first frame");
+    // The close button's hover wash still fades under reduced motion: the page comes to rest once it has.
+    settle(cx, &mut clk);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+}
+
 /// Round 2: the sidebar button shut and opened the sidebar in one frame. It slides on the drawer token, its rows laid
 /// out at full width (they move, they do not reflow).
 #[gpui::test]

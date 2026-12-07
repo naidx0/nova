@@ -19,7 +19,7 @@ use nova_kit::controls::{
     AreaStyle, Composer, ComposerConfig, ComposerEvent, TextArea, TextAreaEvent,
 };
 use nova_kit::icons::Mark;
-use nova_kit::motion::{self, ease, Glide, Transition, Tween};
+use nova_kit::motion::{self, ease, present, Glide, Transition, Tween};
 use nova_kit::units::radius;
 use nova_kit::{u, ActiveTheme, MarkState};
 
@@ -140,6 +140,11 @@ pub const SETUP_GUTTER: f32 = nova_kit::units::sp_12;
 /// Beside its open pane a thread stands the kit's 24 in from each side (16 elsewhere), so its words do not run up to
 /// the divider; the rows carry 16 of it themselves.
 pub const BESIDE_GUTTER: f32 = nova_kit::units::sp_12;
+/// The row a card's key names ([`items::card_key`]: `<row>:<what>`).
+fn card_row(key: &str) -> Option<usize> {
+    key.split(':').next()?.parse().ok()
+}
+
 /// The store a thread's draft is kept in: the person's data only (scenes and fixtures keep none), and never the demo.
 fn draft_api(key: &str, cx: &App) -> Option<std::sync::Arc<nova_data::Api>> {
     (key != super::demo::VIEW_KEY)
@@ -1428,6 +1433,31 @@ impl ThreadView {
         self.autofocused = false;
     }
 
+    /// A pill's press: the thread glides down to its newest line on `ease::JUMP` and follows its tail once it lands. A long
+    /// way is cut to the last screen first, so the glide never shows more than a screen going by; under reduced motion it
+    /// lands at once.
+    pub(crate) fn jump_to_end(&mut self, cx: &mut Context<Self>) {
+        self.new_below = false;
+        self.new_count = 0;
+        self.scrolled_up = false;
+        self.rows.glide = Glide::default();
+        let off = f32::from(self.list.scroll_px_offset_for_scrollbar().y).abs();
+        let max = f32::from(self.list.max_offset_for_scrollbar().y);
+        let screen = f32::from(self.list.viewport_bounds().size.height);
+        let left = max - off;
+        if cx.reduce_motion() || motion::resting() || left <= 1.0 || screen <= 0.0 {
+            self.rows.jumping = false;
+            self.list.scroll_to_end();
+        } else {
+            if left > screen {
+                self.list.set_offset_from_scrollbar(gpui::point(px(0.), -px(max - screen)));
+            }
+            self.rows.glide.push_on(left.min(screen), ease::JUMP, false);
+            self.rows.jumping = true;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn follows_tail(&self) -> bool {
         self.list
             .is_scrolled_to_end()
@@ -2443,18 +2473,31 @@ impl ThreadView {
     /// Toggles a card's chevron state: folds a code card to one line or opens it again; pins an error card's raw
     /// detail open or shut (ux-08).
     pub fn toggle_card(&mut self, key: SharedString, cx: &mut Context<Self>) {
+        let ix = card_row(&key);
         if !self.folded_cards.remove(&key) {
             self.folded_cards.insert(key);
         }
-        self.list.remeasure();
+        self.changed_in_place(ix);
         cx.notify();
     }
 
     /// Closes an error or code card for this person (the thread's stored event stays).
     pub fn close_card(&mut self, key: SharedString, cx: &mut Context<Self>) {
+        let ix = card_row(&key);
         self.closed_cards.insert(key);
-        self.list.remeasure();
+        self.changed_in_place(ix);
         cx.notify();
+    }
+
+    /// Row `ix` changed where it stands (a fold, a card, a command shown whole): the list measures that row again and the
+    /// reader stays where they were, part way down it included. A splice told the list the row was new, which put the
+    /// reader back at its top; measuring every row again cost the whole thread. `None`: a row it cannot name.
+    fn changed_in_place(&self, ix: Option<usize>) {
+        match ix {
+            Some(ix) if ix < self.list.item_count() => self.list.remeasure_items(ix..ix + 1),
+            Some(_) => {}
+            None => self.list.remeasure(),
+        }
     }
 
     /// Opens or folds a report back's details.
@@ -2462,9 +2505,7 @@ impl ThreadView {
         if !self.reports_open.remove(&ix) {
             self.reports_open.insert(ix);
         }
-        if ix < self.model.items.len() {
-            self.list.splice(ix..ix + 1, 1);
-        }
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -2479,7 +2520,7 @@ impl ThreadView {
             if let Some(Item::Message { work: Some(super::data::Work { collapsed, .. }), .. }) = self.model.items.get(ix) {
                 let open = items::run_open(*collapsed, self.run_held.get(&ix).copied(), true, self.run_going(ix));
                 self.run_held.insert(ix, !open);
-                self.list.splice(ix..ix + 1, 1);
+                self.changed_in_place(Some(ix));
                 cx.notify();
                 return;
             }
@@ -2493,7 +2534,7 @@ impl ThreadView {
         ) = self.model.items.get_mut(ix)
         {
             *collapsed = !*collapsed;
-            self.list.splice(ix..ix + 1, 1);
+            self.changed_in_place(Some(ix));
             cx.notify();
         }
     }
@@ -2609,7 +2650,7 @@ impl ThreadView {
         if !self.opened.remove(&ix) {
             self.opened.insert(ix);
         }
-        self.list.splice(ix..ix + 1, 1);
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -2739,7 +2780,7 @@ impl ThreadView {
         if !self.cmd_open.remove(&(ix, k)) {
             self.cmd_open.insert((ix, k));
         }
-        self.list.remeasure();
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -2751,7 +2792,7 @@ impl ThreadView {
         } else {
             self.fold_open.remove(&(ix, from));
         }
-        self.list.splice(ix..ix + 1, 1);
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -2759,7 +2800,7 @@ impl ThreadView {
         if !self.rail_open.remove(&ix) {
             self.rail_open.insert(ix);
         }
-        self.list.remeasure();
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -3796,6 +3837,9 @@ impl Render for ThreadView {
         }
         if more {
             window.request_animation_frame();
+        } else if std::mem::take(&mut self.rows.jumping) {
+            // The jump landed: exactly on the tail, following it from here.
+            self.list.scroll_to_end();
         }
         // "Load earlier": once the list has measured the kept row, it goes back to the y it had (1057).
         if let Some((k, y, left, bottom)) = self.keep_top.take() {
@@ -3861,11 +3905,12 @@ impl Render for ThreadView {
             }
             window.request_animation_frame();
         }
-        self.scrolled_up = self.forced.scroll_end || {
+        // A pill's jump on its way down is already back on the tail: the box opens and the pills go as it starts.
+        self.scrolled_up = !self.rows.jumping && (self.forced.scroll_end || {
             let off = f32::from(self.list.scroll_px_offset_for_scrollbar().y).abs();
             let max = f32::from(self.list.max_offset_for_scrollbar().y);
             max - off > SCROLL_END_SLACK && !self.follows_tail()
-        };
+        });
         // Scrolling up minimizes the chat box to its one-line pill: going
         // up the thread folds the box to its pill and coming back to the end opens it; focus and typing open it too.
         if self.scrolled_up != self.box_up {
@@ -4363,73 +4408,53 @@ impl Render for ThreadView {
                     .child(nova_kit::label(words, nova_kit::Role::QUESTION, t.text1).text_center()),
             );
         }
-        // New content below a reader who is up the thread: the "New messages" pill over the composer,
-        // in on the `arrive` spring (spec 4.6). Its jump lands them on the tail and it is gone.
-        if self.scrolled_up && !self.new_below && !empty {
-            let jump = cx.entity().downgrade();
-            root = root.child(
-                div()
-                    .debug_selector(|| "scroll-to-end".into())
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom(u(inset + nova_kit::units::sp_4))
-                    .flex()
-                    .justify_center()
-                    .child(scroll_end_pill(
-                        move |_, _, cx| {
-                            jump.update(cx, |v, cx| {
-                                v.scrolled_up = false;
-                                v.list.scroll_to_end();
-                                cx.notify();
-                            })
-                            .ok();
-                        },
-                        window,
-                        cx,
-                    )),
-            );
+        // The pills over the composer: the quiet Scroll to end for a reader up the thread, the "New messages" pill when
+        // new content lands below them (spec 4.6). Each rises in as it fades in and drops back as it fades out
+        // ([`present::PILL`]); one taking the other's place swaps at once, never both. A press glides the thread to its
+        // newest line ([`Self::jump_to_end`]) as the pill goes.
+        let reduce = cx.reduce_motion() || motion::resting();
+        let jumping = self.rows.jumping;
+        let want_end = self.scrolled_up && !self.new_below && !empty && !jumping;
+        let want_new = self.new_below && !empty && !jumping;
+        // Going, the pill keeps the words it showed: the count is already nothing once pressed or caught up.
+        if want_new {
+            self.rows.new_words = self.new_count;
         }
-        if self.new_below && !empty {
-            let tr = *self
-                .rows
-                .tail
-                .get_or_insert_with(|| Transition::spring(motion::spring::ARRIVE));
-            let p = tr.tick(window, cx);
+        let end_pose = pill_pose(&mut self.rows.end_pill, want_end, want_new, reduce, window);
+        let new_pose = pill_pose(&mut self.rows.new_pill, want_new, want_end, reduce, window);
+        let pill_at = |sel: &'static str, pose: present::Presence, pill: AnyElement| {
+            div()
+                .debug_selector(move || sel.into())
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(u(inset + nova_kit::units::sp_4))
+                .flex()
+                .justify_center()
+                .child(div().relative().top(u(pose.dy)).opacity(pose.alpha).child(pill))
+        };
+        if let Some(pose) = end_pose {
             let jump = cx.entity().downgrade();
-            let count = self.new_count;
-            root = root.child(
-                div()
-                    .debug_selector(|| "new-messages".into())
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom(u(inset + nova_kit::units::sp_4))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .relative()
-                            .top(u(tr.offset(RISE, cx)))
-                            .opacity(p.clamp(0.0, 1.0))
-                            .child(new_messages_pill(
-                                count,
-                                move |_, _, cx| {
-                                    jump.update(cx, |v, cx| {
-                                        v.new_below = false;
-                                        v.new_count = 0;
-                                        v.list.scroll_to_end();
-                                        cx.notify();
-                                    })
-                                    .ok();
-                                },
-                                window,
-                                cx,
-                            )),
-                    ),
+            let pill = scroll_end_pill(
+                move |_, _, cx| {
+                    jump.update(cx, |v, cx| v.jump_to_end(cx)).ok();
+                },
+                window,
+                cx,
             );
-        } else {
-            self.rows.tail = None;
+            root = root.child(pill_at("scroll-to-end", pose, pill.into_any_element()));
+        }
+        if let Some(pose) = new_pose {
+            let jump = cx.entity().downgrade();
+            let pill = new_messages_pill(
+                self.rows.new_words,
+                move |_, _, cx| {
+                    jump.update(cx, |v, cx| v.jump_to_end(cx)).ok();
+                },
+                window,
+                cx,
+            );
+            root = root.child(pill_at("new-messages", pose, pill.into_any_element()));
         }
         // Hover popovers draw once, above the list, at the bounds the item recorded when it painted.
         if let Some(el) = self.popovers(cx.entity(), cx) {
@@ -4647,8 +4672,13 @@ struct Rows {
     empty: Option<Transition>,
     /// The goal tray's visible height.
     tray: Option<Tween>,
-    /// The "New messages" pill's arrival (the `arrive` spring, spec 4.6).
-    tail: Option<Transition>,
+    /// The Scroll to end and New messages pills coming in and going ([`present::PILL`]); `None` until first drawn.
+    end_pill: Option<present::Appear>,
+    new_pill: Option<present::Appear>,
+    /// The count the New messages pill reads: the last it showed while wanted, kept as it fades out.
+    new_words: usize,
+    /// A pill's jump is gliding the thread down ([`ThreadView::jump_to_end`]): it follows the tail once it lands.
+    jumping: bool,
     /// A model-ask card Start or Cancel took away, fading out where it stood as a closed popover does.
     leaving: Option<(Item, ItemUi, gpui::Bounds<gpui::Pixels>, Transition)>,
     /// Where the model-ask card was last painted (its index and bounds): the list cannot say once it follows its tail.
@@ -4670,8 +4700,8 @@ impl Rows {
     }
 }
 
-/// How far (CSS px) a new message-class row rises into place (spec 4.6).
-const RISE: f32 = 8.0;
+/// How far (CSS px) a new message-class row rises into place (spec 4.6), as the pills over the chat box do.
+const RISE: f32 = present::ARRIVE_RISE;
 /// The person's own send rises less (spec 4.6: optimistic).
 const SENT_RISE: f32 = 4.0;
 /// The soft edge where the list meets the header once lines scroll up under it.
@@ -4727,6 +4757,29 @@ pub const SCROLL_END_SLACK: f32 = 160.0;
 /// The quiet pill's height and side inset: a step under the New messages pill (36 and 16), so the filled one reads first.
 const SCROLL_PILL_H: f32 = 32.0;
 const SCROLL_PILL_X: f32 = 14.0;
+
+/// A pill's pose this frame on [`present::PILL`]: coming in while `want`, cut at once when the `other` pill takes its
+/// place, else going; `None` once it has gone. Asks for frames only while it moves.
+fn pill_pose(slot: &mut Option<present::Appear>, want: bool, other: bool, reduce: bool, window: &mut Window) -> Option<present::Presence> {
+    let a = slot.get_or_insert_with(|| present::Appear::hidden(present::PILL));
+    if want {
+        if !a.is_shown() {
+            a.show(reduce);
+        }
+    } else if other {
+        if !a.gone() {
+            *a = present::Appear::hidden(present::PILL);
+        }
+    } else if a.is_shown() {
+        a.hide(reduce);
+    }
+    // Faded out, nothing of it shows: its drop's spring runs on unseen and asks for no frame.
+    if a.gone() {
+        return None;
+    }
+    a.tick(window);
+    Some(a.presence())
+}
 
 /// The quiet pill over the composer for a reader up the thread with nothing new below (T3 Code's ScrollToEndButton,
 /// MIT, T3 Tools Inc.): the composer's surface and hairline, secondary words, a down chevron. The ink pill stays the
@@ -4836,6 +4889,16 @@ impl ThreadView {
             move |_, hitbox, window, _| {
                 let view = view.clone();
                 window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
+                    // Any scroll of the reader's own during a pill's jump, a trackpad's included, stands: the jump and
+                    // the rest of its glide stop, so it neither lands them on the tail nor carries a notch on down.
+                    if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) {
+                        view.update(cx, |v, _| {
+                            if std::mem::take(&mut v.rows.jumping) {
+                                v.rows.glide = Glide::default();
+                            }
+                        })
+                        .ok();
+                    }
                     let ScrollDelta::Lines(l) = ev.delta else {
                         return;
                     };
@@ -6044,6 +6107,43 @@ mod tests {
         motion::set_virtual_now(Some(t0 + Duration::from_millis(ms)));
     }
 
+    /// A pill over the chat box going away fades on TOAST_OUT (100 ms) while its drop rides the POP_OUT spring (about
+    /// 235 ms): it asked for frames until the spring settled, with nothing of it on screen. Faded out, it asks for none.
+    #[gpui::test]
+    fn a_pill_faded_out_asks_for_no_frame(cx: &mut TestAppContext) {
+        struct Pill(Option<present::Appear>, bool);
+        impl Render for Pill {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let pose = pill_pose(&mut self.0, self.1, false, false, window);
+                div().size_full().children(pose.map(|p| div().debug_selector(|| "pill".into()).size(u(10.)).opacity(p.alpha)))
+            }
+        }
+        cx.update(nova_kit::theme::init);
+        let t0 = std::time::Instant::now();
+        at(t0, 0);
+        let (view, cx) = cx.add_window_view(|_, _| Pill(Some(present::Appear::shown(present::PILL)), true));
+        let asked = |cx: &mut VisualTestContext| cx.update(|w, cx| w.simulate_next_frame(cx));
+        frame(cx);
+        assert_eq!(asked(cx), 0, "control: in place, it asks for no frame");
+        view.update(cx, |p, cx| {
+            p.1 = false;
+            cx.notify();
+        });
+        frame(cx);
+        at(t0, 40);
+        frame(cx);
+        assert!(cx.debug_bounds("pill").is_some(), "control: part way out it is drawn");
+        assert!(asked(cx) > 0, "control: fading, it asks for frames");
+        at(t0, ease::TOAST_OUT.dur.as_millis() as u64 + 10);
+        frame(cx);
+        assert!(cx.debug_bounds("pill").is_none(), "faded out, it is not drawn");
+        // The frame the last moving draw asked for, delivered; then this draw's own ask is read.
+        asked(cx);
+        frame(cx);
+        assert_eq!(asked(cx), 0, "and asks for no frame while its drop's spring runs on unseen");
+        motion::set_virtual_now(None);
+    }
+
     /// A frame the platform delivers for a view that asked for one (`request_animation_frame` notifies it).
     fn tick(view: &Entity<ThreadView>, cx: &mut VisualTestContext) {
         cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
@@ -6861,6 +6961,10 @@ mod tests {
         cx.simulate_mouse_move(pill.center(), None, gpui::Modifiers::none());
         cx.simulate_click(pill.center(), gpui::Modifiers::none());
         frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
+        frame(cx);
         frame(cx);
         assert!(view.read_with(cx, |v, _| v.follows_tail()), "the pill lands the reader on the tail");
         assert!(cx.debug_bounds("scroll-to-end-pill").is_none(), "and goes");
@@ -7020,6 +7124,10 @@ mod tests {
         // A scroll back to the tail dismisses it.
         cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to_end()));
         frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
+        frame(cx);
         assert!(
             cx.debug_bounds("new-messages").is_none(),
             "caught up: it dismisses itself"
@@ -7048,6 +7156,10 @@ mod tests {
             .expect("the pill is back")
             .center();
         cx.simulate_click(at, gpui::Modifiers::none());
+        frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
         frame(cx);
         frame(cx);
         assert!(
@@ -7286,6 +7398,10 @@ mod tests {
             "two messages below, the system row is not one"
         );
         cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to_end()));
+        frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
         frame(cx);
         assert!(
             cx.debug_bounds("new-messages").is_none(),
