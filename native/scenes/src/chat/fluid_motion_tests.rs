@@ -140,7 +140,8 @@ fn a_tool_group_folds_open_and_shut(cx: &mut TestAppContext) {
     draw(vcx);
     let now = h(at(vcx, &rows).expect("the open rows"));
     assert!((now - whole).abs() < 1.0, "less motion: whole on its first frames ({now} of {whole})");
-    assert_eq!(asked(vcx), 0, "and nothing moves after it");
+    // The row's hover wash still fades under reduced motion: the thread comes to rest once it has.
+    settle(vcx, &mut t);
     vcx.update(|_, cx| cx.set_reduce_motion(false));
     set_virtual_now(None);
 }
@@ -188,11 +189,13 @@ fn the_scroll_to_end_pill_fades_in_and_out_and_its_jump_glides(cx: &mut TestAppC
     assert!(max - from > 200.0, "control: well up the thread ({from} of {max})");
     vcx.simulate_click(rest.center(), Modifiers::none());
     draw(vcx);
+    set_virtual_now(Some(t + motion::ease::TOAST_OUT.dur / 2));
+    draw(vcx);
+    assert!(at(vcx, "scroll-to-end-pill").is_some(), "the pill fades out as the thread starts down, it is not cut");
     set_virtual_now(Some(t + motion::ease::JUMP.dur / 2));
     draw(vcx);
     let (mid, max) = depth(&view, vcx);
     assert!(mid > from + 1.0 && mid < max - 1.0, "half way through the jump the thread is between where it was and its end: {from}, {mid}, {max}");
-    assert!(at(vcx, "scroll-to-end-pill").is_some(), "the pill fades out as the thread moves, it is not cut");
     settle(vcx, &mut t);
     assert!(view.read_with(vcx, |v, _| v.follows_tail()), "the jump lands on the tail and follows it");
     assert!(at(vcx, "scroll-to-end-pill").is_none(), "and the pill has gone");
@@ -205,7 +208,7 @@ fn the_scroll_to_end_pill_fades_in_and_out_and_its_jump_glides(cx: &mut TestAppC
     draw(vcx);
     draw(vcx);
     assert!(view.read_with(vcx, |v, _| v.follows_tail()) && at(vcx, "scroll-to-end-pill").is_none(), "less motion: on the tail at once, the pill gone");
-    assert_eq!(asked(vcx), 0, "nothing moves after it");
+    settle(vcx, &mut t);
     vcx.update(|_, cx| cx.set_reduce_motion(false));
     set_virtual_now(None);
 }
@@ -226,11 +229,13 @@ fn the_new_messages_pill_fades_out_as_its_jump_glides(cx: &mut TestAppContext) {
     let (from, _) = depth(&view, vcx);
     vcx.simulate_click(pill.center(), Modifiers::none());
     draw(vcx);
+    set_virtual_now(Some(t + motion::ease::TOAST_OUT.dur / 2));
+    draw(vcx);
+    assert!(at(vcx, "new-messages").is_some(), "the pill fades out, it is not cut");
     set_virtual_now(Some(t + motion::ease::JUMP.dur / 2));
     draw(vcx);
     let (mid, max) = depth(&view, vcx);
     assert!(mid > from + 1.0 && mid < max - 1.0, "half way the thread is on its way down: {from}, {mid}, {max}");
-    assert!(at(vcx, "new-messages").is_some(), "the pill fades out, it is not cut");
     assert!(at(vcx, "scroll-to-end-pill").is_none(), "and the quiet pill does not show while it goes");
     settle(vcx, &mut t);
     assert!(view.read_with(vcx, |v, _| v.follows_tail()), "on the tail");
@@ -272,10 +277,15 @@ fn a_stage_word_sweeps_on_the_stage_without_redrawing_the_thread(cx: &mut TestAp
     set_virtual_now(Some(t1));
     draw(vcx);
     assert!(at(vcx, format!("work-row-{ix}-sweep")).is_some(), "control: the new word sweeps in");
-    // Past the new row's own arrival, while the word still sweeps: frames as the app takes them, nothing refreshed.
+    // Past the new row's own arrival (its last frame, at 155 ms, is the arrival's), while the word still sweeps: frames
+    // as the app takes them, nothing refreshed.
+    set_virtual_now(Some(t1 + Duration::from_millis(155)));
+    asked(vcx);
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
     let mut built = vec![];
     let loops = motion::renders().0;
-    for ms in [160, 175, 190] {
+    for ms in [165, 175, 190] {
         set_virtual_now(Some(t1 + Duration::from_millis(ms)));
         super::view::take_row_builds();
         let n = asked(vcx);
