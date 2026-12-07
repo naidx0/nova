@@ -454,6 +454,16 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// Earliest scheduled `resume_at` in Unix milliseconds across all threads (`None` when none is scheduled).
+    pub fn next_resume_at(&self) -> Result<Option<i64>, ApiError> {
+        let next: Option<i64> = self.conn.query_row(
+            "SELECT MIN(resume_at) FROM turn_next WHERE resume_at IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(next)
+    }
 }
 
 #[cfg(test)]

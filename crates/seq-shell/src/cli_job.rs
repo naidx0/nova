@@ -53,9 +53,12 @@ fn tick_once(
     .map_err(|e| e.to_string())
 }
 
-/// How long `cli_job` sleeps before looking again.
-fn next_sleep_ms(_clis: &Clis, _now: i64) -> u64 {
-    60_000
+/// How long `cli_job` sleeps before looking again: until the next 6 h check is due, or 60 s when deferred.
+fn next_sleep_ms(clis: &Clis, now: i64) -> u64 {
+    const MIN_MS: i64 = 60_000;
+    clis.next_due_ms(now)
+        .map(|ms| ms.clamp(MIN_MS, seq_clis::CHECK_EVERY_MS) as u64)
+        .unwrap_or(MIN_MS as u64)
 }
 
 pub fn start(

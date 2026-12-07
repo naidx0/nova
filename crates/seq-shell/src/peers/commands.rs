@@ -118,6 +118,7 @@ impl PeersApp {
 
     pub(crate) fn set_env(&self, h: super::env::EnvHandle) {
         let _ = self.env.set(h);
+        self.wake.notify();
     }
 
     pub(crate) fn attach_alwayson(&self, notify: Arc<tokio::sync::Notify>) {
@@ -261,27 +262,11 @@ fn spawn_pump_with(
         });
     }
     live.notify_alwayson();
-    if let Ok(Some(network_wake)) = peers.with_quiet(|m| Ok(m.transport_wake())) {
-        let app_wake = peers.wake.clone();
-        if let Err(error) = std::thread::Builder::new()
-            .name("peer-wake-bridge".into())
-            .spawn(move || {
-                let mut observed = network_wake.generation();
-                // Cover traffic that arrived after the pump's last pass but before this bridge started.
-                app_wake.notify();
-                loop {
-                    network_wake.wait(observed, None);
-                    observed = network_wake.generation();
-                    app_wake.notify();
-                }
-            })
-        {
-            // The main pump still has its two-second safety timeout if the bridge cannot start.
-            eprintln!("could not start peer wake bridge: {error}");
-        }
-    }
     let mut seen = std::collections::HashMap::new();
     let mut mover = super::host_move::Mover::default();
+    let bridge_gen = Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
+    let mut bridged_gen: Option<u64> = None;
+    let mut bridge_failed = false;
     std::thread::Builder::new()
         .name("peer-pump".into())
         .spawn(move || loop {
@@ -292,21 +277,54 @@ fn spawn_pump_with(
             let now = clock.now_ms();
             // The chats this computer hosts go to the person's host when it is another computer.
             mover.tick(&peers, now);
-            let Ok((events, runs, git, answers, deadline, links)) = peers.with_pump(|m| {
-                m.pump(now)?;
-                Ok((
-                    m.take_events(),
-                    m.take_runs(),
-                    m.git_due(now),
-                    m.take_device_answers(),
-                    m.next_deadline(now),
-                    m.net.peers(),
-                ))
-            }) else {
+            let Ok((events, runs, git, answers, deadline, links, fresh_wake)) =
+                peers.with_pump(|m| {
+                    m.pump(now)?;
+                    let net_gen = m.net_gen();
+                    let fresh_wake =
+                        (Some(net_gen) != bridged_gen).then(|| (net_gen, m.transport_wake()));
+                    Ok((
+                        m.take_events(),
+                        m.take_runs(),
+                        m.git_due(now),
+                        m.take_device_answers(),
+                        m.next_deadline(now),
+                        m.net.peers(),
+                        fresh_wake,
+                    ))
+                })
+            else {
                 passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                clock.wait(&wake, observed, Some(Duration::from_secs(2)));
+                clock.wait(&wake, observed, None);
                 continue;
             };
+            if let Some((net_gen, network_wake)) = fresh_wake {
+                bridge_gen.store(net_gen, std::sync::atomic::Ordering::SeqCst);
+                bridged_gen = Some(net_gen);
+                if let Some(network_wake) = network_wake {
+                    let app_wake = peers.wake.clone();
+                    let cur_gen = bridge_gen.clone();
+                    let spawned = std::thread::Builder::new()
+                        .name("peer-wake-bridge".into())
+                        .spawn(move || {
+                            let mut observed = network_wake.generation();
+                            // Cover traffic that arrived after the pump's last pass but before this bridge started.
+                            app_wake.notify();
+                            while cur_gen.load(std::sync::atomic::Ordering::SeqCst) == net_gen {
+                                network_wake.wait(observed, None);
+                                observed = network_wake.generation();
+                                app_wake.notify();
+                            }
+                        });
+                    bridge_failed = spawned.is_err();
+                    if let Err(error) = spawned {
+                        // Fall back to a bounded safety wake only when the bridge thread cannot start.
+                        eprintln!("could not start peer wake bridge: {error}");
+                    }
+                } else {
+                    bridge_failed = false;
+                }
+            }
             // A live peer link is contact too: the person whose contact card carries its key is seen now.
             let due: Vec<KeyId> = links
                 .iter()
@@ -498,14 +516,27 @@ fn spawn_pump_with(
             if stop.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
-            let fallback = Duration::from_secs(2);
-            let timeout = deadline
-                .map(|at| {
+            const FALLBACK: Duration = Duration::from_secs(2);
+            let next_at = [
+                deadline,
+                mover.next_deadline(&peers, now),
+                seen_next_deadline(&seen, &links),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            let timeout = match (next_at, bridge_failed) {
+                (Some(at), true) => Some(
                     Duration::from_millis(at.saturating_sub(clock.now_ms()).max(1) as u64)
-                        .min(fallback)
-                })
-                .unwrap_or(fallback);
-            clock.wait(&wake, observed, Some(timeout));
+                        .min(FALLBACK),
+                ),
+                (Some(at), false) => Some(Duration::from_millis(
+                    at.saturating_sub(clock.now_ms()).max(1) as u64,
+                )),
+                (None, true) => Some(FALLBACK),
+                (None, false) => None,
+            };
+            clock.wait(&wake, observed, timeout);
         })
         .ok()
 }
@@ -2236,6 +2267,17 @@ fn seen_due(seen: &mut std::collections::HashMap<KeyId, i64>, key: KeyId, now: i
     due
 }
 
+/// Earliest time a currently connected peer's contact-seen refresh is due (`None` when no peer is connected).
+fn seen_next_deadline(
+    seen: &std::collections::HashMap<KeyId, i64>,
+    links: &[super::net::PeerLinkView],
+) -> Option<i64> {
+    links
+        .iter()
+        .filter_map(|l| seen.get(&l.key).map(|at| at.saturating_add(30_000)))
+        .min()
+}
+
 /// The events that can change the always-on watcher's want(): the device list, and `peers://status` — a
 /// computer that dials at the transport layer alone never touches `devices://changed`, but the status carries
 /// the live links (`net.peers()`) that presence reads.
@@ -3130,6 +3172,107 @@ mod tests {
         assert!(
             passes.load(SeqCst) > before_event,
             "a real event must wake the idle peer pump at once"
+        );
+
+        stop.store(true, SeqCst);
+        peers.wake().notify();
+        handle.join().unwrap();
+    }
+
+    /// Pending peer state-machine deadlines (for example an open pairing code's expiry) still wake the pump on time,
+    /// and once nothing remains pending the pump returns to zero idle wakeups.
+    #[test]
+    fn peer_pump_wakes_for_pending_deadline_and_returns_to_idle_after() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+        let live = crate::live::Live::new_in(
+            store,
+            sequence_core::approval::ApprovalHub::new(Mode::Auto).0,
+            Default::default(),
+            std::path::PathBuf::new(),
+            std::path::PathBuf::new(),
+            Arc::new(crate::NoEvents),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            Box::new(Vec::new),
+        );
+        let net = super::super::net::MemNetwork::new();
+        let vault = crate::peers::testing::MemVault::default();
+        let peers_dir = dir.path().join("peers");
+        let n = net.clone();
+        let peers = Arc::new(start_with(
+            &peers_dir,
+            &vault,
+            Box::new(move |id, _| Ok(Box::new(n.join(id.key())))),
+            "Host",
+            None,
+        ));
+        let start_ms = 1_700_000_000_000;
+        peers.with_quiet(|m| m.acknowledge(start_ms)).unwrap();
+        peers.with_quiet(|m| m.go_online()).unwrap();
+
+        let clock = FakePumpClock::new(start_ms);
+        let passes = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = spawn_pump_with(
+            live,
+            peers.clone(),
+            clock.clone(),
+            passes.clone(),
+            stop.clone(),
+        )
+        .unwrap();
+
+        wait_passes(&passes, 1);
+        std::thread::sleep(Duration::from_millis(20));
+
+        // Open a friend pairing code: its expiry becomes a real deadline on the pump.
+        let before_code = passes.load(SeqCst);
+        let invite = peers
+            .with(|m| {
+                m.create_invite(
+                    "friend",
+                    None,
+                    false,
+                    Some(seq_peer::codes::MIN_TTL_MS),
+                    start_ms,
+                )
+            })
+            .unwrap();
+        let expires_at = invite["expires_at"].as_i64().unwrap();
+        let ttl = expires_at - start_ms;
+        assert!(ttl > 0);
+        wait_passes(&passes, before_code + 1);
+        let after_open = passes.load(SeqCst);
+
+        // Before the expiry, advancing halfway wakes nothing.
+        clock.advance(ttl / 2);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            passes.load(SeqCst),
+            after_open,
+            "pump must not wake before the pending code deadline"
+        );
+
+        // Reaching the expiry wakes the pump to expire the code.
+        clock.advance(expires_at - clock.now_ms() + 1_000);
+        wait_passes(&passes, after_open + 1);
+        assert!(
+            passes.load(SeqCst) > after_open,
+            "pump must wake when a pending deadline arrives"
+        );
+
+        // Once the code expired and nothing else is pending, 10 more idle minutes wake nothing.
+        let after_expiry = passes.load(SeqCst);
+        for _ in 0..60 {
+            clock.advance(10_000);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            passes.load(SeqCst) - after_expiry,
+            0,
+            "pump must return to zero idle wakeups once the deadline has passed"
         );
 
         stop.store(true, SeqCst);

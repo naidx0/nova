@@ -1647,12 +1647,62 @@ async fn run(
     shared.status.store(ONLINE, Ordering::SeqCst);
     shared.broadcast(LinkEvent::Up);
     let mut codes: HashMap<KeyId, (Endpoint, tokio::task::JoinHandle<()>)> = HashMap::new();
-    // Redial and address changes are checked once a second: 4 wakeups a second at idle bought nothing (audit 2026-11-18).
+    // Address and relay health updates come straight from iroh's watchers; the 1 s tick only runs while kept peers
+    // need redial/sleep-wake checks or port mapping polls an external address.
     let mut tick = ticker();
+    let mut tick_active = !lock(&shared.kept).is_empty() || shared.opts.port_mapping;
     let mut waking = Waking::new(Clocks::now());
+    let mut addr_w = ep.watch_addr();
     let (mut home_w, mut report_w) = (ep.home_relay_status(), ep.net_report());
-    let (listed, mut unread) = (shared.opts.relays.list(), true);
+    let (mut addr_open, mut home_open, mut report_open) = (true, true, true);
+    let listed = shared.opts.relays.list();
+    let refresh_addr = |ep: &Endpoint, shared: &Shared| -> (bool, bool) {
+        let next_addr = main_addr(ep, shared);
+        let mut addr = lock(&shared.my_addr);
+        let moved = addr.as_ref().map(|a| &a.direct) != Some(&next_addr.direct);
+        if addr.as_ref() == Some(&next_addr) {
+            (false, false)
+        } else {
+            *addr = Some(next_addr);
+            (true, moved)
+        }
+    };
+    macro_rules! update_relays {
+        ($home:expr, $report:expr) => {{
+            let home = $home;
+            let report = $report;
+            let health = |url: &String| {
+                let at = home.iter().find(|s| s.url().to_string() == *url);
+                let why = |s: &::iroh::endpoint::RelayStatus| {
+                    s.last_error()
+                        .map(|e| e.to_string().chars().take(200).collect())
+                };
+                let ms = report.as_ref().map(|r| {
+                    let of = r
+                        .relay_latency
+                        .iter()
+                        .filter(|(_, u, _)| u.to_string() == *url);
+                    of.map(|(_, _, d)| d.as_millis() as u64).min()
+                });
+                RelayHealth::of(url.clone(), at.map(|s| (s.is_connected(), why(s))), ms)
+            };
+            let seen: Vec<RelayHealth> = listed.iter().map(health).collect();
+            let mut cur = lock(&shared.relay_seen);
+            if *cur != seen {
+                *cur = seen;
+                shared.wake.notify();
+            }
+        }};
+    }
+    update_relays!(home_w.get(), report_w.get());
     loop {
+        let need_tick = !lock(&shared.kept).is_empty() || shared.opts.port_mapping;
+        if need_tick && !tick_active {
+            waking = Waking::new(Clocks::now());
+            tick = ticker();
+            tick.reset();
+        }
+        tick_active = need_tick;
         tokio::select! {
             inc = ep.accept() => {
                 let Some(inc) = inc else { break };
@@ -1719,40 +1769,34 @@ async fn run(
                     });
                 }
             },
-            _ = tick.tick() => {
-                #[cfg(test)]
-                shared.ticks.fetch_add(1, Ordering::SeqCst);
-                let next_addr = main_addr(&ep, &shared);
-                let (mut changed, moved) = {
-                    let mut addr = lock(&shared.my_addr);
-                    let moved = addr.as_ref().map(|a| &a.direct) != Some(&next_addr.direct);
-                    if addr.as_ref() == Some(&next_addr) {
-                        (false, false)
-                    } else {
-                        *addr = Some(next_addr);
-                        (true, moved)
+            res = addr_w.updated(), if addr_open => match res {
+                Ok(_) => {
+                    let (changed, moved) = refresh_addr(&ep, &shared);
+                    if changed {
+                        shared.wake.notify();
                     }
-                };
-                // Read again only when the endpoint said something new.
-                if std::mem::take(&mut unread) | home_w.update() | report_w.update() {
-                    let (home, report) = (home_w.peek(), report_w.peek());
-                    let health = |url: &String| {
-                        let at = home.iter().find(|s| s.url().to_string() == *url);
-                        let why = |s: &::iroh::endpoint::RelayStatus| {
-                            s.last_error().map(|e| e.to_string().chars().take(200).collect())
-                        };
-                        let ms = report.as_ref().map(|r| {
-                            let of = r.relay_latency.iter().filter(|(_, u, _)| u.to_string() == *url);
-                            of.map(|(_, _, d)| d.as_millis() as u64).min()
-                        });
-                        RelayHealth::of(url.clone(), at.map(|s| (s.is_connected(), why(s))), ms)
-                    };
-                    let seen: Vec<RelayHealth> = listed.iter().map(health).collect();
-                    if *lock(&shared.relay_seen) != seen {
-                        *lock(&shared.relay_seen) = seen;
-                        changed = true;
+                    if moved {
+                        for k in due_dials(&shared, Instant::now(), true) {
+                            if shared.dialable(&k) {
+                                start_dial(&ep, &shared, k);
+                            }
+                        }
                     }
                 }
+                Err(_) => addr_open = false,
+            },
+            res = home_w.updated(), if home_open => match res {
+                Ok(home) => update_relays!(home, report_w.get()),
+                Err(_) => home_open = false,
+            },
+            res = report_w.updated(), if report_open => match res {
+                Ok(report) => update_relays!(home_w.get(), report),
+                Err(_) => report_open = false,
+            },
+            _ = tick.tick(), if tick_active => {
+                #[cfg(test)]
+                shared.ticks.fetch_add(1, Ordering::SeqCst);
+                let (changed, moved) = refresh_addr(&ep, &shared);
                 if changed {
                     shared.wake.notify();
                 }
@@ -2387,6 +2431,7 @@ mod tests {
         }
         assert_eq!(node.status(), LinkStatus::Online);
         let before = node.ticks();
+        // wait: real IrohNode runs on its own live runtime and socket; observe over >2x the 1 s tick period
         std::thread::sleep(Duration::from_millis(2500));
         assert_eq!(
             node.ticks() - before,

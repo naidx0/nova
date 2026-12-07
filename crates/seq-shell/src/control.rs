@@ -82,24 +82,45 @@ impl Api {
     }
 
     pub fn control_put(&self, item: ControlItem, project: Option<String>) -> R<ControlItem> {
-        self.store
+        let out = self
+            .store
             .lock()
             .unwrap()
-            .control_put(&project_key(project), &item)
+            .control_put(&project_key(project), &item)?;
+        if out.kind == "automation" {
+            if let Some(live) = self.live.get() {
+                live.automations_wake.notify_one();
+            }
+        }
+        Ok(out)
     }
 
     pub fn control_toggle(&self, id: String, enabled: bool, project: Option<String>) -> R<bool> {
-        self.store
-            .lock()
-            .unwrap()
-            .control_set_enabled(&project_key(project), &id, enabled)
+        let changed =
+            self.store
+                .lock()
+                .unwrap()
+                .control_set_enabled(&project_key(project), &id, enabled)?;
+        if changed {
+            if let Some(live) = self.live.get() {
+                live.automations_wake.notify_one();
+            }
+        }
+        Ok(changed)
     }
 
     pub fn control_delete(&self, id: String, project: Option<String>) -> R<bool> {
-        self.store
+        let deleted = self
+            .store
             .lock()
             .unwrap()
-            .control_delete(&project_key(project), &id)
+            .control_delete(&project_key(project), &id)?;
+        if deleted {
+            if let Some(live) = self.live.get() {
+                live.automations_wake.notify_one();
+            }
+        }
+        Ok(deleted)
     }
 
     pub fn gates_list(&self, project: Option<String>) -> R<Vec<Gate>> {

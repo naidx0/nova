@@ -33,9 +33,9 @@ pub fn start(live: Arc<Live>, store_dir: &Path, cli_updates: bool) {
     // `turn_next.resume_at` that end wrote, taken once per thread per pass.
     crate::rt::spawn({
         let live = live.clone();
-        let (_stop_tx, stop_rx) = watch::channel(false);
+        let (stop_tx, stop_rx) = watch::channel(false);
         async move {
-            let _keep = _stop_tx;
+            let _keep = stop_tx;
             run_resume_due_loop(live, Arc::new(AtomicU64::new(0)), stop_rx).await;
         }
     });
@@ -47,18 +47,40 @@ pub(crate) async fn run_resume_due_loop(
     passes: Arc<AtomicU64>,
     mut stop: watch::Receiver<bool>,
 ) {
-    let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
     loop {
-        tokio::select! {
-            _ = every.tick() => {
-                passes.fetch_add(1, Ordering::SeqCst);
-                if let Some(api) = live.api() {
-                    let _ = api.resume_due(crate::routines::now_ms()).await;
+        let notified = live.resume_wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        passes.fetch_add(1, Ordering::SeqCst);
+        if let Some(api) = live.api() {
+            let _ = api.resume_due(crate::routines::now_ms()).await;
+        }
+        let next = live
+            .store
+            .lock()
+            .ok()
+            .and_then(|s| s.next_resume_at().ok().flatten());
+        if let Some(at) = next {
+            let wait = std::time::Duration::from_millis(
+                at.saturating_sub(crate::routines::now_ms())
+                    .clamp(1, 30_000) as u64,
+            );
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(wait) => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
                 }
             }
-            changed = stop.changed() => {
-                if changed.is_err() || *stop.borrow() {
-                    return;
+        } else {
+            tokio::select! {
+                _ = &mut notified => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
                 }
             }
         }
@@ -138,7 +160,10 @@ mod tests {
             stop_rx.clone(),
         ));
 
-        // Let startup passes settle (including teammates' 20 s startup delay).
+        // Poll tasks once so initial startup timers register at t = 0, then advance past teammates' 20 s startup delay.
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
         tokio::time::advance(Duration::from_secs(25)).await;
         for _ in 0..8 {
             tokio::task::yield_now().await;
@@ -151,6 +176,7 @@ mod tests {
             p_mate.load(Ordering::SeqCst),
             p_arch.load(Ordering::SeqCst),
         );
+        assert_eq!(base, (1, 1, 1, 1, 1, 1), "each loop runs once at startup");
 
         // Advance ten idle minutes.
         for _ in 0..20 {
@@ -167,12 +193,36 @@ mod tests {
             p_mate.load(Ordering::SeqCst) - base.4,
             p_arch.load(Ordering::SeqCst) - base.5,
         );
-        let _ = stop_tx.send(true);
-        let _ = tokio::join!(t1, t2, t3, t4, t5, t6);
         assert_eq!(
             after,
             (0, 0, 0, 0, 0, 0),
             "idle service wakeups over 10 min (resume, pr, events, auto, mate, archive): {after:?}"
+        );
+
+        // Control: real wake signals wake every parked loop immediately.
+        live.resume_wake.notify_one();
+        live.pr_wake.notify_one();
+        live.events_wake.notify_one();
+        live.automations_wake.notify_one();
+        live.teammates_wake.notify_one();
+        live.idle_archive_wake.notify_one();
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        let woken = (
+            p_resume.load(Ordering::SeqCst) - base.0,
+            p_pr.load(Ordering::SeqCst) - base.1,
+            p_ev.load(Ordering::SeqCst) - base.2,
+            p_auto.load(Ordering::SeqCst) - base.3,
+            p_mate.load(Ordering::SeqCst) - base.4,
+            p_arch.load(Ordering::SeqCst) - base.5,
+        );
+        let _ = stop_tx.send(true);
+        let _ = tokio::join!(t1, t2, t3, t4, t5, t6);
+        assert_eq!(
+            woken,
+            (1, 1, 1, 1, 1, 1),
+            "each parked loop must wake immediately on its signal: {woken:?}"
         );
     }
 }

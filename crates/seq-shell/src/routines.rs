@@ -320,9 +320,9 @@ pub fn start_automations(live: Arc<Live>, lock_path: &Path) {
         .events
         .send("automation://scheduler", serde_json::json!({"active":true}));
     crate::gitwatch::start(live.clone(), lock_path.with_file_name("git-triggers.json"));
-    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
-        let _keep = _stop_tx;
+        let _keep = stop_tx;
         run_automations_loop(
             live,
             Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -337,23 +337,49 @@ pub(crate) async fn run_automations_loop(
     passes: Arc<std::sync::atomic::AtomicU64>,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
-    tick_automations(&live);
-    passes.fetch_add(1, Ordering::SeqCst);
-    let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
-    every.tick().await;
     loop {
-        tokio::select! {
-            _ = every.tick() => {
-                passes.fetch_add(1, Ordering::SeqCst);
-                tick_automations(&live);
+        let notified = live.automations_wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        passes.fetch_add(1, Ordering::SeqCst);
+        tick_automations(&live);
+        let needs_timer = automations_need_timer(&live);
+        if needs_timer {
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
+                }
             }
-            changed = stop.changed() => {
-                if changed.is_err() || *stop.borrow() {
-                    return;
+        } else {
+            tokio::select! {
+                _ = &mut notified => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
                 }
             }
         }
     }
+}
+
+fn automations_need_timer(live: &Live) -> bool {
+    let Ok(s) = live.store.lock() else {
+        return true;
+    };
+    let has_scheduled = match s.scheduled_automations() {
+        Ok(due) => !due.is_empty(),
+        Err(_) => true,
+    };
+    let has_queued = match s.queued_automation_runs(1) {
+        Ok(q) => !q.is_empty(),
+        Err(_) => true,
+    };
+    has_scheduled || has_queued
 }
 
 pub fn scheduler_error(live: &Live, error: String) {
@@ -861,6 +887,7 @@ fn hold_questions(live: &Arc<Live>) {
                     }
                     Ok(Some(_)) => {
                         let _ = record_held_write(&ROUTINE_APPROVAL_STATUS, Ok(()));
+                        live.teammates_wake.notify_one();
                         emit_routine_approval_list_changed(&live);
                     }
                 }
@@ -1115,9 +1142,9 @@ pub fn start(live: Arc<Live>) {
     }
     hold_questions(&live);
     resume_approved(&live);
-    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
-        let _keep = _stop_tx;
+        let _keep = stop_tx;
         run_teammates_loop(
             live,
             rx,
@@ -1126,6 +1153,25 @@ pub fn start(live: Arc<Live>) {
         )
         .await;
     });
+}
+
+fn teammates_need_timer(live: &Live) -> bool {
+    if ROUTINE_APPROVAL_STATUS
+        .lock()
+        .is_ok_and(|s| s.startup_recovery_pending)
+    {
+        return true;
+    }
+    let Ok(s) = live.store.lock() else {
+        return true;
+    };
+    let has_routine = s
+        .teammates()
+        .unwrap_or_default()
+        .iter()
+        .any(|t| t.routine.as_ref().is_some_and(|r| r.enabled));
+    let has_held = s.held_pending_count().unwrap_or(0) > 0;
+    has_routine || has_held
 }
 
 pub(crate) async fn run_teammates_loop(
@@ -1145,21 +1191,45 @@ pub(crate) async fn run_teammates_loop(
     }
     tick(&live, Some("app_start"));
     passes.fetch_add(1, Ordering::SeqCst);
-    let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
-    every.tick().await;
     loop {
-        tokio::select! {
-            _ = every.tick() => {
-                passes.fetch_add(1, Ordering::SeqCst);
-                tick(&live, None);
+        let notified = live.teammates_wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let needs_timer = teammates_need_timer(&live);
+        if needs_timer {
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {
+                    passes.fetch_add(1, Ordering::SeqCst);
+                    tick(&live, None);
+                }
+                _ = &mut notified => {
+                    passes.fetch_add(1, Ordering::SeqCst);
+                    tick(&live, None);
+                }
+                Some(ev) = rx.recv() => {
+                    passes.fetch_add(1, Ordering::SeqCst);
+                    tick(&live, Some(&ev));
+                }
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
+                }
             }
-            Some(ev) = rx.recv() => {
-                passes.fetch_add(1, Ordering::SeqCst);
-                tick(&live, Some(&ev));
-            }
-            changed = stop.changed() => {
-                if changed.is_err() || *stop.borrow() {
-                    return;
+        } else {
+            tokio::select! {
+                _ = &mut notified => {
+                    passes.fetch_add(1, Ordering::SeqCst);
+                    tick(&live, None);
+                }
+                Some(ev) = rx.recv() => {
+                    passes.fetch_add(1, Ordering::SeqCst);
+                    tick(&live, Some(&ev));
+                }
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
                 }
             }
         }
@@ -1169,9 +1239,9 @@ pub(crate) async fn run_teammates_loop(
 /// Finished sub-agent threads archive themselves once idle for the saved minutes (Settings, Agents; 0 is off). Checked once a
 /// minute; the UI hears `thread://archived` for each.
 pub fn start_idle_archive(live: Arc<Live>) {
-    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
-        let _keep = _stop_tx;
+        let _keep = stop_tx;
         run_idle_archive_loop(
             live,
             Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1186,23 +1256,46 @@ pub(crate) async fn run_idle_archive_loop(
     passes: Arc<std::sync::atomic::AtomicU64>,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
-    let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
     loop {
-        tokio::select! {
-            _ = every.tick() => {
-                passes.fetch_add(1, Ordering::SeqCst);
-                let minutes =
-                    sequence_core::router::load(&crate::agents::settings_path()).archive_idle_minutes;
-                for id in idle_sweep(&live.store, minutes) {
-                    let _ = live.events.send(
-                        "thread://archived",
-                        crate::archived_event(id, true, sequence_core::store::ArchiveSource::Sweep),
-                    );
+        let notified = live.idle_archive_wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        passes.fetch_add(1, Ordering::SeqCst);
+        let minutes =
+            sequence_core::router::load(&crate::agents::settings_path()).archive_idle_minutes;
+        for id in idle_sweep(&live.store, minutes) {
+            let _ = live.events.send(
+                "thread://archived",
+                crate::archived_event(id, true, sequence_core::store::ArchiveSource::Sweep),
+            );
+        }
+        let next = if minutes == 0 {
+            None
+        } else {
+            live.store.lock().ok().and_then(|s| {
+                s.next_idle_archive_at(i64::from(minutes) * 60_000)
+                    .ok()
+                    .flatten()
+            })
+        };
+        if let Some(at) = next {
+            let wait = std::time::Duration::from_millis(at.saturating_sub(now_ms()).max(1) as u64);
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(wait) => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
                 }
             }
-            changed = stop.changed() => {
-                if changed.is_err() || *stop.borrow() {
-                    return;
+        } else {
+            tokio::select! {
+                _ = &mut notified => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
                 }
             }
         }

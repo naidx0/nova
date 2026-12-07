@@ -180,7 +180,10 @@ impl Api {
                     }
                 }
             }
-            sequence_core::scheduler::ClaimOutcome::Queued(run) => Ok(run),
+            sequence_core::scheduler::ClaimOutcome::Queued(run) => {
+                live.automations_wake.notify_one();
+                Ok(run)
+            }
             sequence_core::scheduler::ClaimOutcome::Skipped(run) => Err(run.note),
             sequence_core::scheduler::ClaimOutcome::AlreadyClaimed => {
                 Err("That manual request was already claimed".into())
@@ -1308,10 +1311,17 @@ impl Api {
         // queued here, sealed and couriered by the chat's host, materialized on every machine.
         if scope == "team" {
             if let Some(chat) = thread.and_then(|t| s.mem_team_chat(t)) {
-                return s
+                let res = s
                     .mem_team_queue(&chat, key, body, seq_accounts::now_ms())
                     .map(|_| ())
                     .map_err(e);
+                drop(s);
+                if res.is_ok() {
+                    if let Ok(p) = self.peers() {
+                        p.wake().notify();
+                    }
+                }
+                return res;
             }
         }
         let place = Place {

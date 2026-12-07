@@ -254,6 +254,13 @@ pub struct Live {
     pub taps: Arc<Taps>,
     /// Wakes the always-on keep-awake watcher on run, host, peer-presence, or preference changes.
     pub(crate) alwayson: Arc<Notify>,
+    /// Wakes background service loops when relevant state changes instead of polling at idle.
+    pub(crate) resume_wake: Arc<Notify>,
+    pub(crate) pr_wake: Arc<Notify>,
+    pub(crate) events_wake: Arc<Notify>,
+    pub(crate) automations_wake: Arc<Notify>,
+    pub(crate) teammates_wake: Arc<Notify>,
+    pub(crate) idle_archive_wake: Arc<Notify>,
 }
 
 /// A run's live event with the uid of the stored message it is, or joins (a streamed reply's): the uid the message
@@ -878,6 +885,7 @@ impl Live {
     pub(crate) fn clear_run_context(&self, run_id: &str) {
         self.runs.lock().unwrap().remove(run_id);
         self.notify_alwayson();
+        self.idle_archive_wake.notify_one();
         self.secrets.lock().unwrap().remove(run_id);
         self.connector_runs.lock().unwrap().remove(run_id);
         self.connector_tokens.lock().unwrap().retain(
@@ -1067,6 +1075,12 @@ impl Live {
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),
             taps: Default::default(),
             alwayson: Arc::new(Notify::new()),
+            resume_wake: Arc::new(Notify::new()),
+            pr_wake: Arc::new(Notify::new()),
+            events_wake: Arc::new(Notify::new()),
+            automations_wake: Arc::new(Notify::new()),
+            teammates_wake: Arc::new(Notify::new()),
+            idle_archive_wake: Arc::new(Notify::new()),
             starts: Mutex::default(),
             sessions: Default::default(),
             aliases: Mutex::default(),
@@ -5824,6 +5838,7 @@ impl Live {
                 let _ = s.set_session_pr(tid, url);
                 let _ = s.set_session_pr_state(tid, Some("open"));
             }
+            self.pr_wake.notify_one();
             if let Some(view) = self.worktree_view(tid) {
                 self.emit_worktree(tid, "ship", &view, json!({ "pr": url }));
             }
@@ -5875,6 +5890,9 @@ impl Live {
                     }
                     was.as_deref() != Some(st.state.as_str())
                 };
+                if !st.url.is_empty() && !matches!(st.state.as_str(), "merged" | "closed") {
+                    self.pr_wake.notify_one();
+                }
                 if changed {
                     if let Some(view) = self.worktree_view(tid) {
                         self.emit_worktree(tid, "ship", &view, json!({ "pr_state": st.state }));
@@ -6124,6 +6142,7 @@ impl Live {
                 .map_err(crate::e)?;
             new
         };
+        self.pr_wake.notify_one();
         Ok(json!({ "thread_id": new, "title": title, "pr": url }))
     }
 
@@ -6177,9 +6196,9 @@ impl Live {
         ONCE.get_or_init(|| {
             let live = self.clone();
             let path = std::env::var_os("PATH").unwrap_or_default();
-            let (_stop_tx, stop_rx) = watch::channel(false);
+            let (stop_tx, stop_rx) = watch::channel(false);
             crate::rt::spawn(async move {
-                let _keep = _stop_tx;
+                let _keep = stop_tx;
                 Self::run_pr_poll_loop(live, path, Arc::new(AtomicU64::new(0)), stop_rx).await;
             });
         });
@@ -6311,23 +6330,43 @@ impl Live {
         self.thread_tools_changed(tid, first - 1, last);
     }
 
-    /// Poll open pull-request threads on a timer.
+    /// Poll open pull-request threads on a timer only while at least one PR thread is open; park at idle.
     pub(crate) async fn run_pr_poll_loop(
         live: Arc<Live>,
         path: std::ffi::OsString,
         passes: Arc<AtomicU64>,
         mut stop: watch::Receiver<bool>,
     ) {
-        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
-            tokio::select! {
-                _ = every.tick() => {
-                    passes.fetch_add(1, Ordering::SeqCst);
-                    live.pr_poll_pass(path.clone()).await;
+            let notified = live.pr_wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            passes.fetch_add(1, Ordering::SeqCst);
+            live.pr_poll_pass(path.clone()).await;
+            let has_open = live
+                .store
+                .lock()
+                .ok()
+                .and_then(|s| s.pr_threads_open().ok())
+                .is_some_and(|tids| !tids.is_empty());
+            if has_open {
+                tokio::select! {
+                    _ = &mut notified => {}
+                    // wait: production poll cadence while open PR threads exist
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                    changed = stop.changed() => {
+                        if changed.is_err() || *stop.borrow() {
+                            return;
+                        }
+                    }
                 }
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
+            } else {
+                tokio::select! {
+                    _ = &mut notified => {}
+                    changed = stop.changed() => {
+                        if changed.is_err() || *stop.borrow() {
+                            return;
+                        }
                     }
                 }
             }
@@ -6340,30 +6379,73 @@ impl Live {
         static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         ONCE.get_or_init(|| {
             let live = self.clone();
-            let (_stop_tx, stop_rx) = watch::channel(false);
+            let (stop_tx, stop_rx) = watch::channel(false);
             crate::rt::spawn(async move {
-                let _keep = _stop_tx;
+                let _keep = stop_tx;
                 Self::run_events_poll_loop(live, Arc::new(AtomicU64::new(0)), stop_rx).await;
             });
         });
     }
 
-    /// Poll registered events-plugin feeds on a timer.
+    /// Poll registered events-plugin feeds on a timer only while at least one exists; park on corpus.db changes at idle.
     pub(crate) async fn run_events_poll_loop(
         live: Arc<Live>,
         passes: Arc<AtomicU64>,
         mut stop: watch::Receiver<bool>,
     ) {
-        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+        use notify::{RecursiveMode, Watcher as _};
+        let wake = live.events_wake.clone();
+        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            let relevant = match res {
+                Ok(ev) => ev.paths.iter().any(|p| {
+                    p.file_name().is_some_and(|n| {
+                        n == "corpus.db" || n == "corpus.db-wal" || n == "corpus.db-journal"
+                    })
+                }),
+                Err(_) => true,
+            };
+            if relevant {
+                wake.notify_one();
+            }
+        })
+        .ok()
+        .and_then(|mut w| {
+            w.watch(&live.data, RecursiveMode::NonRecursive)
+                .ok()
+                .map(|()| w)
+        });
+        let watcher_failed = watcher.is_none();
         loop {
-            tokio::select! {
-                _ = every.tick() => {
-                    passes.fetch_add(1, Ordering::SeqCst);
-                    live.events_poll_pass().await;
+            let notified = live.events_wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            passes.fetch_add(1, Ordering::SeqCst);
+            live.events_poll_pass().await;
+            let has_feeds = {
+                let db = sequence_core::corpus::db_path(&live.data);
+                db.is_file()
+                    && sequence_core::corpus::CorpusStore::open(db)
+                        .and_then(|s| s.sources())
+                        .is_ok_and(|srcs| srcs.iter().any(|s| s.kind == "events"))
+            };
+            if has_feeds || watcher_failed {
+                tokio::select! {
+                    _ = &mut notified => {}
+                    // wait: production poll cadence while event feeds exist (or file watcher unavailable)
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                    changed = stop.changed() => {
+                        if changed.is_err() || *stop.borrow() {
+                            return;
+                        }
+                    }
                 }
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
+            } else {
+                tokio::select! {
+                    _ = &mut notified => {}
+                    changed = stop.changed() => {
+                        if changed.is_err() || *stop.borrow() {
+                            return;
+                        }
                     }
                 }
             }
