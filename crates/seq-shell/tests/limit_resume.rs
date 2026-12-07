@@ -420,17 +420,6 @@ async fn drain(api: &seq_shell::Api, t: i64, project: &Path) -> Result<u32, Stri
     .map_err(|e| e.message)
 }
 
-/// Whose message the queue's head is, and the run it was queued for.
-fn head(api: &seq_shell::Api, t: i64) -> (Option<String>, Option<String>) {
-    let s = api.store.lock().unwrap();
-    let q = s.queue_list(t).unwrap();
-    let q = q.first().expect("a message waits");
-    (
-        q.who.clone(),
-        s.kv(&format!("queue.origin.{}", q.id)).unwrap(),
-    )
-}
-
 /// A friend's lead's wake refused for good before its turn begins (here its folder is not known), and a wake with no
 /// record of whose lead it was (a row an older build queued): neither ever runs as the owner's, and neither blocks the
 /// owner's own message behind it. Each is dropped with a line in the thread saying why.
