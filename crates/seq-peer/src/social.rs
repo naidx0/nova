@@ -325,6 +325,13 @@ pub enum SocialFrame {
     TeamRequest {
         request: Signed,
     },
+    /// A teammate's computer asks the team owner's machine to move that person's place to another of their computers
+    /// (a signed `TeamOp::MoveHost`), as its own kind: an older build does not know it and drops it (`Social::handle`
+    /// refuses a kind it cannot decode), where it would apply a [`SocialFrame::TeamRequest`] and never send the chain
+    /// back to the computer the place left. The team host answers with the chain.
+    PlaceMove {
+        request: Signed,
+    },
     /// The other computer removed the device link (17d), signed by its machine key, for this one key only.
     Unlink {
         unlink: Signed,
@@ -582,6 +589,11 @@ pub enum SocialEvent {
         from: KeyId,
         request: Signed,
     },
+    /// A teammate's computer asks to move its own place in a team ([`SocialFrame::PlaceMove`]).
+    PlaceMove {
+        from: KeyId,
+        request: Signed,
+    },
     /// The other computer removed the device link: it is gone here too.
     Unlinked {
         key: KeyId,
@@ -801,6 +813,14 @@ impl Social {
     /// A signed change to the team, to the team owner's machine.
     pub fn send_team_request(&mut self, to: KeyId, request: &Signed) {
         let frame = SocialFrame::TeamRequest {
+            request: request.clone(),
+        };
+        self.queue(to, &frame);
+    }
+
+    /// A request to move this computer's place in a team, to the team owner's machine ([`SocialFrame::PlaceMove`]).
+    pub fn send_place_move(&mut self, to: KeyId, request: &Signed) {
+        let frame = SocialFrame::PlaceMove {
             request: request.clone(),
         };
         self.queue(to, &frame);
@@ -1928,6 +1948,14 @@ impl Social {
                 }
                 self.events.push(SocialEvent::TeamRequest { from, request });
             }
+            SocialFrame::PlaceMove { request } => {
+                // Only a teammate, and only for itself, as a team request.
+                if !self.is_teammate(&from) || request.key != from {
+                    self.events.push(drop("bad place move"));
+                    return;
+                }
+                self.events.push(SocialEvent::PlaceMove { from, request });
+            }
             SocialFrame::TeamChats { team_id, chats } => {
                 let ok = !team_id.is_empty()
                     && team_id.len() <= 64
@@ -3010,6 +3038,83 @@ mod tests {
         s_bo.set_moved_from("acme", vec![left("acme")]);
         s_bo.leave_team("acme");
         assert!(!s_bo.is_teammate(&laptop.key()), "the team is gone");
+    }
+
+    /// A frame of a kind this build does not know (a newer build's) is dropped as malformed, nothing of it is taken,
+    /// and the next frame from the same computer still goes through: an older build ignores a newer build's frames.
+    #[test]
+    fn a_frame_of_a_kind_this_build_does_not_know_is_dropped_and_the_next_still_goes() {
+        let (bo, alex) = (Identity::from_seed(&[2; 32]), Identity::from_seed(&[1; 32]));
+        let mut s = Social::new(bo, Profile::new("Bo", 1), None).unwrap();
+        s.add_friend(Friend {
+            key: alex.key(),
+            person_id: "alex".into(),
+            name: "Alex".into(),
+            since: 1,
+            addr: None,
+        });
+        s.take_events();
+        let unknown =
+            serde_json::json!({ "kind": "from_a_newer_build", "request": { "key": "00" } });
+        s.handle(alex.key(), &serde_json::to_vec(&unknown).unwrap(), 5);
+        assert!(matches!(
+            &s.take_events()[..],
+            [SocialEvent::Dropped {
+                why: "malformed",
+                ..
+            }]
+        ));
+        let profile = SocialFrame::Profile {
+            profile: Profile::new("Alex", 4).sign(&alex),
+        };
+        s.handle(alex.key(), &crate::json_to_vec(&profile).unwrap(), 6);
+        assert_eq!(
+            s.profile_of(&alex.key()).map(|p| p.name.as_str()),
+            Some("Alex")
+        );
+    }
+
+    /// A request to move a teammate's place travels as its own frame kind, so an older team host drops it instead of
+    /// applying a move it would never answer. Taken only from a teammate, and only for itself.
+    #[test]
+    fn a_place_move_is_its_own_frame_and_comes_only_from_the_teammate_it_moves() {
+        use crate::team::{TeamLog, TeamOp, TeamRole};
+        let bo = Identity::from_seed(&[2; 32]);
+        let (laptop, home) = (Identity::from_seed(&[1; 32]), Identity::from_seed(&[4; 32]));
+        let ack = |id: &Identity| crate::consent::Consent::acknowledge(id, 1);
+        let mut log = TeamLog::create(&bo, &ack(&bo), "acme", "Acme", "bo", "Bo", 1).unwrap();
+        let invite = TeamOp::Invite {
+            code_hash: crate::roster::invite_hash("c1"),
+            expires_at: 100,
+            role: TeamRole::Member,
+        };
+        log.append(&bo, &TeamLog::request(&bo, "acme", invite, 2), 2)
+            .unwrap();
+        let enroll =
+            TeamLog::enroll_request(&laptop, &ack(&laptop), "acme", "alex", "Alex", "c1", 3);
+        log.append(&bo, &enroll.unwrap(), 3).unwrap();
+        let req = TeamLog::request(&laptop, "acme", TeamOp::MoveHost { key: home.key() }, 4);
+        let mut s_laptop = Social::new(laptop.clone(), Profile::new("Alex", 1), None).unwrap();
+        s_laptop.set_team(log.team());
+        s_laptop.send_place_move(bo.key(), &req);
+        let (_, bytes) = s_laptop.out.back().cloned().unwrap();
+        let sent: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(sent["kind"], "place_move");
+        let mut s_bo = Social::new(bo.clone(), Profile::new("Bo", 1), None).unwrap();
+        s_bo.set_team(log.team());
+        s_bo.handle(laptop.key(), &bytes, 5);
+        assert!(matches!(
+            &s_bo.take_events()[..],
+            [SocialEvent::PlaceMove { from, request }] if *from == laptop.key() && *request == req
+        ));
+        // Signed by someone else than the computer that sends it: dropped.
+        let other = TeamLog::request(&home, "acme", TeamOp::MoveHost { key: home.key() }, 4);
+        let forged = crate::json_to_vec(&SocialFrame::PlaceMove { request: other }).unwrap();
+        s_bo.handle(laptop.key(), &forged, 6);
+        assert!(matches!(
+            &s_bo.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
     }
 
     #[test]

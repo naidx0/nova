@@ -589,6 +589,41 @@ impl Machine {
         }
     }
 
+    /// A teammate's computer asks this machine, its team's host, to move that person's place to another of their
+    /// computers (`SocialFrame::PlaceMove`): appended when the chain allows it, as any team change. The answer is the
+    /// chain, sent to that computer at once, also for a move made already (its answer may have been lost); the
+    /// hand-over sends it again later ([`moved_from`]).
+    pub(crate) fn on_place_move(&mut self, from: KeyId, req: seq_peer::team::Signed, now: i64) {
+        let Ok(r) = serde_json::from_str::<seq_peer::team::TeamRequest>(&req.body) else {
+            return;
+        };
+        let TeamOp::MoveHost { key } = r.op else {
+            return;
+        };
+        let me = self.key();
+        let Some(t) = (self.teams.get(&r.team).map(TeamLog::team))
+            .filter(|t| t.owner().is_some_and(|o| o.key == me))
+        else {
+            return;
+        };
+        let made = (t.moved.iter())
+            .any(|(k, id, _)| *k == from && t.person(id).is_some_and(|p| p.key == key));
+        if !made {
+            if t.person_by_key(&from).is_none()
+                || self.append_team_request(&r.team, &req, now).is_err()
+            {
+                return;
+            }
+            self.emit("peers://team", json!({ "team_id": r.team }));
+        }
+        // The computer the place left is still reached for the hand-over, so the answer goes.
+        self.sync_moved_from(now);
+        if let Some(entries) = self.teams.get(&r.team).map(|l| l.entries().to_vec()) {
+            self.social.send_team(from, &entries);
+            self.team_sent.insert((from, r.team), now);
+        }
+    }
+
     /// A team owner, admin or technical staff asks into a team chat they are not in; its owner answers.
     pub fn request_access(&mut self, chat_id: &str, now: i64) -> R<Value> {
         if self.hosted(chat_id).is_some()

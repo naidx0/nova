@@ -405,6 +405,10 @@ pub struct Machine {
     tap: Option<Tap>,
     #[cfg(test)]
     refuse: Option<Refuse>,
+    /// Tests: this machine acts as a team host of an older build, which drops a place move's frame kind
+    /// (`SocialFrame::PlaceMove`) it does not know.
+    #[cfg(test)]
+    pub(crate) drops_place_moves: bool,
     addr: Option<PeerAddr>,
     status_sent: Option<Value>,
     store_error: Option<String>,
@@ -707,6 +711,8 @@ impl Machine {
             tap: None,
             #[cfg(test)]
             refuse: None,
+            #[cfg(test)]
+            drops_place_moves: false,
             addr: None,
             status_sent: None,
             store_error: None,
@@ -3218,6 +3224,13 @@ impl Machine {
                 SocialEvent::Team { from, entries } => self.on_team_chain(from, entries),
                 SocialEvent::TeamRequest { from, request } => {
                     self.on_team_request(from, request, now)
+                }
+                SocialEvent::PlaceMove { from, request } => {
+                    #[cfg(test)]
+                    if self.drops_place_moves {
+                        continue;
+                    }
+                    self.on_place_move(from, request, now)
                 }
                 SocialEvent::TeamChats {
                     from,

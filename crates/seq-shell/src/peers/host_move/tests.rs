@@ -1992,3 +1992,61 @@ fn teams_on_their_way_here_each_count_toward_the_buffered_moves() {
         "a team already on its way goes on"
     );
 }
+
+/// Pumps past several waits between requests, then what the laptop's request to Bo's team host came to: how many times
+/// it went.
+fn asks_after_a_while(r: &mut Rig) -> Option<u32> {
+    for _ in 0..4 {
+        r.now += ASK_MAX_MS;
+        r.run(3);
+    }
+    place_ask(&r.laptop).map(|(tries, _)| tries)
+}
+
+/// Bo's machine runs an older build: it applies a teammate's team change (`SocialFrame::TeamRequest`) but drops the
+/// place move's own frame kind, which it does not know. It never moves Alex's place, so the team never names a
+/// computer the chat is not on: the chat keeps running on the laptop and says it waits on Bo, and the request goes
+/// again with its waits.
+#[test]
+fn a_team_host_that_drops_the_place_move_never_moves_the_place() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let laptop = key(&r.laptop);
+    r.bo.drops_place_moves = true;
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    let tries = asks_after_a_while(&mut r).unwrap();
+    assert!(tries >= 2, "asked again: {tries}");
+    assert_eq!(bo_place(&r), Some(laptop));
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
+}
+
+/// Bo's machine moves Alex's place, but its answer with the chain does not reach the laptop, whose app starts again:
+/// the chain comes again (Bo's machine answers the next request with it, and sends it again to the computer the place
+/// left), and the chat goes home.
+#[test]
+fn a_lost_answer_is_recovered_and_the_chat_moves() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, home, bo) = (key(&r.laptop), key(&r.home), r.bo.key());
+    r.net.lose(bo, laptop, "social", usize::MAX);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo's team names home for Alex", |r| {
+        bo_place(r) == Some(home)
+    });
+    restart(&r.laptop, &r.net, r.now);
+    r.host_on(&r.home.clone());
+    r.net.lose(bo, laptop, "social", 0);
+    assert_eq!(crew_place(&r.laptop), Some(laptop), "the answer was lost");
+    r.now = place_ask(&r.laptop).unwrap().1;
+    r.run(10);
+    assert_eq!(
+        crew_place(&r.laptop),
+        Some(home),
+        "the next request brought it"
+    );
+    r.move_to_home();
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+}

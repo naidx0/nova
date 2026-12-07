@@ -323,7 +323,7 @@ impl Machine {
         }
         self.place_asks = asks;
         for (host, req) in sends {
-            self.social.send_team_request(host, &req);
+            self.social.send_place_move(host, &req);
         }
     }
 
