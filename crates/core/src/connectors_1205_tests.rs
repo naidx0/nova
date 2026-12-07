@@ -233,7 +233,18 @@ fn a_server_line_over_16_mib_is_withheld_and_answers_its_call() {
     assert!(calls.is_empty(), "the call was answered");
     let mut calls = BTreeMap::from([("3".to_string(), "read_email".to_string())]);
     let out = server_line(&padded_reply(16 << 20), "Gmail", &mut calls, &[]);
-    assert!(out.len() > 16 << 20, "exactly 16 MiB goes on");
+    // C1c changed what "goes on" means: the line is still read and its result still answers the call, but the
+    // untrusted body is capped at RESULT_BODY_MAX with its truncation marked (MAX_SERVER_LINE itself is
+    // unchanged: one byte over it is still withheld, above).
+    let v: Value = crate::json_from_str(&out).unwrap();
+    assert_eq!(v["id"], 3, "exactly 16 MiB still goes on: {out}");
+    assert!(
+        out.len() < RESULT_BODY_MAX + 4096,
+        "capped out: {} bytes",
+        out.len()
+    );
+    let t = v["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(t.contains("[truncated ") && t.ends_with(END_FENCE), "{t}");
 }
 
 /// PR 1276 review: a reply over 16 MiB to a tools/call is withheld, and the call it answered no longer holds renewal
