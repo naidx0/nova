@@ -1119,8 +1119,10 @@ mod tests {
         }
         let t = read(&s, lead, child, 200).unwrap();
         let text_bytes: usize = t.messages.iter().map(|m| m.text.len()).sum();
+        // C1c: the page's budget is the connector result cap's (32 KiB, was 64 KiB here), the marker on the cut
+        // line past it.
         assert!(
-            text_bytes <= READ_PAGE_BYTES,
+            text_bytes <= crate::connectors::RESULT_BODY_MAX + 64,
             "one page is bounded: {text_bytes} bytes of text"
         );
         assert!(
