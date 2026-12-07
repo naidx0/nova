@@ -1374,4 +1374,132 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn catch_up_behind_by_many_batches_prefers_a_compact_snapshot_over_replaying_each_batch() {
+        let mut s = Streamer::new("r", "a", StreamConfig::default());
+        let mut now = 0i64;
+        for i in 0..100 {
+            s.push(text(&format!("chunk-{i:03}-payload-data ")), now);
+            now += 60;
+            s.tick(now);
+        }
+        assert_eq!(s.head(), 100);
+        assert_eq!(s.oldest(), 1, "control: nothing evicted yet");
+
+        // Receiver at batch 1 (99 batches behind): a single folded snapshot is smaller and 1 RTT.
+        let mut flow = Flow {
+            acked: 1,
+            sent: 1,
+            ..Flow::default()
+        };
+        let out = flow.want(&s, now).expect("catch-up owed");
+        let Out::Snapshot(snap) = out else {
+            panic!("expected compact snapshot for 99-batch catch-up, got {out:?}");
+        };
+        assert_eq!(snap.upto, s.head());
+        let mut rx = StreamReceiver::new("r", "a");
+        rx.accept(s.batch(1).unwrap().clone());
+        assert!(matches!(rx.accept_snapshot(snap), Accepted::Reset(_)));
+        assert_eq!(rx.events(), s.folded());
+
+        // Control 1: a small gap (5 batches) still replays only the missed batches.
+        let mut small = Flow {
+            acked: 95,
+            sent: 95,
+            ..Flow::default()
+        };
+        assert!(matches!(small.want(&s, now), Some(Out::Batch(b)) if b.seq == 96));
+
+        // Control 2: when folded history is much larger than the missed batches, replay the gap.
+        let mut big_prefix = Streamer::new("r2", "a", StreamConfig::default());
+        for i in 0..3 {
+            big_prefix.push(text(&"x".repeat(30_000)), i * 60);
+            big_prefix.tick(i * 60 + 60);
+        }
+        let prefix_head = big_prefix.head();
+        let mut t = 1_000;
+        for i in 0..20 {
+            big_prefix.push(text(&format!("t{i}")), t);
+            t += 60;
+            big_prefix.tick(t);
+        }
+        let mut gap = Flow {
+            acked: prefix_head,
+            sent: prefix_head,
+            ..Flow::default()
+        };
+        assert!(
+            matches!(gap.want(&big_prefix, t), Some(Out::Batch(b)) if b.seq == prefix_head + 1),
+            "must not resend 90 KB of already-received prefix for 20 tiny batches"
+        );
+
+        // Control 3: single-consumer streams never auto-snapshot.
+        let mut single = Streamer::single("r3", "a", StreamConfig::default());
+        let mut st = 0;
+        for i in 0..40 {
+            single.push(text(&format!("s{i:03} ")), st);
+            st += 60;
+            single.tick(st);
+        }
+        let mut sf = Flow {
+            acked: 1,
+            sent: 1,
+            ..Flow::default()
+        };
+        assert!(matches!(sf.want(&single, st), Some(Out::Batch(b)) if b.seq == 2));
+    }
+
+    #[test]
+    fn a_simultaneous_reconnect_resend_after_rewind_does_not_resend_the_catchup_twice() {
+        let mut s = Streamer::new("r", "a", StreamConfig::default());
+        let mut now = 0i64;
+        for i in 0..40 {
+            s.push(text(&format!("word-{i:02} ")), now);
+            now += 60;
+            s.tick(now);
+        }
+        let mut flow = Flow {
+            acked: 1,
+            sent: 1,
+            ..Flow::default()
+        };
+        // Host PeerUp rewinds and immediately sends the catch-up at t = 10_000.
+        flow.rewind();
+        let first = flow.want(&s, 10_000).expect("catch-up goes on rewind");
+        flow.sent(&first, 10_000);
+        // Watcher's simultaneous PeerUp cursor arrives 5 ms later with the old upto and resend=true.
+        flow.on_cursor(
+            &StreamCursor {
+                run: "r".into(),
+                upto: 1,
+                resend: true,
+            },
+            10_005,
+        );
+        assert_eq!(
+            flow.want(&s, 10_005),
+            None,
+            "duplicate reconnect resend right after rewind must be debounced"
+        );
+
+        // Control: normal packet loss without a prior rewind still triggers an immediate resend.
+        let mut live = Flow::default();
+        let b1 = live.want(&s, 20_000).unwrap();
+        live.sent(&b1, 20_000);
+        let b2 = live.want(&s, 20_000).unwrap();
+        live.sent(&b2, 20_000);
+        live.on_cursor(
+            &StreamCursor {
+                run: "r".into(),
+                upto: 0,
+                resend: true,
+            },
+            20_005,
+        );
+        assert!(
+            matches!(live.want(&s, 20_005), Some(Out::Batch(b)) if b.seq == 1),
+            "live gap resend must still fire immediately"
+        );
+    }
 }

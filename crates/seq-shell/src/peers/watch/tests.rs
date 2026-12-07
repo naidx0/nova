@@ -528,3 +528,102 @@ fn a_run_past_what_a_watcher_holds_lets_go_of_one_that_ended() {
         "control: the run that ended is let go"
     );
 }
+
+#[test]
+fn a_reconnected_thread_feed_resumes_at_once_and_drains_a_full_backlog_without_window_sleep() {
+    // Part A: rewind clears the pre-drop window hold so missed batches resume at once.
+    let mut runs = Runs::default();
+    let mut feed = ThreadFeed::new(7, &runs, DIRECT_MS, 0);
+    tell(&mut runs, &stamped(text("one "), "m1"), 100);
+    let first = feed.due(&runs, 100);
+    assert_eq!(first.len(), 1);
+    feed.on_cursor(
+        &StreamCursor {
+            run: "run-1".into(),
+            upto: 1,
+            resend: false,
+        },
+        100,
+    );
+    feed.away();
+    tell(&mut runs, &stamped(text("two "), "m1"), 110);
+    tell(&mut runs, &stamped(step("Read"), "m2"), 115);
+    feed.rewind();
+    assert!(
+        feed.next_deadline(&runs).is_some_and(|d| d <= 120),
+        "rewind must not wait out the pre-drop window: {:?}",
+        feed.next_deadline(&runs)
+    );
+    let resumed = feed.due(&runs, 120);
+    assert_eq!(
+        resumed.len(),
+        1,
+        "missed batches go immediately on reconnect"
+    );
+
+    // Part B: when catching up on a full in-flight backlog (too big to auto-snapshot), each ACK
+    // drains the next full window at once; once fewer than in_flight batches remain, the window holds.
+    let mut big = Runs::default();
+    let mut at = 0i64;
+    for _ in 0..8 {
+        tell(&mut big, &stamped(text(&"a".repeat(30_000)), "m0"), at);
+        at += 60;
+        big.tick(at);
+    }
+    let mut bf = ThreadFeed::new(7, &big, DIRECT_MS, at);
+    let snap = bf.due(&big, at);
+    assert_eq!(snap.len(), 1);
+    let start_upto = snap[0].snapshot.as_ref().unwrap().upto;
+    bf.on_cursor(
+        &StreamCursor {
+            run: "run-1".into(),
+            upto: start_upto,
+            resend: false,
+        },
+        at,
+    );
+    bf.away();
+    for i in 0..20 {
+        tell(&mut big, &stamped(step(&format!("s{i}")), "m1"), at);
+        at += 1;
+    }
+    bf.rewind();
+    let t0 = at + 100;
+    let w1 = bf.due(&big, t0);
+    assert_eq!(w1.len(), 1);
+    assert_eq!(w1[0].batches.len(), 8);
+    let u1 = w1[0].batches.last().unwrap().seq;
+    bf.on_cursor(
+        &StreamCursor {
+            run: "run-1".into(),
+            upto: u1,
+            resend: false,
+        },
+        t0 + 5,
+    );
+    assert!(
+        bf.next_deadline(&big).is_some_and(|d| d <= t0 + 5),
+        "full backlog window must not sleep for DIRECT_MS: {:?}",
+        bf.next_deadline(&big)
+    );
+    let w2 = bf.due(&big, t0 + 5);
+    assert_eq!(w2.len(), 1, "second full window drains at once");
+    assert_eq!(w2[0].batches.len(), 8);
+    let u2 = w2[0].batches.last().unwrap().seq;
+    bf.on_cursor(
+        &StreamCursor {
+            run: "run-1".into(),
+            upto: u2,
+            resend: false,
+        },
+        t0 + 10,
+    );
+    // Only 4 batches remain (< in_flight = 8): normal window coalescing still applies.
+    assert!(
+        bf.due(&big, t0 + 10).is_empty(),
+        "tail smaller than in_flight still coalesces in the window"
+    );
+    let w3 = bf.due(&big, t0 + 5 + DIRECT_MS);
+    assert_eq!(w3.len(), 1);
+    assert_eq!(w3[0].batches.len(), 4);
+}
