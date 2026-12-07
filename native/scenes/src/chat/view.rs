@@ -4416,6 +4416,10 @@ impl Render for ThreadView {
         let jumping = self.rows.jumping;
         let want_end = self.scrolled_up && !self.new_below && !empty && !jumping;
         let want_new = self.new_below && !empty && !jumping;
+        // Going, the pill keeps the words it showed: the count is already nothing once pressed or caught up.
+        if want_new {
+            self.rows.new_words = self.new_count;
+        }
         let end_pose = pill_pose(&mut self.rows.end_pill, want_end, want_new, reduce, window);
         let new_pose = pill_pose(&mut self.rows.new_pill, want_new, want_end, reduce, window);
         let pill_at = |sel: &'static str, pose: present::Presence, pill: AnyElement| {
@@ -4443,7 +4447,7 @@ impl Render for ThreadView {
         if let Some(pose) = new_pose {
             let jump = cx.entity().downgrade();
             let pill = new_messages_pill(
-                self.new_count,
+                self.rows.new_words,
                 move |_, _, cx| {
                     jump.update(cx, |v, cx| v.jump_to_end(cx)).ok();
                 },
@@ -4671,6 +4675,8 @@ struct Rows {
     /// The Scroll to end and New messages pills coming in and going ([`present::PILL`]); `None` until first drawn.
     end_pill: Option<present::Appear>,
     new_pill: Option<present::Appear>,
+    /// The count the New messages pill reads: the last it showed while wanted, kept as it fades out.
+    new_words: usize,
     /// A pill's jump is gliding the thread down ([`ThreadView::jump_to_end`]): it follows the tail once it lands.
     jumping: bool,
     /// A model-ask card Start or Cancel took away, fading out where it stood as a closed popover does.
@@ -4694,8 +4700,8 @@ impl Rows {
     }
 }
 
-/// How far (CSS px) a new message-class row rises into place (spec 4.6).
-const RISE: f32 = 8.0;
+/// How far (CSS px) a new message-class row rises into place (spec 4.6), as the pills over the chat box do.
+const RISE: f32 = present::ARRIVE_RISE;
 /// The person's own send rises less (spec 4.6: optimistic).
 const SENT_RISE: f32 = 4.0;
 /// The soft edge where the list meets the header once lines scroll up under it.
@@ -4767,8 +4773,12 @@ fn pill_pose(slot: &mut Option<present::Appear>, want: bool, other: bool, reduce
     } else if a.is_shown() {
         a.hide(reduce);
     }
+    // Faded out, nothing of it shows: its drop's spring runs on unseen and asks for no frame.
+    if a.gone() {
+        return None;
+    }
     a.tick(window);
-    (!a.gone()).then(|| a.presence())
+    Some(a.presence())
 }
 
 /// The quiet pill over the composer for a reader up the thread with nothing new below (T3 Code's ScrollToEndButton,
@@ -4879,6 +4889,16 @@ impl ThreadView {
             move |_, hitbox, window, _| {
                 let view = view.clone();
                 window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
+                    // Any scroll of the reader's own during a pill's jump, a trackpad's included, stands: the jump and
+                    // the rest of its glide stop, so it neither lands them on the tail nor carries a notch on down.
+                    if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) {
+                        view.update(cx, |v, _| {
+                            if std::mem::take(&mut v.rows.jumping) {
+                                v.rows.glide = Glide::default();
+                            }
+                        })
+                        .ok();
+                    }
                     let ScrollDelta::Lines(l) = ev.delta else {
                         return;
                     };
@@ -4898,8 +4918,6 @@ impl ThreadView {
                     let reduce = cx.reduce_motion();
                     // The list's own step: 20 px a line.
                     view.update(cx, |v, cx| {
-                        // A notch during a pill's jump is the reader's own scroll: the jump no longer lands on the tail.
-                        v.rows.jumping = false;
                         v.rows.glide.push(-l.y * 20.0, reduce);
                         v.moved.set(true);
                         cx.notify();
@@ -6119,6 +6137,9 @@ mod tests {
         at(t0, ease::TOAST_OUT.dur.as_millis() as u64 + 10);
         frame(cx);
         assert!(cx.debug_bounds("pill").is_none(), "faded out, it is not drawn");
+        // The frame the last moving draw asked for, delivered; then this draw's own ask is read.
+        asked(cx);
+        frame(cx);
         assert_eq!(asked(cx), 0, "and asks for no frame while its drop's spring runs on unseen");
         motion::set_virtual_now(None);
     }

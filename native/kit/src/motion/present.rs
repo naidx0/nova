@@ -60,11 +60,12 @@ pub const POP: Recipe = Recipe { scale_from: 0.96, rise: 0.0, out: 1.0, spring_i
 /// Sheets, dialogs and modal cards: they rise [`SHEET_RISE`] into place as they fade in, and drop [`SHEET_DROP`] as they
 /// fade away, faster than they came.
 pub const SHEET: Recipe = Recipe { scale_from: 1.0, rise: SHEET_RISE, out: SHEET_DROP / SHEET_RISE, spring_in: spring::SHEET_IN, spring_out: spring::SHEET_OUT, fade_in: ease::SHEET_IN, fade_out: ease::SHEET_OUT };
-/// How far a pill over the chat box (Scroll to end, New messages) rises as it comes in, and drops as it goes (CSS px).
-pub const PILL_RISE: f32 = 8.0;
-/// A pill over the chat box: it rises [`PILL_RISE`] into place on the `arrive` spring as it fades in like a toast, and
+/// How far a new message in a thread, or a pill over the chat box (Scroll to end, New messages), rises as it comes in,
+/// and a pill drops as it goes (CSS px, spec 4.6).
+pub const ARRIVE_RISE: f32 = 8.0;
+/// A pill over the chat box: it rises [`ARRIVE_RISE`] into place on the `arrive` spring as it fades in like a toast, and
 /// drops back as it fades out, faster than it came.
-pub const PILL: Recipe = Recipe { scale_from: 1.0, rise: PILL_RISE, out: 1.0, spring_in: spring::ARRIVE, spring_out: spring::POP_OUT, fade_in: ease::TOAST, fade_out: ease::TOAST_OUT };
+pub const PILL: Recipe = Recipe { scale_from: 1.0, rise: ARRIVE_RISE, out: 1.0, spring_in: spring::ARRIVE, spring_out: spring::POP_OUT, fade_in: ease::TOAST, fade_out: ease::TOAST_OUT };
 /// A row arriving in a list or leaving it: its height opens as it fades in, and closes as it fades out.
 pub const ROW: Recipe = Recipe { scale_from: 1.0, rise: 0.0, out: 1.0, spring_in: spring::SIZE, spring_out: spring::POP_OUT, fade_in: ease::INSERT, fade_out: ease::REMOVE };
 
