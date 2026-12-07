@@ -498,3 +498,203 @@ fn a_load_with_no_cursor_waits_for_the_running_turn(cx: &mut TestAppContext) {
     assert!(pill(&items), "the pill stays for later");
     assert_eq!(items.iter().filter(|i| format!("{i:?}").contains("REPLY-LIVE")).count(), 1, "the live reply stays");
 }
+
+// ---- Search over the rows not drawn yet, and picking a result ----
+
+/// Where item `text` is painted: its index, its row's top, and the window's height.
+fn on_screen(view: &Entity<ThreadView>, cx: &mut VisualTestContext, text: &str) -> (Option<usize>, Option<f32>, f32) {
+    let g = view.read_with(cx, |v, _| v.model.items.iter().position(|i| format!("{i:?}").contains(text)));
+    let h = cx.update(|w, _| f32::from(w.viewport_size().height));
+    let y = g.and_then(|g| cx.debug_bounds(Box::leak(format!("msg-row-{g}").into_boxed_str())).map(|b| f32::from(b.origin.y)));
+    (g, y, h)
+}
+
+/// A query whose first word is in every newer row still finds the old row that holds all its words.
+#[gpui::test]
+fn search_matches_every_word_before_its_limit(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-search-multi");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    api.store.lock().unwrap().add_message(t, "user", "text", "row deploy notes").unwrap();
+    rows(&api, t, 0, 1000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let results = view.read_with(cx, |v, cx| super::search::thread_results(v, "row deploy", cx));
+    assert_eq!(results.len(), 1, "the old row with both words is found: {}", results.len());
+}
+
+/// An agent's text is stored as its event: search reads its words, never the event's keys.
+#[gpui::test]
+fn search_reads_an_agents_words_not_its_event(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-search-json");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(t, "user", "text", "please check the text").unwrap();
+        for i in 0..1000 {
+            if i % 2 == 0 {
+                s.add_message(t, "user", "text", &format!("row-{i:05}")).unwrap();
+            } else {
+                s.add_message(t, "agent", "text", &serde_json::json!({ "type": "text", "delta": format!("row-{i:05}") }).to_string()).unwrap();
+            }
+        }
+    }
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let results = view.read_with(cx, |v, cx| super::search::thread_results(v, "text", cx));
+    assert_eq!(results.len(), 1, "only the row that says it: {:?}", results.iter().map(|r| r.title.clone()).collect::<Vec<_>>());
+    assert!(results[0].title.contains("please check"));
+}
+
+/// A view whose items came from a whole read (no cursor) still searches the rows outside its page.
+#[gpui::test]
+fn search_without_a_cursor_reaches_older_rows(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-search-nocursor");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    view.update(cx, |v, _| {
+        if let Some(r) = v.model.real.as_mut() {
+            r.drawn = None;
+        }
+    });
+    let results = view.read_with(cx, |v, cx| super::search::thread_results(v, "row-00042", cx));
+    assert_eq!(results.len(), 1, "found with no cursor too");
+}
+
+/// Picking a far result in a 10k-row thread loads straight to it in one read, and it is on screen.
+#[gpui::test]
+fn picking_a_far_result_loads_to_it_in_one_read(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-search-far");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 10_000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let results = view.read_with(cx, |v, cx| super::search::thread_results(v, "row-00042", cx));
+    let row = results[0].row.expect("a stored row");
+    let t0 = std::time::Instant::now();
+    view.update(cx, |v, cx| v.reveal(&results[0], cx));
+    println!("PERF reveal_far rows=10000 ms={:.1}", t0.elapsed().as_secs_f64() * 1e3);
+    frames(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.from), Some(row), "one load from the result's row, not page by page");
+    let s = on_screen(&view, cx, "row-00042");
+    assert!(s.1.is_some_and(|y| y >= 0. && y < s.2), "the far result is on screen: {s:?}");
+}
+
+/// Picking a result just above the page puts it on screen (the kept top row does not pull the list back).
+#[gpui::test]
+fn picking_a_near_result_puts_it_on_screen(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-search-near");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let results = view.read_with(cx, |v, cx| super::search::thread_results(v, "row-00845", cx));
+    assert_eq!(results.len(), 1);
+    view.update(cx, |v, cx| v.reveal(&results[0], cx));
+    frames(cx);
+    let s = on_screen(&view, cx, "row-00845");
+    assert!(s.1.is_some_and(|y| y >= 0. && y < s.2), "the result is on screen: {s:?}");
+}
+
+/// A result picked while a turn runs loads at once where the cursor allows it, keeping the live rows.
+#[gpui::test]
+fn a_result_picked_during_a_turn_loads_at_once(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-search-turn");
+    let t = long_run(&api, 400, false);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let results = view.read_with(cx, |v, cx| super::search::thread_results(v, "row-00010", cx));
+    assert_eq!(results.len(), 1);
+    start_turn(&view, cx, None);
+    view.update(cx, |v, cx| v.reveal(&results[0], cx));
+    frames(cx);
+    assert!(on_screen(&view, cx, "row-00010").0.is_some(), "with a cursor it loads while the turn runs");
+    assert_eq!(view.read_with(cx, |v, _| v.model.items.iter().filter(|i| format!("{i:?}").contains("REPLY-LIVE")).count()), 1, "the live reply stays");
+}
+
+/// With no cursor, a result picked while a turn runs waits for its end, says so, and opens then.
+#[gpui::test]
+fn a_result_picked_during_a_turn_with_no_cursor_opens_at_its_end(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-search-turn-nocursor");
+    let t = long_run(&api, 400, false);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let results = view.read_with(cx, |v, cx| super::search::thread_results(v, "row-00010", cx));
+    view.update(cx, |v, _| {
+        if let Some(r) = v.model.real.as_mut() {
+            r.drawn = None;
+        }
+    });
+    start_turn(&view, cx, None);
+    view.update(cx, |v, cx| v.reveal(&results[0], cx));
+    frames(cx);
+    assert!(view.read_with(cx, |v, _| v.reveal_wait.is_some()), "it waits for the turn and says so");
+    view.update(cx, |v, cx| v.end_turn(cx));
+    frames(cx);
+    frames(cx);
+    assert!(on_screen(&view, cx, "row-00010").0.is_some(), "it opens at the turn's end");
+}
+
+/// A load deferred during a turn lands once at its end.
+#[gpui::test]
+fn a_deferred_load_lands_at_the_turns_end(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-deferred");
+    let t = long_run(&api, 400, false);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    view.update(cx, |v, _| {
+        if let Some(r) = v.model.real.as_mut() {
+            r.drawn = None;
+        }
+        v.list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) });
+    });
+    start_turn(&view, cx, None);
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.from), None, "control: deferred");
+    view.update(cx, |v, cx| v.end_turn(cx));
+    frames(cx);
+    frames(cx);
+    assert!(view.read_with(cx, |v, _| v.from).is_some(), "the deferred load landed at the turn's end");
+}
+
+/// A page that fits the window sits at the top of a short list; once the pill's load makes the list long, the list is
+/// bottom-aligned and the page stands on the composer: its rows move down by the window's empty room. Written down so
+/// a change to it is a decision.
+#[gpui::test]
+fn a_page_that_fits_the_window_stands_on_the_composer_after_a_load(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-fits");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 200);
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(t, "user", "text", "row-turn0 check every file").unwrap();
+        for i in 0..200 {
+            let step = serde_json::json!({ "type": "step", "kind": "read", "label": "Read", "target": format!("step-{i:03}.md"), "status": "done", "id": format!("s{i}") });
+            s.add_message(t, "agent", "step", &step.to_string()).unwrap();
+        }
+        s.add_message(t, "agent", "text", "ANCHOR-REPLY all read").unwrap();
+    }
+    rows(&api, t, 300, 310);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let before = on_screen(&view, cx, "ANCHOR-REPLY");
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let after = on_screen(&view, cx, "ANCHOR-REPLY");
+    let (b, a) = (before.1.expect("drawn before"), after.1.expect("drawn after"));
+    assert!(a > b + 1. && a < after.2, "the page moved down onto the composer and stays on screen: {b} -> {a}");
+}
+
+/// What the view holds by item outside the item maps (a closing card, the docked question's rise, an open handoff,
+/// the card anchors) moves with its item too.
+#[gpui::test]
+fn the_views_other_item_marks_move_with_a_load(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-shift-more");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let find = |v: &ThreadView| v.model.items.iter().position(|i| format!("{i:?}").contains("row-00990")).unwrap();
+    let ix = view.read_with(cx, |v, _| find(v));
+    view.update(cx, |v, _| {
+        v.switch_pop = Some(ix);
+        v.anchors.borrow_mut().insert((1, ix), gpui::Bounds::default());
+        v.closing = Some(super::view::Closing { cards: [Some((0, ix)), None, None], reacting: Some(ix), minimap: None, pose: nova_kit::motion::present::Appear::shown(nova_kit::motion::present::POP) });
+    });
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    let (now, pop, anchored, closing) = view.read_with(cx, |v, _| (find(v), v.switch_pop, v.anchors.borrow().contains_key(&(1, find(v))), v.closing.map(|c| (c.cards[0], c.reacting))));
+    assert_ne!(now, ix, "control: the row moved down the list");
+    assert_eq!((pop, anchored, closing), (Some(now), true, Some((Some((0, now)), Some(now)))));
+}

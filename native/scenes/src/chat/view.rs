@@ -448,6 +448,8 @@ pub struct ThreadView {
     /// A load asked for while a turn runs that only a whole read would fit: it lands at the turn's end if the reader is
     /// still near the top.
     earlier_wait: bool,
+    /// A stored search result picked while a turn runs that only a whole read could reach: it opens at the turn's end.
+    pub(crate) reveal_wait: Option<i64>,
     /// The last search of rows not drawn yet: its query, the oldest drawn row then, and what it found.
     pub(crate) search_rows: std::cell::RefCell<Option<(String, i64, Vec<super::search::Result>)>>,
     /// Cards the person toggled or closed (gone for them; the stored event stays), by card key (`items::card_key`): a
@@ -1028,6 +1030,7 @@ impl ThreadView {
             moved,
             trim_wait: None,
             earlier_wait: false,
+            reveal_wait: None,
             search_rows: Default::default(),
             folded_cards: Default::default(),
             closed_cards: Default::default(),
