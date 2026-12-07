@@ -1725,7 +1725,7 @@ fn item_row(i: &Item) -> Option<i64> {
 /// near, it is drawn with every row the cursor `drawn` drew, and stands in for their items; what came after them (a
 /// running turn, the tail) stays. A run cut by the page's edge folds once and a Day divider is drawn once. Returns the
 /// items that went, the items that came, the new first row and what the read took; `None` when neither fits.
-#[allow(clippy::type_complexity)] // one call site, an alias would not be reused
+#[allow(clippy::type_complexity, clippy::too_many_arguments)] // one call site, an alias would not be reused
 pub fn prepend(api: &Api, id: i64, dm: bool, base: Mark, items: &mut Vec<Item>, first: i64, drawn: Option<Drawn>, to: Option<i64>) -> Option<(usize, usize, i64, Drawn)> {
     let (mut rows, older) = earlier_rows(api, id, first, to)?;
     let start = rows.first()?.id;
