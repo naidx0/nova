@@ -1810,6 +1810,7 @@ impl Live {
                 live.hub.set_run_held_with_mode(&run_id, hold_ms, mode);
             }
         }
+        vouch_child_prompt(&live, &run_id, tid);
         apply_guardrails(&live.hub, &live.store.lock().unwrap(), &run_id);
         if let Some(t) = &teammate {
             apply_setup(&live.hub, &live.store.lock().unwrap(), &run_id, t);
@@ -4418,6 +4419,14 @@ impl fo::Host for LiveHost {
             }
         });
         None
+    }
+}
+
+/// The lead's words just stored as thread `thread`'s prompt are the owner's own only when its run `run_id` sits on the
+/// owner's seat: Retry may send them again there ([`sequence_core::Store::mark_own_prompt`]). A friend's lead's never.
+fn vouch_child_prompt(live: &Live, run_id: &str, thread: i64) {
+    if live.hub.has_policy(run_id) && !live.hub.is_friend(run_id) {
+        let _ = (live.store.lock().unwrap_or_else(|e| e.into_inner())).mark_own_prompt(thread);
     }
 }
 
@@ -8188,6 +8197,7 @@ impl Harness for AppHarness {
             let _ = live.store.lock().unwrap().set_status(thread_id, "running");
         }
         live.hub.inherit_run(&caller.run_id, &run_id);
+        vouch_child_prompt(&live, &run_id, thread_id);
         // `inherit_run` copied the lead's limits over the thread's own; its teammate's setup holds again.
         apply_thread_setup(&live.hub, &live.store.lock().unwrap(), &run_id, thread_id);
         let task_id = sequence_core::team::task_id(thread_id);

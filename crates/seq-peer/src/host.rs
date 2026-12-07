@@ -668,6 +668,17 @@ impl From<ConsentError> for OpenError {
     }
 }
 
+/// The member id a joiner gets: the one it asked for, else one from its name.
+/// "me" is the store's word for a computer's own person: a joiner never gets it.
+fn join_id(person_id: Option<String>, name: &str, key: &KeyId) -> String {
+    let id = person_id.unwrap_or_else(|| default_id(name, key));
+    if id == "me" {
+        "me-2".into()
+    } else {
+        id
+    }
+}
+
 fn default_id(name: &str, key: &KeyId) -> String {
     let mut s: String = name
         .trim()
@@ -2535,7 +2546,7 @@ impl HostSession {
             }
         }
         if let Some(code) = invite {
-            let mut id = person_id.unwrap_or_else(|| default_id(name, &key));
+            let mut id = join_id(person_id, name, &key);
             if self.roster.is_member_id(&id) {
                 id = format!("{id}-{}", key.short());
             }
@@ -2604,7 +2615,7 @@ impl HostSession {
         match self.policy.for_unknown() {
             Inbound::Refuse => self.send_receipt(key, refuse(Refusal::NotAMember), now),
             _ => {
-                let id = person_id.unwrap_or_else(|| default_id(name, &key));
+                let id = join_id(person_id, name, &key);
                 self.hold_join(key, name, id, false, now);
             }
         }
@@ -5251,5 +5262,17 @@ mod read_tests {
             before + 2,
             "an invalid want goes nowhere"
         );
+    }
+}
+
+#[cfg(test)]
+mod reserved_id_tests {
+    /// A joiner never gets the id "me", whatever it asks for or its name makes.
+    #[test]
+    fn a_joiner_is_never_me() {
+        let key = crate::id::Identity::from_seed(&[7; 32]).key();
+        assert_ne!(super::join_id(Some("me".into()), "Ada", &key), "me");
+        assert_ne!(super::join_id(None, "Me", &key), "me");
+        assert_eq!(super::join_id(Some("ada".into()), "Ada", &key), "ada");
     }
 }

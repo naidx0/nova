@@ -289,9 +289,10 @@ impl Store {
     }
 }
 
-/// Why [`Store::turn_retry`] refuses a newest prompt that is not the owner's own.
+/// Why [`Store::turn_retry`] refuses a newest prompt no turn of the owner's on this computer vouched for: a friend's,
+/// or one sent from another computer.
 pub const NOT_YOURS_TO_RETRY: &str =
-    "The last message is a friend's: it is theirs to send again, never yours on your seat.";
+    "This message was not sent from here by you: Retry it from the computer it was sent on, or ask whoever wrote it.";
 
 pub(crate) fn queue_mode_key(id: i64) -> String {
     format!("queue.mode.{id}")
@@ -434,20 +435,19 @@ impl Store {
         if working(&t) {
             return Err(ApiError::conflict("The turn is still running."));
         }
-        let (id, prompt, author): (i64, String, Option<String>) = self
+        let (id, prompt): (i64, String) = self
             .conn
             .query_row(
-                "SELECT id, body, author FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' ORDER BY id DESC LIMIT 1",
+                "SELECT id, body FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' ORDER BY id DESC LIMIT 1",
                 [thread_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
             .ok_or_else(|| ApiError::conflict("There is no message to send again."))?;
-        // Only the owner's own words are sent again, on the owner's seat: typed here (no author), or a turn of theirs
-        // that stamped one ([`Self::mark_own_prompt`]). A friend's line, or one nobody vouched for, is theirs to send.
-        let typed = author.as_deref().is_none_or(|a| a.is_empty() || a == "me");
-        let marked = self.kv(&own_prompt_key(thread_id))?.as_deref() == Some(&id.to_string());
-        if !typed && !marked {
+        // Only a prompt a turn of the owner's vouched for ([`Self::mark_own_prompt`]) is sent again on their seat; never
+        // one because it has no author or says "me" (a line another computer synced here has none, and the mark is this
+        // computer's own). Anything else is refused, fail closed.
+        if self.kv(&own_prompt_key(thread_id))?.as_deref() != Some(&id.to_string()) {
             return Err(ApiError::conflict(NOT_YOURS_TO_RETRY));
         }
         let next = self.turn_next_get(thread_id)?;
@@ -466,8 +466,9 @@ impl Store {
         })
     }
 
-    /// The thread's newest prompt is the owner's own, sent by a turn of theirs that stamped an author (their linked
-    /// computer's, or one the app sent for their run): [`Self::turn_retry`] may send it again on their seat.
+    /// The thread's newest prompt is the owner's own, recorded by a turn of theirs on this computer (typed here, queued,
+    /// their linked computer's, a routine's, or a child thread's whose lead is theirs): [`Self::turn_retry`] may send it
+    /// again on their seat. Nothing else is ever sent again.
     pub fn mark_own_prompt(&self, thread_id: i64) -> Result<(), ApiError> {
         let id: Option<i64> = self
             .conn
@@ -726,6 +727,8 @@ mod tests {
         );
         s.add_message(t, "user", "text", "Ship the pricing editor")
             .unwrap();
+        // Changed contract (#327 round 2): only a prompt a turn of the owner's vouched for is sent again.
+        s.mark_own_prompt(t).unwrap();
         s.add_message(t, "agent", "text", "Sending Composer 2.")
             .unwrap();
         s.remember_turn_identity(t, "cursor", "auto");
@@ -828,6 +831,8 @@ mod tests {
         s.discard_thread(deleted).unwrap();
         let ok = s.create_thread("fine", "claude", None).unwrap();
         s.add_message(ok, "user", "text", "again").unwrap();
+        // Changed contract (#327 round 2): only a prompt a turn of the owner's vouched for is sent again.
+        s.mark_own_prompt(ok).unwrap();
         s.turn_resume_at(ok, Some(1_000)).unwrap();
         let due = s.turns_due(1_000).unwrap();
         assert_eq!(

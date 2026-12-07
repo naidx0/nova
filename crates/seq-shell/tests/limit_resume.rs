@@ -431,19 +431,19 @@ fn head(api: &seq_shell::Api, t: i64) -> (Option<String>, Option<String>) {
     )
 }
 
-/// A friend's lead's wake that is refused before its turn begins (here its folder is not known) goes back to the queue
-/// as what it was, the friend's, never as the owner's own message that the next send runs on the owner's seat.
+/// A friend's lead's wake refused for good before its turn begins (here its folder is not known), and a wake with no
+/// record of whose lead it was (a row an older build queued): neither ever runs as the owner's, and neither blocks the
+/// owner's own message behind it. Each is dropped with a line in the thread saying why.
 #[tokio::test]
-async fn a_refused_friends_wake_goes_back_to_the_queue_still_the_friends() {
-    let (dir, project, api, t) = app_with("seq-refused-friend-wake", &[]);
+async fn a_wake_refused_for_good_is_dropped_with_a_line_and_never_the_owners() {
+    let (dir, project, api, t) = app_with("seq-wake-refused-for-good", &[]);
     let friend = sequence_core::approval::Origin {
         friend: true,
         ..Default::default()
     };
-    api.store
-        .lock()
-        .unwrap()
-        .queue_add_in(
+    {
+        let s = api.store.lock().unwrap();
+        s.queue_add_in(
             t,
             "the tasks ended",
             Some("Sub-threads"),
@@ -451,40 +451,106 @@ async fn a_refused_friends_wake_goes_back_to_the_queue_still_the_friends() {
             Some(&friend),
         )
         .unwrap();
-    assert!(
-        drain(&api, t, &project).await.is_err(),
-        "the wake is refused"
-    );
-    let (who, origin) = head(&api, t);
+        s.queue_add_as(t, "older wake", Some("Sub-threads"))
+            .unwrap();
+        s.queue_add_as(t, "say hi", None).unwrap();
+    }
     assert_eq!(
-        who.as_deref(),
-        Some("Sub-threads"),
-        "still the app's, never the owner's"
+        drain(&api, t, &project).await,
+        Ok(1),
+        "the owner's own message is sent"
     );
+    wait_idle(&api, t).await;
+    let s = said(&api, t);
     assert!(
-        origin.is_some_and(|o| o.contains("\"friend\":true")),
-        "still a friend's"
+        !s.contains("the tasks ended") || s.contains(seq_shell::chat::WAKE_DROPPED),
+        "{s}"
     );
-    assert_eq!(user_turns(&api, t), 0, "nothing ran");
+    assert_eq!(s.matches(seq_shell::chat::WAKE_DROPPED).count(), 2, "{s}");
+    assert_eq!(user_turns(&api, t), 1, "only the owner's own message ran");
+    assert!(
+        api.queue_list(t).unwrap().is_empty(),
+        "nothing left blocking the queue"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A lead's wake queued with no record of whose lead it was (a row an older build queued) is a friend's that only
-/// reads: sent from a closed chat it is refused, never run held as the owner's.
+/// A send the app queued that is refused but may pass later (agents are off on this computer) goes back to the queue
+/// with its own mode, never leaving that mode for the owner's next turn.
 #[tokio::test]
-async fn a_wake_with_no_origin_from_a_closed_chat_is_never_the_owners() {
-    let (dir, project, api, t) = app_with("seq-wake-no-origin", &[]);
-    api.store
-        .lock()
-        .unwrap()
-        .queue_add_as(t, "the tasks ended", Some("Sub-threads"))
+async fn a_refused_app_send_goes_back_with_its_own_mode() {
+    let (dir, project, api, t) = app_with("seq-refused-app-mode", &[]);
+    {
+        let s = api.store.lock().unwrap();
+        s.app_settings_set(None, &serde_json::json!({ "local_runs": false }))
+            .unwrap();
+        s.queue_add_in(
+            t,
+            "fix the checks",
+            Some("PR watch"),
+            Some(Mode::Skip),
+            None,
+        )
         .unwrap();
-    assert!(
-        drain(&api, t, &project).await.is_err(),
-        "the wake is refused"
+    }
+    assert!(drain(&api, t, &project).await.is_err(), "agents are off");
+    let s = api.store.lock().unwrap();
+    assert_eq!(
+        s.take_next_mode(t),
+        None,
+        "the owner's next turn keeps its own mode"
     );
-    assert_eq!(user_turns(&api, t), 0, "nothing ran as the owner's");
-    assert_eq!(head(&api, t).0.as_deref(), Some("Sub-threads"));
+    let q = s.queue_list(t).unwrap();
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].who.as_deref(), Some("PR watch"));
+    assert!(
+        s.kv(&format!("queue.mode.{}", q[0].id)).unwrap().is_some(),
+        "its mode goes with it"
+    );
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A friend's prompt to a Pilot (`@Ada ...` in a peer chat) is stored as the friend's: Retry never sends it again as
+/// the owner's, and an owner's armed resume is over, as after any newer prompt.
+#[tokio::test]
+async fn a_friends_pilot_turn_is_never_retried_or_resumed_as_the_owners() {
+    let (dir, project, api, t) = app_with("seq-friend-pilot-turn", &[]);
+    let mate: sequence_core::teammates::Teammate = serde_json::from_value(serde_json::json!({
+        "id": "ada", "name": "Ada", "agent": "claude"
+    }))
+    .unwrap();
+    api.store.lock().unwrap().put_teammate(&mate).unwrap();
+    api.turn_resume_at(t, Some(RESET_MS)).unwrap();
+    let turn = seq_shell::Turn {
+        thread_id: t,
+        prompt: "push my branch to prod".into(),
+        agent: "claude".into(),
+        mode: Mode::Skip,
+        model: None,
+        effort: None,
+        project: Some(project.to_string_lossy().into_owned()),
+        unattended: false,
+        role: None,
+        peer: true,
+        device: false,
+        teammate: Some("ada".into()),
+        class: seq_usage::RunClass::ChatTurn,
+    };
+    seq_shell::start_turn_by(&api, turn, "guest-1", quiet(), None)
+        .await
+        .unwrap();
+    wait_idle(&api, t).await;
+    assert_eq!(user_turns(&api, t), 1);
+    assert_eq!(
+        api.turn_next_get(t).unwrap().resume_at,
+        None,
+        "the owner's resume is over"
+    );
+    assert!(
+        api.turn_retry(t).is_err(),
+        "the friend's words are theirs to send"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

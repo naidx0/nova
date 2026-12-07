@@ -289,7 +289,7 @@ pub fn record_direct_turn(
     t: &Teammate,
     prompt: &str,
 ) -> sequence_core::store::Result<()> {
-    record_direct_turn_inner(s, thread_id, t, prompt, None)
+    record_direct_turn_inner(s, thread_id, t, prompt, None, None)
 }
 
 pub fn record_direct_turn_for_run(
@@ -299,7 +299,20 @@ pub fn record_direct_turn_for_run(
     prompt: &str,
     run_id: &str,
 ) -> sequence_core::store::Result<()> {
-    record_direct_turn_inner(s, thread_id, t, prompt, Some(run_id))
+    record_direct_turn_inner(s, thread_id, t, prompt, Some(run_id), None)
+}
+
+/// [`record_direct_turn_for_run`] for a prompt `who` sent (a friend's `@Pilot ...` in a peer chat): stored under their
+/// name, as every other turn's prompt is, so it is never read as the owner's own words.
+pub fn record_direct_turn_by(
+    s: &Store,
+    thread_id: i64,
+    t: &Teammate,
+    prompt: &str,
+    run_id: &str,
+    who: Option<&str>,
+) -> sequence_core::store::Result<()> {
+    record_direct_turn_inner(s, thread_id, t, prompt, Some(run_id), who)
 }
 
 fn record_direct_turn_inner(
@@ -308,11 +321,17 @@ fn record_direct_turn_inner(
     t: &Teammate,
     prompt: &str,
     run_id: Option<&str>,
+    who: Option<&str>,
 ) -> sequence_core::store::Result<()> {
-    match run_id {
-        Some(run_id) => s.add_run_message(run_id, thread_id, "user", "text", prompt),
-        None => s.add_message(thread_id, "user", "text", prompt),
+    match (run_id, who) {
+        (Some(run_id), Some(_)) => {
+            s.add_run_message_by(run_id, thread_id, "user", "text", prompt, who)
+        }
+        (Some(run_id), None) => s.add_run_message(run_id, thread_id, "user", "text", prompt),
+        (None, _) => s.add_message(thread_id, "user", "text", prompt),
     }?;
+    // A new turn supersedes a resume the last one scheduled, as every turn's prompt does (`record_turn_inner`).
+    let _ = s.turn_resume_at(thread_id, None);
     let who =
         json!({ "type": "who", "agent": format!("tm:{}", t.id), "teammate": view(t) }).to_string();
     s.add_message(thread_id, "agent", "who", &who)?;

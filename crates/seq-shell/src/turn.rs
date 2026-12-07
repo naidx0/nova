@@ -1213,7 +1213,7 @@ pub async fn start_turn_inner(
                 .replace('\\', "/")
         });
         match &mate {
-            Some(t) => teammates::record_direct_turn_for_run(&s, thread_id, t, &prompt, &run_id)
+            Some(t) => teammates::record_direct_turn_by(&s, thread_id, t, &prompt, &run_id, who)
                 .map_err(e)?,
             None => match who
                 .filter(|_| peer)

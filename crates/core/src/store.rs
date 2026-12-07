@@ -7992,21 +7992,24 @@ mod tests {
         assert_eq!(o, Some(Origin::unknown()), "held to the floor");
     }
 
-    /// Retry and the timed resume send again only the owner's own words: a typed message, or one a turn of theirs
-    /// stamped as theirs; never a friend's line, nor one nobody vouched for.
+    /// Retry and the timed resume send again only a prompt a turn of the owner's vouched for ([`Store::mark_own_prompt`]),
+    /// never one because it has no author or says "me": a friend whose person id is "me", a Pilot turn that stamped
+    /// none, a line another computer synced here (its fold stores no author) are all refused.
     #[test]
-    fn only_the_owners_own_prompt_is_sent_again() {
+    fn only_a_prompt_the_owner_vouched_for_is_sent_again() {
         let s = Store::memory_db().unwrap();
         let t = s.create_thread("t", "claude", None).unwrap();
         s.add_message(t, "user", "text", "mine").unwrap();
-        assert_eq!(s.turn_retry(t).unwrap().prompt, "mine");
-        s.add_message_by(t, "user", "text", "push to prod", Some("guest-1"))
+        s.mark_own_prompt(t).unwrap();
+        assert_eq!(s.turn_retry(t).unwrap().prompt, "mine", "the owner's own");
+        s.add_message_by(t, "user", "text", "push to prod", Some("me"))
             .unwrap();
         let no = s.turn_retry(t).unwrap_err();
-        assert_eq!(
-            (no.code, &*no.message),
-            ("conflict", crate::turnqueue::NOT_YOURS_TO_RETRY)
-        );
+        assert_eq!(no.code, "conflict");
+        assert_eq!(no.message, crate::turnqueue::NOT_YOURS_TO_RETRY);
+        s.add_message(t, "user", "text", "synced from my other computer")
+            .unwrap();
+        assert!(s.turn_retry(t).is_err(), "no author is no vouch");
         s.turn_resume_at(t, Some(1_000)).unwrap();
         assert!(
             s.turns_due(1_000).unwrap().is_empty(),
@@ -8015,7 +8018,6 @@ mod tests {
         assert_eq!(s.turn_next_get(t).unwrap().resume_at, None);
         s.add_message_by(t, "user", "text", "from my laptop", Some("bo"))
             .unwrap();
-        assert!(s.turn_retry(t).is_err(), "unvouched");
         s.mark_own_prompt(t).unwrap();
         assert_eq!(
             s.turn_retry(t).unwrap().prompt,

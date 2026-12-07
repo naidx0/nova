@@ -87,6 +87,11 @@ pub const AUTO_CONTINUE: &str =
     "Continue on your own with the next step. When the work is done, end your reply with DONE.";
 pub const AUTO_DONE: &str = "DONE";
 
+/// The thread's line for an app-queued message refused for good (a friend's lead's wake whose folder is not known, or a
+/// wake with no record of whose lead it was): it is dropped, never sent as the owner's, and never blocks the queue.
+pub const WAKE_DROPPED: &str =
+    "The results of the threads a lead started could not be sent: whose lead it was is not known here, so they were dropped rather than sent as yours.";
+
 /// What a message sent while a turn runs does (T56): Steer interrupts the turn with it, Queue sends it after the turn
 /// (the default), Auto sends it after the turn and lets the Pilot go on by itself, at most [`AUTO_TURNS`] turns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -734,7 +739,9 @@ impl Api {
                 )
                 .await;
             if let Err(why) = ran {
-                self.unsent(thread_id, &next, before);
+                if self.unsent(thread_id, &next, before, &why) {
+                    continue;
+                }
                 return Err(ApiError::invalid(why));
             }
             sent += 1;
@@ -755,24 +762,39 @@ impl Api {
     }
 
     /// A send that failed (gap 5). Refused before its turn began, it stored nothing: the message goes back to the head
-    /// of the queue, as it was. Once its prompt is stored, the thread shows the failure under it. An Auto run stops.
-    fn unsent(&self, thread_id: i64, next: &NextSend, before: i64) {
+    /// of the queue, as it was, with its mode. Once its prompt is stored, the thread shows the failure under it. An Auto
+    /// run stops. An app-queued message refused for good (a friend's lead's wake whose folder is not known, one for a
+    /// thread on a linked computer, or a wake with no record of whose lead it was) can never pass: it is dropped with
+    /// [`WAKE_DROPPED`] in the thread, so it never blocks the owner's messages behind it. `true` when it was dropped.
+    fn unsent(&self, thread_id: i64, next: &NextSend, before: i64, why: &str) -> bool {
         if next.auto {
             let _ = self.auto_stop(thread_id);
-            return;
+            return false;
         }
-        let s = self.store.lock().unwrap();
+        let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        // The mode the row was queued in, moved to the thread's next turn when it was taken: back with the row, never
+        // left for the owner's next turn.
+        let mode = s.take_next_mode(thread_id);
         let stored = s.messages(thread_id, before, 1_000).map_or(true, |m| {
             m.iter().any(|m| m.id > before && m.role == "user")
         });
         if stored {
-            return;
+            return false;
+        }
+        let for_good = [
+            crate::turn::FRIEND_FOLDER_UNKNOWN,
+            crate::turn::FRIEND_STAYS_HERE,
+        ]
+        .contains(&why);
+        if next.who.is_some() && for_good {
+            let _ = s.add_message(thread_id, "system", "system", WAKE_DROPPED);
+            return true;
         }
         // Back as what it was: an app-queued message keeps who queued it and the run it was sent for, never becoming
         // the owner's own message that the next send runs on the owner's seat.
         let item = match &next.who {
-            Some(w) => s.queue_add_in(thread_id, &next.text, Some(w), None, next.origin.as_ref()),
-            None => s.queue_add(thread_id, &next.text),
+            Some(w) => s.queue_add_in(thread_id, &next.text, Some(w), mode, next.origin.as_ref()),
+            None => s.queue_add_in(thread_id, &next.text, None, mode, None),
         };
         if let Ok(item) = item {
             let mut ids: Vec<i64> = s
@@ -782,6 +804,7 @@ impl Api {
             ids.insert(0, item.id);
             let _ = s.queue_reorder(thread_id, &ids);
         }
+        false
     }
 
     /// Ends an Auto run of turns (the person's Stop): no more continue prompts.

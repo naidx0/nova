@@ -107,8 +107,9 @@ pub fn person_id_for(name: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     let s: String = s.trim_matches('-').chars().take(40).collect();
-    if s.is_empty() {
-        "me".into()
+    // "me" is the store's word for this computer's own person: no person id is ever it.
+    if s.is_empty() || s == "me" {
+        "me-2".into()
     } else {
         s
     }
@@ -4500,5 +4501,17 @@ mod transport_status_tests {
             !evs.iter().any(|(n, _)| n == "devices://changed"),
             "nothing but the transport moved: {evs:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod reserved_id_tests {
+    /// No person here is ever "me": the store reads that author as the computer's own person.
+    #[test]
+    fn no_person_id_is_me() {
+        for name in ["Me", "me", "", "!!!", " ME "] {
+            assert_ne!(super::person_id_for(name), "me", "{name:?}");
+        }
+        assert_eq!(super::person_id_for("Ada"), "ada");
     }
 }

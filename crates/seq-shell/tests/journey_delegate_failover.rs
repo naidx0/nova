@@ -1522,6 +1522,11 @@ async fn a_lead_whose_reply_ends_waits_idle_and_its_threads_result_comes_back_as
         said.contains("The tasks you delegated have ended"),
         "{said}"
     );
+    // The owner's own lead's thread holds the owner's words: Retry there still works.
+    assert!(
+        api.turn_retry(child).is_ok(),
+        "the owner's child thread retries"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1767,6 +1772,13 @@ async fn a_friends_wake_turn_still_asks_the_owner() {
         || seen_by(&api, chat),
     )
     .await;
+    // The thread the friend's lead started holds the friend's words: Retry there never sends them as the owner's.
+    let child = api.thread_sessions(chat).unwrap()[0].id;
+    wait_idle(&api, child).await;
+    assert!(
+        api.turn_retry(child).is_err(),
+        "a friend's child thread is retried as the owner's"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

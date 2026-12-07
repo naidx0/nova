@@ -456,6 +456,8 @@ mod tests {
             "Rebuild the editor with an annual toggle",
         )
         .unwrap();
+        // Changed contract (#327 round 2): only a prompt a turn of the owner's vouched for is sent again.
+        s.mark_own_prompt(t).unwrap();
         let n = call(
             &s,
             "turn_switch_model",
