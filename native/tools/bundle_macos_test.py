@@ -52,16 +52,17 @@ class Bundle(unittest.TestCase):
                 i += n
             want = {"ic11": 32, "ic12": 64, "ic07": 128, "ic08": 256, "ic13": 256, "ic09": 512, "ic14": 512, "ic10": 1024}
             self.assertEqual(sizes, want, "16 to 512 at 1x and 2x")
-            # Edition 3 (Sky): the tile is the sky swirl, never purple. Near the top of the plate, above the owl, green
-            # outweighs red (sky #5aafff); the old violet tile (#5636e6) had red well above green.
+            # The seats icon (site/scripts/make-icon.mjs), not the n it replaced: a plain paper tile, the four seats
+            # washed with the sky, sky at the top left and peach at the bottom right, and the star between them open
+            # to the paper. The n's tile was a sky gradient with an ink stem at (374, 583).
             big = Image.open(io.BytesIO(frames["ic10"])).convert("RGB")
-            r, g, b = [sum(c) / len(c) for c in zip(*[big.getpixel((x, 160)) for x in range(400, 624)])]
-            self.assertGreater(g, r, f"the icon tile is sky, not purple: mean rgb {r:.0f},{g:.0f},{b:.0f}")
-            self.assertGreater(b, r, "blue leads the sky tile")
-            # The Good Company n, not the owl: the n's left stem is ink (#141414) and its left eye is
-            # white; the owl tile is white at the stem point.
-            self.assertLess(max(big.getpixel((374, 583))), 60, "the n's left stem is ink")
-            self.assertGreater(min(big.getpixel((380, 443))), 230, "the n's left eye is white")
+            mean = lambda pts: [sum(c) / len(c) for c in zip(*[big.getpixel(p) for p in pts])]
+            self.assertGreater(min(mean([(x, 160) for x in range(400, 624)])), 245, "the tile is plain paper above the seats")
+            r, g, b = mean([(x, y) for x in range(310, 350) for y in range(310, 350)])
+            self.assertGreater(b, r + 60, f"the top-left seat is sky: mean rgb {r:.0f},{g:.0f},{b:.0f}")
+            r, g, b = mean([(x, y) for x in range(680, 720) for y in range(680, 720)])
+            self.assertGreater(r, b + 40, f"the bottom-right seat is peach: mean rgb {r:.0f},{g:.0f},{b:.0f}")
+            self.assertGreater(min(big.getpixel((512, 512))), 245, "the star between the seats is open to the paper")
 
 
     def test_the_bundle_carries_seqd_beside_the_app(self):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write native/app/resources/windows/nova.ico, the icon native/app/build.rs embeds in sequence.exe, from the same
-Good Company n (day tile) as the macOS Nova.icns (docs/brand/nova/app-icon, bundle_macos.py).
+Good Company icon (day tile) as the macOS Nova.icns (docs/brand/nova/app-icon, bundle_macos.py).
 
   python3 native/tools/make_windows_icon.py      # needs Pillow; rerun when the app icon art changes
 
@@ -20,7 +20,7 @@ def frames():
     from PIL import Image
 
     def art(px):
-        return Image.open(ART / f"nova-n-day-macos-{px}.png").convert("RGBA")
+        return Image.open(ART / f"nova-icon-day-macos-{px}.png").convert("RGBA")
 
     plate = art(1024).crop(PLATE)
     out = []

@@ -89,9 +89,12 @@ reads "Guest link copied. It lets one person in for 24 hours; their prompts wait
 - MUST use the files in `logo/`. Never retype the word in any font.
 - MUST pick eye colour by ground: sky eyes on paper and on night; white eyes on sky and on the day
   sky plate.
-- MUST use `nova-icon-day.svg` as the app icon and `nova-icon-night.svg` in dark contexts.
-- MUST use `nova-eyes.svg` (two pills on a sky tile) for the favicon and at any size under 32 px.
-  The eyes are also the typing and loading indicator.
+- MUST use one picture as the app icon everywhere (the Dock, the taskbar, the installer, the favicon):
+  `nova-icon-day.svg`, and `nova-icon-night.svg` in dark contexts. It is four rounded seats with an open
+  four-point star between them, the seats washed with the sky (the plate's own swirl and streaks) on a plain
+  paper or night tile. `site/scripts/make-icon.mjs` draws every copy of it; never redraw or export it by hand.
+- MUST use `nova-eyes.svg` (two pills on a sky tile) for the wordmark's n under 32 px. The eyes are
+  also the typing and loading indicator.
 - MUST keep clear space of one o on every side. Smallest wordmark is 64 px wide. Live from 40 px.
 - NEVER stretch, tilt or recolour the letters, and never set sky letters on paper.
 - NEVER set a heading in the logo's typeface. The logo is the one playful thing in the system.
