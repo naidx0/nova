@@ -244,6 +244,25 @@ own. Locked by `native/app/tests/nested_pump.rs` (`window_display_change`).
 
 **Dropping it.** With the Windows patch above.
 
+### An Infer list lays its rows out once a frame
+
+**What changes.** `src/elements/list.rs`: in `ListSizingBehavior::Infer`, `request_layout` skips its `layout_items` pass
+when the rows measured last frame, in the same window size and text size, overflow the height the list had then, so the
+layout had clamped it. Rows waiting to be measured again (`remeasure`, `remeasure_items`) count only by their measured
+part (`measured_height`), never by their old height kept as a hint. When the pass runs, it measures the rows at the
+width they were drawn at last frame, not unwrapped (max content), so a frame that skips it and one that runs it size the
+list alike; a new window size still measures at max content and asks for the next frame. A skipped frame whose rows
+come out shorter than the list (they changed with nothing invalidated, or the list's width changed) asks for the next
+frame too. `infer_width` keeps the widest row of the last pass. Locked by `native/kit/tests/infer_list.rs`.
+
+**Why.** Plan A1: the chat's list is Infer (a short thread reads from the top, a long one fills the body), so every
+frame built each visible row twice, once to size the list and once to paint it, and a streaming reply paid that per
+token. A short thread still runs both passes, so its height follows its rows. Locked by
+`native/scenes/src/chat/perf_tests.rs` (`a_streaming_frame_builds_each_drawn_row_once`) and the chat view's short and
+long thread tests.
+
+**Dropping it.** When upstream's Infer list stops laying out in `request_layout`, or the chat leaves Infer.
+
 ## gpui-pre-scheduler 0.3.11 (patched)
 
 Upstream: `gpui-pre-scheduler` 0.3.11 on crates.io, Zed's `scheduler` at zed@f816e1f (Apache-2.0,

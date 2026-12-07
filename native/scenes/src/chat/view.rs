@@ -2505,7 +2505,8 @@ impl ThreadView {
     }
 
     /// The waiting approval card the person is looking at, and its tag: the newest, nearest the composer (PR 1261:
-    /// never an older Ship card above it).
+    /// never an older Ship card above it). It reads the whole thread: a send declines only the newest of two waiting
+    /// cards, so an older one can sit above the person's line.
     fn shown_approval(&self) -> Option<(usize, SharedString)> {
         let ask = nova_data::sequence_core::threadtools::ASK_TAG;
         self.model.items.iter().enumerate().rev().find_map(|(ix, i)| match i {
@@ -2675,10 +2676,10 @@ impl ThreadView {
     }
 
     /// The open question the person is asked now (approvals and walk-away cards keep their pills in the timeline): the
-    /// newest unanswered one, the paged one when a turn asked several.
+    /// newest unanswered one of the last turn (a send answers the docked one), the paged one when a turn asked several.
     pub(crate) fn open_question(&self) -> Option<usize> {
         let open = |i: usize| matches!(&self.model.items[i], Item::PilotLine { question: Some(q), .. } if q.picked.is_none() && !items::is_approval(q) && !super::leave::is_card(q));
-        let last = (0..self.model.items.len()).rev().find(|&i| open(i))?;
+        let last = items::last_turn(&self.model.items).map(|(i, _)| i).find(|&i| open(i))?;
         Some(
             items::questions(&self.model.items, last)
                 .and_then(|r| self.shown_question(&r))
@@ -3560,6 +3561,14 @@ impl ThreadView {
 #[cfg(test)]
 thread_local! {
     static RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Each row the list built since the last take, by index, as often as it built it.
+    static ROW_BUILDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The rows the list built since the last call, in build order.
+#[cfg(test)]
+pub(crate) fn take_row_builds() -> Vec<usize> {
+    ROW_BUILDS.with(|b| std::mem::take(&mut *b.borrow_mut()))
 }
 
 /// The "Load earlier" pill over a long thread's drawn rows (1057): small, centred, on a hairline.
@@ -3759,7 +3768,8 @@ impl Render for ThreadView {
         let docked = self.docked_question();
         self.sync_box_ask(docked, cx);
         let approval_open = self.approval_open();
-        let solo = items::one_voice(&self.model.items);
+        // Only a coding thread or one drawn as turns reads `solo` (a lean reply's name line).
+        let solo = (self.coding || self.turns) && items::one_voice(&self.model.items);
         let first_run_live = crate::pages::foundations::first_run::active_on_thread(self.real_thread(), cx);
         // The run ended with this chat open: the guide is let go, and its chat is a real chat from here.
         if self.setup && !first_run_live && crate::pages::foundations::first_run::retired_on_thread(self.real_thread(), cx) {
@@ -3864,6 +3874,8 @@ impl Render for ThreadView {
             self.composer.update(cx, |c, cx| c.set_folded(up, cx));
         }
         let list_el = list(self.list.clone(), move |ix, window, cx| {
+            #[cfg(test)]
+            ROW_BUILDS.with(|b| b.borrow_mut().push(ix));
             let Some(view) = view.upgrade() else {
                 return div().into_any_element();
             };

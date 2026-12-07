@@ -27,6 +27,8 @@ mod controls;
 mod face_stack;
 #[path = "file_links.rs"]
 mod file_links;
+#[path = "infer_list.rs"]
+mod infer_list;
 #[path = "focus.rs"]
 mod focus;
 #[path = "fonts.rs"]
@@ -100,6 +102,7 @@ fn every_test_file_is_registered() {
         "controls.rs",
         "face_stack.rs",
         "file_links.rs",
+        "infer_list.rs",
         "focus.rs",
         "fonts.rs",
         "frames.rs",
