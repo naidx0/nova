@@ -113,8 +113,8 @@ mod tests {
             Box::new(Vec::new),
         );
         let (stop_tx, stop_rx) = watch::channel(false);
-        let (p_resume, p_pr, p_ev, p_auto, p_mate, p_arch) = (
-            Arc::new(AtomicU64::new(0)),
+        let p_ev = Arc::new(crate::live::EventsPollCounts::default());
+        let (p_resume, p_pr, p_auto, p_mate, p_arch) = (
             Arc::new(AtomicU64::new(0)),
             Arc::new(AtomicU64::new(0)),
             Arc::new(AtomicU64::new(0)),
@@ -166,7 +166,7 @@ mod tests {
         let base = (
             p_resume.load(Ordering::SeqCst),
             p_pr.load(Ordering::SeqCst),
-            p_ev.load(Ordering::SeqCst),
+            p_ev.pulls.load(Ordering::SeqCst),
             p_auto.load(Ordering::SeqCst),
             p_mate.load(Ordering::SeqCst),
             p_arch.load(Ordering::SeqCst),
@@ -186,7 +186,7 @@ mod tests {
         let after = (
             p_resume.load(Ordering::SeqCst) - base.0,
             p_pr.load(Ordering::SeqCst) - base.1,
-            p_ev.load(Ordering::SeqCst) - base.2,
+            p_ev.pulls.load(Ordering::SeqCst) - base.2,
             p_auto.load(Ordering::SeqCst) - base.3,
             p_mate.load(Ordering::SeqCst) - base.4,
             p_arch.load(Ordering::SeqCst) - base.5,
@@ -229,7 +229,7 @@ mod tests {
         let woken = (
             p_resume.load(Ordering::SeqCst) - base.0,
             p_pr.load(Ordering::SeqCst) - base.1,
-            p_ev.load(Ordering::SeqCst) - base.2,
+            p_ev.pulls.load(Ordering::SeqCst) - base.2,
             p_auto.load(Ordering::SeqCst) - base.3,
             p_mate.load(Ordering::SeqCst) - base.4,
             p_arch.load(Ordering::SeqCst) - base.5,
@@ -337,13 +337,13 @@ mod tests {
             Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap())),
             &data,
         );
-        let passes = Arc::new(AtomicU64::new(0));
+        let counts = Arc::new(crate::live::EventsPollCounts::default());
         let (stop_tx, stop_rx) = watch::channel(false);
-        let task = tokio::spawn(Live::run_events_poll_loop(live, passes.clone(), stop_rx));
+        let task = tokio::spawn(Live::run_events_poll_loop(live, counts.clone(), stop_rx));
         for _ in 0..8 {
             tokio::task::yield_now().await;
         }
-        let base = passes.load(Ordering::SeqCst);
+        let base = counts.pulls.load(Ordering::SeqCst);
         for _ in 0..20 {
             tokio::time::advance(Duration::from_secs(30)).await;
             for _ in 0..20 {
@@ -355,7 +355,7 @@ mod tests {
             tokio::task::yield_now().await;
         }
         std::thread::sleep(Duration::from_millis(50));
-        let delta = passes.load(Ordering::SeqCst) - base;
+        let delta = counts.pulls.load(Ordering::SeqCst) - base;
         let _ = stop_tx.send(true);
         let _ = task.await;
         // The pass count is scheduling-sensitive under the paused clock; what matters is the bound:
@@ -383,26 +383,61 @@ mod tests {
             Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap())),
             &data,
         );
-        let passes = Arc::new(AtomicU64::new(0));
+        let counts = Arc::new(crate::live::EventsPollCounts::default());
         let (stop_tx, stop_rx) = watch::channel(false);
-        let task = tokio::spawn(Live::run_events_poll_loop(live, passes.clone(), stop_rx));
+        let task = tokio::spawn(Live::run_events_poll_loop(live, counts.clone(), stop_rx));
         for _ in 0..8 {
             tokio::task::yield_now().await;
         }
-        let base = passes.load(Ordering::SeqCst);
+        let base = counts.pulls.load(Ordering::SeqCst);
         for _ in 0..20 {
             tokio::time::advance(Duration::from_secs(30)).await;
             for _ in 0..4 {
                 tokio::task::yield_now().await;
             }
         }
-        let delta = passes.load(Ordering::SeqCst) - base;
+        let delta = counts.pulls.load(Ordering::SeqCst) - base;
         let _ = stop_tx.send(true);
         let _ = task.await;
         assert!(
             delta <= 1,
             "no feeds means no pulls: {delta} passes over 10 idle minutes"
         );
+    }
+
+    /// Real time on a multi-thread runtime, which the paused-clock tests above cannot see: a registration
+    /// check must not write corpus.db, or the folder watcher wakes the loop on its own check and it spins
+    /// (review round 2 MUST-A measured 1,932 checks in one second). Counted in loop iterations, not pulls:
+    /// two idle seconds with no events feed, then two with one feed that always fails, stay in single digits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn events_poll_checks_stay_few_in_real_time() {
+        for kind in ["subscription", "events"] {
+            let dir = tempfile::tempdir().unwrap();
+            let data = dir.path().to_path_buf();
+            let corpus =
+                sequence_core::corpus::CorpusStore::open(sequence_core::corpus::db_path(&data))
+                    .unwrap();
+            corpus
+                .source(kind, "feed", r#"{"connector":"missing"}"#, "")
+                .unwrap();
+            drop(corpus);
+            let live = test_live(
+                Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap())),
+                &data,
+            );
+            let counts = Arc::new(crate::live::EventsPollCounts::default());
+            let (stop_tx, stop_rx) = watch::channel(false);
+            let task = tokio::spawn(Live::run_events_poll_loop(live, counts.clone(), stop_rx));
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let checks = counts.checks.load(Ordering::SeqCst);
+            let pulls = counts.pulls.load(Ordering::SeqCst);
+            let _ = stop_tx.send(true);
+            let _ = task.await;
+            assert!(
+                checks < 10,
+                "{kind} feed: {checks} registration checks ({pulls} pulls) in 2 idle seconds"
+            );
+        }
     }
 
     /// A side thread finishing every 20 s must not starve the minute tick: the periodic deadline is

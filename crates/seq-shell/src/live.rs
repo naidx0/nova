@@ -818,6 +818,15 @@ pub fn data_dir() -> PathBuf {
 /// How many delegated tasks `Live` remembers once they are no longer running.
 const TASKS_KEPT: usize = 256;
 
+/// What the events poll loop did, for its tests: `checks` counts each read of the feed registrations (one per loop
+/// iteration), `pulls` each feed pass, `parked` each time it went back to wait.
+#[derive(Default)]
+pub(crate) struct EventsPollCounts {
+    pub(crate) checks: AtomicU64,
+    pub(crate) pulls: AtomicU64,
+    pub(crate) parked: AtomicU64,
+}
+
 impl Live {
     /// Reads providers' secret environment variables from `vault` instead of the OS credential store (tests).
     pub fn set_provider_vault(
@@ -6381,7 +6390,7 @@ impl Live {
             let (stop_tx, stop_rx) = watch::channel(false);
             crate::rt::spawn(async move {
                 let _keep = stop_tx;
-                Self::run_events_poll_loop(live, Arc::new(AtomicU64::new(0)), stop_rx).await;
+                Self::run_events_poll_loop(live, Default::default(), stop_rx).await;
             });
         });
     }
@@ -6415,7 +6424,7 @@ impl Live {
     /// touch the same files, so raw events must not count as a pull.
     pub(crate) async fn run_events_poll_loop(
         live: Arc<Live>,
-        passes: Arc<AtomicU64>,
+        counts: Arc<EventsPollCounts>,
         mut stop: watch::Receiver<bool>,
     ) {
         use notify::{RecursiveMode, Watcher as _};
@@ -6451,12 +6460,13 @@ impl Live {
             tokio::pin!(notified);
             notified.as_mut().enable();
             let now = tokio::time::Instant::now();
+            counts.checks.fetch_add(1, Ordering::SeqCst);
             let reg = live.feed_registrations();
             let sig = reg.as_ref().ok().map(|(s, _)| *s);
             let changed = sig.is_some() && sig != last_sig;
             let due = pull_at.is_some_and(|at| now >= at);
             if changed || due {
-                passes.fetch_add(1, Ordering::SeqCst);
+                counts.pulls.fetch_add(1, Ordering::SeqCst);
                 live.events_poll_pass().await;
                 match &reg {
                     Ok((s, feeds)) => {
@@ -6478,6 +6488,7 @@ impl Live {
                 failures = failures.saturating_add(1);
                 pull_at = Some(now + std::time::Duration::from_secs(5));
             }
+            counts.parked.fetch_add(1, Ordering::SeqCst);
             tokio::select! {
                 _ = &mut notified => {}
                 _ = async {
