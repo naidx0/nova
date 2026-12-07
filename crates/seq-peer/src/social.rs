@@ -18,7 +18,7 @@ use crate::blob::BlobPersistence;
 use crate::circle::{Circle, CircleError, Mark};
 use crate::devblob::{DevBlob, DevBlobs, DevOut, DeviceBlob};
 use crate::id::{sha256_hex, Identity, KeyId};
-use crate::team::{Signed, Team};
+use crate::team::{Signed, Team, MAX_MOVED};
 use crate::transport::{LinkEvent, PeerAddr, Received, Route, Transport, TransportError};
 use crate::ws_invite::{WsAnswer, WsClosed, WsInvite, WS_SKEW_MS};
 use base64::Engine as _;
@@ -674,6 +674,9 @@ pub struct Social {
     addr: Option<PeerAddr>,
     friends: Vec<Friend>,
     teams: HashMap<String, Vec<Teammate>>,
+    /// Per team this computer hosts, the computers people's places moved from that it still reaches
+    /// ([`Social::set_moved_from`]).
+    moved_from: HashMap<String, Vec<Teammate>>,
     seen: HashMap<KeyId, Seen>,
     online: HashSet<KeyId>,
     out: VecDeque<(KeyId, Vec<u8>)>,
@@ -736,6 +739,7 @@ impl Social {
             addr: None,
             friends: vec![],
             teams: HashMap::new(),
+            moved_from: HashMap::new(),
             seen: HashMap::new(),
             online: HashSet::new(),
             out: VecDeque::new(),
@@ -1035,7 +1039,9 @@ impl Social {
     }
 
     pub fn teammates(&self) -> Vec<&Teammate> {
-        let mut v: Vec<&Teammate> = self.teams.values().flatten().collect();
+        let mut v: Vec<&Teammate> = (self.teams.values().flatten())
+            .chain(self.moved_from.values().flatten())
+            .collect();
         v.sort_by(|a, b| a.name.cmp(&b.name));
         v.dedup_by(|a, b| a.key == b.key);
         v
@@ -1554,7 +1560,9 @@ impl Social {
     }
 
     pub fn is_teammate(&self, key: &KeyId) -> bool {
-        self.teams.values().flatten().any(|t| &t.key == key)
+        (self.teams.values().flatten())
+            .chain(self.moved_from.values().flatten())
+            .any(|t| &t.key == key)
     }
 
     /// May `key` see this person's profile? Friends, teammates and linked computers only; a remote is sent nothing
@@ -1631,23 +1639,6 @@ impl Social {
                 team_id: team.id.clone(),
             })
             .collect();
-        // The team host still reaches a computer someone's place moved from: it asked for the move and waits for the
-        // chain that made it.
-        let host = team.owner().is_some_and(|o| o.key == me);
-        let left = (team.moved.iter())
-            .filter(|(k, ..)| {
-                host && *k != me && !self.is_device(k) && team.person_by_key(k).is_none()
-            })
-            .filter_map(|(k, id, _)| {
-                let p = team.person(id)?;
-                Some(Teammate {
-                    key: *k,
-                    person_id: p.id.clone(),
-                    name: p.name.clone(),
-                    team_id: team.id.clone(),
-                })
-            });
-        let people = people.into_iter().chain(left).collect();
         self.teams.insert(team.id.clone(), people);
         for k in before {
             if !self.may_see(&k) {
@@ -1665,12 +1656,32 @@ impl Social {
         }
     }
 
+    /// The computers people's places in team `team_id` moved from that this computer, the team's host, still reaches:
+    /// one asked for its move and waits for the chain that made it. The app gives those of the hand-over only
+    /// (`TeamOp::MoveHost`); this person's own computers and keys of no team here are left out.
+    pub fn set_moved_from(&mut self, team_id: &str, people: Vec<Teammate>) {
+        let me = self.key();
+        let people: Vec<Teammate> = (people.into_iter())
+            .filter(|t| t.key != me && !self.is_device(&t.key) && t.team_id == team_id)
+            .take(MAX_MOVED)
+            .collect();
+        if self.moved_from.get(team_id).is_some_and(|l| *l == people) {
+            return;
+        }
+        let before = self.moved_from.remove(team_id).unwrap_or_default();
+        if !people.is_empty() && self.teams.contains_key(team_id) {
+            self.moved_from.insert(team_id.into(), people);
+        }
+        for t in before {
+            if !self.may_see(&t.key) {
+                self.forget(&t.key);
+            }
+        }
+    }
+
     pub fn leave_team(&mut self, team_id: &str) {
-        let gone: Vec<KeyId> = self
-            .teams
-            .remove(team_id)
-            .unwrap_or_default()
-            .into_iter()
+        let gone: Vec<KeyId> = (self.teams.remove(team_id).unwrap_or_default().into_iter())
+            .chain(self.moved_from.remove(team_id).unwrap_or_default())
             .map(|t| t.key)
             .collect();
         for k in gone {
@@ -2953,52 +2964,52 @@ mod tests {
         assert!(!sends(&mut out));
     }
 
-    /// Alex's laptop asked Bo, the team host, to move Alex's place in Bo's team to home (`TeamOp::MoveHost`). Bo still
-    /// counts the laptop a teammate, so the laptop's retried request reaches him and his chain reaches the laptop; nobody
-    /// else in the team does, and Bo neither once Alex is out of the team.
+    /// Alex's laptop asked Bo, the team host, to move Alex's place in Bo's team to home (`TeamOp::MoveHost`). The chain
+    /// alone makes the laptop nobody's teammate: Bo counts it one only while the app says so (for the hand-over), so the
+    /// laptop's retried request reaches him and his chain reaches the laptop, and not once the app stops or the team
+    /// is gone.
     #[test]
-    fn the_team_host_still_reaches_the_computer_a_persons_place_moved_from() {
+    fn the_team_host_reaches_the_computer_a_place_left_only_while_the_app_says_so() {
         use crate::team::{TeamLog, TeamOp, TeamRole};
         let bo = Identity::from_seed(&[2; 32]);
         let (laptop, home) = (Identity::from_seed(&[1; 32]), Identity::from_seed(&[4; 32]));
-        let cy = Identity::from_seed(&[3; 32]);
         let ack = |id: &Identity| crate::consent::Consent::acknowledge(id, 1);
         let mut log = TeamLog::create(&bo, &ack(&bo), "acme", "Acme", "bo", "Bo", 1).unwrap();
-        for (at, (who, id, code)) in [(&laptop, "alex", "c1"), (&cy, "cy", "c2")]
-            .into_iter()
-            .enumerate()
-        {
-            let at = 2 + 2 * at as i64;
-            let invite = TeamOp::Invite {
-                code_hash: crate::roster::invite_hash(code),
-                expires_at: 100,
-                role: TeamRole::Member,
-            };
-            log.append(&bo, &TeamLog::request(&bo, "acme", invite, at), at)
-                .unwrap();
-            let enroll = TeamLog::enroll_request(who, &ack(who), "acme", id, id, code, at + 1);
-            log.append(&bo, &enroll.unwrap(), at + 1).unwrap();
-        }
+        let invite = TeamOp::Invite {
+            code_hash: crate::roster::invite_hash("c1"),
+            expires_at: 100,
+            role: TeamRole::Member,
+        };
+        log.append(&bo, &TeamLog::request(&bo, "acme", invite, 2), 2)
+            .unwrap();
+        let enroll =
+            TeamLog::enroll_request(&laptop, &ack(&laptop), "acme", "alex", "Alex", "c1", 3);
+        log.append(&bo, &enroll.unwrap(), 3).unwrap();
         let moved = TeamOp::MoveHost { key: home.key() };
         log.append(&bo, &TeamLog::request(&laptop, "acme", moved, 7), 7)
             .unwrap();
+        let left = |team_id: &str| Teammate {
+            key: laptop.key(),
+            person_id: "alex".into(),
+            name: "Alex".into(),
+            team_id: team_id.into(),
+        };
         let mut s_bo = Social::new(bo.clone(), Profile::new("Bo", 1), None).unwrap();
         s_bo.set_team(log.team());
         assert!(s_bo.is_teammate(&home.key()));
+        assert!(!s_bo.is_teammate(&laptop.key()), "not from the chain alone");
+        s_bo.set_moved_from("other", vec![left("other")]);
+        assert!(!s_bo.is_teammate(&laptop.key()), "no team of Bo's");
+        s_bo.set_moved_from("acme", vec![left("acme")]);
         assert!(
             s_bo.is_teammate(&laptop.key()),
             "the computer Alex's place left"
         );
-        let mut s_cy = Social::new(cy, Profile::new("Cy", 1), None).unwrap();
-        s_cy.set_team(log.team());
-        assert!(!s_cy.is_teammate(&laptop.key()), "only the team host");
-        let remove = TeamOp::Remove {
-            member_id: "alex".into(),
-        };
-        log.append(&bo, &TeamLog::request(&bo, "acme", remove, 8), 8)
-            .unwrap();
-        s_bo.set_team(log.team());
-        assert!(!s_bo.is_teammate(&laptop.key()), "Alex is out of the team");
+        s_bo.set_moved_from("acme", vec![]);
+        assert!(!s_bo.is_teammate(&laptop.key()), "the hand-over is over");
+        s_bo.set_moved_from("acme", vec![left("acme")]);
+        s_bo.leave_team("acme");
+        assert!(!s_bo.is_teammate(&laptop.key()), "the team is gone");
     }
 
     #[test]

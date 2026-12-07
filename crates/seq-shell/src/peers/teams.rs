@@ -7,7 +7,7 @@ use super::views;
 use seq_peer::codes::Admission;
 use seq_peer::id::KeyId;
 use seq_peer::roster::{invite_hash, MemberOp};
-use seq_peer::social::TeamChatCard;
+use seq_peer::social::{TeamChatCard, Teammate};
 use seq_peer::team::{team_permitted, Team, TeamAction, TeamLog, TeamOp, TeamRole};
 use seq_peer::workspace::FetchConfig;
 use seq_peer::ws_invite::is_workspace_team;
@@ -20,7 +20,7 @@ pub const TEAM_RESEND_MS: i64 = 60_000;
 
 /// How long the computer a team's owner moved from hands the move over to the team's people ([`Machine::sends_chain`]);
 /// meanwhile the new host sends the chain to the person's other computers too, so that one follows the team.
-pub const HAND_OVER_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub const HAND_OVER_MS: i64 = seq_peer::team::HAND_OVER_MS;
 
 /// The team host moved to another of the owner's computers less than [`HAND_OVER_MS`] ago.
 fn handing_over(team: &Team, now: i64) -> bool {
@@ -29,12 +29,14 @@ fn handing_over(team: &Team, now: i64) -> bool {
 }
 
 /// The computers people's places moved from (`TeamOp::MoveHost`) less than [`HAND_OVER_MS`] ago, while those people are
-/// still in the team: its host sends them the chain, so a computer that asked for its move hears it was made.
+/// still in the team and the key was never removed from it: its host reaches them and sends them the chain, so a
+/// computer that asked for its move hears it was made.
 fn moved_from(team: &Team, now: i64) -> impl Iterator<Item = KeyId> + '_ {
     (team.moved.iter())
         .filter(move |(k, id, at)| {
             now < at.saturating_add(HAND_OVER_MS)
                 && team.person_by_key(k).is_none()
+                && !team.removed.contains(k)
                 && team.person(id).is_some()
         })
         .map(|(k, ..)| *k)
@@ -396,6 +398,33 @@ impl Machine {
         self.sync_links();
     }
 
+    /// The computers this machine, as a team's host, still reaches though people's places moved from them: those of the
+    /// hand-over ([`moved_from`]), none for a team it does not host.
+    fn sync_moved_from(&mut self, now: i64) {
+        let me = self.key();
+        let sets: Vec<(String, Vec<Teammate>)> = (self.teams.values().map(TeamLog::team))
+            .map(|t| {
+                let host = t.owner().is_some_and(|o| o.key == me);
+                let left = (moved_from(t, now).filter(|_| host))
+                    .filter_map(|k| {
+                        let (_, id, _) = t.moved.iter().rev().find(|(m, ..)| *m == k)?;
+                        let p = t.person(id)?;
+                        Some(Teammate {
+                            key: k,
+                            person_id: p.id.clone(),
+                            name: p.name.clone(),
+                            team_id: t.id.clone(),
+                        })
+                    })
+                    .collect();
+                (t.id.clone(), left)
+            })
+            .collect();
+        for (tid, left) in sets {
+            self.social.set_moved_from(&tid, left);
+        }
+    }
+
     /// Send the chains this machine runs and its team chat lists to the teammates online (now and then again).
     pub(crate) fn team_tick(&mut self, now: i64) {
         if self.teams_dirty {
@@ -403,6 +432,7 @@ impl Machine {
         }
         let me = self.key();
         self.end_hand_overs(now);
+        self.sync_moved_from(now);
         self.place_asks_tick(now);
         let mut sends: Vec<(KeyId, String, Vec<seq_peer::team::Signed>)> = vec![];
         let mut lists: Vec<(KeyId, String, Vec<TeamChatCard>)> = vec![];
@@ -689,6 +719,48 @@ mod tests {
         );
         assert!(!team_send_due(last_sent, 2 * TEAM_RESEND_MS - 1));
         assert!(team_send_due(last_sent, 2 * TEAM_RESEND_MS));
+    }
+
+    /// The team host reaches a computer a person's place moved from only during the hand-over, and never once that key
+    /// was removed from the team (here after it enrolled again as someone else).
+    #[test]
+    fn a_computer_a_place_left_counts_only_for_the_hand_over_and_never_once_removed() {
+        use seq_peer::team::Signed;
+        use seq_peer::Identity;
+        let bo = Identity::from_seed(&[2; 32]);
+        let (laptop, home) = (Identity::from_seed(&[1; 32]), Identity::from_seed(&[4; 32]));
+        let ack = |id: &Identity| seq_peer::Consent::acknowledge(id, 1);
+        let mut log = TeamLog::create(&bo, &ack(&bo), "acme", "Acme", "bo", "Bo", 1).unwrap();
+        let enroll = |log: &mut TeamLog, who: &Identity, id: &str, code: &str, at: i64| {
+            let invite = TeamOp::Invite {
+                code_hash: invite_hash(code),
+                expires_at: at + 100,
+                role: TeamRole::Member,
+            };
+            log.append(&bo, &TeamLog::request(&bo, "acme", invite, at), at)
+                .unwrap();
+            let e: Signed =
+                TeamLog::enroll_request(who, &ack(who), "acme", id, id, code, at).unwrap();
+            log.append(&bo, &e, at).unwrap();
+        };
+        enroll(&mut log, &laptop, "alex", "c1", 2);
+        let mv = TeamOp::MoveHost { key: home.key() };
+        log.append(&bo, &TeamLog::request(&laptop, "acme", mv, 10), 10)
+            .unwrap();
+        let left = |log: &TeamLog, now| moved_from(log.team(), now).collect::<Vec<_>>();
+        assert_eq!(left(&log, 11), vec![laptop.key()]);
+        assert!(
+            left(&log, 10 + HAND_OVER_MS).is_empty(),
+            "the hand-over is over"
+        );
+        enroll(&mut log, &laptop, "zed", "c2", 12);
+        let rm = TeamOp::Remove {
+            member_id: "zed".into(),
+        };
+        log.append(&bo, &TeamLog::request(&bo, "acme", rm, 13), 13)
+            .unwrap();
+        assert!(log.team().removed.contains(&laptop.key()));
+        assert!(left(&log, 14).is_empty(), "a removed key never counts");
     }
 
     #[test]

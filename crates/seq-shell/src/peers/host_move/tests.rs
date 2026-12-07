@@ -1916,3 +1916,25 @@ fn a_team_whose_chat_still_runs_here_moves_only_with_that_chat() {
         "the chat's move carried the team"
     );
 }
+
+/// Bo's machine, the team host, still reaches the laptop after it moved Alex's place to home, but only for the
+/// hand-over: past it the laptop is no teammate of Bo's, also after Bo's app starts again.
+#[test]
+fn the_team_host_lets_the_computer_a_place_left_go_after_the_hand_over() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo's team names home for Alex", |r| {
+        bo_place(r) == Some(home)
+    });
+    r.run(3);
+    assert!(r.bo.social.is_teammate(&laptop), "during the hand-over");
+    r.now += crate::peers::teams::HAND_OVER_MS;
+    r.run(2);
+    assert!(!r.bo.social.is_teammate(&laptop), "after it");
+    start_again(&mut r.bo, &r.net, "Bo", r.now).unwrap();
+    r.run(2);
+    assert!(!r.bo.social.is_teammate(&laptop), "and after a restart");
+}
