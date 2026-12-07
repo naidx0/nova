@@ -5368,7 +5368,7 @@ dependencies = [
 
 [[package]]
 name = "nova-data"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-channel",
  "dirs 7.0.0",
@@ -5391,7 +5391,7 @@ dependencies = [
 
 [[package]]
 name = "nova-kit"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "gpui-pre",
@@ -5405,7 +5405,7 @@ dependencies = [
 
 [[package]]
 name = "nova-scenes"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "gpui-pre",
  "gpui-pre-apple",
@@ -5427,7 +5427,7 @@ dependencies = [
 
 [[package]]
 name = "nova-shell"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "gpui-pre",
  "nova-kit",
@@ -5435,7 +5435,7 @@ dependencies = [
 
 [[package]]
 name = "nova-surfaces"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "alacritty_terminal",
  "gpui-pre",
@@ -7787,7 +7787,7 @@ checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
 
 [[package]]
 name = "seq-accounts"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -7804,7 +7804,7 @@ dependencies = [
 
 [[package]]
 name = "seq-clis"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "fs2",
  "jiff",
@@ -7820,7 +7820,7 @@ dependencies = [
 
 [[package]]
 name = "seq-corpus-net"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "seq-peer",
  "sequence-core",
@@ -7830,7 +7830,7 @@ dependencies = [
 
 [[package]]
 name = "seq-http-bridge"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "futures-util",
  "reqwest",
@@ -7844,7 +7844,7 @@ dependencies = [
 
 [[package]]
 name = "seq-id"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "getrandom 0.4.3",
  "rusqlite",
@@ -7854,7 +7854,7 @@ dependencies = [
 
 [[package]]
 name = "seq-mcp"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "futures",
@@ -7872,7 +7872,7 @@ dependencies = [
 
 [[package]]
 name = "seq-peer"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -7893,7 +7893,7 @@ dependencies = [
 
 [[package]]
 name = "seq-providers"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -7912,7 +7912,7 @@ dependencies = [
 
 [[package]]
 name = "seq-shell"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -7960,7 +7960,7 @@ dependencies = [
 
 [[package]]
 name = "seq-sync"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "getrandom 0.4.3",
  "seq-peer",
@@ -7971,7 +7971,7 @@ dependencies = [
 
 [[package]]
 name = "seq-usage"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "jiff",
  "notify",
@@ -7983,7 +7983,7 @@ dependencies = [
 
 [[package]]
 name = "seq-vault"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dbus-secret-service",
  "security-framework",
@@ -7992,7 +7992,7 @@ dependencies = [
 
 [[package]]
 name = "sequence"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -8016,7 +8016,7 @@ dependencies = [
 
 [[package]]
 name = "sequence-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "jiff",
  "libc",
