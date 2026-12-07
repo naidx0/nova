@@ -476,3 +476,25 @@ fn search_finds_a_row_outside_the_page_and_loads_up_to_it(cx: &mut TestAppContex
     let items = view.read_with(cx, |v, _| v.model.items.clone());
     assert!(format!("{items:?}").contains("row-00042"), "the rows up to it are drawn");
 }
+
+/// A turn runs on a view with no cursor (its items came from a whole read): a load that only a whole read could do
+/// waits, the live rows and the pill stay, and nothing is read over them.
+#[gpui::test]
+fn a_load_with_no_cursor_waits_for_the_running_turn(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-turn-nocursor");
+    let t = long_run(&api, 400, false);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    view.update(cx, |v, _| {
+        if let Some(r) = v.model.real.as_mut() {
+            r.drawn = None;
+        }
+    });
+    start_turn(&view, cx, None);
+    let before = view.read_with(cx, |v, _| v.model.items.len());
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let (items, from) = view.read_with(cx, |v, _| (v.model.items.clone(), v.from));
+    assert_eq!((items.len(), from), (before, None), "nothing is read over the running turn");
+    assert!(pill(&items), "the pill stays for later");
+    assert_eq!(items.iter().filter(|i| format!("{i:?}").contains("REPLY-LIVE")).count(), 1, "the live reply stays");
+}
