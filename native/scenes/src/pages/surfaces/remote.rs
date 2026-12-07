@@ -34,8 +34,7 @@ fn frames() -> DiskWorkspace {
 
 /// A frame image filling the area from its top-left (the frame is 2x, so 706 CSS wide).
 fn frame_image(name: &str, window: &mut Window, cx: &mut App) -> AnyElement {
-    let pic = picture(&frames(), name);
-    super::files::after_frame(window, cx);
+    let pic = picture(&frames(), name, nova_kit::frame_cache::Drawer::new(window, cx));
     match pic {
         Some((src, w, h)) => div().size_full().overflow_hidden().child(img(src).w(u(w)).h(u(h))).into_any_element(),
         None => div().size_full().into_any_element(),

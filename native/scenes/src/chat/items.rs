@@ -1730,7 +1730,7 @@ fn doc_chip_in(id: String, chip: &DocChip, view: &Entity<ThreadView>, grid: bool
     let ring_id = gpui::ElementId::Name(id.clone().into());
     // Every chat draws a file as the kit's one attachment card, its kind on the line under the
     // name; an image on disk is its thumbnail.
-    let a = nova_kit::controls::Attachment { glyph: chip.glyph, name: chip_words(chip).concat().into(), meta: chip.kind.clone(), thumb: chip_thumb(chip), grid };
+    let a = nova_kit::controls::Attachment { glyph: chip.glyph, name: chip_words(chip).concat().into(), meta: chip.kind.clone(), thumb: chip_thumb(chip, nova_kit::frame_cache::Drawer::new(window, cx)), grid };
     nova_kit::controls::attachment(id, &a, dm_ink(&t).pilot, window, cx)
         // Hover shows the doc's preview, a click puts the doc side by side.
         .on_click(move |_, window, cx| {
@@ -1767,9 +1767,9 @@ fn doc_chip_in(id: String, chip: &DocChip, view: &Entity<ThreadView>, grid: bool
 
 /// An image chip's picture when its file is on disk at an absolute path: the card draws it as a thumbnail. A path
 /// relative to the thread's folder keeps the file card (the folder is the view's, not read while it draws).
-fn chip_thumb(chip: &DocChip) -> Option<std::sync::Arc<gpui::RenderImage>> {
+fn chip_thumb(chip: &DocChip, by: nova_kit::frame_cache::Drawer) -> Option<std::sync::Arc<gpui::RenderImage>> {
     let p = std::path::Path::new(chip.open.strip_prefix("file/")?);
-    (chip.kind.as_ref() == "Image" && p.is_absolute()).then(|| super::shots::file_thumb(p)).flatten()
+    (chip.kind.as_ref() == "Image" && p.is_absolute()).then(|| super::shots::file_thumb(p, by)).flatten()
 }
 
 /// The chip says each thing once: a doc's name line is its name alone, cut to [`DOC_NAME_MAX`]; its kind sits on the
@@ -5779,11 +5779,12 @@ fn product_files(products: &[DocChip], skip: &[usize], ui: &ItemUi, view: &Entit
         return None;
     }
     let ix = ui.ix;
-    let grid = shown.iter().filter(|(_, c)| chip_thumb(c).is_some()).count() > 1;
+    let by = nova_kit::frame_cache::Drawer::new(window, cx);
+    let grid = shown.iter().filter(|(_, c)| chip_thumb(c, by).is_some()).count() > 1;
     let items = shown
         .into_iter()
         .map(|(i, c)| {
-            let image = chip_thumb(c).is_some();
+            let image = chip_thumb(c, by).is_some();
             let el = div()
                 .relative()
                 .child(doc_chip_in(format!("made-{ix}-{i}"), c, view, grid, window, cx))
@@ -5792,7 +5793,6 @@ fn product_files(products: &[DocChip], skip: &[usize], ui: &ItemUi, view: &Entit
             (image, el)
         })
         .collect();
-    super::shots::after_frame(window, cx);
     Some(nova_kit::controls::attachment::arrange(format!("made-{ix}"), items))
 }
 

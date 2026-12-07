@@ -122,11 +122,12 @@ fn sample_pen() -> Vec<Vec<(f32, f32)>> {
 }
 
 /// Where a Page in this pane finds its files: the thread's folder.
-fn doc_ctx(st: &Entity<PaneState>, cx: &App) -> super::doc::Ctx {
+fn doc_ctx(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> super::doc::Ctx {
     super::doc::Ctx {
         folder: st.read(cx).real.as_ref().and_then(|r| r.folder.clone()),
         st: Some(st.clone()),
         chat: None,
+        drawer: Some(nova_kit::frame_cache::Drawer::new(window, cx)),
     }
 }
 
@@ -179,10 +180,10 @@ pub fn web(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElem
                 folder: Some(sample_folder()),
                 st: Some(st.clone()),
                 chat: None,
+                drawer: Some(nova_kit::frame_cache::Drawer::new(window, cx)),
             },
             cx,
         );
-        super::files::after_frame(window, cx);
         return div()
             .size_full()
             .flex()
@@ -301,9 +302,8 @@ fn real(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElement
         (Some(line), _) => failed(line, None, cx),
         // A Page is drawn natively, with no web view.
         (None, Page::Doc(title, v)) => {
-            let el = super::doc::view(title, v, &doc_ctx(st, cx), cx);
-            super::files::after_frame(window, cx);
-            el
+            let ctx = doc_ctx(st, window, cx);
+            super::doc::view(title, v, &ctx, cx)
         }
         // The web view is a native child that takes every press over it: it stands clear of the divider's grab strip
         // (the page was hard to move). `preview-web` is its place, the same whether the
@@ -724,9 +724,8 @@ fn live(st: &Entity<PaneState>, page: Page, window: &mut Window, cx: &mut App) -
             return failed(format!("Could not open the preview: {why}"), None, cx)
         }
         Page::Doc(title, v) => {
-            let el = super::doc::view(&title, &v, &doc_ctx(st, cx), cx);
-            super::files::after_frame(window, cx);
-            return el;
+            let ctx = doc_ctx(st, window, cx);
+            return super::doc::view(&title, &v, &ctx, cx);
         }
     };
     match super::web::slot(st, "preview", cx) {

@@ -53,10 +53,9 @@ fn files_decoded_cache_evicts_and_drops_atlas_entries(cx: &mut TestAppContext) {
         Host { ws, pane: cx.new(|_| s) }
     });
     redraw(vcx);
-    let pic = |vcx: &mut gpui::VisualTestContext, name: &str| {
-        let src = vcx.update(|_, cx| crate::pages::surfaces::files::picture(&host.read(cx).ws, name)).expect("decoded").0;
-        let ImageSource::Render(r) = src else { panic!("expected RenderImage") };
-        r
+    let pic = |_: &mut gpui::VisualTestContext, name: &str| {
+        let _ = &host;
+        crate::pages::surfaces::files::decoded_held(&dir.join(name)).expect("decoded")
     };
     let first = pic(vcx, "p00.png");
     assert!(vcx.update(|window, _| window.has_image_atlas_entry(&first)), "control: the drawn image is in the atlas");
@@ -114,7 +113,7 @@ fn file_thumb_eviction_drops_atlas_entries(cx: &mut TestAppContext) {
         super::view::ThreadView::new(m, cx)
     });
     redraw(vcx);
-    let first = super::shots::file_thumb(&paths[0]).expect("first thumb cached");
+    let first = super::shots::file_thumb_held(&paths[0]).expect("first thumb cached");
     assert!(vcx.update(|window, _| window.has_image_atlas_entry(&first)), "control: first thumb is in atlas");
     for p in &paths[1..] {
         vcx.update(|_, cx| {
@@ -373,18 +372,17 @@ fn a_doc_page_with_twelve_images_decodes_each_once(cx: &mut TestAppContext) {
             json!({"kind": "image", "data": {"path": name, "caption": ""}})
         })
         .collect();
-    struct Host(Value, crate::pages::surfaces::doc::Ctx);
+    struct Host(Value, std::path::PathBuf);
     impl Render for Host {
         fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-            let page = crate::pages::surfaces::doc::view("twelve", &self.0, &self.1, cx);
-            crate::pages::surfaces::files::after_frame(window, cx);
+            let ctx = crate::pages::surfaces::doc::Ctx { folder: Some(self.1.clone()), drawer: Some(nova_kit::frame_cache::Drawer::new(window, cx)), ..Default::default() };
+            let page = crate::pages::surfaces::doc::view("twelve", &self.0, &ctx, cx);
             div().size_full().child(page)
         }
     }
     // Over budget from the first image: what the frame draws is the floor.
     crate::pages::surfaces::files::set_decoded_budget(0);
-    let ctx = crate::pages::surfaces::doc::Ctx { folder: Some(dir.clone()), ..Default::default() };
-    let (_, vcx) = cx.add_window_view(|_, _| Host(json!({"title": "Shots", "blocks": blocks}), ctx));
+    let (_, vcx) = cx.add_window_view(|_, _| Host(json!({"title": "Shots", "blocks": blocks}), dir.clone()));
     let first = crate::pages::surfaces::files::decodes();
     assert_eq!(first, 12, "control: each image decodes on the first draw");
     redraw(vcx);
@@ -469,8 +467,7 @@ fn rev307b_cached_sibling_thrashes(cx: &mut TestAppContext) {
     impl Render for Pic {
         fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
             let ws = crate::pages::surfaces::DiskWorkspace::new(self.0.parent().unwrap().to_path_buf());
-            let r = crate::pages::surfaces::files::picture(&ws, self.0.file_name().unwrap().to_str().unwrap());
-            crate::pages::surfaces::files::after_frame(window, cx);
+            let r = crate::pages::surfaces::files::picture(&ws, self.0.file_name().unwrap().to_str().unwrap(), nova_kit::frame_cache::Drawer::new(window, cx));
             div().size_full().children(r.map(|r| gpui::img(r.0).size_full()))
         }
     }
@@ -512,12 +509,11 @@ fn failed_decodes_count_against_the_real_budgets(cx: &mut TestAppContext) {
     impl Render for Many {
         fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
             let ws = crate::pages::surfaces::DiskWorkspace::new(self.1.clone());
+            let by = nova_kit::frame_cache::Drawer::new(window, cx);
             for i in 0..self.0 {
-                assert!(crate::pages::surfaces::files::picture(&ws, &format!("bad{i}.png")).is_none());
-                assert!(super::shots::file_thumb(&self.1.join(format!("gone{i}.png"))).is_none());
+                assert!(crate::pages::surfaces::files::picture(&ws, &format!("bad{i}.png"), by).is_none());
+                assert!(super::shots::file_thumb(&self.1.join(format!("gone{i}.png")), by).is_none());
             }
-            crate::pages::surfaces::files::after_frame(window, cx);
-            super::shots::after_frame(window, cx);
             div().size_full()
         }
     }
@@ -612,8 +608,7 @@ struct Rev307cPic(std::path::PathBuf);
 impl Render for Rev307cPic {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let ws = crate::pages::surfaces::DiskWorkspace::new(self.0.parent().unwrap().to_path_buf());
-        let r = crate::pages::surfaces::files::picture(&ws, self.0.file_name().unwrap().to_str().unwrap());
-        crate::pages::surfaces::files::after_frame(window, cx);
+        let r = crate::pages::surfaces::files::picture(&ws, self.0.file_name().unwrap().to_str().unwrap(), nova_kit::frame_cache::Drawer::new(window, cx));
         div().size_full().children(r.map(|r| gpui::img(r.0).size_full()))
     }
 }
@@ -687,8 +682,8 @@ fn rev307c_file_thumbs_without_after_frame_never_sweep(cx: &mut TestAppContext) 
     }
     struct Chips(std::path::PathBuf, u8);
     impl Render for Chips {
-        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-            let r = super::shots::file_thumb(&self.0.join(format!("c{}.png", self.1)));
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let r = super::shots::file_thumb(&self.0.join(format!("c{}.png", self.1)), nova_kit::frame_cache::Drawer::new(window, cx));
             div().size_full().children(r.map(|r| gpui::img(ImageSource::Render(r)).size_full()))
         }
     }
@@ -720,9 +715,8 @@ fn rev307c_key_after_after_frame_is_evicted_on_screen(cx: &mut TestAppContext) {
     impl Render for Two {
         fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
             let ws = crate::pages::surfaces::DiskWorkspace::new(self.0.clone());
-            let a = crate::pages::surfaces::files::picture(&ws, "p0.png");
-            crate::pages::surfaces::files::after_frame(window, cx);
-            let b = crate::pages::surfaces::files::picture(&ws, "p1.png");
+            let a = crate::pages::surfaces::files::picture(&ws, "p0.png", nova_kit::frame_cache::Drawer::new(window, cx));
+            let b = crate::pages::surfaces::files::picture(&ws, "p1.png", nova_kit::frame_cache::Drawer::new(window, cx));
             div().size_full().children(a.map(|r| gpui::img(r.0).size_full())).children(b.map(|r| gpui::img(r.0).size_full()))
         }
     }

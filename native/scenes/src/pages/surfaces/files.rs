@@ -13,7 +13,7 @@ use gpui::{
 };
 use nova_data::sequence_core::artifacts::{ThreadOutput, ThreadOutputs};
 use nova_kit::controls::{Button, Segmented};
-use nova_kit::frame_cache::FrameCache;
+use nova_kit::frame_cache::{Drawer, FrameCache};
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
 use nova_kit::units::{sp_12, sp_16, sp_3, sp_4, sp_5, sp_6, sp_7, sp_8};
@@ -845,31 +845,23 @@ thread_local! {
     static DECODED: std::cell::RefCell<FrameCache<std::path::PathBuf, Option<Arc<RenderImage>>>> = std::cell::RefCell::new(FrameCache::new(DECODED_BYTES));
 }
 
-/// Call after a view asked for decoded images: they belong to that view, and the cache is swept once the frame is
-/// drawn ([`nova_kit::frame_cache::after_frame`]).
-pub(crate) fn after_frame(window: &mut Window, cx: &mut App) {
-    nova_kit::frame_cache::after_frame(&DECODED, window, cx);
+/// An image file decoded once, kept while the view `by` draws it (and beyond, within [`DECODED_BYTES`]).
+pub(super) fn decoded(path: &std::path::Path, by: Drawer) -> Option<Arc<RenderImage>> {
+    let make = || {
+        let mut rgba = image::open(path).ok()?.to_rgba8();
+        // GPUI's RenderImage is BGRA.
+        for p in rgba.pixels_mut() {
+            p.0.swap(0, 2);
+        }
+        Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
+    };
+    nova_kit::frame_cache::read(&DECODED, path.to_path_buf(), by, make, |r| r.clone())
 }
 
-/// An image file decoded once, kept while it is drawn (and beyond, within [`DECODED_BYTES`]).
-pub(super) fn decoded(path: &std::path::Path) -> Option<Arc<RenderImage>> {
-    DECODED.with_borrow_mut(|c| {
-        c.entry(path.to_path_buf(), || {
-            let mut rgba = image::open(path).ok()?.to_rgba8();
-            // GPUI's RenderImage is BGRA.
-            for p in rgba.pixels_mut() {
-                p.0.swap(0, 2);
-            }
-            Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
-        })
-        .clone()
-    })
-}
-
-/// An image file as a GPUI image source plus its size in CSS px (2x assets: pixels / 2).
-pub fn picture(ws: &dyn Workspace, file: &str) -> Option<(ImageSource, f32, f32)> {
+/// An image file as a GPUI image source plus its size in CSS px (2x assets: pixels / 2), for the view `by` draws.
+pub fn picture(ws: &dyn Workspace, file: &str, by: Drawer) -> Option<(ImageSource, f32, f32)> {
     let path = ws.abs(file)?;
-    let r = decoded(&path)?;
+    let r = decoded(&path, by)?;
     let sz = r.size(0);
     Some((
         ImageSource::Render(r),
@@ -880,8 +872,7 @@ pub fn picture(ws: &dyn Workspace, file: &str) -> Option<(ImageSource, f32, f32)
 
 fn image(ws: &dyn Workspace, file: &str, window: &mut Window, cx: &mut App) -> AnyElement {
     let s = tokens(cx);
-    let pic = picture(ws, file);
-    after_frame(window, cx);
+    let pic = picture(ws, file, Drawer::new(window, cx));
     let body: AnyElement = match pic {
         Some((src, w, h)) => div()
             .size_full()
@@ -1385,6 +1376,11 @@ pub(crate) fn rev307c_held(p: &std::path::Path) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn decoded_held(p: &std::path::Path) -> Option<Arc<RenderImage>> {
+    DECODED.with_borrow(|c| c.get(p).cloned().flatten())
+}
+
+#[cfg(test)]
 pub(crate) fn decoded_len() -> usize {
     DECODED.with_borrow(FrameCache::len)
 }
@@ -1502,14 +1498,22 @@ mod tests {
     }
 
     /// Ticket 1059: data.rs lists .jpg as an image, so the codec set must decode it (8x8 px, 4x4 CSS px).
-    #[test]
-    fn picture_decodes_a_jpeg() {
-        let ws = super::super::data::DiskWorkspace::new(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("fixtures")
-                .join("codecs"),
-        );
-        let (_, w, h) = picture(&ws, "photo.jpg").expect("photo.jpg decodes");
-        assert_eq!((w, h), (4.0, 4.0));
+    #[gpui::test]
+    fn picture_decodes_a_jpeg(cx: &mut gpui::TestAppContext) {
+        struct Pic(Option<(f32, f32)>);
+        impl gpui::Render for Pic {
+            fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                let ws = super::super::data::DiskWorkspace::new(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("fixtures")
+                        .join("codecs"),
+                );
+                self.0 = picture(&ws, "photo.jpg", Drawer::new(window, cx)).map(|(_, w, h)| (w, h));
+                gpui::div()
+            }
+        }
+        let (v, vcx) = cx.add_window_view(|_, _| Pic(None));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(v.read_with(vcx, |p, _| p.0), Some((4.0, 4.0)), "photo.jpg decodes");
     }
 }

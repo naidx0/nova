@@ -673,9 +673,8 @@ fn keep_code_whole(key: SharedString, layout: gpui::TextLayout, short: Vec<(usiz
                     (y(a), y(b))
                 })
                 .collect();
-            let again = KEPT.with(|k| {
-                let mut k = k.borrow_mut();
-                let kept = k.entry(key.clone(), Kept::default);
+            let by = crate::frame_cache::Drawer::new(window, cx);
+            let again = crate::frame_cache::read(&KEPT, key.clone(), by, Kept::default, |kept| {
                 let mut again = false;
                 if (kept.width - width).abs() > 0.5 {
                     again = !kept.before.is_empty();
@@ -690,7 +689,6 @@ fn keep_code_whole(key: SharedString, layout: gpui::TextLayout, short: Vec<(usiz
                 kept.lines = lines;
                 again
             });
-            crate::frame_cache::after_frame(&KEPT, window, cx);
             if again {
                 window.refresh();
             }

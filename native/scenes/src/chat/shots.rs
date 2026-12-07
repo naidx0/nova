@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui::{div, img, px, AnyElement, App, ImageSource, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::serde_json::Value;
-use nova_kit::frame_cache::FrameCache;
+use nova_kit::frame_cache::{Drawer, FrameCache};
 use nova_kit::overlays::{self, Overlay};
 use nova_kit::typeface::{label, Role};
 use nova_kit::units::{hair, radius, sp_2, sp_4};
@@ -258,9 +258,8 @@ fn key(shot: &Shot, root: Option<&Path>) -> u64 {
 fn thumb(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
     let root = root(cx);
     let k = key(shot, root.as_deref());
-    let r = THUMBS.with_borrow_mut(|c| c.entry(k, || small(shot, root.as_deref()).map(render)).clone());
-    nova_kit::frame_cache::after_frame(&THUMBS, window, cx);
-    r
+    let by = Drawer::new(window, cx);
+    nova_kit::frame_cache::read(&THUMBS, k, by, || small(shot, root.as_deref()).map(render), |r| r.clone())
 }
 
 /// A run's frames folder: never outside `<data>/computer` (the run is a plain id).
@@ -304,22 +303,14 @@ thread_local! {
     static FILE_THUMBS: RefCell<FrameCache<PathBuf, Option<Arc<RenderImage>>>> = RefCell::new(FrameCache::new(THUMB_BYTES));
 }
 
-/// Call after a view asked for attachment thumbnails: they belong to that view, and the cache is swept once the frame
-/// is drawn ([`nova_kit::frame_cache::after_frame`]).
-pub fn after_frame(window: &mut Window, cx: &mut App) {
-    nova_kit::frame_cache::after_frame(&FILE_THUMBS, window, cx);
-}
-
-/// An image file's small copy for its attachment card, decoded once and kept while it is drawn (and beyond, within
-/// [`THUMB_BYTES`]); `None` when it cannot be read as a picture (the card then draws the file).
-pub fn file_thumb(path: &Path) -> Option<Arc<RenderImage>> {
-    FILE_THUMBS.with_borrow_mut(|c| {
-        c.entry(path.to_path_buf(), || {
-            let (w, h) = ((nova_kit::controls::attachment::IMAGE_MAX_W * 2.) as u32, (nova_kit::controls::attachment::IMAGE_MAX_H * 2.) as u32);
-            frame_file(path).map(|i| if i.width() > w || i.height() > h { i.resize(w, h, image::imageops::FilterType::Triangle) } else { i }).map(render)
-        })
-        .clone()
-    })
+/// An image file's small copy for its attachment card, decoded once and kept while the view `by` draws it (and beyond,
+/// within [`THUMB_BYTES`]); `None` when it cannot be read as a picture (the card then draws the file).
+pub fn file_thumb(path: &Path, by: Drawer) -> Option<Arc<RenderImage>> {
+    let make = || {
+        let (w, h) = ((nova_kit::controls::attachment::IMAGE_MAX_W * 2.) as u32, (nova_kit::controls::attachment::IMAGE_MAX_H * 2.) as u32);
+        frame_file(path).map(|i| if i.width() > w || i.height() > h { i.resize(w, h, image::imageops::FilterType::Triangle) } else { i }).map(render)
+    };
+    nova_kit::frame_cache::read(&FILE_THUMBS, path.to_path_buf(), by, make, |r| r.clone())
 }
 
 /// GPUI's RenderImage is BGRA.
@@ -476,4 +467,9 @@ pub(crate) fn file_thumbs_len() -> usize {
 #[cfg(test)]
 pub(crate) fn rev307c_file_thumb_budget(b: usize) {
     FILE_THUMBS.with_borrow_mut(|c| c.set_budget(b));
+}
+
+#[cfg(test)]
+pub(crate) fn file_thumb_held(p: &Path) -> Option<Arc<RenderImage>> {
+    FILE_THUMBS.with_borrow(|c| c.get(p).cloned().flatten())
 }

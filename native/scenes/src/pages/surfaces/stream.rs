@@ -348,10 +348,13 @@ fn skeleton(step: usize, size: (u32, u32)) -> Vec<u8> {
 fn demo_page(size: (u32, u32)) -> Vec<u8> {
     let (w, h) = size;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join("frames").join("staging-signup.png");
-    let shot = super::files::decoded(&path);
-    let shot = shot.as_ref().and_then(|r| {
-        let (sw, sh) = natural(r);
-        image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(sw as u32, sh as u32, r.as_bytes(0)?)
+    // Read once for the stream, which keeps the page it makes: BGRA, as a frame is.
+    let shot = image::open(&path).ok().map(|i| {
+        let mut b = i.to_rgba8();
+        for p in b.pixels_mut() {
+            p.0.swap(0, 2);
+        }
+        b
     });
     let ground = shot.as_ref().map_or([255; 4], |s| s.get_pixel(0, 0).0);
     let mut px = ground.repeat((w * h) as usize);

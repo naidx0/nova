@@ -283,19 +283,19 @@ const LINE_H: f32 = 6.;
 const CHROME_DOT: f32 = 5.;
 
 /// The four cards in two rows of two, as wide as the caller lets them; `None` when there is nothing to draw.
-pub fn grid(slug: &str, name: &str, data: &Cards, redraw: Redraw, window: &mut Window, cx: &App) -> Option<AnyElement> {
+pub fn grid(slug: &str, name: &str, data: &Cards, redraw: Redraw, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     cells(slug, name, data, redraw, false, window, cx)
 }
 
 /// The same four parts as open rows (open rows with hairlines, not cards), one under another, each
 /// flush with the page and closed by a hairline: the Pilot's settings page. The DM keeps [`grid`]'s cards.
-pub fn open_list(slug: &str, name: &str, data: &Cards, redraw: Redraw, window: &mut Window, cx: &App) -> Option<AnyElement> {
+pub fn open_list(slug: &str, name: &str, data: &Cards, redraw: Redraw, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     cells(slug, name, data, redraw, true, window, cx)
 }
 
-fn cells(slug: &str, name: &str, data: &Cards, redraw: Redraw, open: bool, window: &mut Window, cx: &App) -> Option<AnyElement> {
+fn cells(slug: &str, name: &str, data: &Cards, redraw: Redraw, open: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     if data.frame.as_ref().and_then(|f| f.png.as_ref()).is_none() {
-        forget_screen(slug, window);
+        forget_screen(slug, window, cx);
     }
     if data.is_empty() {
         return None;
@@ -392,10 +392,10 @@ struct Screen {
     viewers: Vec<gpui::EntityId>,
 }
 
-/// A card with no screen any more lets its decoded frame go, from memory and the atlas.
-fn forget_screen(slug: &str, window: &mut Window) {
+/// A card with no screen any more lets its decoded frame go, from memory and every window's atlas.
+fn forget_screen(slug: &str, window: &mut Window, cx: &mut App) {
     if let Some(Some(old)) = SCREENS.with_borrow_mut(|m| m.remove(slug)).and_then(|s| s.shown).map(|(_, r)| r) {
-        let _ = window.drop_image(old);
+        cx.drop_image(old, Some(window));
     }
 }
 

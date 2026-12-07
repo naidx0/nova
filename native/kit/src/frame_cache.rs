@@ -5,14 +5,13 @@
 //! bounds the rest.
 
 use std::borrow::Borrow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::{Entry as Slot, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
 use std::thread::LocalKey;
 
 use gpui::{App, Entity, EntityId, RenderImage, WeakEntity, Window};
-
 /// What an entry counts against its cache's budget, and how it leaves.
 pub trait Held {
     fn cost(&self) -> usize;
@@ -38,47 +37,99 @@ struct Entry<V> {
     value: V,
     cost: usize,
     drawn: u64,
-    /// The views that drew it ([`after_frame`]).
-    owners: Vec<EntityId>,
+    /// The views that drew it, each with the render it did so in.
+    owners: Vec<(EntityId, u64)>,
 }
 
-/// A view that drew from a cache: the frame it last did, and a token that lives while the view is on screen (an
-/// element state of its own, which a reused cached frame carries over).
-struct Drew {
-    seen: u64,
-    shown: WeakEntity<()>,
+/// A view that draws from the caches: how many times it has rendered while asking, the frame it last did, and a token
+/// that lives while the view is on screen (an element state of its own, which a reused cached frame carries over).
+struct Shown {
+    render: u64,
+    frame: u64,
+    token: WeakEntity<()>,
 }
 
-/// The most views an entry remembers; one more drops the oldest.
-const OWNERS: usize = 4;
-/// The most keys waiting for a view.
-const PENDING: usize = 4096;
+thread_local! {
+    /// The frame entries are stamped with; it moves on at each sweep.
+    static FRAME: Cell<u64> = const { Cell::new(0) };
+    static ARMED: Cell<bool> = const { Cell::new(false) };
+    static VIEWS: RefCell<HashMap<EntityId, Shown>> = RefCell::new(HashMap::new());
+    /// Every cache read from so far, swept together once a frame.
+    static SWEEPS: RefCell<Vec<Box<dyn Fn(u64, &mut App)>>> = RefCell::new(Vec::new());
+}
+
+/// The view drawing now, as the caches know it. Made while it draws ([`Drawer::new`]); a read through it makes the
+/// entry that view's, whatever order the view asks in.
+#[derive(Clone, Copy, Debug)]
+pub struct Drawer {
+    view: EntityId,
+    render: u64,
+}
+
+impl Drawer {
+    /// The view drawing now. The first call in a frame counts a new render of that view and arms the sweep that runs
+    /// when the update drawing the frame ends.
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let view = window.current_view();
+        let frame = FRAME.get();
+        let known = VIEWS.with_borrow(|v| v.get(&view).filter(|s| s.frame == frame).map(|s| s.render));
+        let render = match known {
+            Some(r) => r,
+            None => {
+                let token: Entity<()> = window.use_keyed_state("frame-cache", cx, |_, _| ());
+                VIEWS.with_borrow_mut(|v| {
+                    let s = v.entry(view).or_insert(Shown { render: 0, frame, token: token.downgrade() });
+                    s.render += 1;
+                    s.frame = frame;
+                    s.token = token.downgrade();
+                    s.render
+                })
+            }
+        };
+        if !ARMED.replace(true) {
+            cx.defer(sweep_all);
+        }
+        Self { view, render }
+    }
+}
+
+/// Whether `view` is on screen and has not rendered since `render`.
+fn showing(view: EntityId, render: u64) -> bool {
+    VIEWS.with_borrow(|v| v.get(&view).is_some_and(|s| s.render == render && s.token.upgrade().is_some()))
+}
+
+fn sweep_all(cx: &mut App) {
+    ARMED.set(false);
+    let now = FRAME.get();
+    let sweeps = SWEEPS.take();
+    for s in &sweeps {
+        s(now, cx);
+    }
+    SWEEPS.with_borrow_mut(|later| {
+        let mut all = sweeps;
+        all.append(later);
+        *later = all;
+    });
+    VIEWS.with_borrow_mut(|v| v.retain(|_, s| s.token.upgrade().is_some()));
+    FRAME.set(now + 1);
+}
 
 pub struct FrameCache<K, V> {
     entries: HashMap<K, Entry<V>>,
     budget: usize,
     held: usize,
-    /// The frame entries are stamped with; it moves on at each sweep, once a frame that drew from the cache.
-    now: u64,
-    armed: bool,
     made: usize,
-    /// Keys asked for since the last [`after_frame`], which hands them to the view drawing.
-    pending: Vec<K>,
-    views: HashMap<EntityId, Drew>,
+    /// Whether it is among the caches swept each frame.
+    listed: bool,
 }
 
 impl<K: Eq + Hash + Clone, V: Held> FrameCache<K, V> {
     pub fn new(budget: usize) -> Self {
-        Self { entries: HashMap::new(), budget, held: 0, now: 0, armed: false, made: 0, pending: Vec::new(), views: HashMap::new() }
+        Self { entries: HashMap::new(), budget, held: 0, made: 0, listed: false }
     }
 
-    /// `key`'s value, made by `make` when it is not held, stamped as drawn in this frame.
-    pub fn entry(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
-        // A caller that never hands its keys to a view ([`after_frame`]) must not grow the list.
-        if self.pending.len() >= PENDING {
-            self.pending.clear();
-        }
-        self.pending.push(key.clone());
+    /// `key`'s value, made by `make` when it is not held, stamped as drawn in frame `now` by `by`.
+    fn entry(&mut self, key: K, now: u64, by: Option<Drawer>, make: impl FnOnce() -> V) -> &mut V {
         let e = match self.entries.entry(key) {
             Slot::Occupied(o) => o.into_mut(),
             Slot::Vacant(v) => {
@@ -86,10 +137,15 @@ impl<K: Eq + Hash + Clone, V: Held> FrameCache<K, V> {
                 let cost = value.cost();
                 self.held += cost;
                 self.made += 1;
-                v.insert(Entry { value, cost, drawn: self.now, owners: Vec::new() })
+                v.insert(Entry { value, cost, drawn: now, owners: Vec::new() })
             }
         };
-        e.drawn = self.now;
+        e.drawn = now;
+        if let Some(d) = by {
+            // An owner that has rendered since, or left the screen, no longer shows it.
+            e.owners.retain(|&(v, r)| v != d.view && showing(v, r));
+            e.owners.push((d.view, d.render));
+        }
         &mut e.value
     }
 
@@ -123,34 +179,13 @@ impl<K: Eq + Hash + Clone, V: Held> FrameCache<K, V> {
         self.budget = budget;
     }
 
-    /// The keys asked for since the last call now belong to `view`, which drew in this frame.
-    fn drew(&mut self, view: EntityId, shown: WeakEntity<()>) {
-        for k in std::mem::take(&mut self.pending) {
-            if let Some(e) = self.entries.get_mut(&k) {
-                if !e.owners.contains(&view) {
-                    if e.owners.len() == OWNERS {
-                        e.owners.remove(0);
-                    }
-                    e.owners.push(view);
-                }
-            }
-        }
-        self.views.insert(view, Drew { seen: self.now, shown });
-    }
-
-    /// Whether `e` is on screen: drawn in this frame, or kept by a view still shown that has not drawn since.
-    fn on_screen(&self, e: &Entry<V>) -> bool {
-        e.drawn >= self.now || e.owners.iter().any(|v| self.views.get(v).is_some_and(|d| d.seen <= e.drawn && d.shown.upgrade().is_some()))
-    }
-
-    /// Over budget, evicts the entries not on screen, oldest first, until back under; then a new frame starts.
-    /// Returns what left.
-    pub fn sweep(&mut self) -> Vec<V> {
-        self.armed = false;
-        self.views.retain(|_, d| d.shown.upgrade().is_some());
+    /// Over budget, evicts the entries not on screen in frame `now`, oldest first, until back under: on screen is
+    /// drawn in `now`, or kept by a view `shown` says still shows it. Returns what left.
+    fn sweep(&mut self, now: u64, shown: impl Fn(EntityId, u64) -> bool) -> Vec<V> {
         let mut out = Vec::new();
         if self.held > self.budget {
-            let mut stale: Vec<(u64, K)> = self.entries.iter().filter(|(_, e)| !self.on_screen(e)).map(|(k, e)| (e.drawn, k.clone())).collect();
+            let on_screen = |e: &Entry<V>| e.drawn >= now || e.owners.iter().any(|&(v, r)| shown(v, r));
+            let mut stale: Vec<(u64, K)> = self.entries.iter().filter(|(_, e)| !on_screen(e)).map(|(k, e)| (e.drawn, k.clone())).collect();
             stale.sort_by_key(|(drawn, _)| *drawn);
             for (_, k) in stale {
                 if self.held <= self.budget {
@@ -162,33 +197,31 @@ impl<K: Eq + Hash + Clone, V: Held> FrameCache<K, V> {
                 }
             }
         }
-        self.now += 1;
         out
     }
 }
 
-/// Call while a view draws from `cache`, after it asked for its entries: they belong to that view now. Once a frame,
-/// when the update that draws it ends, the cache is swept ([`FrameCache::sweep`]).
-pub fn after_frame<K, V>(cache: &'static LocalKey<RefCell<FrameCache<K, V>>>, window: &mut Window, cx: &mut App)
+/// `key`'s value in `cache` for the view `by` draws, made by `make` when it is not held, passed to `f`. The entry is
+/// that view's while it shows it, and the cache is swept with the others once the frame is drawn.
+pub fn read<K, V, R>(cache: &'static LocalKey<RefCell<FrameCache<K, V>>>, key: K, by: Drawer, make: impl FnOnce() -> V, f: impl FnOnce(&mut V) -> R) -> R
 where
     K: Eq + Hash + Clone + 'static,
     V: Held + 'static,
 {
-    let view = window.current_view();
-    let token: Entity<()> = window.use_keyed_state(gpui::ElementId::NamedInteger("frame-cache".into(), cache as *const LocalKey<RefCell<FrameCache<K, V>>> as usize as u64), cx, |_, _| ());
-    let arm = cache.with_borrow_mut(|c| {
-        c.drew(view, token.downgrade());
-        let arm = !c.armed;
-        c.armed = true;
-        arm
+    let (r, list) = cache.with_borrow_mut(|c| {
+        let list = !std::mem::replace(&mut c.listed, true);
+        (f(c.entry(key, FRAME.get(), Some(by), make)), list)
     });
-    if arm {
-        cx.defer(move |cx| {
-            for v in cache.with_borrow_mut(FrameCache::sweep) {
-                v.release(cx);
-            }
+    if list {
+        SWEEPS.with_borrow_mut(|s| {
+            s.push(Box::new(move |now, cx| {
+                for v in cache.with_borrow_mut(|c| c.sweep(now, showing)) {
+                    v.release(cx);
+                }
+            }))
         });
     }
+    r
 }
 
 #[cfg(test)]
@@ -208,20 +241,21 @@ mod tests {
     #[test]
     fn a_sweep_evicts_the_oldest_undrawn_and_never_what_was_drawn() {
         let mut c: FrameCache<u32, Cost> = FrameCache::new(100);
-        c.entry(0, || Cost(4));
-        c.sweep();
-        c.entry(1, || Cost(4));
-        c.sweep();
-        c.entry(2, || Cost(4));
-        c.entry(3, || Cost(4));
+        let none = |_: EntityId, _: u64| false;
+        c.entry(0, 0, None, || Cost(4));
+        c.sweep(0, none);
+        c.entry(1, 1, None, || Cost(4));
+        c.sweep(1, none);
+        c.entry(2, 2, None, || Cost(4));
+        c.entry(3, 2, None, || Cost(4));
         c.set_budget(12);
-        let gone: Vec<usize> = c.sweep().iter().map(|v| v.0).collect();
+        let gone: Vec<usize> = c.sweep(2, none).iter().map(|v| v.0).collect();
         assert_eq!(gone, [4], "one leaves, which brings it back under");
         assert!(c.get(&0).is_none() && c.get(&1).is_some(), "the oldest drawn leaves first");
-        c.entry(2, || Cost(4));
-        c.entry(3, || Cost(4));
+        c.entry(2, 3, None, || Cost(4));
+        c.entry(3, 3, None, || Cost(4));
         c.set_budget(0);
-        assert_eq!(c.sweep().len(), 1, "only the undrawn one leaves");
+        assert_eq!(c.sweep(3, none).len(), 1, "only the undrawn one leaves");
         assert!(c.get(&2).is_some() && c.get(&3).is_some(), "what was drawn stays, over budget or not");
         assert_eq!(c.held(), 8);
         assert_eq!(c.made(), 4, "a held key is never made again");
@@ -232,10 +266,10 @@ mod tests {
     fn under_budget_nothing_leaves() {
         let mut c: FrameCache<u32, Cost> = FrameCache::new(100);
         for k in 0..4 {
-            c.entry(k, || Cost(4));
+            c.entry(k, 0, None, || Cost(4));
         }
-        c.sweep();
-        assert!(c.sweep().is_empty());
+        c.sweep(0, |_, _| false);
+        assert!(c.sweep(1, |_, _| false).is_empty());
         assert_eq!(c.len(), 4);
     }
 }

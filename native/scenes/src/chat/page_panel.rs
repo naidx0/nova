@@ -328,6 +328,7 @@ pub fn pane(
         folder: panel.folder.clone(),
         st: None,
         chat: None,
+        drawer: Some(nova_kit::frame_cache::Drawer::new(window, cx)),
     };
     let inner = match panel.html.clone() {
         Some(html) if panel.source => div()
@@ -338,11 +339,7 @@ pub fn pane(
         // The pane slides in on the page's ground; its web view opens once it is in place (`side::sliding`).
         Some(_) if super::side::sliding() => div().debug_selector(|| "page-panel-settling".into()).size_full().bg(cx.theme().bg).into_any_element(),
         Some(html) => web_body(&panel, &html, window, cx),
-        None => {
-            let doc = crate::pages::surfaces::doc::view(&panel.key, &panel.page, &ctx, cx).into_any_element();
-            crate::pages::surfaces::files::after_frame(window, cx);
-            doc
-        }
+        None => crate::pages::surfaces::doc::view(&panel.key, &panel.page, &ctx, cx).into_any_element(),
     };
     // A PDF, image or video dropped on a Page goes in at its end.
     let (drop_host, html) = (host_view.clone(), panel.html.is_some());
