@@ -599,6 +599,17 @@ pub fn title(name: &str) -> String {
     format!("What {name} does")
 }
 
+/// The computer frame `slug`'s card draws now, and how many decoded frames all cards hold.
+#[cfg(test)]
+pub(crate) fn shown_frame(slug: &str) -> Option<Arc<RenderImage>> {
+    SCREENS.with_borrow(|m| m.get(slug).and_then(|s| s.shown.as_ref()).and_then(|(_, r)| r.clone()))
+}
+
+#[cfg(test)]
+pub(crate) fn frames_held() -> usize {
+    SCREENS.with_borrow(|m| m.values().filter(|s| s.shown.as_ref().is_some_and(|(_, r)| r.is_some())).count())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -757,15 +768,4 @@ mod tests {
             assert!(cx.debug_bounds(sel).is_none(), "{sel} does not draw on real data");
         }
     }
-}
-
-/// The computer frame `slug`'s card draws now, and how many decoded frames all cards hold.
-#[cfg(test)]
-pub(crate) fn shown_frame(slug: &str) -> Option<Arc<RenderImage>> {
-    SCREENS.with_borrow(|m| m.get(slug).and_then(|s| s.shown.as_ref()).and_then(|(_, r)| r.clone()))
-}
-
-#[cfg(test)]
-pub(crate) fn frames_held() -> usize {
-    SCREENS.with_borrow(|m| m.values().filter(|s| s.shown.as_ref().is_some_and(|(_, r)| r.is_some())).count())
 }

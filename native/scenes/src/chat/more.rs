@@ -94,6 +94,11 @@ pub fn open(view: &Entity<ThreadView>, at: Point<Pixels>, window: &mut Window, c
 }
 
 #[cfg(test)]
+pub(crate) fn buttons_len(cx: &App) -> usize {
+    cx.try_global::<Buttons>().map_or(0, |b| b.0.len())
+}
+
+#[cfg(test)]
 mod tests {
     use std::cell::Cell;
 
@@ -301,9 +306,4 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("details-pane").is_none(), "the toggle closes it again");
     }
-}
-
-#[cfg(test)]
-pub(crate) fn buttons_len(cx: &App) -> usize {
-    cx.try_global::<Buttons>().map_or(0, |b| b.0.len())
 }

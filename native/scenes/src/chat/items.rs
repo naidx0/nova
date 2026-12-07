@@ -5792,7 +5792,7 @@ fn product_files(products: &[DocChip], skip: &[usize], ui: &ItemUi, view: &Entit
             (image, el)
         })
         .collect();
-    super::shots::after_frame(window);
+    super::shots::after_frame(window, cx);
     Some(nova_kit::controls::attachment::arrange(format!("made-{ix}"), items))
 }
 

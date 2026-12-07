@@ -266,7 +266,7 @@ impl crate::frame_cache::Held for Kept {
     fn cost(&self) -> usize {
         1
     }
-    fn release(self, _: &mut gpui::Window, _: &mut App) {}
+    fn release(self, _: &mut App) {}
 }
 
 thread_local! {
@@ -664,7 +664,7 @@ pub fn inline(id: ElementId, runs: &[Run], size: f32, cx: &App) -> AnyElement {
 /// remembered, and the window draws again with the line ended before it. A new width forgets what an old one kept.
 fn keep_code_whole(key: SharedString, layout: gpui::TextLayout, short: Vec<(usize, usize, usize)>) -> impl IntoElement {
     gpui::canvas(
-        move |bounds, window, _| {
+        move |bounds, window, cx| {
             let width = f32::from(bounds.size.width);
             let lines: Vec<(f32, f32)> = short
                 .iter()
@@ -690,7 +690,7 @@ fn keep_code_whole(key: SharedString, layout: gpui::TextLayout, short: Vec<(usiz
                 kept.lines = lines;
                 again
             });
-            crate::frame_cache::after_frame(&KEPT, window);
+            crate::frame_cache::after_frame(&KEPT, window, cx);
             if again {
                 window.refresh();
             }

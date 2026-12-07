@@ -15,7 +15,7 @@ use gpui::{App, EntityId, RenderImage, Window};
 /// What an entry counts against its cache's budget, and how it leaves.
 pub trait Held {
     fn cost(&self) -> usize;
-    fn release(self, window: &mut Window, cx: &mut App);
+    fn release(self, cx: &mut App);
 }
 
 /// A decoded picture costs its bytes and leaves the GPU's atlas with the cache.
@@ -23,9 +23,9 @@ impl Held for Option<Arc<RenderImage>> {
     fn cost(&self) -> usize {
         self.as_ref().map_or(0, |r| (0..r.frame_count()).filter_map(|i| r.as_bytes(i)).map(<[u8]>::len).sum())
     }
-    fn release(self, window: &mut Window, cx: &mut App) {
+    fn release(self, cx: &mut App) {
         if let Some(r) = self {
-            cx.drop_image(r, Some(window));
+            cx.drop_image(r, None);
         }
     }
 }
@@ -123,9 +123,9 @@ impl<K: Eq + Hash + Clone, V: Held> FrameCache<K, V> {
     }
 }
 
-/// Call while a view draws from `cache`: once it holds more than its budget, the frame after sweeps it
-/// ([`FrameCache::sweep`]), and when that let something go, the views that drew from it draw again.
-pub fn after_frame<K, V>(cache: &'static LocalKey<RefCell<FrameCache<K, V>>>, window: &Window)
+/// Call while a view draws from `cache`: once it holds more than its budget, it is swept ([`FrameCache::sweep`]) as
+/// soon as this frame is drawn, and when that let something go, the views that drew from it draw again.
+pub fn after_frame<K, V>(cache: &'static LocalKey<RefCell<FrameCache<K, V>>>, window: &Window, cx: &mut App)
 where
     K: Eq + Hash + Clone + 'static,
     V: Held + 'static,
@@ -137,15 +137,16 @@ where
         c.armed |= arm;
         arm
     });
+    // Deferred, it runs once the window's update that draws this frame ends (no platform frame needed).
     if arm {
-        window.on_next_frame(move |window, cx| {
+        cx.defer(move |cx| {
             let (gone, users) = cache.with_borrow_mut(|c| {
                 let gone = c.sweep();
                 let users = if gone.is_empty() { HashSet::new() } else { std::mem::take(&mut c.users) };
                 (gone, users)
             });
             for v in gone {
-                v.release(window, cx);
+                v.release(cx);
             }
             for id in users {
                 cx.notify(id);
@@ -163,7 +164,7 @@ mod tests {
         fn cost(&self) -> usize {
             self.0
         }
-        fn release(self, _: &mut Window, _: &mut App) {}
+        fn release(self, _: &mut App) {}
     }
 
     /// Over budget, a sweep evicts the entries not drawn since the last one, oldest first, only until the cache is back

@@ -857,8 +857,8 @@ pub(crate) fn set_decoded_budget(bytes: usize) {
 }
 
 /// Call while drawing decoded images: past its budget, the frame after evicts the ones it did not draw.
-pub(crate) fn after_frame(window: &Window) {
-    nova_kit::frame_cache::after_frame(&DECODED, window);
+pub(crate) fn after_frame(window: &Window, cx: &mut App) {
+    nova_kit::frame_cache::after_frame(&DECODED, window, cx);
 }
 
 /// An image file decoded once, kept while it is drawn (and beyond, within [`DECODED_BYTES`]).
@@ -891,7 +891,7 @@ pub fn picture(ws: &dyn Workspace, file: &str) -> Option<(ImageSource, f32, f32)
 fn image(ws: &dyn Workspace, file: &str, window: &mut Window, cx: &mut App) -> AnyElement {
     let s = tokens(cx);
     let pic = picture(ws, file);
-    after_frame(window);
+    after_frame(window, cx);
     let body: AnyElement = match pic {
         Some((src, w, h)) => div()
             .size_full()

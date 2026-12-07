@@ -255,11 +255,11 @@ fn key(shot: &Shot, root: Option<&Path>) -> u64 {
 }
 
 /// `shot`'s small copy, decoded once and kept while it is drawn (and beyond, within [`THUMB_BYTES`]).
-fn thumb(shot: &Shot, window: &mut Window, cx: &App) -> Option<Arc<RenderImage>> {
+fn thumb(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
     let root = root(cx);
     let k = key(shot, root.as_deref());
     let r = THUMBS.with_borrow_mut(|c| c.entry(k, || small(shot, root.as_deref()).map(render)).clone());
-    nova_kit::frame_cache::after_frame(&THUMBS, window);
+    nova_kit::frame_cache::after_frame(&THUMBS, window, cx);
     r
 }
 
@@ -305,8 +305,8 @@ thread_local! {
 }
 
 /// Call while drawing attachment thumbnails: past its budget, the frame after evicts the ones it did not draw.
-pub fn after_frame(window: &Window) {
-    nova_kit::frame_cache::after_frame(&FILE_THUMBS, window);
+pub fn after_frame(window: &Window, cx: &mut App) {
+    nova_kit::frame_cache::after_frame(&FILE_THUMBS, window, cx);
 }
 
 /// An image file's small copy for its attachment card, decoded once and kept while it is drawn (and beyond, within
