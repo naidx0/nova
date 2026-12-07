@@ -9,7 +9,7 @@ use nova_kit::controls::{hover_mix, hover_state, Button, ButtonKind, PillSize};
 use nova_kit::icons::icon;
 use nova_kit::typeface::label;
 use nova_kit::{u, ActiveTheme};
-use nova_kit::units::{sp_2, sp_3, sp_4, sp_5, sp_6, sp_7, sp_8};
+use nova_kit::units::{sp_2, sp_3, sp_4, sp_5, sp_6, sp_7};
 
 use super::data::{file_name, Kind, Workspace};
 use super::widgets::{code_row, crow, hover_box, notice, TEXT12, MONO12, MONO13, TEXT14};
@@ -19,10 +19,6 @@ use super::{changes_of, source, tokens, update, PaneState};
 const CHANGE_ROW_H: f32 = 30.0;
 /// The "no line changes" notice.
 const EMPTY_DIFF_H: f32 = 120.0;
-/// A hunk header row.
-const HUNK_HEAD_H: f32 = 26.0;
-/// The "more lines" row at the end of a long diff.
-const MORE_LINES_H: f32 = 32.0;
 /// The editor tab bar.
 const EDITOR_TABS_H: f32 = 37.0;
 /// One editor tab.
@@ -40,8 +36,6 @@ const CODE_X: f32 = 52.0;
 /// The Ship head above the changed files (#1237), and its label's inset, the rows' icon column.
 const SHIP_HEAD_H: f32 = 36.0;
 const ROW_INSET: f32 = 10.0;
-/// The rows one file's diff draws.
-const MAX_DIFF_ROWS: usize = 3000;
 
 /// A changed file's Open and Revert (T3 Code's Changes, MIT, T3 Tools Inc.): shown on the hovered or selected row.
 /// Revert only asks; the row's Revert in the question is the one press that restores the file.
@@ -196,28 +190,14 @@ pub fn changes(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, 
             );
         list = list.child(row);
     }
-    let c = &all[sel];
-    let mut diff = div().id("diff-scroll").flex_1().min_h(px(0.)).overflow_y_scroll().pt(u(sp_2));
-    if c.hunks.is_empty() {
-        diff = diff.child(notice("No line changes to show", cx).h(u(EMPTY_DIFF_H)));
-    }
-    // A diff is laid out whole: past this many rows the rest is counted, not drawn.
-    let mut room = MAX_DIFF_ROWS;
+    // Unified or split, wrapped, words marked, row height: as Settings > Appearance > Diffs chose.
     let style = super::diff_view::style();
     let enter = super::diff_view::entering(style, window, cx);
-    for h in &c.hunks {
-        // Unified or split, wrapped, words marked, row height: as Settings > Appearance > Diffs chose.
-        let lines = super::diff_view::lines(h, style, room, &s, t.text1, t.text3, NUM_RIGHT, CODE_X).pt(u(sp_2)).opacity(enter);
-        room = room.saturating_sub(h.lines.len());
-        diff = diff
-            .child(div().h(u(HUNK_HEAD_H)).w_full().bg(s.hunk).flex().items_center().pl(u(sp_8)).child(label(h.header.clone(), MONO12, t.text3)))
-            .child(lines);
-        if room == 0 {
-            let rest = c.hunks.iter().map(|h| h.lines.len()).sum::<usize>().saturating_sub(MAX_DIFF_ROWS);
-            diff = diff.child(div().h(u(MORE_LINES_H)).pl(u(CODE_X)).flex().items_center().child(label(format!("{rest} more lines"), MONO12, t.text3)));
-            break;
-        }
-    }
+    let diff = if all[sel].hunks.is_empty() {
+        div().id("diff-scroll").flex_1().min_h(px(0.)).pt(u(sp_2)).child(notice("No line changes to show", cx).h(u(EMPTY_DIFF_H))).into_any_element()
+    } else {
+        super::diff_view::view(&all, sel, style, enter, &s, t.text1, t.text3, NUM_RIGHT, CODE_X)
+    };
     div().size_full().flex().flex_col().child(list).child(diff).into_any_element()
 }
 
