@@ -414,11 +414,19 @@ pub struct Staged {
     pub ended: &'static str,
     /// The line a moved chat says ([`moved_line`]).
     pub moved: Option<String>,
+    /// Whose computer a move to the person's picked host waits on, as `Status::move_waiting` reads.
+    pub move_waiting: &'static str,
 }
 
 /// One caption for a `peer://prompt_refused` card: who called which agent, and that it did not run.
 pub fn refusal_line(agent_name: &str, from_name: &str) -> String {
     format!("{} called {}, but it did not run.", views::isolate(&shown_name(from_name)), views::isolate(&shown_name(agent_name)))
+}
+
+/// The top line while the chat waits to move to the person's picked host: the team's owner has to move their place in
+/// the team first, so this computer keeps the chat until then and has to stay on.
+pub fn move_waiting_line(owner: &str) -> String {
+    format!("Waiting for {}'s computer to move this chat. Keep this computer on until then.", views::isolate(&shown_name(owner)))
 }
 
 /// A name another machine sent, as the card shows it: `views::clean_name` at 32 graphemes (838).
@@ -1006,7 +1014,7 @@ impl PeerView {
         let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], moved: None, note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), jump_wait: Default::default(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), track: TrackOpenState::default(), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
         if let Some(s) = STAGED.with(|st| st.borrow_mut().take()) {
             v.title = s.title.into();
-            v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ended: s.ended.into(), ..Default::default() };
+            v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ended: s.ended.into(), move_waiting: s.move_waiting.into(), ..Default::default() };
             v.members = s.members;
             v.entries = s.entries;
             v.runs = s.runs;
@@ -1152,7 +1160,12 @@ impl PeerView {
     /// The line shows only when something is wrong (the chat ended, the host is away): "Hosted here" over every line
     /// said nothing new, and who is in the chat is the People button's.
     fn shows_link(&self) -> bool {
-        (!self.status.ended.is_empty() && !self.moved_away()) || (self.status.role != "host" && self.status.link != "online")
+        (!self.status.ended.is_empty() && !self.moved_away()) || (self.status.role != "host" && self.status.link != "online") || self.move_waits()
+    }
+
+    /// The chat waits here to move to the host the person picked, on the computer of whoever runs its team.
+    fn move_waits(&self) -> bool {
+        self.status.ended.is_empty() && !self.status.move_waiting.is_empty()
     }
 
     /// This computer moved the chat to another of the person's: it runs there now, so nothing here reads as ended.
@@ -2522,7 +2535,11 @@ impl Render for PeerView {
                         .pb(u(sp_2))
                         .flex()
                         .justify_center()
-                        .child(label(link, Role::META, t.text3).debug_selector(|| "peer-link".into())),
+                        .child(if self.move_waits() {
+                            label(move_waiting_line(&self.status.move_waiting), Role::META, t.warn).debug_selector(|| "peer-move-waiting".into())
+                        } else {
+                            label(link, Role::META, t.text3).debug_selector(|| "peer-link".into())
+                        }),
                 )
             })
             .child(div().id("peer-scroll").flex_1().min_h(u(0.)).px(u(sp_8)).overflow_y_scroll().track_scroll(&self.scroll).child(column))
@@ -2738,6 +2755,14 @@ pub fn moved_away_fixture() -> Staged {
     s.ended = "host_moved";
     let status = Status { role: "host".into(), ended: "host_moved".into(), moved_to: "bb22".into(), ..Default::default() };
     s.moved = moved_line(&status, &[("aa11".into(), "Desk PC".into()), ("bb22".into(), "Studio PC".into())], "", false);
+    s
+}
+
+/// Scene `peer-move-waiting`: the group chat on the computer it runs on, while its move to the person's other computer
+/// waits on the computer of Bo, who runs the chat's team.
+pub fn move_waiting_fixture() -> Staged {
+    let mut s = group_fixture();
+    s.move_waiting = "Bo Lindqvist";
     s
 }
 
@@ -3990,6 +4015,28 @@ mod tests {
             assert!(cx.debug_bounds("peer-moved").is_some(), "the moved card");
             assert!(cx.debug_bounds("peer-ended").is_none() && cx.debug_bounds("peer-link").is_none(), "nothing says ended");
             assert!(cx.debug_bounds("peer-composer").is_none(), "no box where the chat cannot go on");
+        }
+
+        /// A team chat whose team someone else runs waits for that person's computer before it can move: the top line
+        /// names them, so the person keeps this computer on. Nothing shows while no move waits.
+        #[gpui::test]
+        fn a_waiting_move_names_whose_computer_it_waits_on(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(move_waiting_fixture());
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("peer-move-waiting").is_some(), "the waiting line");
+            assert!(cx.debug_bounds("peer-composer").is_some(), "the chat still runs here");
+            assert!(move_waiting_line("Bo Lindqvist").contains("Bo Lindqvist's computer"), "{}", move_waiting_line("Bo Lindqvist"));
+        }
+
+        #[gpui::test]
+        fn no_waiting_move_shows_no_line(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(group_fixture());
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("peer-move-waiting").is_none() && cx.debug_bounds("peer-link").is_none(), "nothing waits");
         }
 
         #[gpui::test]

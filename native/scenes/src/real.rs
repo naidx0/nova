@@ -167,7 +167,7 @@ pub fn hold_remote(api: &Api, route: &Route, held: Option<(i64, nova_data::seq_s
         return held;
     }
     drop(held);
-    let elsewhere = api.store.lock().ok()?.thread_owner(id).ok().flatten().is_some();
+    let elsewhere = api.ui_store().lock().ok()?.thread_owner(id).ok().flatten().is_some();
     elsewhere.then(|| Some((id, nova_data::peers::env(api)?.watch_thread(id)))).flatten()
 }
 
@@ -331,7 +331,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     let linked = |p: &String| workspace.as_ref().is_none_or(|w| w.projects.contains(p)) || (personal && !anywhere.contains(p));
     // A thread in a folder no workspace links (a chat's default folder), or in none, lists in the workspace it was made
     // in; one whose workspace this store no longer knows, under Personal.
-    let homes = api.store.lock().ok().and_then(|s| s.thread_workspaces().ok()).unwrap_or_default();
+    let homes = api.ui_store().lock().ok().and_then(|s| s.thread_workspaces().ok()).unwrap_or_default();
     let shown = |t: &Thread| match t.project.as_ref().filter(|p| !p.is_empty() && anywhere.contains(*p)) {
         Some(p) => !removed.contains(p) && linked(p),
         None => match homes.get(&t.id).filter(|w| known.contains(*w)) {
@@ -422,7 +422,8 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     // A Pilot's DM lists no row of its own (its Pilot's row opens it), so its sub-threads hang under it here.
     let pilot_dms: HashMap<i64, Thread> = {
         let mates = api.teammates_list(None).unwrap_or_default();
-        let s = api.store.lock().unwrap();
+        let ui = api.ui_store();
+        let s = ui.lock().unwrap();
         mates.iter().filter_map(|m| nova_data::seq_shell::dm::dm_thread(&s, &m.id)).filter_map(|id| s.thread(id).ok().flatten().map(|t| (id, t))).collect()
     };
     let top_of = |t: &Thread| {
@@ -461,7 +462,8 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     // came from, else its agent; the other computer it ran on; its branch; its PR's last read state, else a stopped or failed run.
     let settled: Vec<nova_shell::sidebar::Settled> = {
         use nova_kit::overlays::Lead;
-        let s = api.store.lock().unwrap();
+        let ui = api.ui_store();
+        let s = ui.lock().unwrap();
         let dm_mates: HashMap<i64, &Teammate> = mates.iter().filter_map(|m| nova_data::seq_shell::dm::dm_thread(&s, &m.id).map(|id| (id, m))).collect();
         all.iter()
             .filter(|t| marks.get(&t.id).is_some_and(|m| m.settled_at.is_some()))
@@ -1803,5 +1805,46 @@ mod tests {
         cx.run_until_parked();
         let home = nova.read_with(cx, |n, _| n.model.nav.iter().find(|i| i.route == Route::Home).and_then(|i| i.meta.clone()).map(|m| m.to_string()));
         assert_eq!(home.as_deref(), Some("1"), "coalesced burst still reflects latest waiting count");
+    }
+
+    /// A send's turn writes under the writer store (a first message can sweep the whole log first, 0.3 to 2 s on a
+    /// 7,000-row store); the turn's events rebuild the sidebar on the main thread meanwhile. Its reads go to the UI
+    /// reader, so the rebuild (`sidebar` and the menu's `apply`, as `follow_data` runs them) never waits on the writer.
+    #[gpui::test]
+    fn the_sidebar_rebuilds_while_the_writer_lock_is_held(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("sidebar-off-writer"), cx));
+        cx.executor().allow_parking();
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let t = api.create_thread("Launch".into(), "claude".into(), None, None, None).unwrap();
+        {
+            let s = api.store.lock().unwrap();
+            let m: Teammate = nova_data::serde_json::from_value(nova_data::serde_json::json!({ "id": "ada", "name": "Ada", "agent": "claude" })).unwrap();
+            s.put_teammate(&m).unwrap();
+            s.set_thread_settled(t, true, 1).unwrap();
+        }
+        api.teammate_dm("ada".into(), None).unwrap();
+        api.chat_create("g1".into(), "Crew".into()).unwrap();
+        let before = sidebar(&api);
+        assert!(before.direct.iter().any(|d| d.name.as_ref() == "Ada"), "the specimen lists its Pilot");
+        // The writer, held as a long write holds it, for up to 3 s; let go once the rebuild is done.
+        let store = api.store.clone();
+        let (held, rx) = std::sync::mpsc::channel();
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let h = std::thread::spawn(move || {
+            let _s = store.lock().unwrap();
+            held.send(()).unwrap();
+            let _ = wait.recv_timeout(std::time::Duration::from_secs(3));
+        });
+        rx.recv().unwrap();
+        let at = std::time::Instant::now();
+        let mut model = sidebar(&api);
+        let held = hold_remote(&api, &Route::Channel(thread_key(t).into()), None);
+        cx.update(|cx| crate::pages::foundations::sidebar_menu::apply(&mut model, cx));
+        let took = at.elapsed().as_millis();
+        let _ = done.send(());
+        h.join().unwrap();
+        assert!(took < 1500, "the sidebar rebuild waited {took} ms on the held writer store");
+        assert_eq!(model.direct.len(), before.direct.len(), "and read the same rows");
+        assert!(held.is_none(), "a thread of this computer's is not watched");
     }
 }

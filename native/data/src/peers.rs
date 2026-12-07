@@ -697,6 +697,8 @@ pub struct Status {
     pub host_key: String,
     /// Where a chat that ended with "host_moved" went: that computer's key.
     pub moved_to: String,
+    /// The name of the team owner whose computer the move to the person's picked host waits on; empty when none waits.
+    pub move_waiting: String,
 }
 
 fn status_of(s: &Value) -> Status {
@@ -711,6 +713,7 @@ fn status_of(s: &Value) -> Status {
         ended: s["ended"]["why"].as_str().unwrap_or_default().into(),
         host_key: s["host_key"].as_str().unwrap_or_default().into(),
         moved_to: s["ended"]["host"].as_str().filter(|_| s["ended"]["why"] == "host_moved").unwrap_or_default().into(),
+        move_waiting: s["move_waiting"]["on"].as_str().unwrap_or_default().into(),
     }
 }
 
@@ -987,6 +990,33 @@ pub struct Friend {
 }
 
 /// Every friend (`list_friends`) as a Direct row.
+/// A teammate who had not taken the team's moved chain when its hand-over ended: they keep the old team until a new
+/// team code brings them the current one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Behind {
+    pub key: String,
+    pub name: String,
+    /// Their role in the team, the role a new code for them gives.
+    pub role: String,
+}
+
+/// The teammates behind in the team view `view` (`Api::team_view`) at `now`: once the hand-over of the team's last host
+/// move has ended, the people the owner's computer has not heard caught up (only the owner's view says who has).
+pub fn behind_in(view: &Value, now: i64) -> Vec<Behind> {
+    if view["hand_over_ends_at"].as_i64().is_none_or(|end| now < end) {
+        return vec![];
+    }
+    let people = view["people"].as_array().into_iter().flatten();
+    people
+        .filter(|p| p["caught_up"] == false)
+        .map(|p| {
+            let key = p["key"].as_str().unwrap_or_default();
+            let short: String = key.chars().take(8).collect();
+            Behind { key: key.into(), name: views::clean_name(p["name"].as_str().unwrap_or_default(), &short, 32), role: p["role"].as_str().unwrap_or("member").into() }
+        })
+        .collect()
+}
+
 pub fn friends(p: &Peers) -> Vec<Friend> {
     let v = commands::list_friends(p).unwrap_or_default();
     v["friends"]
@@ -1413,5 +1443,8 @@ mod tests {
         let moved = status_of(&json!({ "role": "host", "host_key": "aa", "ended": { "why": "host_moved", "host": "bb" } }));
         assert_eq!((moved.host_key.as_str(), moved.moved_to.as_str()), ("aa", "bb"), "the chat went to computer bb");
         assert_eq!(status_of(&json!({ "ended": { "why": "deleted", "host": "bb" } })).moved_to, "", "only a move names where");
+        let waits = status_of(&json!({ "role": "host", "move_waiting": { "on": "Bo" } }));
+        assert_eq!(waits.move_waiting, "Bo", "the team owner whose computer the move waits on");
+        assert_eq!(status_of(&json!({ "role": "host", "move_waiting": null })).move_waiting, "", "nothing waits");
     }
 }

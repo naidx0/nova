@@ -1158,7 +1158,8 @@ impl Api {
         let mut out = std::collections::BTreeMap::new();
         // A copy of another computer's thread is that computer's, named as Devices lists it.
         let owned: Vec<(i64, String)> = {
-            let s = self.store.lock().unwrap();
+            let ui = self.ui_store();
+            let s = ui.lock().unwrap();
             (threads.iter())
                 .filter_map(|t| Some((t.id, s.thread_owner(t.id).ok()??.device)))
                 .collect()
@@ -1168,7 +1169,8 @@ impl Api {
                 out.insert(id, c);
             }
         }
-        let s = self.store.lock().unwrap();
+        let ui = self.ui_store();
+        let s = ui.lock().unwrap();
         for t in &threads {
             if out.contains_key(&t.id) {
                 continue;

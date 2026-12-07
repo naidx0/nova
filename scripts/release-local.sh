@@ -42,6 +42,8 @@ if [ "$BUILD" = 1 ]; then
   # `sequence --version` names the commit it was built from (scripts/install-local.sh prints it); -dirty: tracked edits too.
   NOVA_BUILD_COMMIT="$(git rev-parse --short=12 HEAD)$(git diff --quiet HEAD -- 2>/dev/null || echo -dirty)"
   export NOVA_BUILD_COMMIT
+  # Shipped binaries carry no build paths (release.yml does the same): the checkout, cargo home and toolchain become nova, cargo, rust.
+  export RUSTFLAGS="--remap-path-prefix=$ROOT=nova --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$(rustc --print sysroot)=rust"
   node scripts/verify.mjs slot -- sh -c '
     cargo build --locked --release -p sequence-daemon &&
     cargo build --locked --release -p seq-shell --features peers --bin seq-node &&

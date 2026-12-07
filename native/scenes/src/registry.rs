@@ -1039,6 +1039,19 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // The same group chat while its move to the person's other computer waits on the team owner's computer.
+    Scene {
+        id: "peer-move-waiting",
+        name: "peer-move-waiting",
+        route: || {
+            crate::chat::peer::stage(crate::chat::peer::move_waiting_fixture());
+            Route::Channel("peer:c2".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // The same chat on a friend's computer once the owner moved it (`peer://host_moved`): it goes on.
     Scene {
         id: "peer-host-moved",
@@ -3150,6 +3163,21 @@ pub const SCENES: &[Scene] = &[
             use crate::pages::settings::team::{stage_ask, stage_sharing, Ask, Sharing};
             stage_sharing(Sharing::Joined { host: "Ana Ruiz".into(), leaving: false });
             stage_ask(Ask::Leave("sample".into()));
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // The owner's Team after their team moved to another of their computers and its hand-over ended: Bo never caught
+    // up, so one line tells them and offers a new code; Cy caught up and has none.
+    Scene {
+        id: "612o",
+        name: "settings-team-behind",
+        route: || {
+            let (view, now) = crate::pages::settings::team::behind_sample();
+            crate::pages::settings::team::stage_team(view, now);
             Route::Page("team".into())
         },
         width: WINDOW_W,

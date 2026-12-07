@@ -174,6 +174,9 @@ mod memory_workspace_scope;
 #[path = "old_store_upgrade.rs"]
 mod old_store_upgrade;
 
+#[path = "oplog_backlog.rs"]
+mod oplog_backlog;
+
 #[path = "peer_reads.rs"]
 mod peer_reads;
 

@@ -391,6 +391,10 @@ pub struct HostSaved {
     /// A move not told to members yet ([`HostSession::move_host`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moving: Option<HeldMove>,
+    /// The members' files whose bytes this chat had checked: after a restart, bytes still held under one of these
+    /// hashes serve again without a pull. A save from before it has none (every file is pulled again).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checked: Vec<String>,
 }
 
 /// A move of the chat to the owner's other computer that no member has been told of: its log entry waits here, out
@@ -562,6 +566,9 @@ struct Upload {
     asked_at: i64,
     started_at: i64,
     unanswered: u8,
+    /// A file this host had checked before (restored after a restart or a move): it gives way to new files, and when
+    /// it gives up the member keeps its copy.
+    again: bool,
     _reservation: blob::BlobReservation,
 }
 
@@ -605,8 +612,14 @@ pub struct HostSession {
     blobs: BlobStore,
     disk_blobs: Option<Arc<dyn blob::BlobPersistence>>,
     in_flight_budget: blob::InFlightBlobBudget,
-    artifacts: HashMap<String, (BlobMeta, u64, bool)>,
+    /// Each file announced in the chat: its meta, its log entry, whether this host checked its bytes, and the key
+    /// that signed the announcement (the only one asked for the bytes again).
+    artifacts: HashMap<String, (BlobMeta, u64, bool, KeyId)>,
     uploads: HashMap<String, Upload>,
+    /// Files a pull from this key failed for: not asked of it again until it says Hello again.
+    pull_failed: BTreeSet<(KeyId, String)>,
+    /// Members' files this chat had checked when it was saved ([`HostSaved::checked`]), until the first pull again.
+    checked: BTreeSet<String>,
     quota: Quota,
     /// Permission mode, model and effort per agent of this machine, as the owner set them.
     settings: BTreeMap<String, RunSettings>,
@@ -719,9 +732,9 @@ impl HostSession {
         Ok(())
     }
 
-    fn remember_artifact(&mut self, meta: BlobMeta, host_seq: u64, available: bool) {
+    fn remember_artifact(&mut self, meta: BlobMeta, host_seq: u64, available: bool, by: KeyId) {
         self.artifacts
-            .insert(meta.hash.clone(), (meta, host_seq, available));
+            .insert(meta.hash.clone(), (meta, host_seq, available, by));
         while self.artifacts.len() > MAX_AUTHORIZED_ARTIFACTS {
             let oldest = self
                 .artifacts
@@ -730,6 +743,7 @@ impl HostSession {
                 .map(|(hash, _)| hash.clone());
             if let Some(oldest) = oldest {
                 self.artifacts.remove(&oldest);
+                self.pull_failed.retain(|(_, hash)| *hash != oldest);
             } else {
                 break;
             }
@@ -737,7 +751,7 @@ impl HostSession {
     }
 
     fn may_serve_artifact(&self, key: &KeyId, hash: &str) -> bool {
-        let Some((_, seq, available)) = self.artifacts.get(hash) else {
+        let Some((_, seq, available, _)) = self.artifacts.get(hash) else {
             return false;
         };
         if !available || !self.has_blob_bytes(hash) {
@@ -762,7 +776,7 @@ impl HostSession {
             || (self
                 .artifacts
                 .get(hash)
-                .is_some_and(|(_, _, available)| *available)
+                .is_some_and(|(_, _, available, _)| *available)
                 && self.has_blob_bytes(hash))
     }
 
@@ -775,7 +789,7 @@ impl HostSession {
     }
 
     fn mark_artifact_available(&mut self, hash: &str) {
-        if let Some((_, _, available)) = self.artifacts.get_mut(hash) {
+        if let Some((_, _, available, _)) = self.artifacts.get_mut(hash) {
             *available = true;
         }
     }
@@ -893,6 +907,8 @@ impl HostSession {
             in_flight_budget: blob::InFlightBlobBudget::default(),
             artifacts: HashMap::new(),
             uploads: HashMap::new(),
+            pull_failed: BTreeSet::new(),
+            checked: BTreeSet::new(),
             quota: Quota::default(),
             settings: BTreeMap::new(),
             team: spec.team,
@@ -1499,13 +1515,17 @@ impl HostSession {
             .map(|(h, _)| h.clone())
             .collect();
         for hash in expired {
-            if let Some(u) = self.uploads.remove(&hash) {
-                self.send_frame(u.from, Frame::BlobCancel { hash: hash.clone() }, now);
+            let ended = self.uploads.remove(&hash).map(|u| (u.from, u.again));
+            if let Some((from, false)) = ended {
+                self.send_frame(from, Frame::BlobCancel { hash: hash.clone() }, now);
             }
             self.events.push(HostEvent::BlobFailed {
-                hash,
+                hash: hash.clone(),
                 detail: "The incoming file transfer exceeded 30 minutes and expired. Ask the sender to try again.".into(),
             });
+            if let Some((from, _)) = ended {
+                self.pull_ended(from, &hash, true, now);
+            }
         }
         let stale: Vec<String> = self
             .uploads
@@ -1521,13 +1541,18 @@ impl HostSession {
                 false
             };
             if exhausted {
-                if let Some(u) = self.uploads.remove(&h) {
-                    self.send_frame(u.from, Frame::BlobCancel { hash: h.clone() }, now);
+                // A pull of a file this host had before tells the member nothing: its copy may be the only one.
+                let ended = self.uploads.remove(&h).map(|u| (u.from, u.again));
+                if let Some((from, false)) = ended {
+                    self.send_frame(from, Frame::BlobCancel { hash: h.clone() }, now);
                 }
                 self.events.push(HostEvent::BlobFailed {
-                    hash: h,
+                    hash: h.clone(),
                     detail: "The uploader did not return this file after five requests. Ask them to retry the transfer.".into(),
                 });
+                if let Some((from, _)) = ended {
+                    self.pull_ended(from, &h, true, now);
+                }
             } else {
                 self.ask(&h, now);
             }
@@ -1542,12 +1567,14 @@ impl HostSession {
                     p.online = false;
                 }
                 self.direct.clear();
+                self.pull_failed.clear();
             }
             LinkEvent::PeerDown(k) => {
                 if let Some(p) = self.peers.get_mut(&k) {
                     p.online = false;
                 }
                 self.direct.remove(&k);
+                self.pull_failed.retain(|(p, _)| *p != k);
             }
         }
     }
@@ -1606,6 +1633,7 @@ impl HostSession {
             board: lacks.then(|| self.board.clone()),
         };
         self.send_frame(to, f, now);
+        self.pull_failed.retain(|(k, _)| *k != to);
         self.reverify_from(to, now);
         if base > upto {
             self.docs_wanted(to);
@@ -1621,25 +1649,41 @@ impl HostSession {
     }
 
     /// Files this member announced whose bytes this host has not verified in this session (restored from the log
-    /// after a restart): pull them from the member again and check them chunk by chunk and whole before serving them.
+    /// after a restart or a move here): pull them from the member again and check them chunk by chunk and whole before
+    /// serving them. Only from a key that signed the announcement for this person, and not one a pull from it already
+    /// failed for since its Hello.
     fn reverify_from(&mut self, to: KeyId, now: i64) {
-        let Some(person) = self.roster.person_by_key(&to).map(|p| p.id.clone()) else {
+        // Files this chat checked before it was saved: bytes still held under their hash are that proof again. Only
+        // those: a member who knows a hash cached here for another chat is not given that chat's file.
+        for hash in std::mem::take(&mut self.checked) {
+            if self.has_blob_bytes(&hash) {
+                self.mark_artifact_available(&hash);
+            }
+        }
+        let Some(person) = self.roster.person_by_key(&to) else {
             return;
         };
-        let mut pending: Vec<(u64, BlobMeta)> = self
+        let mut pending: Vec<(u64, String)> = self
             .artifacts
             .iter()
-            .filter(|(hash, (meta, _, available))| {
-                !*available && meta.from == person && !self.uploads.contains_key(*hash)
+            .filter(|(hash, (meta, seq, available, by))| {
+                !*available
+                    && meta.from == person.id
+                    && person.spoke_with(by, *seq)
+                    && !self.uploads.contains_key(*hash)
+                    && !self.pull_failed.contains(&(to, hash.to_string()))
             })
-            .map(|(_, (meta, seq, _))| (*seq, meta.clone()))
+            .map(|(hash, (_, seq, _, _))| (*seq, hash.clone()))
             .collect();
-        pending.sort_by_key(|(seq, _)| *seq);
-        for (_, meta) in pending {
+        pending.sort_unstable();
+        for (_, hash) in pending {
             if self.uploads.values().filter(|u| u.from == to).count() >= MAX_UPLOADS_PER_MEMBER {
                 break;
             }
-            let Ok(reservation) = self.in_flight_budget.reserve(meta.size) else {
+            let Some(meta) = self.artifacts.get(&hash).map(|a| a.0.clone()) else {
+                continue;
+            };
+            let Ok(reservation) = self.in_flight_budget.reserve_background(meta.size) else {
                 break;
             };
             let Ok(a) = Assembler::new(meta.clone()) else {
@@ -1654,6 +1698,7 @@ impl HostSession {
                     asked_at: now,
                     started_at: now,
                     unanswered: 0,
+                    again: true,
                     _reservation: reservation,
                 },
             );
@@ -1662,13 +1707,44 @@ impl HostSession {
     }
 
     /// The sender withdrew a file this host was pulling from it: stop and free what was held for it.
-    fn on_blob_cancel(&mut self, key: KeyId, hash: &str) {
+    fn on_blob_cancel(&mut self, key: KeyId, hash: &str, now: i64) {
         if self.uploads.get(hash).is_some_and(|u| u.from == key) {
             self.uploads.remove(hash);
             self.events.push(HostEvent::BlobFailed {
                 hash: hash.into(),
                 detail: "The sender cancelled the file transfer.".into(),
             });
+            self.pull_ended(key, hash, true, now);
+        }
+    }
+
+    /// `key` announces a new file with all its places taken: its newest pull of a file this host had before gives its
+    /// place up (the member keeps the file) and waits its turn.
+    fn make_room(&mut self, key: KeyId) {
+        if self.uploads.values().filter(|u| u.from == key).count() < MAX_UPLOADS_PER_MEMBER {
+            return;
+        }
+        let newest = (self.uploads.iter())
+            .filter(|(_, u)| u.from == key && u.again)
+            .max_by_key(|(hash, u)| (u.started_at, (*hash).clone()))
+            .map(|(hash, _)| hash.clone());
+        if let Some(hash) = newest {
+            self.uploads.remove(&hash);
+        }
+    }
+
+    /// A pull from `from` ended. One that failed is not asked of it again until its next Hello, and the pulls the
+    /// per-member and in-flight limits held back go on, so every file a member shared comes back, a few at a time.
+    fn pull_ended(&mut self, from: KeyId, hash: &str, failed: bool, now: i64) {
+        if failed && self.artifacts.get(hash).is_some_and(|a| !a.2) {
+            self.pull_failed.insert((from, hash.to_string()));
+        }
+        let online: Vec<KeyId> = (self.peers.iter())
+            .filter(|(_, p)| p.online)
+            .map(|(k, _)| *k)
+            .collect();
+        for key in online {
+            self.reverify_from(key, now);
         }
     }
 
@@ -2050,7 +2126,7 @@ impl HostSession {
             .seal(Frame::ArtifactMeta { meta }, true, now)
             .ok_or(BlobError::BadMeta("too large"))?;
         let seq = self.append(e, now).ok_or(BlobError::BadMeta("too large"))?;
-        self.remember_artifact(stored_meta, seq, true);
+        self.remember_artifact(stored_meta, seq, true, self.id.key());
         Ok(seq)
     }
 
@@ -2060,23 +2136,23 @@ impl HostSession {
     }
 
     pub fn artifact_meta(&self, hash: &str) -> Option<&BlobMeta> {
-        self.artifacts.get(hash).map(|(meta, _, _)| meta)
+        self.artifacts.get(hash).map(|(meta, _, _, _)| meta)
     }
 
     /// The files the owner shared in this chat whose bytes this computer keeps, oldest first (what a move ships).
     pub fn own_files(&self) -> Vec<BlobMeta> {
-        let mut own: Vec<&(BlobMeta, u64, bool)> = (self.artifacts.values())
-            .filter(|(m, _, available)| {
+        let mut own: Vec<&(BlobMeta, u64, bool, KeyId)> = (self.artifacts.values())
+            .filter(|(m, _, available, _)| {
                 *available && m.from == self.person && self.has_blob_bytes(&m.hash)
             })
             .collect();
-        own.sort_by_key(|(_, seq, _)| *seq);
-        own.into_iter().map(|(m, _, _)| m.clone()).collect()
+        own.sort_by_key(|(_, seq, _, _)| *seq);
+        own.into_iter().map(|(m, _, _, _)| m.clone()).collect()
     }
 
     /// The bytes of one of [`HostSession::own_files`].
     pub fn file_bytes(&self, hash: &str) -> Option<Vec<u8>> {
-        let (m, _, available) = self.artifacts.get(hash)?;
+        let (m, _, available, _) = self.artifacts.get(hash)?;
         if !*available || m.from != self.person {
             return None;
         }
@@ -2095,7 +2171,7 @@ impl HostSession {
     /// The files this chat serves whose bytes are not on this computer (in a chat moved here, the old one has them).
     pub fn files_missing(&self) -> Vec<String> {
         let mut missing: Vec<String> = (self.artifacts.iter())
-            .filter(|(hash, (_, _, available))| *available && !self.has_blob_bytes(hash))
+            .filter(|(hash, (_, _, available, _))| *available && !self.has_blob_bytes(hash))
             .map(|(hash, _)| hash.clone())
             .collect();
         missing.sort();
@@ -2105,7 +2181,7 @@ impl HostSession {
     /// Keep the bytes of one of [`HostSession::files_missing`], as the computer the chat moved from sent them; bytes of
     /// any other file are refused.
     pub fn take_file(&mut self, bytes: &[u8]) -> Result<(), BlobError> {
-        let Some((meta, _, true)) = self.artifacts.get(&blob::file_hash(bytes)).cloned() else {
+        let Some((meta, _, true, _)) = self.artifacts.get(&blob::file_hash(bytes)).cloned() else {
             return Err(BlobError::WrongBlob);
         };
         match &self.disk_blobs {
@@ -2174,20 +2250,22 @@ impl HostSession {
                     } else {
                         u.a.finish().and_then(|b| self.blobs.put(meta.clone(), b))
                     };
+                    let failed = persisted.is_err();
                     match persisted {
                         Ok(()) => {
                             self.mark_artifact_available(&meta.hash);
                             self.events.push(HostEvent::BlobReady {
-                                hash: meta.hash,
+                                hash: meta.hash.clone(),
                                 name: meta.name,
                                 from: meta.from,
                             })
                         }
                         Err(e) => self.events.push(HostEvent::BlobFailed {
-                            hash: meta.hash,
+                            hash: meta.hash.clone(),
                             detail: e.detail(),
                         }),
                     }
+                    self.pull_ended(key, &meta.hash, failed, now);
                 } else if u.asked.is_empty() {
                     let h = chunk.hash.clone();
                     self.ask(&h, now);
@@ -2197,9 +2275,10 @@ impl HostSession {
                 // A signed chunk that does not match its own announcement: stop taking this upload.
                 self.uploads.remove(&chunk.hash);
                 self.events.push(HostEvent::BlobFailed {
-                    hash: chunk.hash,
+                    hash: chunk.hash.clone(),
                     detail: e.detail(),
                 });
+                self.pull_ended(key, &chunk.hash, true, now);
             }
         }
     }
@@ -2868,6 +2947,9 @@ impl HostSession {
                 // chat-local announcement already authorized by its log can reuse cached bytes.
                 let already_verified = self.verified_chat_blob(&meta.hash);
                 let have = self.has_chat_blob(&meta.hash);
+                if !have {
+                    self.make_room(key);
+                }
                 if !have
                     && self.uploads.values().filter(|u| u.from == key).count()
                         >= MAX_UPLOADS_PER_MEMBER
@@ -2898,7 +2980,7 @@ impl HostSession {
                     return refuse(Refusal::TooLarge);
                 };
                 self.events.push(HostEvent::Artifact { meta: meta.clone() });
-                self.remember_artifact(meta.clone(), h, already_verified);
+                self.remember_artifact(meta.clone(), h, already_verified, key);
                 if let Some((a, reservation)) = pending {
                     self.uploads.insert(
                         meta.hash.clone(),
@@ -2909,6 +2991,7 @@ impl HostSession {
                             asked_at: now,
                             started_at: now,
                             unanswered: 0,
+                            again: false,
                             _reservation: reservation,
                         },
                     );
@@ -3142,7 +3225,7 @@ impl HostSession {
                         .push(dropped("a read reply that does not check out"));
                 }
             }
-            Frame::BlobCancel { hash } => self.on_blob_cancel(key, hash),
+            Frame::BlobCancel { hash } => self.on_blob_cancel(key, hash, now),
             Frame::HistoryWant { before } => self.serve_history(key, *before, now),
             Frame::HoldRefused { host_seq } => self.on_hold_refused(key, &person, *host_seq, now),
             other => {
@@ -4309,6 +4392,14 @@ impl HostSession {
             team: self.team.clone(),
             left_at: self.left_at.clone(),
             moving: self.moving.clone(),
+            checked: (self.artifacts.iter())
+                .filter(|(_, (meta, _, available, _))| *available && meta.from != self.person)
+                .map(|(hash, _)| hash)
+                .chain(&self.checked)
+                .cloned()
+                .collect::<BTreeSet<String>>()
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -4532,7 +4623,7 @@ impl HostSession {
                 || (roster.person(&saved.person)).is_some_and(|p| p.spoke_with(&key, seq));
             artifacts.insert(
                 meta.hash.clone(),
-                (meta.clone(), seq, owners && meta.from == saved.person),
+                (meta.clone(), seq, owners && meta.from == saved.person, key),
             );
         }
         let mut rosters: Vec<(u64, Roster)> = saved
@@ -4622,6 +4713,7 @@ impl HostSession {
         s.own_seq = own_seq;
         s.log = kept;
         s.artifacts = artifacts;
+        s.checked = saved.checked.into_iter().collect();
         while s.artifacts.len() > MAX_AUTHORIZED_ARTIFACTS {
             let oldest = s
                 .artifacts
@@ -4923,7 +5015,7 @@ mod pump_deadline_tests {
             .seal(Frame::ArtifactMeta { meta: meta.clone() }, true, 2)
             .unwrap();
         let host_seq = host.append(entry, 2).unwrap();
-        host.remember_artifact(meta.clone(), host_seq, false);
+        host.remember_artifact(meta.clone(), host_seq, false, member.key());
         let reservation = host.in_flight_budget.reserve(meta.size).unwrap();
         host.uploads.insert(
             hash.clone(),
@@ -4934,6 +5026,7 @@ mod pump_deadline_tests {
                 asked_at: 2,
                 started_at: 2,
                 unanswered: 0,
+                again: false,
                 _reservation: reservation,
             },
         );
@@ -5049,7 +5142,7 @@ mod pump_deadline_tests {
         let hash = meta.hash.clone();
         let store = Arc::new(Mutex::new(MockBlobStore::new(1024)));
         store.lock().unwrap().put(meta.clone(), bytes).unwrap();
-        host.remember_artifact(meta.clone(), 4, false);
+        host.remember_artifact(meta.clone(), 4, false, key);
         host.set_blob_store(store.clone());
         let peer = PeerState {
             joined_at: 5,
@@ -5065,13 +5158,13 @@ mod pump_deadline_tests {
             !host.may_serve_artifact(&key, &hash),
             "a no-history member joined later"
         );
-        host.remember_artifact(meta.clone(), 7, true);
+        host.remember_artifact(meta.clone(), 7, true, key);
         assert!(
             host.may_serve_artifact(&key, &hash),
             "a new artifact has reached this peer"
         );
         let still_verified = host.verified_chat_blob(&hash);
-        host.remember_artifact(meta, 8, still_verified);
+        host.remember_artifact(meta, 8, still_verified, key);
         assert!(
             host.may_serve_artifact(&key, &hash),
             "a duplicate announcement preserves verified bytes"
@@ -5100,7 +5193,8 @@ mod pump_deadline_tests {
             1,
         )
         .unwrap();
-        host.artifacts.insert(hash.clone(), (meta, 1, true));
+        host.artifacts
+            .insert(hash.clone(), (meta, 1, true, host.id.key()));
         host.set_blob_store(Arc::new(UnavailableBlobStore));
 
         assert!(!host.verified_chat_blob(&hash));
@@ -5128,11 +5222,36 @@ mod pump_deadline_tests {
                 first = meta.hash.clone();
             }
             last = meta.hash.clone();
-            host.remember_artifact(meta, i as u64 + 1, true);
+            host.remember_artifact(meta, i as u64 + 1, true, host.id.key());
         }
         assert_eq!(host.artifacts.len(), MAX_AUTHORIZED_ARTIFACTS);
         assert!(!host.artifacts.contains_key(&first));
         assert!(host.artifacts.contains_key(&last));
+    }
+
+    #[test]
+    fn a_failed_pull_is_forgotten_with_the_file() {
+        let id = Identity::from_seed(&[9; 32]);
+        let consent = Consent::acknowledge(&id, 1);
+        let mut host = HostSession::open(
+            id,
+            &consent,
+            ChatSpec::new("chat", "Chat", "ana", "Ana"),
+            Policy::default(),
+            1,
+        )
+        .unwrap();
+        let member = Identity::from_seed(&[2; 32]).key();
+        let first = blob::metadata("x.txt", "text/plain", b"first", "ana", None).unwrap();
+        host.remember_artifact(first.clone(), 1, false, member);
+        host.pull_failed.insert((member, first.hash.clone()));
+        for i in 0..MAX_AUTHORIZED_ARTIFACTS {
+            let meta =
+                blob::metadata("x.txt", "text/plain", &i.to_le_bytes(), "ana", None).unwrap();
+            host.remember_artifact(meta, i as u64 + 2, true, member);
+        }
+        assert!(!host.artifacts.contains_key(&first.hash));
+        assert!(host.pull_failed.is_empty(), "{:?}", host.pull_failed);
     }
 }
 

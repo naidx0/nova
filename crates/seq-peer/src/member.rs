@@ -1637,15 +1637,23 @@ impl MemberSession {
         // then) ones whose meta says they are theirs and whose bytes the store still has. Content-address knowledge
         // alone — a blob of another chat on this machine — is not authorization.
         let staged = self.uploads.contains_key(&want.hash);
-        let mine_on_disk = self
-            .metas
-            .get(&want.hash)
-            .is_some_and(|m| m.from == self.person)
+        let mine = (self.metas.get(&want.hash)).is_some_and(|m| m.from == self.person);
+        let mine_on_disk = mine
             && self
                 .disk_blobs
                 .as_ref()
                 .is_some_and(|s| s.contains(&want.hash).unwrap_or(false));
         if !staged && !mine_on_disk {
+            if mine {
+                // A file of this person's that is gone from here: say so, so the host frees the place it holds for
+                // it at once instead of asking five times.
+                self.push_control(
+                    Frame::BlobCancel {
+                        hash: want.hash.clone(),
+                    },
+                    now,
+                );
+            }
             return;
         }
         let picked: Vec<BlobChunk> = want
