@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { restore, stamp, STAMP, OLD } from "./ci-mtimes.mjs";
+import * as cache from "./ci-mtimes.mjs";
 
 function repo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-mtimes-"));
@@ -65,6 +66,27 @@ test("what cargo checks and the built commit shares with HEAD is dated back; cha
     assert.equal(r.mtime("tests/fixtures/habits/week/log.jsonl"), fixture, "a file cargo does not read keeps its checkout time");
     assert.equal(fs.existsSync(path.join(r.target, STAMP)), false, "a build that fails next saves no stamp");
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("a target over its byte cap starts cold; an at-cap target is kept and disabled incremental output is removed", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-cache-cap-"));
+  try {
+    assert.equal(typeof cache.capTarget, "function", "capTarget(target, maxBytes) is available");
+    const target = path.join(dir, "target");
+    assert.equal(cache.capTarget(target, 1024).kind, "empty");
+    fs.mkdirSync(path.join(target, "debug", "incremental"), { recursive: true });
+    fs.writeFileSync(path.join(target, "debug", "incremental", "old.rcgu.o"), "incremental");
+    fs.writeFileSync(path.join(target, "debug", "artifact.rlib"), Buffer.alloc(1024));
+    const stampText = "a stamp the cap preserves only for a kept target";
+    const limit = 1024 + Buffer.byteLength(stampText);
+    fs.writeFileSync(path.join(target, STAMP), stampText);
+    assert.equal(cache.capTarget(target, limit).kind, "kept");
+    assert.equal(fs.existsSync(path.join(target, "debug", "incremental")), false, "CI disables incremental builds");
+    assert.equal(fs.existsSync(path.join(target, STAMP)), true, "the at-cap target and stamp stay cached");
+    fs.appendFileSync(path.join(target, "debug", "artifact.rlib"), "x");
+    assert.equal(cache.capTarget(target, limit).kind, "reset");
+    assert.equal(fs.existsSync(target), false, "the oversized target and its stamp go, so restore cannot backdate sources for it");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("no stamp, a stamp that is not a commit, or a commit git cannot reach: nothing is dated, so every local crate rebuilds", () => {

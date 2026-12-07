@@ -147,19 +147,21 @@ impl Live {
     /// Send a fix turn from `who` (the PR watch, or the team checks of `check_fix`): behind a working thread it waits
     /// on the thread's queue; on an idle one it is the next turn. `queued` or `started`.
     pub(crate) fn send_fix_turn(&self, tid: i64, text: String, who: &'static str) -> &'static str {
-        self.send_turn_as(tid, text, who.into(), None)
+        self.send_turn_as(tid, text, who.into(), None, None)
     }
 
     /// [`Self::send_fix_turn`] in `mode`, started or queued: a lead's wake turn runs in the mode its own turn ran in,
     /// whoever sends it. `None` is the fix turns' Ask, and a queued one the sender's mode. A started turn is the app's,
     /// and nobody may be at the computer: it is seated held, so its calls run (full auto), its questions wait for the
-    /// person up to the hold and computer use is refused.
+    /// person up to the hold and computer use is refused. With `origin` (a lead's wake) it keeps the run it is sent for
+    /// instead: a friend's lead's wake is a friend's run, and a lead that only read still only reads.
     pub(crate) fn send_turn_as(
         &self,
         tid: i64,
         text: String,
         who: String,
         mode: Option<sequence_core::approval::Mode>,
+        origin: Option<sequence_core::approval::Origin>,
     ) -> &'static str {
         let (busy, agent, project) = {
             let s = self.store.lock().unwrap();
@@ -175,15 +177,20 @@ impl Live {
         };
         let api = self.api.get().and_then(std::sync::Weak::upgrade);
         let (Some(api), Some(agent), false) = (api, agent, busy) else {
-            let _ = self
-                .store
-                .lock()
-                .unwrap()
-                .queue_add_in(tid, &text, Some(&who), mode);
+            let _ = self.store.lock().unwrap().queue_add_in(
+                tid,
+                &text,
+                Some(&who),
+                mode,
+                origin.as_ref(),
+            );
             return "queued";
         };
-        if let Some(m) = mode {
-            let _ = self.store.lock().unwrap().set_next_mode(tid, m);
+        {
+            let s = self.store.lock().unwrap();
+            if let Some(m) = mode {
+                let _ = s.set_next_mode(tid, m);
+            }
         }
         let events = self.events.clone();
         let emit: crate::Emit = std::sync::Arc::new(move |event| {
@@ -209,7 +216,7 @@ impl Live {
             class: seq_usage::RunClass::ChatTurn,
         };
         crate::rt::spawn(async move {
-            if let Err(e) = crate::turn::start_turn_by(&api, turn, &who, emit, None).await {
+            if let Err(e) = crate::turn::start_turn_from(&api, turn, &who, emit, origin).await {
                 eprintln!("{who} could not start the fix turn: {e}");
             }
         });
