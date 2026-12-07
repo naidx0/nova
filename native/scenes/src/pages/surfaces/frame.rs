@@ -1343,13 +1343,12 @@ mod tests {
         // A second window, its pane shut all along, has no pane leaving.
         let other = vcx.update(|_, cx| cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|_| Host { st: y.clone(), leaving: None })).unwrap());
         let in_other = vcx.update(|_, cx| {
-            other
-                .update(cx, |h, w, cx| {
-                    w.refresh();
-                    w.draw(cx).clear(cx);
-                    h.leaving
-                })
-                .unwrap()
+            cx.update_window(other.into(), |_, w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            })
+            .unwrap();
+            other.update(cx, |h, _, _| h.leaving).unwrap()
         });
         assert_eq!(in_other, None, "another window draws no pane sliding out");
 
