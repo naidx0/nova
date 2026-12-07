@@ -129,8 +129,17 @@ impl Harness for SocketHarness {
         thread_id: i64,
         limit: u32,
     ) -> Result<TeamTranscript, HarnessError> {
+        self.thread_read_page(caller, thread_id, limit, 0).await
+    }
+    async fn thread_read_page(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        limit: u32,
+        offset: u32,
+    ) -> Result<TeamTranscript, HarnessError> {
         let v = self
-            .call(json!({"op":"thread_read","caller":caller,"thread_id":thread_id,"limit":limit}))
+            .call(json!({"op":"thread_read","caller":caller,"thread_id":thread_id,"limit":limit,"offset":offset}))
             .await?;
         serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
     }
@@ -508,10 +517,11 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                     .map(|r| serde_json::to_value(r).unwrap_or_default()),
             ),
             "thread_read" => wrap(
-                h.thread_read(
+                h.thread_read_page(
                     &caller,
                     v["thread_id"].as_i64().unwrap_or_default(),
                     v["limit"].as_u64().unwrap_or(20) as u32,
+                    v["offset"].as_u64().unwrap_or_default() as u32,
                 )
                 .await
                 .map(|r| serde_json::to_value(r).unwrap_or_default()),

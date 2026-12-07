@@ -32,7 +32,7 @@
 //! tests and the demo use [`LocalHarness`] directly.
 /// The harness contract sessions are built with. Bump it when the served tools, their routing or their instructions
 /// change in a way an already-open vendor session cannot pick up; stored native resumes and warm sessions then open fresh.
-pub const HARNESS_CONTRACT_VERSION: u32 = 2;
+pub const HARNESS_CONTRACT_VERSION: u32 = 3;
 
 use async_trait::async_trait;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
@@ -706,6 +706,22 @@ pub trait Harness: Send + Sync {
         Err(HarnessError::NoTeam(
             "this harness keeps no side threads to read".into(),
         ))
+    }
+    /// [`Harness::thread_read`] past the newest `offset` lines, the page a transcript's `note` points to. A harness
+    /// that cannot page answers the first page alone and refuses the rest.
+    async fn thread_read_page(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        limit: u32,
+        offset: u32,
+    ) -> Result<TeamTranscript, HarnessError> {
+        if offset > 0 {
+            return Err(HarnessError::NoTeam(
+                "this harness cannot page a side thread".into(),
+            ));
+        }
+        self.thread_read(caller, thread_id, limit).await
     }
     /// Re-prompt one of the caller's side threads: a new turn in the same thread, with its history. Returns a task id
     /// that `await` takes, like `delegate`'s.
@@ -1440,6 +1456,9 @@ pub struct ThreadArgs {
     /// read limit (default 20)
     #[serde(default)]
     pub limit: Option<u32>,
+    // read: the offset a capped page names (no schema text, so the tool list stays small).
+    #[serde(default)]
+    pub offset: Option<u32>,
     // archive: false restores (default true).
     #[serde(default)]
     pub archived: Option<bool>,
@@ -1462,6 +1481,9 @@ pub struct MemoryArgs {
     pub body: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+    // search: the offset a capped page names.
+    #[serde(default)]
+    pub offset: Option<u32>,
     /// write: omit for this project
     #[serde(default)]
     pub project: Option<String>,
@@ -1527,6 +1549,9 @@ pub struct ThreadReadArgs {
     /// How many of the newest lines to return (default 20).
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Skip this many of the newest lines: the offset a capped page's `note` gives.
+    #[serde(default)]
+    pub offset: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1568,6 +1593,9 @@ pub struct MemoryReadArgs {
     pub scope: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Skip this many of the best matches: the offset a capped page names.
+    #[serde(default)]
+    pub offset: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -2017,7 +2045,12 @@ impl HarnessServer {
     ) -> Result<CallToolResult, McpError> {
         match self
             .harness
-            .thread_read(&self.caller, a.thread_id, a.limit.unwrap_or(20))
+            .thread_read_page(
+                &self.caller,
+                a.thread_id,
+                a.limit.unwrap_or(20),
+                a.offset.unwrap_or(0),
+            )
             .await
         {
             Ok(v) => ok_json(serde_json::to_value(v).unwrap_or_default()),
@@ -2083,6 +2116,7 @@ impl HarnessServer {
                 self.thread_read(Parameters(ThreadReadArgs {
                     thread_id,
                     limit: a.limit,
+                    offset: a.offset,
                 }))
                 .await
             }
@@ -2123,6 +2157,7 @@ impl HarnessServer {
                     query: a.query.unwrap_or_default(),
                     scope: a.scope,
                     limit: a.limit,
+                    offset: a.offset,
                 }))
                 .await
             }
@@ -2191,19 +2226,21 @@ impl HarnessServer {
         // marked (about 2/3 head, 1/3 tail, like `runs::concise_result`), never inside a char.
         const BODY_MAX: usize = 2 * 1024;
         const GAP: &str = "\n[...]\n";
+        let offset = a.offset.unwrap_or(0).min(500);
         match self
             .harness
             .memory_read_scoped(
                 &self.caller,
                 &a.query,
                 a.scope.as_deref(),
-                a.limit.unwrap_or(20).clamp(1, 50),
+                a.limit.unwrap_or(20).clamp(1, 50) + offset,
             )
             .await
         {
             Ok(v) => {
-                let v: Vec<MemoryEntry> = v
+                let mut v: Vec<MemoryEntry> = v
                     .into_iter()
+                    .skip(offset as usize)
                     .map(|mut m| {
                         if m.body.len() > BODY_MAX {
                             let keep = BODY_MAX - GAP.len();
@@ -2224,6 +2261,20 @@ impl HarnessServer {
                         m
                     })
                     .collect();
+                // C1c: the page spends one RESULT_BODY_MAX budget best first; the last row kept says what the
+                // budget left out and the offset that reads it.
+                let mut bodies: Vec<String> =
+                    v.iter_mut().map(|m| std::mem::take(&mut m.body)).collect();
+                let (kept, bytes) = sequence_core::connectors::cap_items(&mut bodies);
+                let left = v.len() - kept;
+                v.truncate(kept);
+                for (m, b) in v.iter_mut().zip(bodies) {
+                    m.body = b;
+                }
+                if let Some(m) = v.last_mut().filter(|_| left > 0) {
+                    let how = format!("search again with offset {}", offset as usize + kept);
+                    m.body += &sequence_core::connectors::left_out(left, bytes, &how);
+                }
                 ok_json(serde_json::to_value(v).unwrap_or_default())
             }
             Err(e) => err_text(e.to_string()),
@@ -3375,10 +3426,12 @@ mod tool_count {
     /// listed, tests/browser.rs); 14,245 measured bytes here, the cap just above. Changed contract (lane
     /// C1): descriptions slimmed to what picks the tool (12,233 measured), the cap just above. Changed contract
     /// (review): the behaviour guidance the slimming cut is back (the brain confidence mapping, the search hint,
-    /// the screen takeover note, the handoff and artifact scope): 12,511 measured, the cap just above.
+    /// the screen takeover note, the handoff and artifact scope): 12,511 measured, the cap just above. Changed
+    /// contract (lane C1c): `thread` read and `memory` search take the `offset` a capped page names (82 bytes each
+    /// here, 47 as served lean): 12,675 measured, the cap just above.
     #[test]
     fn the_full_tool_listing_stays_under_its_byte_cap() {
-        const CAP: usize = 12_550;
+        const CAP: usize = 12_700;
         let full = super::Caps {
             ask_tools: false,
             browser: true,

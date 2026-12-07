@@ -563,3 +563,31 @@ async fn repo_tool_schema_stays_under_500b() {
     let n = serde_json::to_string(t).unwrap().len();
     assert!(n < 500, "repo's tools/list entry is {n} B");
 }
+
+/// Lane C1c: `thread` read and `memory` search spend one result budget per call and name the `offset` that pages to
+/// what was left out, so both schemas take it. A changed schema reopens stored sessions: the contract moves 2 to 3.
+#[tokio::test]
+async fn the_paged_reads_take_an_offset() {
+    let (a, b) = tokio::io::duplex(1 << 16);
+    let server = HarnessServer::new(
+        Arc::new(Host(all())),
+        Caller {
+            run_id: "paged-reads".into(),
+            depth: 0,
+        },
+        DEFAULT_MAX_DEPTH,
+    );
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let c = C.serve(b).await.unwrap();
+    let tools = c.list_all_tools().await.unwrap();
+    for name in ["thread", "memory"] {
+        let t = tools.iter().find(|t| &*t.name == name).unwrap();
+        let props = t.input_schema.get("properties").and_then(Value::as_object);
+        assert!(
+            props.is_some_and(|p| p.contains_key("offset")),
+            "{name} takes an offset: {:?}",
+            t.input_schema
+        );
+    }
+    assert_eq!(HARNESS_CONTRACT_VERSION, 3);
+}

@@ -14,10 +14,6 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 /// can start another after one finishes). A chat can lower or raise it with [`set_child_cap`].
 pub const TEAM_LIMIT: usize = 3;
 
-/// The most one `read` page's message text weighs together; joined messages past it are dropped
-/// oldest-first and `note` says how many.
-pub const READ_PAGE_BYTES: usize = 64 * 1024;
-
 /// How many sub-threads one turn of a lead may start in all, and for how long after its first, so a lead never
 /// opens sub-threads without end. Past either, `delegate` is refused and says how
 /// to reopen one it already has (`thread_message`), or to report and let the person ask again.
@@ -328,10 +324,24 @@ pub fn list(store: &Store, lead: i64) -> crate::store::Result<Vec<TeamThread>> {
 /// One of `lead`'s side threads with the newest `limit` lines of its conversation. A thread that is not the lead's is
 /// refused (a lead reads its own team, not every chat in the app).
 pub fn read(store: &Store, lead: i64, thread: i64, limit: usize) -> Result<TeamTranscript, String> {
+    read_page(store, lead, thread, limit, 0)
+}
+
+/// [`read`] past the newest `offset` lines (an earlier page's). C1c: the page spends one
+/// [`crate::connectors::RESULT_BODY_MAX`] budget newest first (`connectors::cap_items`): the line it runs out in is
+/// cut and marked, and `note` says how many earlier lines are not shown and the `offset` that reads them.
+pub fn read_page(
+    store: &Store,
+    lead: i64,
+    thread: i64,
+    limit: usize,
+    offset: usize,
+) -> Result<TeamTranscript, String> {
     let t = owned(store, lead, thread)?;
+    let limit = limit.clamp(1, 200);
     // Streamed text arrives as many adjacent rows. Read enough recent rows to reconstruct the
     // requested number of conversation messages, while preserving non-text rows as boundaries.
-    let row_limit = (limit.clamp(1, 200) * 100).min(20_000) as i64;
+    let row_limit = limit.saturating_add(offset).saturating_mul(100).min(20_000) as i64;
     let rows = store
         .messages_before(thread, i64::MAX, row_limit)
         .map_err(|e| e.to_string())?;
@@ -350,35 +360,31 @@ pub fn read(store: &Store, lead: i64, thread: i64, limit: usize) -> Result<TeamT
         }
         boundary = false;
     }
-    if msgs.len() > limit.clamp(1, 200) {
-        msgs.drain(..msgs.len() - limit.clamp(1, 200));
-    }
-    let mut texts: Vec<TeamMessage> = msgs
+    msgs.truncate(msgs.len().saturating_sub(offset));
+    let older = msgs.len().saturating_sub(limit);
+    msgs.drain(..older);
+    msgs.reverse();
+    let mut texts: Vec<String> = msgs.iter_mut().map(|(_, b)| std::mem::take(b)).collect();
+    let (kept, _) = crate::connectors::cap_items(&mut texts);
+    let dropped = older + msgs.len() - kept;
+    let mut page: Vec<TeamMessage> = msgs
         .into_iter()
-        .map(|(role, body)| TeamMessage {
+        .zip(texts)
+        .take(kept)
+        .map(|((role, _), text)| TeamMessage {
             role: if role == "user" { "lead" } else { "agent" }.into(),
-            text: body.chars().take(6000).collect(),
+            text,
         })
         .collect();
-    // The page is bounded: past READ_PAGE_BYTES the oldest joined messages go and `note` says how many.
-    let mut used = 0usize;
-    let mut keep = texts.len();
-    for m in texts.iter().rev() {
-        // ~the serialized row: {"role":"agent","text":"..."}.
-        let size = m.text.len() + 32;
-        if used + size > READ_PAGE_BYTES && keep < texts.len() {
-            break;
-        }
-        used += size;
-        keep -= 1;
-    }
-    let dropped = keep;
-    texts.drain(..keep);
+    page.reverse();
     Ok(TeamTranscript {
         thread: view(store, t),
-        messages: texts,
+        messages: page,
         note: (dropped > 0).then(|| {
-            format!("page capped near 64 KB: {dropped} earlier messages not shown; message the thread to ask about them")
+            format!(
+                "{dropped} earlier messages not shown; read again with offset {}",
+                offset + kept
+            )
         }),
     })
 }

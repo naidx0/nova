@@ -1862,6 +1862,39 @@ fn reply_cap(bodies: &[&str]) -> ReplyCap {
     }
 }
 
+/// The marker line after a string the budget cut, counting the original bytes it lost.
+fn truncated(cut: usize) -> String {
+    format!("\n[truncated {cut} bytes; ask for a narrower range]")
+}
+
+/// The marker line counting the strings the budget left out whole, and how to reach them.
+pub fn left_out(blocks: usize, bytes: usize, how: &str) -> String {
+    format!("\n[truncated {blocks} blocks and {bytes} bytes left out; {how}]")
+}
+
+/// C1c for the harness's own paged reads: [`RESULT_BODY_MAX`] spent over `items` in the order given (newest or best
+/// first), with the plan a connector reply gets. The item the budget runs out in is cut on a character boundary and
+/// marked like a reply's; it and every item before it are kept. Returns how many are kept (at least one when there is
+/// one) and the original bytes of the rest, which the caller drops.
+pub fn cap_items(items: &mut [String]) -> (usize, usize) {
+    let bodies: Vec<&str> = items.iter().map(String::as_str).collect();
+    let plans = reply_cap(&bodies).plans;
+    let mut kept = 0;
+    for (t, plan) in items.iter_mut().zip(plans) {
+        match plan {
+            Plan::Whole => {}
+            Plan::Cut(keep) => {
+                let cut = t.len() - keep;
+                t.truncate(keep);
+                t.push_str(&truncated(cut));
+            }
+            Plan::Drop => break,
+        }
+        kept += 1;
+    }
+    (kept, items[kept..].iter().map(String::len).sum())
+}
+
 /// Every string [`fence_reply`] fences, in the order it fences them: the budget's plan walks the same order.
 fn reply_bodies<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
     fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
@@ -1929,13 +1962,10 @@ fn fence_capped(t: &mut String, name: &str, tool: &str, st: &mut Apply) {
     };
     let mut notes = String::new();
     if cut > 0 {
-        notes = format!("\n[truncated {cut} bytes; ask for a narrower range]");
+        notes = truncated(cut);
     }
     if i == st.last && st.blocks + st.bytes > 0 {
-        notes += &format!(
-            "\n[truncated {} blocks and {} bytes left out; ask for a narrower range]",
-            st.blocks, st.bytes
-        );
+        notes += &left_out(st.blocks, st.bytes, "ask for a narrower range");
     }
     let body = defuse(shown);
     *t = fence(name, tool, &body, &notes);

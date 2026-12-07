@@ -228,3 +228,99 @@ async fn a_memory_search_spends_one_budget_best_first_and_pages_to_the_rest() {
         "no row twice: {a:?} {b:?}"
     );
 }
+
+/// The socket `seqd mcp` uses carries the offset: a page read over it is the page read in process.
+#[tokio::test]
+async fn a_page_crosses_the_socket_with_its_offset() {
+    let store = sequence_core::Store::memory_db().unwrap();
+    let lead = store.create_thread("Lead", "codex", None).unwrap();
+    let child = store
+        .create_thread_as("Review", "claude", Some(lead), "chat", None)
+        .unwrap();
+    for i in 0..60 {
+        let role = if i % 2 == 0 { "user" } else { "agent" };
+        store.add_message(child, role, "text", &message(i)).unwrap();
+    }
+    let h = harness(store);
+    h.bind_run("lead", lead);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("h.sock");
+    let p = path.clone();
+    let hd: Arc<dyn Harness> = Arc::new(h.clone());
+    tokio::spawn(async move { serve_socket(&p, hd).await });
+    let s = SocketHarness { path };
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while sequence_core::ipc::connect(&s.path).await.is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the socket server came up");
+    let who = Caller {
+        run_id: "lead".into(),
+        depth: 0,
+    };
+    let near = h.thread_read_page(&who, child, 20, 7).await.unwrap();
+    let far = s.thread_read_page(&who, child, 20, 7).await.unwrap();
+    assert_eq!(far, near);
+    assert_ne!(far, s.thread_read(&who, child, 20).await.unwrap());
+}
+
+/// A harness that keeps no pages answers the first and refuses the rest: an offset never reads as page one again.
+#[tokio::test]
+async fn a_harness_that_cannot_page_refuses_an_offset() {
+    struct OnePage;
+    #[async_trait::async_trait]
+    impl Harness for OnePage {
+        async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
+            Decision::Deny
+        }
+        async fn delegate(&self, _: &Caller, _: &DelegateArgs) -> Result<String, HarnessError> {
+            Err(HarnessError::Failed("no".into()))
+        }
+        async fn await_task(
+            &self,
+            _: &Caller,
+            t: &str,
+            _: u64,
+        ) -> Result<TaskResult, HarnessError> {
+            Err(HarnessError::UnknownTask(t.into()))
+        }
+        async fn thread_read(
+            &self,
+            _: &Caller,
+            thread_id: i64,
+            _: u32,
+        ) -> Result<TeamTranscript, HarnessError> {
+            Ok(TeamTranscript {
+                thread: TeamThread {
+                    thread_id,
+                    agent: "codex".into(),
+                    model: None,
+                    title: "t".into(),
+                    status: "done".into(),
+                    archived: false,
+                },
+                messages: vec![],
+                note: None,
+            })
+        }
+        async fn memory_read(
+            &self,
+            _: &Caller,
+            _: &str,
+            _: u32,
+        ) -> Result<Vec<MemoryEntry>, HarnessError> {
+            Ok(vec![])
+        }
+        async fn memory_write(&self, _: &Caller, _: MemoryEntry) -> Result<(), HarnessError> {
+            Ok(())
+        }
+    }
+    let who = Caller {
+        run_id: "r".into(),
+        depth: 0,
+    };
+    assert!(OnePage.thread_read_page(&who, 1, 20, 0).await.is_ok());
+    assert!(OnePage.thread_read_page(&who, 1, 20, 3).await.is_err());
+}

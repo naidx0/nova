@@ -7732,13 +7732,24 @@ impl Harness for AppHarness {
         thread_id: i64,
         limit: u32,
     ) -> Result<TeamTranscript, HarnessError> {
+        self.thread_read_page(caller, thread_id, limit, 0).await
+    }
+
+    async fn thread_read_page(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        limit: u32,
+        offset: u32,
+    ) -> Result<TeamTranscript, HarnessError> {
         let caller = &self.at(caller);
         let lead = self.lead_of(caller)?;
-        sequence_core::team::read(
+        sequence_core::team::read_page(
             &self.0.store.lock().unwrap(),
             lead,
             thread_id,
             limit as usize,
+            offset as usize,
         )
         .map_err(HarnessError::NoTeam)
     }
