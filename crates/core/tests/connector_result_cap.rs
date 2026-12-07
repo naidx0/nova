@@ -270,5 +270,5 @@ fn result_bytes() {
     let msgs: Vec<Value> = (0..20)
         .map(|i| json!({"role": "assistant", "text": pad(6000), "seq": i}))
         .collect();
-    sized("thread_read 20 x 6000 chars", json!({"messages": msgs}));
+    sized("20 messages of 6000 bytes", json!({"messages": msgs}));
 }

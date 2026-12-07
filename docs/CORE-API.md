@@ -875,7 +875,8 @@ A read only run (`Caps.read_only`, `approval::SEQ_ONLY_WRITES`) never lists the 
 Answered but never listed: `approve`, `threads`, `thread_read`, `thread_message`, `thread_archive`, `memory_read`, `memory_write`.
 
 Paged reads (C1c): `thread` read and `memory` search (and the unlisted `thread_read` and `memory_read`) take an `offset`
-and spend one `RESULT_BODY_MAX` (32 KiB) budget per call, newest or best first, the item it runs out in cut and marked,
+and spend one `RESULT_BODY_MAX` (32 KiB) budget per call on the items' JSON as sent, newest or best first; an item
+that does not fit waits whole for the next page (only a first item over the budget alone is cut, head and tail kept),
 what was left out named with the `offset` that reads it (below, under Harness tools and the team). The schema change
 moved `HARNESS_CONTRACT_VERSION` to 3. Over the socket `thread_read` carries `offset` (absent reads as 0), served by
 `Harness::thread_read_page`; a harness that cannot page refuses an `offset` past 0.
@@ -902,7 +903,7 @@ A mapped bot chat can use `teammate_memory` with owner `bot:<id>`; its global en
 
 **Harness tools.** The `seq` MCP server (`seqd mcp`, `seq-mcp` `HarnessServer`) serves every agent `delegate` (v13: with
 `model` and `effort`, below), `await`, `memory` (polish 1.5: `{action: "search", query?, scope?, limit?}` answers
-`[{scope, key, body}]` as `memory_read` did — one bounded page: `limit` clamps to 1..=50, `offset?` (at most 500) skips that many of the best matches, and a body over ~2 KB is cut in the middle and marked; C1c: the page spends one `RESULT_BODY_MAX` (32 KiB) budget best first, the row it runs out in cut with a `[truncated N bytes; ask for a narrower range]` line and the last row kept ending `[truncated K blocks and M bytes left out; search again with offset N]`; `{action: "write", scope, key, body, project?}` answers `{ok: true}` as
+`[{scope, key, body}]` as `memory_read` did — one bounded page: `limit` clamps to 1..=50, `offset?` skips that many of the best matches (past 500 it is refused), and a body over ~2 KB is cut in the middle and marked; C1c: the page spends one `RESULT_BODY_MAX` (32 KiB) budget best first on each row's JSON as sent, a row that does not fit left whole for the next page, and the last row kept ending `[truncated K blocks and M bytes left out; search again with offset N]`; `{action: "write", scope, key, body, project?}` answers `{ok: true}` as
 `memory_write` did; in the app a search reads as the calling thread's project and chat, and a write files the note in the
 thread's project and chat: a `project` that is not the thread's own is refused, ticket 6.3 and 6.4; ticket 154: `scope: "bot"` on a search or write reaches the memory of the bot that started this chat, shared by all its chats, at most 2,000 tokens a search, pinned notes first, a deleted note never returned, an error in a chat no bot started; `scope: "workspace"` on a search or write reaches the workspace layer of `mem_entries` — the shared brain every run in any project of the workspace reads (and device-linked stores replicate through `mem_ops`) — with the seat's sight enforced (a bot's write to it is refused: it keeps only its own memory), `source: "run:<id>"` on every write, and an error when the calling thread's project links no workspace; `scope: "team"` on a run bound to a peer chat (a remote task) reaches that chat's own brain instead (S10): a write queues a note the chat's host seals, orders into its signed log and every machine materializes at `Layer::Chat` keyed by the chat (a bot's write is refused — a note is its person's signature; offline stays queued until the chat is live; `peer://team_note` carries `{chat_id, uid, by, topic, text}`), a search reads what this machine materialized, with no peer binding it is the same shared brain as `workspace`), (v11) `artifact` and `show`, and `run_search` / `run_read` over this chat's run log, plus the tools below. How each agent gets it: Claude
 `--mcp-config` (`seq_mcp::claude_mcp_config`); Codex `thread/start` `config: { "mcp_servers.seq": { command, args, env? } }`
@@ -1245,9 +1246,12 @@ by Codex". Three causes, three fixes:
   `thread_message` and `thread_archive`, are still answered with the same JSON but no run lists them): `{action: "list"}`
   (`[{thread_id, agent, model, title, status: queued|running|done|failed}]`), `{action: "read", thread_id, limit?, offset?}` (the thread
   and the newest lines, oldest first, `role` `lead`|`agent`, past the newest `offset` lines; C1c: the page spends one
-  `RESULT_BODY_MAX` (32 KiB) budget newest first (`connectors::cap_items`, the connector result cap's plan): the line
-  it runs out in is cut with a `[truncated N bytes; ask for a narrower range]` line, and a `note` field says
-  "N earlier messages not shown; read again with offset M") and `{action: "message", thread_id, prompt}` (a new turn in the same thread: its history and memory packed round the prompt, its model and effort from its `model`
+  `RESULT_BODY_MAX` (32 KiB) budget newest first on each line's JSON as sent, escapes and row included
+  (`connectors::cap_items`): a line that does not fit is left whole for the next page, and only a first line over the
+  budget alone is cut, its head 2/3 and tail 1/3 round a `[truncated N bytes]` line; a `note` field says
+  "N earlier messages not shown; read again with offset M", or "earlier messages may exist" when the rows read
+  (`(limit + offset) * 100`, at most 20,000) are full, the possibly partial oldest line then left out; an offset past
+  the end answers no lines and "no lines at offset N; the thread has M") and `{action: "message", thread_id, prompt}` (a new turn in the same thread: its history and memory packed round the prompt, its model and effort from its `model`
   marker; returns `{task_id}` for `await`; refused while the thread is still working; when a Pilot works in that thread the app stores a `messaged` message `{"type":"messaged","pilot","name","thread"}` in the lead's thread, authored by the lead's Pilot, `Store::note_messaged`). They read the store
   (`sequence_core::team`), so threads of an earlier session answer too: the app maps the lead's new run id to its thread and lists the
   threads whose parent it is. Adjacent streamed text deltas are joined into one message, while persisted non-text events keep

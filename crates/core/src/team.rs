@@ -328,8 +328,9 @@ pub fn read(store: &Store, lead: i64, thread: i64, limit: usize) -> Result<TeamT
 }
 
 /// [`read`] past the newest `offset` lines (an earlier page's). C1c: the page spends one
-/// [`crate::connectors::RESULT_BODY_MAX`] budget newest first (`connectors::cap_items`): the line it runs out in is
-/// cut and marked, and `note` says how many earlier lines are not shown and the `offset` that reads them.
+/// [`crate::connectors::RESULT_BODY_MAX`] budget newest first on the lines as sent (`connectors::cap_items`): a line
+/// that does not fit waits for the next page whole, only a first line over the budget alone is cut and marked, and
+/// `note` says how many earlier lines are not shown and the `offset` that reads them.
 pub fn read_page(
     store: &Store,
     lead: i64,
@@ -341,10 +342,12 @@ pub fn read_page(
     let limit = limit.clamp(1, 200);
     // Streamed text arrives as many adjacent rows. Read enough recent rows to reconstruct the
     // requested number of conversation messages, while preserving non-text rows as boundaries.
-    let row_limit = limit.saturating_add(offset).saturating_mul(100).min(20_000) as i64;
+    let row_limit = limit.saturating_add(offset).saturating_mul(100).min(20_000);
     let rows = store
-        .messages_before(thread, i64::MAX, row_limit)
+        .messages_before(thread, i64::MAX, row_limit as i64)
         .map_err(|e| e.to_string())?;
+    // A full window may have begun inside a line, and may not reach the first one.
+    let more = rows.len() >= row_limit;
     let mut msgs: Vec<(String, String)> = Vec::new();
     let mut boundary = true;
     for row in rows {
@@ -360,32 +363,67 @@ pub fn read_page(
         }
         boundary = false;
     }
-    msgs.truncate(msgs.len().saturating_sub(offset));
+    if more && !msgs.is_empty() {
+        msgs.remove(0);
+    }
+    let reach = msgs.len();
+    if offset > 0 && offset >= reach {
+        return Ok(TeamTranscript {
+            thread: view(store, t),
+            messages: vec![],
+            note: Some(format!(
+                "no lines at offset {offset}; the thread has {reach}"
+            )),
+        });
+    }
+    msgs.truncate(reach - offset);
     let older = msgs.len().saturating_sub(limit);
     msgs.drain(..older);
     msgs.reverse();
-    let mut texts: Vec<String> = msgs.iter_mut().map(|(_, b)| std::mem::take(b)).collect();
-    let (kept, _) = crate::connectors::cap_items(&mut texts);
-    let dropped = older + msgs.len() - kept;
     let mut page: Vec<TeamMessage> = msgs
         .into_iter()
-        .zip(texts)
-        .take(kept)
-        .map(|((role, _), text)| TeamMessage {
+        .map(|(role, text)| TeamMessage {
             role: if role == "user" { "lead" } else { "agent" }.into(),
             text,
         })
         .collect();
+    let frame: Vec<usize> = page
+        .iter()
+        .map(|m| {
+            let row = TeamMessage {
+                role: m.role.clone(),
+                text: String::new(),
+            };
+            crate::json_to_string(&row).map_or(64, |j| j.len() + 1)
+        })
+        .collect();
+    let mut texts: Vec<String> = page
+        .iter_mut()
+        .map(|m| std::mem::take(&mut m.text))
+        .collect();
+    let (kept, _) = crate::connectors::cap_items(&mut texts, &frame);
+    let dropped = older + page.len() - kept;
+    page.truncate(kept);
+    for (m, text) in page.iter_mut().zip(texts) {
+        m.text = text;
+    }
     page.reverse();
+    let next = offset + kept;
     Ok(TeamTranscript {
         thread: view(store, t),
         messages: page,
-        note: (dropped > 0).then(|| {
-            format!(
-                "{dropped} earlier messages not shown; read again with offset {}",
-                offset + kept
-            )
-        }),
+        note: match (dropped, more) {
+            (0, false) => None,
+            (0, true) => Some(format!(
+                "earlier messages may exist; read again with offset {next}"
+            )),
+            (n, false) => Some(format!(
+                "{n} earlier messages not shown; read again with offset {next}"
+            )),
+            (n, true) => Some(format!(
+                "{n} or more earlier messages not shown; read again with offset {next}"
+            )),
+        },
     })
 }
 

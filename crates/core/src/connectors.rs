@@ -1872,23 +1872,55 @@ pub fn left_out(blocks: usize, bytes: usize, how: &str) -> String {
     format!("\n[truncated {blocks} blocks and {bytes} bytes left out; {how}]")
 }
 
+/// Bytes one character takes inside a JSON string as serde_json writes it.
+fn escaped_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        c if (c as u32) < 0x20 => 6,
+        c => c.len_utf8(),
+    }
+}
+
 /// C1c for the harness's own paged reads: [`RESULT_BODY_MAX`] spent over `items` in the order given (newest or best
-/// first), with the plan a connector reply gets. The item the budget runs out in is cut on a character boundary and
-/// marked like a reply's; it and every item before it are kept. Returns how many are kept (at least one when there is
-/// one) and the original bytes of the rest, which the caller drops.
-pub fn cap_items(items: &mut [String]) -> (usize, usize) {
-    let bodies: Vec<&str> = items.iter().map(String::as_str).collect();
-    let plans = reply_cap(&bodies).plans;
+/// first), each costing its text's escaped JSON bytes plus `frame[i]`, the rest of its row as sent (other fields,
+/// quotes, comma). Items that fit go whole; the first that does not is left out with every item after it, so the
+/// next page starts at it. Only a first item over the budget alone is cut: its head 2/3 and tail 1/3 kept round a
+/// `[truncated N bytes]` line (N original bytes). Returns how many are kept and the original bytes of the rest.
+pub fn cap_items(items: &mut [String], frame: &[usize]) -> (usize, usize) {
+    let mut left = RESULT_BODY_MAX;
     let mut kept = 0;
-    for (t, plan) in items.iter_mut().zip(plans) {
-        match plan {
-            Plan::Whole => {}
-            Plan::Cut(keep) => {
-                let cut = t.len() - keep;
-                t.truncate(keep);
-                t.push_str(&truncated(cut));
+    for (t, f) in items.iter_mut().zip(frame) {
+        let cost = f + t.chars().map(escaped_len).sum::<usize>();
+        if cost <= left {
+            left -= cost;
+        } else if kept == 0 {
+            // Room for the text: the budget less its row and the marker line (at most 40 bytes escaped).
+            let room = RESULT_BODY_MAX.saturating_sub(f + 40);
+            let (mut head, mut used) = (0, 0);
+            for (at, c) in t.char_indices() {
+                if used + escaped_len(c) > room * 2 / 3 {
+                    break;
+                }
+                used += escaped_len(c);
+                head = at + c.len_utf8();
             }
-            Plan::Drop => break,
+            let mut tail = t.len();
+            for (at, c) in t[head..].char_indices().rev() {
+                if used + escaped_len(c) > room {
+                    break;
+                }
+                used += escaped_len(c);
+                tail = head + at;
+            }
+            *t = format!(
+                "{}\n[truncated {} bytes]\n{}",
+                &t[..head],
+                tail - head,
+                &t[tail..]
+            );
+            left = 0;
+        } else {
+            break;
         }
         kept += 1;
     }

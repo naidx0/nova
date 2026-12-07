@@ -2226,7 +2226,14 @@ impl HarnessServer {
         // marked (about 2/3 head, 1/3 tail, like `runs::concise_result`), never inside a char.
         const BODY_MAX: usize = 2 * 1024;
         const GAP: &str = "\n[...]\n";
-        let offset = a.offset.unwrap_or(0).min(500);
+        // The deepest a search pages; past it is refused, since a clamp would answer the same page forever.
+        const OFFSET_MAX: u32 = 500;
+        let offset = a.offset.unwrap_or(0);
+        if offset > OFFSET_MAX {
+            return err_text(format!(
+                "offset {offset} is past the deepest a search pages ({OFFSET_MAX}); search with other words"
+            ));
+        }
         match self
             .harness
             .memory_read_scoped(
@@ -2261,11 +2268,15 @@ impl HarnessServer {
                         m
                     })
                     .collect();
-                // C1c: the page spends one RESULT_BODY_MAX budget best first; the last row kept says what the
-                // budget left out and the offset that reads it.
+                // C1c: the page spends one RESULT_BODY_MAX budget best first on the rows as sent; the last row
+                // kept says what the budget left out and the offset that reads it.
                 let mut bodies: Vec<String> =
                     v.iter_mut().map(|m| std::mem::take(&mut m.body)).collect();
-                let (kept, bytes) = sequence_core::connectors::cap_items(&mut bodies);
+                let frame: Vec<usize> = v
+                    .iter()
+                    .map(|m| crate::json_to_string(m).map_or(256, |j| j.len() + 1))
+                    .collect();
+                let (kept, bytes) = sequence_core::connectors::cap_items(&mut bodies, &frame);
                 let left = v.len() - kept;
                 v.truncate(kept);
                 for (m, b) in v.iter_mut().zip(bodies) {
