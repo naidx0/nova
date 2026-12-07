@@ -14,6 +14,15 @@ cbuffer BatchParams: register(b1) {
     uint3 batch_pad;
 };
 
+// A batch of paths draws into the top left of the path texture (path_texture.rs `PathParams`): its top left on the
+// drawable, its size there, and the texture coordinates per drawable pixel.
+cbuffer PathParams: register(b2) {
+    float2 path_origin;
+    float2 path_target_size;
+    float2 path_uv_scale;
+    float2 path_pad;
+};
+
 Texture2D<float4> t_sprite: register(t0);
 SamplerState s_sprite: register(s0);
 
@@ -1006,7 +1015,7 @@ struct PathRasterizationSprite {
 
 StructuredBuffer<PathRasterizationSprite> path_rasterization_sprites: register(t1);
 
-// Paths rasterize into a texture larger than the window (PATH_SUPERSAMPLE in directx_renderer.rs), so
+// Paths rasterize into a supersampled texture from the batch's top left (PATH_SUPERSAMPLE in path_texture.rs), so
 // SV_Position is in that texture's pixels; scene_position is the window pixel, for gradients.
 struct PathVertexOutput {
     float4 position: SV_Position;
@@ -1027,7 +1036,8 @@ PathVertexOutput path_rasterization_vertex(uint vertex_id: SV_VertexID) {
     PathRasterizationSprite sprite = path_rasterization_sprites[vertex_id];
 
     PathVertexOutput output;
-    output.position = to_device_position_impl(sprite.xy_position);
+    float2 target_position = (sprite.xy_position - path_origin) / path_target_size * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    output.position = float4(target_position, 0., 1.);
     output.st_position = sprite.st_position;
     output.vertex_id = vertex_id;
     output.scene_position = sprite.xy_position;
@@ -1087,7 +1097,7 @@ PathSpriteVertexOutput path_sprite_vertex(uint vertex_id: SV_VertexID, uint spri
     float4 device_position = to_device_position(unit_vertex, sprite.bounds);
 
     float2 screen_position = sprite.bounds.origin + unit_vertex * sprite.bounds.size;
-    float2 texture_coords = screen_position / global_viewport_size;
+    float2 texture_coords = (screen_position - path_origin) * path_uv_scale;
 
     PathSpriteVertexOutput output;
     output.position = device_position;

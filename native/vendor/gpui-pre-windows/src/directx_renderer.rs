@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use gpui_util::ResultExt;
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, RECT},
         Graphics::{
             Direct3D::*,
             Direct3D11::*,
@@ -20,15 +20,14 @@ use windows::{
 };
 
 use crate::directx_renderer::shader_resources::{RawShaderBytes, ShaderModule, ShaderTarget};
+use crate::path_texture::{
+    PathParams, batch_rect, batch_texels, clear_rect, keeps_texture, path_params, supersample, texture_size,
+};
 use crate::*;
 use gpui::*;
 
 pub(crate) const DISABLE_DIRECT_COMPOSITION: &str = "GPUI_DISABLE_DIRECT_COMPOSITION";
 const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
-// Paths are rasterized at this many times the window's resolution on each axis and sampled down as
-// they are copied to the drawable (a 2x2 grid per pixel), which antialiases them on every GPU. It
-// replaces 4x MSAA, which an RTX 2060 SUPER resolved to one sample per pixel, so paths drew jagged.
-const PATH_SUPERSAMPLE: u32 = 2;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 
 pub(crate) struct FontInfo {
@@ -65,6 +64,8 @@ pub(crate) struct DirectXRendererDevices {
     pub(crate) dxgi_factory: IDXGIFactory6,
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
+    /// For `ClearView`, which clears only a path batch's texels (Direct3D 11.1, every Windows 10 device).
+    device_context1: Option<ID3D11DeviceContext1>,
     dxgi_device: Option<IDXGIDevice>,
     annotation: Option<ID3DUserDefinedAnnotation>,
 }
@@ -75,13 +76,19 @@ struct DirectXResources {
     render_target: Option<ID3D11Texture2D>,
     render_target_view: Option<ID3D11RenderTargetView>,
 
-    // Path intermediate texture (PATH_SUPERSAMPLE times the window on each axis)
-    path_intermediate_texture: ID3D11Texture2D,
-    path_intermediate_srv: Option<ID3D11ShaderResourceView>,
-    path_intermediate_view: Option<ID3D11RenderTargetView>,
+    // Path intermediate texture: made by the first batch of paths and sized to the largest batch since
+    // (path_texture.rs), not the window
+    path_texture: Option<PathTexture>,
+    max_texture: u32,
 
     // Cached viewport
     viewport: D3D11_VIEWPORT,
+}
+
+struct PathTexture {
+    size: (u32, u32),
+    srv: Option<ID3D11ShaderResourceView>,
+    view: Option<ID3D11RenderTargetView>,
 }
 
 struct DirectXRenderPipelines {
@@ -98,6 +105,7 @@ struct DirectXRenderPipelines {
 struct DirectXGlobalElements {
     global_params_buffer: Option<ID3D11Buffer>,
     batch_params_buffer: Option<ID3D11Buffer>,
+    path_params_buffer: Option<ID3D11Buffer>,
     sampler: Option<ID3D11SamplerState>,
 }
 
@@ -139,12 +147,14 @@ impl DirectXRendererDevices {
             Some(device.cast().context("Creating DXGI device")?)
         };
         let annotation = device_context.cast().ok();
+        let device_context1 = device_context.cast().ok();
 
         Ok(Self {
             adapter: adapter.clone(),
             dxgi_factory: dxgi_factory.clone(),
             device: device.clone(),
             device_context: device_context.clone(),
+            device_context1,
             dxgi_device,
             annotation,
         })
@@ -236,6 +246,8 @@ impl DirectXRenderer {
                 .VSSetConstantBuffers(0, Some(slice::from_ref(&self.globals.global_params_buffer)));
             device_context
                 .VSSetConstantBuffers(1, Some(slice::from_ref(&self.globals.batch_params_buffer)));
+            device_context
+                .VSSetConstantBuffers(2, Some(slice::from_ref(&self.globals.path_params_buffer)));
             device_context
                 .PSSetConstantBuffers(0, Some(slice::from_ref(&self.globals.global_params_buffer)));
         }
@@ -370,11 +382,7 @@ impl DirectXRenderer {
             match batch {
                 PrimitiveBatch::Shadows(range) => self.draw_shadows(range.start, range.len()),
                 PrimitiveBatch::Quads(range) => self.draw_quads(range.start, range.len()),
-                PrimitiveBatch::Paths(range) => {
-                    let paths = &scene.paths[range];
-                    self.draw_paths_to_intermediate(paths)?;
-                    self.draw_paths_from_intermediate(paths)
-                }
+                PrimitiveBatch::Paths(range) => self.draw_paths(&scene.paths[range]),
                 PrimitiveBatch::Underlines(range) => self.draw_underlines(range.start, range.len()),
                 PrimitiveBatch::MonochromeSprites { texture_id, range } => {
                     self.draw_monochrome_sprites(texture_id, range.start, range.len())
@@ -613,33 +621,68 @@ impl DirectXRenderer {
         )
     }
 
-    fn draw_paths_to_intermediate(&mut self, paths: &[Path<ScaledPixels>]) -> Result<()> {
-        if paths.is_empty() {
+    /// Draws a batch of paths through the intermediate texture: rasterized from the batch's top left into a texture
+    /// that grows to fit it, then copied onto the drawable. A batch with nothing on screen allocates and draws nothing.
+    fn draw_paths(&mut self, paths: &[Path<ScaledPixels>]) -> Result<()> {
+        let drawable = (self.width, self.height);
+        let bounds = paths.iter().map(|path| {
+            let b = path.clipped_bounds();
+            [b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0]
+        });
+        let Some(batch) = batch_rect(bounds, drawable) else {
             return Ok(());
+        };
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_mut().context("resources missing")?;
+        let supersample = supersample(batch, resources.max_texture);
+        let texels = batch_texels(batch, supersample);
+        let current = resources.path_texture.as_ref().map(|texture| texture.size);
+        let size = texture_size(current, texels, drawable, resources.max_texture);
+        if current != Some(size) {
+            resources.path_texture = None; // the old one goes before the new one is made
+            let (_, srv, view) = create_path_intermediate_texture(&devices.device, size.0, size.1)?;
+            resources.path_texture = Some(PathTexture { size, srv, view });
         }
+        update_buffer(
+            &devices.device_context,
+            self.globals
+                .path_params_buffer
+                .as_ref()
+                .context("path params buffer missing")?,
+            &[path_params(batch, supersample, size)],
+        )?;
+        self.draw_paths_to_intermediate(paths, texels)?;
+        self.draw_paths_from_intermediate(paths)
+    }
 
+    fn draw_paths_to_intermediate(&mut self, paths: &[Path<ScaledPixels>], texels: (u32, u32)) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;
         let resources = self.resources.as_ref().context("resources missing")?;
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { resources.path_intermediate_texture.GetDesc(&mut desc) };
+        let target = resources.path_texture.as_ref().context("path texture missing")?;
+        let view = target.view.as_ref().context("path texture view missing")?;
+        // The batch draws into the texture's top left, `texels` big.
         let path_viewport = D3D11_VIEWPORT {
-            Width: desc.Width as f32,
-            Height: desc.Height as f32,
-            ..resources.viewport
+            TopLeftX: 0.0,
+            TopLeftY: 0.0,
+            Width: texels.0 as f32,
+            Height: texels.1 as f32,
+            MinDepth: 0.0,
+            MaxDepth: 1.0,
         };
-        // Clear the intermediate texture (the last path copy may still have it bound as a shader input)
+        // Clear the batch's texels (the last path copy may still have the texture bound as a shader input)
         unsafe {
             devices.device_context.VSSetShaderResources(0, Some(&[None]));
             devices.device_context.PSSetShaderResources(0, Some(&[None]));
-            devices.device_context.ClearRenderTargetView(
-                resources.path_intermediate_view.as_ref().unwrap(),
-                &[0.0; 4],
-            );
+            match (clear_rect(target.size, texels), &devices.device_context1) {
+                (Some([left, top, right, bottom]), Some(context1)) => {
+                    context1.ClearView(view, &[0.0; 4], Some(&[RECT { left, top, right, bottom }]))
+                }
+                _ => devices.device_context.ClearRenderTargetView(view, &[0.0; 4]),
+            }
             // Set the intermediate texture as render target, at its own resolution
-            devices.device_context.OMSetRenderTargets(
-                Some(slice::from_ref(&resources.path_intermediate_view)),
-                None,
-            );
+            devices
+                .device_context
+                .OMSetRenderTargets(Some(slice::from_ref(&target.view)), None);
             devices.device_context.RSSetViewports(Some(slice::from_ref(&path_viewport)));
         }
 
@@ -708,6 +751,7 @@ impl DirectXRenderer {
 
         let devices = self.devices.as_ref().context("devices missing")?;
         let resources = self.resources.as_ref().context("resources missing")?;
+        let source = resources.path_texture.as_ref().context("path texture missing")?;
         self.pipelines.path_sprite_pipeline.update_buffer(
             &devices.device,
             &devices.device_context,
@@ -717,7 +761,7 @@ impl DirectXRenderer {
         // Draw the sprites with the path texture
         self.pipelines.path_sprite_pipeline.draw_with_texture(
             &devices.device_context,
-            slice::from_ref(&resources.path_intermediate_srv),
+            slice::from_ref(&source.srv),
             slice::from_ref(&self.globals.sampler),
             sprites.len() as u32,
         )
@@ -893,23 +937,16 @@ impl DirectXResources {
             )?
         };
 
-        let (
-            render_target,
-            render_target_view,
-            path_intermediate_texture,
-            path_intermediate_srv,
-            path_intermediate_view,
-            viewport,
-        ) = create_resources(devices, &swap_chain, width, height)?;
+        let (render_target, render_target_view, viewport) =
+            create_resources(devices, &swap_chain, width, height)?;
         set_rasterizer_state(&devices.device, &devices.device_context)?;
 
         Ok(Self {
             swap_chain,
             render_target: Some(render_target),
             render_target_view,
-            path_intermediate_texture,
-            path_intermediate_view,
-            path_intermediate_srv,
+            path_texture: None,
+            max_texture: max_texture_dimension(&devices.device),
             viewport,
         })
     }
@@ -921,19 +958,18 @@ impl DirectXResources {
         width: u32,
         height: u32,
     ) -> Result<()> {
-        let (
-            render_target,
-            render_target_view,
-            path_intermediate_texture,
-            path_intermediate_srv,
-            path_intermediate_view,
-            viewport,
-        ) = create_resources(devices, &self.swap_chain, width, height)?;
+        let (render_target, render_target_view, viewport) =
+            create_resources(devices, &self.swap_chain, width, height)?;
         self.render_target = Some(render_target);
         self.render_target_view = render_target_view;
-        self.path_intermediate_texture = path_intermediate_texture;
-        self.path_intermediate_view = path_intermediate_view;
-        self.path_intermediate_srv = path_intermediate_srv;
+        // A path texture larger than the new window supersampled gives its memory back; the next batch makes one.
+        if self
+            .path_texture
+            .as_ref()
+            .is_some_and(|texture| !keeps_texture(texture.size, (width, height), self.max_texture))
+        {
+            self.path_texture = None;
+        }
         self.viewport = viewport;
         Ok(())
     }
@@ -1039,6 +1075,7 @@ impl DirectXGlobalElements {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         let global_params_buffer = create_constant_buffer::<GlobalParams>(device)?;
         let batch_params_buffer = create_constant_buffer::<BatchParams>(device)?;
+        let path_params_buffer = create_constant_buffer::<PathParams>(device)?;
 
         let sampler = unsafe {
             let desc = D3D11_SAMPLER_DESC {
@@ -1061,6 +1098,7 @@ impl DirectXGlobalElements {
         Ok(Self {
             global_params_buffer,
             batch_params_buffer,
+            path_params_buffer,
             sampler,
         })
     }
@@ -1359,25 +1397,9 @@ fn create_resources(
     swap_chain: &IDXGISwapChain1,
     width: u32,
     height: u32,
-) -> Result<(
-    ID3D11Texture2D,
-    Option<ID3D11RenderTargetView>,
-    ID3D11Texture2D,
-    Option<ID3D11ShaderResourceView>,
-    Option<ID3D11RenderTargetView>,
-    D3D11_VIEWPORT,
-)> {
+) -> Result<(ID3D11Texture2D, Option<ID3D11RenderTargetView>, D3D11_VIEWPORT)> {
     let (render_target, render_target_view) =
         create_render_target_and_its_view(swap_chain, &devices.device)?;
-    // A window too large for a supersampled texture on this feature level draws its paths at 1x.
-    let max_texture = if unsafe { devices.device.GetFeatureLevel() }.0 >= D3D_FEATURE_LEVEL_11_0.0 {
-        D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
-    } else {
-        8192 // D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION, feature level 10.1
-    };
-    let n = if width.max(height) * PATH_SUPERSAMPLE <= max_texture { PATH_SUPERSAMPLE } else { 1 };
-    let (path_intermediate_texture, path_intermediate_srv, path_intermediate_view) =
-        create_path_intermediate_texture(&devices.device, width * n, height * n)?;
     let viewport = D3D11_VIEWPORT {
         TopLeftX: 0.0,
         TopLeftY: 0.0,
@@ -1386,14 +1408,16 @@ fn create_resources(
         MinDepth: 0.0,
         MaxDepth: 1.0,
     };
-    Ok((
-        render_target,
-        render_target_view,
-        path_intermediate_texture,
-        path_intermediate_srv,
-        path_intermediate_view,
-        viewport,
-    ))
+    Ok((render_target, render_target_view, viewport))
+}
+
+/// The largest texture side this device makes: a path batch too large to supersample within it draws at 1x.
+fn max_texture_dimension(device: &ID3D11Device) -> u32 {
+    if unsafe { device.GetFeatureLevel() }.0 >= D3D_FEATURE_LEVEL_11_0.0 {
+        D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+    } else {
+        8192 // D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION, feature level 10.1
+    }
 }
 
 #[inline]
