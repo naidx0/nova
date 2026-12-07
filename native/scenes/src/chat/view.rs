@@ -6089,6 +6089,40 @@ mod tests {
         motion::set_virtual_now(Some(t0 + Duration::from_millis(ms)));
     }
 
+    /// A pill over the chat box going away fades on TOAST_OUT (100 ms) while its drop rides the POP_OUT spring (about
+    /// 235 ms): it asked for frames until the spring settled, with nothing of it on screen. Faded out, it asks for none.
+    #[gpui::test]
+    fn a_pill_faded_out_asks_for_no_frame(cx: &mut TestAppContext) {
+        struct Pill(Option<present::Appear>, bool);
+        impl Render for Pill {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let pose = pill_pose(&mut self.0, self.1, false, false, window);
+                div().size_full().children(pose.map(|p| div().debug_selector(|| "pill".into()).size(u(10.)).opacity(p.alpha)))
+            }
+        }
+        cx.update(nova_kit::theme::init);
+        let t0 = std::time::Instant::now();
+        at(t0, 0);
+        let (view, cx) = cx.add_window_view(|_, _| Pill(Some(present::Appear::shown(present::PILL)), true));
+        let asked = |cx: &mut VisualTestContext| cx.update(|w, cx| w.simulate_next_frame(cx));
+        frame(cx);
+        assert_eq!(asked(cx), 0, "control: in place, it asks for no frame");
+        view.update(cx, |p, cx| {
+            p.1 = false;
+            cx.notify();
+        });
+        frame(cx);
+        at(t0, 40);
+        frame(cx);
+        assert!(cx.debug_bounds("pill").is_some(), "control: part way out it is drawn");
+        assert!(asked(cx) > 0, "control: fading, it asks for frames");
+        at(t0, ease::TOAST_OUT.dur.as_millis() as u64 + 10);
+        frame(cx);
+        assert!(cx.debug_bounds("pill").is_none(), "faded out, it is not drawn");
+        assert_eq!(asked(cx), 0, "and asks for no frame while its drop's spring runs on unseen");
+        motion::set_virtual_now(None);
+    }
+
     /// A frame the platform delivers for a view that asked for one (`request_animation_frame` notifies it).
     fn tick(view: &Entity<ThreadView>, cx: &mut VisualTestContext) {
         cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));

@@ -243,6 +243,100 @@ fn the_new_messages_pill_fades_out_as_its_jump_glides(cx: &mut TestAppContext) {
     set_virtual_now(None);
 }
 
+/// Up the thread, the Scroll to end pill pressed and the jump a quarter of its way down: the clock stands there.
+fn mid_jump(view: &Entity<ThreadView>, vcx: &mut VisualTestContext, t: &mut Instant) {
+    settle(vcx, t);
+    scroll_up(view, vcx);
+    settle(vcx, t);
+    let pill = at(vcx, "scroll-to-end-pill").expect("control: up the thread, the pill");
+    let (from, _) = depth(view, vcx);
+    vcx.simulate_click(pill.center(), Modifiers::none());
+    draw(vcx);
+    *t += motion::ease::JUMP.dur / 4;
+    set_virtual_now(Some(*t));
+    draw(vcx);
+    let (mid, max) = depth(view, vcx);
+    assert!(mid > from + 1.0 && max - mid > super::view::SCROLL_END_SLACK, "control: the jump is on its way down, well short of the end: {from}, {mid}, {max}");
+}
+
+/// A trackpad scroll during a pill's jump left the jump running: only a mouse wheel's notch cancelled it, so the glide
+/// went on down and its landing pulled the reader back to the tail. Any scroll of the reader's own stands: the jump and
+/// its glide stop where the scroll left the thread.
+#[gpui::test]
+fn a_trackpad_scroll_during_the_jump_stands(cx: &mut TestAppContext) {
+    let (view, vcx) = long(cx);
+    let mut t = Instant::now();
+    set_virtual_now(Some(t));
+    mid_jump(&view, vcx, &mut t);
+    let c = view.read_with(vcx, |v, _| v.list.viewport_bounds().center());
+    vcx.simulate_event(ScrollEvent { position: c, delta: ScrollDelta::Pixels(point(px(0.), px(300.))), ..Default::default() });
+    draw(vcx);
+    let (after, _) = depth(&view, vcx);
+    settle(vcx, &mut t);
+    let (rest, max) = depth(&view, vcx);
+    assert!(!view.read_with(vcx, |v, _| v.follows_tail()), "the reader's scroll stands: the jump does not land them on the tail ({rest} of {max})");
+    assert!((rest - after).abs() < 1.0, "the thread stays where the scroll left it: {after} then {rest}");
+    set_virtual_now(None);
+}
+
+/// A wheel notch up during a pill's jump cancelled the jump but kept the rest of its glide, adding the notch to it: the
+/// thread went on down. The notch alone moves it: up.
+#[gpui::test]
+fn a_wheel_notch_up_during_the_jump_goes_up(cx: &mut TestAppContext) {
+    let (view, vcx) = long(cx);
+    let mut t = Instant::now();
+    set_virtual_now(Some(t));
+    mid_jump(&view, vcx, &mut t);
+    let (mid, _) = depth(&view, vcx);
+    let c = view.read_with(vcx, |v, _| v.list.viewport_bounds().center());
+    vcx.simulate_event(ScrollEvent { position: c, delta: ScrollDelta::Lines(point(0., 3.)), ..Default::default() });
+    draw(vcx);
+    settle(vcx, &mut t);
+    let (rest, max) = depth(&view, vcx);
+    assert!(rest < mid - 30.0, "a notch up takes the thread up from where the jump had it, not on down: {mid} then {rest} of {max}");
+    assert!(!view.read_with(vcx, |v, _| v.follows_tail()), "and the reader is not on the tail");
+    set_virtual_now(None);
+}
+
+/// The New messages pill's count went to nothing the moment it was pressed or the reader reached the tail, so the pill
+/// read "New messages" and changed its width as it faded out. It keeps the words it showed until it has gone.
+#[gpui::test]
+fn the_new_messages_pill_keeps_its_words_as_it_fades(cx: &mut TestAppContext) {
+    let (view, vcx) = long(cx);
+    let mut t = Instant::now();
+    set_virtual_now(Some(t));
+    settle(vcx, &mut t);
+    scroll_up(&view, vcx);
+    for words in ["one below", "two below"] {
+        view.update(vcx, |v, cx| v.push(Item::message(Who::Pilot(Mark::Lead), "11:44", spans(words)), cx));
+    }
+    settle(vcx, &mut t);
+    let pill = at(vcx, "new-messages-pill").expect("control: the pill");
+    assert!(at(vcx, "new-messages-count-2").is_some(), "control: it reads 2 new messages");
+    vcx.simulate_click(pill.center(), Modifiers::none());
+    draw(vcx);
+    set_virtual_now(Some(t + motion::ease::TOAST_OUT.dur / 2));
+    draw(vcx);
+    let fading = at(vcx, "new-messages-pill").expect("control: pressed, it fades out");
+    assert!(at(vcx, "new-messages-count-2").is_some(), "half way out it still reads 2 new messages");
+    assert!((fading.size.width - pill.size.width).abs() < px(0.5), "and keeps its width: {pill:?} then {fading:?}");
+    settle(vcx, &mut t);
+
+    // Caught up by the reader's own scroll to the tail: the same.
+    scroll_up(&view, vcx);
+    view.update(vcx, |v, cx| v.push(Item::message(Who::Pilot(Mark::Lead), "11:45", spans("three below")), cx));
+    settle(vcx, &mut t);
+    assert!(at(vcx, "new-messages-count-1").is_some(), "control: it reads 1 new message");
+    view.update(vcx, |v, _| v.list.scroll_to_end());
+    draw(vcx);
+    set_virtual_now(Some(t + motion::ease::TOAST_OUT.dur / 2));
+    draw(vcx);
+    assert!(at(vcx, "new-messages-pill").is_some(), "control: on the tail, it fades out");
+    assert!(at(vcx, "new-messages-count-1").is_some(), "half way out it still reads 1 new message");
+    settle(vcx, &mut t);
+    set_virtual_now(None);
+}
+
 /// A view drawn as a page is: cached, its stage's moving parts drawn over it.
 struct Paged(Entity<ThreadView>);
 
