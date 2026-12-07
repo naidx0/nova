@@ -22,6 +22,8 @@ and the doc gets fixed.
 | [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | How we treat each other |
 | [SECURITY.md](../SECURITY.md) | How to report a vulnerability privately |
 | [SIGNING.md](SIGNING.md) | What a release signs, what it does not, and the release key |
+| [pre-review skill](../.claude/skills/pre-review/SKILL.md) | The checklist a builder runs on its own diff before every push: the bugs reviews kept finding |
+| [verify-nova skill](../.claude/skills/verify-nova/SKILL.md) | Drive the real app from a throwaway profile and keep the proof |
 
 Reference for contributors, checked by tests: [CORE-API.md](CORE-API.md) (the JSON contract between the core, `seqd` and
 the app), [CODEMAP.md](CODEMAP.md) (one line per crate, module and script) and [design/TOKENS.md](design/TOKENS.md)
