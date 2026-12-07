@@ -4,7 +4,7 @@
 //! same uids and bodies.
 use rusqlite::Connection;
 use sequence_core::Store;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const BACKLOG: i64 = 7_000;
 
@@ -89,28 +89,22 @@ fn backlog(raw: &Connection) -> i64 {
     .unwrap()
 }
 
-/// A send's own transaction stays short when thousands of rows wait for the log: the sweep it runs no longer holds the
-/// writer lock for long. On an Apple M-series laptop, 7,000 rows took 279 ms release and 535 ms debug with a fresh
-/// statement and a log read for every row.
+/// A send after thousands of rows wait for the log logs them all in its own transaction. What the sweep costs is
+/// counted in steps (`sweep_tests`), which no other job on the machine stretches; the time here is printed only. On an
+/// Apple M-series laptop, 7,000 rows took 279 ms release and 535 ms debug with a fresh statement and a log read for
+/// every row.
 #[test]
-fn a_send_after_a_large_backlog_stays_fast() {
+fn a_send_after_a_large_backlog_logs_it_all() {
     let (_dir, s, a, raw) = seeded(BACKLOG, false);
     assert_eq!(backlog(&raw), BACKLOG, "the rows wait for the log");
     let t = Instant::now();
     s.add_run_message("run-1", a, "user", "text", "the next prompt")
         .unwrap();
-    let took = t.elapsed();
-    println!("add_run_message after {BACKLOG} unlogged rows: {took:?}");
-    assert_eq!(backlog(&raw), 0, "the whole backlog joined the log");
-    let budget = if cfg!(debug_assertions) {
-        Duration::from_millis(450)
-    } else {
-        Duration::from_millis(150)
-    };
-    assert!(
-        took < budget,
-        "the send held the writer for {took:?} (budget {budget:?})"
+    println!(
+        "add_run_message after {BACKLOG} unlogged rows: {:?}",
+        t.elapsed()
     );
+    assert_eq!(backlog(&raw), 0, "the whole backlog joined the log");
 }
 
 /// The log the sweep writes is the one it always wrote: one `msg` op per row, oldest first, each with the row's uid and
