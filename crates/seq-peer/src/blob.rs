@@ -219,19 +219,23 @@ impl InFlightBlobBudget {
 
     /// Reserve the full announced size before allocating an assembler. The returned token releases it on drop.
     pub fn reserve(&self, size: u64) -> Result<BlobReservation, BlobError> {
+        self.reserve_within(size, self.0.limit)
+    }
+
+    /// [`InFlightBlobBudget::reserve`] for a transfer that can wait (a host pulling a file it had before again): only
+    /// while half the budget stays free, so a file someone shares now always finds room.
+    pub fn reserve_background(&self, size: u64) -> Result<BlobReservation, BlobError> {
+        self.reserve_within(size, self.0.limit / 2)
+    }
+
+    fn reserve_within(&self, size: u64, limit: u64) -> Result<BlobReservation, BlobError> {
         let mut current = self.0.reserved.load(Ordering::Relaxed);
         loop {
             let Some(next) = current.checked_add(size) else {
-                return Err(BlobError::InFlightLimit {
-                    size,
-                    limit: self.0.limit,
-                });
+                return Err(BlobError::InFlightLimit { size, limit });
             };
-            if next > self.0.limit {
-                return Err(BlobError::InFlightLimit {
-                    size,
-                    limit: self.0.limit,
-                });
+            if next > limit {
+                return Err(BlobError::InFlightLimit { size, limit });
             }
             match self.0.reserved.compare_exchange_weak(
                 current,
@@ -310,6 +314,17 @@ mod in_flight_budget_tests {
         assert_eq!(budget.reserved(), 4);
         drop(b);
         assert_eq!(budget.reserved(), 0);
+    }
+
+    #[test]
+    fn a_background_transfer_leaves_half_the_budget_free() {
+        let budget = InFlightBlobBudget::new(10);
+        let _pulled = budget.reserve_background(5).unwrap();
+        assert!(matches!(
+            budget.reserve_background(1),
+            Err(BlobError::InFlightLimit { size: 1, limit: 5 })
+        ));
+        let _shared = budget.reserve(5).unwrap();
     }
 
     #[test]

@@ -3118,61 +3118,78 @@ impl World {
         }
     }
 
-    fn passes(&self) -> Vec<u64> {
-        (self.envs.iter()).map(|e| e.passes.load(SeqCst)).collect()
-    }
-
-    /// Waits until no channel made a pass for 250 ms (at most 3 s): what the last event set going is done.
-    async fn settle(&self) {
-        let end = Instant::now() + Duration::from_secs(3);
-        loop {
-            let before = self.passes();
-            // wait: a channel's quiet is a stretch of real time with no pass in it.
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            if self.passes() == before || Instant::now() > end {
-                return;
-            }
-        }
-    }
-
     /// Each computer's channel makes at most one pass in a second, once nothing is happening: no event for a while, and
     /// no watch waiting on a sign of life since its link came back. A second with more than one pass is counted again
-    /// and the fewer kept: a timer that comes round every few seconds (the shell sent every 10 s and its ack) may land
-    /// two passes in one second, a channel that spins fills both.
+    /// and the fewer kept: a timer that comes round every few seconds (every channel's tick, and the frames the others
+    /// send on it, a few ms apart) may land two passes in one second, a channel that spins fills both. Counted on a
+    /// thread of its own ([`idle_seconds`]).
     async fn idle(&self) -> Result<(), String> {
         let probed = self.moved + Duration::from_millis(PROBE_MS as u64 + 200);
         // wait: a watch whose link came back is let go PROBE_MS after if nothing of it was heard, and asked again.
         tokio::time::sleep(probed.saturating_duration_since(Instant::now())).await;
-        self.settle().await;
-        let mut seconds = vec![self.passes()];
-        while seconds.len() < 3 {
-            // wait: what is counted is what the channels do while nothing happens, so a real second has to pass.
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            seconds.push(self.passes());
-            let [a, b] = [&seconds[seconds.len() - 2], &seconds[seconds.len() - 1]];
-            if self.members().iter().all(|&i| b[i] - a[i] <= 1) {
-                break;
-            }
-        }
-        let fewest = |i: usize| {
-            (seconds.windows(2))
-                .map(|s| s[1][i] - s[0][i])
-                .min()
-                .unwrap_or(0)
-        };
-        match self.members().iter().find(|&&i| fewest(i) > 1) {
+        let passes: Vec<Arc<AtomicU64>> = self.envs.iter().map(|e| e.passes.clone()).collect();
+        let members = self.members();
+        let fewest = tokio::task::spawn_blocking(move || idle_seconds(&passes, members))
+            .await
+            .unwrap()?;
+        match members.iter().find(|&&i| fewest[i] > 1) {
             Some(&i) => {
                 let l = self.envs[i].ledger.lock().unwrap().clone();
                 Err(format!(
                     "the {}'s channel made {} passes in each of two seconds; its last:\n    {}",
                     NAMES[i],
-                    fewest(i),
+                    fewest[i],
                     Vec::from(l.passes).join("\n    ")
                 ))
             }
             None => Ok(()),
         }
     }
+}
+
+/// What [`World::idle`] counts, on a thread of its own so that a second is a second: the runtime's timers fire late
+/// while its workers are held (the other sequences' syncs and starts on a slow runner), and a "second" that ran five
+/// held a tick of every channel each time. Once no channel made a pass for 250 ms (at most 3 s), the passes of each in
+/// a second, and in the next if any member made more than one; the fewer of the two kept, for each. A second that ran
+/// past 1.2 s (this thread woke late) is no second: the count starts again, and fails if that happens 5 times.
+fn idle_seconds(passes: &[Arc<AtomicU64>], members: &[usize]) -> Result<Vec<u64>, String> {
+    let read = || -> Vec<u64> { passes.iter().map(|p| p.load(SeqCst)).collect() };
+    let end = Instant::now() + Duration::from_secs(3);
+    loop {
+        let before = read();
+        // wait: a channel's quiet is a stretch of real time with no pass in it.
+        std::thread::sleep(Duration::from_millis(250));
+        if read() == before || Instant::now() > end {
+            break;
+        }
+    }
+    let (mut seconds, mut late) = (Vec::<Vec<u64>>::new(), 0);
+    let mut mark = (Instant::now(), read());
+    while seconds.len() < 2 {
+        // wait: what is counted is what the channels do while nothing happens, so a real second has to pass.
+        std::thread::sleep(Duration::from_secs(1));
+        let now = (Instant::now(), read());
+        let made: Vec<u64> = (now.1.iter().zip(&mark.1)).map(|(b, a)| b - a).collect();
+        if now.0 - mark.0 > Duration::from_millis(1_200) {
+            late += 1;
+            if late == 5 {
+                return Err(format!(
+                    "the count woke late {late} times: no second was counted"
+                ));
+            }
+            seconds.clear();
+        } else {
+            let calm = members.iter().all(|&i| made[i] <= 1);
+            seconds.push(made);
+            if calm {
+                break;
+            }
+        }
+        mark = now;
+    }
+    Ok((0..passes.len())
+        .map(|i| seconds.iter().map(|s| s[i]).min().unwrap_or(0))
+        .collect())
 }
 
 impl std::fmt::Debug for Ledger {
@@ -3282,4 +3299,40 @@ async fn whatever_happened_nothing_is_served_unheld_nothing_spins_and_no_window_
         began.elapsed().as_millis()
     );
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
+}
+
+/// The count of a channel that spins, controlled: a quiet circle counts calm, and a channel whose every pass wakes the
+/// next, or one woken every 300 ms (three passes a second), fails it, named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_idle_count_passes_a_quiet_circle_and_catches_a_channel_that_wakes_itself() {
+    let w = World::new(false);
+    w.idle().await.expect("control: a quiet circle counts calm");
+    for every in [None, Some(300)] {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (env, stopped) = (w.envs[1].clone(), stop.clone());
+        let spin = std::thread::spawn(move || {
+            while !stopped.load(SeqCst) {
+                let p = env.passes.load(SeqCst);
+                env.wake.notify();
+                match every {
+                    // Each pass wakes the next.
+                    None => {
+                        while env.passes.load(SeqCst) == p && !stopped.load(SeqCst) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    }
+                    // wait: the planted spin's cadence is real time, as a channel's own short timer would be.
+                    Some(ms) => std::thread::sleep(Duration::from_millis(ms)),
+                }
+            }
+        });
+        let counted = w.idle().await;
+        stop.store(true, SeqCst);
+        spin.join().unwrap();
+        let why = counted.expect_err("the studio's channel spins");
+        assert!(
+            why.starts_with("the studio's channel made"),
+            "{every:?}: {why}"
+        );
+    }
 }

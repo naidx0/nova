@@ -325,6 +325,15 @@ pub enum SocialFrame {
     TeamRequest {
         request: Signed,
     },
+    /// A teammate's answer to a chain: how many of team `team_id`'s entries it holds now, so the team's host knows who
+    /// has caught up with a move of the host (`len` counts entries; a teammate holds only an honest chain's start).
+    TeamHeld {
+        team_id: String,
+        len: u64,
+        /// From one of the person's own computers only: the teammate whose answer it passes on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<KeyId>,
+    },
     /// A teammate's computer asks the team owner's machine to move that person's place to another of their computers
     /// (a signed `TeamOp::MoveHost`), as its own kind: an older build does not know it and drops it (`Social::handle`
     /// refuses a kind it cannot decode), where it would apply a [`SocialFrame::TeamRequest`] and never send the chain
@@ -589,6 +598,14 @@ pub enum SocialEvent {
         from: KeyId,
         request: Signed,
     },
+    /// Teammate `key` holds `len` entries of team `team_id`'s chain: said by `key` itself, or passed on by `from`, one
+    /// of the person's own computers.
+    TeamHeld {
+        from: KeyId,
+        key: KeyId,
+        team_id: String,
+        len: u64,
+    },
     /// A teammate's computer asks to move its own place in a team ([`SocialFrame::PlaceMove`]).
     PlaceMove {
         from: KeyId,
@@ -814,6 +831,17 @@ impl Social {
     pub fn send_team_request(&mut self, to: KeyId, request: &Signed) {
         let frame = SocialFrame::TeamRequest {
             request: request.clone(),
+        };
+        self.queue(to, &frame);
+    }
+
+    /// Tell a teammate how many entries of team `team_id`'s chain this machine holds, or (`of`) pass on to another of
+    /// the person's computers what teammate `of` said it holds.
+    pub fn send_team_held(&mut self, to: KeyId, team_id: &str, len: u64, of: Option<KeyId>) {
+        let frame = SocialFrame::TeamHeld {
+            team_id: team_id.into(),
+            len,
+            of,
         };
         self.queue(to, &frame);
     }
@@ -1953,6 +1981,25 @@ impl Social {
                 }
                 self.events.push(SocialEvent::TeamRequest { from, request });
             }
+            SocialFrame::TeamHeld { team_id, len, of } => {
+                // The person's own computers say what they hold too (the new host of a move is in its team) and pass
+                // on what a teammate said; a teammate speaks only for itself.
+                let sayer = match of {
+                    Some(_) => self.is_device(&from),
+                    None => self.is_teammate(&from) || self.is_device(&from),
+                };
+                if !sayer || team_id.is_empty() || team_id.len() > 64 {
+                    self.events.push(drop("bad team answer"));
+                    return;
+                }
+                let key = of.unwrap_or(from);
+                self.events.push(SocialEvent::TeamHeld {
+                    from,
+                    key,
+                    team_id,
+                    len,
+                });
+            }
             SocialFrame::PlaceMove { request } => {
                 // Only a teammate, and only for itself, as a team request.
                 if !self.is_teammate(&from) || request.key != from {
@@ -2804,6 +2851,105 @@ mod tests {
         s.forget_expected("acme");
         s.handle(alex.key(), &chain, 5);
         assert!(matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]));
+    }
+
+    /// A teammate answers a chain with how much of it it holds; the team's host hears that only from a teammate, and
+    /// only for a team named plainly. What one teammate holds is passed on only by one of the person's own computers.
+    #[test]
+    fn a_teammate_says_how_much_of_the_chain_it_holds_and_only_a_teammate_is_heard() {
+        let alex = Identity::from_seed(&[1; 32]);
+        let bo = Identity::from_seed(&[2; 32]);
+        let eve = Identity::from_seed(&[9; 32]);
+        let ack = |id: &Identity| crate::Consent::acknowledge(id, 1);
+        let mut log =
+            crate::team::TeamLog::create(&alex, &ack(&alex), "acme", "Acme", "alex", "Alex", 1)
+                .unwrap();
+        let inv = crate::team::TeamLog::request(
+            &alex,
+            "acme",
+            crate::team::TeamOp::Invite {
+                code_hash: crate::roster::invite_hash("c1"),
+                expires_at: 100,
+                role: crate::team::TeamRole::Member,
+            },
+            2,
+        );
+        log.append(&alex, &inv, 2).unwrap();
+        let enroll = crate::team::TeamLog::request(
+            &bo,
+            "acme",
+            crate::team::TeamOp::Enroll {
+                id: "bo".into(),
+                name: "Bo".into(),
+                code: "c1".into(),
+            },
+            3,
+        );
+        log.append(&alex, &enroll, 3).unwrap();
+        let mut s_bo =
+            Social::new(Identity::from_seed(&[2; 32]), Profile::new("Bo", 1), None).unwrap();
+        s_bo.set_team(log.team());
+        s_bo.send_team_held(alex.key(), "acme", 3, None);
+        let sent = s_bo
+            .out
+            .pop_back()
+            .map(|(_, b)| b)
+            .expect("an answer goes out");
+        let frame: SocialFrame = crate::json_from_slice(&sent).unwrap();
+        assert!(
+            matches!(&frame, SocialFrame::TeamHeld { team_id, len, of: None } if team_id == "acme" && *len == 3),
+            "{frame:?}"
+        );
+
+        let mut s_alex = Social::new(alex, Profile::new("Alex", 1), None).unwrap();
+        s_alex.set_team(log.team());
+        s_alex.handle(bo.key(), &sent, 4);
+        assert!(
+            matches!(&s_alex.take_events()[..], [SocialEvent::TeamHeld { from, key, team_id, len }]
+                if *from == bo.key() && *key == bo.key() && team_id == "acme" && *len == 3)
+        );
+        s_alex.handle(eve.key(), &sent, 5);
+        assert!(matches!(
+            s_alex.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
+        let unnamed = crate::json_to_vec(&SocialFrame::TeamHeld {
+            team_id: String::new(),
+            len: 1,
+            of: None,
+        })
+        .unwrap();
+        s_alex.handle(bo.key(), &unnamed, 6);
+        assert!(matches!(
+            s_alex.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
+
+        // Alex's other computer passes on what Bo holds; Bo cannot speak for anyone else.
+        let relayed = crate::json_to_vec(&SocialFrame::TeamHeld {
+            team_id: "acme".into(),
+            len: 3,
+            of: Some(bo.key()),
+        })
+        .unwrap();
+        s_alex.handle(bo.key(), &relayed, 7);
+        assert!(matches!(
+            s_alex.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
+        let home = Identity::from_seed(&[4; 32]);
+        assert!(s_alex.link_device(computer(home.key(), "Home", 1)));
+        s_alex.handle(home.key(), &relayed, 8);
+        assert!(
+            matches!(&s_alex.take_events()[..], [SocialEvent::TeamHeld { from, key, len: 3, .. }]
+                if *from == home.key() && *key == bo.key())
+        );
+        s_alex.handle(home.key(), &sent, 9);
+        assert!(
+            matches!(&s_alex.take_events()[..], [SocialEvent::TeamHeld { from, key, .. }]
+                if *from == home.key() && *key == home.key()),
+            "the person's own computer says what it holds"
+        );
     }
 
     /// The team moved from the laptop to the studio, and the studio appends an entry of its own to that chain: the

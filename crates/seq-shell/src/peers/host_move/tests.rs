@@ -1421,6 +1421,92 @@ fn the_computer_a_team_moved_from_follows_it_then_lets_it_go() {
     assert!(!held, "the hand-over is over");
 }
 
+/// Each teammate answers the chain with how much of it they hold: once Bo and Cy both hold the moved chain, the laptop
+/// is done handing the move over and lets the team go, long before the hand-over's bound, and home counts both caught up.
+#[test]
+fn the_hand_over_ends_once_every_teammate_has_caught_up() {
+    let mut r = Rig::new();
+    r.team();
+    r.cy = Some(machine(&r.net, "Cy"));
+    r.enroll(true);
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("home runs the team", |r| place(&r.home) == Some(home));
+    let owner = |m: &Machine| (m.teams.get("acme")).and_then(|l| l.team().owner().map(|o| o.key));
+    r.until("Bo and Cy take the moved team", |r| {
+        [false, true]
+            .iter()
+            .all(|&cy| owner(r.teammate(cy)) == Some(home))
+    });
+    // Home's next sends reach them, and they answer home; home tells the laptop.
+    for _ in 0..3 {
+        r.now += crate::peers::teams::TEAM_RESEND_MS;
+        r.run(20);
+    }
+    let held = |p: &Peers| p.with_quiet(|m| Ok(m.teams.contains_key("acme"))).unwrap();
+    assert!(!held(&r.laptop), "the laptop let the team go");
+    let ends = (r.home.with_quiet(|m| Ok(m.team_view())).unwrap()).unwrap()["hand_over_ends_at"]
+        .as_i64()
+        .expect("home says when the hand-over's bound is");
+    assert!(r.now < ends, "the hand-over ended before its bound");
+    let view = r.home.with_quiet(|m| Ok(m.team_view())).unwrap().unwrap();
+    let people = view["people"].as_array().unwrap();
+    assert_eq!(people.len(), 3, "{view}");
+    assert!(people.iter().all(|p| p["caught_up"] == true), "{view}");
+}
+
+/// Bo stays out of the laptop's reach: the laptop keeps handing the move over, past many resends, until the bound, and
+/// home counts Bo behind (and Cy, who took the moved chain, caught up).
+#[test]
+fn the_hand_over_stays_up_to_its_bound_while_a_teammate_is_behind() {
+    let mut r = Rig::new();
+    r.team();
+    r.cy = Some(machine(&r.net, "Cy"));
+    r.enroll(true);
+    let (laptop, home, bo, cy) = (
+        key(&r.laptop),
+        key(&r.home),
+        r.bo.key(),
+        r.teammate(true).key(),
+    );
+    r.net.cut(laptop, bo);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("home runs the team", |r| place(&r.home) == Some(home));
+    let caught_up = |r: &Rig, k: KeyId| {
+        let view = r.home.with_quiet(|m| Ok(m.team_view())).unwrap().unwrap();
+        let people = view["people"].as_array().unwrap().clone();
+        people
+            .iter()
+            .find(|p| p["key"] == k.to_hex())
+            .map(|p| p["caught_up"].clone())
+    };
+    for _ in 0..3 {
+        r.now += crate::peers::teams::TEAM_RESEND_MS;
+        r.run(20);
+    }
+    assert_eq!(
+        caught_up(&r, cy),
+        Some(json!(true)),
+        "home counts Cy caught up"
+    );
+    let held = |p: &Peers| p.with_quiet(|m| Ok(m.teams.contains_key("acme"))).unwrap();
+    assert!(
+        held(&r.laptop),
+        "the laptop still hands the move over to Bo"
+    );
+    assert_eq!(caught_up(&r, bo), Some(json!(false)));
+    r.now = crate::peers::commands::now_ms() + crate::peers::teams::HAND_OVER_MS;
+    r.run(2);
+    assert!(!held(&r.laptop), "the hand-over ends at its bound");
+    assert_eq!(
+        caught_up(&r, bo),
+        Some(json!(false)),
+        "home still counts Bo behind"
+    );
+}
+
 /// Bo is out of the laptop's reach while the team moves home, and back within the hand-over: the laptop, the host he
 /// holds, hands him the moved chain, and he takes the team from home from then on.
 #[test]
@@ -1688,6 +1774,46 @@ fn the_friend_still_reaches_the_new_host_after_starting_again() {
     r.bo.send(CHAT, "after a restart", &[], None, r.now)
         .unwrap();
     r.until("home logs Bo's message", |r| head(&r.home) > moved);
+}
+
+/// Bo shared files before the move. Only the owner's files ship with it, so home has no bytes of Bo's files until Bo
+/// follows; then home pulls every one from Bo again, past the few it pulls at once, and the chat can open them.
+#[test]
+fn a_friends_files_open_from_the_new_host_once_the_friend_follows() {
+    let mut r = Rig::new();
+    let has = |p: &Peers, hash: &str| {
+        p.with_quiet(|m| {
+            Ok(m.hosted(CHAT)
+                .and_then(|s| s.blob(hash))
+                .map(|(_, b)| b.to_vec()))
+        })
+        .unwrap()
+    };
+    let mut files = vec![];
+    for i in 0..=seq_peer::host::MAX_UPLOADS_PER_MEMBER {
+        let bytes = format!("bo's notes {i} from before the move").into_bytes();
+        let hash = seq_peer::blob::file_hash(&bytes);
+        let now = r.now;
+        r.bo.with_member(CHAT, |s| {
+            s.share(&format!("notes-{i}.txt"), "text/plain", &bytes, None, now)
+        })
+        .unwrap()
+        .unwrap();
+        r.until("the laptop has Bo's file", |r| {
+            has(&r.laptop, &hash).is_some()
+        });
+        files.push((hash, bytes));
+    }
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(CHAT).is_some_and(|s| s.host() == home)
+    });
+    for (hash, bytes) in files {
+        r.until("home has Bo's file", |r| has(&r.home, &hash).is_some());
+        assert_eq!(has(&r.home, &hash), Some(bytes));
+    }
 }
 
 /// Bo runs the team "crew"; Alex's laptop is in it and hosts a team chat Bo is in. Home becomes the host: the chat

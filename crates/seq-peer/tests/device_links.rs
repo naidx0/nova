@@ -680,6 +680,11 @@ fn a_remote_may_only_prompt_and_answer_everything_else_is_dropped() {
             team_id: "t".into(),
             chats: vec![],
         },
+        SocialFrame::TeamHeld {
+            team_id: "t".into(),
+            len: 1,
+            of: None,
+        },
         SocialFrame::Profile {
             profile: Profile::new("Phone", T0).sign(&phone.id),
         },
@@ -706,7 +711,7 @@ fn a_remote_may_only_prompt_and_answer_everything_else_is_dropped() {
         home.s.handle(rk, &serde_json::to_vec(&f).unwrap(), T0 + 2);
     }
     let ev = home.s.take_events();
-    assert_eq!(ev.len(), 9, "{ev:?}");
+    assert_eq!(ev.len(), 10, "{ev:?}");
     assert!(
         ev.iter().all(|e| matches!(
             e,

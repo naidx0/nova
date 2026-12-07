@@ -147,6 +147,46 @@ test("the public repository's CI is one workflow, ci.yml, beside windows-tests.y
   }
 });
 
+/**
+ * The release builds in `doc` (a step that runs `cargo build --locked --release`) that would ship build paths: neither the
+ * step itself nor an earlier step of its job sets RUSTFLAGS with a --remap-path-prefix to each of nova, cargo and rust.
+ */
+function unmappedReleaseBuilds(doc) {
+  const remaps = (run) => /RUSTFLAGS/.test(run) && ["nova", "cargo", "rust"].every((to) => new RegExp(`--remap-path-prefix=[^\\n]*?=${to}\\b`).test(run));
+  const found = [];
+  for (const [job, j] of Object.entries(doc.jobs)) {
+    j.steps.forEach((st, i) => {
+      if (!/cargo build --locked --release/.test(st.run ?? "")) return;
+      if (!j.steps.slice(0, i + 1).some((e) => remaps(e.run ?? ""))) found.push(`${job}: ${st.name ?? i + 1}`);
+    });
+  }
+  return found;
+}
+
+test("release: every release build remaps its build paths, so no binary carries the build machine's user name", () => {
+  const rel = loadPublic("release.yml");
+  const builds = Object.values(rel.jobs).flatMap((j) => j.steps).filter((st) => /cargo build --locked --release/.test(st.run ?? ""));
+  assert.ok(builds.length >= 3, `found the release builds: ${builds.length}`);
+  assert.deepEqual(unmappedReleaseBuilds(rel), [], "each release build sets RUSTFLAGS with --remap-path-prefix");
+  // RUSTFLAGS replaces .cargo/config.toml's target rustflags, so the Windows job repeats them.
+  const cfg = fs.readFileSync(path.join(ROOT, ".cargo", "config.toml"), "utf8");
+  const win = /\[target\.x86_64-pc-windows-msvc\][^[]*?rustflags = \["([^"]+)"\]/.exec(cfg)?.[1];
+  assert.ok(win, "the config's Windows rustflags");
+  assert.ok(rel.jobs.build.steps.some((st) => /RUSTFLAGS/.test(st.run ?? "") && (st.run ?? "").includes(win)), `the build job keeps ${win}`);
+  // Negative controls: the same check goes red on a workflow without the flag, and on one whose build comes first.
+  const copy = () => JSON.parse(JSON.stringify(rel));
+  const bare = copy();
+  for (const j of Object.values(bare.jobs)) for (const st of j.steps) if (st.run) st.run = st.run.replaceAll("--remap-path-prefix", "--cfg");
+  assert.ok(unmappedReleaseBuilds(bare).length >= 3, "no remap flag: every build is reported");
+  const late = copy();
+  late.jobs.build.steps.sort((a, b) => /cargo build/.test(a.run ?? "") - /cargo build/.test(b.run ?? ""));
+  late.jobs.build.steps.reverse();
+  assert.ok(unmappedReleaseBuilds(late).some((x) => x.startsWith("build:")), "a remap set after the build does not count");
+  const noRustflags = copy();
+  for (const j of Object.values(noRustflags.jobs)) for (const st of j.steps) if (st.run) st.run = st.run.replaceAll("RUSTFLAGS", "FLAGS");
+  assert.ok(unmappedReleaseBuilds(noRustflags).length >= 3, "a flag that is not RUSTFLAGS does not count");
+});
+
 /** Whether a `permissions` value lets a token write. None given is the repository's default, which may. */
 const mayWrite = (perms) => perms === undefined || perms === "write-all" || (typeof perms === "object" && Object.values(perms).some((v) => v === "write"));
 
@@ -186,11 +226,14 @@ test("shots: the workflow that runs a pull request's code only reads; the one jo
   assert.match(render.concurrency.group, /github\.event\.pull_request\.number/, "a new render replaces the one under way, per pull request");
   assert.equal(shots.concurrency, undefined, "an edit that renders nothing must not cancel a render");
   const runs = render.steps.map((s) => s.run ?? "").join("\n");
+  // The target stamp vouches for the workspace test build, not the shot feature variants. Backdating path sources here
+  // could make an old shot variant look fresh; registry and git dependencies keep their package-id fingerprints.
+  assert.doesNotMatch(runs, /node scripts\/ci-mtimes\.mjs restore/, "shots never backdate local sources for another feature build");
+  assert.match(runs, /node scripts\/ci-mtimes\.mjs cap native\/target 20(?:\s|$)/, "shots caps the restored target before compiling shot variants");
   // A debug build's scene render overflows the 1 MiB main-thread stack the Windows linker gives: both builds reserve 8.
   assert.equal(runs.split("cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608").length - 1, 2, "the after and the before, built alike");
   assert.ok(runs.indexOf("render head") < runs.indexOf("git checkout --quiet --force --detach HEAD^1") && runs.indexOf("HEAD^1") < runs.indexOf("render base"), "the after from the merge commit, then the before from its first parent");
-  // The sources were dated back for the cached target, so git's index no longer matches them, and a forced checkout
-  // writes every such file anew: the before then rebuilt the whole workspace. Git re-reads them first.
+  // Git re-reads the sources before the forced checkout, so only files that differ between head and base are written.
   assert.match(runs, /git update-index -q --refresh \|\| true\n\s*git checkout --quiet --force --detach HEAD\^1/, "the index is refreshed before the checkout to the base");
   // The runner's screen is smaller than the app's window, and Windows clamps a window to its screen: a scene's tiles
   // came out with black bands between them. A step before the first render sets a screen the window fits, and fails
@@ -361,6 +404,18 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.ok(mainLint > winSteps.findIndex((st) => st.id === "build") && mainLint < winSteps.findIndex((st) => /actions\/cache\/save@/.test(st.uses ?? "")), "windows: main lints after the build and before the save");
   assert.equal(winSteps[mainLint].if, "github.ref == 'refs/heads/main' && steps.build.outcome == 'success'", "windows: only main lints, so its saved target carries clippy's build");
   for (const j of ["windows", "native-clippy"]) assert.ok(job(j).steps.some((st) => /dtolnay\/rust-toolchain@/.test(st.uses ?? "") && /clippy/.test(st.with?.components ?? "")), `${j}: the toolchain has clippy`);
+  for (const j of ["windows", "native-clippy", "windows-tests"]) {
+    const steps = job(j).steps;
+    const cap = steps.findIndex((st) => /node scripts\/ci-mtimes\.mjs cap native\/target 20(?:\s|$)/.test(st.run ?? ""));
+    const dates = steps.findIndex((st) => /node scripts\/ci-mtimes\.mjs restore native\/target/.test(st.run ?? ""));
+    assert.ok(cap >= 0 && dates > cap, `${j}: an oversized target goes cold before dep-info can backdate its sources`);
+  }
+  // The failing cache restored about 5.21 GB compressed into a 25 GB dynamic dev drive. Its own log gives the real
+  // extracted size and free space; main's post-build measurement is before the save, including native clippy.
+  assert.ok(job("windows").steps.some((st) => /Get-PSDrive -Name C,D,E/.test(st.run ?? "")));
+  const saved = winSteps.findIndex((st) => /actions\/cache\/save@/.test(st.uses ?? ""));
+  const measured = winSteps.findIndex((st) => /du -sh native\/target/.test(st.run ?? ""));
+  assert.ok(measured > mainLint && measured < saved, "windows: the final target size is logged after clippy and before save");
   // Every job stops at 15 minutes instead of dragging; no debuginfo (most of the link time and of the cache); a run that fails still leaves its
   // build in the cache, so the next run does not start cold.
   assert.equal(doc.env.CARGO_INCREMENTAL, "0");
@@ -626,4 +681,26 @@ test("no workflow step loses an exit code through a pipe: a step that pipes runs
   assert.notEqual(runSite({ files: [] }).status, 0, "no test file matched");
   assert.notEqual(runSite({ files: ["browser.test.mjs"] }).status, 0, "only the file left out by name");
   assert.notEqual(runSite({ nova: false }).status, 0, "site-nova's pattern matched nothing");
+});
+
+test("every Windows Dev Drive is big enough for a restored target dir plus a full rebuild of it", () => {
+  // The native target restored from main is 20.6 GB on disk, and a rebuild after a Cargo.lock or RUSTFLAGS change ends at
+  // 25.2 GB (E: 27.3 GB used, measured on #333). A 25 GB drive filled up there ("rustc-LLVM ERROR: IO failure on output
+  // stream: no space on device", #330 and #331). The VHDX is dynamic and the runner's D: has about 150 GB, so room costs
+  // nothing: 40 GB is the 27.3 GB peak plus 30% and some growth of the cached target.
+  const MIN_GB = 40;
+  const gb = (size) => { const m = /^(\d+)\s*GB$/i.exec(String(size)); return m ? Number(m[1]) : NaN; };
+  const small = (doc) => Object.entries(doc.jobs ?? {}).flatMap(([j, job]) => (job.steps ?? [])
+    .filter((st) => String(st.uses ?? "").startsWith("samypr100/setup-dev-drive@") && !(gb(st.with?.["drive-size"]) >= MIN_GB))
+    .map((st) => `${j}: drive-size ${st.with?.["drive-size"]}`));
+  const found = all.flatMap(({ f, p }) => {
+    const doc = load(p);
+    return Object.values(doc.jobs ?? {}).flatMap((job) => (job.steps ?? []).filter((st) => String(st.uses ?? "").startsWith("samypr100/setup-dev-drive@")).map(() => f));
+  });
+  assert.ok(found.length >= 6, `control: the Dev Drive steps are found by their action (${found.length})`);
+  for (const { f, p } of all) assert.deepEqual(small(load(p)), [], `${f}: every Dev Drive has at least ${MIN_GB} GB`);
+  const planted = { jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: { "drive-size": "25GB" } }] } } };
+  assert.deepEqual(small(planted), ["j: drive-size 25GB"], "control: a 25 GB Dev Drive is caught");
+  assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: {} }] } } }), ["j: drive-size undefined"], "control: the 2 GB default is caught");
+  assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: { "drive-size": `${MIN_GB}GB` } }] } } }), [], "control: the minimum passes");
 });

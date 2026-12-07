@@ -37,7 +37,7 @@ fn kv_key(computer: &str) -> String {
 
 /// The icon the person picked for `computer` in Settings > Where; `None` is Auto.
 pub fn chosen(api: &Api, computer: &str) -> Option<&'static str> {
-    let v = api.store.lock().ok()?.kv(&kv_key(computer)).ok().flatten()?;
+    let v = api.ui_store().lock().ok()?.kv(&kv_key(computer)).ok().flatten()?;
     FORMS.iter().map(|f| f.0).find(|f| *f == v)
 }
 
@@ -160,7 +160,7 @@ impl Places {
         let computers = api.thread_computers().unwrap_or_default();
         let rows = api.devices_list().map(|l| l.devices).unwrap_or_default();
         let mut elsewhere = HashMap::new();
-        if let Ok(s) = api.store.lock() {
+        if let Ok(s) = api.ui_store().lock() {
             for id in ids {
                 if s.session_location(id).ok().flatten() == Some(Location::Cloud) {
                     elsewhere.insert(id, Computer::cloud());

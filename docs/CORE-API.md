@@ -4575,8 +4575,18 @@ with `host_moved` instead. What the owner said and shared before the move stays 
 owner's `earlier` keys with the range of log entries it held, so a history page from the new host shows the owner's
 entries from before the move and the new host counts the files they shared as its own, while an entry a key signed for
 a place outside the ranges it held is refused as any stranger's. Members fetch the owner's files from the new host as before; only the
-owner's files ship, since a file a member added is served only until its host restarts (an announcement alone is no
-proof after one). A team chat moves when this computer runs its team (the person owns it). The retirement first checks
+owner's files ship, since a member's file is on the member's computer. After a move here or a restart, a host serves a
+member's file again once it has pulled the bytes from that member anew (`HostSession::reverify_from`, when the member
+says Hello) and checked them chunk by chunk and whole against the announcement: it asks only a key that signed the
+announcement for that member (`Person::spoke_with` at the announcement's log entry), so neither another member nor a
+new key given the same member id is asked, and chunks it did not ask for are dropped. A file whose bytes this chat had
+checked (`HostSaved::checked`) and that the host still holds under its hash serves again at the first such Hello
+without a pull; a hash cached on this computer for another chat is never proof. It pulls `MAX_UPLOADS_PER_MEMBER` at a
+time, within half the in-flight budget (`InFlightBlobBudget::reserve_background`), and starts the next as each ends, so
+every file the member shared comes back; a new file that member shares meanwhile takes the place of their newest such
+pull, which waits its turn. A member asked for a file it shared and no longer has answers `BlobCancel` (any other hash, nothing) and the pull ends at once;
+one that fails is not asked of that key again until its next Hello, and one that gives up unanswered sends the member
+no `BlobCancel`, so it keeps its copy for that Hello. A team chat moves when this computer runs its team (the person owns it). The retirement first checks
 that the team would take the team op `move_host` naming the new host (a refusal changes nothing), and the save carries
 the team's chain as it stands. The new host takes the chain before the chat: kept when it verifies whole, names the
 chat's owner at the new host or at another of the person's computers, and is the chain it holds or ahead of it. The
@@ -4595,10 +4605,20 @@ old computer let in with a team code before the move, who holds no chain yet, ta
 taken from the host the code came from when that host signed part of it (the old computer, handing the move over), and
 from the new host only when it is already a key the joiner knows (a friend). Until the new
 host has that chain, the chat runs there with the team as the save had it. From then on team changes are made on the
-new host. The hand-over lasts 30 days from the move (`teams::HAND_OVER_MS`, `Team::host_moved_at` by the chain's clock):
-meanwhile the new host also sends the chain to the person's other computers, and the old one takes it and follows the
-team (someone the new host removes is no teammate of the old computer's either); then the old computer lets the team
-go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). A
+new host. Whoever takes a team's chain answers its sender with how much of the chain it holds now
+(`SocialFrame::TeamHeld { team_id, len }`, from a teammate or one of the person's own computers; each computer keeps the
+most each one said, `team_held` in its peer state). A teammate holding the chain through the last entry another key
+appended (the move) has caught up: it takes the chain from the new host from then on. The hand-over lasts until the
+new host and every person in the team have caught up, and 30 days from the move at the most (`teams::HAND_OVER_MS`,
+`Team::host_moved_at` by the chain's clock): meanwhile the new host also sends the chain to the person's other
+computers, with what each teammate said it holds (`TeamHeld` with `of`, the teammate's key, taken only from one of the
+person's own computers: a teammate that took the moved chain no longer reaches the old one), and the old one takes it and
+follows the team (someone the new host removes is no teammate of the old computer's either); then the old computer lets
+the team go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later
+removed). The team view (`Api::team_view`: `{ id, name, me, people: [{ key, name, role }], hand_over_ends_at }`) gives
+`hand_over_ends_at`, the 30 days' end (null for a team that never moved), and on the owner's computer each person's
+`caught_up`; the team screen tells the owner about a teammate still behind once that end has passed, who catches up with
+a new team code. A
 team this computer runs whose chats do not run here (none runs here or holds an unfinished move) goes to the host on its
 own: the chain with its team op must fit the parts (at most 1024) and `host_move_team` asks it first (a chain too large
 or a refusal changes nothing: the team stays where it runs), then this computer appends the team op `move_host`
