@@ -1832,33 +1832,6 @@ impl Social {
         }
     }
 
-    /// A team's chain from a host this computer does not know yet, after the team moved to it:
-    /// accepted only when it verifies whole, `from` is its current owner, and a key this computer
-    /// already holds for that team (a known teammate of it, or the expected host of a team code)
-    /// signed an earlier entry in it.
-    fn team_hand_over_from(&self, from: &KeyId, bytes: &[u8]) -> Option<Vec<Signed>> {
-        if (self.teams.is_empty() && self.expected.is_empty()) || bytes.len() > MAX_SOCIAL_FRAME {
-            return None;
-        }
-        let Ok(SocialFrame::Team { entries }) = crate::json_from_slice::<SocialFrame>(bytes) else {
-            return None;
-        };
-        let log = crate::team::TeamLog::from_entries(&entries).ok()?;
-        let t = log.team();
-        if t.owner().map(|o| o.key) != Some(*from) {
-            return None;
-        }
-        let known = self
-            .teams
-            .get(&t.id)
-            .is_some_and(|mates| mates.iter().any(|m| entries.iter().any(|e| e.key == m.key)))
-            || self
-                .expected
-                .get(&t.id)
-                .is_some_and(|h| entries.iter().any(|e| e.key == *h));
-        known.then_some(entries)
-    }
-
     /// One frame from `from` (the key the transport proved).
     pub fn handle(&mut self, from: KeyId, bytes: &[u8], now: i64) {
         let drop = |why| SocialEvent::Dropped { from, why };
@@ -1875,10 +1848,6 @@ impl Social {
                     self.early.pop_front();
                 }
                 self.early.push_back((from, bytes.to_vec()));
-                return;
-            }
-            if let Some(entries) = self.team_hand_over_from(&from, bytes) {
-                self.events.push(SocialEvent::Team { from, entries });
                 return;
             }
             self.events.push(drop("not a friend or teammate"));
@@ -2770,16 +2739,16 @@ mod tests {
         assert!(matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]));
     }
 
-    /// After a team moves to another of its owner's computers, a teammate (or a pending enrollee) takes the moved chain
-    /// straight from the new host even before knowing that key: the chain's earlier entries are signed by the host this
-    /// machine already trusted. A stranger's chain or any non-chain frame from the new host is still dropped.
+    /// A team moved from the laptop to the studio and on to home, and the studio was later removed from the owner's
+    /// computers. The studio still holds the real chain up to its own move and appends to it: the fork verifies whole,
+    /// names the studio as owner, and carries the laptop's entries. A teammate or a pending enrollee that does not know
+    /// the studio drops it, or it would refuse home's honest chain after; only a host it already trusts hands a chain on.
     #[test]
-    fn a_moved_team_chain_from_the_new_host_is_taken_by_a_teammate_or_enrollee() {
+    fn a_former_owner_computers_forked_chain_is_refused_by_a_teammate_that_does_not_know_it() {
         let laptop = Identity::from_seed(&[1; 32]);
         let studio = Identity::from_seed(&[5; 32]);
         let bo = Identity::from_seed(&[2; 32]);
         let carol = Identity::from_seed(&[3; 32]);
-        let eve = Identity::from_seed(&[9; 32]);
         let ack = |id: &Identity| crate::Consent::acknowledge(id, 1);
         let mut log =
             crate::team::TeamLog::create(&laptop, &ack(&laptop), "acme", "Acme", "alex", "Alex", 1)
@@ -2814,51 +2783,45 @@ mod tests {
             4,
         );
         log.append(&laptop, &mv, 4).unwrap();
-        let moved_chain = crate::json_to_vec(&SocialFrame::Team {
+        let fork = crate::team::TeamLog::request(
+            &studio,
+            "acme",
+            crate::team::TeamOp::Rename {
+                name: "Forked".into(),
+            },
+            5,
+        );
+        log.append(&studio, &fork, 5).unwrap();
+        assert_eq!(log.team().owner().map(|o| o.key), Some(studio.key()));
+        let forked = crate::json_to_vec(&SocialFrame::Team {
             entries: log.entries().to_vec(),
         })
         .unwrap();
+        let dropped = |s: &mut Social| matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]);
 
-        // Bo holds the pre-move team (knows laptop, not studio) and takes the moved chain straight from studio.
+        // Bo holds the team from the laptop and has never known the studio.
         let mut s_bo = Social::new(bo, Profile::new("Bo", 1), None).unwrap();
         s_bo.set_team(&before);
-        s_bo.handle(studio.key(), &moved_chain, 5);
+        s_bo.handle(studio.key(), &forked, 6);
         assert!(
-            matches!(&s_bo.take_events()[..], [SocialEvent::Team { from, .. }] if *from == studio.key()),
-            "teammate takes moved chain from the new host"
+            dropped(&mut s_bo),
+            "a teammate drops a chain from a key it does not know"
         );
-        // Non-team frames from studio are still dropped until Bo applies the chain.
-        let profile = crate::json_to_vec(&SocialFrame::Profile {
-            profile: Profile::new("Studio", 5).sign(&studio),
-        })
-        .unwrap();
-        s_bo.handle(studio.key(), &profile, 5);
-        assert!(matches!(
-            s_bo.take_events()[..],
-            [SocialEvent::Dropped { .. }]
-        ));
 
-        // Eve's own valid chain for the same team id was never signed by laptop: dropped.
-        let forged =
-            crate::team::TeamLog::create(&eve, &ack(&eve), "acme", "Acme", "eve", "Eve", 1)
-                .unwrap();
-        let forged_chain = crate::json_to_vec(&SocialFrame::Team {
-            entries: forged.entries().to_vec(),
-        })
-        .unwrap();
-        s_bo.handle(eve.key(), &forged_chain, 5);
-        assert!(matches!(
-            s_bo.take_events()[..],
-            [SocialEvent::Dropped { .. }]
-        ));
-
-        // Carol expected the team from laptop: she also takes the moved chain straight from studio.
+        // Carol's team code came from the laptop: the studio is no host she waits on.
         let mut s_carol = Social::new(carol, Profile::new("Carol", 1), None).unwrap();
         s_carol.expect_team("acme", laptop.key());
-        s_carol.handle(studio.key(), &moved_chain, 5);
+        s_carol.handle(studio.key(), &forked, 6);
         assert!(
-            matches!(&s_carol.take_events()[..], [SocialEvent::Team { from, .. }] if *from == studio.key()),
-            "enrollee takes moved chain from the new host"
+            dropped(&mut s_carol),
+            "an enrollee drops a chain from a key it does not know"
+        );
+
+        // Control: the same bytes from the host Bo holds reach him.
+        s_bo.handle(laptop.key(), &forked, 6);
+        assert!(
+            matches!(&s_bo.take_events()[..], [SocialEvent::Team { from, .. }] if *from == laptop.key()),
+            "the host a teammate holds still hands a chain on"
         );
     }
 

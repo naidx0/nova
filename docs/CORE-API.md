@@ -4565,7 +4565,7 @@ keeps neither (and sends no team chain while unpersisted), and a crash between t
 and a move whose team op the team no longer takes by its release (another of the team's chats took the team elsewhere
 meanwhile) is taken back: the team names the computer its chat runs on. A team chat whose team names its owner on another of the person's computers already goes there, whatever the
 host is now, but not while the chat's own team does not name its owner where it runs: a chat just moved holds the team
-it came with, which names the computer it left, until that computer hands the team's move over. Teammates take a chain from a key they know, or directly from the new host when it connects (its chain verifies whole, names it as owner, and carries earlier entries signed by a host they already hold for that team). The old computer also hands the move over: while the
+it came with, which names the computer it left, until that computer hands the team's move over. Teammates take a chain only from a key they know (a former host could fork the chain it holds as validly as the new host extends it), so the old computer hands the move over: while the
 team's owner is another of the person's computers and the old one is out of the team without having been removed
 (`Social::hands_over`), it keeps the team's people as teammates and sends them the chain it holds, the new host among
 them, and they take it from the team host they hold (the old computer) and from then on from the new one. Someone the
@@ -4580,7 +4580,8 @@ go, unless a chat of that team still runs there or holds an unfinished move (and
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
 whose new host is removed before it took the chat still leaves the chat on neither; a team chat whose team another
 person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one), and
-so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain).
+so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain); a teammate that stays out
+of reach for the whole 30-day hand-over keeps the old chain and needs a new team code.
 
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an

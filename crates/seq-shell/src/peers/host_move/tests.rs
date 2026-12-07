@@ -1297,10 +1297,37 @@ fn the_computer_a_team_moved_from_follows_it_then_lets_it_go() {
     assert!(!held, "the hand-over is over");
 }
 
-/// Bo misses the laptop's whole hand-over window (the laptop already dropped the team chain). When Bo comes back and
-/// follows the moved chat to home, home sends him the moved chain directly and he updates to home.
+/// Bo is out of the laptop's reach while the team moves home, and back within the hand-over: the laptop, the host he
+/// holds, hands him the moved chain, and he takes the team from home from then on.
 #[test]
-fn a_teammate_who_missed_the_hand_over_takes_the_team_from_the_new_host() {
+fn a_teammate_reached_during_the_hand_over_follows_the_team_to_the_new_host() {
+    let mut r = Rig::new();
+    r.team();
+    let (laptop, home, bo) = (key(&r.laptop), key(&r.home), r.bo.key());
+    r.net.cut(laptop, bo);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("home runs the team", |r| place(&r.home) == Some(home));
+    let owner = |r: &Rig| (r.bo.teams.get("acme")).and_then(|l| l.team().owner().map(|o| o.key));
+    assert_eq!(owner(&r), Some(laptop), "Bo has not heard of the move yet");
+    r.net.mend(laptop, bo);
+    r.now += crate::peers::teams::TEAM_RESEND_MS;
+    r.until("Bo takes the moved team from the laptop", |r| {
+        owner(r) == Some(home)
+    });
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    let now = r.now;
+    r.home.with(|m| m.team_op(&rename, now)).unwrap();
+    r.until("Bo has the team as home changed it", |r| {
+        (r.bo.team_view()).is_some_and(|v| v["name"] == "Acme Inc")
+    });
+}
+
+/// Bo is out of the laptop's reach for the whole hand-over, and the laptop lets the team go. Home is no key Bo trusts
+/// (a former host of the team could fork its chain as well as home extends it), so Bo keeps the chain he holds even
+/// once he follows the moved chat to home: he needs a new team code.
+#[test]
+fn a_teammate_out_of_reach_for_the_whole_hand_over_keeps_the_chain_he_holds() {
     let mut r = Rig::new();
     r.team();
     let (laptop, home, bo) = (key(&r.laptop), key(&r.home), r.bo.key());
@@ -1314,27 +1341,22 @@ fn a_teammate_who_missed_the_hand_over_takes_the_team_from_the_new_host() {
         !(r.laptop)
             .with_quiet(|m| Ok(m.teams.contains_key("acme")))
             .unwrap(),
-        "laptop dropped the team chain"
-    );
-    assert_eq!(
-        r.bo.teams
-            .get("acme")
-            .and_then(|l| l.team().owner().map(|o| o.key)),
-        Some(laptop),
-        "Bo never heard the hand-over from laptop"
+        "the laptop let the team go"
     );
     r.net.mend(laptop, bo);
     r.until("Bo follows the team chat to home", |r| {
         r.bo.joined_session(TEAM_CHAT)
             .is_some_and(|s| s.host() == home)
     });
-    r.now += 65_000;
-    r.until("Bo takes the moved team straight from home", |r| {
-        r.bo.teams
-            .get("acme")
-            .and_then(|l| l.team().owner().map(|o| o.key))
-            == Some(home)
-    });
+    for _ in 0..3 {
+        r.now += crate::peers::teams::TEAM_RESEND_MS;
+        r.run(20);
+    }
+    assert_eq!(
+        (r.bo.teams.get("acme")).and_then(|l| l.team().owner().map(|o| o.key)),
+        Some(laptop),
+        "Bo takes no chain from a key he does not trust"
+    );
 }
 
 /// A team chat retired on the laptop with its move still held keeps the team chain past the hand-over window until
