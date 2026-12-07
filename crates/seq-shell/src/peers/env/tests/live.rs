@@ -3321,6 +3321,7 @@ async fn the_idle_count_passes_a_quiet_circle_and_catches_a_channel_that_wakes_i
                             std::thread::sleep(Duration::from_millis(1));
                         }
                     }
+                    // wait: the planted spin's cadence is real time, as a channel's own short timer would be.
                     Some(ms) => std::thread::sleep(Duration::from_millis(ms)),
                 }
             }
