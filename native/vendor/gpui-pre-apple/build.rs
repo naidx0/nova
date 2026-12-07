@@ -6,6 +6,11 @@ fn main() {
     apple_build::run();
 }
 
+// Nova patch: the runtime shader source is minified before it is embedded (native/vendor/README.md).
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "runtime_shaders"))]
+#[path = "minify_metal.rs"]
+mod minify_metal;
+
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_build {
     #[cfg(not(feature = "runtime_shaders"))]
@@ -113,7 +118,10 @@ mod apple_build {
         fn stitch_header(header: &Path, shader_path: &Path) -> std::io::Result<PathBuf> {
             let header_contents = std::fs::read_to_string(header)?;
             let shader_contents = std::fs::read_to_string(shader_path)?;
-            let stitched_contents = format!("{header_contents}\n{shader_contents}");
+            // Nova patch (native/vendor/README.md): the source is embedded in the binary, so it ships without
+            // comments, indentation or blank lines.
+            let stitched_contents =
+                super::minify_metal::minify(&format!("{header_contents}\n{shader_contents}"));
             let out_path =
                 PathBuf::from(env::var("OUT_DIR").unwrap()).join("stitched_shaders.metal");
             std::fs::write(&out_path, stitched_contents)?;
