@@ -1351,7 +1351,8 @@ mod tests {
         click("remote-folders-row-0", cx);
         assert!(answered("remote-folders-use", cx), "inside its app folder");
         click("remote-folders-use", cx);
-        let app_there = std::fs::canonicalize(&theirs_app).unwrap().to_string_lossy().into_owned();
+        // The computer that answers lists its folders without the verbatim prefix Windows' canonicalize adds (envapi `plain`).
+        let app_there = nova_data::seq_clis::strip_verbatim(&std::fs::canonicalize(&theirs_app).unwrap()).to_string_lossy().into_owned();
         assert_eq!(folder(cx), Some(("app".into(), app_there.clone())), "the folder used on Studio");
 
         // What New makes on the first message (turn.rs: `create_thread_on` with New's folder and computer).
