@@ -5884,16 +5884,27 @@ impl Live {
             Ok(Ok(st)) => {
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
-                let changed = {
+                let (changed, was_eligible) = {
                     let s = self.store.lock().unwrap();
                     let was = s.session_pr_state(tid).ok().flatten();
+                    let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
                     if !st.url.is_empty() {
                         let _ = s.set_session_pr(tid, &st.url);
                     }
-                    was.as_deref() != Some(st.state.as_str())
+                    let eligible = |pr: &str, state: Option<&str>| {
+                        !pr.is_empty() && !matches!(state, Some("merged" | "closed"))
+                    };
+                    (
+                        was.as_deref() != Some(st.state.as_str()),
+                        eligible(&stored, was.as_deref()),
+                    )
                 };
-                if !st.url.is_empty() && !matches!(st.state.as_str(), "merged" | "closed") {
+                // Wake the poll only when this read made the thread newly eligible for it: this read runs
+                // inside the poll's own pass, so a notify on every open request would spin the loop.
+                let now_eligible =
+                    !st.url.is_empty() && !matches!(st.state.as_str(), "merged" | "closed");
+                if now_eligible && !was_eligible {
                     self.pr_wake.notify_one();
                 }
                 if changed {
