@@ -3826,8 +3826,7 @@ impl HostSession {
     }
 
     /// Whether an incoming move from `from` continues this copy: every overlapping entry is the same signed inner
-    /// entry at the same number, with only `from`'s own move here allowed to differ at the current head. Current
-    /// entries the caller has trimmed do not block it. With no overlap, only a retired copy may move back, and only
+    /// entry at the same number. Current entries the caller has trimmed do not block it. With no overlap, only a retired copy may move back, and only
     /// from the computer it moved to or when the incoming owner (`roster`) took that key at this copy's own move: an
     /// older fork that ran past the kept log never passed through it.
     pub fn takeover_continues(&self, from: &KeyId, roster: &Roster, log: &[SavedEntry]) -> bool {
@@ -3865,14 +3864,6 @@ impl HostSession {
                 return false;
             };
             &current == next
-                || (k.seq == self.head
-                    && (next.clone()).verify().ok().is_some_and(|o| {
-                        o.key == *from
-                            && matches!(
-                                o.payload.frame,
-                                Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me
-                            )
-                    }))
         })
     }
 
