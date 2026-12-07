@@ -78,6 +78,9 @@ jobs:
           restore-keys: |
             native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
             native-${{ runner.os }}-
+      - name: cap the restored target
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs cap native/target 20
       - name: date the unchanged sources back
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: node scripts/ci-mtimes.mjs restore native/target
