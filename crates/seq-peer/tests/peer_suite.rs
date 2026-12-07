@@ -114,6 +114,9 @@ mod run_receipts;
 #[path = "sealed.rs"]
 mod sealed;
 
+#[path = "stream_catch_up.rs"]
+mod stream_catch_up;
+
 #[path = "stream_lossy.rs"]
 mod stream_lossy;
 
