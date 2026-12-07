@@ -1045,7 +1045,25 @@ const HISTORY_COLS: &str =
 /// 52: `invite_links` is emptied: a join link was known only to the store that made it, and nothing makes one now.
 /// 53: a thread an older build deleted, whose portable id stayed mapped to its row number, is kept as gone and the
 ///    mapping dropped (`memlayers::oplog::GONE_V53`).
-pub(crate) const SCHEMA_VERSION: i64 = 53;
+/// 54: indexes for ranged per-page chat reads (`CHAT_RANGE_INDEXES_V54`: products by time, replies stream,
+///    reactions by target message, edited step targets, card answers).
+pub(crate) const SCHEMA_VERSION: i64 = 54;
+
+/// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
+/// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
+/// thread.
+const CHAT_RANGE_INDEXES_V54: &str = r#"
+CREATE INDEX IF NOT EXISTS artifacts_thread_at ON artifacts(thread_id, created_at, id);
+CREATE INDEX IF NOT EXISTS messages_thread_reply_stream ON messages(thread_id, id)
+  WHERE kind='reply' OR (kind='text' AND role='user');
+CREATE INDEX IF NOT EXISTS messages_thread_reaction_msg ON messages(thread_id, json_extract(body, '$.message'), id)
+  WHERE kind='reaction' AND json_valid(body);
+CREATE INDEX IF NOT EXISTS messages_thread_edited_target ON messages(thread_id, json_extract(body, '$.target'))
+  WHERE kind='step' AND json_valid(body) AND json_extract(body, '$.kind')='edit'
+    AND json_extract(body, '$.label')='Edited' AND json_extract(body, '$.target') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_thread_card_answer ON messages(thread_id, id)
+  WHERE kind='card_answer';
+"#;
 
 /// Schema 42: `threads.imported` is the key of the past session a thread was imported from (`claude:<session id>`;
 /// NULL for a thread made here), one thread per key. Such a thread is read-only: no path adds a message to it.
@@ -2174,6 +2192,10 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         // Version 53: a thread an older build deleted is kept as gone, and its portable id's mapping goes.
         if v < 53 {
             conn.execute_batch(crate::memlayers::oplog::GONE_V53)?;
+        }
+        // Version 54: indexes for ranged per-page chat reads.
+        if v < 54 {
+            conn.execute_batch(CHAT_RANGE_INDEXES_V54)?;
         }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
@@ -9301,5 +9323,69 @@ mod tests {
             "the newest wins"
         );
         assert_eq!(s.thread_context(other), None, "only that thread");
+    }
+
+    /// Schema 54: opening a v53 store without the ranged chat read indexes migrates it to v54, creates all five
+    /// indexes even when malformed JSON rows exist in `messages`, and preserves existing rows.
+    #[test]
+    fn a_v53_store_migrates_to_v54_with_chat_range_indexes() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("sequence.db");
+        let s = Store::open(&db).unwrap();
+        let t = s.create_thread("Old", "claude", None).unwrap();
+        let m1 = s.add_message(t, "user", "text", "hello").unwrap();
+        s.toggle_reaction(t, m1, "me", "👍").unwrap();
+        s.note_reply(t, m1, "me").unwrap();
+        let m2 = s.add_message(t, "user", "text", "reply").unwrap();
+        s.add_artifact(t, "p.md", "Plan", "/repo/p.md", "doc", "markdown", "hi")
+            .unwrap();
+        // Malformed JSON rows must never break expression-index creation on upgrade or later inserts.
+        s.add_message(t, "system", "reaction", "not-json").unwrap();
+        s.add_message(t, "agent", "step", "{broken").unwrap();
+        let indexes = [
+            "artifacts_thread_at",
+            "messages_thread_reply_stream",
+            "messages_thread_reaction_msg",
+            "messages_thread_edited_target",
+            "messages_thread_card_answer",
+        ];
+        for idx in indexes {
+            s.conn
+                .execute_batch(&format!("DROP INDEX IF EXISTS {idx};"))
+                .unwrap();
+        }
+        s.conn.execute_batch("PRAGMA user_version=53;").unwrap();
+        drop(s);
+
+        let migrated = Store::open(&db).unwrap();
+        assert_eq!(user_version(&migrated.conn).unwrap(), SCHEMA_VERSION);
+        for idx in indexes {
+            let exists: bool = migrated
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?1)",
+                    [idx],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(exists, "v54 migration must create index {idx}");
+        }
+        assert_eq!(
+            migrated.thread_replies_in(t, m2, m2).unwrap().get(&m2),
+            Some(&m1),
+            "existing replies survive migration"
+        );
+        assert_eq!(
+            migrated.thread_reactions_in(t, "me", m1, m1).unwrap()[&m1].len(),
+            1,
+            "existing reactions survive migration"
+        );
+        // Inserts with malformed JSON still succeed after v54 partial indexes exist.
+        migrated
+            .add_message(t, "system", "reaction", "still-not-json")
+            .unwrap();
+        migrated
+            .add_message(t, "agent", "step", "also-broken")
+            .unwrap();
     }
 }

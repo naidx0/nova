@@ -3029,16 +3029,20 @@ thread: history and sub-agent threads stay.
   seq-shell: `Api::handoff_thread`, `handoff_messages`, `handoff_post` (as `me`).
 - Replies: `Store::note_reply(thread, reply_to, who)` stores a `reply` event
   (`{type: "reply", reply_to: <message id>}`, role `system`, never unread, the thread does not move) just before the
-  person's line the turn stores; `thread_replies(thread) -> {line id: quoted id}` pairs each with the next line the
-  person posted (a reply with no line after it quotes nothing). The messages table keeps its schema; agents never read
-  the event (`transcript` is text only). seq-shell: `Api::note_reply(thread, reply_to)` (as `me`), `thread_replies`.
+  person's line the turn stores; `thread_replies(thread) -> {line id: quoted id}` (and the page-ranged
+  `thread_replies_in(thread, from, to)`) pairs each with the next line the person posted (a reply with no line after it
+  quotes nothing). The messages table keeps its schema; agents never read the event (`transcript` is text only).
+  seq-shell: `Api::note_reply(thread, reply_to)` (as `me`), `thread_replies`.
 - A Pilot may react instead of answering: `turn_prompt` says how (`REACT_HOW`: a reply that is only
   `[[react:EMOJI]]`); `chat_turn_with` puts such a reply (`reaction_of`) on the person's line under the Pilot's member
   id (`put_reaction`, `last_line_of`), stores no post and hands nothing on; its `Reply` has `kind: "reaction"`, `body`
   the emoji and `message_id` the line (every other reply `kind: "text"`). The marker also takes a status name
   (`STATUS_REACTIONS`: `[[react:seen]]` -> 👀, `[[react:working]]` -> 🔨, `[[react:done]]` -> ✅): `put_reaction` takes
   the agent's other status emoji off the line first, so its newest status stands (a plain emoji never moves one).
-  Pills mark which agents hold an emoji (`Reaction.who` -> the `agents` marks on the scene's `Reaction`).
+  Pills mark which agents hold an emoji (`Reaction.who` -> the `agents` marks on the scene's `Reaction`);
+  `Store::thread_reactions_in(thread, me, from, to)` reads reactions targeting messages in `from..=to`,
+  `Store::edited_files_for(thread, paths)` checks only the named artifact paths, and `Store::card_picks_after(thread, after_id)`
+  reads `card_answer` picks after a cursor.
 
 ### Session location (`sequence_core::location`)
 
