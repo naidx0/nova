@@ -1446,13 +1446,15 @@ impl Api {
     ) -> R<()> {
         self.run_agent_as(
             thread_id, prompt, agent, mode, model, effort, project, unattended, role, teammate,
-            emit, false,
+            emit, false, None,
         )
         .await
     }
 
     /// [`Api::run_agent`]; `resumed` (the timed resume of a turn a usage limit ended) goes on with the run it continues,
-    /// a placed one too.
+    /// a placed one too. `sent_for`: a message the app queued, who queued it and the run it was sent for
+    /// ([`sequence_core::approval::Origin`]): its turn keeps that run's seat, and a friend's never goes to a linked
+    /// computer, which takes what it is sent as the owner's own.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn run_agent_as(
         &self,
@@ -1468,10 +1470,23 @@ impl Api {
         teammate: Option<String>,
         emit: Emit,
         resumed: bool,
+        sent_for: Option<(String, Option<sequence_core::approval::Origin>)>,
     ) -> R<()> {
+        let (who, origin) = match sent_for {
+            Some((w, o)) => (Some(w), o),
+            None => (None, None),
+        };
+        let origin = origin.or_else(|| {
+            (who.as_deref() == Some(crate::live::LEAD_WAKE_WHO))
+                .then(sequence_core::approval::Origin::unknown)
+        });
+        let friend = origin.as_ref().is_some_and(|o| o.friend);
         // Run here (T75): a thread routed to a linked computer runs its turn there, through that computer's
         // pilot; a pin whose Pilot row was deleted refuses plainly (665), never a quiet local turn.
         match self.run_route(thread_id) {
+            crate::peers::devices::RunRoute::Device(_) if friend => {
+                return Err(crate::turn::FRIEND_STAYS_HERE.into());
+            }
             crate::peers::devices::RunRoute::Device(t) => {
                 let live = self
                     .live
@@ -1523,6 +1538,9 @@ impl Api {
                     None => None,
                 }
             };
+            if let (Some(_), true) = (&placed, friend) {
+                return Err(crate::turn::FRIEND_STAYS_HERE.into());
+            }
             if let Some(t) = placed {
                 let live = self
                     .live
@@ -1556,7 +1574,10 @@ impl Api {
             teammate,
             class: seq_usage::RunClass::ChatTurn,
         };
-        start_turn(self, turn, emit, None).await
+        match who {
+            Some(w) => crate::turn::start_turn_from(self, turn, &w, emit, origin).await,
+            None => start_turn(self, turn, emit, None).await,
+        }
     }
 
     /// "Switch now" on a paused thread's status row: continue on the agent the notice named, through the normal switch.

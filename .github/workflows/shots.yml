@@ -78,6 +78,9 @@ jobs:
           restore-keys: |
             native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
             native-${{ runner.os }}-
+      - name: cap the restored target
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs cap native/target 20
       # The stamp covers the workspace test build, not the shot feature variants. Keep the checkout's mtimes so an old
       # shot variant cannot look fresh. Registry and git dependencies use package-id fingerprints and stay cached.
       # The linker gives a Windows program's main thread 1 MiB of stack, which a debug build's scene render overflows: this

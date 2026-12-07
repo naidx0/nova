@@ -189,6 +189,7 @@ test("shots: the workflow that runs a pull request's code only reads; the one jo
   // The target stamp vouches for the workspace test build, not the shot feature variants. Backdating path sources here
   // could make an old shot variant look fresh; registry and git dependencies keep their package-id fingerprints.
   assert.doesNotMatch(runs, /node scripts\/ci-mtimes\.mjs restore/, "shots never backdate local sources for another feature build");
+  assert.match(runs, /node scripts\/ci-mtimes\.mjs cap native\/target 20(?:\s|$)/, "shots caps the restored target before compiling shot variants");
   // A debug build's scene render overflows the 1 MiB main-thread stack the Windows linker gives: both builds reserve 8.
   assert.equal(runs.split("cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608").length - 1, 2, "the after and the before, built alike");
   assert.ok(runs.indexOf("render head") < runs.indexOf("git checkout --quiet --force --detach HEAD^1") && runs.indexOf("HEAD^1") < runs.indexOf("render base"), "the after from the merge commit, then the before from its first parent");
@@ -363,6 +364,18 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.ok(mainLint > winSteps.findIndex((st) => st.id === "build") && mainLint < winSteps.findIndex((st) => /actions\/cache\/save@/.test(st.uses ?? "")), "windows: main lints after the build and before the save");
   assert.equal(winSteps[mainLint].if, "github.ref == 'refs/heads/main' && steps.build.outcome == 'success'", "windows: only main lints, so its saved target carries clippy's build");
   for (const j of ["windows", "native-clippy"]) assert.ok(job(j).steps.some((st) => /dtolnay\/rust-toolchain@/.test(st.uses ?? "") && /clippy/.test(st.with?.components ?? "")), `${j}: the toolchain has clippy`);
+  for (const j of ["windows", "native-clippy", "windows-tests"]) {
+    const steps = job(j).steps;
+    const cap = steps.findIndex((st) => /node scripts\/ci-mtimes\.mjs cap native\/target 20(?:\s|$)/.test(st.run ?? ""));
+    const dates = steps.findIndex((st) => /node scripts\/ci-mtimes\.mjs restore native\/target/.test(st.run ?? ""));
+    assert.ok(cap >= 0 && dates > cap, `${j}: an oversized target goes cold before dep-info can backdate its sources`);
+  }
+  // The failing cache restored about 5.21 GB compressed into a 25 GB dynamic dev drive. Its own log gives the real
+  // extracted size and free space; main's post-build measurement is before the save, including native clippy.
+  assert.ok(job("windows").steps.some((st) => /Get-PSDrive -Name C,D,E/.test(st.run ?? "")));
+  const saved = winSteps.findIndex((st) => /actions\/cache\/save@/.test(st.uses ?? ""));
+  const measured = winSteps.findIndex((st) => /du -sh native\/target/.test(st.run ?? ""));
+  assert.ok(measured > mainLint && measured < saved, "windows: the final target size is logged after clippy and before save");
   // Every job stops at 15 minutes instead of dragging; no debuginfo (most of the link time and of the cache); a run that fails still leaves its
   // build in the cache, so the next run does not start cold.
   assert.equal(doc.env.CARGO_INCREMENTAL, "0");
