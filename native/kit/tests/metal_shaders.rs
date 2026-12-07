@@ -4,6 +4,10 @@
 //! the minified source to that and compile it on this Mac's real Metal device, as the app does.
 #![cfg(target_os = "macos")]
 
+// The minifier's own cases (it is the build script's, so its tests run from here).
+#[path = "../../vendor/gpui-pre-apple/minify_metal.rs"]
+mod minify_metal;
+
 #[test]
 fn the_embedded_shader_source_is_minified() {
     let src = gpui_apple::metal_renderer::shader_source();

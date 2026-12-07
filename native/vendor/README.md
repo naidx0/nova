@@ -235,11 +235,15 @@ release cap (`scripts/check-footprint.mjs`). Locked by
 ### GIF and WebP through ImageIO on macOS
 
 **What changes.** `src/system_image.rs` (macOS only): `decode_with_system`, every frame of a picture as straight-alpha
-sRGB RGBA with its GIF or WebP delay, through ImageIO (`CGImageSource`) and a Core Graphics bitmap context.
+sRGB RGBA with its GIF or WebP delay, through ImageIO (`CGImageSource`) and a Core Graphics bitmap context, turned
+upright by its EXIF orientation; `decode_first_with_system`, the first frame alone, for a still. ImageIO draws each GIF
+frame on the whole canvas, so an animation keeps only the frames that fit in 512 MiB together (the `image` crate's
+default allocation limit): a 3 KB GIF of 110 1 x 1 frames on a 1500 x 1500 canvas would otherwise ask for 1.2 GB. A
+0 ms frame delay plays at 100 ms (ImageIO's clamped time, as browsers play it; the `image` decoder keeps 0).
 `src/platform.rs` (`Image::to_image_data`, a pasted or in-memory image) and `src/elements/img.rs` (the image loader
 behind `img(path)`) send GIF and WebP there on macOS and keep the `image` crate's decoders elsewhere; `Cargo.toml` moves
 `gif` and `webp` to a `cfg(not(target_os = "macos"))` table. The app's own decodes (attachments, screenshots, the
-browser's frames, the Files pane) go through `native/scenes/src/pictures.rs`, which does the same.
+browser's frames, the Files pane) go through `native/scenes/src/pictures.rs`, which takes the first frame alone.
 
 **Why.** A person or an agent can attach or paste a GIF or WebP, a peer's picture may be WebP, and the Files pane opens
 both, so both must keep working; macOS ships decoders for both, so the app need not carry its own. The macOS app was
@@ -247,7 +251,8 @@ carrying about 0.28 MB of them (linker map: `image_webp` 227 KB, `image::codecs:
 `image::codecs::gif` 12 KB, `weezl` 4 KB). A pasted animated WebP now keeps its frames on macOS (the `image` path
 decoded it as a still). Windows is unchanged: WIC's WebP codec is an optional Store extension, so the Rust decoders
 stay there. Locked by `native/scenes/tests/picture_formats.rs` (every format decodes to its pixels, animated ones keep
-frames and delays), `crates/seq-guards/tests/native_image_codecs.rs` and
+frames and delays, a 0 ms delay plays at 100 ms, a still WebP stands by its EXIF orientation, a many-frame GIF stays
+within its memory), `crates/seq-guards/tests/native_image_codecs.rs` and
 `native_release_features.rs` (no `gif` or `webp` in the resolved macOS tree).
 
 **Dropping it.** Delete `system_image.rs` and its `cfg(target_os = "macos")` arms, and move `gif` and `webp` back to
@@ -330,13 +335,14 @@ macOS, as it already did on Windows; PNG and JPEG decode on both (the app's own 
 
 **What changes.** `build.rs` and `minify_metal.rs`: with `runtime_shaders` (how the app builds, so no Xcode Metal
 toolchain is needed), the stitched shader source embedded in the binary is written without comments, indentation,
-runs of spaces or blank lines; each kept line stays a line, so preprocessor directives still work.
+runs of spaces or blank lines. It takes the C preprocessor's first steps in order, so each directive keeps its
+meaning: `\` continuations are joined, then each comment becomes one space, then each line is squeezed.
 `src/metal_renderer.rs`: `shader_source()`, the embedded text, for the test.
 
 **Why.** The source is text in the binary (about 68 KB stitched), and the Metal compiler ignores what is cut. A
 precompiled metallib was not taken: the build machines have no `metal` tool (`xcrun metal` is missing on this Mac;
 Xcode 26 ships it as a separate download, which the macOS CI image would also need), so its size and start time could
-not be measured against the source here. Locked by `native/kit/tests/metal_shaders.rs` (the embedded text is minified, and it compiles on the
+not be measured against the source here. Locked by `native/kit/tests/metal_shaders.rs` (the minifier's own cases, the embedded text is minified, and it compiles on the
 machine's real Metal device into every pipeline the renderer builds).
 
 **Dropping it.** Remove the `minify` call from `build.rs`.
