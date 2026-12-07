@@ -627,3 +627,25 @@ test("no workflow step loses an exit code through a pipe: a step that pipes runs
   assert.notEqual(runSite({ files: ["browser.test.mjs"] }).status, 0, "only the file left out by name");
   assert.notEqual(runSite({ nova: false }).status, 0, "site-nova's pattern matched nothing");
 });
+
+test("every Windows Dev Drive is big enough for a restored target dir plus a full rebuild of it", () => {
+  // The native target restored from main is 20.6 GB on disk, and a rebuild after a Cargo.lock or RUSTFLAGS change ends at
+  // 25.2 GB (E: 27.3 GB used, measured on #333). A 25 GB drive filled up there ("rustc-LLVM ERROR: IO failure on output
+  // stream: no space on device", #330 and #331). The VHDX is dynamic and the runner's D: has about 150 GB, so room costs
+  // nothing: 40 GB is the 27.3 GB peak plus 30% and some growth of the cached target.
+  const MIN_GB = 40;
+  const gb = (size) => { const m = /^(\d+)\s*GB$/i.exec(String(size)); return m ? Number(m[1]) : NaN; };
+  const small = (doc) => Object.entries(doc.jobs ?? {}).flatMap(([j, job]) => (job.steps ?? [])
+    .filter((st) => String(st.uses ?? "").startsWith("samypr100/setup-dev-drive@") && !(gb(st.with?.["drive-size"]) >= MIN_GB))
+    .map((st) => `${j}: drive-size ${st.with?.["drive-size"]}`));
+  const found = all.flatMap(({ f, p }) => {
+    const doc = load(p);
+    return Object.values(doc.jobs ?? {}).flatMap((job) => (job.steps ?? []).filter((st) => String(st.uses ?? "").startsWith("samypr100/setup-dev-drive@")).map(() => f));
+  });
+  assert.ok(found.length >= 6, `control: the Dev Drive steps are found by their action (${found.length})`);
+  for (const { f, p } of all) assert.deepEqual(small(load(p)), [], `${f}: every Dev Drive has at least ${MIN_GB} GB`);
+  const planted = { jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: { "drive-size": "25GB" } }] } } };
+  assert.deepEqual(small(planted), ["j: drive-size 25GB"], "control: a 25 GB Dev Drive is caught");
+  assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: {} }] } } }), ["j: drive-size undefined"], "control: the 2 GB default is caught");
+  assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: { "drive-size": `${MIN_GB}GB` } }] } } }), [], "control: the minimum passes");
+});
