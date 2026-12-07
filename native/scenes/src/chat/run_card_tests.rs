@@ -387,6 +387,35 @@ fn a_threads_panel_choice_is_kept(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Display frames served as the platform serves them: each runs the frame callbacks, and the test app draws the window
+/// when they, or anything else, made it dirty. Returns the frames asked for.
+fn display_frames(vcx: &mut VisualTestContext, n: usize) -> usize {
+    let mut asked = 0;
+    for _ in 0..n {
+        vcx.run_until_parked();
+        asked += vcx.update(|w, cx| w.simulate_next_frame(cx));
+    }
+    asked
+}
+
+/// A3d: an open Browser panel whose browser sends nothing new draws nothing. The picture asked for every display frame
+/// to poll its source, so an idle panel redrew at the display's rate (60 to 120 a second) as long as it was open.
+#[gpui::test]
+fn an_idle_browser_panel_draws_nothing(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-browser");
+    let (asks, _) = crate::pages::surfaces::stream::staged_counters().expect("the scene feeds a fake browser");
+    assert!(at(vcx, "browser-stream-picture").is_some(), "control: the picture is drawn");
+    assert!(vcx.update(|w, cx| crate::pages::surfaces::frame::shown_pane(w).and_then(|st| st.read(cx).stream.as_ref().and_then(|s| s.frame_size()))).is_some(), "control: a frame is on screen");
+    // The rest of the scene settles first (its tabs and marks land), so what is left is the picture's own.
+    display_frames(vcx, 30);
+    const N: usize = 60;
+    let a0 = asks.get();
+    let asked = display_frames(vcx, N);
+    let renders = asks.get() - a0;
+    eprintln!("A3d idle: {N} display frames, {renders} picture renders, {asked} frames asked for");
+    assert_eq!((renders, asked), (0, 0), "idle over {N} display frames, the picture renders {renders} times and asks for {asked} frames");
+}
+
 /// The Pilot's side pane holds the live browser: the Browser panel draws a stream of frames, asking its
 /// source once a frame while it shows and for none while it is hidden behind another panel or the pane is shut.
 #[gpui::test]
