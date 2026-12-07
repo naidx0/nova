@@ -405,6 +405,10 @@ pub struct Machine {
     tap: Option<Tap>,
     #[cfg(test)]
     refuse: Option<Refuse>,
+    /// Tests: this machine acts as a team host of an older build, which drops a place move's frame kind
+    /// (`SocialFrame::PlaceMove`) it does not know.
+    #[cfg(test)]
+    pub(crate) drops_place_moves: bool,
     addr: Option<PeerAddr>,
     status_sent: Option<Value>,
     store_error: Option<String>,
@@ -424,6 +428,9 @@ pub struct Machine {
     pub(crate) team_dir: HashMap<KeyId, (String, Vec<seq_peer::social::TeamChatCard>)>,
     /// When a team's chain and chat list last went to each teammate.
     pub(crate) team_sent: HashMap<(KeyId, String), i64>,
+    /// Requests to the hosts of teams other people run to move this person's place to the host it picked, by team
+    /// (`peers/host_move.rs`).
+    pub(crate) place_asks: BTreeMap<String, super::host_move::PlaceAsk>,
     /// Workspace invites sent and received (`peers/ws_invites.rs`), when each owed frame last went, and which of
     /// the friends owed one were online at the last tick.
     pub(crate) ws: super::ws_invites::WsBook,
@@ -704,6 +711,8 @@ impl Machine {
             tap: None,
             #[cfg(test)]
             refuse: None,
+            #[cfg(test)]
+            drops_place_moves: false,
             addr: None,
             status_sent: None,
             store_error: None,
@@ -718,6 +727,7 @@ impl Machine {
             expected_teams: HashMap::new(),
             team_dir: HashMap::new(),
             team_sent: HashMap::new(),
+            place_asks: BTreeMap::new(),
             ws: Default::default(),
             ws_sent: HashMap::new(),
             ws_online: HashSet::new(),
@@ -832,6 +842,12 @@ impl Machine {
                 _ => self.note_error(format!("the saved team {tid} does not verify")),
             }
         }
+        self.place_asks = self
+            .db
+            .get(super::host_move::ASKS)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         self.load_ws();
         // A thread map or a sync place that does not read is set aside: runs and the sync go on from empty.
         let _ = super::github_link::kept::<BTreeMap<String, i64>>(self, "threads");
@@ -3208,6 +3224,13 @@ impl Machine {
                 SocialEvent::Team { from, entries } => self.on_team_chain(from, entries),
                 SocialEvent::TeamRequest { from, request } => {
                     self.on_team_request(from, request, now)
+                }
+                SocialEvent::PlaceMove { from, request } => {
+                    #[cfg(test)]
+                    if self.drops_place_moves {
+                        continue;
+                    }
+                    self.on_place_move(from, request, now)
                 }
                 SocialEvent::TeamChats {
                     from,

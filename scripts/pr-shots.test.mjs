@@ -238,17 +238,19 @@ test("the tile check: a scene drawn in window tiles and in quarter tiles must ma
   try {
     const whole = png(800, 500, lines).bytes;
     const shifted = png(800, 500, (x, y) => (x >= 100 && x < 600 && y >= 100 && y < 300 ? lines(x, y + 8) : lines(x, y))).bytes;
-    // A planted app: what it draws for a tiling, as the env asks for it. `seam` draws the quarters shifted.
-    const app = ({ seam = false, control = true }) => (bin, args, opts) => {
-      const quarters = opts.env.SEQUENCE_SHOT_TILE === SEAM_TILE, unsettled = opts.env.SEQUENCE_SHOT_SETTLE === "0";
+    // A planted app: what it draws for a tiling, as the env asks for it. `seam` draws the quarters shifted; `plants`
+    // draws them shifted when the control asks for a seam (SEQUENCE_SHOT_SEAM=1). Drawn with no settling frames it is
+    // the same as settled, as 201lv is now that its list draws settled from its first frame.
+    const app = ({ seam = false, plants = true }) => (bin, args, opts) => {
+      const quarters = opts.env.SEQUENCE_SHOT_TILE === SEAM_TILE, asked = opts.env.SEQUENCE_SHOT_SEAM === "1";
       assert.deepEqual(args.slice(0, 2), ["--scene", SEAM_SCENE]);
-      fs.writeFileSync(args.at(-1), quarters && (seam || (control && unsettled)) ? shifted : whole);
+      fs.writeFileSync(args.at(-1), quarters && (seam || (plants && asked)) ? shifted : whole);
       return { status: 0 };
     };
     const check = (a) => seam({ bin: "app", dir, repo: ROOT, run: a, log: () => {} });
-    assert.deepEqual(check(app({})), [], "negative: the tiles agree, and the control drew its seam");
+    assert.deepEqual(check(app({})), [], "negative: the tiles agree, and the control's planted seam is found though the scene settles at once");
     assert.match(check(app({ seam: true })).join("\n"), /quarter tiles differ/, "positive: a seam fails the check");
-    assert.match(check(app({ control: false })).join("\n"), /control/, "a control that finds no seam proves nothing");
+    assert.match(check(app({ plants: false })).join("\n"), /control/, "a control that finds no seam proves nothing");
     const broken = (bin, args) => ({ status: 1, stderr: `no scene ${args[1]}` });
     assert.match(check(broken).join("\n"), /no scene/, "a render that fails says why");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

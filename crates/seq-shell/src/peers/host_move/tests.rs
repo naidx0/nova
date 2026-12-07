@@ -263,9 +263,81 @@ impl Rig {
                 .is_ok_and(|m| m.iter().any(|p| p["id"] == "bo"))
         });
     }
+
+    /// Bo starts the team "crew" and lets the laptop in with a team code; then the laptop hosts the team chat
+    /// [`TEAM_CHAT`] in it and Bo is in it.
+    fn bo_team(&mut self) {
+        let now = self.now;
+        self.bo.team_create("crew", "Crew", now).unwrap();
+        let into = json!({ "into": "team", "team_id": "crew", "role": "member" });
+        let made = (self.bo)
+            .create_invite("invitation", Some(into), false, None, now)
+            .unwrap();
+        let code = made["code"].as_str().unwrap().to_string();
+        let bo = &mut self.bo;
+        let r = (self.laptop)
+            .with(|m| m.redeem_blocking(&code, true, now, || bo.pump(now).unwrap()))
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        self.run(3);
+        let laptop = key(&self.laptop).to_hex();
+        let joins = self.bo.pending_joins();
+        let join = joins.iter().find(|j| j["key"] == laptop.as_str()).unwrap();
+        let req = join["request"].as_str().unwrap().to_string();
+        self.bo.approve_join(&req, true, self.now).unwrap();
+        self.now += REDEEM_RETRY_MS;
+        self.until("the laptop hears the yes", |r| {
+            (r.laptop)
+                .with_quiet(|m| Ok(m.expected_teams.contains_key("crew")))
+                .unwrap()
+        });
+        self.now += crate::peers::teams::TEAM_RESEND_MS;
+        self.until("the laptop takes the team", |r| {
+            crew_place(&r.laptop) == Some(key(&r.laptop))
+        });
+        let (now, bo) = (self.now, self.bo.key().to_hex());
+        self.laptop
+            .with(|m| {
+                m.host_chat(TEAM_CHAT, "Plans", None, &[], Mode::Ask, Some("crew"), now)?;
+                m.invite_to_chat(TEAM_CHAT, &bo, now)
+            })
+            .unwrap();
+        self.until("Bo gets the invitation", |r| {
+            r.bo.invitations.iter().any(|i| i.chat_id == TEAM_CHAT)
+        });
+        self.bo
+            .accept_invite(TEAM_CHAT, true, None, self.now)
+            .unwrap();
+        self.until("Bo is welcomed", |r| {
+            r.bo.members(TEAM_CHAT)
+                .is_ok_and(|m| m.iter().any(|p| p["id"] == "bo"))
+        });
+    }
 }
 
 const TEAM_CHAT: &str = "t1";
+
+/// The computer the team "crew" (Bo's) held on `p` names for Alex.
+fn crew_place(p: &Peers) -> Option<KeyId> {
+    p.with_quiet(|m| Ok((m.teams.get("crew")).and_then(|l| l.team().person("alex").map(|p| p.key))))
+        .unwrap()
+}
+
+/// The computer Bo's own team "crew" names for Alex.
+fn bo_place(r: &Rig) -> Option<KeyId> {
+    (r.bo.teams.get("crew")).and_then(|l| l.team().person("alex").map(|p| p.key))
+}
+
+/// What the laptop's chat [`TEAM_CHAT`] says it waits on to move.
+fn move_waiting(p: &Peers) -> Value {
+    p.with_quiet(|m| m.chat_status(TEAM_CHAT)).unwrap()["move_waiting"].clone()
+}
+
+/// The laptop's request to the host of the team "crew": how many times it went, and when it goes next.
+fn place_ask(p: &Peers) -> Option<(u32, i64)> {
+    p.with_quiet(|m| Ok(m.place_asks.get("crew").map(|a| (a.tries, a.next_at))))
+        .unwrap()
+}
 
 fn key(p: &Peers) -> KeyId {
     p.with_quiet(|m| Ok(m.key())).unwrap()
@@ -1656,4 +1728,416 @@ fn a_friends_files_open_from_the_new_host_once_the_friend_follows() {
         r.until("home has Bo's file", |r| has(&r.home, &hash).is_some());
         assert_eq!(has(&r.home, &hash), Some(bytes));
     }
+}
+
+/// Bo runs the team "crew"; Alex's laptop is in it and hosts a team chat Bo is in. Home becomes the host: the chat
+/// cannot go there while the team names the laptop for Alex, and only Bo's machine changes the team. The laptop asks
+/// it to move Alex's place to home and the chat says on whom it waits; once Bo's chain comes back with the move, the
+/// chat goes home with it. Bo follows, keeps talking, and his team changes reach home.
+#[test]
+fn a_team_chat_whose_team_another_person_runs_moves_once_that_team_moves_the_place() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(state_of(&r.home, TEAM_CHAT), None);
+    assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
+    r.until("Bo's team names home for Alex", |r| {
+        bo_place(r) == Some(home)
+    });
+    r.until("the laptop takes the chain that moved it", |r| {
+        crew_place(&r.laptop) == Some(home)
+    });
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    r.move_to_home();
+    assert_eq!(
+        state_of(&r.laptop, TEAM_CHAT),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(
+        crew_place(&r.home),
+        Some(home),
+        "home took the team naming it"
+    );
+    assert_eq!(place_ask(&r.laptop), None, "the request is done with");
+    r.until("Bo follows the team chat home", |r| {
+        r.bo.joined_session(TEAM_CHAT)
+            .is_some_and(|s| s.host() == home)
+    });
+    assert_ne!(r.bo.joined_session(TEAM_CHAT).unwrap().host(), laptop);
+    let head = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(TEAM_CHAT).unwrap().head()))
+            .unwrap()
+    };
+    let moved = head(&r.home);
+    r.bo.send(TEAM_CHAT, "after the move", &[], None, r.now)
+        .unwrap();
+    r.until("home logs Bo's message", |r| head(&r.home) > moved);
+    let rename = json!({ "op": "rename", "name": "Crew Inc" });
+    let now = r.now;
+    r.bo.team_op(&rename, now).unwrap();
+    r.until("home has the team as Bo changed it", |r| {
+        (r.home
+            .with_quiet(|m| Ok(m.teams["crew"].team().name.clone()))
+            .unwrap())
+            == "Crew Inc"
+    });
+}
+
+/// Bo's machine turns the laptop's request down (its clock is twenty minutes ahead, so the request is stale there):
+/// the team still names the laptop, the chat keeps running there and says it waits on Bo, and the request goes again,
+/// less often each time, also after the laptop starts again. Once Bo's machine takes it, the chat moves.
+#[test]
+fn a_team_place_move_the_team_host_refuses_leaves_the_chat_and_is_asked_again() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    let skewed = |r: &mut Rig, rounds: usize| {
+        for _ in 0..rounds {
+            r.now += 20;
+            let now = r.now;
+            for p in [&r.laptop, &r.home] {
+                p.with_quiet(|m| {
+                    m.pump(now)?;
+                    m.take_events();
+                    Ok(())
+                })
+                .unwrap();
+            }
+            r.bo.pump(now + 20 * 60_000).unwrap();
+        }
+    };
+    let asked = r.now;
+    skewed(&mut r, 5);
+    let (tries, first) = place_ask(&r.laptop).unwrap();
+    assert_eq!(tries, 1, "asked once");
+    assert!(first - asked <= EVERY_MS + 200, "{}", first - asked);
+    r.now = first;
+    skewed(&mut r, 5);
+    let (tries, second) = place_ask(&r.laptop).unwrap();
+    assert_eq!(tries, 2, "asked again when due");
+    assert!(second - first >= 2 * EVERY_MS, "and later next time");
+    assert_eq!(bo_place(&r), Some(laptop), "the team refused it");
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
+    restart(&r.laptop, &r.net, r.now);
+    // The app takes the host from its settings as it starts.
+    r.host_on(&r.home.clone());
+    assert_eq!(
+        place_ask(&r.laptop),
+        Some((2, second)),
+        "kept across a restart"
+    );
+    assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
+    r.now = second;
+    r.until("Bo's machine takes the request", |r| {
+        bo_place(r) == Some(home)
+    });
+    r.until("the laptop takes the chain that moved it", |r| {
+        crew_place(&r.laptop) == Some(home)
+    });
+    r.move_to_home();
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(move_waiting(&r.laptop), Value::Null);
+}
+
+/// Bo's machine moves Alex's place to home, but its chain never reaches the laptop before the laptop quits. Started
+/// again, the laptop takes the chain Bo's machine sends again; it quits once more before the chat moves, and the chat
+/// goes home after that restart. The team and the chat end on the same computer.
+#[test]
+fn a_team_place_moved_before_a_crash_still_takes_the_chat_there_after_the_restart() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, home, bo) = (key(&r.laptop), key(&r.home), r.bo.key());
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.net.lose(bo, laptop, "social", usize::MAX);
+    r.until("Bo's team names home for Alex", |r| {
+        bo_place(r) == Some(home)
+    });
+    assert_eq!(crew_place(&r.laptop), Some(laptop), "the chain never came");
+    restart(&r.laptop, &r.net, r.now);
+    r.host_on(&r.home.clone());
+    r.net.lose(bo, laptop, "social", 0);
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    r.now += crate::peers::teams::TEAM_RESEND_MS;
+    r.until("the laptop takes the chain Bo's machine sends again", |r| {
+        crew_place(&r.laptop) == Some(home)
+    });
+    restart(&r.laptop, &r.net, r.now);
+    r.host_on(&r.home.clone());
+    assert_eq!(crew_place(&r.laptop), Some(home), "stored");
+    r.move_to_home();
+    assert_eq!(
+        state_of(&r.laptop, TEAM_CHAT),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(crew_place(&r.home), Some(home));
+    r.until("Bo follows the team chat home", |r| {
+        r.bo.joined_session(TEAM_CHAT)
+            .is_some_and(|s| s.host() == home)
+    });
+}
+
+/// The laptop runs the team "acme" (Bo is in it) with no team chat on it. Home becomes the host: the team goes there on
+/// its own, its chain handed to home over the person's own channel, and the laptop hands the move over to Bo. Team
+/// changes are made on home from then on and reach Bo; after a restart the laptop has nothing more to send.
+#[test]
+fn a_team_with_no_chat_here_moves_to_the_host_on_its_own() {
+    let mut r = Rig::new();
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.team_create("acme", "Acme", now))
+        .unwrap();
+    r.enroll(false);
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    assert_eq!(place(&r.laptop), Some(laptop));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(place(&r.home), Some(home), "home runs the team");
+    assert_eq!(place(&r.laptop), Some(home));
+    r.until("Bo takes the team from the laptop's hand-over", |r| {
+        (r.bo.teams.get("acme")).is_some_and(|l| l.team().owner().map(|o| o.key) == Some(home))
+    });
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    let now = r.now;
+    assert!(r.laptop.with(|m| m.team_op(&rename, now)).is_err());
+    r.home.with(|m| m.team_op(&rename, now)).unwrap();
+    r.until("Bo has the team as home changed it", |r| {
+        r.bo.team_view().is_some_and(|v| v["name"] == "Acme Inc")
+    });
+    restart(&r.laptop, &r.net, r.now);
+    r.host_on(&r.home.clone());
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        panic!("{method} asked of home: the team moved already")
+    });
+}
+
+/// A team chat of the laptop's team "acme" still runs on the laptop (home turns it down for now): the team stays with
+/// it and is never handed on its own. The chat's move carries the team, and nothing more is sent after it.
+#[test]
+fn a_team_whose_chat_still_runs_here_moves_only_with_that_chat() {
+    let mut r = Rig::new();
+    r.team();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        if args["chat"] == TEAM_CHAT {
+            return Err(Refusal::new("refused", "Not now."));
+        }
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert!(!asked.iter().any(|m| m == TEAM), "{asked:?}");
+    assert_eq!(
+        place(&r.laptop),
+        Some(laptop),
+        "the team stays with its chat"
+    );
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    asked.clear();
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert!(!asked.iter().any(|m| m == TEAM), "{asked:?}");
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(
+        place(&r.laptop),
+        Some(home),
+        "the chat's move carried the team"
+    );
+}
+
+/// Bo's machine, the team host, still reaches the laptop after it moved Alex's place to home, but only for the
+/// hand-over: past it the laptop is no teammate of Bo's, also after Bo's app starts again.
+#[test]
+fn the_team_host_lets_the_computer_a_place_left_go_after_the_hand_over() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo's team names home for Alex", |r| {
+        bo_place(r) == Some(home)
+    });
+    r.run(3);
+    assert!(r.bo.social.is_teammate(&laptop), "during the hand-over");
+    r.now += crate::peers::teams::HAND_OVER_MS;
+    r.run(2);
+    assert!(!r.bo.social.is_teammate(&laptop), "after it");
+    start_again(&mut r.bo, &r.net, "Bo", r.now).unwrap();
+    r.run(2);
+    assert!(!r.bo.social.is_teammate(&laptop), "and after a restart");
+}
+
+/// The laptop runs the team "acme", with no chat of it here, and its chain has outgrown the parts a move ships: the
+/// team stays where it runs. Home is asked nothing of it and no team op names home, so the laptop still changes it.
+#[test]
+fn a_team_too_large_to_move_stays_where_it_runs() {
+    let r = Rig::new();
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.team_create("acme", "Acme", now))
+        .unwrap();
+    let mut n = 0;
+    while (r.laptop.with_quiet(|m| m.team_parts("acme"))).is_ok() {
+        let rename = json!({ "op": "rename", "name": format!("Acme {n} {}", "x".repeat(60)) });
+        r.laptop.with(|m| m.team_op(&rename, now)).unwrap();
+        n += 1;
+    }
+    let laptop = key(&r.laptop);
+    r.host_on(&r.home.clone());
+    let home = r.home.clone();
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&home, method, &args).unwrap()
+    });
+    assert!(!asked.iter().any(|m| m == TEAM), "{asked:?}");
+    assert_eq!(
+        place(&r.laptop),
+        Some(laptop),
+        "the team stays where it runs"
+    );
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    r.laptop.with(|m| m.team_op(&rename, now)).unwrap();
+}
+
+/// Every team whose chain is on its way here counts on its own toward the chats buffered at once: a fifth team's part
+/// is refused while four teams wait for theirs.
+#[test]
+fn teams_on_their_way_here_each_count_toward_the_buffered_moves() {
+    let r = Rig::new();
+    let part = |tid: &str| {
+        let args = json!({ "team": tid, "part": 0, "parts": 2, "data": "[" });
+        answer(&r.home, TEAM, &args).unwrap()
+    };
+    for tid in ["t0", "t1", "t2", "t3"] {
+        assert_eq!(part(tid).unwrap()["done"], false, "{tid}");
+    }
+    let fifth = part("t4");
+    assert!(fifth.is_err(), "{fifth:?}");
+    assert_eq!(
+        part("t0").unwrap()["done"],
+        false,
+        "a team already on its way goes on"
+    );
+}
+
+/// Pumps past several waits between requests, then what the laptop's request to Bo's team host came to: how many times
+/// it went.
+fn asks_after_a_while(r: &mut Rig) -> Option<u32> {
+    for _ in 0..4 {
+        r.now += ASK_MAX_MS;
+        r.run(3);
+    }
+    place_ask(&r.laptop).map(|(tries, _)| tries)
+}
+
+/// Bo's machine runs an older build: it applies a teammate's team change (`SocialFrame::TeamRequest`) but drops the
+/// place move's own frame kind, which it does not know. It never moves Alex's place, so the team never names a
+/// computer the chat is not on: the chat keeps running on the laptop and says it waits on Bo, and the request goes
+/// again with its waits.
+#[test]
+fn a_team_host_that_drops_the_place_move_never_moves_the_place() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let laptop = key(&r.laptop);
+    r.bo.drops_place_moves = true;
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    let tries = asks_after_a_while(&mut r).unwrap();
+    assert!(tries >= 2, "asked again: {tries}");
+    assert_eq!(bo_place(&r), Some(laptop));
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
+}
+
+/// Bo's machine moves Alex's place, but its answer with the chain does not reach the laptop, whose app starts again:
+/// the chain comes again (Bo's machine answers the next request with it, and sends it again to the computer the place
+/// left), and the chat goes home.
+#[test]
+fn a_lost_answer_is_recovered_and_the_chat_moves() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, home, bo) = (key(&r.laptop), key(&r.home), r.bo.key());
+    r.net.lose(bo, laptop, "social", usize::MAX);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo's team names home for Alex", |r| {
+        bo_place(r) == Some(home)
+    });
+    restart(&r.laptop, &r.net, r.now);
+    r.host_on(&r.home.clone());
+    r.net.lose(bo, laptop, "social", 0);
+    assert_eq!(crew_place(&r.laptop), Some(laptop), "the answer was lost");
+    r.now = place_ask(&r.laptop).unwrap().1;
+    r.run(10);
+    assert_eq!(
+        crew_place(&r.laptop),
+        Some(home),
+        "the next request brought it"
+    );
+    r.move_to_home();
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+}
+
+/// Bo runs the team "crew" and has moved Alex's place from the laptop to home, the chat with it.
+fn place_moved_home() -> Rig {
+    let mut r = Rig::new();
+    r.bo_team();
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo's team names home for Alex", |r| {
+        bo_place(r) == Some(home)
+    });
+    r.until("the laptop takes the chain that moved it", |r| {
+        crew_place(&r.laptop) == Some(home)
+    });
+    r.move_to_home();
+    r.run(3);
+    r
+}
+
+/// The laptop's request to move Alex's place to home, as it would send it again at `now`; and the frames Bo's machine
+/// has queued for the laptop once it took it.
+fn ask_again(r: &mut Rig, now: i64) -> usize {
+    let id = r.laptop.with_quiet(|m| Ok(m.identity().clone())).unwrap();
+    let op = TeamOp::MoveHost { key: key(&r.home) };
+    let req = TeamLog::request(&id, "crew", op, now);
+    r.bo.on_place_move(id.key(), req, now);
+    r.bo.social.pending_for(&id.key())
+}
+
+/// The hand-over is over: a request to move Alex's place, asked again from the laptop (still a friend of Bo's), gets
+/// no chain.
+#[test]
+fn a_place_move_asked_again_after_the_hand_over_gets_no_chain() {
+    let mut r = place_moved_home();
+    let laptop = key(&r.laptop);
+    let before = r.bo.social.pending_for(&laptop);
+    let now = r.now + crate::peers::teams::HAND_OVER_MS;
+    assert_eq!(ask_again(&mut r, now), before, "no chain went");
+}
+
+/// A move made already, asked for again twice within the resend: one chain goes, not two (a lost one comes with the
+/// hand-over's next resend).
+#[test]
+fn a_place_move_asked_again_twice_within_the_resend_gets_one_chain() {
+    let mut r = place_moved_home();
+    let laptop = key(&r.laptop);
+    let before = r.bo.social.pending_for(&laptop);
+    let now = r.now + crate::peers::teams::TEAM_RESEND_MS;
+    assert_eq!(ask_again(&mut r, now), before + 1, "the chain went");
+    assert_eq!(ask_again(&mut r, now + 1), before + 1, "and not again");
 }

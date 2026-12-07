@@ -1,6 +1,6 @@
 //! Share a thread (docs/share-thread-plan.md, S1): "Add people" on any thread, a coding thread included. One sheet: the
-//! peer-chats notice until this person accepts it, how the people's prompts run on this person's agents (Ask, Auto or
-//! Skip; Ask is the default, because a shared coding thread's agent edits this person's worktree), and the friends and
+//! peer-chats notice until this person accepts it, one line on how the people's prompts run on this person's agents (every
+//! tool call asks this person: a friend's run is `Seat::Peer` in crates/core/src/approval.rs), and the friends and
 //! teammates who can be invited. Inviting makes the thread a chat (`n<id>`, the thread untouched), hosts it here with
 //! the thread's folder, adds the thread's own agent as the chat's agent, and sends the invitation: they are in the
 //! moment they accept. Nothing is hosted until the first invitation goes.
@@ -9,7 +9,7 @@ use gpui::{div, App, AppContext, Entity, InteractiveElement, IntoElement, Parent
 use nova_data::peers::{self, Invited, Member, People, Person};
 use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::group::{AgentOrigin, ChatMember};
-use nova_kit::controls::{dialog, fade_listener, hover_mix, hover_state, mix, Button, Segmented};
+use nova_kit::controls::{dialog, fade_listener, hover_mix, hover_state, mix, Button};
 use nova_kit::overlays::{Overlay, Toast};
 use nova_kit::typeface::{label, Role};
 use nova_kit::units::{radius, sp_4};
@@ -25,20 +25,13 @@ pub const ADD_PEOPLE: &str = "Add people";
 /// What the sheet says when every friend and teammate is in or invited.
 pub const NO_ONE: &str = "Everyone you know is here";
 
-/// The modes a person's prompts can run with, in the order the segmented control shows them, with the line each says.
-pub const MODES: [(Mode, &str, &str); 3] = [
-    (Mode::Ask, "Ask", "Each of their prompts waits for your yes on every change."),
-    (Mode::Auto, "Auto", nova_data::sequence_core::approval::AUTO_ASKS),
-    (Mode::Skip, "Skip", "Everything runs, except what stays denied for another computer's run."),
-];
+/// What happens to a person's prompts on this person's agents: the hub asks about every tool call of a friend's run,
+/// whatever mode the roster keeps, so the sheet offers no mode and says this instead.
+pub const ASKS: &str = "Every tool call from their prompts asks you first, and a yes covers that one call.";
 
-/// The mode the sheet opens on: the most private one that still works.
-pub const DEFAULT_MODE: Mode = Mode::Ask;
-
-/// The sheet's state: which thread, how prompts will run, and the last thing that went wrong.
+/// The sheet's state: which thread, and the last thing that went wrong.
 pub struct Share {
     pub thread: i64,
-    pub mode: Mode,
     pub error: Option<SharedString>,
     people: People,
     members: Vec<Member>,
@@ -49,7 +42,7 @@ pub struct Share {
 
 impl Share {
     fn new(thread: i64) -> Self {
-        Share { thread, mode: DEFAULT_MODE, error: None, people: People::default(), members: Vec::new(), invited: Vec::new(), staged: None }
+        Share { thread, error: None, people: People::default(), members: Vec::new(), invited: Vec::new(), staged: None }
     }
 
     /// Reads who can be invited now, and who is in or invited already (empty before the first invitation hosts it).
@@ -114,12 +107,13 @@ pub fn host(thread: i64, cx: &App) -> Result<String, String> {
     Ok(chat)
 }
 
-/// Invites `key` into thread `thread`'s chat with `mode` for their prompts, hosting it first: the chat's id.
-pub fn invite(thread: i64, key: &str, mode: Mode, cx: &App) -> Result<String, String> {
+/// Invites `key` into thread `thread`'s chat, hosting it first: the chat's id. The roster keeps Ask for them, the
+/// strictest mode, though the hub asks about every call of a friend's run whatever it keeps.
+pub fn invite(thread: i64, key: &str, cx: &App) -> Result<String, String> {
     let chat = host(thread, cx)?;
     let api = nova_data::api(cx).ok_or("no data")?;
     let p = nova_data::peers(cx).ok_or("the peer-chats notice is not accepted yet")?;
-    peers::invite_as(&api, &p, &chat, key, Some(mode))?;
+    peers::invite_as(&api, &p, &chat, key, Some(Mode::Ask))?;
     Ok(chat)
 }
 
@@ -186,21 +180,10 @@ fn body(state: &Entity<Share>, window: &mut Window, cx: &mut App) -> gpui::AnyEl
         return shell(error_line(col, state, cx), cx).into_any_element();
     }
 
-    // How their prompts run.
-    let (mode, picked) = {
-        let s = state.read(cx);
-        (s.mode, MODES.iter().position(|(m, _, _)| *m == s.mode).unwrap_or(0))
-    };
-    let st = state.clone();
-    let seg = Segmented::view("share-mode", MODES.iter().map(|(_, l, _)| *l), picked).on_change(move |i, window, cx| {
-        st.update(cx, |s, _| s.mode = MODES[i].0);
-        window.refresh();
-    });
-    let line = MODES.iter().find(|(m, _, _)| *m == mode).map(|(_, _, l)| *l).unwrap_or_default();
+    // How their prompts run: one line, no choice.
     col = col
-        .child(label("Their prompts", Role::SECONDARY, t.text2).debug_selector(|| "share-mode-label".into()))
-        .child(div().debug_selector(|| "share-mode".into()).child(seg))
-        .child(label(line, Role::CAPTION, t.text3).whitespace_normal().debug_selector(|| "share-mode-line".into()));
+        .child(label(THEIR_PROMPTS, Role::SECONDARY, t.text2).debug_selector(|| "share-mode-label".into()))
+        .child(label(ASKS, Role::CAPTION, t.text3).whitespace_normal().debug_selector(|| "share-asks".into()));
 
     // Who.
     let list = state.read(cx).candidates();
@@ -227,11 +210,8 @@ fn body(state: &Entity<Share>, window: &mut Window, cx: &mut App) -> gpui::AnyEl
                 .cursor_pointer()
                 .on_hover(fade_listener(hs))
                 .on_click(move |_, window, cx| {
-                    let (thread, mode) = {
-                        let s = st.read(cx);
-                        (s.thread, s.mode)
-                    };
-                    match invite(thread, &key, mode, cx) {
+                    let thread = st.read(cx).thread;
+                    match invite(thread, &key, cx) {
                         Ok(_) => {
                             st.update(cx, |s, cx| {
                                 s.error = None;
@@ -269,7 +249,7 @@ fn error_line(col: gpui::Div, state: &Entity<Share>, cx: &App) -> gpui::Div {
 
 /// The person menu's overlay id.
 pub const PERSON_MENU: &str = "share-person-menu";
-/// The person menu's rows.
+/// The sheet's label over [`ASKS`], and the person menu's rows.
 pub const THEIR_PROMPTS: &str = "Their prompts";
 pub const EARLIER: &str = "Sees earlier messages";
 pub const MAKE_ADMIN: &str = "Make admin";
@@ -296,22 +276,12 @@ fn change(thread: i64, cx: &mut App, f: impl FnOnce(&nova_data::seq_shell::peers
     }
 }
 
-/// What the owner can do to person `m` of a shared thread: how their prompts run (Ask, Auto or Skip, the current one
-/// checked), whether they see the messages from before they joined, admin or not, hand the chat to them, remove them.
+/// What the owner can do to person `m` of a shared thread: whether they see the messages from before they joined, admin or not, hand the chat to them, remove them.
 /// An admin (not the owner) can only remove; anyone else gets nothing.
 pub fn person_entries(thread: i64, m: &Member, owner: bool, admin: bool) -> Vec<nova_kit::overlays::MenuEntry> {
     use nova_kit::overlays::{Lead, MenuEntry, MenuItem};
     let mut out = Vec::new();
     if owner {
-        out.push(MenuEntry::Label(THEIR_PROMPTS.into()));
-        let current = if m.mode.is_empty() { "ask" } else { m.mode.as_str() };
-        for (mode, word, _) in MODES {
-            let key = mode_word(mode);
-            let id = m.id.clone();
-            let lead = Lead::Icon(if current == key { "check" } else { crate::pages::foundations::composer::access_icon(mode) });
-            out.push(MenuEntry::Item(MenuItem::new(format!("person-mode-{key}"), lead, word).on_select(move |_, cx| change(thread, cx, |p, c| peers::set_mode(p, c, &id, key)))));
-        }
-        out.push(MenuEntry::Divider);
         let (id, on) = (m.id.clone(), m.history);
         out.push(MenuEntry::Item(
             MenuItem::new("person-history", Lead::Icon(if on { "check" } else { "eye" }), EARLIER).on_select(move |_, cx| change(thread, cx, |p, c| peers::set_history(p, c, &id, !on))),
@@ -333,13 +303,4 @@ pub fn person_entries(thread: i64, m: &Member, owner: bool, admin: bool) -> Vec<
         ));
     }
     out
-}
-
-/// The wire word of a mode (`peers::set_mode` takes it).
-pub fn mode_word(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Auto => "auto",
-        Mode::Skip => "skip",
-        _ => "ask",
-    }
 }
