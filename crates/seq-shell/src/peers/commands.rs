@@ -490,15 +490,11 @@ fn spawn_pump_with(
                     peers.with_quiet(|m| Ok((m.note_chats(), m.me.person_id.clone())))
                 {
                     for chat in chats {
-                        let pending = live
-                            .store
-                            .lock()
-                            .ok()
-                            .and_then(|s| s.mem_team_pending(&chat).ok())
-                            .unwrap_or_default();
-                        if !pending.is_empty() {
-                            notes_waiting = true;
-                        }
+                        // A failed read counts as waiting: the bounded retry below covers it rather
+                        // than parking on notes nobody saw.
+                        let pending = live.store.lock().ok().map(|s| s.mem_team_pending(&chat));
+                        notes_waiting |= !matches!(&pending, Some(Ok(p)) if p.is_empty());
+                        let pending = pending.and_then(|r| r.ok()).unwrap_or_default();
                         for (id, topic, text) in pending {
                             let sent = peers
                                 .with_quiet(|m| {
@@ -552,6 +548,9 @@ fn spawn_pump_with(
                 }
                 const FALLBACK: Duration = Duration::from_secs(2);
                 const OUTBOX_RETRY: Duration = Duration::from_secs(30);
+                // Deadlines are wall-clock milliseconds turned into a sleep: a clock jump during the
+                // sleep would strand them, so recompute at least once a minute while any is pending.
+                const DEADLINE_RECONCILE: Duration = Duration::from_secs(60);
                 let next_at = [
                     deadline,
                     mover.next_deadline(&peers, now),
@@ -565,9 +564,10 @@ fn spawn_pump_with(
                         Duration::from_millis(at.saturating_sub(clock.now_ms()).max(1) as u64)
                             .min(FALLBACK),
                     ),
-                    (Some(at), false) => Some(Duration::from_millis(
-                        at.saturating_sub(clock.now_ms()).max(1) as u64,
-                    )),
+                    (Some(at), false) => Some(
+                        Duration::from_millis(at.saturating_sub(clock.now_ms()).max(1) as u64)
+                            .min(DEADLINE_RECONCILE),
+                    ),
                     (None, true) => Some(FALLBACK),
                     (None, false) => None,
                 };
