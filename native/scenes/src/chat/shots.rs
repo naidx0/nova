@@ -271,7 +271,7 @@ fn frames(root: &Path, run: &str) -> Option<PathBuf> {
 /// A saved frame's picture, never over the served size.
 fn frame_file(path: &Path) -> Option<image::DynamicImage> {
     let len = path.metadata().ok()?.len();
-    (len <= nova_data::seq_shell::computer::MAX_FRAME_BYTES).then(|| image::open(path).ok()).flatten()
+    (len <= nova_data::seq_shell::computer::MAX_FRAME_BYTES).then(|| crate::pictures::open(path)).flatten()
 }
 
 /// The small copy: the one the app saved beside a frame (`<frame>.thumb.png`), else the picture cut down here.
@@ -284,7 +284,7 @@ fn small(shot: &Shot, root: Option<&Path>) -> Option<image::DynamicImage> {
             }
             frame_file(&dir.join(format!("{frame}.png")))?
         }
-        Shot::Image(bytes) => image::load_from_memory(bytes).ok()?,
+        Shot::Image(bytes) => crate::pictures::decode(bytes)?,
     };
     // Two picture pixels to a CSS px: sharp on a Retina screen.
     let (w, h) = ((THUMB_W * 2.) as u32, (THUMB_H * 2.) as u32);
@@ -295,7 +295,7 @@ fn small(shot: &Shot, root: Option<&Path>) -> Option<image::DynamicImage> {
 fn whole(shot: &Shot, root: Option<&Path>) -> Option<image::DynamicImage> {
     match shot {
         Shot::Frame { run, frame } => frame_file(&frames(root?, run)?.join(format!("{frame}.png"))),
-        Shot::Image(bytes) => image::load_from_memory(bytes).ok(),
+        Shot::Image(bytes) => crate::pictures::decode(bytes),
     }
 }
 

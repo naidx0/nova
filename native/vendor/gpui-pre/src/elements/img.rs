@@ -2,22 +2,28 @@ use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
-    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_static_image,
-    decode_static_image_from_decoder, px,
+    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_static_image, px,
 };
+#[cfg(not(target_os = "macos"))]
+use crate::decode_static_image_from_decoder;
 use anyhow::Result;
 
 use futures::Future;
 use gpui_util::ResultExt;
+use image::{ImageError, ImageFormat};
+#[cfg(not(target_os = "macos"))]
+use std::io::Cursor;
+#[cfg(not(target_os = "macos"))]
 use image::{
-    AnimationDecoder, ImageError, ImageFormat, Rgba,
+    AnimationDecoder, Rgba,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
 };
 use scheduler::Instant;
+#[cfg(any(test, not(target_os = "macos")))]
 use smallvec::SmallVec;
 use std::{
     fs,
-    io::{self, Cursor},
+    io,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     str::FromStr,
@@ -668,6 +674,9 @@ impl Asset for ImageAssetLoader {
 
             if let Ok(format) = image::guess_format(&bytes) {
                 let data = match format {
+                    #[cfg(target_os = "macos")]
+                    ImageFormat::Gif | ImageFormat::WebP => crate::decode_system_frames(&bytes)?,
+                    #[cfg(not(target_os = "macos"))]
                     ImageFormat::Gif => {
                         let decoder = GifDecoder::new(Cursor::new(&bytes))?;
                         let mut frames = SmallVec::new();
@@ -697,6 +706,7 @@ impl Asset for ImageAssetLoader {
 
                         frames
                     }
+                    #[cfg(not(target_os = "macos"))]
                     ImageFormat::WebP => {
                         let mut decoder = WebPDecoder::new(Cursor::new(&bytes))?;
 

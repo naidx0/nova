@@ -848,7 +848,7 @@ thread_local! {
 /// An image file decoded once, kept while the view `by` draws it (and beyond, within [`DECODED_BYTES`]).
 pub(super) fn decoded(path: &std::path::Path, by: Drawer) -> Option<Arc<RenderImage>> {
     let make = || {
-        let mut rgba = image::open(path).ok()?.to_rgba8();
+        let mut rgba = crate::pictures::open(path)?.to_rgba8();
         // GPUI's RenderImage is BGRA.
         for p in rgba.pixels_mut() {
             p.0.swap(0, 2);

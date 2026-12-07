@@ -366,18 +366,22 @@ features = ["compiled_data"]
 default-features = false
 
 [dependencies.image]
-# Patched for this app (native/vendor/README.md): png plus the formats gpui-pre's own
-# code names (gif and webp decoders) and, on Windows only, the clipboard's DIB path (bmp,
-# declared under cfg(windows) below so its decoder tables never link into the macOS build).
+# Patched for this app (native/vendor/README.md): png everywhere. gif and webp only where no
+# system decoder takes them (macOS decodes both with ImageIO, src/system_image.rs), and, on
+# Windows only, the clipboard's DIB path (bmp). Both are declared under target tables below so
+# their decoder tables never link into the macOS build.
 # Every other codec is off; a non-png-family input fails closed at decode time.
 version = "0.25.1"
 features = [
-    "gif",
     "png",
     "rayon",
-    "webp",
 ]
 default-features = false
+
+[target.'cfg(not(target_os = "macos"))'.dependencies.image]
+version = "0.25.1"
+default-features = false
+features = ["gif", "webp"]
 
 [target.'cfg(windows)'.dependencies.image]
 version = "0.25.1"

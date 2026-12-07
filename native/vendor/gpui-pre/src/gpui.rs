@@ -53,6 +53,8 @@ mod style;
 mod styled;
 mod subscription;
 mod svg_renderer;
+#[cfg(target_os = "macos")]
+mod system_image;
 mod tab_stop;
 mod taffy;
 mod text_system;
@@ -144,6 +146,8 @@ pub use style::*;
 pub use styled::*;
 pub use subscription::*;
 pub use svg_renderer::*;
+#[cfg(target_os = "macos")]
+pub use system_image::{decode_first_with_system, decode_with_system};
 pub use taffy::{AvailableSpace, LayoutId};
 pub use text_system::*;
 pub use util::{FutureExt, Timeout};

@@ -40,6 +40,12 @@ pub(crate) type PointF = gpui::Point<f32>;
 const SHADERS_METALLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.metallib"));
 #[cfg(feature = "runtime_shaders")]
 const SHADERS_SOURCE_FILE: &str = include_str!(concat!(env!("OUT_DIR"), "/stitched_shaders.metal"));
+
+/// The Metal source the renderer compiles when it starts (Nova patch: read by native/kit/tests/metal_shaders.rs).
+#[cfg(feature = "runtime_shaders")]
+pub fn shader_source() -> &'static str {
+    SHADERS_SOURCE_FILE
+}
 // Use 4x MSAA, all devices support it.
 // https://developer.apple.com/documentation/metal/mtldevice/1433355-supportstexturesamplecount
 const PATH_SAMPLE_COUNT: u32 = 4;

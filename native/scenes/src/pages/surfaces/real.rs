@@ -182,7 +182,7 @@ pub struct Frame {
 fn decode_browser_image(src: &str) -> Option<Arc<gpui::RenderImage>> {
     let (_, b) = src.split_once(";base64,")?;
     let bytes = unbase64(b)?;
-    let mut rgba = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let mut rgba = crate::pictures::decode(&bytes)?.to_rgba8();
     // GPUI's RenderImage is BGRA.
     for p in rgba.pixels_mut() {
         p.0.swap(0, 2);

@@ -77,6 +77,8 @@ mod pages_menu;
 mod pane_split;
 #[path = "perf_ui.rs"]
 mod perf_ui;
+#[path = "picture_formats.rs"]
+mod picture_formats;
 #[path = "settings_fps.rs"]
 mod settings_fps;
 #[path = "team_file.rs"]

@@ -88,8 +88,8 @@ image-webp and zune-jpeg rasters for images embedded in SVGs). Measured on Windo
 **Why.** Ticket 276: the shipped decode paths are PNG (kit previews, screenshot-to-chat) and, since
 ticket 1059, JPEG (the Files pane's image view): the app asks for `jpeg` itself on the workspace
 `image` dependency in `native/Cargo.toml`, so these manifests still leave it out. gif and
-webp stay because gpui-pre's own source names `image::codecs::gif::GifDecoder` and
-`codecs::webp::WebPDecoder` for animated images, and bmp stays only on the Windows tables because the
+webp stay only off macOS (`[target.'cfg(not(target_os = "macos"))'.dependencies.image]`, see "GIF and WebP
+through ImageIO on macOS" below), and bmp stays only on the Windows tables because the
 clipboard's CF_DIB read (gpui-pre-windows) produces a BMP the app must decode. On macOS and iOS no code
 path can hand the decoder a BMP (a non-png-family input fails closed, like tiff and exr), so gpui-pre
 moves `bmp` to an additive `[target.'cfg(windows)'.dependencies.image]` table and the macOS crates drop
@@ -232,6 +232,32 @@ release cap (`scripts/check-footprint.mjs`). Locked by
 
 **Dropping it.** Restore the regex function and the `[dependencies.regex]` table from git history.
 
+### GIF and WebP through ImageIO on macOS
+
+**What changes.** `src/system_image.rs` (macOS only): `decode_with_system`, every frame of a picture as straight-alpha
+sRGB RGBA with its GIF or WebP delay, through ImageIO (`CGImageSource`) and a Core Graphics bitmap context, turned
+upright by its EXIF orientation; `decode_first_with_system`, the first frame alone, for a still. ImageIO draws each GIF
+frame on the whole canvas, so an animation keeps only the frames that fit in 512 MiB together (the `image` crate's
+default allocation limit): a 3 KB GIF of 110 1 x 1 frames on a 1500 x 1500 canvas would otherwise ask for 1.2 GB. A
+0 ms frame delay plays at 100 ms (ImageIO's clamped time, as browsers play it; the `image` decoder keeps 0).
+`src/platform.rs` (`Image::to_image_data`, a pasted or in-memory image) and `src/elements/img.rs` (the image loader
+behind `img(path)`) send GIF and WebP there on macOS and keep the `image` crate's decoders elsewhere; `Cargo.toml` moves
+`gif` and `webp` to a `cfg(not(target_os = "macos"))` table. The app's own decodes (attachments, screenshots, the
+browser's frames, the Files pane) go through `native/scenes/src/pictures.rs`, which takes the first frame alone.
+
+**Why.** A person or an agent can attach or paste a GIF or WebP, a peer's picture may be WebP, and the Files pane opens
+both, so both must keep working; macOS ships decoders for both, so the app need not carry its own. The macOS app was
+carrying about 0.28 MB of them (linker map: `image_webp` 227 KB, `image::codecs::webp` 22 KB, `gif` 21 KB,
+`image::codecs::gif` 12 KB, `weezl` 4 KB). A pasted animated WebP now keeps its frames on macOS (the `image` path
+decoded it as a still). Windows is unchanged: WIC's WebP codec is an optional Store extension, so the Rust decoders
+stay there. Locked by `native/scenes/tests/picture_formats.rs` (every format decodes to its pixels, animated ones keep
+frames and delays, a 0 ms delay plays at 100 ms, a still WebP stands by its EXIF orientation, a many-frame GIF stays
+within its memory), `crates/seq-guards/tests/native_image_codecs.rs` and
+`native_release_features.rs` (no `gif` or `webp` in the resolved macOS tree).
+
+**Dropping it.** Delete `system_image.rs` and its `cfg(target_os = "macos")` arms, and move `gif` and `webp` back to
+`[dependencies.image]`; update the two guards.
+
 ### Whether the app is borrowed
 
 **What changes.** `src/app.rs`: `app_is_borrowed()` (doc-hidden), true while an `AppRef` or `AppRefMut` is live on this
@@ -292,8 +318,8 @@ zed@f816e1f (Apache-2.0, `LICENSE-APACHE` in each folder). Used through `[patch.
 `native/Cargo.toml`. The published files are kept as they are (minus the registry's `Cargo.lock`), with
 the changes below.
 
-**What changes.** `Cargo.toml`: the `image` feature list is cut to gpui-pre's set minus `bmp` (`gif`, `png`, `rayon`,
-`webp`); both crates only build an `RgbaImage`. `gpui-pre-macos/src/keyboard.rs`: the Spanish-ISO
+**What changes.** `Cargo.toml`: the `image` feature list is cut to `png` and `rayon` (gpui-pre's set minus `bmp`, and
+minus `gif` and `webp`, which macOS decodes with ImageIO); both crates only build an `RgbaImage`. `gpui-pre-macos/src/keyboard.rs`: the Spanish-ISO
 layout's middle dot is written `'\u{b7}'` instead of the literal character, for the no-middle-dot guard
 (same char, no behaviour change).
 
@@ -304,6 +330,22 @@ macOS, as it already did on Windows; PNG and JPEG decode on both (the app's own 
 
 **Dropping it.** Remove the two `[patch.crates-io]` entries and these folders. Locked by
 `crates/seq-guards/tests/native_image_codecs.rs`.
+
+### The runtime shader source ships minified
+
+**What changes.** `build.rs` and `minify_metal.rs`: with `runtime_shaders` (how the app builds, so no Xcode Metal
+toolchain is needed), the stitched shader source embedded in the binary is written without comments, indentation,
+runs of spaces or blank lines. It takes the C preprocessor's first steps in order, so each directive keeps its
+meaning: `\` continuations are joined, then each comment becomes one space, then each line is squeezed.
+`src/metal_renderer.rs`: `shader_source()`, the embedded text, for the test.
+
+**Why.** The source is text in the binary (about 68 KB stitched), and the Metal compiler ignores what is cut. A
+precompiled metallib was not taken: the build machines have no `metal` tool (`xcrun metal` is missing on this Mac;
+Xcode 26 ships it as a separate download, which the macOS CI image would also need), so its size and start time could
+not be measured against the source here. Locked by `native/kit/tests/metal_shaders.rs` (the minifier's own cases, the embedded text is minified, and it compiles on the
+machine's real Metal device into every pipeline the renderer builds).
+
+**Dropping it.** Remove the `minify` call from `build.rs`.
 
 ### A variable font draws each weight
 

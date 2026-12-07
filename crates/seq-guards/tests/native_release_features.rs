@@ -214,13 +214,16 @@ fn the_shipped_builds_leave_the_relay_root_option_out() {
 
 #[test]
 fn the_resolved_image_codecs_stay_within_the_used_set() {
-    // png and jpeg: the app (Files pane); bmp, gif, webp, rayon: gpui-pre's own decoder use.
-    const ALLOWED: [&str; 6] = ["bmp", "gif", "jpeg", "png", "rayon", "webp"];
+    // png and jpeg: the app (Files pane); rayon: gpui-pre. On Windows gpui-pre also decodes bmp (the
+    // clipboard's DIB), gif and webp itself; macOS decodes gif and webp with ImageIO (vendor/gpui-pre
+    // src/system_image.rs), so its tree must not link those decoders.
+    const MACOS: &[&str] = &["jpeg", "png", "rayon"];
+    const WINDOWS: &[&str] = &["bmp", "gif", "jpeg", "png", "rayon", "webp"];
     // The targets the app ships for (.github/workflows/release.yml), each resolved on its own.
-    for target in [
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin",
-        "x86_64-pc-windows-msvc",
+    for (target, allowed) in [
+        ("aarch64-apple-darwin", MACOS),
+        ("x86_64-apple-darwin", MACOS),
+        ("x86_64-pc-windows-msvc", WINDOWS),
     ] {
         let app = tree(&["--target", target, "-p", "sequence", "-i", "image"]);
         let features = features_of(&app, "image");
@@ -230,7 +233,7 @@ fn the_resolved_image_codecs_stay_within_the_used_set() {
         );
         let extra: Vec<_> = features
             .iter()
-            .filter(|f| !ALLOWED.contains(&f.as_str()))
+            .filter(|f| !allowed.contains(&f.as_str()))
             .collect();
         assert!(
             extra.is_empty(),

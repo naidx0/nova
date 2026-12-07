@@ -53,8 +53,11 @@ use collections::FxHashMap;
 use futures::channel::oneshot;
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
 use image::RgbaImage;
+#[cfg(not(target_os = "macos"))]
+use image::AnimationDecoder as _;
+#[cfg(not(target_os = "macos"))]
 use image::codecs::gif::GifDecoder;
-use image::{AnimationDecoder as _, DynamicImage, Frame};
+use image::{DynamicImage, Frame};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use scheduler::Instant;
 pub use scheduler::RunnableMeta;
@@ -3371,6 +3374,19 @@ pub(crate) fn decode_static_image(
     decode_static_image_from_decoder(decoder)
 }
 
+/// A GIF's or WebP's frames as BGRA, decoded by macOS ImageIO (Nova patch, `system_image.rs`): the app carries no
+/// decoder of its own for either on macOS.
+#[cfg(target_os = "macos")]
+pub(crate) fn decode_system_frames(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
+    let mut frames = crate::decode_with_system(bytes).context("decoding image with ImageIO")?;
+    for frame in frames.iter_mut() {
+        for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+    }
+    Ok(frames)
+}
+
 pub(crate) fn decode_static_image_from_decoder(
     mut decoder: impl image::ImageDecoder,
 ) -> Result<SmallVec<[Frame; 1]>> {
@@ -3451,6 +3467,9 @@ impl Image {
     /// Convert the clipboard image to an `ImageData` object.
     pub fn to_image_data(&self, svg_renderer: SvgRenderer) -> Result<Arc<RenderImage>> {
         let frames = match self.format {
+            #[cfg(target_os = "macos")]
+            ImageFormat::Gif | ImageFormat::Webp => decode_system_frames(&self.bytes)?,
+            #[cfg(not(target_os = "macos"))]
             ImageFormat::Gif => {
                 let decoder = GifDecoder::new(Cursor::new(&self.bytes))?;
                 let mut frames = SmallVec::new();
@@ -3478,6 +3497,7 @@ impl Image {
             }
             ImageFormat::Png => decode_static_image(&self.bytes, image::ImageFormat::Png)?,
             ImageFormat::Jpeg => decode_static_image(&self.bytes, image::ImageFormat::Jpeg)?,
+            #[cfg(not(target_os = "macos"))]
             ImageFormat::Webp => decode_static_image(&self.bytes, image::ImageFormat::WebP)?,
             ImageFormat::Bmp => decode_static_image(&self.bytes, image::ImageFormat::Bmp)?,
             ImageFormat::Tiff => decode_static_image(&self.bytes, image::ImageFormat::Tiff)?,
