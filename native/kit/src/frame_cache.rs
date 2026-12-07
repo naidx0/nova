@@ -49,13 +49,16 @@ struct Shown {
     token: WeakEntity<()>,
 }
 
+/// One cache's sweep, run with the frame being closed.
+type Sweep = Box<dyn Fn(u64, &mut App)>;
+
 thread_local! {
     /// The frame entries are stamped with; it moves on at each sweep.
     static FRAME: Cell<u64> = const { Cell::new(0) };
     static ARMED: Cell<bool> = const { Cell::new(false) };
     static VIEWS: RefCell<HashMap<EntityId, Shown>> = RefCell::new(HashMap::new());
     /// Every cache read from so far, swept together once a frame.
-    static SWEEPS: RefCell<Vec<Box<dyn Fn(u64, &mut App)>>> = RefCell::new(Vec::new());
+    static SWEEPS: RefCell<Vec<Sweep>> = RefCell::new(Vec::new());
 }
 
 /// The view drawing now, as the caches know it. Made while it draws ([`Drawer::new`]); a read through it makes the
