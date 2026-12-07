@@ -1530,6 +1530,12 @@ pub const MAX_LINE: usize = 1 << 20;
 /// #1205: the longest line from a server Sequence reads (16 MiB); a longer one is withheld unparsed ([`server_line`]).
 pub const MAX_SERVER_LINE: usize = 16 << 20;
 
+/// The most untrusted body bytes one fenced string carries to the agent (C1c); a longer one is cut at a character
+/// boundary, the drop counted on a marker line after it, inside the still-closed fence. The harness's own paged
+/// reads all stay at or under 32 KiB (run log 16 KiB, thread page 32 KiB, corpus 16 KiB), so this is what a full
+/// page already costs. The transport limit above is unchanged: it says what Sequence reads, not what an agent pays.
+pub const RESULT_BODY_MAX: usize = 32 * 1024;
+
 /// What to do with one line from the agent: only a single JSON object that parses is ever passed on (fail closed).
 pub fn client_line(line: &str) -> ClientMsg {
     match client_value(line) {
