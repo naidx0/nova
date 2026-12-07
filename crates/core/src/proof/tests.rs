@@ -518,6 +518,19 @@ fn commands_are_known_by_their_program_and_subcommand() {
         ("git status", None),
         ("echo tests passed", None),
         ("rg test src", None),
+        // A wrapper's inner command is the check; a runner named as a value is not.
+        ("npx jest", Some(Need::Tests)),
+        ("npm exec jest", Some(Need::Tests)),
+        ("pnpm dlx jest", Some(Need::Tests)),
+        ("bundle exec rspec", Some(Need::Tests)),
+        ("uv run pytest", Some(Need::Tests)),
+        ("env FOO=1 npm test", Some(Need::Tests)),
+        ("timeout 30 cargo test", Some(Need::Tests)),
+        ("coverage run -m pytest", Some(Need::Tests)),
+        ("command npm test", Some(Need::Tests)),
+        ("npx eslint src", Some(Need::Lint)),
+        ("npx -p jest", None),
+        ("uv run", None),
     ] {
         assert_eq!(need_of(cmd), need, "{cmd}");
     }
