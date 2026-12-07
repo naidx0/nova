@@ -25,3 +25,42 @@ g01 group-solo: overlap pilot-chat-5 x composer-dm:group-solo-menu-shell
 201u coding-pr-merged: clip pr-sub-seg3 past pr-tabs
 
 # The run card opened over the chat and scrolled to its end at the smallest window: the pull request it scrolled past runs under the card's head, inside the list's clip and fade.
+
+# The side panel's card floats over the thread at the smallest window by design (its column of icons stays in sight).
+# The talk under it now starts at the page's top: the list measured its wrapped rows unwrapped and cut the first one.
+ob-narrow-hover side-panel-narrow-hovered: clip side-list past thread-rows
+ob-narrow-hover side-panel-narrow-hovered: overlap ghost-0 x side-list
+ob-narrow-hover side-panel-narrow-hovered: overlap msg-text-1 x side-list
+ob-narrow-hover side-panel-narrow-hovered: overlap sel:msg-0.0 x side-list
+ob-narrow-hover side-panel-narrow-hovered: overlap sel:msg-1.0 x side-list
+ob-narrow-hover side-panel-narrow-hovered: overlap sel:msg-2.0 x side-list
+ob-narrow-hover side-panel-narrow-hovered: overlap step-group-words-Read 1 file and edited 1 file x side-list
+ob-narrow-hover side-panel-narrow-hovered: overlap work-row-1-words x side-list
+ob-narrow-hover side-panel-narrow-hovered: overlap work-row-3-words x side-list
+ob-rail-hover side-panel-minimised-hovered: clip side-list past thread-rows
+ob-rail-hover side-panel-minimised-hovered: overlap ghost-0 x side-list
+ob-rail-hover side-panel-minimised-hovered: overlap msg-text-1 x side-list
+ob-rail-hover side-panel-minimised-hovered: overlap sel:msg-0.0 x side-list
+ob-rail-hover side-panel-minimised-hovered: overlap sel:msg-1.0 x side-list
+ob-rail-hover side-panel-minimised-hovered: overlap sel:msg-2.0 x side-list
+ob-rail-hover side-panel-minimised-hovered: overlap step-group-words-Read 1 file and edited 1 file x side-list
+ob-rail-hover side-panel-minimised-hovered: overlap work-row-1-words x side-list
+ob-rail-hover side-panel-minimised-hovered: overlap work-row-3-words x side-list
+ob-side-hover side-panel-hovered: clip side-list past thread-rows
+ob-side-hover side-panel-hovered: overlap ghost-0 x side-list
+ob-side-hover side-panel-hovered: overlap msg-text-1 x side-list
+ob-side-hover side-panel-hovered: overlap sel:msg-0.0 x side-list
+ob-side-hover side-panel-hovered: overlap sel:msg-1.0 x side-list
+ob-side-hover side-panel-hovered: overlap sel:msg-2.0 x side-list
+ob-side-hover side-panel-hovered: overlap step-group-words-Read 1 file and edited 1 file x side-list
+ob-side-hover side-panel-hovered: overlap work-row-1-words x side-list
+ob-side-hover side-panel-hovered: overlap work-row-3-words x side-list
+ob-side-tokens side-panel-context-count: clip side-list past thread-rows
+ob-side-tokens side-panel-context-count: overlap ghost-0 x side-list
+ob-side-tokens side-panel-context-count: overlap msg-text-1 x side-list
+ob-side-tokens side-panel-context-count: overlap sel:msg-0.0 x side-list
+ob-side-tokens side-panel-context-count: overlap sel:msg-1.0 x side-list
+ob-side-tokens side-panel-context-count: overlap sel:msg-2.0 x side-list
+ob-side-tokens side-panel-context-count: overlap step-group-words-Read 1 file and edited 1 file x side-list
+ob-side-tokens side-panel-context-count: overlap work-row-1-words x side-list
+ob-side-tokens side-panel-context-count: overlap work-row-3-words x side-list
