@@ -2739,10 +2739,10 @@ mod tests {
         assert!(matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]));
     }
 
-    /// A team moved from the laptop to the studio and on to home, and the studio was later removed from the owner's
-    /// computers. The studio still holds the real chain up to its own move and appends to it: the fork verifies whole,
-    /// names the studio as owner, and carries the laptop's entries. A teammate or a pending enrollee that does not know
-    /// the studio drops it, or it would refuse home's honest chain after; only a host it already trusts hands a chain on.
+    /// The team moved from the laptop to the studio, and the studio appends an entry of its own to that chain: the
+    /// chain verifies whole, names the studio as owner, and carries the laptop's entries, as a fork by a former host
+    /// would (one the team has since moved on from). A teammate or a pending enrollee that does not know the studio
+    /// drops it, or it would refuse the honest chain after; the same bytes from the host the teammate holds go through.
     #[test]
     fn a_former_owner_computers_forked_chain_is_refused_by_a_teammate_that_does_not_know_it() {
         let laptop = Identity::from_seed(&[1; 32]);
