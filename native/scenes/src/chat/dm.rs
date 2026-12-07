@@ -719,6 +719,11 @@ pub(crate) fn trigger(id: gpui::EntityId, cx: &mut App) -> overlays::AnchorSlot 
     cx.default_global::<Triggers>().0.entry(id).or_default().clone()
 }
 
+#[cfg(test)]
+pub(crate) fn triggers_len(cx: &App) -> usize {
+    cx.try_global::<Triggers>().map_or(0, |t| t.0.len())
+}
+
 /// The card stands over the face that opened it (the live line sits at the thread's foot, on the chat box), left edges
 /// together, and moves to stay inside the window.
 pub const STATUS_PLACE: Placement = Placement::new(Side::Top, Align::Start).gap(4.0);

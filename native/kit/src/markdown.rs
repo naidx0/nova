@@ -1063,4 +1063,24 @@ mod tests {
         same.fade_tail(&[], ink);
         assert_eq!(same, d, "no tail, no change");
     }
+
+    #[gpui::test]
+    fn kept_code_layout_cache_stays_bounded(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init);
+        struct Many;
+        impl gpui::Render for Many {
+            fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                let runs = vec![Run::plain("call "), Run { text: "helper_fn()".into(), style: Style { code: true, ..Style::default() } }];
+                let mut col = gpui::div().w(gpui::px(240.)).flex().flex_col();
+                for i in 0..600 {
+                    col = col.child(inline(gpui::ElementId::Name(format!("leak-code-{i}").into()), &runs, 14., cx));
+                }
+                col
+            }
+        }
+        let (_, vcx) = cx.add_window_view(|_, _| Many);
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let len = KEPT.with(|k| k.borrow().len());
+        assert!(len <= 512, "KEPT inline-code layout cache grew unboundedly to {len} entries");
+    }
 }

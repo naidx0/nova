@@ -303,6 +303,11 @@ pub fn last_turn() -> Option<(f32, f32)> {
     FRAME.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|((_, y, p, _), _)| (*y as f32 / 100.0, *p as f32 / 100.0))
 }
 
+#[cfg(test)]
+pub(crate) fn last_frame_image() -> Option<Arc<RenderImage>> {
+    FRAME.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, img)| img.clone())
+}
+
 fn mesh_of(ws: &dyn Workspace, file: &str) -> Arc<Result<Mesh, String>> {
     let mut m = MESH.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((k, v)) = m.as_ref() {

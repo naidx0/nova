@@ -1493,6 +1493,15 @@ pub fn rename_me(name: &str) {
     }
 }
 
+thread_local! {
+    static LAST_NAME_FIELD: std::cell::RefCell<Option<gpui::WeakEntity<nova_kit::controls::TextArea>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the last sidebar profile-name editor entity is still alive (tests check it drops on close).
+pub fn name_field_alive() -> bool {
+    LAST_NAME_FIELD.with(|f| f.borrow().as_ref().is_some_and(|w| w.upgrade().is_some()))
+}
+
 /// The name field bottom-left (a click on the name edits it): seeded with the name and focused;
 /// Enter or a click away saves a non-empty name (the kit's person, then the app's save) and closes, Escape closes.
 fn edit_name(slot: gpui::Entity<Option<gpui::Entity<nova_kit::controls::TextArea>>>, name: SharedString, window: &mut Window, cx: &mut App) {
@@ -1502,6 +1511,7 @@ fn edit_name(slot: gpui::Entity<Option<gpui::Entity<nova_kit::controls::TextArea
         a.set_text(name.to_string(), cx);
         a
     });
+    LAST_NAME_FIELD.with(|f| *f.borrow_mut() = Some(area.downgrade()));
     let s = slot.clone();
     cx.subscribe(&area, {
         let s = s.clone();

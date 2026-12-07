@@ -46,6 +46,7 @@ mod rev1216_tests;
 mod run_track_tests;
 mod turn_track_tests;
 mod view_cache_tests;
+mod memory_leak_tests;
 mod sub_thread_rows_tests;
 mod thread_panel_fit_tests;
 mod session_layout_tests;

@@ -65,6 +65,11 @@ pub fn state(view: &Entity<ThreadView>, cx: &App) -> Option<State> {
     cx.try_global::<Splits>().and_then(|s| s.by.get(&view.entity_id()).cloned())
 }
 
+#[cfg(test)]
+pub(crate) fn subs_len(cx: &App) -> usize {
+    cx.try_global::<Splits>().map_or(0, |s| s.subs.len())
+}
+
 fn set(view: &Entity<ThreadView>, s: Option<State>, cx: &mut App) {
     let id = view.entity_id();
     let g = cx.default_global::<Splits>();

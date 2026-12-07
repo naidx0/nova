@@ -2608,6 +2608,11 @@ thread_local! {
     static LINK_VIEWS: std::cell::RefCell<std::collections::HashMap<u64, gpui::WeakEntity<ThreadView>>> = Default::default();
 }
 
+#[cfg(test)]
+pub(crate) fn link_views_len() -> usize {
+    LINK_VIEWS.with(|m| m.borrow().len())
+}
+
 /// The file an answer names in code, so a preview or a file can be clicked: a path or
 /// a file name with a known extension, `src/lib.rs`, `README.md`, `/Users/me/site/notes.md`. Never a command, an
 /// identifier (`ui.coding`), a version (`1.2.3`), a glob or a web address; a page keeps its chip

@@ -342,10 +342,22 @@ fn render(img: image::DynamicImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
 }
 
+#[cfg(test)]
+thread_local! {
+    static LAST_FULL: RefCell<Option<Arc<RenderImage>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_last_full_image() -> Option<Arc<RenderImage>> {
+    LAST_FULL.with(|f| f.borrow_mut().take())
+}
+
 /// The shot full size over the page, at most its own size and as large as the window allows, its step's words under
 /// it. Escape or a click outside closes it, and its picture leaves the GPU.
 pub fn open_full(shot: &Shot, caption: SharedString, window: &mut Window, cx: &mut App) {
     let Some(r) = whole(shot, root(cx).as_deref()).map(render) else { return };
+    #[cfg(test)]
+    LAST_FULL.with(|f| *f.borrow_mut() = Some(r.clone()));
     let s = r.size(0);
     let (pw, ph) = (s.width.0.max(1) as f32, s.height.0.max(1) as f32);
     let z = nova_kit::zoom();

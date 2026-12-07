@@ -837,12 +837,18 @@ pub(super) fn md_blocks(key: &str, blocks: &[Block], cx: &App) -> Div {
 // ---------------------------------------------------------------------------------------------
 // Image (205): the image at its 2x size centred on the well, radius 6; fits the pane.
 
+thread_local! {
+    static DECODED_CACHE: std::cell::RefCell<HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>> = Default::default();
+}
+
+#[cfg(test)]
+pub(crate) fn decoded_cache_len() -> usize {
+    DECODED_CACHE.with(|c| c.borrow().len())
+}
+
 /// Decoded images by path, kept for the process (a pane shows a handful).
 pub(super) fn decoded(path: &std::path::Path) -> Option<Arc<RenderImage>> {
-    thread_local! {
-        static CACHE: std::cell::RefCell<HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>> = Default::default();
-    }
-    CACHE.with(|c| {
+    DECODED_CACHE.with(|c| {
         c.borrow_mut()
             .entry(path.to_path_buf())
             .or_insert_with(|| {
