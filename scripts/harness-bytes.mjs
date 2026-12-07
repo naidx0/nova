@@ -20,18 +20,20 @@ import { targetDir } from "./sidecar-lib.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The client kinds Nova runs: the app's lead in a 1:1 chat, a side thread at the depth cap, an AI teammate's own
+/** Every kind states `read_only: false`: the daemon fails closed (`SocketHarness::caps`), so a host that leaves it out
+ * measures a read-only run, which lists no thread writes and no browser. A tool listed by both servers is an error.
+ * The client kinds Nova runs: the app's lead in a 1:1 chat, a side thread at the depth cap, an AI teammate's own
  * turn, and `seqd brief` (the daemon's harness: no browser, no screen). App runs model real defaults: browser is ON by
  * default (`crates/seq-shell/src/browser/mod.rs`) and computer use is OFF by default (`ToolSwitches`); `lead_tools_on`
  * / `child_tools_on` are the same runs with computer use switched on too. `preamble` names the kind whose turn preamble
  * applies (the switch changes no preamble). */
 export const KINDS = [
-  { kind: "lead", run: "lead-run", depth: 0, caps: { browser: true, computer: false, teammate: false } },
-  { kind: "child_max_depth", run: "child-run", depth: 2, caps: { browser: true, computer: false, teammate: false } },
-  { kind: "teammate", run: "mate-run", depth: 0, caps: { browser: true, computer: false, teammate: true } },
-  { kind: "seqd_brief", run: "brief-run", depth: 0, caps: { browser: false, computer: false, teammate: false } },
-  { kind: "lead_tools_on", preamble: "lead", run: "lead-on-run", depth: 0, caps: { browser: true, computer: true, teammate: false } },
-  { kind: "child_tools_on", preamble: "child_max_depth", run: "child-on-run", depth: 2, caps: { browser: true, computer: true, teammate: false } },
+  { kind: "lead", run: "lead-run", depth: 0, caps: { browser: true, computer: false, teammate: false, read_only: false } },
+  { kind: "child_max_depth", run: "child-run", depth: 2, caps: { browser: true, computer: false, teammate: false, read_only: false } },
+  { kind: "teammate", run: "mate-run", depth: 0, caps: { browser: true, computer: false, teammate: true, read_only: false } },
+  { kind: "seqd_brief", run: "brief-run", depth: 0, caps: { browser: false, computer: false, teammate: false, read_only: false } },
+  { kind: "lead_tools_on", preamble: "lead", run: "lead-on-run", depth: 0, caps: { browser: true, computer: true, teammate: false, read_only: false } },
+  { kind: "child_tools_on", preamble: "child_max_depth", run: "child-on-run", depth: 2, caps: { browser: true, computer: true, teammate: false, read_only: false } },
 ];
 
 export const bytes = (s) => Buffer.byteLength(s ?? "", "utf8");
@@ -168,6 +170,9 @@ export async function listServer(argv, { timeoutMs = 20_000, env = process.env }
 
 /** One kind's row: what its tool list and instructions weigh, and the preamble per vendor turn. */
 export function row(listed, preamble) {
+  const names = listed.tools.map((t) => t.name);
+  const twice = names.filter((n, i) => names.indexOf(n) !== i);
+  if (twice.length) throw new Error(`tools listed twice: ${[...new Set(twice)].join(", ")}`);
   const per_tool = Object.fromEntries(listed.tools.map((t) => [t.name, bytes(JSON.stringify(t))]));
   const tools_bytes = bytes(JSON.stringify(listed.tools));
   const instructions_bytes = bytes(listed.instructions);
