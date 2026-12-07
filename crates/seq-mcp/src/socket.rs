@@ -55,13 +55,26 @@ impl SocketHarness {
 
 #[async_trait]
 impl Harness for SocketHarness {
-    /// The host's capabilities for this run. A host that does not answer (unreachable, or older than `caps`) gets the
-    /// lean list: fail closed.
+    /// The host's capabilities for this run. Fails closed: a failed request, a reply that is not a `Caps`,
+    /// and a reply that never says `read_only` all mean the run only reads. Only an explicit
+    /// `read_only: false` opens its writes.
     async fn caps(&self, caller: &Caller) -> Caps {
-        match self.call(json!({"op":"caps","caller":caller})).await {
-            Ok(v) => serde_json::from_value(v).unwrap_or_default(),
-            Err(_) => Caps::default(),
-        }
+        let Ok(v) = self.call(json!({"op":"caps","caller":caller})).await else {
+            return Caps {
+                read_only: true,
+                ..Caps::default()
+            };
+        };
+        // `read_only: false` is honored only when the whole payload decodes: a reply the Caps shape
+        // rejects is a failed answer, and a failed answer is read only.
+        let Ok(mut caps) = serde_json::from_value::<Caps>(v.clone()) else {
+            return Caps {
+                read_only: true,
+                ..Caps::default()
+            };
+        };
+        caps.read_only = v.get("read_only") != Some(&Value::Bool(false));
+        caps
     }
     async fn approve(&self, caller: &Caller, tool: &str, input: &Value) -> Decision {
         self.approve_why(caller, tool, input).await.0
@@ -979,6 +992,77 @@ mod lifecycle_tests {
         let response = call.await.unwrap();
         assert!(response.to_string().contains("run ended"));
         assert!(harness.begin_run_call("socket-run", "").is_err());
+    }
+
+    /// A canned reply to whatever one request line brings (a host that is not the harness).
+    async fn canned_host(dir: &tempfile::TempDir, reply: &'static str) -> SocketHarness {
+        let path = dir.path().join("harness.sock");
+        let listener = sequence_core::ipc::bind(&path).unwrap();
+        tokio::spawn(async move {
+            while let Ok(conn) = listener.accept().await {
+                let Ok((r, mut w)) = conn.authenticate().await else {
+                    continue;
+                };
+                let mut br = BufReader::new(r);
+                if sequence_core::ipc::bounded_line(&mut br, sequence_core::ipc::REQUEST_LINE_MAX)
+                    .await
+                    .is_some()
+                {
+                    let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+                }
+            }
+        });
+        for _ in 0..50 {
+            if path.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        SocketHarness { path }
+    }
+
+    /// A caps request that fails, a reply that is not a `Caps`, and a reply that never says `read_only` all
+    /// mean the run only reads: only an explicit `read_only: false` opens its writes. Controls: the explicit
+    /// false keeps writes open, and the rest of the answer still decodes.
+    #[tokio::test]
+    async fn a_caps_answer_that_fails_or_lacks_read_only_means_read_only() {
+        let caller = Caller {
+            run_id: "r1".into(),
+            depth: 0,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let dead = SocketHarness {
+            path: dir.path().join("never-listened.sock"),
+        };
+        assert!(dead.caps(&caller).await.read_only, "no answer");
+        for (reply, what) in [
+            ("not json at all", "a reply that is not JSON"),
+            ("{\"ok\": \"junk\"}", "a reply that is not a Caps"),
+            (
+                "{\"ok\": {\"browser\": true}}",
+                "a Caps that never says read_only",
+            ),
+            (
+                "{\"ok\": {\"read_only\": \"yes\"}}",
+                "a read_only that is not a bool",
+            ),
+            (
+                "{\"ok\": {\"read_only\": false, \"browser\": \"yes\"}}",
+                "a Caps that fails to decode beside read_only: false",
+            ),
+            ("{\"error\": \"older host\"}", "an error reply"),
+        ] {
+            let h = canned_host(&dir, reply).await;
+            let caps = h.caps(&caller).await;
+            assert!(caps.read_only, "{what} must mean read only");
+        }
+        // Only the explicit false opens writes; the rest of the reply still decodes.
+        let h = canned_host(&dir, "{\"ok\": {\"read_only\": false, \"browser\": true}}").await;
+        let caps = h.caps(&caller).await;
+        assert!(!caps.read_only, "an explicit read_only false opens writes");
+        assert!(caps.browser, "the rest of the answer still decodes");
+        let h = canned_host(&dir, "{\"ok\": {\"read_only\": true}}").await;
+        assert!(h.caps(&caller).await.read_only);
     }
 
     #[tokio::test]

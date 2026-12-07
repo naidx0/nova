@@ -2908,18 +2908,6 @@ impl Live {
         } else if let Ok(cwd) = std::env::current_dir() {
             spec.cwd = cwd;
         }
-        let (launches, strict) = self.connector_launches(agent, thread_id, run_id, depth, mate);
-        // Full auto, but a friend's run: its agent starts in its own asking mode and each ask reaches the person. A run
-        // from the person's own paired computer is theirs.
-        spec.asks = self.hub.is_friend(run_id);
-        let vault = self.provider_vault.lock().unwrap().clone();
-        provider_env_into(
-            &mut spec,
-            &self.store.lock().unwrap(),
-            vault.as_ref(),
-            agent,
-        );
-        spec.setup_tools = self.hub.run_setup_tools(run_id);
         // Coding goes to coding threads: a run that is not one reads, and hands every code change to one through
         // `delegate`; a coding thread keeps every tool.
         {
@@ -2944,6 +2932,23 @@ impl Live {
         if self.hub.run_read_only(run_id) {
             spec.codes_elsewhere = true;
         }
+        // The run's effective read only — its Pilot's own, its plan turn's or its being outside a coding thread — is
+        // decided before its connectors launch, so the thread scope they carry says the same (the seq server's own
+        // caps gate reads `Caps::read_only` again at every call and listing).
+        let read_only = self.hub.run_read_only(run_id) || self.hub.run_codes_elsewhere(run_id);
+        let (launches, strict) =
+            self.connector_launches(agent, thread_id, run_id, depth, mate, read_only);
+        // Full auto, but a friend's run: its agent starts in its own asking mode and each ask reaches the person. A run
+        // from the person's own paired computer is theirs.
+        spec.asks = self.hub.is_friend(run_id);
+        let vault = self.provider_vault.lock().unwrap().clone();
+        provider_env_into(
+            &mut spec,
+            &self.store.lock().unwrap(),
+            vault.as_ref(),
+            agent,
+        );
+        spec.setup_tools = self.hub.run_setup_tools(run_id);
         let shaped = self.session_identity(
             thread_id,
             agent,
@@ -2993,7 +2998,8 @@ impl Live {
         let (launches, strict) = if identity == run_id {
             (launches, strict)
         } else {
-            self.connector_launches(agent, thread_id, &identity, depth, mate)
+            // The identity is not the turn's run id: its scope takes the turn's read only, not flags it never had.
+            self.connector_launches(agent, thread_id, &identity, depth, mate, read_only)
         };
         let mut unclaimed =
             Unclaimed((identity != run_id).then(|| (self.as_ref(), identity.clone())));
@@ -3691,6 +3697,9 @@ impl Live {
     /// The person's connectors this run gets (Settings > Connectors): for this agent, its teammate's own switches when the
     /// thread is a teammate's, none for a delegated run unless the connector allows sub-agents; and whether only Nova's
     /// list loads. Each is a `seqd connector-run` line that names secrets, never holds them.
+    /// The connectors and the thread's own tools a run launches with. `read_only` is the turn's effective read only
+    /// (its Pilot's own, its plan turn's or its being outside a coding thread), decided before this call: the scope
+    /// must not read it off `run_id`, which may be a warm session's identity, not the turn's run.
     fn connector_launches(
         &self,
         agent: &str,
@@ -3698,6 +3707,7 @@ impl Live {
         run_id: &str,
         depth: u32,
         mate: Option<&str>,
+        read_only: bool,
     ) -> (Vec<sequence_core::connectors::Launch>, bool) {
         let s = self.store.lock().unwrap();
         let all = s.connectors().unwrap_or_default();
@@ -3742,7 +3752,7 @@ impl Live {
             target,
             &pilot,
             s.db_path().as_deref(),
-            self.hub.run_read_only(run_id),
+            read_only,
             self.hub.run_on_its_own(run_id),
             Some((&socket, run_id)),
         );
@@ -6905,17 +6915,25 @@ impl Harness for AppHarness {
             .await
             .unwrap_or(false)
         };
+        // A read only run (a read only Pilot's, a plan turn's or a run outside a coding thread's) is told so, and
+        // keeps no browser, screen or tool asks: a click or keystroke asks nothing and is a real mutation.
+        let read_only = self.0.hub.run_read_only(&caller.run_id)
+            || self.0.hub.run_codes_elsewhere(&caller.run_id);
         // A tool the person has not switched on can still be asked for, and a yes turns it on
         // for this run (`request_tools`), so the list stays lean until an agent needs one.
-        let (browser, computer, ask_tools) = tool_caps(
-            switches,
-            (
-                self.0.hub.run_tool_on(&caller.run_id, "browser"),
-                self.0.hub.run_tool_on(&caller.run_id, "computer"),
-            ),
-            crate::browser::chrome::ChromeDriver::available(),
-            self.0.computer.get().is_some(),
-        );
+        let (browser, computer, ask_tools) = if read_only {
+            (false, false, false)
+        } else {
+            tool_caps(
+                switches,
+                (
+                    self.0.hub.run_tool_on(&caller.run_id, "browser"),
+                    self.0.hub.run_tool_on(&caller.run_id, "computer"),
+                ),
+                crate::browser::chrome::ChromeDriver::available(),
+                self.0.computer.get().is_some(),
+            )
+        };
         // A teammate's direct message reads the workspace and nothing else (UI wave 2 slice 10).
         let dm = mapped_run_thread(&self.0.runs, &caller.run_id)
             .ok()
@@ -6942,6 +6960,7 @@ impl Harness for AppHarness {
             team,
             brain,
             corpus,
+            read_only,
         }
     }
 
@@ -10106,7 +10125,7 @@ mod tests {
             (dm, member)
         };
         let here = |thread: i64| {
-            let (launches, _) = live.connector_launches("claude", thread, "run-t", 0, None);
+            let (launches, _) = live.connector_launches("claude", thread, "run-t", 0, None, false);
             let l = launches
                 .iter()
                 .find(|l| l.name == sequence_core::threadtools::SERVER)
@@ -10117,6 +10136,35 @@ mod tests {
         };
         assert!(here(dm), "a DM run's steps show in the DM");
         assert!(!here(member), "a member run acts in its channel");
+    }
+
+    /// The thread scope a run launches with says the run's effective read only (a read only Pilot's, a plan turn's
+    /// or a run outside a coding thread's), decided before the launches are built: a warm chat session's identity is
+    /// not the turn's run id, so the caller passes it rather than the scope reading flags off the wrong id.
+    #[tokio::test]
+    async fn a_read_only_runs_thread_scope_is_marked_at_launch() {
+        let dir = scratch("thread-scope-read-only");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let marked = |read_only: bool| {
+            let (launches, _) =
+                live.connector_launches("claude", thread, "run-t", 0, None, read_only);
+            launches
+                .iter()
+                .find(|l| l.name == sequence_core::threadtools::SERVER)
+                .expect("the thread's own tools")
+                .env
+                .iter()
+                .any(|(k, v)| k == sequence_core::threadtools::ENV_READ_ONLY && v == "1")
+        };
+        assert!(marked(true), "a read only run's thread scope is read only");
+        assert!(!marked(false), "a writable run's scope stays writable");
     }
 
     /// Gmail and Drive reach Pilots through the agent's own connectors. A row an older build installed for one of them
@@ -10148,7 +10196,7 @@ mod tests {
             }
             s.create_thread("t", "claude", None).unwrap()
         };
-        let (got, _) = live.connector_launches("claude", thread, "run-t", 0, None);
+        let (got, _) = live.connector_launches("claude", thread, "run-t", 0, None, false);
         let names: Vec<&str> = got
             .iter()
             .map(|l| l.name.as_str())
@@ -10180,7 +10228,7 @@ mod tests {
             s.put_connector(&c).unwrap();
             s.create_thread("t", "claude", None).unwrap()
         };
-        let (before, _) = live.connector_launches("claude", thread, "run-t", 0, None);
+        let (before, _) = live.connector_launches("claude", thread, "run-t", 0, None, false);
         assert!(before.iter().any(|l| l.name == "seqc_gh"));
         live.store
             .lock()
@@ -10190,7 +10238,7 @@ mod tests {
                 &json!({"tools_enabled": {"c-gh": false, "browser": true}}),
             )
             .unwrap();
-        let (after, _) = live.connector_launches("claude", thread, "run-t", 0, None);
+        let (after, _) = live.connector_launches("claude", thread, "run-t", 0, None, false);
         assert!(!after.iter().any(|l| l.name == "seqc_gh"));
 
         live.runs.lock().unwrap().insert("run-t".into(), thread);
@@ -15148,6 +15196,58 @@ first ask"
         assert!(mate.teammate, "{mate:?}");
         // A run the app does not know is told nothing extra.
         assert!(!h.caps(&at("caps-unknown")).await.teammate);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A read only run (a read only Pilot's, a plan turn's or a run outside a coding thread's) is told so in its
+    /// caps: the `seq` server then serves it reads only (`Caps::read_only`), and it gets no browser, screen or
+    /// `request_tools` — browser actions that ask nothing (typing, same-domain clicks) are real mutations. A run the
+    /// hub does not mark keeps what the person switched on.
+    #[tokio::test]
+    async fn a_read_only_run_is_told_so_and_gets_no_browser_screen_or_asks() {
+        let dir = scratch("run-caps-ro");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        for run in ["ro-pilot", "ro-plan", "ro-chat", "ro-plain"] {
+            live.runs.lock().unwrap().insert(run.into(), thread);
+        }
+        live.hub.set_run_pilot("ro-pilot", true, &[]);
+        live.hub.set_run_plan("ro-plan");
+        live.hub.set_run_codes_elsewhere("ro-chat");
+        // The tools switched on: a read only run is still told no browser, no screen and nothing to ask for.
+        seq_mcp::ToolSwitches {
+            browser: true,
+            computer: true,
+        }
+        .save(&live.data.join(seq_mcp::TOOL_SWITCHES_FILE))
+        .unwrap();
+        let h = AppHarness(live.clone());
+        let at = |run: &str| Caller {
+            run_id: run.into(),
+            depth: 0,
+        };
+        for run in ["ro-pilot", "ro-plan", "ro-chat"] {
+            let caps = h.caps(&at(run)).await;
+            assert!(caps.read_only, "{run}: {caps:?}");
+            assert!(
+                !caps.browser && !caps.computer && !caps.ask_tools,
+                "{run}: {caps:?}"
+            );
+        }
+        let plain = h.caps(&at("ro-plain")).await;
+        assert!(!plain.read_only, "{plain:?}");
+        assert_eq!(
+            plain.browser,
+            crate::browser::chrome::ChromeDriver::available(),
+            "{plain:?}"
+        );
+        assert_eq!(plain.computer, live.computer.get().is_some(), "{plain:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -21676,7 +21776,8 @@ for line in sys.stdin:
         live.store.lock().unwrap().put_connector(&c).unwrap();
         for (agent, searched) in [("claude", false), ("codex", true)] {
             let thread = thread_of(live, agent);
-            let (launches, _) = live.connector_launches(agent, thread, "run-search", 0, None);
+            let (launches, _) =
+                live.connector_launches(agent, thread, "run-search", 0, None, false);
             let l = launches
                 .iter()
                 .find(|l| l.args.contains(&"c-mail".to_string()));
@@ -21729,7 +21830,7 @@ for line in sys.stdin:
         // The private config each run writes for Claude (its connectors beside `seq`), and its connector entries.
         let config = |run: &str| -> Value {
             assert!(live.activate_run(run, thread));
-            let (mut launches, _) = live.connector_launches("claude", thread, run, 0, None);
+            let (mut launches, _) = live.connector_launches("claude", thread, run, 0, None, false);
             scope_connector_launches(&mut launches, &live.seqd, |id| {
                 live.connector_secret_for(run, id)
             });

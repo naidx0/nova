@@ -28,7 +28,7 @@ async fn rev_a_send_pill_turned_off_mid_run_refuses_the_running_wrappers_next_se
     assert!(live.activate_run(run, thread));
     live.hub.set_run_mode(run, Mode::Skip);
     // The run's Gmail wrapper as launched, while Send was on.
-    let (launches, _) = live.connector_launches("claude", thread, run, 0, None);
+    let (launches, _) = live.connector_launches("claude", thread, run, 0, None, false);
     let args = launches
         .iter()
         .find(|l| l.name == "seqc_gmail")

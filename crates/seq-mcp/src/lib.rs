@@ -38,6 +38,7 @@ use async_trait::async_trait;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler};
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -350,6 +351,11 @@ pub struct Caps {
     /// `corpus`. A call from anywhere else is answered `unavailable`, in code.
     #[serde(default)]
     pub corpus: bool,
+    /// The run only reads (a read only Pilot's, a plan turn's or a run outside a coding thread's): it lists and makes
+    /// the reads, its own output (`show`, `artifact`) and delegation (`delegate`, `await`, `thread_message`) only;
+    /// every other call is refused in code, listed or not (`sequence_core::approval::seq_call_read` is the boundary).
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 /// The file a host keeps its [`ToolSwitches`] in, under its data folder.
@@ -444,6 +450,19 @@ pub fn lists(tool: &str, depth: u32, max_depth: u32, caps: Caps) -> bool {
             && (tool == "workspace"
                 || (tool == "teammate_memory" && caps.teammate)
                 || (matches!(tool, "delegate" | "await") && depth < max_depth));
+    }
+    // A read only run lists no tool whose calls are all writes — the deferred `browser_*` tools and the
+    // `find_tools`/`use_tool` pair that stands in for them are a browser's, so none list where there is no
+    // browser to give them (the caps turn `browser` off on a read only run; a launch scope says it too).
+    if caps.read_only
+        && (tool.starts_with("browser_")
+            || matches!(
+                tool,
+                sequence_core::toolsearch::FIND | sequence_core::toolsearch::USE
+            )
+            || sequence_core::approval::SEQ_ONLY_WRITES.contains(&tool))
+    {
+        return false;
     }
     match tool {
         "delegate" | "await" | "thread" | "handoff" | "inbox" => depth < max_depth,
@@ -1632,17 +1651,23 @@ fn thread_serves(name: &str, seq_has: bool, read_only: bool) -> bool {
 /// environment notice ([`run_instructions`]) both read, so the notice never names a tool the run lacks.
 pub fn served_names(depth: u32, max_depth: u32, caps: Caps, thread: Option<bool>) -> Vec<String> {
     let own = HarnessServer::tool_router();
+    // The launch scope's read only restricts the run's own tools too — the one effective restriction
+    // `call_tool` enforces (`thread_read_only`), whatever of caps or scope says it.
+    let caps = Caps {
+        read_only: caps.read_only || thread.unwrap_or(false),
+        ..caps
+    };
     let mut names: Vec<String> = own
         .list_all()
         .into_iter()
         .map(|t| t.name.to_string())
         .filter(|n| lists(n, depth, max_depth, caps))
         .collect();
-    if let Some(read_only) = thread {
+    if thread.is_some() {
         names.extend(
             thread::ThreadServer::all_tool_names()
                 .into_iter()
-                .filter(|n| thread_serves(n, own.has_route(n), read_only)),
+                .filter(|n| thread_serves(n, own.has_route(n), caps.read_only)),
         );
     }
     // Lane C1: a run that has the browser's tools lists the toolsearch pair instead; the deferred tools stay
@@ -1656,6 +1681,50 @@ pub fn served_names(depth: u32, max_depth: u32, caps: Caps, thread: Option<bool>
     names
 }
 
+/// What a read only listing says of a tool that also writes (the tool stays listed: its reads serve): the read
+/// actions alone, in the description, in `action`'s schema enum and in the properties `keeps` names — the same
+/// line `seq_call_read` draws at the call.
+fn read_only_descriptor(t: &mut rmcp::model::Tool) {
+    let (description, actions, keeps): (&str, &[&str], &[&str]) = match t.name.as_ref() {
+        "memory" => (
+            "Shared memory: search {query?, scope?, limit?}: [{scope, key, body}], best first; query: 3 to 6 keywords.",
+            &["search"],
+            &["action", "query", "scope", "limit"],
+        ),
+        "teammate_memory" => (
+            "Private teammate memory across chats and workspaces. list {scope?}: [{id, scope, text}].",
+            &["list"],
+            &["action", "scope"],
+        ),
+        "team" => (
+            "This shared chat's people, agents and task board. action who: {you, people, agents}; board: [{id, title, by, blocked_by, claim, done}].",
+            &["who", "board"],
+            &["action"],
+        ),
+        "thread" => (
+            "Your sub-agent threads. list: [{thread_id, agent, model, title, status}]; read {thread_id, limit?}: newest lines; message {thread_id, prompt}: new turn, {task_id} for await.",
+            &["list", "read", "message"],
+            &["action", "thread_id", "prompt", "limit"],
+        ),
+        "worktree" => (
+            "A writing sub-agent's own git worktree (await gives its branch): diff: its changes.",
+            &["diff"],
+            &["action", "thread_id"],
+        ),
+        _ => return,
+    };
+    t.description = Some(description.into());
+    if let Some(props) = Arc::make_mut(&mut t.input_schema)
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+    {
+        props.retain(|name, _| keeps.contains(&name.as_str()));
+        if let Some(action) = props.get_mut("action").and_then(Value::as_object_mut) {
+            action.insert("enum".into(), json!(actions));
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct HarnessServer {
     harness: Arc<dyn Harness>,
@@ -1664,9 +1733,10 @@ pub struct HarnessServer {
     tool_router: ToolRouter<Self>,
     /// The thread's own tools (the former `sequence` server, ticket 1053), when this run acts in a thread.
     thread: Option<thread::ThreadServer>,
-    /// Whether this run is a teammate's direct message, once the host has said (a run's DM flag never changes): set at
-    /// the first listing, else asked at the first call, so a DM refuses its unlisted tools in code.
-    dm: Arc<tokio::sync::OnceCell<bool>>,
+    /// The restrictions the host's caps have ever carried (`dm`, `read_only`), kept by [`Self::tightened`]:
+    /// caps are asked again at every call and listing so a tightening lands at once, and a reply that drops a
+    /// restriction it once gave — a failed fetch reports none — cannot loosen the run.
+    restricted: Arc<Mutex<Caps>>,
     /// The host's [`Caps`] as first heard (the `initialize` handshake, else the first listing): the instructions name the
     /// tools that run lists, and they are sent before any listing.
     caps: Arc<tokio::sync::OnceCell<Caps>>,
@@ -1763,7 +1833,7 @@ impl HarnessServer {
             max_depth,
             tool_router: Self::tool_router(),
             thread: None,
-            dm: Arc::default(),
+            restricted: Arc::default(),
             caps: Arc::default(),
         }
     }
@@ -1772,6 +1842,13 @@ impl HarnessServer {
     pub fn with_thread(mut self, thread: thread::ThreadServer) -> Self {
         self.thread = Some(thread);
         self
+    }
+
+    /// The run's effective read only for the merged thread tools: the host's [`Caps`] say it, or the thread scope it
+    /// launched with does. A scope is fixed at launch, and a turn marked read only after that (a fresh plan turn's)
+    /// would otherwise keep writable thread tools.
+    fn thread_read_only(&self, caps: &Caps) -> bool {
+        caps.read_only || self.thread.as_ref().is_some_and(|t| t.scope.read_only)
     }
 
     /// Every tool this server answers, before any capability filter (`lists`, [`served_names`]): the deferred
@@ -1786,27 +1863,40 @@ impl HarnessServer {
 
     /// The thread server that answers `name`: one of its tools that `seq` lists no tool of its own for (by name, or by
     /// [`THREAD_DUPLICATES`]). `thread_read` is this thread's read; `seq`'s unlisted one of that name is `thread` read.
-    fn thread_for(&self, name: &str) -> Option<&thread::ThreadServer> {
+    /// `read_only` is the run's effective read only ([`Self::thread_read_only`]): it leaves the thread writes out.
+    fn thread_for(&self, name: &str, read_only: bool) -> Option<&thread::ThreadServer> {
         self.thread.as_ref().filter(|t| {
             t.tool_router.has_route(name)
-                && thread_serves(name, self.tool_router.has_route(name), t.scope.read_only)
+                && thread_serves(name, self.tool_router.has_route(name), read_only)
         })
     }
 
-    /// Whether the caller's run is a teammate's direct message (read-only): the flag the host gave at the first listing,
-    /// or asked now when the client called before it listed.
-    async fn is_dm(&self) -> bool {
-        *self
-            .dm
-            .get_or_init(|| async { self.harness.caps(&self.caller).await.dm })
-            .await
+    /// `caps` with every restriction the host has already reported kept: `dm` and `read_only` only ever tighten
+    /// a run — a refresh that drops one it once gave (a failed fetch reports none) cannot loosen it — while the
+    /// rest are grants a later reply may take back.
+    fn tightened(&self, mut caps: Caps) -> Caps {
+        let mut kept = self.restricted.lock().unwrap();
+        kept.dm |= caps.dm;
+        kept.read_only |= caps.read_only;
+        caps.dm = kept.dm;
+        caps.read_only = kept.read_only;
+        caps
+    }
+
+    /// Whether the caller's run is a teammate's direct message: the flag the host has said, kept by
+    /// [`Self::tightened`] (`call_tool` refreshes caps before it dispatches).
+    fn is_dm(&self) -> bool {
+        self.restricted.lock().unwrap().dm
     }
 
     /// The tools this run lists ([`lists`]), asking the host for its [`Caps`] at every listing: a tool switched on
     /// ([`ToolSwitches`]) while this run is open is listed the next time its client asks, with no restart.
     pub async fn listed_tools(&self) -> Vec<rmcp::model::Tool> {
-        let caps = self.harness.caps(&self.caller).await;
-        let _ = self.dm.set(caps.dm);
+        let caps = self.tightened(self.harness.caps(&self.caller).await);
+        // The one effective read only the dispatch enforces (`call_tool`): the caps', or the launch scope's.
+        // The listing draws the same line for this server's own tools and the mixed ones' descriptors.
+        let read_only = self.thread_read_only(&caps);
+        let caps = Caps { read_only, ..caps };
         let thread = self.thread.iter().flat_map(|t| t.tool_router.list_all());
         let mut own: Vec<rmcp::model::Tool> = self
             .tool_router
@@ -1824,9 +1914,16 @@ impl HarnessServer {
         own.into_iter()
             .chain(
                 thread
-                    .filter(|t| self.thread_for(&t.name).is_some())
+                    .filter(|t| self.thread_for(&t.name, read_only).is_some())
                     .map(lean_tool),
             )
+            .map(|mut t| {
+                // A read only run's mixed tools say only the actions it may call.
+                if read_only {
+                    read_only_descriptor(&mut t);
+                }
+                t
+            })
             .collect()
     }
 
@@ -2363,7 +2460,7 @@ impl HarnessServer {
         &self,
         Parameters(a): Parameters<WorkspaceArgs>,
     ) -> Result<CallToolResult, McpError> {
-        if !self.is_dm().await {
+        if !self.is_dm() {
             return err_text("workspace is only for an AI teammate's direct message".into());
         }
         let action = a.action.trim().to_lowercase();
@@ -2641,9 +2738,8 @@ impl ServerHandler for HarnessServer {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::InitializeResult, McpError> {
         context.peer.set_peer_info(request.clone());
-        let caps = self.harness.caps(&self.caller).await;
+        let caps = self.tightened(self.harness.caps(&self.caller).await);
         let _ = self.caps.set(caps);
-        let _ = self.dm.set(caps.dm);
         self.negotiate_initialize(&request)
     }
 
@@ -2665,15 +2761,31 @@ impl ServerHandler for HarnessServer {
         mut request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, McpError> {
+        // A read only run is refused its writes in code, listed or not (`Caps::read_only`, or the thread scope the
+        // run launched with; asked at every call like the other caps): reads, its own output and delegation are all
+        // it keeps. The check runs before either router so the merged thread tools cannot bypass it — and before
+        // the toolsearch rewrite, so `find_tools` and `use_tool` are refused on a read only run like any write.
+        let caps = self.tightened(self.harness.caps(&self.caller).await);
+        let read_only = self.thread_read_only(&caps);
+        if read_only
+            && !sequence_core::approval::seq_call_read(
+                &request.name,
+                &Value::Object(request.arguments.clone().unwrap_or_default()),
+            )
+        {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "This run only reads, so {} did not run.",
+                request.name
+            ))])
+            .into());
+        }
         // Lane C1: while the host has a browser its tools defer behind the toolsearch pair. `use_tool` becomes the
         // call it names, then every check below (thread routing, the dm refusal, the tool's own gate) judges it
         // exactly as if the agent had called the tool directly.
         if request.name == sequence_core::toolsearch::USE {
             let mut params =
                 json!({"name": &*request.name, "arguments": request.arguments.clone()});
-            if self.harness.caps(&self.caller).await.browser
-                && sequence_core::toolsearch::real_call(&mut params)
-            {
+            if caps.browser && sequence_core::toolsearch::real_call(&mut params) {
                 let name = params["name"].as_str().unwrap_or_default().to_string();
                 // use_tool stands for the deferred browser tools alone: a call naming anything else is refused
                 // here, before the tool it names can run.
@@ -2688,12 +2800,11 @@ impl ServerHandler for HarnessServer {
             }
         }
         // A thread tool keeps its own scope (a direct message's thread is read-only there).
-        if let Some(t) = self.thread_for(&request.name) {
+        if let Some(t) = self.thread_for(&request.name, read_only) {
             let tcc = rmcp::handler::server::tool::ToolCallContext::new(t, request, context);
             return t.tool_router.call(tcc).await;
         }
-        let dm = self.is_dm().await;
-        if dm
+        if caps.dm
             && !matches!(
                 &*request.name,
                 "workspace" | "teammate_memory" | "delegate" | "await"
@@ -2706,9 +2817,7 @@ impl ServerHandler for HarnessServer {
             .into());
         }
         // Lane C1: `find_tools` is answered here from the deferred browser cards, never routed.
-        if request.name == sequence_core::toolsearch::FIND
-            && self.harness.caps(&self.caller).await.browser
-        {
+        if request.name == sequence_core::toolsearch::FIND && caps.browser {
             let query = request
                 .arguments
                 .as_ref()
@@ -3274,6 +3383,7 @@ mod tool_count {
             team: false,
             brain: true,
             corpus: true,
+            read_only: false,
         };
         let bytes: usize = super::HarnessServer::tool_router()
             .list_all()
@@ -3304,6 +3414,7 @@ mod tool_count {
             team: false,
             brain: true,
             corpus: true,
+            read_only: false,
         };
         let listed =
             |depth| super::served_names(depth, super::DEFAULT_MAX_DEPTH, full, None).len() as u32;

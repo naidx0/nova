@@ -20,7 +20,7 @@ impl ClientHandler for C {
 /// A host whose capabilities a test sets, and that records every call that reaches it, so a refusal is proven to stop
 /// before the host (nothing written) and a `workspace` call is proven to arrive with its action.
 struct Host {
-    caps: Caps,
+    caps: Mutex<Caps>,
     seen: Arc<Mutex<Vec<String>>>,
 }
 
@@ -29,7 +29,7 @@ impl Host {
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
         (
             Arc::new(Host {
-                caps,
+                caps: Mutex::new(caps),
                 seen: seen.clone(),
             }),
             seen,
@@ -43,7 +43,7 @@ impl Host {
 #[async_trait::async_trait]
 impl Harness for Host {
     async fn caps(&self, _: &Caller) -> Caps {
-        self.caps
+        *self.caps.lock().unwrap()
     }
     async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
         self.saw("approve");
@@ -92,6 +92,17 @@ impl Harness for Host {
     async fn workspace(&self, _: &Caller, a: &WorkspaceArgs) -> Result<Value, HarnessError> {
         self.saw(&format!("workspace:{}", a.action));
         Ok(json!({ "action": a.action, "query": a.query }))
+    }
+    async fn run_search(
+        &self,
+        _: &Caller,
+        _: &str,
+        _: Option<i64>,
+        _: &[sequence_core::runlog::Kind],
+        _: u32,
+    ) -> Result<Vec<sequence_core::runlog::Hit>, HarnessError> {
+        self.saw("run_search");
+        Err(HarnessError::Failed("host".into()))
     }
 }
 
@@ -157,6 +168,7 @@ fn everything(dm: bool) -> Caps {
         team: true,
         brain: true,
         corpus: true,
+        read_only: false,
     }
 }
 
@@ -448,4 +460,43 @@ async fn a_dm_keeps_its_threads_read_only_tools() {
     assert!(ok, "a read answers in the DM");
     let (ok, text) = call(&c, "thread_post", json!({ "text": "hi" })).await;
     assert!(!ok, "a write is refused in the DM: {text}");
+}
+
+/// A caps reply is asked again at every call, and one that fails must only ever tighten: a DM whose next reply
+/// reports nothing (the shape a failed socket fetch answers) still refuses `run_search` before the host, keeps
+/// the read it does serve, and gains the failed reply's read only on top.
+#[tokio::test]
+async fn a_dm_keeps_its_restrictions_when_a_caps_refresh_fails() {
+    let (h, seen) = Host::new(everything(true));
+    let c = client(h.clone(), 0).await;
+    // The DM flag is established at the first listing.
+    assert_eq!(
+        names(&c).await,
+        ["await", "delegate", "teammate_memory", "workspace"]
+    );
+    // What a failed caps fetch answers: read only, and none of the rest.
+    *h.caps.lock().unwrap() = Caps {
+        read_only: true,
+        ..Caps::default()
+    };
+    let (ok, text) = call(&c, "run_search", json!({ "query": "x" })).await;
+    assert!(
+        !ok && text.contains("only reads the workspace or starts work"),
+        "run_search after a failed refresh: {text}"
+    );
+    let (ok, text) = call(
+        &c,
+        "memory",
+        json!({ "action": "write", "scope": "personal", "key": "k", "body": "b" }),
+    )
+    .await;
+    assert!(!ok && text.contains("only reads"), "write after it: {text}");
+    assert!(
+        !seen.lock().unwrap().contains(&"run_search".to_string()),
+        "run_search reached the host: {:?}",
+        seen.lock().unwrap()
+    );
+    // The DM's own read still answers: a kept restriction drops nothing the run may do.
+    let (ok, text) = call(&c, "workspace", json!({ "action": "usage" })).await;
+    assert!(ok, "workspace after a failed refresh: {text}");
 }

@@ -214,14 +214,14 @@ pub const ONLY_READS: &str =
     "This chat only reads, so it did not run: hand the change to a coding thread with the \
 delegate tool.";
 
-/// What a Leave this plan turn is told when its agent asks to change files or run a command ([`WRITE_ASKS`]).
+/// What a Leave this plan turn is told when its agent asks for anything but a read ([`READ_ASKS`]).
 pub const PLAN_ONLY_READS: &str =
     "This is the plan, which only reads, so it did not run: the build starts once the \
 person says yes. Write the plan.";
 
-/// The asks that change files or run a command, case aside: an ACP agent's permission kinds and Claude's tool names. A
-/// run that only reads is refused them by the hub ([`ApprovalHub::request_why`]). Claude and Codex never send them under
-/// their own read-only settings; an ACP agent has no such setting and asks.
+/// The asks that change files or run a command, case aside: an ACP agent's permission kinds, Claude's tool names and
+/// Codex's. A run outside a coding thread is refused them by the hub ([`ApprovalHub::request_why`]), and a setup list
+/// naming one runs Codex outside its read-only sandbox (`seq_providers::codex`): one list for both.
 pub const WRITE_ASKS: &[&str] = &[
     "edit",
     "delete",
@@ -233,9 +233,113 @@ pub const WRITE_ASKS: &[&str] = &[
     "bash",
     "powershell",
     "pwsh",
+    "shell",
+    "exec",
+    "local_shell",
+    "apply_patch",
 ];
 
-/// What a read only Pilot's run is told when a call that changes files is refused, in every mode.
+/// The asks that only read, case aside: ACP's read kinds and the agents' read tools. A read only run (a read only Pilot,
+/// a plan turn) is allowed these and refused every other ask, an unknown one included ([`ApprovalHub::request_why`]),
+/// and a persona reviewer lists only these (`profiles::parse`).
+pub const READ_ASKS: &[&str] = &[
+    "read",
+    "search",
+    "fetch",
+    "think",
+    "grep",
+    "glob",
+    "ls",
+    "notebookread",
+    "webfetch",
+    "websearch",
+];
+
+/// Whether `tool` is a read ([`READ_ASKS`]), case aside.
+pub fn is_read_ask(tool: &str) -> bool {
+    READ_ASKS
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(tool.trim()))
+}
+
+/// The name an ACP permission ask takes when nothing in it classifies it — an `other` or missing kind with no
+/// bound call to name it (`seq_providers::acp`). It is no tool's name: a read only run refuses it like every
+/// name that is not a read, and a run outside a coding thread refuses it like a write ask — an ask that cannot
+/// be classified fails closed.
+pub const UNCLASSIFIED_ASK: &str = "action";
+
+/// The `seq` tools whose every call writes (`Caps::read_only` drops them from the listing and refuses the call);
+/// `browser_*` is refused the same way by its prefix. The tools that also read stay listed and refuse their write
+/// `action`s in [`seq_call_read`].
+pub const SEQ_ONLY_WRITES: &[&str] = &[
+    "bot_create",
+    "computer",
+    "handoff",
+    "memory_write",
+    "request_tools",
+    "thread_archive",
+];
+
+/// Whether a `seq` call is one a read only run may make: every read, the run's own output (`show`, `artifact`,
+/// `workspace`, `chats`, `query_user_brain`, `corpus`, `repo`) and delegation to a child that inherits read only
+/// (`delegate`, `await`, `thread_message`). Anything else — a shared memory write, a worktree write, a board write,
+/// a handoff, the browser or screen, a name nothing serves — is refused. `input` decides the tools that both read
+/// and write, and an action the match does not name is refused, so a tool that grows a write stays refused. The
+/// hub's `mcp__seq__` carve-out and the server's own `call_tool` share this one boundary.
+pub fn seq_call_read(tool: &str, input: &Value) -> bool {
+    let name = tool.strip_prefix("mcp__seq__").unwrap_or(tool);
+    if name.starts_with("browser_") || SEQ_ONLY_WRITES.contains(&name) {
+        return false;
+    }
+    let action = || {
+        input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    match name {
+        "memory" => action().eq_ignore_ascii_case("search"),
+        "teammate_memory" => action().eq_ignore_ascii_case("list"),
+        "team" => ["who", "board"].contains(&action()),
+        "thread" => ["list", "read", "message"].contains(&action()),
+        "worktree" => action() == "diff",
+        // The thread server's reads, which the merged server also serves under `mcp__seq__`.
+        other => [
+            "approve",
+            "artifact",
+            "await",
+            "chats",
+            "corpus",
+            "delegate",
+            "inbox",
+            "memory_query",
+            "memory_read",
+            "query_user_brain",
+            "repo",
+            "run_read",
+            "run_search",
+            "settings_read",
+            "show",
+            "thread_message",
+            "thread_read",
+            "threads",
+            "whereami",
+            "workspace",
+        ]
+        .contains(&other),
+    }
+}
+
+/// Whether a read only run may make this ask: a read, a `seq` call its read-only scope serves
+/// ([`seq_call_read`]; the server refuses the rest in code too, listed or not), or a connector call the app
+/// stamped as a read.
+fn read_only_allows(tool: &str, input: &Value) -> bool {
+    is_read_ask(tool)
+        || (tool.starts_with("mcp__seq__") && seq_call_read(tool, input))
+        || (tool == crate::connectors::APPROVAL_TOOL && input["scope"] == "read")
+}
+
+/// What a read only Pilot's run is told when an ask that is not a read ([`READ_ASKS`]) is refused, in every mode.
 pub const READ_ONLY_PILOT: &str =
     "This Pilot is read only, so it did not run: it may read, search and run the \
 project's checks, never change files. Say what should change instead.";
@@ -884,19 +988,32 @@ impl ApprovalHub {
             .get(run_id)
             .is_some_and(|st| st.plan || st.pilot.as_ref().is_some_and(|e| e.0))
     }
-    /// What a run that only reads is told when its agent asks to write ([`WRITE_ASKS`]); `None` for a run that writes.
-    fn only_reads(&self, run_id: &str) -> Option<&'static str> {
+    /// What a run that only reads is told when its agent asks for `tool`; `None` when the run may make the call. A read
+    /// only run allows only reads ([`read_only_allows`]), so an ask it cannot name fails closed; a run outside a coding
+    /// thread refuses the write asks ([`WRITE_ASKS`]), the `seq` calls its read-only scope does not serve
+    /// ([`seq_call_read`], the one boundary its server enforces at the call) and an ask nothing classified
+    /// ([`UNCLASSIFIED_ASK`]), and keeps its other tools.
+    fn only_reads(&self, run_id: &str, tool: &str, input: &Value) -> Option<&'static str> {
         let states = self.states.lock().unwrap();
         let st = states.get(run_id)?;
-        if st.pilot.as_ref().is_some_and(|e| e.0) {
-            Some(READ_ONLY_PILOT)
+        let why = if st.pilot.as_ref().is_some_and(|e| e.0) {
+            READ_ONLY_PILOT
         } else if st.plan {
-            Some(PLAN_ONLY_READS)
+            PLAN_ONLY_READS
         } else if st.codes_elsewhere {
-            Some(ONLY_READS)
+            // An ask nothing classified ([`UNCLASSIFIED_ASK`]) and a `seq` call its read-only scope does not
+            // serve are refused like a write: the hub and the `seq` server share `seq_call_read`'s boundary.
+            let writes = WRITE_ASKS
+                .iter()
+                .any(|w| w.eq_ignore_ascii_case(tool.trim()));
+            return (writes
+                || tool.trim().eq_ignore_ascii_case(UNCLASSIFIED_ASK)
+                || (tool.starts_with("mcp__seq__") && !seq_call_read(tool, input)))
+            .then_some(ONLY_READS);
         } else {
-            None
-        }
+            return None;
+        };
+        (!read_only_allows(tool, input)).then_some(why)
     }
     /// The run runs as setup `setup` (a profile or teammate), whose `tools` its CLI is told at spawn
     /// ([`run_setup_tools`](Self::run_setup_tools)): the agent's own permission, which the hub does not check again. `None`
@@ -1109,12 +1226,8 @@ impl ApprovalHub {
         }
         let question = VENDOR_ASKS.contains(&tool) || tool == PLAN_EXIT;
         // A run that only reads stays read only on an agent its provider cannot start so (an ACP agent asks instead).
-        if !question
-            && WRITE_ASKS
-                .iter()
-                .any(|w| w.eq_ignore_ascii_case(tool.trim()))
-        {
-            if let Some(why) = self.only_reads(run_id) {
+        if !question {
+            if let Some(why) = self.only_reads(run_id, tool, &input) {
                 return (Decision::Deny, Some(why.into()));
             }
         }
@@ -1845,10 +1958,12 @@ mod tests {
         hub.set_run_pilot("pilot", true, &[]);
         hub.set_run_plan("plan");
         hub.set_run_codes_elsewhere("chat");
+        hub.inherit_run("pilot", "pilot-child");
         hub.inherit_run("plan", "plan-child");
         hub.inherit_run("chat", "chat-child");
         for (run, why) in [
             ("pilot", Some(READ_ONLY_PILOT)),
+            ("pilot-child", Some(READ_ONLY_PILOT)),
             ("plan", Some(PLAN_ONLY_READS)),
             ("plan-child", Some(PLAN_ONLY_READS)),
             ("chat", Some(ONLY_READS)),
@@ -1884,8 +1999,248 @@ mod tests {
             );
             assert_eq!(
                 hub.run_read_only(run),
-                matches!(run, "pilot" | "plan" | "plan-child"),
+                matches!(run, "pilot" | "pilot-child" | "plan" | "plan-child"),
                 "{run}"
+            );
+        }
+        assert!(asks.try_recv().is_err(), "nobody was asked");
+    }
+
+    /// A read only Pilot's run and a plan turn allow only reads and refuse everything else, so an ask the hub cannot
+    /// name fails closed: an ACP title that is a shell under any name, a bare action, a mode switch, an MCP server's
+    /// tool, a connector call that is not a read. Reads still run: ACP's read kinds, the read tools, the harness's own
+    /// tools and a connector's read. Controls: the person's own run runs every call, a run outside a coding thread
+    /// refuses only the write asks (Codex's spellings too), and a friend's run still asks.
+    #[tokio::test]
+    async fn a_read_only_run_allows_only_reads_and_refuses_anything_else() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        for run in ["pilot", "plan", "chat", "own", "friend"] {
+            hub.set_run_mode(run, Mode::Skip);
+        }
+        hub.set_run_pilot("pilot", true, &[]);
+        hub.set_run_plan("plan");
+        hub.set_run_codes_elsewhere("chat");
+        hub.set_run_peer("friend", Mode::Skip);
+        let connector = |scope: &str| json!({"connector": "c1", "tool": "x", "scope": scope});
+        let mut not_reads: Vec<(&str, Value)> = [
+            "pwsh -NoProfile -c Remove-Item x",
+            "powershell.exe",
+            "pwsh.exe",
+            r"C:\Program Files\PowerShell\7\pwsh.exe",
+            "cmd",
+            "sh",
+            "zsh",
+            "wt",
+            "mcp__github__create_issue",
+            "action",
+            "switchmode",
+            "other",
+            "Skill",
+            REQUEST_TOOLS,
+            crate::connectors::APPROVAL_TOOL,
+            // An unknown seq name fails closed: the carve-out names the reads (`seq_call_read`), it is no longer
+            // a prefix trust (this used to sit in `reads` under it).
+            "mcp__seq__memory_notes",
+        ]
+        .into_iter()
+        .map(|t| (t, json!({})))
+        .collect();
+        not_reads.push((crate::connectors::APPROVAL_TOOL, connector("send")));
+        let mut reads: Vec<(&str, Value)> = [
+            "read",
+            "search",
+            "fetch",
+            "think",
+            "Read",
+            "GREP",
+            "Glob",
+            "LS",
+            "WebFetch",
+            "WebSearch",
+            "mcp__seq__inbox",
+        ]
+        .into_iter()
+        .map(|t| (t, json!({})))
+        .collect();
+        reads.push((crate::connectors::APPROVAL_TOOL, connector("read")));
+        for (run, why) in [("pilot", READ_ONLY_PILOT), ("plan", PLAN_ONLY_READS)] {
+            for (tool, input) in &not_reads {
+                assert_eq!(
+                    hub.request_why(run, tool, input.clone()).await,
+                    (Decision::Deny, Some(why.to_string())),
+                    "{run} {tool} {input}"
+                );
+            }
+            for (tool, input) in &reads {
+                assert_eq!(
+                    hub.request_why(run, tool, input.clone()).await,
+                    (Decision::Allow, None),
+                    "{run} {tool} {input}"
+                );
+            }
+        }
+        for (tool, input) in not_reads.iter().chain(&reads) {
+            assert_eq!(
+                hub.request_why("own", tool, input.clone()).await,
+                (Decision::Allow, None),
+                "own {tool}"
+            );
+        }
+        for tool in ["apply_patch", "shell", "exec", "local_shell", "Bash"] {
+            assert_eq!(
+                hub.request_why("chat", tool, json!({})).await,
+                (Decision::Deny, Some(ONLY_READS.to_string())),
+                "chat {tool}"
+            );
+        }
+        // An ask nothing classified and a `seq` call the read-only scope does not serve are refused on a run
+        // outside a coding thread too — the hub and the server share `seq_call_read`'s boundary.
+        for (tool, input) in [
+            ("action", json!({})),
+            ("mcp__seq__tickets_create", json!({})),
+            ("mcp__seq__thread_post", json!({})),
+            ("mcp__seq__browser_open", json!({})),
+            ("mcp__seq__handoff", json!({})),
+            ("mcp__seq__memory", json!({"action": "write", "key": "k"})),
+            (
+                "mcp__seq__worktree",
+                json!({"action": "commit", "thread_id": 1}),
+            ),
+        ] {
+            assert_eq!(
+                hub.request_why("chat", tool, input.clone()).await,
+                (Decision::Deny, Some(ONLY_READS.to_string())),
+                "chat {tool} {input}"
+            );
+        }
+        for tool in ["cmd", "mcp__github__create_issue", "Read"] {
+            assert_eq!(
+                hub.request_why("chat", tool, json!({})).await,
+                (Decision::Allow, None),
+                "chat {tool}"
+            );
+        }
+        // The seq reads a run outside a coding thread may make still ask through: `seq_call_read` serves them.
+        for (tool, input) in [
+            ("mcp__seq__inbox", json!({})),
+            ("mcp__seq__show", json!({"kind": "stats"})),
+            ("mcp__seq__memory", json!({"action": "search"})),
+            ("mcp__seq__thread", json!({"action": "message"})),
+            ("mcp__seq__delegate", json!({"agent": "codex"})),
+        ] {
+            assert_eq!(
+                hub.request_why("chat", tool, input.clone()).await,
+                (Decision::Allow, None),
+                "chat {tool} {input}"
+            );
+        }
+        assert!(asks.try_recv().is_err(), "nobody was asked");
+        let h = hub.clone();
+        let t = tokio::spawn(async move { h.request_why("friend", "cmd", json!({})).await });
+        let ask = asks.recv().await.expect("a friend's run asks");
+        assert_eq!(ask.run_id, "friend");
+        hub.respond(&ask.id, Decision::Allow);
+        assert_eq!(t.await.unwrap().0, Decision::Allow);
+    }
+
+    /// The `mcp__seq__` carve-out on a read only run names the same calls the `seq` server itself serves it
+    /// (`seq_call_read`, `Caps::read_only`): reads, the run's own output (`show`, `artifact`) and delegation to a
+    /// child that inherits read only (`delegate`, `await`, `thread_message`). Every other name — a write, a write
+    /// action of a tool that also reads, an unknown seq name — is refused, and a run outside a coding thread keeps
+    /// its post (`mcp__seq__thread_post` reaches the thread server, whose own scope decides). Controls: the person's
+    /// own run is untouched.
+    #[tokio::test]
+    async fn a_read_only_run_keeps_only_the_seq_reads() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        for run in ["ro", "own"] {
+            hub.set_run_mode(run, Mode::Skip);
+        }
+        hub.set_run_pilot("ro", true, &[]);
+        for (tool, input) in [
+            // Durable writes, each refused: shared memory, a teammate's memory, the repo's worktree,
+            // other runs' threads, another agent's queue, the board, a new Pilot, the screen and browser,
+            // asking for more tools, and a seq name nothing serves.
+            ("mcp__seq__memory_write", json!({})),
+            ("mcp__seq__memory", json!({"action": "write"})),
+            ("mcp__seq__teammate_memory", json!({"action": "add"})),
+            ("mcp__seq__teammate_memory", json!({"action": "remove"})),
+            ("mcp__seq__worktree", json!({"action": "commit"})),
+            ("mcp__seq__worktree", json!({"action": "merge"})),
+            ("mcp__seq__worktree", json!({"action": "discard"})),
+            ("mcp__seq__thread", json!({"action": "archive"})),
+            ("mcp__seq__thread", json!({"action": "stop"})),
+            ("mcp__seq__thread_archive", json!({})),
+            ("mcp__seq__handoff", json!({})),
+            ("mcp__seq__team", json!({"action": "add"})),
+            ("mcp__seq__team", json!({"action": "claim"})),
+            ("mcp__seq__team", json!({"action": "release"})),
+            ("mcp__seq__team", json!({"action": "done"})),
+            ("mcp__seq__team", json!({"action": "handoff"})),
+            ("mcp__seq__bot_create", json!({})),
+            ("mcp__seq__computer", json!({})),
+            ("mcp__seq__browser_open", json!({})),
+            ("mcp__seq__request_tools", json!({})),
+            ("mcp__seq__thread_post", json!({})),
+            ("mcp__seq__thread_child", json!({})),
+            ("mcp__seq__settings_change", json!({})),
+            ("mcp__seq__goal_set", json!({})),
+            ("mcp__seq__tickets_create", json!({})),
+            ("mcp__seq__approval_ask", json!({})),
+            ("mcp__seq__agent_spawn", json!({})),
+            ("mcp__seq__memory_notes", json!({})),
+        ] {
+            assert_eq!(
+                hub.request_why("ro", tool, input).await,
+                (Decision::Deny, Some(READ_ONLY_PILOT.to_string())),
+                "ro {tool}"
+            );
+        }
+        for (tool, input) in [
+            ("mcp__seq__memory", json!({"action": "search"})),
+            ("mcp__seq__memory_read", json!({})),
+            ("mcp__seq__teammate_memory", json!({"action": "list"})),
+            ("mcp__seq__worktree", json!({"action": "diff"})),
+            ("mcp__seq__thread", json!({"action": "list"})),
+            ("mcp__seq__thread", json!({"action": "read"})),
+            ("mcp__seq__thread", json!({"action": "message"})),
+            ("mcp__seq__thread_read", json!({})),
+            ("mcp__seq__thread_message", json!({})),
+            ("mcp__seq__threads", json!({})),
+            ("mcp__seq__delegate", json!({})),
+            ("mcp__seq__await", json!({})),
+            ("mcp__seq__inbox", json!({})),
+            ("mcp__seq__run_search", json!({})),
+            ("mcp__seq__run_read", json!({})),
+            ("mcp__seq__team", json!({"action": "who"})),
+            ("mcp__seq__team", json!({"action": "board"})),
+            ("mcp__seq__show", json!({})),
+            ("mcp__seq__artifact", json!({})),
+            ("mcp__seq__workspace", json!({})),
+            ("mcp__seq__chats", json!({})),
+            ("mcp__seq__query_user_brain", json!({})),
+            ("mcp__seq__corpus", json!({})),
+            ("mcp__seq__repo", json!({})),
+            ("mcp__seq__approve", json!({})),
+            ("mcp__seq__whereami", json!({})),
+            ("mcp__seq__settings_read", json!({})),
+            ("mcp__seq__memory_query", json!({})),
+        ] {
+            assert_eq!(
+                hub.request_why("ro", tool, input).await,
+                (Decision::Allow, None),
+                "ro {tool}"
+            );
+        }
+        // An ordinary run is untouched.
+        for tool in [
+            "mcp__seq__memory_write",
+            "mcp__seq__handoff",
+            "mcp__seq__thread_post",
+        ] {
+            assert_eq!(
+                hub.request_why("own", tool, json!({})).await,
+                (Decision::Allow, None),
+                "own {tool}"
             );
         }
         assert!(asks.try_recv().is_err(), "nobody was asked");
