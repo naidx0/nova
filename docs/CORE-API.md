@@ -4551,7 +4551,8 @@ checks them against the file's hash and keeps them (`HostSession::take_file`), a
 `done: true` at once. `host_move_team { team }` answers `{ ok: true }` when the computer can take a team on its own
 (asked as prepare is, the risk notice included), and `host_move_team { team, part, parts, data }` carries the team's
 chain as JSON in the same pieces, answering `{ ok: true, done }`: at the last piece it keeps the chain when it verifies
-whole, names that computer the team's owner, and is the chain it holds or ahead of it. The answering computer buffers parts of at most four chats at once (a file counts as its chat) and refuses past that. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
+whole, names that computer the team's owner, and is the chain it holds or ahead of it. The answering computer buffers parts of at most four chats or teams at once (a file counts as its chat, each team on its
+own) and refuses past that. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
 roster snapshot included, fits in the parts (at most 1024) and that the owner's files it keeps come to at most 256 MiB
 (what a host keeps of one chat in memory), and prepare is asked (a refusal of any changes nothing), then, while the move
 is still due to that computer, the old host logs `move_host` (with the `addr` prepare answered, else the last one that

@@ -1971,3 +1971,24 @@ fn a_team_too_large_to_move_stays_where_it_runs() {
     let rename = json!({ "op": "rename", "name": "Acme Inc" });
     r.laptop.with(|m| m.team_op(&rename, now)).unwrap();
 }
+
+/// Every team whose chain is on its way here counts on its own toward the chats buffered at once: a fifth team's part
+/// is refused while four teams wait for theirs.
+#[test]
+fn teams_on_their_way_here_each_count_toward_the_buffered_moves() {
+    let r = Rig::new();
+    let part = |tid: &str| {
+        let args = json!({ "team": tid, "part": 0, "parts": 2, "data": "[" });
+        answer(&r.home, TEAM, &args).unwrap()
+    };
+    for tid in ["t0", "t1", "t2", "t3"] {
+        assert_eq!(part(tid).unwrap()["done"], false, "{tid}");
+    }
+    let fifth = part("t4");
+    assert!(fifth.is_err(), "{fifth:?}");
+    assert_eq!(
+        part("t0").unwrap()["done"],
+        false,
+        "a team already on its way goes on"
+    );
+}

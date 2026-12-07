@@ -66,7 +66,7 @@ const MAX_FILES: u64 = if cfg!(test) {
 const PART: usize = if cfg!(test) { 4 * 1024 } else { 128 * 1024 };
 /// Most parts one save may have (a chat's save is a few MiB at most).
 const MAX_PARTS: usize = if cfg!(test) { 32 } else { 1024 };
-/// Most chats whose parts this computer buffers at once (a file's key is its chat's, before the slash).
+/// Most chats and teams whose parts this computer buffers at once ([`taking_chat`]).
 const MAX_TAKING_CHATS: usize = 4;
 /// How often the pump looks for a move due, and how long a move that failed waits to be tried again.
 const EVERY_MS: i64 = 10_000;
@@ -105,7 +105,12 @@ struct Bundle {
 #[derive(Default)]
 pub(crate) struct Taking(HashMap<String, Vec<Option<String>>>);
 
+/// The move a key's parts count toward: a chat, a file of it (`chat/hash`) counting as its chat, or a team on its own
+/// (`/team/id`: a chat id has no slash, so the two never meet).
 fn taking_chat(key: &str) -> &str {
+    if key.starts_with('/') {
+        return key;
+    }
     key.split_once('/').map_or(key, |(chat, _)| chat)
 }
 
@@ -680,7 +685,7 @@ impl Machine {
         if args.get("data").is_none() {
             return Ok(json!({ "ok": true }));
         }
-        let Some(text) = self.taking.put(&format!("team/{tid}"), args)? else {
+        let Some(text) = self.taking.put(&format!("/team/{tid}"), args)? else {
             return Ok(json!({ "ok": true, "done": false }));
         };
         let entries: Vec<Signed> = crate::json_from_str(&text)
