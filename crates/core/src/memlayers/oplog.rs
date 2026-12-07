@@ -2729,4 +2729,6 @@ impl Store {
 #[cfg(test)]
 mod heads_tests;
 #[cfg(test)]
+mod sweep_tests;
+#[cfg(test)]
 mod threads_tests;
