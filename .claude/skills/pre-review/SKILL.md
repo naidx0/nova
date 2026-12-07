@@ -90,8 +90,9 @@ Ask: would my test fail if the app's real entry point skipped my fix?
 ## 7. Lint traps only CI catches
 
 Nobody runs clippy on the Mac, and each trap below cost a CI round trip of about 20 minutes.
-`node scripts/lint-traps.mjs` finds the first six in the lines your diff adds; the pre-push hook runs it as advice
-(`--strict` exits 1). Read its output and fix what it lists before you push.
+`node scripts/lint-traps.mjs` finds all but the last in the lines your diff adds; the pre-push hook runs it as advice
+(`--strict` exits 1). Read its output and fix what it lists before you push. `--base <ref> --head <sha>` replays one
+commit of an old pull request.
 
 - A function reaching 8 parameters (`too_many_arguments`): a struct, or `#[allow(clippy::too_many_arguments)]`
   directly above, as the file's neighbours do. #302, #304.
@@ -100,8 +101,18 @@ Nobody runs clippy on the Mac, and each trap below cost a CI round trip of about
 - A `MutexGuard` in scope at an `.await` (`await_holding_lock`): copy the value out or close a `{ }` block around the
   guard. `drop(guard)` before the await does not satisfy clippy. #298.
 - `gpui::ScrollWheelEvent` is deprecated: `gpui::ScrollEvent`. #293.
-- A `#[cfg(test)]` item above a region that a source-scanning test slices up to the first `#[cfg(test)]` (for example
-  `dm_panel_lines`): move it below or into the tests module. #307.
+- An item after a module's first `#[cfg(test)] mod tests { }` (`items_after_test_module`), a `#[cfg(test)]` helper
+  too: move it above the tests. A `mod`, a macro, `#[test]` or a crate's derive after it lets clippy pass. #307.
+- `x % 3 == 0` (or `!= 0`) on an unsigned value (`manual_is_multiple_of`): `x.is_multiple_of(3)`. Clippy lints only a
+  type it is sure of (a parameter, a typed `let`, a cast), so the scan flags only a name the file types unsigned; a
+  loop variable passes. Clippy's nightly stopped linting literal divisors (rust-clippy #16585); stable still does. #315.
+- A type clippy scores over 250 (`type_complexity`): each path, tuple or slice costs 10 per level of nesting, a
+  `dyn Trait` 20, a fn pointer 50, so `RefCell<Vec<Box<dyn Fn(u64, &mut App)>>>` is 281. Name a part with `type`.
+  An alias is not scored, nor an async fn's return or a trait impl's signature. #307.
+- A `#[cfg(test)]` above the file's first one when a source-scanning test reads it only up to there: the code below
+  drops out of the scan. The scan finds those tests itself (`find`, `split(..).next()` or `split_once` on
+  `"#[cfg(test)]"`, in a fn that walks a folder or names the file), so `glide`, `decision_buttons` and `one_detector`
+  count, not just `dm_panel_lines`. Move it below the first one or into the tests module. #307.
 - Windows-only code that does not compile on Windows (a nested fn used outside its scope, a `cfg(windows)` import
   unused elsewhere). The scan cannot see this one: read every `#[cfg(windows)]` block in the diff as the compiler would,
   name each item it uses and where that item is defined. #292.
