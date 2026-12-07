@@ -245,6 +245,52 @@ fn plain(e: &str) -> String {
     said.into()
 }
 
+/// The line the team's owner reads for a teammate still behind the team's move to another of their computers.
+pub fn behind_words(name: &str) -> String {
+    format!("{name} hasn't caught up with this team. Send a new code.")
+}
+
+/// The person's team and its people still behind its last move, once that move's hand-over has ended: its name and
+/// them, `None` when nobody is.
+fn behind(cx: &mut App) -> Option<(String, Vec<nova_data::peers::Behind>)> {
+    if let Some(staged) = TEAM.with(|t| t.borrow_mut().take()) {
+        state(cx).team = Some(staged);
+    }
+    let (view, now) = match nova_data::api(cx) {
+        Some(api) => (api.team_view().ok().flatten()?, nova_data::seq_shell::peers::commands::now_ms()),
+        None => state(cx).team.clone()?,
+    };
+    let people = nova_data::peers::behind_in(&view, now);
+    let name = view["name"].as_str().unwrap_or_default();
+    (!people.is_empty()).then(|| (clean(name, view["id"].as_str().unwrap_or_default()), people))
+}
+
+/// A new team code for a teammate behind, with their role: redeemed, it brings them the team as it is now.
+fn do_new_code(b: &nova_data::peers::Behind, cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return sample_act(format!("team code {}", b.role), cx) };
+    match api.team_invite(b.role.clone()) {
+        Ok(made) => {
+            let code = made["code"].as_str().unwrap_or_default().to_string();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
+            overlays::toast(Toast::done("Code copied").detail(format!("Send it to {}.", b.name)), cx);
+        }
+        Err(e) => bad("Could not make a code", plain(&e), cx),
+    }
+}
+
+/// The team's section: one line for each teammate behind, and New code beside it.
+fn behind_el(team: &str, people: &[nova_data::peers::Behind], cx: &App) -> Div {
+    let mut sec = open_section(team.to_string(), None, cx).debug_selector(|| "team-behind".into());
+    for (i, b) in people.iter().enumerate() {
+        let who = b.clone();
+        let code = div().debug_selector(move || format!("team-behind-code-{i}")).flex_none().child(
+            Button::setting(gpui::ElementId::Name(format!("team-behind-code-btn-{i}").into()), "New code", ButtonKind::Secondary).on_click(move |_, _, cx| do_new_code(&who, cx)),
+        );
+        sec = sec.child(entry(format!("team-behind-{i}"), None, behind_words(&b.name), Some(code), cx));
+    }
+    sec
+}
+
 /// Team on Personal: why nobody is invited to it, and what to do instead (its button is New workspace).
 pub const PERSONAL: &str = "Personal is only yours. To work with others, make a workspace.";
 
@@ -309,6 +355,8 @@ struct State {
     person: Option<(String, String)>,
     /// What the page asks once before it acts, drawn where it was pressed.
     ask: Option<Ask>,
+    /// Scenes: the person's team (`Api::team_view`) as staged, and the time it is read at.
+    team: Option<(nova_data::serde_json::Value, i64)>,
 }
 
 /// An act Team asks about once before it acts: take a member out (the workspace, their id), or leave the workspace.
@@ -334,6 +382,8 @@ thread_local! {
     static PERSON: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// Scenes: what the page asks about.
     static ASK: std::cell::RefCell<Option<Ask>> = const { std::cell::RefCell::new(None) };
+    /// Scenes: the person's team, as `Api::team_view` gives it, and the time it is read at.
+    static TEAM: std::cell::RefCell<Option<(nova_data::serde_json::Value, i64)>> = const { std::cell::RefCell::new(None) };
     /// Scenes: the member whose role menu opens once their row has drawn, and the frames left to try.
     static ROLE_MENU: std::cell::RefCell<Option<(String, u8)>> = const { std::cell::RefCell::new(None) };
 }
@@ -356,6 +406,23 @@ pub fn stage_person(id: &str) {
     PERSON.with(|p| *p.borrow_mut() = Some(id.to_string()));
 }
 
+/// Scenes: the person runs team `view` (as `Api::team_view` gives it), read at `now`.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_team(view: nova_data::serde_json::Value, now: i64) {
+    TEAM.with(|t| *t.borrow_mut() = Some((view, now)));
+}
+
+/// Scenes: a team the person moved to another of their computers, its hand-over over: Bo never caught up, Cy did.
+#[cfg(any(test, feature = "catalog"))]
+pub fn behind_sample() -> (nova_data::serde_json::Value, i64) {
+    let view = nova_data::serde_json::json!({ "id": "acme", "name": "Harbor crew", "me": "owner", "hand_over_ends_at": 1_000,
+        "people": [
+            { "key": "a1", "name": "You", "role": "owner", "caught_up": true },
+            { "key": "b2", "name": "Bo Chen", "role": "member", "caught_up": false },
+            { "key": "c3", "name": "Cy Okafor", "role": "admin", "caught_up": true } ] });
+    (view, 2_000)
+}
+
 /// Scenes: the sample workspace is shared as `sharing` says.
 #[cfg(any(test, feature = "catalog"))]
 pub fn stage_sharing(sharing: Sharing) {
@@ -371,7 +438,7 @@ pub fn stage(said: Said) {
 fn state(cx: &mut App) -> &mut State {
     if cx.try_global::<State>().is_none() {
         let invitee = cx.new(|cx| TextField::new("Name or email", Type::BODY, cx));
-        cx.set_global(State { invitee, said: None, sample_sharing: None, person: None, ask: None });
+        cx.set_global(State { invitee, said: None, sample_sharing: None, person: None, ask: None, team: None });
     }
     cx.global_mut::<State>()
 }
@@ -886,6 +953,10 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         }
     }
     let mut page = page.child(super::ui::lead(members));
+
+    if let Some((team, people)) = behind(cx) {
+        page = page.child(super::ui::gap(super::ui::SECTION_GAP, behind_el(&team, &people, cx)));
+    }
 
     if let Some(Sharing::Joined { host, leaving }) = &v.sharing {
         let asking = ask == Some(Ask::Leave(v.id.clone()));
@@ -1660,5 +1731,29 @@ mod tests {
         assert_eq!(starts.load(Ordering::SeqCst), 1, "the press starts peer chats");
         let said = vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts_with_details());
         assert!(said.iter().all(|t| !t.contains("Peer chats are off")), "{said:?}");
+    }
+
+    /// The owner's Team tells them about a teammate still behind once the team's hand-over has ended, in one line with a
+    /// press that makes them a new team code; a teammate who caught up gets no line, and with nobody behind there is no
+    /// section.
+    #[gpui::test]
+    fn a_teammate_behind_the_moved_team_reads_one_line_and_gets_a_new_code(cx: &mut TestAppContext) {
+        let (view, now) = behind_sample();
+        stage_team(view.clone(), now);
+        let vcx = sample_team(cx);
+        let words = drawn(vcx).join(" ");
+        assert!(words.contains(&behind_words("Bo Chen")), "{words:?}");
+        assert!(!words.contains(&behind_words("Cy Okafor")), "Cy caught up: {words:?}");
+        assert!(vcx.debug_bounds("team-behind-code-1").is_none(), "one line");
+        let _ = did();
+        click(vcx, "team-behind-code-0");
+        assert_eq!(did(), vec!["team code member".to_string()]);
+
+        let mut caught = view;
+        caught["people"][1]["caught_up"] = true.into();
+        stage_team(caught, now);
+        let vcx = sample_team(cx);
+        assert!(drawn(vcx).iter().all(|w| !w.contains("hasn't caught up")));
+        assert!(vcx.debug_bounds("team-behind").is_none(), "nobody behind, no section");
     }
 }

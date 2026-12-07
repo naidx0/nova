@@ -894,3 +894,27 @@ fn a_chats_new_host_is_news_once() {
     assert!(!peers::host_changed(api, "c1", ""), "no host read (the node is down) is no move");
     assert!(!peers::host_changed(api, "c1", "bb"), "and does not forget the host");
 }
+
+/// Who the owner's app tells about: a teammate still behind the team's last host move once its hand-over has ended.
+/// Not one who caught up, not the owner, not before the end, and nobody on a computer that is not the owner's (its view
+/// says nothing of who caught up).
+#[test]
+fn a_teammate_is_behind_only_once_the_hand_over_ended_without_them() {
+    let view = serde_json::json!({ "id": "acme", "name": "Acme", "me": "owner", "hand_over_ends_at": 1_000,
+        "people": [
+            { "key": "a1", "name": "Alex", "role": "owner", "caught_up": true },
+            { "key": "b2", "name": "Bo Chen", "role": "member", "caught_up": false },
+            { "key": "c3", "name": "Cy", "role": "admin", "caught_up": true } ] });
+    let bo = peers::Behind { key: "b2".into(), name: "Bo Chen".into(), role: "member".into() };
+    assert_eq!(peers::behind_in(&view, 1_000), vec![bo]);
+    assert_eq!(peers::behind_in(&view, 999), vec![], "the hand-over still runs");
+    let mut never = view.clone();
+    never["hand_over_ends_at"] = serde_json::Value::Null;
+    assert_eq!(peers::behind_in(&never, 1_000), vec![], "a team that never moved");
+    let mut theirs = view.clone();
+    for p in theirs["people"].as_array_mut().unwrap() {
+        p.as_object_mut().unwrap().remove("caught_up");
+    }
+    theirs["me"] = "member".into();
+    assert_eq!(peers::behind_in(&theirs, 1_000), vec![], "not the owner's computer");
+}

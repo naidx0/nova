@@ -427,7 +427,7 @@ fn changed(app: &Api) {
 
 impl Api {
     pub fn teammates_list(&self, workspace: Option<String>) -> R<Vec<Teammate>> {
-        self.store
+        self.ui_store()
             .lock()
             .unwrap()
             .teammates_in_workspace(workspace.as_deref())
