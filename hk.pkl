@@ -34,10 +34,11 @@ local public = new Step {
 
 // Advisory: the Rust lines the pushed commits add that clippy or -D warnings fail in CI and a read can see (8
 // parameters, `&[x.clone()]`, a closure that only forwards, a lock guard across .await, a deprecated gpui name, a
-// #[cfg(test)] above a source scan's cut; scripts/lint-traps.mjs). No cargo. It prints and exits 0, so the push goes on:
+// #[cfg(test)] above a source scan's cut; scripts/lint-traps.mjs). No cargo. It prints and exits 0, so the push goes on
+// (`|| true` keeps that when node is missing or the scanner throws):
 // a heuristic that blocked on a false positive would cost more than the CI round trip it saves. `--strict` exits 1.
 local traps = new Step {
-  check = "node scripts/lint-traps.mjs --push"
+  check = "node scripts/lint-traps.mjs --push || true"
   shell = "sh -o errexit -c"
   output_summary = "combined"
 }
