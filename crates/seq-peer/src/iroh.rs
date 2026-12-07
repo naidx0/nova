@@ -1643,9 +1643,6 @@ async fn run(
     if shared.opts.port_mapping {
         start_mapping(&ep, &shared);
     }
-    *lock(&shared.my_addr) = Some(main_addr(&ep, &shared));
-    shared.status.store(ONLINE, Ordering::SeqCst);
-    shared.broadcast(LinkEvent::Up);
     let mut codes: HashMap<KeyId, (Endpoint, tokio::task::JoinHandle<()>)> = HashMap::new();
     // Address and relay health updates come straight from iroh's watchers; the 1 s tick only runs while kept peers
     // need redial/sleep-wake checks or port mapping polls an external address.
@@ -1695,6 +1692,11 @@ async fn run(
         }};
     }
     update_relays!(home_w.get(), report_w.get());
+    // Publish only once the watchers above are subscribed: an address change between bind and
+    // `watch_addr` would otherwise be missed by the first `LinkEvent::Up`.
+    *lock(&shared.my_addr) = Some(main_addr(&ep, &shared));
+    shared.status.store(ONLINE, Ordering::SeqCst);
+    shared.broadcast(LinkEvent::Up);
     loop {
         let need_tick = !lock(&shared.kept).is_empty() || shared.opts.port_mapping;
         if need_tick && !tick_active {
