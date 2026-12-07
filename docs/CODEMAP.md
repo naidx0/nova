@@ -445,6 +445,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/install-local.sh` | installs this Mac's own build from dist-release/ through install.sh, fails naming any other app with the id app.sequence.next that Spotlight finds, and prints the installed binary's build commit |
 | `scripts/keychain-probe.mjs` | macOS: runs a cargo test command with the Keychain's entry points intercepted (answered, never reached) and fails on any call, naming the test; `--self-test` proves a call is caught |
 | `scripts/known-reds.txt` | tests main already fails, which the CI judge (factory-flow.py --judge) accepts |
+| `scripts/lint-traps.mjs` | the advisory pre-push step: reads the Rust lines a diff adds for what CI's clippy and -D warnings fail (8 parameters, `&[x.clone()]`, a forwarding closure, a lock guard across .await, ScrollWheelEvent, a #[cfg(test)] above a source scan's cut); no cargo; `--strict` exits 1 |
 | `scripts/make-icon.py` | copies approved Sequence Pilot into Tauri icons, Solid optical faces, and site favicons (needs Pillow and cairosvg) |
 | `scripts/measure-footprint.ps1` | measures the Windows release: binary sizes and idle and in-chat working sets |
 | `scripts/measure-relay.ps1` | measures seq-relay memory: idle, two clients, after forwarding frames |
