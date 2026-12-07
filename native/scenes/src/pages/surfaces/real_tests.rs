@@ -327,7 +327,7 @@ fn each_runs_browser_is_a_tab_marked_with_its_agent(cx: &mut TestAppContext) {
     wait(cx, &host, "the first run's close", |p| tabs(p) == [("t1-claude-2".to_string(), "https://b.example/".to_string())]);
 }
 
-/// Review 307: a Pilot that browses while the Browser panel is not drawn lets each replaced screenshot go at once;
+/// A Pilot that browses while the Browser panel is not drawn lets each replaced screenshot go at once;
 /// nothing holds the old pictures until the panel draws again.
 #[gpui::test]
 fn replaced_browser_shots_are_let_go_with_the_panel_hidden(cx: &mut TestAppContext) {

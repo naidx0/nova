@@ -302,7 +302,7 @@ fn cells(slug: &str, name: &str, data: &Cards, redraw: Redraw, open: bool, cx: &
         cells.push(morning_card(m, open, cx).into_any_element());
     }
     if let Some(f) = &data.frame {
-        cells.push(frame_card(slug, f, open, cx).into_any_element());
+        cells.push(frame_card(slug, f, redraw.clone(), open, cx).into_any_element());
     }
     if let Some(t) = data.teach {
         cells.push(teach_card(slug, name, t, redraw.clone(), open, cx).into_any_element());
@@ -408,8 +408,8 @@ fn decode_png(png: &[u8]) -> Option<Arc<RenderImage>> {
 }
 
 /// `slug`'s screen to draw for `png`: a new PNG decodes off the UI thread, as the browser panel's frames do, while the
-/// card keeps the frame before; once decoded it replaces that frame, which leaves the GPU, and every window redraws.
-fn screen(slug: &str, png: &[u8], cx: &App) -> Option<Arc<RenderImage>> {
+/// card keeps the frame before; once decoded it replaces that frame, which leaves the GPU, and the cards draw again.
+fn screen(slug: &str, png: &[u8], redraw: Redraw, cx: &App) -> Option<Arc<RenderImage>> {
     let key = png_key(png);
     SCREENS.with_borrow_mut(|m| {
         let s = m.entry(slug.to_string()).or_default();
@@ -431,7 +431,9 @@ fn screen(slug: &str, png: &[u8], cx: &App) -> Option<Arc<RenderImage>> {
                 if let Some(old) = old {
                     cx.drop_image(old, None);
                 }
-                cx.refresh_windows();
+                for w in cx.windows() {
+                    let _ = w.update(cx, |_, window, cx| redraw(window, cx));
+                }
             });
         })
         .detach();
@@ -439,10 +441,10 @@ fn screen(slug: &str, png: &[u8], cx: &App) -> Option<Arc<RenderImage>> {
     })
 }
 
-fn frame_card(slug: &str, f: &Frame, open: bool, cx: &App) -> Div {
+fn frame_card(slug: &str, f: &Frame, redraw: Redraw, open: bool, cx: &App) -> Div {
     let t = cx.theme().clone();
     let pill = pill_tag(if f.working { "Working" } else { "Idle" }, None, cx);
-    let screen: AnyElement = match f.png.as_deref().and_then(|png| screen(slug, png, cx)) {
+    let screen: AnyElement = match f.png.as_deref().and_then(|png| screen(slug, png, redraw, cx)) {
         Some(r) => gpui::img(ImageSource::Render(r)).size_full().into_any_element(),
         None => placeholder(cx).into_any_element(),
     };

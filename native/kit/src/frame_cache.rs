@@ -5,11 +5,12 @@
 use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::collections::hash_map::{Entry as Slot, HashMap};
+use std::collections::HashSet;
 use std::hash::Hash;
 use std::sync::Arc;
 use std::thread::LocalKey;
 
-use gpui::{App, RenderImage, Window};
+use gpui::{App, EntityId, RenderImage, Window};
 
 /// What an entry counts against its cache's budget, and how it leaves.
 pub trait Held {
@@ -43,11 +44,14 @@ pub struct FrameCache<K, V> {
     now: u64,
     armed: bool,
     made: usize,
+    /// The views that drew from it since it last let something go: they draw again then, so a cached one never shows
+    /// an evicted picture's emptied atlas tile.
+    users: HashSet<EntityId>,
 }
 
 impl<K: Eq + Hash + Clone, V: Held> FrameCache<K, V> {
     pub fn new(budget: usize) -> Self {
-        Self { entries: HashMap::new(), budget, held: 0, now: 0, armed: false, made: 0 }
+        Self { entries: HashMap::new(), budget, held: 0, now: 0, armed: false, made: 0, users: HashSet::new() }
     }
 
     /// `key`'s value, made by `make` when it is not held, stamped as drawn in this frame.
@@ -119,26 +123,32 @@ impl<K: Eq + Hash + Clone, V: Held> FrameCache<K, V> {
     }
 }
 
-/// Call while drawing with `cache`: once it holds more than its budget, the frame after sweeps it ([`FrameCache::sweep`])
-/// and, when that let something go, redraws every view, so a cached view never shows an evicted picture's emptied tile.
+/// Call while a view draws from `cache`: once it holds more than its budget, the frame after sweeps it
+/// ([`FrameCache::sweep`]), and when that let something go, the views that drew from it draw again.
 pub fn after_frame<K, V>(cache: &'static LocalKey<RefCell<FrameCache<K, V>>>, window: &Window)
 where
     K: Eq + Hash + Clone + 'static,
     V: Held + 'static,
 {
+    let view = window.current_view();
     let arm = cache.with_borrow_mut(|c| {
+        c.users.insert(view);
         let arm = !c.armed && c.held > c.budget;
         c.armed |= arm;
         arm
     });
     if arm {
         window.on_next_frame(move |window, cx| {
-            let gone = cache.with_borrow_mut(FrameCache::sweep);
-            if !gone.is_empty() {
-                for v in gone {
-                    v.release(window, cx);
-                }
-                window.refresh();
+            let (gone, users) = cache.with_borrow_mut(|c| {
+                let gone = c.sweep();
+                let users = if gone.is_empty() { HashSet::new() } else { std::mem::take(&mut c.users) };
+                (gone, users)
+            });
+            for v in gone {
+                v.release(window, cx);
+            }
+            for id in users {
+                cx.notify(id);
             }
         });
     }

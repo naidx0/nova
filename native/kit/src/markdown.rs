@@ -1076,7 +1076,7 @@ mod tests {
         assert_eq!(same, d, "no tail, no change");
     }
 
-    /// Contract change (review 307): paragraphs on screen are never forgotten, so the cap bounds what is kept beyond
+    /// Contract change: paragraphs on screen are never forgotten, so the cap bounds what is kept beyond
     /// them. 600 drawn at once are all kept; once only a few are drawn, the rest leave down to the cap.
     #[gpui::test]
     fn kept_code_layout_cache_stays_bounded(cx: &mut gpui::TestAppContext) {

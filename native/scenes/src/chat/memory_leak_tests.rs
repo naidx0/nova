@@ -26,7 +26,7 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     p
 }
 
-/// Contract change (review 307: a cache never evicts what the frame draws, a byte budget bounds the rest, so the count
+/// Contract change (a cache never evicts what the frame draws, a byte budget bounds the rest, so the count
 /// cap is gone): with the files viewer's budget spent, an image no longer drawn leaves the cache and the GPU's atlas in
 /// the frames after; the one drawn now stays.
 #[gpui::test]
@@ -77,7 +77,7 @@ fn files_decoded_cache_evicts_and_drops_atlas_entries(cx: &mut TestAppContext) {
     assert!(!first_in, "an image no longer drawn stayed in the GPU sprite atlas");
 }
 
-/// Contract change (review 307, as above): with the thumbnails' budget spent, an attachment thumbnail no longer drawn
+/// Contract change (as above): with the thumbnails' budget spent, an attachment thumbnail no longer drawn
 /// leaves the GPU's atlas in the frames after.
 #[gpui::test]
 fn file_thumb_eviction_drops_atlas_entries(cx: &mut TestAppContext) {
@@ -350,7 +350,7 @@ fn editing_profile_name_drops_the_field_when_finished(cx: &mut TestAppContext) {
     assert!(!nova_shell::sidebar::name_field_alive(), "profile name TextArea leaked after Escape closed editing");
 }
 
-/// Contract change (review 307: `heard` drops a replaced screenshot at once, nothing queues it): replacing a browser
+/// Contract change (`heard` drops a replaced screenshot at once, nothing queues it): replacing a browser
 /// tab's screenshot hands the old one back, and dropping it as `heard` does takes it out of the GPU sprite atlas.
 #[gpui::test]
 fn browser_tabs_drops_replaced_screenshot_from_atlas(cx: &mut TestAppContext) {
@@ -397,7 +397,7 @@ fn redraw(vcx: &mut gpui::VisualTestContext) {
     });
 }
 
-/// Review 307: a Doc page with 12 images draws each from one decode; drawing it again decodes none (an image cache
+/// A Doc page with 12 images draws each from one decode; drawing it again decodes none (an image cache
 /// never evicts what the frame draws).
 #[gpui::test]
 fn a_doc_page_with_twelve_images_decodes_each_once(cx: &mut TestAppContext) {
@@ -429,7 +429,7 @@ fn a_doc_page_with_twelve_images_decodes_each_once(cx: &mut TestAppContext) {
     assert_eq!(crate::pages::surfaces::files::decodes() - first, 0, "the second draw of the same page decoded images again");
 }
 
-/// Review 307: an expanded 20-step computer run draws 20 step shots; drawing it again decodes none.
+/// An expanded 20-step computer run draws 20 step shots; drawing it again decodes none.
 #[gpui::test]
 fn twenty_step_shots_on_screen_decode_each_once(cx: &mut TestAppContext) {
     cx.update(nova_kit::theme::init);
