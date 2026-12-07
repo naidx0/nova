@@ -39,6 +39,8 @@ mod child_pulse;
 #[path = "concurrent_runs.rs"]
 mod concurrent_runs;
 
+#[path = "connector_result_cap.rs"]
+mod connector_result_cap;
 #[path = "connectors_probe.rs"]
 mod connectors_probe;
 #[path = "connectors_session.rs"]
