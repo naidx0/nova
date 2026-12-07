@@ -325,6 +325,19 @@ fn canvas_of(scene: &Scene) -> gpui::Size<Pixels> {
 /// Frames drawn before the first tile is kept (see `capture`).
 const SETTLE_FRAMES: u32 = 2;
 
+/// SEQUENCE_SHOT_SEAM=1 draws the first tile this many px off, a seam on purpose: the tile check's control must find it,
+/// whatever the scene draws in its first frames (scripts/pr-shots.mjs `seam`).
+const PLANTED_SEAM: f32 = 16.0;
+
+/// How far tile (`tx`, `ty`) is drawn off: [`PLANTED_SEAM`] for the first tile when a seam is asked for, else none.
+fn planted_shift(tx: u32, ty: u32, asked: Option<&str>) -> f32 {
+    if tx == 0 && ty == 0 && asked.is_some_and(|v| v.trim() == "1") {
+        PLANTED_SEAM
+    } else {
+        0.0
+    }
+}
+
 fn capture(job: &Job, cx: &mut App) -> anyhow::Result<(u32, u32, usize)> {
     cx.set_global(Theme::for_mode(job.mode));
     if let Some(text) = text_override(std::env::var("SEQUENCE_SHOT_TEXT").ok().as_deref()) {
@@ -365,7 +378,7 @@ fn capture(job: &Job, cx: &mut App) -> anyhow::Result<(u32, u32, usize)> {
     let (nx, ny) = (cw.div_ceil(tw), ch.div_ceil(th));
     // A chat's list, anchored to its end, settles over the first frames it draws: the first tile drew it unsettled,
     // shifted from its neighbours (a seam). These frames settle the view before any tile is kept.
-    // SEQUENCE_SHOT_SETTLE=0: none (the tile check's control draws the seam with it).
+    // SEQUENCE_SHOT_SETTLE=0: none.
     let settle = std::env::var("SEQUENCE_SHOT_SETTLE").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(SETTLE_FRAMES);
     for _ in 0..settle {
         handle.update(cx, |v, window, cx| {
@@ -379,7 +392,8 @@ fn capture(job: &Job, cx: &mut App) -> anyhow::Result<(u32, u32, usize)> {
     let mut canvas = image::RgbaImage::new(cw, ch);
     for ty in 0..ny {
         for tx in 0..nx {
-            handle.update(cx, |v, _, _| v.offset = point(px(-(tx as f32) * tile_w), px(-(ty as f32) * tile_h)))?;
+            let plant = planted_shift(tx, ty, std::env::var("SEQUENCE_SHOT_SEAM").ok().as_deref());
+            handle.update(cx, |v, _, _| v.offset = point(px(-(tx as f32) * tile_w), px(-(ty as f32) * tile_h - plant)))?;
             // Two passes (`stages::passes`): the first lays out and loads SVGs and keyed state, the second draws settled.
             let mut img = None;
             for pass in 0..stages::passes(scene.id) {
@@ -524,6 +538,15 @@ mod tests {
         assert_eq!(width_override(Some("100")), None);
         assert_eq!(width_override(Some("wide")), None);
         assert_eq!(width_override(None), None);
+    }
+
+    #[test]
+    fn a_planted_seam_moves_the_first_tile_only_and_only_when_asked() {
+        assert_eq!(planted_shift(0, 0, Some("1")), PLANTED_SEAM);
+        assert_eq!(planted_shift(1, 0, Some("1")), 0.0);
+        assert_eq!(planted_shift(0, 1, Some("1")), 0.0);
+        assert_eq!(planted_shift(0, 0, None), 0.0);
+        assert_eq!(planted_shift(0, 0, Some("0")), 0.0);
     }
 
     #[test]

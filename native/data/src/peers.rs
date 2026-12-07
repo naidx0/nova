@@ -818,17 +818,6 @@ pub fn approval_note(p: &Peers, chat_id: &str, run: &str, id: &str, text: &str) 
     commands::peer_approval_note(p, chat_id.into(), run.into(), id.into(), text.into()).map(|_| ())
 }
 
-/// The chat owner changes a person's permission mode (`peer_set_mode`): "auto", "skip" or "ask"; their next
-/// prompt runs with it. The host's machine alone decides it — the command itself says so to anyone else.
-pub fn set_mode(p: &Peers, chat_id: &str, member_id: &str, mode: &str) -> R<()> {
-    let mode = match mode {
-        "auto" => sequence_core::approval::Mode::Auto,
-        "skip" => sequence_core::approval::Mode::Skip,
-        _ => sequence_core::approval::Mode::Ask,
-    };
-    commands::peer_set_mode(p, chat_id.into(), member_id.into(), mode).map(|_| ())
-}
-
 /// The owner overrides one person's tier on this machine (`peer_set_tier`, Settings People): "allow", "hold" or
 /// "refuse"; anything else clears it, back to trusted or guest. It wins in every chat here.
 pub fn set_tier(p: &Peers, key: &str, tier: &str) -> R<()> {
