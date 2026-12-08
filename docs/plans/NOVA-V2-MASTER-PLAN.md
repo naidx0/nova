@@ -1,6 +1,6 @@
 # Nova v2: Back-to-the-Backbone Audit & Master Overhaul Plan
 
-> **Local vision worktree:** `/home/antigravity/naidx0/nova-vision` on branch `vision/nova-rearchitecture` (branched from `main` @ `90b6c1b`, Nova `0.2.3`).
+> **Branch:** `vision/nova-rearchitecture` (branched from `main` @ `90b6c1b`, Nova `0.2.3`).
 > **Scope:** Big-picture architectural, sync, runtime, and UX overhaul — not small edge-case patches.
 
 ---

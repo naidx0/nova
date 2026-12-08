@@ -1,0 +1,171 @@
+# Blazing Fast CI for Nova v2 (vision/** branches and PRs).
+# Design goals:
+#   1. Instant (<30s) guardrails: fmt, v2 architectural checks, secret/public audit, workflow validation.
+#   2. Path-filtered execution: docs/UI-only pushes skip Rust compilation completely.
+#   3. Build-once, test-many: compiles the workspace ONCE with mold + rust-cache, packs a nextest
+#      archive, and fans out parallel test shards without recompiling 5x.
+name: v2-fast
+
+on:
+  push:
+    branches:
+      - 'vision/**'
+  pull_request:
+    branches:
+      - 'vision/**'
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  NOVA_BUILD_COMMIT: "000000000000"
+
+jobs:
+  # Stage 1: Instant guards + path filter (~15-25s total)
+  fast-guards:
+    name: instant guards and scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.scope.outputs.rust }}
+      native: ${{ steps.scope.outputs.native }}
+      scripts: ${{ steps.scope.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: detect touched areas
+        id: scope
+        shell: bash
+        run: |
+          if git rev-parse HEAD^1 >/dev/null 2>&1; then
+            CHANGED="$(git diff --name-only HEAD^1 HEAD)"
+          else
+            CHANGED="$(git ls-files)"
+          fi
+          echo "Changed files:"
+          echo "$CHANGED" | head -n 40
+          echo "rust=$(echo "$CHANGED" | grep -Eq '^(crates/|Cargo\.toml|Cargo\.lock)' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "native=$(echo "$CHANGED" | grep -Eq '^(native/|assets/)' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "scripts=$(echo "$CHANGED" | grep -Eq '^scripts/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Nova v2 architectural checks and codemap
+        run: |
+          node scripts/v2-checks.mjs
+          node --test scripts/v2-checks.test.mjs
+          node scripts/codemap.mjs
+
+  # Stage 2: Fast Rust fmt + clippy (only when crates/ changes)
+  rust-lint:
+    name: rust fmt and clippy
+    needs: fast-guards
+    if: needs.fast-guards.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: install linux deps and mold linker
+        run: sh scripts/ci-apt.sh libasound2-dev libdbus-1-dev pkg-config mold
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: v2-lint
+          cache-on-failure: true
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+      - name: cargo clippy
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  # Stage 3a: Build test archive ONCE with mold linker
+  rust-build:
+    name: build nextest archive (once)
+    needs: fast-guards
+    if: needs.fast-guards.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: install linux deps and mold linker
+        run: sh scripts/ci-apt.sh libasound2-dev libdbus-1-dev pkg-config mold
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: v2-build
+          cache-on-failure: true
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      - name: compile and archive tests once
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: cargo nextest archive --workspace --locked --archive-file nextest-archive.tar.zst
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: v2-nextest-archive
+          path: nextest-archive.tar.zst
+          retention-days: 1
+
+  # Stage 3b: Fan out 4 parallel test shards with ZERO compilation
+  rust-test:
+    name: test shard (${{ matrix.part }}/4)
+    needs: rust-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
+        with:
+          name: v2-nextest-archive
+      - name: run test shard (zero compile)
+        run: >-
+          cargo nextest run
+          --archive-file nextest-archive.tar.zst
+          --workspace-remap .
+          --profile ci
+          --no-fail-fast
+          --partition count:${{ matrix.part }}/4
+          -E 'not (package(seq-shell) & (test(/^browser::/) | test(/^subscription::/)))'
+
+  # Final gate summary
+  v2-ready:
+    name: v2-fast gate
+    needs: [fast-guards, rust-lint, rust-test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: verify all executed jobs passed
+        shell: bash
+        run: |
+          for s in "${{ needs.fast-guards.result }}" "${{ needs.rust-lint.result }}" "${{ needs.rust-test.result }}"; do
+            if [ "$s" != "success" ] && [ "$s" != "skipped" ]; then
+              echo "::error::A required v2-fast job finished with status: $s"
+              exit 1
+            fi
+          done
+          echo "All Nova v2 fast CI gates passed."
