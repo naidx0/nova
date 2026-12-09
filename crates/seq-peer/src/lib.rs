@@ -56,7 +56,8 @@ pub use host::{ChatSpec, HostEvent, HostSession, HostState, OpenError};
 pub use id::{Identity, KeyId};
 pub use member::{Ended, MemberEvent, MemberSession};
 pub use pilot::{
-    LiveRunPresence, MemorySliceEntry, PilotEnvelope, PresenceEvent, RunPresenceStatus,
+    LiveRunPresence, MemorySliceEntry, PilotEnvelope, PilotEnvelopeError, PilotRoute,
+    PresenceEvent, RunPresenceStatus, SignedPilotEnvelope,
 };
 pub use policy::{Inbound, Policy};
 pub use prompt::{PeerPrompt, PromptSink, RunSettings};

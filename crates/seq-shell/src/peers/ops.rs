@@ -1988,6 +1988,7 @@ pub(crate) fn member_refusal_text(r: seq_peer::Refusal) -> String {
         }
         Backdated => "This device's clock is behind. Set it right and try again.",
         ClockAhead { .. } => "This device's clock is ahead. Set it right and try again.",
+        BadPilotEnvelope => "That remote pilot request could not be verified.",
     }
     .into()
 }
@@ -2182,6 +2183,7 @@ mod tests {
             HeldFull { agent: None },
             Backdated,
             ClockAhead { ahead_ms: 9 },
+            BadPilotEnvelope,
         ];
         for r in &all {
             match r {
@@ -2189,7 +2191,7 @@ mod tests {
                 HostMoved { .. } | Unsupported | Blob { .. } | NoConsent | HostSettings => {}
                 Board { .. } => {}
                 NoAgent | BadThread | BadApproval | BadReaction | BadPlaces | BadAttribution => {}
-                BadNote | HeldFull { .. } | Backdated | ClockAhead { .. } => {}
+                BadNote | HeldFull { .. } | Backdated | ClockAhead { .. } | BadPilotEnvelope => {}
             }
         }
         let src = include_str!("../../../seq-peer/src/wire.rs");

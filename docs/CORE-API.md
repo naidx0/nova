@@ -4866,7 +4866,7 @@ nonce exactly once. v1 attestations remain parseable during the deprecation wind
 
 ## Portable ids (UUIDv7, pilot_uid, known devices)
 
-Frozen shapes only. Room-table JSON and a `PilotEnvelope` stay out of this file until the commit that lands their DDL or signed wire type also updates this contract.
+Frozen shapes only. Room-table JSON stays out of this file until the commit that lands its DDL also updates this contract.
 
 **UUIDv7** (`sequence_core::ids`). `UuidV7` is 16 bytes, RFC 9562 layout: 48-bit Unix milliseconds, version nibble 7, variant bits `10`. `new_id`, `UuidV7::now_v7` and `Ids::new_id` mint a monotonic one. `to_hyphenated` is 36 lowercase characters (`8-4-4-4-12`). `compact_hex` is 32 lowercase hex digits. `UuidV7::parse` accepts either form. `parse_v7` and `is_valid_uuid_v7` also require version 7 and variant `10xx`. `is_valid_uuid` checks the hyphenated layout and hex digits only. Serde writes `UuidV7` as the hyphenated string and reads it with `parse` (a hyphenated UUID that is not version 7 still deserializes). `RoomId`, `PilotId`, `ArtifactId` and `DeviceId` are transparent strings: `new` stores `to_hyphenated`, and `parse` accepts hyphenated or compact hex and stores the hyphenated form. `Ids::room`, `pilot`, `artifact` and `device` mint those. `deterministic_v7(ts_ms, namespace, key)` and `deterministic_uuid(namespace, key)` are the stable derivations. `legacy_thread_room_id(thread_id, created_at_ms)` and `legacy_pilot_id(handle_or_id)` wrap those. Migrate does not call `legacy_pilot_id`.
 
@@ -4894,4 +4894,30 @@ Frozen shapes only. Room-table JSON and a `PilotEnvelope` stay out of this file 
 | room_members | absent | planned (NOVA-V2-ENGINEERING-SPEC.md section 2.2) |
 | room_events | absent | planned (same section) |
 | room_summary | absent | planned (same section) |
-| PilotEnvelope wire JSON | a type exists in seq-peer; the shell does not send it | held for the signed-envelope commit |
+
+**`SignedPilotEnvelope`, `PilotEnvelope` and presence** (`seq_peer::pilot`, re-exported from `seq_peer`). A remote Pilot or Machine run rides as an optional typed `pilot_envelope` field on `Frame::Chat` (device-circle `MessageKind::Prompt` frames only; refused with `Refusal::BadPilotEnvelope` on the host and dropped with `MemberEvent::Dropped` on members for any other kind or failed check) and is propagated onto `PeerPrompt.pilot_envelope` by `prompt::route_mentions` only after `verify_for` succeeds for the local machine's key. `Frame::Chat::run` (`Option<RunSettings>`) remains unconditionally refused (`Refusal::HostSettings`).
+
+`SignedPilotEnvelope` signs `b"seq-peer/v1/pilot-envelope\n" || body.as_bytes()` with strict ed25519 (`ed25519_dalek::VerifyingKey::verify_strict` via `seq_peer::id::verify`) before JSON deserialization (`v == 1`, `body.len() <= 65536`, `sig` 128 lowercase hex chars, duplicate JSON object keys rejected). `signer` must equal the outer `SignedEnvelope.key`. Inside `body`, `chat_id` must match `env.chat_id`, `message_id` must match `env.id`, and `target_key` must match the executing machine's `KeyId` (and every mentioned chat agent must run on `target_key`). `PilotRoute` is `snake_case` (`pilot`, `machine`): `pilot` requires a canonical lowercase 36-char RFC 9562 UUIDv7 `pilot_id`; `machine` requires `pilot_id` to be absent. `name` is 1..=80 chars with no control or Unicode tag chars (`U+E0000..=U+E007F`); `provider` and `model` are non-empty; `instructions <= 32768` bytes; `memory_slice <= 64` entries with non-empty bodies `<= 4096` bytes; `skills <= 32`; `allowed_tools <= 64`; no text field may contain Unicode tag chars. `mode` is `sequence_core::approval::Mode` (`ask`, `edits`, `auto`, `skip`). Optional fields and empty `skills` / `memory_slice` / `capabilities` / `active_runs` are omitted. `RunPresenceStatus` is `snake_case`: `working`, `needs_you`, `failed`, `idle`.
+
+```jsonc
+// SignedPilotEnvelope on Frame::Chat::pilot_envelope and PeerPrompt::pilot_envelope (omitted when None).
+{ "v": 1,
+  "signer": "<64 lowercase hex ed25519 KeyId>",
+  "sig": "<128 lowercase hex strict ed25519 sig over \"seq-peer/v1/pilot-envelope\\n\" || body>",
+  "body": "<exact UTF-8 JSON string of PilotEnvelope>" }
+// PilotEnvelope (serialized inside SignedPilotEnvelope.body).
+{ "chat_id": "chat-1", "message_id": "m-1", "target_key": "<64 lowercase hex ed25519 KeyId>",
+  "route": "pilot", "pilot_id": "0193a8b2-0000-7000-8000-000000000001",
+  "name": "Scout", "instructions": "Be brief.", "provider": "claude",
+  "model": "claude-sonnet-4-6", "effort": "high", "mode": "auto",
+  "allowed_tools": ["Read", "Bash"], "skills": ["review"],
+  "memory_slice": [{ "scope": "project", "key": "tone", "body": "direct" }],
+  "origin_thread": 42, "work_folder": "/tmp/nova" }
+// MemorySliceEntry is scope, key, body only (all non-empty; no secrets).
+// PresenceEvent. capabilities is Vec<String> (opaque tokens). It is not MachineCapabilities.
+{ "device_id": "01234567-89ab-7cde-8f01-23456789abce",
+  "capabilities": ["claude", "ram:8192"],
+  "active_runs": [{ "pilot_id": "01234567-89ab-7cde-8f01-23456789abcd",
+                    "room_id": "01234567-89ab-7cde-8f01-23456789abcf",
+                    "status": "needs_you", "step": "awaiting approval" }] }
+```

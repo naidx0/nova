@@ -2776,6 +2776,7 @@ impl HostSession {
                 run,
                 chain,
                 attribution,
+                pilot_envelope,
             } => {
                 if env.chat_id != self.roster.chat_id {
                     return refuse(Refusal::Unsupported);
@@ -2789,6 +2790,11 @@ impl HostSession {
                 }
                 if !crate::wire::calls_ok(&self.roster, env, msg, attribution) {
                     return refuse(Refusal::BadAttribution);
+                }
+                if let Some(signed) = pilot_envelope {
+                    if !crate::pilot::pilot_envelope_ok(&self.roster, &key, env, msg, signed) {
+                        return refuse(Refusal::BadPilotEnvelope);
+                    }
                 }
                 match &env.body {
                     EnvelopeBody::Text { text, .. } if text.len() > MAX_TEXT_BYTES => {
@@ -2811,6 +2817,7 @@ impl HostSession {
                 };
                 let (env, hops, msg, chain) = (env.clone(), *hops, msg.clone(), chain.clone());
                 let calls = attribution.clone();
+                let pilot_envelope = pilot_envelope.clone();
                 self.note_message(host_seq, &env, &msg, only.as_deref());
                 let state = self.route(
                     key,
@@ -2820,6 +2827,7 @@ impl HostSession {
                     hops,
                     &chain,
                     &calls,
+                    pilot_envelope.as_ref(),
                     host_seq,
                     sink,
                     now,
@@ -3444,6 +3452,7 @@ impl HostSession {
         hops: u8,
         chain: &[String],
         calls: &[CallAttribution],
+        pilot_envelope: Option<&crate::pilot::SignedPilotEnvelope>,
         host_seq: u64,
         sink: &mut dyn PromptSink,
         now: i64,
@@ -3465,6 +3474,7 @@ impl HostSession {
             hops,
             chain,
             calls,
+            pilot_envelope,
             &mut self.loops,
             now,
         );
@@ -4184,6 +4194,25 @@ impl HostSession {
         sink: &mut dyn PromptSink,
         now: i64,
     ) -> Result<u64, Refusal> {
+        self.post_with_pilot(
+            from, text, mentions, msg, hops, chain, root_run, None, sink, now,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn post_with_pilot(
+        &mut self,
+        from: &str,
+        text: &str,
+        mentions: &[String],
+        msg: MessageKind,
+        hops: u8,
+        chain: &[String],
+        root_run: &str,
+        pilot: Option<crate::pilot::PilotEnvelope>,
+        sink: &mut dyn PromptSink,
+        now: i64,
+    ) -> Result<u64, Refusal> {
         if self.state != HostState::Active {
             return Err(Refusal::ChatDeleted);
         }
@@ -4203,6 +4232,27 @@ impl HostSession {
             },
         };
         let me = self.key();
+        let pilot_envelope = match pilot {
+            Some(mut pe) => {
+                if pe.chat_id.is_empty() {
+                    pe.chat_id = env.chat_id.clone();
+                } else if pe.chat_id != env.chat_id {
+                    return Err(Refusal::BadPilotEnvelope);
+                }
+                if pe.message_id.is_empty() {
+                    pe.message_id = env.id.clone();
+                } else if pe.message_id != env.id {
+                    return Err(Refusal::BadPilotEnvelope);
+                }
+                let signed = crate::pilot::SignedPilotEnvelope::seal(&self.id, &pe)
+                    .map_err(|_| Refusal::BadPilotEnvelope)?;
+                if !crate::pilot::pilot_envelope_ok(&self.roster, &me, &env, &msg, &signed) {
+                    return Err(Refusal::BadPilotEnvelope);
+                }
+                Some(signed)
+            }
+            None => None,
+        };
         let only = self.audience(&me, &env, &msg)?;
         let calls = if msg == MessageKind::Prompt {
             self.roster.call_records(&env, root_run)
@@ -4218,6 +4268,7 @@ impl HostSession {
                     run: None,
                     chain: chain.to_vec(),
                     attribution: calls.clone(),
+                    pilot_envelope: pilot_envelope.clone(),
                 },
                 true,
                 now,
@@ -4227,8 +4278,51 @@ impl HostSession {
         if self.keep_note(h, &env, &msg) {
             return Ok(h);
         }
-        self.route(me, None, &env, &msg, hops, chain, &calls, h, sink, now);
+        self.route(
+            me,
+            None,
+            &env,
+            &msg,
+            hops,
+            chain,
+            &calls,
+            pilot_envelope.as_ref(),
+            h,
+            sink,
+            now,
+        );
         Ok(h)
+    }
+
+    /// The owner prompts a remote agent with an inline signed [`crate::pilot::PilotEnvelope`].
+    /// Empty `chat_id`/`message_id` fields on `envelope` are bound to this frame's ids before signing.
+    pub fn local_pilot_prompt(
+        &mut self,
+        text: &str,
+        agents: &[String],
+        envelope: crate::pilot::PilotEnvelope,
+        sink: &mut dyn PromptSink,
+        now: i64,
+    ) -> Result<u64, Refusal> {
+        if has_unicode_tag_chars(text) {
+            return Err(Refusal::Unsupported);
+        }
+        if MessageKind::for_mentions(Some(&self.roster), agents) != MessageKind::Prompt {
+            return Err(Refusal::NoAgent);
+        }
+        let me = self.person.clone();
+        self.post_with_pilot(
+            &me,
+            text,
+            agents,
+            MessageKind::Prompt,
+            0,
+            &[],
+            "",
+            Some(envelope),
+            sink,
+            now,
+        )
     }
 
     /// The owner writes in the chat: an agent prompt when it @-mentions an agent of the chat (the owner's own agents
@@ -5319,6 +5413,7 @@ mod held_share_tests {
             origin_unknown: false,
             root_run: String::new(),
             settings: RunSettings::default(),
+            pilot_envelope: None,
         }
     }
 
@@ -5563,5 +5658,344 @@ mod reserved_id_tests {
         }
         assert_ne!(super::join_id(None, "Me", &key), "me");
         assert_eq!(super::join_id(Some("ada".into()), "Ada", &key), "ada");
+    }
+}
+
+#[cfg(test)]
+mod pilot_envelope_wire_tests {
+    use super::*;
+    use crate::pilot::{PilotEnvelope, PilotRoute, SignedPilotEnvelope};
+    use crate::prompt::VecSink;
+    use sequence_core::approval::Mode;
+    use sequence_core::group::{AgentOrigin, ChatMember};
+
+    const PILOT_UUID: &str = "0193a8b2-0000-7000-8000-000000000001";
+
+    fn setup() -> (HostSession, Identity, Identity, Identity) {
+        let host_id = Identity::from_seed(&[1; 32]);
+        let mac_id = Identity::from_seed(&[2; 32]);
+        let other_id = Identity::from_seed(&[3; 32]);
+        let consent = Consent::acknowledge(&host_id, 1);
+        let spec = ChatSpec::new("chat-1", "Devices", "pc", "PC");
+        let mut host =
+            HostSession::open(host_id.clone(), &consent, spec, Policy::default(), 1).unwrap();
+        host.local_op(
+            MemberOp::AddAgent {
+                member: ChatMember::agent(
+                    "claude",
+                    "Claude",
+                    "claude",
+                    AgentOrigin::AddedBy { by: "pc".into() },
+                ),
+                attribution: None,
+            },
+            2,
+        )
+        .unwrap();
+        let hello = Payload {
+            chat: "chat-1".into(),
+            seq: 0,
+            sent_at: 3,
+            frame: Frame::Hello {
+                name: "Mac".into(),
+                resume_after: 0,
+                next_seq: 1,
+                invite: None,
+                person_id: Some("mac".into()),
+            },
+        };
+        let bytes = SignedEnvelope::seal(&mac_id, &hello).unwrap().to_bytes();
+        let mut sink = VecSink::default();
+        host.handle(mac_id.key(), &bytes, &mut sink, 3);
+        host.admit(&mac_id.key(), 4).unwrap();
+        host.take_events();
+        host.direct.remove(&mac_id.key());
+        (host, host_id, mac_id, other_id)
+    }
+
+    fn base_pilot(target_key: KeyId, msg_id: &str) -> PilotEnvelope {
+        PilotEnvelope {
+            chat_id: "chat-1".into(),
+            message_id: msg_id.into(),
+            target_key,
+            route: PilotRoute::Pilot,
+            pilot_id: Some(PILOT_UUID.into()),
+            name: "Scout".into(),
+            instructions: "Be concise.".into(),
+            provider: "claude".into(),
+            model: "claude-sonnet-4-6".into(),
+            effort: None,
+            mode: Mode::Auto,
+            allowed_tools: None,
+            skills: vec![],
+            memory_slice: vec![],
+            origin_thread: Some(7),
+            work_folder: Some("/tmp/repo".into()),
+        }
+    }
+
+    fn chat_frame(
+        signer: &Identity,
+        seq: u64,
+        msg_id: &str,
+        msg: MessageKind,
+        mentions: Vec<String>,
+        pilot_envelope: Option<SignedPilotEnvelope>,
+        now: i64,
+    ) -> Vec<u8> {
+        let p = Payload {
+            chat: "chat-1".into(),
+            seq,
+            sent_at: now,
+            frame: Frame::Chat {
+                env: Envelope {
+                    v: 1,
+                    id: msg_id.into(),
+                    chat_id: "chat-1".into(),
+                    from: "mac".into(),
+                    sent_at: now,
+                    reply_to: None,
+                    body: EnvelopeBody::Text {
+                        text: "@claude check".into(),
+                        mentions,
+                    },
+                },
+                hops: 0,
+                msg,
+                run: None,
+                chain: vec![],
+                attribution: vec![],
+                pilot_envelope,
+            },
+        };
+        SignedEnvelope::seal(signer, &p).unwrap().to_bytes()
+    }
+
+    fn last_receipt(host: &mut HostSession, peer: &KeyId) -> Option<Receipt> {
+        host.direct
+            .remove(peer)
+            .unwrap_or_default()
+            .into_iter()
+            .find_map(
+                |bytes| match SignedEnvelope::open(&bytes).ok()?.payload.frame {
+                    Frame::Receipt { receipt } => Some(receipt),
+                    _ => None,
+                },
+            )
+    }
+
+    #[test]
+    fn host_refuses_bad_pilot_envelopes_before_log_and_accepts_valid_one() {
+        let (mut host, host_id, mac_id, other_id) = setup();
+        let mut sink = VecSink::default();
+        let head_before = host.head();
+
+        let good_1 = SignedPilotEnvelope::seal(&mac_id, &base_pilot(host_id.key(), "m-1")).unwrap();
+        let mut tampered = good_1.clone();
+        tampered.body = tampered.body.replace("\"auto\"", "\"skip\"");
+        let bytes = chat_frame(
+            &mac_id,
+            1,
+            "m-1",
+            MessageKind::Prompt,
+            vec!["claude".into()],
+            Some(tampered),
+            10,
+        );
+        host.handle(mac_id.key(), &bytes, &mut sink, 10);
+        assert_eq!(
+            last_receipt(&mut host, &mac_id.key()).map(|r| r.state),
+            Some(ReceiptState::Refused {
+                refusal: Refusal::BadPilotEnvelope
+            })
+        );
+        assert_eq!(host.head(), head_before, "refused frame must not be logged");
+        assert!(sink.0.is_empty());
+
+        let wrong_signer =
+            SignedPilotEnvelope::seal(&other_id, &base_pilot(host_id.key(), "m-2")).unwrap();
+        let bytes = chat_frame(
+            &mac_id,
+            2,
+            "m-2",
+            MessageKind::Prompt,
+            vec!["claude".into()],
+            Some(wrong_signer),
+            11,
+        );
+        host.handle(mac_id.key(), &bytes, &mut sink, 11);
+        assert_eq!(
+            last_receipt(&mut host, &mac_id.key()).map(|r| r.state),
+            Some(ReceiptState::Refused {
+                refusal: Refusal::BadPilotEnvelope
+            })
+        );
+
+        let cross_chat = SignedPilotEnvelope::seal(
+            &mac_id,
+            &PilotEnvelope {
+                chat_id: "other-chat".into(),
+                ..base_pilot(host_id.key(), "m-3")
+            },
+        )
+        .unwrap();
+        let bytes = chat_frame(
+            &mac_id,
+            3,
+            "m-3",
+            MessageKind::Prompt,
+            vec!["claude".into()],
+            Some(cross_chat),
+            12,
+        );
+        host.handle(mac_id.key(), &bytes, &mut sink, 12);
+        assert_eq!(
+            last_receipt(&mut host, &mac_id.key()).map(|r| r.state),
+            Some(ReceiptState::Refused {
+                refusal: Refusal::BadPilotEnvelope
+            })
+        );
+
+        let bytes = chat_frame(
+            &mac_id,
+            4,
+            "m-4",
+            MessageKind::Prompt,
+            vec!["claude".into()],
+            Some(good_1),
+            13,
+        );
+        host.handle(mac_id.key(), &bytes, &mut sink, 13);
+        assert_eq!(
+            last_receipt(&mut host, &mac_id.key()).map(|r| r.state),
+            Some(ReceiptState::Refused {
+                refusal: Refusal::BadPilotEnvelope
+            })
+        );
+
+        for bad_target in [other_id.key(), mac_id.key()] {
+            let seq = if bad_target == other_id.key() { 5 } else { 6 };
+            let mid = format!("m-{seq}");
+            let cross_target =
+                SignedPilotEnvelope::seal(&mac_id, &base_pilot(bad_target, &mid)).unwrap();
+            let bytes = chat_frame(
+                &mac_id,
+                seq,
+                &mid,
+                MessageKind::Prompt,
+                vec!["claude".into()],
+                Some(cross_target),
+                13 + seq as i64,
+            );
+            host.handle(mac_id.key(), &bytes, &mut sink, 13 + seq as i64);
+            assert_eq!(
+                last_receipt(&mut host, &mac_id.key()).map(|r| r.state),
+                Some(ReceiptState::Refused {
+                    refusal: Refusal::BadPilotEnvelope
+                })
+            );
+        }
+
+        let stripped_body = crate::json_to_string(&PilotEnvelope {
+            pilot_id: None,
+            ..base_pilot(host_id.key(), "m-7")
+        })
+        .unwrap();
+        let stripped = SignedPilotEnvelope::sign_body(&mac_id, stripped_body).unwrap();
+        let bytes = chat_frame(
+            &mac_id,
+            7,
+            "m-7",
+            MessageKind::Prompt,
+            vec!["claude".into()],
+            Some(stripped),
+            20,
+        );
+        host.handle(mac_id.key(), &bytes, &mut sink, 20);
+        assert_eq!(
+            last_receipt(&mut host, &mac_id.key()).map(|r| r.state),
+            Some(ReceiptState::Refused {
+                refusal: Refusal::BadPilotEnvelope
+            })
+        );
+
+        let ch_env = SignedPilotEnvelope::seal(&mac_id, &base_pilot(host_id.key(), "m-8")).unwrap();
+        let bytes = chat_frame(
+            &mac_id,
+            8,
+            "m-8",
+            MessageKind::Channel,
+            vec!["claude".into()],
+            Some(ch_env),
+            21,
+        );
+        host.handle(mac_id.key(), &bytes, &mut sink, 21);
+        assert_eq!(
+            last_receipt(&mut host, &mac_id.key()).map(|r| r.state),
+            Some(ReceiptState::Refused {
+                refusal: Refusal::BadPilotEnvelope
+            })
+        );
+        assert_eq!(host.head(), head_before, "none of the 8 bad frames logged");
+        assert!(sink.0.is_empty());
+
+        let valid = SignedPilotEnvelope::seal(&mac_id, &base_pilot(host_id.key(), "m-9")).unwrap();
+        let bytes = chat_frame(
+            &mac_id,
+            9,
+            "m-9",
+            MessageKind::Prompt,
+            vec!["claude".into()],
+            Some(valid.clone()),
+            22,
+        );
+        host.handle(mac_id.key(), &bytes, &mut sink, 22);
+        assert_eq!(
+            last_receipt(&mut host, &mac_id.key()).map(|r| r.state),
+            Some(ReceiptState::Delivered)
+        );
+        assert_eq!(sink.0.len(), 1);
+        assert_eq!(sink.0[0].pilot_envelope.as_ref(), Some(&valid));
+
+        // Frame::Chat::run stays unconditionally refused with Refusal::HostSettings even with a valid pilot_envelope.
+        let valid_10 =
+            SignedPilotEnvelope::seal(&mac_id, &base_pilot(host_id.key(), "m-10")).unwrap();
+        let with_run = SignedEnvelope::seal(
+            &mac_id,
+            &Payload {
+                chat: "chat-1".into(),
+                seq: 10,
+                sent_at: 23,
+                frame: Frame::Chat {
+                    env: Envelope {
+                        v: 1,
+                        id: "m-10".into(),
+                        chat_id: "chat-1".into(),
+                        from: "mac".into(),
+                        sent_at: 23,
+                        reply_to: None,
+                        body: EnvelopeBody::Text {
+                            text: "@claude check".into(),
+                            mentions: vec!["claude".into()],
+                        },
+                    },
+                    hops: 0,
+                    msg: MessageKind::Prompt,
+                    run: Some(RunSettings::default()),
+                    chain: vec![],
+                    attribution: vec![],
+                    pilot_envelope: Some(valid_10),
+                },
+            },
+        )
+        .unwrap()
+        .to_bytes();
+        host.handle(mac_id.key(), &with_run, &mut sink, 23);
+        assert_eq!(
+            last_receipt(&mut host, &mac_id.key()).map(|r| r.state),
+            Some(ReceiptState::Refused {
+                refusal: Refusal::HostSettings
+            })
+        );
     }
 }

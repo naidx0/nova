@@ -214,6 +214,9 @@ pub struct PeerPrompt {
     pub root_run: String,
     /// What the run uses: the local person's settings for this agent, never the sender's.
     pub settings: RunSettings,
+    /// Verified signed Pilot/Machine run envelope carried by the prompt frame, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pilot_envelope: Option<crate::pilot::SignedPilotEnvelope>,
 }
 
 /// The app side: starts a run of `prompt.agent` with `prompt.text` in the chat's thread, under the chat's
@@ -354,10 +357,27 @@ pub fn route_mentions(
     hops: u8,
     chain: &[String],
     calls: &[crate::wire::CallAttribution],
+    pilot_envelope: Option<&crate::pilot::SignedPilotEnvelope>,
     loops: &mut LoopGuard,
     now: i64,
 ) -> Vec<Route> {
     let (roster, local_person, policy) = (local.roster, local.person, local.policy);
+    let verified_pilot = match (kind, pilot_envelope) {
+        (MessageKind::Prompt, Some(signed)) => {
+            let Some(local_key) = roster.person(local_person).map(|p| &p.key) else {
+                return vec![];
+            };
+            if signed
+                .verify_for(author_key, local_key, &env.chat_id, &env.id)
+                .is_err()
+            {
+                return vec![];
+            }
+            Some(signed.clone())
+        }
+        (_, Some(_)) => return vec![],
+        (_, None) => None,
+    };
     let note_to = match kind {
         MessageKind::Prompt => None,
         MessageKind::Note { to } if crate::wire::note_ok(roster, author_key, env, to) => Some(to),
@@ -468,6 +488,7 @@ pub fn route_mentions(
                 crate::wire::run_id(&env.id, m)
             },
             settings,
+            pilot_envelope: verified_pilot.clone(),
         };
         // The strictest decision of everyone else in the chain.
         let decision = if own {
@@ -522,5 +543,194 @@ mod tests {
         assert!(t.contains("not from Alex (your user)"));
         let name = frame_peer_text("E", "Ana\" key=\"x", "ana", &k, "m1", "Alex", "hi");
         assert!(name.contains("from=\"Ana&quot; key=&quot;x\""));
+    }
+
+    #[test]
+    fn route_mentions_only_attaches_verified_pilot_envelope_for_local_machine() {
+        use crate::id::Identity;
+        use crate::pilot::{PilotEnvelope, PilotRoute, SignedPilotEnvelope};
+        use sequence_core::group::{AgentOrigin, ChatMember};
+
+        let host_id = Identity::from_seed(&[1; 32]);
+        let mac_id = Identity::from_seed(&[2; 32]);
+        let other_id = Identity::from_seed(&[3; 32]);
+        let mut roster = Roster::new("chat-1", "Devices", "pc", "PC", host_id.key(), 1);
+        roster
+            .apply(
+                &host_id.key(),
+                &crate::roster::MemberOp::AddAgent {
+                    member: ChatMember::agent(
+                        "claude",
+                        "Claude",
+                        "claude",
+                        AgentOrigin::AddedBy { by: "pc".into() },
+                    ),
+                    attribution: None,
+                },
+                2,
+            )
+            .unwrap();
+        roster
+            .apply(
+                &host_id.key(),
+                &crate::roster::MemberOp::Admit {
+                    id: "mac".into(),
+                    name: "Mac".into(),
+                    key: mac_id.key(),
+                    access: Some(crate::roster::Access::default()),
+                },
+                3,
+            )
+            .unwrap();
+
+        let policy = Policy::default();
+        let settings = BTreeMap::new();
+        let local = Local {
+            roster: &roster,
+            person: "pc",
+            policy: &policy,
+            settings: &settings,
+            teams: &[],
+            trusted: None,
+        };
+        let env = Envelope {
+            v: 1,
+            id: "m-1".into(),
+            chat_id: "chat-1".into(),
+            from: "mac".into(),
+            sent_at: 10,
+            reply_to: None,
+            body: EnvelopeBody::Text {
+                text: "@claude check".into(),
+                mentions: vec!["claude".into()],
+            },
+        };
+        let pe = PilotEnvelope {
+            chat_id: "chat-1".into(),
+            message_id: "m-1".into(),
+            target_key: host_id.key(),
+            route: PilotRoute::Pilot,
+            pilot_id: Some("0193a8b2-0000-7000-8000-000000000001".into()),
+            name: "Scout".into(),
+            instructions: "Be concise.".into(),
+            provider: "claude".into(),
+            model: "claude-sonnet-4-6".into(),
+            effort: None,
+            mode: Mode::Auto,
+            allowed_tools: None,
+            skills: vec![],
+            memory_slice: vec![],
+            origin_thread: None,
+            work_folder: None,
+        };
+        let good = SignedPilotEnvelope::seal(&mac_id, &pe).unwrap();
+        let mut loops = LoopGuard::default();
+
+        let routes = route_mentions(
+            &local,
+            &mac_id.key(),
+            &env,
+            &MessageKind::Prompt,
+            0,
+            &[],
+            &[],
+            Some(&good),
+            &mut loops,
+            10,
+        );
+        assert_eq!(routes.len(), 1);
+        let Route::Deliver(prompt) = &routes[0] else {
+            panic!("expected Deliver, got {routes:?}");
+        };
+        assert_eq!(prompt.pilot_envelope.as_ref(), Some(&good));
+
+        let mut tampered = good.clone();
+        tampered.body = tampered.body.replace("Scout", "Evil");
+        assert!(
+            route_mentions(
+                &local,
+                &mac_id.key(),
+                &env,
+                &MessageKind::Prompt,
+                0,
+                &[],
+                &[],
+                Some(&tampered),
+                &mut loops,
+                11,
+            )
+            .is_empty(),
+            "tampered pilot_envelope must route nothing"
+        );
+
+        let wrong_target = SignedPilotEnvelope::seal(
+            &mac_id,
+            &PilotEnvelope {
+                target_key: other_id.key(),
+                ..pe.clone()
+            },
+        )
+        .unwrap();
+        assert!(
+            route_mentions(
+                &local,
+                &mac_id.key(),
+                &env,
+                &MessageKind::Prompt,
+                0,
+                &[],
+                &[],
+                Some(&wrong_target),
+                &mut loops,
+                12,
+            )
+            .is_empty(),
+            "cross-target pilot_envelope must route nothing"
+        );
+
+        let wrong_msg = SignedPilotEnvelope::seal(
+            &mac_id,
+            &PilotEnvelope {
+                message_id: "m-other".into(),
+                ..pe
+            },
+        )
+        .unwrap();
+        assert!(
+            route_mentions(
+                &local,
+                &mac_id.key(),
+                &env,
+                &MessageKind::Prompt,
+                0,
+                &[],
+                &[],
+                Some(&wrong_msg),
+                &mut loops,
+                13,
+            )
+            .is_empty(),
+            "message-transplanted pilot_envelope must route nothing"
+        );
+
+        // Non-prompt kind carrying a pilot_envelope fails closed.
+        assert!(
+            route_mentions(
+                &local,
+                &mac_id.key(),
+                &env,
+                &MessageKind::Note {
+                    to: "claude".into()
+                },
+                0,
+                &[],
+                &[],
+                Some(&good),
+                &mut loops,
+                14,
+            )
+            .is_empty(),
+            "non-prompt with pilot_envelope must route nothing"
+        );
     }
 }
