@@ -1,0 +1,89 @@
+/* ---------- round ten: T3-spaced threads, wide chat boxes, no thread sidebars, bug fixes, Orbital Aperture mark ---------- */
+
+/* 1. Viewport height fix: never clip the composer bar or Settings rail icon on shorter screens */
+.app{height:calc(100vh - 48px);min-height:0;--lw:320px;--pw:440px}
+
+/* 2. Generous T3-style thread spacing & clean state color coding */
+.ll{padding:6px 12px 24px}
+.grp{margin:0 0 22px}
+.grp-h{height:30px;margin-bottom:8px;padding:0 4px}
+.ar-w{margin:0 0 8px}
+.ar-w:last-child{margin-bottom:0}
+.ar.card{
+  gap:6px;
+  padding:11px 13px;
+  border-radius:10px;
+  background:color-mix(in srgb,var(--s1) 46%,transparent);
+  box-shadow:inset 0 0 0 1px var(--line);
+  transition:background-color 120ms var(--easeout),box-shadow 120ms var(--easeout);
+}
+.ar.card:hover{
+  background:var(--s1);
+  box-shadow:inset 0 0 0 1px var(--line2);
+}
+.ar.card[aria-current=true]{
+  background:var(--s2);
+  box-shadow:inset 0 0 0 1px var(--line2);
+}
+.ar.card .ar-1{height:21px;gap:10px}
+.ar.card .ar-t{font-size:13.5px;font-weight:500;line-height:20px}
+.ar.card .ar-2{height:18px;gap:10px;font-size:12px;color:var(--t3);align-items:center}
+.ar.card .ar-2 .ds{font-size:11.5px;gap:5px}
+
+/* Clean full-border state tinting (no harsh 1-sided stripe) */
+.ar.card.s-needs{
+  background:color-mix(in srgb,var(--sky) 7%,var(--bg));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sky) 38%,transparent);
+}
+.ar.card.s-needs:hover,.ar.card.s-needs[aria-current=true]{
+  background:color-mix(in srgb,var(--sky) 12%,var(--bg));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sky) 55%,transparent);
+}
+.ar.card.s-failed{
+  background:color-mix(in srgb,var(--del) 7%,var(--bg));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--del) 38%,transparent);
+}
+.ar.card.s-failed:hover,.ar.card.s-failed[aria-current=true]{
+  background:color-mix(in srgb,var(--del) 12%,var(--bg));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--del) 55%,transparent);
+}
+.ar.card.s-plan{
+  background:color-mix(in srgb,var(--plan) 7%,var(--bg));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--plan) 34%,transparent);
+}
+.ar.card.s-plan:hover,.ar.card.s-plan[aria-current=true]{
+  background:color-mix(in srgb,var(--plan) 11%,var(--bg));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--plan) 50%,transparent);
+}
+
+/* Settled rows: airy 36px rhythm */
+.ar.slim{min-height:36px;padding:4px 12px;border-radius:8px}
+.pdot{display:inline-block;width:6px;height:6px;border-radius:var(--pill);background:var(--c);flex:none}
+
+/* 3. Way bigger chat column & composer, zero Overview sidebar clutter */
+.col-w{max-width:920px;padding:24px 36px 56px}
+.col-w.wide{max-width:1120px;padding:28px 36px 48px}
+.cz-w{max-width:920px;padding:0 36px 20px}
+.cz{padding:12px 14px;border-radius:16px}
+.cz textarea{min-height:76px;padding:4px 4px 12px;font-size:14.5px;line-height:1.55}
+.tb-meta{display:inline-flex;align-items:center;gap:10px;margin-left:12px;font-size:12px;color:var(--t3);white-space:nowrap}
+.tb-meta button{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:var(--r-sm);color:var(--t2);transition:background-color 120ms var(--easeout),color 120ms var(--easeout)}
+.tb-meta button:hover{background:var(--s1);color:var(--t1)}
+@media (max-width:1120px){.tb-meta{display:none}}
+
+/* 4. Fix Study Note 5 Plan step alignment bug (.plan-b li span was flexing .plan-s!) */
+.plan-b li .plan-s{flex:none;width:18px;height:18px}
+.plan-b li .plan-t{flex:1;min-width:0;text-align:left}
+
+/* 5. Fix Kit -> Spinners `needs` sky color specificity bug */
+.k-sp .spn-needs{color:var(--sky)}
+
+/* 6. Fix Kit & Command Center -> Meters xAI "Monthly credit limit" truncation */
+.um{grid-template-columns:152px 1fr 44px}
+.k-me .um,.cc-card .um{grid-template-columns:64px 152px 1fr 44px}
+.k-me .um-v,.cc-card .um-v{display:block;color:var(--t3);font-size:12px}
+
+/* 7. Clean Orbital Aperture top-bar brand lockup */
+.x-id{display:flex;align-items:center;gap:9px;min-width:220px}
+.x-oa{display:inline-grid;place-items:center;width:24px;height:24px;color:var(--t1);flex:none}
+.x-name{font-weight:500;letter-spacing:-0.025em;font-size:15px}

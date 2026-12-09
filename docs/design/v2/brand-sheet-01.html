@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>nova — Brand Book Sheet 01: Identity &amp; Orbital Aperture</title>
+<style>
+  @page { size: 1440px 900px; margin: 0; }
+  :root {
+    --sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+    --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --rail: #0e0e0e;
+    --bg: #141414;
+    --s1: #1f1f1f;
+    --s2: #262626;
+    --s3: #303030;
+    --line: rgba(255, 255, 255, 0.08);
+    --line2: rgba(255, 255, 255, 0.14);
+    --t1: #f5f5f5;
+    --t2: #b0b0b0;
+    --t3: #878787;
+    --sky: #7cc4ff;
+    --add: #1fb85c;
+    --del: #f2452e;
+    --plan: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1440px;
+    height: 900px;
+    background: var(--rail);
+    color: var(--t1);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  .sheet {
+    width: 1440px;
+    height: 900px;
+    padding: 56px 64px 48px;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: 40px;
+    background: var(--rail);
+  }
+  .top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  .top-left { display: flex; align-items: baseline; gap: 18px; }
+  .top-brand { font-size: 16px; font-weight: 500; letter-spacing: -0.025em; color: var(--t1); }
+  .top-meta { font-size: 13px; color: var(--t3); }
+  .top-right { font-family: var(--mono); font-size: 12px; color: var(--t3); letter-spacing: 0.02em; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 48px;
+    min-height: 0;
+  }
+  .hero {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 52px 56px;
+  }
+  .lockup {
+    display: flex;
+    align-items: center;
+    gap: 32px;
+  }
+  .wordmark {
+    font-size: 88px;
+    font-weight: 500;
+    letter-spacing: -0.045em;
+    line-height: 1;
+    color: var(--t1);
+  }
+  .statement {
+    max-width: 540px;
+    font-size: 22px;
+    font-weight: 400;
+    line-height: 1.45;
+    letter-spacing: -0.015em;
+    color: var(--t2);
+  }
+  .statement strong { color: var(--t1); font-weight: 500; }
+
+  .scales {
+    display: flex;
+    align-items: flex-end;
+    gap: 36px;
+    padding-top: 28px;
+    border-top: 1px solid var(--line);
+  }
+  .scale-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .tile-dark {
+    width: 64px; height: 64px; border-radius: 15px;
+    background: #141414; border: 1px solid var(--line2);
+    display: grid; place-items: center; color: #f5f5f5;
+  }
+  .tile-light {
+    width: 64px; height: 64px; border-radius: 15px;
+    background: #ffffff; border: 1px solid rgba(0,0,0,0.08);
+    display: grid; place-items: center; color: #141414;
+  }
+  .tile-32 {
+    width: 32px; height: 32px; border-radius: 8px;
+    background: #141414; border: 1px solid var(--line2);
+    display: grid; place-items: center; color: #f5f5f5;
+  }
+  .scale-lbl { font-family: var(--mono); font-size: 11px; color: var(--t3); }
+
+  .right {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 28px;
+  }
+  .block { display: flex; flex-direction: column; gap: 14px; }
+  .block-h {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--t3);
+    letter-spacing: 0.01em;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .rules {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .rules li {
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    gap: 12px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--t2);
+  }
+  .rules li span { font-family: var(--mono); font-size: 12px; color: var(--t3); padding-top: 2px; }
+  .rules li strong { color: var(--t1); font-weight: 500; }
+
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+  }
+  .sw {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sw-box {
+    height: 44px;
+    border-radius: 8px;
+    border: 1px solid var(--line2);
+  }
+  .sw-name { font-size: 12px; font-weight: 500; color: var(--t1); }
+  .sw-hex { font-family: var(--mono); font-size: 11px; color: var(--t3); }
+
+  .states {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .st-pill {
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .st-dot { width: 8px; height: 8px; border-radius: 999px; margin-bottom: 2px; }
+  .st-title { font-size: 12.5px; font-weight: 500; }
+  .st-desc { font-family: var(--mono); font-size: 11px; color: var(--t3); }
+
+  .foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--t3);
+  }
+  .foot-mono { font-family: var(--mono); font-size: 11.5px; color: var(--t3); }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <header class="top">
+      <div class="top-left">
+        <span class="top-brand">nova</span>
+        <span class="top-meta">Brand Book — Sheet 01: Identity &amp; Orbital Aperture</span>
+      </div>
+      <div class="top-right">1440 x 900 VECTOR SHEET   GEIST / GEIST MONO   DARK PRIMARY</div>
+    </header>
+
+    <main class="grid">
+      <section class="hero">
+        <div class="lockup">
+          <svg viewBox="0 0 32 32" width="108" height="108" fill="none" aria-label="Nova Orbital Aperture Mark">
+            <g fill="currentColor">
+              <polygon points="16,2 20.5,8.5 14.5,9.5"/>
+              <polygon points="25.9,6.1 24.4,13.6 19.8,10.2"/>
+              <polygon points="30,16 23.5,20.5 22.5,14.5"/>
+              <polygon points="25.9,25.9 18.4,24.4 21.8,19.8"/>
+              <polygon points="16,30 11.5,23.5 17.5,22.5"/>
+              <polygon points="6.1,25.9 7.6,18.4 12.2,21.8"/>
+              <polygon points="2,16 8.5,11.5 9.5,17.5"/>
+              <polygon points="6.1,6.1 13.6,7.6 10.2,12.2"/>
+            </g>
+          </svg>
+          <div class="wordmark">nova</div>
+        </div>
+
+        <p class="statement">
+          <strong>A focused native control plane</strong> where solo founders and small teams direct coding agents and persistent AI teammates across all their computers — with minimal noise and total clarity.
+        </p>
+
+        <div class="scales">
+          <div class="scale-item">
+            <div class="tile-dark">
+              <svg viewBox="0 0 32 32" width="38" height="38" fill="none"><g fill="currentColor"><polygon points="16,2 20.5,8.5 14.5,9.5"/><polygon points="25.9,6.1 24.4,13.6 19.8,10.2"/><polygon points="30,16 23.5,20.5 22.5,14.5"/><polygon points="25.9,25.9 18.4,24.4 21.8,19.8"/><polygon points="16,30 11.5,23.5 17.5,22.5"/><polygon points="6.1,25.9 7.6,18.4 12.2,21.8"/><polygon points="2,16 8.5,11.5 9.5,17.5"/><polygon points="6.1,6.1 13.6,7.6 10.2,12.2"/></g></svg>
+            </div>
+            <span class="scale-lbl">Dock Dark 64</span>
+          </div>
+          <div class="scale-item">
+            <div class="tile-light">
+              <svg viewBox="0 0 32 32" width="38" height="38" fill="none"><g fill="currentColor"><polygon points="16,2 20.5,8.5 14.5,9.5"/><polygon points="25.9,6.1 24.4,13.6 19.8,10.2"/><polygon points="30,16 23.5,20.5 22.5,14.5"/><polygon points="25.9,25.9 18.4,24.4 21.8,19.8"/><polygon points="16,30 11.5,23.5 17.5,22.5"/><polygon points="6.1,25.9 7.6,18.4 12.2,21.8"/><polygon points="2,16 8.5,11.5 9.5,17.5"/><polygon points="6.1,6.1 13.6,7.6 10.2,12.2"/></g></svg>
+            </div>
+            <span class="scale-lbl">Dock Light 64</span>
+          </div>
+          <div class="scale-item">
+            <div class="tile-32">
+              <svg viewBox="0 0 32 32" width="20" height="20" fill="none"><g fill="currentColor"><polygon points="16,2 20.5,8.5 14.5,9.5"/><polygon points="25.9,6.1 24.4,13.6 19.8,10.2"/><polygon points="30,16 23.5,20.5 22.5,14.5"/><polygon points="25.9,25.9 18.4,24.4 21.8,19.8"/><polygon points="16,30 11.5,23.5 17.5,22.5"/><polygon points="6.1,25.9 7.6,18.4 12.2,21.8"/><polygon points="2,16 8.5,11.5 9.5,17.5"/><polygon points="6.1,6.1 13.6,7.6 10.2,12.2"/></g></svg>
+            </div>
+            <span class="scale-lbl">Menu 32</span>
+          </div>
+          <div class="scale-item">
+            <svg viewBox="0 0 32 32" width="16" height="16" fill="none" style="color:#f5f5f5;margin-bottom:8px"><g fill="currentColor"><polygon points="16,2 20.5,8.5 14.5,9.5"/><polygon points="25.9,6.1 24.4,13.6 19.8,10.2"/><polygon points="30,16 23.5,20.5 22.5,14.5"/><polygon points="25.9,25.9 18.4,24.4 21.8,19.8"/><polygon points="16,30 11.5,23.5 17.5,22.5"/><polygon points="6.1,25.9 7.6,18.4 12.2,21.8"/><polygon points="2,16 8.5,11.5 9.5,17.5"/><polygon points="6.1,6.1 13.6,7.6 10.2,12.2"/></g></svg>
+            <span class="scale-lbl">Favicon 16</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="right">
+        <div class="block">
+          <div class="block-h">Five Non-Negotiable Visual Rules</div>
+          <ol class="rules">
+            <li><span>01</span><div><strong>Focused environments first.</strong> Keep tool panels closed by default and remove unnecessary sidebars so heavy coding threads breathe at 920px.</div></li>
+            <li><span>02</span><div><strong>Sky means needs you, and only that.</strong> Reserve <code>#7cc4ff</code> strictly for actions waiting on a human decision so attention never dilutes.</div></li>
+            <li><span>03</span><div><strong>Pure geometric mark, zero eyes.</strong> The Orbital Aperture converges 8 precision blades around one open core, paired strictly with lowercase Geist Sans.</div></li>
+            <li><span>04</span><div><strong>Concentric corner discipline.</strong> Outer corners step down cleanly by inset padding (16 -> 12 -> 10 -> 8 -> 6 -> 4) with 1px hairlines and no drop-shadow clutter.</div></li>
+            <li><span>05</span><div><strong>Gaps instead of middle dots.</strong> Never use U+00B7 separators; separate metadata with crisp spatial rhythm and tabular figures.</div></li>
+          </ol>
+        </div>
+
+        <div class="block">
+          <div class="block-h">Dark Surface Ladder (Round 10 Tokens)</div>
+          <div class="swatches">
+            <div class="sw"><div class="sw-box" style="background:#0e0e0e"></div><div class="sw-name">Rail</div><div class="sw-hex">#0e0e0e</div></div>
+            <div class="sw"><div class="sw-box" style="background:#141414"></div><div class="sw-name">Ground</div><div class="sw-hex">#141414</div></div>
+            <div class="sw"><div class="sw-box" style="background:#1f1f1f"></div><div class="sw-name">Surface 1</div><div class="sw-hex">#1f1f1f</div></div>
+            <div class="sw"><div class="sw-box" style="background:#262626"></div><div class="sw-name">Surface 2</div><div class="sw-hex">#262626</div></div>
+            <div class="sw"><div class="sw-box" style="background:#303030"></div><div class="sw-name">Surface 3</div><div class="sw-hex">#303030</div></div>
+          </div>
+        </div>
+
+        <div class="block">
+          <div class="block-h">Thread Sequencing State Semantics</div>
+          <div class="states">
+            <div class="st-pill" style="border-color:rgba(124,196,255,0.4)"><div class="st-dot" style="background:#7cc4ff"></div><div class="st-title" style="color:#7cc4ff">Needs you</div><div class="st-desc">#7cc4ff</div></div>
+            <div class="st-pill" style="border-color:rgba(242,69,46,0.4)"><div class="st-dot" style="background:#f2452e"></div><div class="st-title" style="color:#f2452e">Failed</div><div class="st-desc">#f2452e</div></div>
+            <div class="st-pill" style="border-color:rgba(167,139,250,0.4)"><div class="st-dot" style="background:#a78bfa"></div><div class="st-title" style="color:#a78bfa">Plan ready</div><div class="st-desc">#a78bfa</div></div>
+            <div class="st-pill" style="border-color:rgba(31,184,92,0.4)"><div class="st-dot" style="background:#1fb85c"></div><div class="st-title" style="color:#1fb85c">Done / Diff+</div><div class="st-desc">#1fb85c</div></div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="foot">
+      <span>Editable vector HTML/SVG source — import into Figma via html.to.design or export directly as vector PDF</span>
+      <span class="foot-mono">naidx0/nova   vision/nova-rearchitecture   Sheet 01 / 05</span>
+    </footer>
+  </div>
+</body>
+</html>
