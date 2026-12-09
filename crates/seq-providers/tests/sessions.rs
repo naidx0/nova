@@ -2074,6 +2074,64 @@ async fn an_acp_agent_that_crashes_mid_stream_emits_one_exit_with_its_stderr_tai
     s.close().await;
 }
 
+/// When steer's cancel-drain times out, an orphaned cancelled prompt must not surface (or apply) a
+/// late tool approval. fake-acp's `hold-ignore` ignores cancel, waits past the drain, then asks.
+#[tokio::test]
+async fn acp_steer_drain_timeout_does_not_surface_late_approvals_from_cancelled_prompt() {
+    // Short drain so this hits the timeout path without waiting the production 10 s.
+    std::env::set_var("SEQ_ACP_CANCEL_DRAIN_MS", "200");
+    let d = tempdir::Dir::new("acp-drain-timeout");
+    let mut s = acp::AcpSession::start(SessionSpec::new(
+        bin("fake-acp"),
+        acp_account(&d, &[("FAKE_ACP_HOLD_IGNORE", "0.5")]),
+    ))
+    .await
+    .unwrap();
+
+    s.prompt("hold-ignore").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.steer("use rebase").await.unwrap();
+
+    let mut evs = Vec::new();
+    let mut saw_late = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let ev = match tokio::time::timeout(left, s.events().recv()).await {
+            Ok(Some(ev)) => ev,
+            _ => break,
+        };
+        if let AgentEvent::Approval { id, label, .. } = &ev {
+            if label.contains("late-orphan") {
+                saw_late = true;
+                // Unblock the stuck fake so the steered prompt can run; the assertion still fails.
+                let id = id.clone();
+                let _ = s.respond(&id, Decision::Deny).await;
+            }
+        }
+        let done = is_done(&ev);
+        evs.push(ev);
+        if done {
+            break;
+        }
+    }
+
+    assert!(
+        !saw_late,
+        "cancelled prompt must not surface a late approval after drain timeout: {evs:?}"
+    );
+    assert!(
+        evs.iter().any(is_done),
+        "steered turn should finish: {evs:?}"
+    );
+    assert!(
+        text(&evs).contains("got: use rebase"),
+        "steered prompt should run: {}",
+        text(&evs)
+    );
+    s.close().await;
+}
+
 /// Interrupting or steering an ACP session while a permission request is pending must cancel the
 /// pending permission (ACP `RequestPermissionOutcome::Cancelled`) so the turn settles at once
 /// instead of waiting out the 10 s steer timeout or deadlocking.

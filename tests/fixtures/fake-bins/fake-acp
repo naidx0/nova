@@ -380,7 +380,38 @@ while True:
             update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "mx", "title": title, "status": "completed" if ok else "failed"})
             if yes: chunk(sid, " result: " + said)
             c.close()
-        if "hold" in text:
+        # "hold-ignore": ignore session/cancel, wait past the client's cancel-drain, then ask a late
+        # permission from the cancelled turn (orphan-on-timeout). FAKE_ACP_HOLD_IGNORE is seconds after
+        # cancel before the late ask (default 1). Must be checked before plain "hold".
+        if "hold-ignore" in text:
+            # Ignore cancel, wait past the client's drain, then ask a late permission. Read stdin
+            # directly while waiting for the answer (not via pending): a steered session/prompt may
+            # already be on the wire and must not be re-queued into a busy loop.
+            import time
+            lag = float(os.environ.get("FAKE_ACP_HOLD_IGNORE", "1"))
+            while True:
+                r = read()
+                if r is None: sys.exit(0)
+                if r.get("method") == "session/cancel": break
+                pending.append(r)
+            time.sleep(lag)
+            out({"id": 970, "method": "session/request_permission", "params": {"sessionId": sid,
+                 "toolCall": {"toolCallId": "tc_late", "title": "late-orphan-tool", "kind": "execute"},
+                 "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                             {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+            held = []
+            while True:
+                l = sys.stdin.readline()
+                r = json.loads(l) if l.strip() else None
+                if r is None or (r.get("id") == 970 and "method" not in r): break
+                held.append(r)
+            pending.extend(held)
+            o = (r or {}).get("result", {}).get("outcome", {})
+            if not isinstance(o, dict):
+                o = {"outcome": o}
+            chunk(sid, " late=" + str(o.get("optionId", o.get("outcome", ""))))
+            stop = "cancelled"
+        elif "hold" in text:
             while True:
                 r = read()
                 if r is None: sys.exit(0)

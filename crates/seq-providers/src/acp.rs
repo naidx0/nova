@@ -31,6 +31,16 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 /// How long an agent's stderr may take to close before its tail is read anyway: an agent that died closes it at once.
 const TAIL_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How long steer waits for a cancelled prompt to settle before prompting again. Override with
+/// `SEQ_ACP_CANCEL_DRAIN_MS` (milliseconds) so a regression can force the timeout path quickly.
+fn cancel_drain_wait() -> std::time::Duration {
+    std::env::var("SEQ_ACP_CANCEL_DRAIN_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map(std::time::Duration::from_millis)
+        .unwrap_or(std::time::Duration::from_secs(10))
+}
+
 /// Answers a permission or elicitation ask: `Some((decision, message))` is a normal reply (with optional deny
 /// reason in `_meta`, #1243); `None` cancels it when the turn is cancelled or steered (ACP `Cancelled`).
 type Answer = Box<dyn FnOnce(Option<(Decision, Option<&str>)>) + Send>;
@@ -1548,6 +1558,11 @@ impl AcpSession {
         let ptail = tail.clone();
         let counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let (ecounter, eanswers, eatx) = (counter.clone(), answers.clone(), tx.clone());
+        // Set for the whole cancel-drain (and past a drain timeout until the cancelled prompt
+        // settles): late asks from that turn are Cancelled with no Approval event. ACP agents are
+        // sequential, so the steered prompt cannot ask until the cancelled one returns.
+        let mute_asks = Arc::new(AtomicBool::new(false));
+        let (pmute, emute, cmute) = (mute_asks.clone(), mute_asks.clone(), mute_asks);
         let mapper = Arc::new(Mutex::new(Mapper::with_servers(
             spec.mcp_servers
                 .iter()
@@ -1584,6 +1599,12 @@ impl AcpSession {
                 )
                 .on_receive_request(
                     async move |req: RequestPermissionRequest, responder, _cx| {
+                        if pmute.load(Ordering::SeqCst) {
+                            let _ = responder.respond(RequestPermissionResponse::new(
+                                RequestPermissionOutcome::Cancelled,
+                            ));
+                            return Ok(());
+                        }
                         let n = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let id = format!("acp-perm-{n}");
                         let label = req
@@ -1684,6 +1705,10 @@ impl AcpSession {
                                 let _ = responder.respond(r);
                             }
                         };
+                        if emute.load(Ordering::SeqCst) {
+                            respond(serde_json::json!({"action": "decline"}));
+                            return Ok(());
+                        }
                         let Some(fields) = elicited(&params) else {
                             respond(serde_json::json!({"action": "decline"}));
                             return Ok(());
@@ -1822,17 +1847,28 @@ impl AcpSession {
                             Cmd::Steer(text) => {
                                 // Silence the cancelled turn before unblocking its pending asks so its end never
                                 // races into the steered turn, wait (a bounded while) for it to settle, then prompt.
+                                // Mute asks for the whole drain; if the wait times out, keep muting until the
+                                // orphaned prompt settles so a late permission cannot surface on the new turn.
                                 if let Some(old) = inflight.take() {
                                     old.quiet.store(true, Ordering::SeqCst);
+                                    cmute.store(true, Ordering::SeqCst);
                                     cancel_pending(&canswers, &tx).await;
                                     let _ = conn.send_notification(CancelNotification::new(
                                         session.clone(),
                                     ));
-                                    let _ = tokio::time::timeout(
-                                        std::time::Duration::from_secs(10),
-                                        old.rx,
-                                    )
-                                    .await;
+                                    let mut settled = old.rx;
+                                    match tokio::time::timeout(cancel_drain_wait(), &mut settled)
+                                        .await
+                                    {
+                                        Ok(_) => cmute.store(false, Ordering::SeqCst),
+                                        Err(_) => {
+                                            let mute = cmute.clone();
+                                            tokio::spawn(async move {
+                                                let _ = settled.await;
+                                                mute.store(false, Ordering::SeqCst);
+                                            });
+                                        }
+                                    }
                                 } else {
                                     cancel_pending(&canswers, &tx).await;
                                 }
