@@ -1,10 +1,11 @@
 # Formal checks
 
-The TLA+ specs here (`Approvals`, `ProviderFallback`, `SlotLifecycle`) and the Lean proofs in `lean/` run nightly
-through `scripts/formal-check.mjs`. The machines below are checked another way: each has a pure core in its crate and
-an ordinary test that walks every sequence of its events up to a bound, breadth first, and prints the shortest
-sequence that breaks a sentence. Each sentence has a control: one transition broken on purpose, which the walk must
-catch. A change to the machine adds its event and its sentence to the walk first.
+The TLA+ specs here (`Approvals`, `ProviderFallback`, `RemotePilot`, `RoomSync`, `SlotLifecycle`) and the Lean proofs
+in `lean/` (`Approval.lean`, `RemotePilot.lean`) run nightly through `scripts/formal-check.mjs`. The machines below are
+checked another way: each has a pure core in its crate and an ordinary test that walks every sequence of its events up
+to a bound, breadth first, and prints the shortest sequence that breaks a sentence. Each sentence has a control: one
+transition broken on purpose, which the walk must catch. A change to the machine adds its event and its sentence to the
+walk first.
 
 ## The staged update
 
@@ -69,3 +70,24 @@ the shell is trusted, which is the same, as only a trusted shell asks. An ask un
 only once its computer has answered one; the walk's other computer always answers.
 Left out: several watches at once, and the computer watched's side (its feeds of an earlier network of its watcher go
 within `IDLE_MS`, by the live test `a_watchers_old_network_feeds_go_with_no_link_event_and_nothing_moving`).
+
+## Room identity and sync (`RoomSync`)
+
+`docs/formal/RoomSync.tla` (`RoomSync.cfg`, 14,747 distinct states) models multi-machine room identity and durable sync
+for Schema v55 `rooms` (`crates/core/src/{ids.rs, rooms.rs, memlayers/oplog.rs}`). It checks: (1) `UniqueRoomUid`:
+each created thread has an immutable UUIDv7 `room_uid` that never collides across machines; (2) `NoPhantomThread`:
+machines never materialize local copies without explicit room membership; (3) `HostTransferPreservesRoom`: two-phase
+host transfer keeps the room identity, sequence order and lifecycle state intact; (4) `SettledStaysVisible`: settling a
+room leaves it visible while archiving hides it from active lists; (5) `DeliveredAtMostOnce` and `FIFORoomDelivery`:
+idempotent sequence deduplication across reconnect cycles.
+
+## Portable Remote Pilot (`RemotePilot` and `lean/RemotePilot.lean`)
+
+`docs/formal/RemotePilot.tla` (`RemotePilot.cfg`, 13,326 distinct states) and `docs/formal/lean/RemotePilot.lean` model
+portable remote execution via `PilotEnvelope`, `OutboundQueue`, and ACP cancel-vs-permission resolution. They prove:
+(1) `DurableQueuePreserved`: unacknowledged envelopes and completed results survive link flaps;
+(2) `LocalApprovalCeilingRespected`: effective approval mode is bounded above by the target computer's ceiling;
+(3) `CancelWinsOverPendingPermission`: cancel/steer immediately clears any pending elicited permission and rejects late
+approvals; (4) `OriginNeverDoubleRuns` and `PilotRunsEvenIfOwnerOffline`: idempotent delivery runs at most once and
+completes even when the requester goes offline.
+

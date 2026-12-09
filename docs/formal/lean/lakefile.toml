@@ -1,5 +1,8 @@
 name = "approval"
-defaultTargets = ["Approval"]
+defaultTargets = ["Approval", "RemotePilot"]
 
 [[lean_lib]]
 name = "Approval"
+
+[[lean_lib]]
+name = "RemotePilot"
