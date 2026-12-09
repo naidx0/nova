@@ -1611,6 +1611,7 @@ and role at the top of its prompt.
                                    // Typed shared routine profile; each field is stored without changing BotDef or execution.
                                    // The older single `routine` remains alongside this list for serialization compatibility.
   "tools": ["Read", "Grep"],        // optional; absent/null means no limit. An empty list is a Problem on save; an older stored empty list loads as absent and is reported by teammates::Store::teammate_problems.
+  "pilot_uid": "018f6b3a-7c2e-7b1a-8d4e-0a1b2c3d4e5f",  // hyphenated UUIDv7 (`ids::PilotId`); omitted when absent (`skip_serializing_if`). `teammates::validate` mints one for a new profile and, on edit, keeps whatever the stored profile already has, malformed included. `ensure_pilot_uid` is the repair: a value `ids::is_valid_uuid_v7` accepts stays, anything else is replaced with `PilotId::new()`. Nothing on store open calls it, and schema 55 does not backfill old rows (`legacy_pilot_id` is unused by migrate). The memory op log's portable id for a Pilot (`sync_uids` kind `captain`, `oplog::uid_of`) is this value's 32-character compact hex only when that Pilot has no `sync_uids` row yet and the profile JSON parses as UUIDv7; a row already stored is kept, and a profile with no valid `pilot_uid` still gets a fresh `new_id().compact_hex()`. A `.nova-team.json` export drops the field (`teamfile::Carry::Out`, `file_pilot`).
   "device": { "key": "<64 lowercase hex machine key>", "name": "Home PC" },   // absent here: it runs on this computer.
                                    // A device teammate is refused by teammate_ask, delegate and routines until linking is
                                    // built (docs/PEER-CHATS-PLAN.md 17d); written only when set, so older builds keep it in extra
@@ -4048,6 +4049,8 @@ is `needs_setup` (this computer too); Set up passing makes it `ready`. Every wri
   "added": false }                 // the person added it: it takes a new name and Remove takes it away
 ```
 
+Known computers recorded on this store are a JSON list in `app_kv` `devices.known` (`KnownDevice` `{ key, name }`). `sandboxes_list` includes each as `device:<key>`. The field rules are "Portable ids" at the end of this file.
+
 | Command | args | returns |
 |---|---|---|
 | `sandboxes_list` | `{}` | `Sandbox[]` |
@@ -4860,3 +4863,35 @@ is `{ email, purpose }`, and an unknown email receives a nonce bound to nobody. 
 `seq-id/v2/machine` with the person, key, name, time, purpose and nonce; the consuming route atomically consumes the
 nonce exactly once. v1 attestations remain parseable during the deprecation window and are refused after
 `ATTEST_V1_UNTIL_MS` (2026-12-17 00:00 UTC).
+
+## Portable ids (UUIDv7, pilot_uid, known devices)
+
+Frozen shapes only. Room-table JSON and a `PilotEnvelope` stay out of this file until the commit that lands their DDL or signed wire type also updates this contract.
+
+**UUIDv7** (`sequence_core::ids`). `UuidV7` is 16 bytes, RFC 9562 layout: 48-bit Unix milliseconds, version nibble 7, variant bits `10`. `new_id`, `UuidV7::now_v7` and `Ids::new_id` mint a monotonic one. `to_hyphenated` is 36 lowercase characters (`8-4-4-4-12`). `compact_hex` is 32 lowercase hex digits. `UuidV7::parse` accepts either form. `parse_v7` and `is_valid_uuid_v7` also require version 7 and variant `10xx`. `is_valid_uuid` checks the hyphenated layout and hex digits only. Serde writes `UuidV7` as the hyphenated string and reads it with `parse` (a hyphenated UUID that is not version 7 still deserializes). `RoomId`, `PilotId`, `ArtifactId` and `DeviceId` are transparent strings: `new` stores `to_hyphenated`, and `parse` accepts hyphenated or compact hex and stores the hyphenated form. `Ids::room`, `pilot`, `artifact` and `device` mint those. `deterministic_v7(ts_ms, namespace, key)` and `deterministic_uuid(namespace, key)` are the stable derivations. `legacy_thread_room_id(thread_id, created_at_ms)` and `legacy_pilot_id(handle_or_id)` wrap those. Migrate does not call `legacy_pilot_id`.
+
+```jsonc
+// UuidV7, RoomId, PilotId, ArtifactId, DeviceId on the wire: one hyphenated string
+"018f6b3a-7c2e-7b1a-8d4e-0a1b2c3d4e5f"
+```
+
+**`pilot_uid`.** Optional field on the `Teammate` profile JSON ("AI teammates and routines"). Hyphenated UUIDv7. Omitted when absent. `teammates::validate` mints `PilotId::new()` for a new profile and, on edit, keeps the stored value, malformed included. `ensure_pilot_uid` keeps a value `is_valid_uuid_v7` accepts and replaces anything else with `PilotId::new()`. Store open does not call it, and schema migration does not backfill old rows. The memory op log's portable id for a Pilot (`sync_uids` kind `captain`, `oplog::uid_of`) is that value's 32-character compact hex only when the Pilot has no `sync_uids` row yet and the profile JSON parses as UUIDv7. A row already stored is kept. A profile with no valid `pilot_uid` still gets a fresh `new_id().compact_hex()`. A `.nova-team.json` export drops the field (`teamfile` `Carry::Out`). Message uids stay `lower(hex(randomblob(16)))`.
+
+**Known devices** (`sequence_core::sandboxes`). One JSON list in `app_kv` at `devices.known` (`KNOWN_DEVICES_KEY`). No table.
+
+```jsonc
+// KnownDevice[]
+[{ "key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "name": "Studio Mac" }]
+```
+
+`name` defaults to `""` when absent. `Store::known_devices` reads the list, or `[]` when the key is missing or the JSON does not parse. `record_known_device(key, name)` trims both, refuses an empty key, updates `name` on a matching key only when the new name is non-empty, and otherwise appends. `remove_known_device(key)` drops an exact key match and returns whether a row went. Both writes emit `sandboxes://changed` (`Change::Sandboxes`). `sandboxes_list` shows each non-empty key as a device sandbox whose id is `device:` plus the key and whose display name is `name`, or the key when `name` is empty. A Pilot `device` (`{ key, name }`, key 64 lowercase hex) is unioned into that same list. `KnownDevice.key` is not a `DeviceId` and is not checked as UUIDv7.
+
+**Room tables, planned against shipped.** Names only. Column lists and JSON for these wait for the commit that freezes the DDL.
+
+| Piece | In the core store today | This contract |
+|---|---|---|
+| rooms, room_stage_tabs | schema 55 creates these two tables (rooms::SCHEMA_V55) | held for that DDL commit |
+| room_members | absent | planned (NOVA-V2-ENGINEERING-SPEC.md section 2.2) |
+| room_events | absent | planned (same section) |
+| room_summary | absent | planned (same section) |
+| PilotEnvelope wire JSON | a type exists in seq-peer; the shell does not send it | held for the signed-envelope commit |

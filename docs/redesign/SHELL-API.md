@@ -238,3 +238,7 @@ Still in the Tauri shell, by area (the module to move):
 
 Shell-only (stay per shell): windows, tray, the voice bubble window, the link window, single instance, the updater and
 deep links (`lib.rs`, `tray.rs`, `link_window.rs`, `deeplink.rs`, `updater_check.rs`).
+
+## Portable ids
+
+No `Api` method. UUIDv7, `pilot_uid` and known devices are docs/CORE-API.md "Portable ids (UUIDv7, pilot_uid, known devices)". Room-table JSON and `PilotEnvelope` are not in that contract yet.
