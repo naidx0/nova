@@ -1,0 +1,269 @@
+/* ---------- round eleven: Round 8 cleanliness + T3 thread sequencing + inline Tools + Traces + clean Command Center ---------- */
+
+/* 1. Viewport height fix: never clip the composer bar or Settings rail icon */
+.app{height:calc(100vh - 48px);min-height:0;--lw:304px;--pw:456px}
+.app[data-view=new]{grid-template-columns:52px var(--lw) minmax(0,1fr) 0}
+
+/* 2. Clean Orbital Aperture top-bar brand lockup */
+.x-id{display:flex;align-items:center;gap:9px;min-width:220px}
+.x-oa{display:inline-grid;place-items:center;width:22px;height:22px;color:var(--t1);flex:none}
+.x-name{font-weight:500;letter-spacing:-0.025em;font-size:15px}
+
+/* 3. Quiet, borderless T3-spaced thread list (no spawned borders anywhere) */
+.ll{padding:4px 10px 24px}
+.grp{margin:0 0 16px}
+.grp-h{display:flex;align-items:center;gap:8px;width:100%;height:28px;margin-bottom:4px;padding:0 8px;font-size:11.5px;font-weight:500;color:var(--t3);border-radius:var(--r-sm)}
+.grp-h>span:first-child{color:var(--t2)}
+.grp-h .pdot{margin-right:-2px}
+button.grp-h:hover{background:var(--s1)}
+button.grp-h:hover>span:first-child{color:var(--t1)}
+.ar-w{margin:2px 0}
+.ar.card{
+  gap:4px;
+  padding:9px 10px;
+  border-radius:var(--r-row);
+  background:transparent;
+  box-shadow:none!important;
+  transition:background-color var(--t-hover) var(--easeout);
+}
+.ar.card:hover{background:var(--s1)}
+.ar.card[aria-current=true]{background:var(--s2)}
+.ar.card .ar-1{height:20px;gap:8px}
+.ar.card .ar-t{font-size:13.5px;font-weight:500;line-height:20px}
+.ar.card .ar-2{height:17px;gap:8px;font-size:12px;color:var(--t3);align-items:center;overflow:hidden}
+.ar.card .ar-2>span:not(.ar-ask){flex:none}
+.ar.card .ar-2>.ar-ask{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ar.card .ar-2 .ds{font-size:11.5px;gap:4px}
+.ar.slim{min-height:34px;padding:0 10px;border-radius:var(--r-row)}
+.app[data-density=compact] .ar.card{padding:6px 10px;gap:2px}
+.app[data-density=compact] .ar.slim{min-height:28px}
+.pdot{display:inline-block;width:6px;height:6px;border-radius:var(--pill);background:var(--c);flex:none}
+
+/* 4. Titlebar: clean breadcrumb and single quiet Tools button (no duplicate sidebar chrome) */
+.tb-tools{
+  display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--r-ctl);
+  font-size:12.5px;font-weight:500;color:var(--t2);transition:background-color var(--t-hover) var(--easeout),color var(--t-hover) var(--easeout);
+}
+.tb-tools:hover{background:var(--s1);color:var(--t1)}
+.tb-tools[aria-pressed=true]{background:var(--s2);color:var(--t1)}
+.tb-tools .lv-dot{width:6px;height:6px;border-radius:var(--pill);background:var(--sky);flex:none}
+
+/* 5. Native floating Overview beside the chat + inline Tools launcher (Round 8 card calm, zero pop-up modal) */
+.ov{width:252px;flex:none;display:flex;flex-direction:column;gap:10px;padding:14px 16px 20px 0;overflow:auto}
+@container (max-width:740px){.ov{display:none}}
+.oc{
+  background:var(--bg);
+  border-radius:var(--r-card);
+  padding:6px;
+  box-shadow:inset 0 0 0 1px var(--line);
+}
+html[data-mode=dark] .oc{background:var(--s1)}
+.oc-h{display:flex;align-items:center;height:24px;padding:0 6px;margin-bottom:2px;font-size:11px;font-weight:500;color:var(--t3);letter-spacing:0.01em}
+.oc-h>span{flex:1}
+.oc-h .lnk{font-size:11px;color:var(--t3);opacity:.75;transition:opacity var(--t-hover) var(--easeout),color var(--t-hover) var(--easeout)}
+.oc:hover .oc-h .lnk,.oc-h .lnk:focus-visible{opacity:1}
+.oc-h .lnk:hover{color:var(--t1)}
+.ov .or{height:27px;padding:0 6px;font-size:12.5px;border-radius:var(--r-sm)}
+.ov .om{height:24px;padding:0 6px;font-size:12px}
+.ov .om-l{width:52px}
+.ov .om-f{width:32px}
+.ov .um-sub{margin:-2px 0 4px;padding:0 6px;font-size:11px;color:var(--warn)}
+
+/* Inline Tools grid inside the native floating Overview: all 8 options ready immediately, never a pop-up */
+.tl-grid{display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:2px 0 0}
+.tl-btn{
+  position:relative;display:flex;align-items:center;gap:7px;height:30px;padding:0 8px;
+  border-radius:var(--r-sm);font-size:12px;color:var(--t2);text-align:left;
+  transition:background-color var(--t-hover) var(--easeout),color var(--t-hover) var(--easeout);
+}
+.tl-btn:hover,.tl-btn:focus-visible{background:var(--s2);color:var(--t1);outline:0}
+html[data-mode=light] .tl-btn:hover,html[data-mode=light] .tl-btn:focus-visible{background:var(--s1)}
+.tl-btn>.ic{color:var(--t3);flex:none}
+.tl-btn:hover>.ic{color:var(--t1)}
+.tl-btn>span:nth-child(2){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl-btn.is-live{color:var(--t1);background:color-mix(in srgb,var(--sky) 10%,transparent)}
+.tl-btn.is-live>.ic{color:var(--sky)}
+.tl-btn.is-live::after{content:'';width:5px;height:5px;border-radius:var(--pill);background:var(--sky);flex:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--sky) 22%,transparent)}
+.tl-btn.is-open:not(.is-live)::after{content:'';width:4px;height:4px;border-radius:var(--pill);background:var(--t3);flex:none}
+
+/* 6. Normal tight composer + clean semantic permission dot (no waving hand / magic wand emojis) */
+.col-w{max-width:780px;padding:22px 28px 40px}
+.col-w.wide{max-width:1100px;padding:28px 36px 48px}
+.cz-w{max-width:780px;padding:0 28px 18px}
+.cz{padding:10px 12px;border-radius:14px}
+.cz textarea{min-height:24px;padding:2px 4px 8px;font-size:14px;line-height:1.5}
+.p-dot{display:inline-block;width:7px;height:7px;border-radius:var(--pill);flex:none}
+.p-dot.is-ask{background:transparent;box-shadow:inset 0 0 0 1.5px var(--t3)}
+.p-dot.is-edits{background:var(--add)}
+.p-dot.is-plan{background:var(--plan)}
+.p-dot.is-auto{background:var(--sky)}
+.p-dot.is-full{background:var(--del)}
+.p-dot.is-readonly{background:var(--t3)}
+.cz-p{gap:7px}
+.pm-r{gap:10px}
+.pm-r .p-dot{margin:0 4px}
+/* Never show usage meters inside Model Picker, and fix legacy .mm-r>span flex override */
+.mp-w{display:none!important}
+.mm-r>.mp-n{flex:none;display:inline-block;width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mm-r>.mp-d{flex:1;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mm-r>.mp-c{flex:none;display:inline-block;text-align:right;min-width:38px}
+.mm-r>.mp-k,.mm-r>.ic{flex:none;display:inline-grid;place-items:center;width:15px}
+
+/* 7. Overhauled New Thread cockpit */
+.na{max-width:660px;width:100%;margin:0 auto;padding:72px 20px 48px;display:flex;flex-direction:column;align-items:center}
+.na-mark{width:46px;height:46px;color:var(--t1);margin-bottom:18px}
+.na h1{font-size:24px;font-weight:600;letter-spacing:-0.025em;margin:0 0 6px}
+.na-sub{font-size:13.5px;color:var(--t3);margin:0 0 22px}
+.na-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;margin:0 0 18px}
+.na-pill{
+  display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 11px;border-radius:var(--pill);
+  font-size:12.5px;color:var(--t2);background:var(--s1);box-shadow:inset 0 0 0 1px var(--line);
+  transition:background-color var(--t-hover) var(--easeout),color var(--t-hover) var(--easeout),box-shadow var(--t-hover) var(--easeout);
+}
+.na-pill:hover{background:var(--s2);color:var(--t1);box-shadow:inset 0 0 0 1px var(--line2)}
+.na-pill .ic{color:var(--t3)}
+.na-pill.is-on{color:var(--t1);box-shadow:inset 0 0 0 1px var(--line2)}
+.na .cz-w{width:100%;max-width:640px;padding:0;margin:0}
+.na .cz-w::before{display:none}
+.na-qs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;width:100%;max-width:640px;margin-top:18px}
+@media (max-width:720px){.na-qs{grid-template-columns:1fr}}
+.na-q{
+  display:flex;flex-direction:column;gap:4px;padding:11px 13px;border-radius:var(--r-card);
+  text-align:left;background:var(--s1);box-shadow:inset 0 0 0 1px var(--line);
+  transition:background-color var(--t-hover) var(--easeout),box-shadow var(--t-hover) var(--easeout);
+}
+.na-q:hover{background:var(--s2);box-shadow:inset 0 0 0 1px var(--line2)}
+.na-q b{font-size:12.5px;font-weight:500;color:var(--t1);line-height:1.35}
+.na-q i{font-style:normal;font-size:11.5px;color:var(--t3)}
+
+/* 8. Overhauled Traces execution waterfall inspector */
+.tr-wrap{display:flex;flex-direction:column;height:100%;min-height:0}
+.tr-sum{
+  display:flex;align-items:center;gap:14px;padding:10px 14px;border-bottom:1px solid var(--line);
+  font-size:12px;color:var(--t2);flex-wrap:wrap;
+}
+.tr-sum span{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums}
+.tr-sum b{font-weight:500;color:var(--t1)}
+.tr-bar{display:flex;align-items:center;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line)}
+.tr-f{
+  height:24px;padding:0 9px;border-radius:var(--pill);font-size:11.5px;color:var(--t3);
+  transition:background-color var(--t-hover) var(--easeout),color var(--t-hover) var(--easeout);
+}
+.tr-f:hover{background:var(--s1);color:var(--t1)}
+.tr-f[aria-pressed=true]{background:var(--s2);color:var(--t1);font-weight:500}
+.tr-ruler{
+  display:grid;grid-template-columns:168px 1fr 48px;align-items:center;height:24px;padding:0 14px;
+  border-bottom:1px solid var(--line);font-size:10.5px;color:var(--t3);font-variant-numeric:tabular-nums;
+}
+.tr-ticks{display:flex;justify-content:space-between}
+.tr-list{flex:1;overflow:auto;padding:6px 8px}
+.tr-row{
+  display:grid;grid-template-columns:162px 1fr 48px;align-items:center;gap:8px;width:100%;
+  min-height:32px;padding:4px 6px;border-radius:var(--r-sm);text-align:left;
+  transition:background-color var(--t-hover) var(--easeout);
+}
+.tr-row:hover{background:var(--s1)}
+.tr-row[aria-selected=true]{background:var(--s2)}
+.tr-lbl{display:flex;align-items:center;gap:6px;min-width:0;padding-left:calc(var(--l,0) * 14px);font-size:12px;color:var(--t1)}
+.tr-lbl>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-lane{position:relative;height:14px;border-radius:3px;background:repeating-linear-gradient(90deg,transparent 0,transparent calc(25% - 1px),var(--line) calc(25% - 1px),var(--line) 25%)}
+.tr-span{position:absolute;top:2px;height:10px;border-radius:3px;min-width:4px;background:var(--t3)}
+.tr-span.k-you{background:var(--t1)}
+.tr-span.k-read{background:var(--t2)}
+.tr-span.k-think,.tr-span.k-plan{background:var(--plan)}
+.tr-span.k-edit,.tr-span.k-done{background:var(--add)}
+.tr-span.k-run{background:var(--warn)}
+.tr-span.k-needs{background:var(--sky)}
+.tr-span.k-wait,.tr-span.k-tasks{background:var(--line2)}
+.tr-dur{text-align:right;font-size:11.5px;color:var(--t3);font-variant-numeric:tabular-nums}
+.tr-det{
+  flex:none;padding:12px 14px;border-top:1px solid var(--line);background:var(--bg2);
+  display:flex;flex-direction:column;gap:8px;
+}
+html[data-mode=dark] .tr-det{background:var(--s1)}
+.tr-det-h{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.tr-det-h b{font-weight:500;color:var(--t1)}
+.tr-det-h .tr-tag{font-size:11px;padding:1px 7px;border-radius:var(--pill);background:var(--s2);color:var(--t2)}
+.tr-det-m{display:flex;flex-wrap:wrap;gap:14px;font-size:11.5px;color:var(--t3);font-variant-numeric:tabular-nums}
+.tr-det-m b{color:var(--t2);font-weight:500}
+.tr-det-c{font-family:var(--mono);font-size:11.5px;color:var(--t2);background:var(--bg);padding:6px 8px;border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-det-f{display:flex;align-items:center;gap:8px}
+
+/* 9. Distilled, clean Command Center & properly aligned Plan/Usage meters */
+.cc-h{margin-bottom:20px}
+.kps{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:0 0 26px}
+@media (max-width:760px){.kps{grid-template-columns:repeat(2,1fr)}}
+.kp{
+  display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;
+  border-radius:var(--r-card);background:var(--bg);box-shadow:inset 0 0 0 1px var(--line);
+  transition:background-color var(--t-hover) var(--easeout),box-shadow var(--t-hover) var(--easeout);
+}
+html[data-mode=dark] .kp{background:var(--s1)}
+.kp:hover{background:var(--s2);box-shadow:inset 0 0 0 1px var(--line2)}
+.kp b{font-size:24px;font-weight:600;letter-spacing:-0.02em;font-variant-numeric:tabular-nums;line-height:1.1}
+.kp i{font-style:normal;font-size:12px;color:var(--t3)}
+.kp.is-sky b{color:var(--sky)}
+
+.cc-g{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start}
+@media (max-width:860px){.cc-g{grid-template-columns:1fr}}
+.cc-sec{margin-bottom:24px}
+.cc-sec:last-child{margin-bottom:0}
+.cc-sh{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;padding:0 2px}
+.cc-sh h2{margin:0;font-size:13px;font-weight:500;color:var(--t2)}
+.cc-sh span{font-size:12px;color:var(--t3);font-variant-numeric:tabular-nums}
+.cc-card{
+  background:var(--bg);border-radius:var(--r-card);padding:6px;
+  box-shadow:inset 0 0 0 1px var(--line);
+}
+html[data-mode=dark] .cc-card{background:var(--s1)}
+.cc-card.pad-card{padding:14px 16px}
+.cc-n{display:flex;flex-direction:column;gap:2px}
+.cc-nc{
+  display:flex;align-items:center;gap:12px;padding:10px 10px;margin:0;
+  border-radius:var(--r-row);border-bottom:0;box-shadow:none!important;cursor:pointer;
+}
+.cc-nc:hover{background:var(--s2)}
+html[data-mode=light] .cc-nc:hover{background:var(--s1)}
+.cc-nc .dot{box-shadow:none}
+.cc-nt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.cc-nt b{font-size:13.5px;font-weight:500;color:var(--t1)}
+.cc-nt i{font-style:normal;font-size:12px;color:var(--t3)}
+.cc-nt code{font-family:var(--mono);font-size:11.5px;color:var(--t2);background:var(--bg);padding:1px 5px;border-radius:4px}
+.cc-na{display:flex;align-items:center;gap:6px;flex:none}
+.cc-l{display:flex;flex-direction:column;gap:2px}
+.cc-r{height:38px;padding:0 10px;border-radius:var(--r-row)}
+.cc-r:hover{background:var(--s2)}
+html[data-mode=light] .cc-r:hover{background:var(--s1)}
+.cc-mr{display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 10px;border-radius:var(--r-row);text-align:left}
+.cc-mr:hover{background:var(--s2)}
+html[data-mode=light] .cc-mr:hover{background:var(--s1)}
+.cc-mtag{font-size:11px;color:var(--t3);padding:1px 7px;border-radius:var(--pill);background:var(--bg);box-shadow:inset 0 0 0 1px var(--line)}
+
+/* Clean stacked meter card rows: zero misaligned captions, zero truncated labels */
+.pm-list{display:flex;flex-direction:column;gap:14px;padding:8px 10px}
+.pm-item{display:flex;flex-direction:column;gap:6px}
+.pm-top{display:flex;align-items:baseline;gap:8px;font-size:12.5px}
+.pm-prov{font-weight:500;color:var(--t1);min-width:52px}
+.pm-lbl{color:var(--t3);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pm-pct{font-variant-numeric:tabular-nums;font-weight:500;color:var(--t1)}
+.pm-pct.is-ahead,.pm-pct.is-out{color:var(--warn)}
+.pm-bar{position:relative;height:4px;border-radius:var(--pill);background:var(--s2);overflow:visible}
+html[data-mode=dark] .pm-bar{background:var(--bg)}
+.pm-bar>i{display:block;height:100%;border-radius:inherit;background:var(--t2)}
+.pm-bar.is-ahead>i,.pm-bar.is-out>i{background:var(--warn)}
+.pm-bar>b{position:absolute;top:-3px;width:2px;height:10px;margin-left:-1px;border-radius:1px;background:var(--t1)}
+.pm-note{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--t3);margin:0}
+.pm-note.is-ahead,.pm-note.is-out{color:var(--warn)}
+.sb-leg{display:flex;align-items:center;gap:14px;margin-top:12px;font-size:11.5px;color:var(--t3)}
+.sb-leg span{display:inline-flex;align-items:center;gap:6px}
+
+/* 10. Bug fixes retained from Round 10 */
+.plan-b li .plan-s{flex:none;width:18px;height:18px}
+.plan-b li .plan-t{flex:1;min-width:0;text-align:left}
+.k-sp .spn-needs{color:var(--sky)}
+.um{grid-template-columns:152px 1fr 44px}
+.k-me .um{grid-template-columns:64px 152px 1fr 44px}
+.k-me .um-v{display:block;color:var(--t3);font-size:12px}
+
+/* Hide legacy centered modal backdrop permanently */
+.tp{display:none!important}
