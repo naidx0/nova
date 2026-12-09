@@ -56,7 +56,7 @@ vars == <<
     localUid, localStatus, localVisible, localSeq, deliverCount
 >>
 
-Max(a, b) == IF a >= b THEN a ELSE b
+Larger(a, b) == IF a >= b THEN a ELSE b
 
 \* Range of sequence s[from..Len(s)] (1-indexed).
 SliceFrom(s, from) ==
@@ -120,7 +120,7 @@ EnqueueToMembers(m, r, op, memSet) ==
 UpdateQueuedForMembers(m, r, s, memSet) ==
     [p \in Machines |->
         IF p \in memSet \ {m}
-        THEN [queuedSeq[m][p] EXCEPT ![r] = Max(@, s)]
+        THEN [queuedSeq[m][p] EXCEPT ![r] = Larger(@, s)]
         ELSE queuedSeq[m][p]]
 
 \* Authoritative host m emits a room mutation (event, settle, archive, or reopen).
@@ -203,7 +203,7 @@ CompleteHostTransfer(to, r) ==
        IN /\ host' = [host EXCEPT ![r] = to]
           /\ transferring' = [transferring EXCEPT ![r] = None]
           \* Old host already applied 1..roomSeq[r]; new host only queues ops > roomSeq[r] to oldHost.
-          /\ queuedSeq' = [queuedSeq EXCEPT ![to][oldHost][r] = Max(@, roomSeq[r])]
+          /\ queuedSeq' = [queuedSeq EXCEPT ![to][oldHost][r] = Larger(@, roomSeq[r])]
     /\ UNCHANGED <<connected, opCount, created, roomUid, initialUid, members, status, roomSeq, roomLog,
                    outbox, localRooms, localUid, localStatus, localVisible, localSeq, deliverCount>>
 
