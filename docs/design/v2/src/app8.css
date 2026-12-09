@@ -1,0 +1,174 @@
+/* ---------- round eight: quieter rows, the overview beside the chat, a panel only for tools ---------- */
+.app{grid-template-columns:52px 288px minmax(0,1fr) 440px}
+.app[data-list=off]{grid-template-columns:52px 0 minmax(0,1fr) 440px}
+.app[data-panel-on=off]{grid-template-columns:52px 288px minmax(0,1fr) 0}
+.app[data-list=off][data-panel-on=off]{grid-template-columns:52px 0 minmax(0,1fr) 0}
+.app[data-full=on][data-panel-on=on]{grid-template-columns:52px 0 0 minmax(0,1fr)}
+.app[data-app][data-view=cc],.app[data-app][data-view=artifacts],.app[data-app][data-view=settings]{grid-template-columns:52px 0 minmax(0,1fr) 0}
+.app[data-panel-on=off] .pn{display:none}
+.c-sky{color:var(--sky)}.c-red{color:var(--del)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:var(--pill);background:var(--t3);flex:none}
+.dot.is-hollow{background:none;box-shadow:inset 0 0 0 1.5px var(--t3)}
+.dot.is-red{background:var(--del)}.dot.is-sky{background:var(--sky)}
+
+/* ---------- the list: sections, cards while live, one line once settled (T3 Code's measures) ---------- */
+.grp{margin:0 0 10px}
+.grp-h{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 10px;color:var(--t3);font-size:11.5px;font-weight:500;text-align:left}
+.grp-h>span:first-child{color:var(--t2)}
+.grp-r{flex:1;height:1px;background:var(--line)}
+.grp-n{font-size:11.5px}
+button.grp-h:hover>span:first-child{color:var(--t1)}
+.shelf-h .fold-c{transition:transform var(--t-fold) var(--soft)}
+.shelf-h[aria-expanded=true]>.fold-c{transform:rotate(180deg)}
+.ar-w{margin:1px 0}
+.ar{transition:background-color var(--t-hover) var(--easeout)}
+.ar.card{flex-direction:column;align-items:stretch;gap:3px;min-height:0;padding:8px 10px;border-radius:var(--r-row)}
+.ar-0{display:flex;align-items:center;gap:8px;min-width:0;height:22px;color:var(--t3);font-size:12px}
+.ar-p{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ar.card .ar-t{font-size:13.5px;font-weight:500;color:var(--t1);line-height:20px}
+.ar.card .ar-2{display:flex;align-items:center;gap:10px;height:18px;font-size:12px;color:var(--t3)}
+.ar-2>span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;min-width:0}
+.ar-2 .ar-ask{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--t2)}
+.ar.is-needs .ar-t,.ar.is-failed .ar-t{font-weight:500}
+.ar.slim{min-height:36px;padding:0 10px;gap:10px;border-radius:var(--r-row)}
+.ar.slim .pt{opacity:.45;filter:grayscale(1);transition:opacity var(--t-hover) var(--easeout),filter var(--t-hover) var(--easeout)}
+.ar.slim:hover .pt,.ar.slim[aria-current=true] .pt{opacity:1;filter:none}
+/* the status sits where the time would; on hover it fades and the row's actions take its place */
+.ar-s{display:inline-grid;align-items:center;justify-items:end;margin-left:auto;flex:none}
+.ar-s>*{grid-area:1/1}
+.ar-s .st{transition:opacity 150ms var(--easeout)}
+.ar-w:hover .ar-1 .st,.ar-w:hover .ar.slim .st{visibility:visible}
+.ar-w:hover .ar-s .st,.ar-w:focus-within .ar-s .st{opacity:0;pointer-events:none}
+.ar-x,.ar-w:hover .ar-x,.ar-w:focus-within .ar-x{position:static;transform:none;display:flex;gap:0;padding:0;background:none;box-shadow:none;border-radius:0}
+.ar-x{position:relative;z-index:1;opacity:0;pointer-events:none;transition:opacity 150ms var(--easeout)}
+.ar-w:hover .ar-x,.ar-w:focus-within .ar-x{opacity:1;pointer-events:auto}
+.ar-x .ib{color:var(--t3);transform:translateX(4px);transition:transform 200ms var(--soft),background-color var(--t-hover) var(--easeout),color var(--t-hover) var(--easeout)}
+.ar-x .ib:nth-child(2){transition-delay:20ms}.ar-x .ib:nth-child(3){transition-delay:40ms}
+.ar-w:hover .ar-x .ib,.ar-w:focus-within .ar-x .ib{transform:none}
+.ar-x .ib:hover{color:var(--t1);background:var(--s2)}
+.ar-x .ib.is-on{color:var(--t1)}
+.ar.card .st{font-size:12px}
+.st-d{display:inline-flex;align-items:center;gap:5px;color:var(--add);font-weight:500}
+.st-w .tick{color:var(--t2)}
+.app[data-density=compact] .ar.card{padding:6px 10px;gap:1px}
+.app[data-density=compact] .ar.slim{min-height:30px}
+
+/* ---------- a thread: the chat, then the overview's cards floating beside it ---------- */
+.tv{flex:1;display:flex;min-height:0;container-type:inline-size}
+.tv-c{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.ov{width:248px;flex:none;display:flex;flex-direction:column;gap:10px;padding:14px 16px 16px 0;overflow:auto}
+@container (max-width:760px){.ov{display:none}}
+.oc{background:var(--bg);border-radius:var(--r-card);padding:4px;box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(0,0,0,.03),0 4px 16px rgba(0,0,0,.03)}
+html[data-mode=dark] .oc{background:var(--s1)}
+.oc-h{display:flex;align-items:center;height:26px;padding:0 8px;font-size:11.5px;color:var(--t3)}
+.oc-h b{font-weight:500}
+.oc-h .lnk{font-size:11.5px;color:var(--t3)}.oc-h .lnk:hover{color:var(--t1)}
+.or{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 8px;border-radius:var(--r-sm);font-size:12.5px;color:var(--t1);text-align:left;transition:background-color var(--t-hover) var(--easeout)}
+button.or:hover{background:var(--s1)}
+html[data-mode=dark] button.or:hover{background:var(--s2)}
+.or>.ic:first-child{color:var(--t3)}
+.or-l{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.or>i{font-style:normal;color:var(--t3);font-size:12px;white-space:nowrap}
+.or-more{color:var(--t3);padding-left:32px}
+.oc .um{grid-template-columns:64px minmax(0,1fr) 34px;gap:8px;min-height:26px;padding:0 8px;font-size:12px}
+.oc[data-card=ctx] .um{grid-template-columns:minmax(0,1fr) 34px}
+.oc .um-l{color:var(--t2)}
+.oc .um-f{font-size:12px}
+.oc .um-p{margin:-2px 0 4px;padding:0 8px;font-size:11.5px}
+
+/* ---------- the conversation ---------- */
+.m-oth{display:flex;align-items:flex-start;gap:10px;max-width:80%}
+.m-oth>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.m-on{font-size:12px;font-weight:500;color:var(--t2);padding-left:2px}
+.m-on i{font-style:normal;font-weight:400;color:var(--t3);margin-left:8px}
+.m-oth .bub{max-width:none;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line2);border-top-left-radius:var(--r-xs)}
+.m-you .bub{border-bottom-right-radius:var(--r-xs)}
+.wk.is-live{gap:0}
+.wk.is-live>.wk-h{min-height:24px;font-weight:400;color:var(--t3)}
+.dg{display:flex;flex-direction:column;gap:2px;padding:0;box-shadow:none;border-radius:0}
+.dg-i{border-radius:var(--r-row);transition:background-color var(--t-hover) var(--easeout)}
+.dg-i.is-open{background:var(--bg2)}
+html[data-mode=dark] .dg-i.is-open{background:var(--s1)}
+.dg-r{grid-template-columns:20px minmax(0,1fr) 16px 52px;gap:10px;height:34px;padding:0 8px}
+.dg-i.is-open .dg-r:hover{background:none}
+.dg-t{color:var(--t2)}.dg-t b{font-weight:500;color:var(--t1);margin-right:8px}
+.dg-b{padding:0 10px 8px 38px}
+.dg-n{margin:4px 0;color:var(--t3);font-size:12.5px}
+
+/* ---------- the plan at the bottom ---------- */
+.rb{margin:0 14px -1px;padding:0;overflow:hidden}
+.rb-r{display:flex;width:100%;height:34px;padding:0 12px;gap:10px;text-align:left;color:var(--t2)}
+.rb-r:hover{color:var(--t1)}
+.rb-r>.ic:first-child,.rb-r>.ic:last-child{color:var(--t3);flex:none}
+.rb-t{flex:1}
+.rb-n{flex:none;color:var(--t3);font-variant-numeric:tabular-nums;font-size:12px}
+.rb-l{display:flex;flex-direction:column;list-style:none;margin:0;padding:6px;border-bottom:1px solid var(--line)}
+.rb-l li{display:flex;align-items:center;gap:4px;min-height:28px;padding:0;font-size:12.5px}
+.rb-l .plan-s{flex:none;width:24px;height:24px;border-radius:var(--r-sm)}
+.rb-l .plan-s:hover{background:var(--s1)}
+.rb-s{flex:1;min-width:0;height:28px;padding:0 6px;border-radius:var(--r-sm);text-align:left;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rb-s:hover{background:var(--s1);color:var(--t1)}
+.rb-l .s1 .rb-s{color:var(--t1);font-weight:500}
+.rb-l .s2 .rb-s{color:var(--t3)}
+.rb-l .s3 .rb-s{color:var(--t3);text-decoration:line-through}
+
+/* ---------- the composer: one quiet group for permission and model, a round send ---------- */
+.cz-g{gap:0;margin-right:6px;height:30px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line)}
+.cz-d{width:1px;height:14px;background:var(--line2);flex:none}
+.cz-p,.cz-m{height:30px;padding:0 10px;border-radius:10px;font-weight:400}
+.cz-p>.ic{color:var(--t3)}
+.cz-p[data-val=plan]>.ic,.cz-p.is-full>.ic{color:inherit}
+.cz-go{width:32px;height:32px;border-radius:var(--pill)}
+.cz-go.is-stop{background:var(--t1);color:var(--bg)}
+
+/* ---------- the panel: only tools ---------- */
+.pn-h{height:44px}
+.pt-add{margin-left:2px}
+
+/* changes: one file open at a time, its hunk with old and new line numbers; commit at the bottom */
+.ch{padding:6px 8px}
+.cf+.cf{margin-top:1px}
+.cf-h{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 8px;border-radius:var(--r-row);text-align:left;font-size:12.5px;transition:background-color var(--t-hover) var(--easeout)}
+.cf-h:hover,.cf.is-open>.cf-h{background:var(--s1)}
+.cf-h>.ic{color:var(--t3);flex:none}
+.cf-n{flex:none;font-weight:500;color:var(--t1)}
+.cf-d{flex:1;min-width:0;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hk{margin:4px 0 8px;border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden;font-family:var(--mono);font-size:11.5px}
+.hl{display:grid;grid-template-columns:34px 34px minmax(0,1fr);line-height:20px}
+.hl>span{padding-right:8px;text-align:right;color:var(--t3);user-select:none;font-variant-numeric:tabular-nums}
+.hl code{padding:0 8px 0 4px;white-space:pre;overflow:hidden;text-overflow:ellipsis;background:none;font-size:11.5px}
+.hl.add{background:color-mix(in srgb,var(--add) 12%,transparent)}
+.hl.del{background:color-mix(in srgb,var(--del) 10%,transparent)}
+.hl.add code::before{content:'+ ';color:var(--add)}.hl.del code::before{content:'- ';color:var(--del)}.hl.ctx code::before{content:'  '}
+.pn-f .btn{flex:none}
+
+/* ---------- artifacts: a library of live thumbnails; one opens beside it ---------- */
+.al-w{grid-template-columns:minmax(0,1fr)}
+.al-w.has-p{grid-template-columns:minmax(0,1fr) minmax(420px,46%)}
+.lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:20px 16px;margin-top:20px}
+.lb{display:flex;flex-direction:column;gap:8px;text-align:left;padding:0;border-radius:var(--r-card)}
+.lb-v{position:relative;display:block;aspect-ratio:4/3;border-radius:var(--r-card);overflow:hidden;background:var(--bg);box-shadow:0 0 0 1px var(--line);transition:box-shadow 150ms var(--easeout),transform 200ms var(--soft)}
+.lb-s{position:absolute;left:0;top:0;display:block;width:250%;height:250%;padding:28px;transform:scale(.4);transform-origin:0 0;pointer-events:none;overflow:hidden}
+.lb:hover .lb-v{box-shadow:0 0 0 1px var(--line2),0 6px 20px rgba(0,0,0,.08);transform:translateY(-2px)}
+.lb[aria-pressed=true] .lb-v{box-shadow:0 0 0 2px var(--t1)}
+.lb-m{display:flex;flex-direction:column;gap:2px;padding:0 2px;min-width:0}
+.lb-m b{font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-m i{font-style:normal;color:var(--t3);font-size:12px}
+.al-p .pn-sub b.pn-t{flex:none}
+
+/* ---------- Command Center: numbers and actions, few words ---------- */
+.kps{grid-template-columns:repeat(4,1fr)}
+.set-h{font-size:12px;font-weight:500;color:var(--t3);margin:22px 0 4px}
+.set-p{color:var(--t3);font-size:13px;margin:0 0 12px}
+.hb-l{color:var(--t2)}
+
+@media (prefers-reduced-motion:reduce){html:not([data-motion=full]) .ar-x .ib,html:not([data-motion=full]) .lb-v{transform:none;transition:opacity 120ms linear}}
+html[data-motion=reduced] .ar-x .ib,html[data-motion=reduced] .lb-v{transform:none!important;transition:opacity 120ms linear}
+.cc-n{display:flex;flex-direction:column;gap:6px}
+.cc-nc{gap:12px;padding:10px 12px;background:none;box-shadow:inset 0 0 0 1px var(--line2);cursor:pointer;transition:background-color var(--t-hover) var(--easeout)}
+.cc-nc:hover{background:var(--s1)}
+.cc-nc:has(.dot.is-sky){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sky) 40%,transparent)}
+.cc-nt{flex-direction:column;gap:2px}
+.cc-nt b,.cc-nt i{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-nt i{font-size:12.5px;color:var(--t3)}
+.spn-square .d,.spn-plan .d{opacity:.12}

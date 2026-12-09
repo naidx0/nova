@@ -1,0 +1,94 @@
+/* ---------- tokens ---------- */
+/* corners on corners: an inner corner is the outer corner less the gap between them, never under 4.
+   window 14 (outside only) / composer 16, pad 8, so its controls are 8 / card 12, pad 6, so its rows are 6 / row 8 / control 8 / small 6 / tag 4 / pill for chips and faces only */
+:root{--sans:'Geist',system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,monospace;--r-win:14px;--r-cz:16px;--r-card:12px;--r-row:8px;--r-ctl:8px;--r-sm:6px;--r-xs:4px;--pill:999px;--fast:120ms;--med:200ms;--ease:cubic-bezier(.2,.8,.2,1);--add:#1fb85c;--del:#f2452e;--f11:11px;--f12:12px;--f13:13px;--f14:14px}
+html[data-mode=dark]{color-scheme:dark;--bg:#141414;--bg2:#0e0e0e;--s1:#1f1f1f;--s2:#262626;--s3:#303030;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--t1:#f5f5f5;--t2:#b0b0b0;--t3:#878787;--sky:#7cc4ff;--skyw:rgba(124,196,255,.12);--onsky:#0e0e0e;--shadow:0 12px 40px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);--u0:#d97757;--u1:#8e8e93;--u2:#6f86d9}
+html[data-mode=light]{color-scheme:light;--bg:#ffffff;--bg2:#f7f7f7;--s1:#f3f3f3;--s2:#eaeaea;--s3:#dfdfdf;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.13);--t1:#141414;--t2:#525252;--t3:#6e6e6e;--sky:#0b63bd;--skyw:rgba(11,99,189,.08);--onsky:#ffffff;--shadow:0 12px 40px rgba(0,0,0,.12),0 0 0 1px rgba(0,0,0,.08);--u0:#c2603f;--u1:#6e6e6e;--u2:#27408f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg2);color:var(--t1);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+/* small text stays in the sans; figures line up with tabular numbers instead of a mono */
+.tick,.num,.ds,.tr-k,.cc-re,.kid-e,.dg-e,.cnt,.rl-n,.plan-n,.pn-v{font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+button:focus-visible,textarea:focus-visible,input:focus-visible,[role=button]:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+[hidden]{display:none!important}
+code,pre,.code{font-family:var(--mono);font-size:12px}
+.ic{display:inline-grid;place-items:center;width:var(--s);height:var(--s);flex:none;color:inherit}
+.ic svg{width:100%;height:100%;display:block}
+.pf{display:inline-grid;place-items:center;width:var(--s);height:var(--s);flex:none}
+.pf svg{width:100%;height:100%;display:block}
+.person{display:inline-grid;place-items:center;width:var(--s);height:var(--s);border-radius:var(--pill);color:#fff;font-weight:600;font-size:calc(var(--s) * .46);flex:none;line-height:1}
+.pt{display:inline-grid;place-items:center;width:var(--s);height:var(--s);border-radius:var(--r-xs);background:var(--c);color:#fff;font-size:calc(var(--s) * .6);font-weight:600;flex:none;line-height:1}
+.ds{display:inline-flex;gap:6px;font-size:12px}.ds i{font-style:normal}.ds .a{color:var(--add)}.ds .d{color:var(--del)}
+.tick{font-size:12px;color:var(--t3)}
+.sig{display:inline-block;width:7px;height:7px;border-radius:var(--pill);background:var(--sky);flex:none}
+.sp{flex:1}
+/* shimmer: only on the one line that says what is happening now */
+.shim{background:linear-gradient(90deg,var(--t2) 0%,var(--t2) 40%,var(--t1) 50%,var(--t2) 60%,var(--t2) 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shim 2.4s linear infinite}
+@keyframes shim{from{background-position:100% 0}to{background-position:-150% 0}}
+
+/* ---------- spinners, after oxyn: arc, bars, wave, squares, circle ---------- */
+.spn{flex:none;display:inline-block;color:var(--t2);overflow:visible}
+.spn-arc path{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.spn-arc .r1,.spn-arc .r2{transform-origin:12px 12px;transform-box:view-box}
+.spn-arc .r1{animation:rot 1.6s linear infinite}
+.spn-arc .r2{opacity:.45;animation:rot 1.1s linear infinite reverse}
+@keyframes rot{to{transform:rotate(360deg)}}
+.spn-bars .b{fill:currentColor;opacity:.25;animation:lit 1.08s linear infinite;animation-delay:calc(var(--i) * 90ms)}
+@keyframes lit{0%{opacity:1}30%,100%{opacity:.25}}
+.spn-wave .w{fill:currentColor;transform-box:fill-box;transform-origin:center;animation:sway 1.2s ease-in-out infinite;animation-delay:calc(var(--i) * 120ms)}
+@keyframes sway{0%,100%{transform:scaleY(.4);opacity:.35}50%{transform:scaleY(1);opacity:1}}
+.spn-squares .d,.spn-plan .d,.spn-circle .d{fill:currentColor;opacity:.3;animation:ring 1.6s ease-in-out infinite;animation-delay:calc(var(--i) * 220ms)}
+@keyframes ring{0%,60%,100%{opacity:.3}25%{opacity:1}}
+.spn-circle{color:var(--sky)}
+.spn-rest .d{fill:currentColor;opacity:.3}
+.spn-done{color:var(--t3)}.spn-fail{color:var(--del)}
+.brl{display:inline-block;width:1em;text-align:center;font-family:var(--mono);color:var(--t2)}
+@media (prefers-reduced-motion:reduce){.spn *,.shim{animation:none!important}.shim{color:var(--t2);background:none}*{transition-duration:0ms!important}}
+
+/* ---------- frame of this study ---------- */
+.x-bar{position:sticky;top:0;z-index:30;height:48px;display:flex;align-items:center;gap:16px;padding:0 16px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.x-id{display:flex;align-items:center;gap:10px;min-width:220px}
+.x-name{font-weight:600}.x-sub{color:var(--t3)}
+.x-pages{display:flex;gap:2px;margin:0 auto;background:var(--s1);border-radius:var(--pill);padding:3px}
+.x-pages button{padding:4px 14px;border-radius:var(--pill);color:var(--t2);font-weight:500;font-size:13px}
+.x-pages button[aria-pressed=true]{background:var(--bg);color:var(--t1);box-shadow:0 0 0 1px var(--line2)}
+.x-mode{width:32px;height:32px;display:grid;place-items:center;border-radius:var(--r-ctl);color:var(--t2);margin-left:188px}
+.x-mode:hover{background:var(--s1)}
+#x-main{min-height:calc(100vh - 48px)}
+.x-toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);opacity:0;background:var(--t1);color:var(--bg);padding:8px 16px;border-radius:var(--pill);font-weight:500;transition:opacity var(--med),transform var(--med) var(--ease);pointer-events:none;z-index:60}
+.x-toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- menus: a card (12), its rows inset 6, so rows are 6 ---------- */
+.menu{position:absolute;z-index:50;min-width:240px;background:var(--bg);border-radius:var(--r-card);box-shadow:var(--shadow);padding:6px}
+.menu-h{font-size:11px;font-weight:600;color:var(--t3);padding:8px 8px 4px}
+.menu-r{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:7px 8px;border-radius:var(--r-sm)}
+.menu-r:hover,.menu-r:focus-visible{background:var(--s1)}
+.menu-r>span:not(.ic):not(.pf):not(.person){flex:1;display:flex;flex-direction:column;line-height:1.3}.menu-r b{font-weight:500}.menu-r span i{font-style:normal;color:var(--t3);font-size:12px}
+.menu-r[aria-pressed=true]>.ic:last-child{color:var(--t1)}
+.menu-sep{height:1px;background:var(--line);margin:6px 0}
+.menu-seg{display:flex;gap:2px;background:var(--s1);border-radius:var(--r-sm);padding:2px;margin:2px 8px 6px}
+.menu-seg button{flex:1;padding:3px 0;border-radius:var(--r-xs);font-size:12px;color:var(--t2)}
+.menu-seg button[aria-pressed=true]{background:var(--bg);color:var(--t1);box-shadow:0 0 0 1px var(--line2)}
+
+/* ---------- controls ---------- */
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:var(--r-ctl);font-weight:500;font-size:13px;background:var(--s1);color:var(--t1);white-space:nowrap}
+.btn:hover{background:var(--s2)}
+.btn.pri{background:var(--t1);color:var(--bg)}
+.btn.sm{height:26px;padding:0 10px;font-size:12px;border-radius:var(--r-sm)}
+.ib{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:var(--r-ctl);color:var(--t2);flex:none}
+.ib:hover{background:var(--s1);color:var(--t1)}
+.ib.sm{width:28px;height:28px}.ib.xs{width:22px;height:22px;border-radius:var(--r-sm)}
+.chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:var(--pill);background:var(--s1);color:var(--t2);font-size:12px;white-space:nowrap}
+.chip:hover{background:var(--s2);color:var(--t1)}
+.seg{display:inline-flex;gap:2px;background:var(--s1);border-radius:var(--r-ctl);padding:2px}
+.seg button{padding:3px 10px;border-radius:var(--r-sm);font-size:12px;color:var(--t2)}
+.seg button[aria-pressed=true]{background:var(--bg);color:var(--t1);box-shadow:0 0 0 1px var(--line2)}
+.cells{display:inline-flex;gap:2px;flex:none}
+.cells i{width:6px;height:10px;border-radius:2px;background:var(--s3)}
+.cells .c1{background:var(--t3)}.cells .c2{background:var(--t1)}.cells .c3{background:var(--s2)}.cells .off{background:transparent;box-shadow:inset 0 0 0 1px var(--line2)}
+.bar{display:block;height:4px;border-radius:var(--pill);background:var(--s2);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--t2);border-radius:inherit}
+.bar.sm{width:48px;height:3px}
+.empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:40px 16px;color:var(--t3);text-align:center}
+.empty b{color:var(--t1);font-weight:500}.empty p{margin:0;font-size:13px;max-width:240px}
