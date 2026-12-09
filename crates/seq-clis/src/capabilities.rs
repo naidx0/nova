@@ -4,8 +4,8 @@
 //! routed to a computer that lacks the needed CLI. The probe is cached and cheap: CLI detection is
 //! reused from [`crate::detect`], and free RAM is a single OS call.
 
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// How long a [`machine_capabilities`] snapshot is reused before a fresh probe.
@@ -80,19 +80,41 @@ fn ram_free_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
 fn ram_free_bytes() -> Option<u64> {
-    // SAFETY: sysconf only reads system configuration; free pages approximate available RAM.
-    let (free, size) = unsafe {
-        (
-            libc::sysconf(libc::_SC_AVPHYS_PAGES),
-            libc::sysconf(libc::_SC_PAGESIZE),
-        )
+    let read_int = |name: &std::ffi::CStr| -> Option<u64> {
+        let mut buf = [0u8; 8];
+        let mut len = buf.len() as libc::size_t;
+        // SAFETY: `buf` is a live 8-byte buffer and `len` is its byte size; `name` is NUL-terminated.
+        let rc = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                buf.as_mut_ptr().cast::<libc::c_void>(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        match len {
+            4 => Some(u32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as u64),
+            8 => Some(u64::from_ne_bytes(buf)),
+            _ => None,
+        }
     };
-    (free > 0 && size > 0).then(|| free as u64 * size as u64)
+    // SAFETY: sysconf only reads system configuration.
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if page_size <= 0 {
+        return None;
+    }
+    // Avoid `_SC_AVPHYS_PAGES`, which does not exist on Darwin.
+    let pages = read_int(c"vm.page_free_count")?;
+    pages.checked_mul(page_size as u64)
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn ram_free_bytes() -> Option<u64> {
     None
 }

@@ -135,6 +135,11 @@ mod wire {
 /// reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes) runs in the read-only
 /// sandbox, where Codex itself refuses a write. A friend's run never reaches Codex ([`crate::refusal_for`]).
 pub fn policy_for(spec: &SessionSpec) -> (&'static str, &'static str) {
+    if let Some(raw) = spec.permission_mode.as_deref() {
+        if crate::PermissionMode::parse(raw) != Some(crate::PermissionMode::FullAccess) {
+            return ("on-request", "read-only");
+        }
+    }
     let sandbox = if spec.codes_elsewhere || spec.setup_tools.as_deref().is_some_and(read_only_list)
     {
         "read-only"

@@ -5,7 +5,7 @@
 //   node scripts/v2-checks.mjs --strict # strict mode (fails if any v2 burndown item remains open)
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { execSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const ROOT = resolve(process.cwd());
 const STRICT = process.argv.includes('--strict');
@@ -92,7 +92,12 @@ export function runChecks(rootDir = ROOT) {
   return { hardFailures, burndown };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+export function isMainModule(metaUrl, argv1) {
+  if (!argv1) return false;
+  return metaUrl === pathToFileURL(resolve(argv1)).href;
+}
+
+if (isMainModule(import.meta.url, process.argv[1])) {
   const t0 = performance.now();
   const { hardFailures, burndown } = runChecks(ROOT);
   const fixedCount = burndown.filter((b) => b.fixed).length;

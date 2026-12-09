@@ -415,24 +415,78 @@ impl SessionSpec {
     }
 }
 
-/// Whether `mode` is a no-ask bypass / full-access level that may run only in an isolated git worktree.
-pub fn is_worktree_only_mode(mode: &str) -> bool {
-    let m = mode.trim();
-    m.eq_ignore_ascii_case(FULL_ACCESS.id)
-        || m.eq_ignore_ascii_case(FULL_ACCESS.word)
-        || m.eq_ignore_ascii_case("bypass")
-        || m.eq_ignore_ascii_case("bypassPermissions")
+/// Parsed [`SessionSpec::permission_mode`]. Unknown strings parse to `None` so callers fail closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionMode {
+    /// Full access / Bypass (worktree-only when opted in).
+    FullAccess,
+    /// Auto mode (enforced by Claude Code).
+    Auto,
+    /// Accept edits (enforced by Claude Code).
+    AcceptEdits,
+    /// Plan mode (enforced by Claude Code).
+    Plan,
+    /// Read-only sandbox (enforced by Codex).
+    ReadOnly,
+    /// Ask / default prompting mode (enforced by Claude Code).
+    Ask,
 }
 
-/// Whether `dir` is (or sits under) a linked git worktree: `.git` is a `gitdir:` file, not a directory. A main
-/// checkout is never treated as isolated, so no-ask modes fail closed there.
+impl PermissionMode {
+    /// Parse a permission mode id or provider label. Returns `None` for any unknown string.
+    pub fn parse(mode: &str) -> Option<Self> {
+        let m = mode.trim();
+        if m.eq_ignore_ascii_case(FULL_ACCESS.id)
+            || m.eq_ignore_ascii_case(FULL_ACCESS.word)
+            || m.eq_ignore_ascii_case("bypass")
+            || m.eq_ignore_ascii_case("bypassPermissions")
+        {
+            Some(Self::FullAccess)
+        } else if m.eq_ignore_ascii_case(AUTO.id) || m.eq_ignore_ascii_case(AUTO.word) {
+            Some(Self::Auto)
+        } else if m.eq_ignore_ascii_case(ACCEPT_EDITS.id)
+            || m.eq_ignore_ascii_case(ACCEPT_EDITS.word)
+            || m.eq_ignore_ascii_case("acceptEdits")
+        {
+            Some(Self::AcceptEdits)
+        } else if m.eq_ignore_ascii_case(PLAN.id) || m.eq_ignore_ascii_case(PLAN.word) {
+            Some(Self::Plan)
+        } else if m.eq_ignore_ascii_case(READ_ONLY.id)
+            || m.eq_ignore_ascii_case(READ_ONLY.word)
+            || m.eq_ignore_ascii_case("readonly")
+        {
+            Some(Self::ReadOnly)
+        } else if m.eq_ignore_ascii_case("ask") || m.eq_ignore_ascii_case("default") {
+            Some(Self::Ask)
+        } else {
+            None
+        }
+    }
+}
+
+/// Whether `mode` is a no-ask bypass / full-access level that may run only in an isolated git worktree.
+pub fn is_worktree_only_mode(mode: &str) -> bool {
+    PermissionMode::parse(mode) == Some(PermissionMode::FullAccess)
+}
+
+/// Whether `dir` is (or sits under) a linked git worktree: the nearest `.git` entry is a `gitdir:` file
+/// pointing into a `worktrees/<name>` directory. A main checkout (`.git` directory) or a git submodule
+/// (`gitdir: .../.git/modules/<name>`) is never treated as isolated, so no-ask modes fail closed there.
 pub fn is_isolated_worktree(dir: &std::path::Path) -> bool {
-    dir.ancestors().any(|d| {
-        let git = d.join(".git");
-        std::fs::read_to_string(&git)
-            .ok()
-            .is_some_and(|t| t.trim_start().starts_with("gitdir:"))
-    })
+    let Some(root) = dir.ancestors().find(|d| d.join(".git").exists()) else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(root.join(".git")) else {
+        return false;
+    };
+    let Some(rest) = text.trim_start().strip_prefix("gitdir:") else {
+        return false;
+    };
+    let target = rest.lines().next().unwrap_or("").trim();
+    let parts: Vec<&str> = target.split(['/', '\\']).collect();
+    parts
+        .windows(2)
+        .any(|w| w[0] == "worktrees" && !w[1].is_empty())
 }
 
 #[cfg(test)]
@@ -770,15 +824,40 @@ pub fn chat_runnable_in(reg: &sequence_core::providers::Registry, provider: &str
 /// read anywhere, so it is refused a friend's prompt too. A friend's runs are Claude's, which drops every setting of the
 /// person's ([`claude::transport_args_for`]).
 pub fn refusal_for(spec: &SessionSpec) -> Option<&'static str> {
-    if let Some(mode) = spec.permission_mode.as_deref() {
-        if is_worktree_only_mode(mode) && !is_isolated_worktree(&spec.cwd) {
+    let transport = transport_for(&spec.account.provider);
+    if let Some(raw) = spec.permission_mode.as_deref() {
+        let Some(mode) = PermissionMode::parse(raw) else {
             return Some(
-                "Full access and Bypass run only in an isolated git worktree. Open the thread in a worktree, or pick \
-another permission mode.",
+                "Unknown permission mode. Pick a supported permission mode for this agent.",
             );
+        };
+        if mode == PermissionMode::FullAccess {
+            if !is_isolated_worktree(&spec.cwd) {
+                return Some(
+                    "Full access and Bypass run only in an isolated git worktree. Open the thread in a worktree, or pick \
+another permission mode.",
+                );
+            }
+        } else {
+            let enforced = match transport {
+                Transport::ClaudeStreamJson => matches!(
+                    mode,
+                    PermissionMode::Auto
+                        | PermissionMode::AcceptEdits
+                        | PermissionMode::Plan
+                        | PermissionMode::Ask
+                ),
+                Transport::CodexAppServer => matches!(mode, PermissionMode::ReadOnly),
+                Transport::PiRpc | Transport::Acp => false,
+            };
+            if !enforced {
+                return Some(
+                    "This agent does not enforce the requested permission mode, so the run did not start.",
+                );
+            }
         }
     }
-    match transport_for(&spec.account.provider) {
+    match transport {
         Transport::PiRpc if spec.asks => Some(
             "Pi has no permission prompts, so it cannot run a friend's prompt: every call of one must ask you. Pick \
 Claude for this chat.",
@@ -1095,6 +1174,92 @@ mod access_tests {
         assert!(!is_worktree_only_mode(ACCEPT_EDITS.id));
         assert!(!is_worktree_only_mode(PLAN.id));
         assert!(!is_worktree_only_mode(READ_ONLY.id));
+    }
+
+    /// Unknown permission modes and modes not enforced by the target driver fail closed, and a git
+    /// submodule's `.git` file (`gitdir: .../.git/modules/...`) is never treated as an isolated worktree.
+    #[test]
+    fn permission_mode_fails_closed_on_unknown_unenforced_and_submodules() {
+        let wt = tempfile::tempdir().unwrap();
+        std::fs::write(
+            wt.path().join(".git"),
+            "gitdir: /tmp/repo/.git/worktrees/feat-1\n",
+        )
+        .unwrap();
+
+        // Unknown mode string is refused even inside a linked worktree.
+        for bad in ["", "   ", "yolo", "super-admin"] {
+            let mut s = SessionSpec::new("claude", AccountEnv::default());
+            s.account.provider = "claude".into();
+            s.cwd = wt.path().to_path_buf();
+            s.permission_mode = Some(bad.into());
+            let why = refusal_for(&s).expect(bad);
+            assert!(why.contains("Unknown permission mode"), "{bad:?}: {why}");
+        }
+
+        // Git submodule `.git` file is NOT an isolated worktree (both POSIX and Windows separators).
+        for content in [
+            "gitdir: ../.git/modules/sub\n",
+            "gitdir: C:\\repo\\.git\\modules\\sub\n",
+            "gitdir: /tmp/my-worktrees/repo/.git\n",
+        ] {
+            let sub = tempfile::tempdir().unwrap();
+            std::fs::write(sub.path().join(".git"), content).unwrap();
+            assert!(!is_isolated_worktree(sub.path()), "{content:?}");
+            let mut s = SessionSpec::new("claude", AccountEnv::default());
+            s.account.provider = "claude".into();
+            s.cwd = sub.path().to_path_buf();
+            s.permission_mode = Some(FULL_ACCESS.id.into());
+            assert!(refusal_for(&s).is_some_and(|w| w.contains("worktree")));
+        }
+
+        // Windows-style linked worktree path is recognized.
+        let win_wt = tempfile::tempdir().unwrap();
+        std::fs::write(
+            win_wt.path().join(".git"),
+            "gitdir: C:\\dev\\repo\\.git\\worktrees\\branch-a\n",
+        )
+        .unwrap();
+        assert!(is_isolated_worktree(win_wt.path()));
+
+        // Modes enforced by each driver pass; unenforced modes fail closed.
+        let plain = tempfile::tempdir().unwrap();
+        for (provider, mode, allowed) in [
+            ("claude", "plan", true),
+            ("claude", "edits", true),
+            ("claude", "ask", true),
+            ("claude", "auto", true),
+            ("claude", "read-only", false),
+            ("codex", "read-only", true),
+            ("codex", "plan", false),
+            ("codex", "auto", false),
+            ("pi", "plan", false),
+            ("gemini", "plan", false),
+            ("gemini", "auto", false),
+        ] {
+            let mut s = SessionSpec::new(provider, AccountEnv::default());
+            s.account.provider = provider.into();
+            s.cwd = plain.path().to_path_buf();
+            s.permission_mode = Some(mode.into());
+            assert_eq!(
+                refusal_for(&s).is_none(),
+                allowed,
+                "provider={provider} mode={mode}"
+            );
+        }
+
+        // Driver wiring: Claude maps enforced modes to `--permission-mode`, Codex maps read-only.
+        let mut claude_plan = SessionSpec::new("claude", AccountEnv::default());
+        claude_plan.account.provider = "claude".into();
+        claude_plan.permission_mode = Some("plan".into());
+        let args = claude::transport_args_for(&claude_plan, None, false, None);
+        let at = args.iter().position(|a| a == "--permission-mode").unwrap();
+        assert_eq!(args[at + 1], "plan", "{args:?}");
+
+        let mut codex_ro = SessionSpec::new("codex", AccountEnv::default());
+        codex_ro.account.provider = "codex".into();
+        codex_ro.permission_mode = Some("read-only".into());
+        assert_eq!(codex::policy_for(&codex_ro), ("on-request", "read-only"));
     }
 
     use super::*;

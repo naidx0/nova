@@ -72,15 +72,25 @@ pub fn transport_args_for(
         a.push("--tools=".into());
         a.push("--strict-mcp-config".into());
     }
-    a.push("--permission-mode".into());
-    a.push(
-        if spec.asks {
-            "default"
-        } else {
-            "bypassPermissions"
+    let mode_arg = if spec.asks {
+        "default"
+    } else {
+        match spec.permission_mode.as_deref() {
+            None => "bypassPermissions",
+            Some(raw) => match crate::PermissionMode::parse(raw) {
+                Some(crate::PermissionMode::FullAccess) => "bypassPermissions",
+                Some(crate::PermissionMode::Auto) => "auto",
+                Some(crate::PermissionMode::AcceptEdits) => "acceptEdits",
+                Some(crate::PermissionMode::Plan) => "plan",
+                // Fail closed to prompting for Ask, unsupported, or unknown modes.
+                Some(crate::PermissionMode::Ask) | Some(crate::PermissionMode::ReadOnly) | None => {
+                    "default"
+                }
+            },
         }
-        .into(),
-    );
+    };
+    a.push("--permission-mode".into());
+    a.push(mode_arg.into());
     let settings = if spec.asks {
         // One token: an empty argument can be lost through a Windows `.cmd` launcher.
         a.push("--setting-sources=".into());

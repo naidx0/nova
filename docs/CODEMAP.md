@@ -197,6 +197,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | Path | Owns |
 |---|---|
 | `crates/seq-clis/src/antigravity.rs` | Antigravity's release manifest: target matrix, SHA-512 asset validation, managed install and inspection |
+| `crates/seq-clis/src/capabilities.rs` | cached machine capability snapshot for device-mesh routing: installed CLIs, ACP agents, known repos, OS/arch and free RAM |
 | `crates/seq-clis/src/codex_managed.rs` | Codex's managed fallback release: npm latest version, GitHub checksum manifest, archive layout validation, install and removal |
 | `crates/seq-clis/src/job.rs` | CLI updates as a background job: cached latest versions, per-tool policy, a gate on live runs |
 | `crates/seq-clis/src/managed.rs` | managed CLI install primitives: real-directory checks, size-capped downloads, staging, checksums, locking, atomic activation and rollback |
@@ -255,11 +256,13 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/src/local_relay_ca.rs` | the `local-relay-ca` feature's release gate: a debug build may trust a run's own relay root (examples/local_relay), never a release one |
 | `crates/seq-peer/src/mailbox.rs` | a person's own mailbox (protocol `seq-mailbox/1`, Worker in deploy/mailbox): the signed allow list, sealed drops, pickup signatures and the socket's messages |
 | `crates/seq-peer/src/member.rs` | a member's machine: talks to the host, keeps an outbox, applies the host's log, runs its own agents |
+| `crates/seq-peer/src/pilot.rs` | wire types for portable remote Pilots and live presence (`PilotEnvelope`, `PresenceEvent`, `MemorySliceEntry`) |
 | `crates/seq-peer/src/policy.rs` | inbound policy: what a machine does with a peer's request before any agent sees it |
 | `crates/seq-peer/src/portmap.rs` | NAT-PMP and PCP port mapping for the iroh transport (off unless the person turns it on) |
 | `crates/seq-peer/src/prompt.rs` | the one place a peer's message becomes a prompt for a local agent |
 | `crates/seq-peer/src/provider.rs` | extension point for agents that live in a cloud subscription rather than on a member's machine |
 | `crates/seq-peer/src/qr.rs` | the QR code of a device code's link (version 3, error correction L, byte mode) so another device can scan it |
+| `crates/seq-peer/src/queue.rs` | durable bounded per-peer outbound ring buffer (append-only JSONL, FIFO flush on reconnect, quarantine on corrupt files) |
 | `crates/seq-peer/src/read.rs` | remote reads of another computer's own memory (MEMORY-SYNC S10): member-signed wants ride the sealed link, replies build only under a signed grant, fail closed |
 | `crates/seq-peer/src/recovery.rs` | the paper recovery key: a code shown once whose key may only add a new computer to the device circle; nothing of it is stored |
 | `crates/seq-peer/src/roster.rs` | members, roles and the rules for changing them |
