@@ -431,7 +431,13 @@ struct Shared {
     /// Channels kept to some machines: their frames are taken only from these, and sent only to these.
     restricted: Mutex<HashMap<String, HashSet<KeyId>>>,
     conns: Mutex<HashMap<KeyId, Vec<ConnEntry>>>,
+    /// Connection id allowed to flush `pending` for this peer (the conn `writer` picks).
+    /// A second connection must not pop a head it did not write.
+    flush_owner: Mutex<HashMap<KeyId, u64>>,
     pending: Mutex<OutboundQueue>,
+    /// Installed only by tests that need `writer()` without a handshake.
+    #[cfg(test)]
+    test_out: Mutex<HashMap<KeyId, tokio::sync::mpsc::Sender<Vec<u8>>>>,
     dialing: Mutex<HashMap<KeyId, Dialing>>,
     my_addr: Mutex<Option<PeerAddr>>,
     /// Every relay of this machine's list, as the endpoint's last check and its own connection say.
@@ -571,13 +577,19 @@ impl Shared {
 
     /// The connection both ends send on: the one the lower key dialed, else the newest.
     fn writer(&self, k: &KeyId) -> Option<tokio::sync::mpsc::Sender<Vec<u8>>> {
+        // Test seam: a live sender without a QUIC `Connection` (no public constructor).
+        #[cfg(test)]
+        if let Some(tx) = lock(&self.test_out).get(k).cloned() {
+            return Some(tx);
+        }
         let conns = lock(&self.conns);
         let v = conns.get(k)?;
-        let low = (*k).min(self.key);
-        v.iter()
-            .find(|c| c.dialer == low)
-            .or_else(|| v.last())
-            .map(|c| c.tx.clone())
+        preferred(v, self.key, *k).map(|c| c.tx.clone())
+    }
+
+    #[cfg(test)]
+    fn install_test_writer(&self, k: KeyId, tx: tokio::sync::mpsc::Sender<Vec<u8>>) {
+        lock(&self.test_out).insert(k, tx);
     }
 
     fn dialable(&self, k: &KeyId) -> bool {
@@ -600,6 +612,17 @@ impl Shared {
             let restarted = entry.dialer == k && v.iter().any(|c| c.dialer == k);
             let stale = if restarted { std::mem::take(v) } else { vec![] };
             v.push(entry);
+            // Same choice as `writer`: only that connection may flush the ring.
+            let owner = preferred(v, self.key, k).map(|c| c.id);
+            let mut own = lock(&self.flush_owner);
+            match owner {
+                Some(id) => {
+                    own.insert(k, id);
+                }
+                None => {
+                    own.remove(&k);
+                }
+            }
             (v.len() == 1, stale)
         };
         for c in &restarted {
@@ -611,9 +634,9 @@ impl Shared {
         if first {
             self.broadcast(LinkEvent::PeerUp(k));
         }
-        // RoomSync AckHead: do NOT drain durable pending into the mpsc here. Frames sitting in the
-        // channel vanish on disconnect before QUIC write. The writer peeks, write_frames, then
-        // pop_fronts only after a successful write (+ flush).
+        // Do not drain the ring into the mpsc here. Frames in that channel vanish on
+        // disconnect before a QUIC write. The flush owner peeks, writes, then pops only
+        // the head it wrote. A local write is not a receiver ack.
         if let Some(d) = lock(&self.dialing).get_mut(&k) {
             d.backoff = self.opts.redial_min;
         }
@@ -627,8 +650,22 @@ impl Shared {
             };
             v.retain(|c| c.id != id);
             let empty = v.is_empty();
+            let owner = if empty {
+                None
+            } else {
+                preferred(v, self.key, k).map(|c| c.id)
+            };
             if empty {
                 conns.remove(&k);
+            }
+            let mut own = lock(&self.flush_owner);
+            match owner {
+                Some(owner_id) => {
+                    own.insert(k, owner_id);
+                }
+                None => {
+                    own.remove(&k);
+                }
             }
             empty
         };
@@ -680,13 +717,21 @@ impl Shared {
         if st == OFFLINE {
             return Err(TransportError::Offline);
         }
-        // CONNECTING: queue durably; dials start once the endpoint is ONLINE.
-        if st == CONNECTING {
-            if lock(&self.pending).push(k, frame).is_err() {
-                return Err(TransportError::Full);
+        // One sequence per peer. While the ring still holds frames, append behind
+        // them. A live mpsc is a second queue and can pass the head during flush.
+        {
+            let mut q = lock(&self.pending);
+            if st == CONNECTING || !q.is_empty(&k) {
+                if q.push(k, frame).is_err() {
+                    return Err(TransportError::Full);
+                }
+                drop(q);
+                lock(&self.stats).frames_out += 1;
+                if st == ONLINE && self.writer(&k).is_none() && self.dialable(&k) {
+                    let _ = cmd.send(Cmd::Dial(k));
+                }
+                return Ok(());
             }
-            lock(&self.stats).frames_out += 1;
-            return Ok(());
         }
         if let Some(tx) = self.writer(&k) {
             return match tx.try_send(frame) {
@@ -775,7 +820,10 @@ impl IrohNode {
             channels: Mutex::new(HashMap::new()),
             restricted: Mutex::new(HashMap::new()),
             conns: Mutex::new(HashMap::new()),
+            flush_owner: Mutex::new(HashMap::new()),
             pending: Mutex::new(pending),
+            #[cfg(test)]
+            test_out: Mutex::new(HashMap::new()),
             dialing: Mutex::new(HashMap::new()),
             my_addr: Mutex::new(None),
             relay_seen: Mutex::new(vec![]),
@@ -1135,6 +1183,22 @@ async fn write_frame(w: &mut SendStream, b: &[u8]) -> bool {
     w.write_all(&(b.len() as u32).to_be_bytes()).await.is_ok() && w.write_all(b).await.is_ok()
 }
 
+/// The connection both ends send on: the lower key's dial, else the newest.
+fn preferred(v: &[ConnEntry], self_key: KeyId, peer: KeyId) -> Option<&ConnEntry> {
+    let low = peer.min(self_key);
+    v.iter().find(|c| c.dialer == low).or_else(|| v.last())
+}
+
+/// Pop `written` only when it is still the head. A second flusher's stale copy
+/// must not drop the next frame.
+fn pop_written_head(q: &mut OutboundQueue, peer: &KeyId, written: &[u8]) -> bool {
+    if q.peek(peer) == Some(written) {
+        q.pop_front(peer).is_some()
+    } else {
+        false
+    }
+}
+
 fn close_reason(e: &ConnectionError) -> String {
     match e {
         ConnectionError::ApplicationClosed(c) if c.error_code == VarInt::from_u32(NOT_ALLOWED) => {
@@ -1410,16 +1474,33 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
     );
     let sh_w = shared.clone();
     let writer = async move {
-        // Flush durable outbox first: peek → write → pop (RoomSync DeliverHead + AckHead after write).
+        // Flush the ring only on the owner connection: peek, write, pop that head.
+        // A local write is not a receiver ack. A second connection must not pop.
         loop {
+            if lock(&sh_w.flush_owner).get(&k).copied() != Some(id) {
+                break;
+            }
             let next = lock(&sh_w.pending).peek(&k).map(|b| b.to_vec());
             let Some(f) = next else {
                 break;
             };
             if !write_frame(&mut send, &f).await {
+                // The head is still in the ring. Keep anything already in this
+                // channel behind it; dropping `rx` would lose that suffix.
+                while let Ok(extra) = rx.try_recv() {
+                    let _ = lock(&sh_w.pending).push(k, extra);
+                }
                 return;
             }
-            let _ = lock(&sh_w.pending).pop_front(&k);
+            {
+                // Hold the owner lock across the pop so a newer conn cannot
+                // become the flusher and pop this same head underneath us.
+                let own = lock(&sh_w.flush_owner);
+                if own.get(&k).copied() == Some(id) {
+                    let mut q = lock(&sh_w.pending);
+                    pop_written_head(&mut q, &k, &f);
+                }
+            }
         }
         while let Some(f) = rx.recv().await {
             if !write_frame(&mut send, &f).await {
@@ -2616,7 +2697,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(&format!("{}.json", "bb".repeat(32))), b"NOPE").unwrap();
+        std::fs::write(dir.join(format!("{}.json", "bb".repeat(32))), b"NOPE").unwrap();
         let id = Identity::from_seed(&[54; 32]);
         let node = IrohNode::start(
             &id,
@@ -2666,5 +2747,111 @@ mod tests {
             Some(b"survive".to_vec())
         );
         assert!(lock(&node.shared.pending).is_empty(&peer));
+    }
+
+    /// A second flusher still holding the bytes it peeked must not pop the next head.
+    #[test]
+    fn second_connection_does_not_pop_a_head_it_did_not_write() {
+        let peer = Identity::from_seed(&[63; 32]).key();
+        let mut q = OutboundQueue::memory(8);
+        q.push(peer, b"P1".to_vec()).unwrap();
+        q.push(peer, b"P2".to_vec()).unwrap();
+        let stale = q.peek(&peer).unwrap().to_vec();
+        assert!(pop_written_head(&mut q, &peer, &stale));
+        assert!(
+            !pop_written_head(&mut q, &peer, &stale),
+            "stale copy must not pop the next head"
+        );
+        assert_eq!(q.peek(&peer), Some(b"P2".as_slice()));
+    }
+
+    /// ONLINE + a live writer + a non-empty ring: the new frame appends behind the ring.
+    /// It must not enter that connection's mpsc (a second sequence that can pass the head).
+    #[test]
+    fn online_send_never_overtakes_pending_outbox() {
+        let id = Identity::from_seed(&[61; 32]);
+        let node = IrohNode::start(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                dns_discovery: false,
+                lan_discovery: false,
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while node.status() != LinkStatus::Online && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(node.status(), LinkStatus::Online, "{:?}", node.last_error());
+        let peer = Identity::from_seed(&[62; 32]).key();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        node.shared.install_test_writer(peer, tx);
+        lock(&node.shared.pending)
+            .push(peer, b"old".to_vec())
+            .unwrap();
+        node.shared
+            .send_to(peer, b"new".to_vec(), &node.cmd)
+            .expect("queued or accepted");
+        assert_eq!(
+            lock(&node.shared.pending).peek(&peer),
+            Some(b"old".as_slice()),
+            "older ring head stays in front"
+        );
+        assert_eq!(
+            lock(&node.shared.pending).pop_front(&peer),
+            Some(b"old".to_vec())
+        );
+        assert_eq!(
+            lock(&node.shared.pending).pop_front(&peer),
+            Some(b"new".to_vec()),
+            "online send must append behind the pending ring, not into the live mpsc"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "mpsc must not take a frame while the ring for this peer is non-empty"
+        );
+        // Ring empty: a live send uses the writer again (negative control).
+        node.shared
+            .send_to(peer, b"live".to_vec(), &node.cmd)
+            .unwrap();
+        assert!(
+            lock(&node.shared.pending).is_empty(&peer),
+            "an empty ring does not capture a live send"
+        );
+        assert_eq!(rx.try_recv().unwrap(), b"live".to_vec());
+    }
+
+    /// Built with `iroh-mdns`, start keeps LAN discovery on. Without that feature the
+    /// option is forced off; this test is compiled only when the feature is on.
+    #[cfg(feature = "iroh-mdns")]
+    #[test]
+    fn mdns_feature_keeps_lan_discovery_enabled() {
+        let id = Identity::from_seed(&[64; 32]);
+        let node = IrohNode::start(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                lan_discovery: true,
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            node.shared.opts.lan_discovery,
+            "start must not clear lan_discovery when iroh-mdns is built in"
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while node.status() != LinkStatus::Online && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(node.status(), LinkStatus::Online, "{:?}", node.last_error());
+        assert!(
+            node.shared.opts.lan_discovery,
+            "lan_discovery stays on after the endpoint is up"
+        );
     }
 }
