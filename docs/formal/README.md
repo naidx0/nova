@@ -9,7 +9,8 @@ walk first.
 
 ## Approvals (`Approvals` and `lean/Approval.lean`)
 
-`docs/formal/Approvals.tla` (`Approvals.cfg`) is one run of `ApprovalHub::request_why` and the ceiling on its mode.
+`docs/formal/Approvals.tla` (`Approvals.cfg`, 54,536 distinct states) is one run of `ApprovalHub::request_why` and the ceiling
+on its mode.
 Ranks match `Mode::rank`: Ask 0, Edits 1, Auto 2, Skip 3, and `effective_mode` keeps the lower one. `request_why` does
 not read the mode. A run with no policy is denied. Computer use is denied unless the seat is attended or this person's
 own paired computer. A call a read-only run refuses is denied. A vendor question (`AskUserQuestion`,
