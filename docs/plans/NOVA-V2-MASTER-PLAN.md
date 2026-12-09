@@ -156,7 +156,9 @@ Restore and elevate Nova's observability into a single top-level **Command Cente
 
 ## 5. Phased Execution Roadmap
 
-> **Execution philosophy:** One cohesive, verified architectural and UI shift on `vision/nova-rearchitecture` (solo-founder first, team-ready second), not fragmented monthly micro-patches. Every surface is routed to the real Rust kernel and proven end-to-end before merging to `main`. See [`NOVA-V2-UI-BRIEF.md`](./NOVA-V2-UI-BRIEF.md) for the Track 0 UI system & `extract-taste` brand-book specification.
+> **Execution philosophy:** One cohesive, verified architectural and UI shift on `vision/nova-rearchitecture` (solo-founder first, team-ready second), not fragmented monthly micro-patches. Every surface is routed to the real Rust kernel and proven end-to-end before merging to `main`.
+> - **UI Direction & Kit Rules (Round 9):** [`docs/design/v2/GUIDE.md`](../design/v2/GUIDE.md) and [`NOVA-V2-UI-BRIEF.md`](./NOVA-V2-UI-BRIEF.md)
+> - **Agent-Executable Engineering Spec (All 7 Gaps, Schema v55, ACP/CLI Rules, Mesh Protocol, Formal Invariants & 3 Golden Journeys):** [`NOVA-V2-ENGINEERING-SPEC.md`](./NOVA-V2-ENGINEERING-SPEC.md)
 
 | Phase | Milestone | Big-Picture Deliverables | Exit Criteria / Proof |
 |---|---|---|---|
