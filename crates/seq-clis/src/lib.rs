@@ -4,11 +4,17 @@
 //! - Latest version from the npm registry or GitHub releases through a mockable [`Http`].
 //! - Update with the original installer only, never sudo, wait for running turns, keep the
 //!   previous version, smoke test, roll back and pin on failure.
+//! - [`MachineCapabilities`] for device-mesh routing (installed CLIs, free RAM).
 pub mod antigravity;
+pub mod capabilities;
 pub mod codex_managed;
 mod job;
 pub mod managed;
 mod resolve;
+pub use capabilities::{
+    capabilities_from_detected, clear_capabilities_cache, machine_capabilities, ram_free_mb,
+    MachineCapabilities,
+};
 pub use job::*;
 pub use resolve::*;
 

@@ -335,6 +335,11 @@ pub struct SessionSpec {
     /// and `thread/resume`; an ACP agent sends the stable part in the first prompt of a session it did not resume, with
     /// the rules and card in `where_block`. Claude reads the same text from the `seq` server and ignores this.
     pub instructions: Option<String>,
+    /// Explicit permission mode for this run (`AccessLevel::id`, or a provider word such as "Full access" / "Bypass").
+    /// `None` / omitted keeps legacy behaviour driven by [`Self::asks`] and [`Self::codes_elsewhere`], so every caller
+    /// that does not set this field stays unchanged. No-ask modes (Full access / Bypass and equivalents) are refused
+    /// outside an isolated git worktree ([`refusal_for`], [`is_isolated_worktree`]).
+    pub permission_mode: Option<String>,
 }
 
 impl std::fmt::Debug for SessionSpec {
@@ -360,6 +365,7 @@ impl std::fmt::Debug for SessionSpec {
             )
             .field("where_block", &self.where_block.is_some())
             .field("instructions", &self.instructions.as_ref().map(String::len))
+            .field("permission_mode", &self.permission_mode)
             .finish()
     }
 }
@@ -404,8 +410,29 @@ impl SessionSpec {
             keepalive: vec![],
             where_block: None,
             instructions: None,
+            permission_mode: None,
         }
     }
+}
+
+/// Whether `mode` is a no-ask bypass / full-access level that may run only in an isolated git worktree.
+pub fn is_worktree_only_mode(mode: &str) -> bool {
+    let m = mode.trim();
+    m.eq_ignore_ascii_case(FULL_ACCESS.id)
+        || m.eq_ignore_ascii_case(FULL_ACCESS.word)
+        || m.eq_ignore_ascii_case("bypass")
+        || m.eq_ignore_ascii_case("bypassPermissions")
+}
+
+/// Whether `dir` is (or sits under) a linked git worktree: `.git` is a `gitdir:` file, not a directory. A main
+/// checkout is never treated as isolated, so no-ask modes fail closed there.
+pub fn is_isolated_worktree(dir: &std::path::Path) -> bool {
+    dir.ancestors().any(|d| {
+        let git = d.join(".git");
+        std::fs::read_to_string(&git)
+            .ok()
+            .is_some_and(|t| t.trim_start().starts_with("gitdir:"))
+    })
 }
 
 #[cfg(test)]
@@ -743,6 +770,14 @@ pub fn chat_runnable_in(reg: &sequence_core::providers::Registry, provider: &str
 /// read anywhere, so it is refused a friend's prompt too. A friend's runs are Claude's, which drops every setting of the
 /// person's ([`claude::transport_args_for`]).
 pub fn refusal_for(spec: &SessionSpec) -> Option<&'static str> {
+    if let Some(mode) = spec.permission_mode.as_deref() {
+        if is_worktree_only_mode(mode) && !is_isolated_worktree(&spec.cwd) {
+            return Some(
+                "Full access and Bypass run only in an isolated git worktree. Open the thread in a worktree, or pick \
+another permission mode.",
+            );
+        }
+    }
     match transport_for(&spec.account.provider) {
         Transport::PiRpc if spec.asks => Some(
             "Pi has no permission prompts, so it cannot run a friend's prompt: every call of one must ask you. Pick \
@@ -993,6 +1028,73 @@ mod access_tests {
         assert_eq!(refusal_for(&spec("codex", false, false)), None);
         assert!(refusal_for(&spec("gemini", true, false)).is_some());
         assert_eq!(refusal_for(&spec("gemini", false, true)), None);
+    }
+
+    /// `permission_mode: None` keeps legacy full-auto behaviour: a person's own run (`asks: false`) is not refused
+    /// for lacking a worktree, even though that run still starts the CLI in bypass / full access.
+    #[test]
+    fn permission_mode_none_keeps_legacy_bypass_outside_a_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = SessionSpec::new("claude", AccountEnv::default());
+        s.account.provider = "claude".into();
+        s.cwd = dir.path().to_path_buf();
+        assert!(s.permission_mode.is_none());
+        assert_eq!(refusal_for(&s), None);
+        let mut codex = SessionSpec::new("codex", AccountEnv::default());
+        codex.account.provider = "codex".into();
+        codex.cwd = dir.path().to_path_buf();
+        assert_eq!(refusal_for(&codex), None);
+    }
+
+    /// An explicit no-ask mode (Full access / Bypass / `skip`) is refused outside a linked git worktree.
+    #[test]
+    fn no_ask_permission_mode_is_refused_outside_a_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        for mode in ["skip", "Full access", "Bypass", "bypassPermissions"] {
+            let mut s = SessionSpec::new("claude", AccountEnv::default());
+            s.account.provider = "claude".into();
+            s.cwd = dir.path().to_path_buf();
+            s.permission_mode = Some(mode.into());
+            let why = refusal_for(&s).expect(mode);
+            assert!(why.contains("worktree"), "{mode}: {why}");
+        }
+        // A main checkout (`.git` directory) is not an isolated worktree.
+        let main = tempfile::tempdir().unwrap();
+        std::fs::create_dir(main.path().join(".git")).unwrap();
+        let mut s = SessionSpec::new("codex", AccountEnv::default());
+        s.account.provider = "codex".into();
+        s.cwd = main.path().to_path_buf();
+        s.permission_mode = Some(FULL_ACCESS.id.into());
+        assert!(refusal_for(&s).is_some_and(|w| w.contains("worktree")));
+    }
+
+    /// The same no-ask mode is allowed in a linked worktree (`.git` is a `gitdir:` file). Auto stays allowed anywhere.
+    #[test]
+    fn no_ask_permission_mode_is_allowed_in_a_linked_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".git"),
+            "gitdir: /tmp/repo/.git/worktrees/t\n",
+        )
+        .unwrap();
+        let mut s = SessionSpec::new("claude", AccountEnv::default());
+        s.account.provider = "claude".into();
+        s.cwd = dir.path().join("src");
+        std::fs::create_dir_all(&s.cwd).unwrap();
+        s.permission_mode = Some(FULL_ACCESS.id.into());
+        assert!(is_isolated_worktree(&s.cwd));
+        assert_eq!(refusal_for(&s), None);
+
+        let plain = tempfile::tempdir().unwrap();
+        let mut auto = SessionSpec::new("claude", AccountEnv::default());
+        auto.account.provider = "claude".into();
+        auto.cwd = plain.path().to_path_buf();
+        auto.permission_mode = Some(AUTO.id.into());
+        assert_eq!(refusal_for(&auto), None);
+        assert!(!is_worktree_only_mode(AUTO.id));
+        assert!(!is_worktree_only_mode(ACCEPT_EDITS.id));
+        assert!(!is_worktree_only_mode(PLAN.id));
+        assert!(!is_worktree_only_mode(READ_ONLY.id));
     }
 
     use super::*;
