@@ -1,6 +1,6 @@
 # Nova v2 design guide and kit
 
-The rules the round 9 study (`round-9.html`) settled on, in one place. The study is the reference for how
+The rules the round 9 study (`round-9.html`) settled on, updated for round 12 (`round-12.html`) and `DESIGN.md`, in one place. The study is the reference for how
 each looks and moves; this file is the reference for why. Nothing here is wired to `native/` yet: these are
 explorations, and the Rust is untouched until a direction is picked.
 
@@ -15,12 +15,14 @@ explorations, and the Rust is untouched until a direction is picked.
   and Delete are only in the context menu.
 - **A thread.** The conversation in the middle, the overview floating beside it, the composer below. The panel on
   the right is closed by default and holds only tools.
-- **Overview.** Labels and quiet rows on the window's own ground, no cards: Environment (where it runs, branch with
-  its diff, PR), Running (dev servers, then up to three sub-agents, then "N more"), Context (one bar), Usage for the
-  thread's provider (one row per window), Output. Detail lives in tooltips. It hides when the chat column is under 760.
-- **Tools** (Preview, Changes, Files, Terminal, Browser, Plan, Side chat, Traces). The title-bar button opens a
-  floating palette in the middle of the window. Open tools are outlined; the tool the agent is using right now glows
-  and reads "In use now". Close the panel with the same button.
+- **Overview.** Quiet 252px cards floating beside the chat: Tools (all eight, inline), Environment (where it runs,
+  branch with its diff, PR), Running (dev servers, then up to three sub-agents, then "N more"), Context (one bar), Usage
+  for the thread's provider (one row per window), Output. Detail lives in tooltips. It hides when the chat column is
+  under 740 and while the tools panel is open.
+- **Tools** (Preview, Changes, Files, Terminal, Browser, Plan, Side chat, Traces). All eight sit in the overview's
+  Tools card; any of them opens the docked panel on that tab. The title-bar button opens or closes the panel directly,
+  and the panel's + is an anchored menu. No centred palette or modal. The tool the agent is using carries a Sky wash
+  and dot; open tools carry a small grey dot.
 - **Workspace.** Channels and messages, plus Activity. Pilots are routed from here and nowhere else: pick a Pilot in
   "Route to" and its @name goes into the message. Creating Pilots comes later.
 
@@ -59,8 +61,8 @@ Sky means needs you, and only that.
 - Permission modes are the provider's own: Claude Code (Ask, Accept edits, Plan, Auto, Bypass), Codex (Read only, Ask,
   Auto, Full access), and Nova's approvals for models Nova routes itself (Ask, Accept edits, Full access). Changing
   model changes the list. Shift Tab cycles every mode except the one that never asks. That mode is worktree only.
-- Model picker: one list grouped by provider with how it is paid for and its plan meter; each model says what it is
-  for and its context. Effort is a track. "Make it the default" at the foot. Ctrl Shift M opens it.
+- Model picker: one list grouped by provider with how it is paid for (no plan meters in the picker); each model says
+  what it is for and its context. Effort is a segmented track named by the provider's levels. "Make it the default" at the foot. Ctrl Shift M opens it.
 - Send is a round button; stop is the same button with a square.
 
 ## Kit

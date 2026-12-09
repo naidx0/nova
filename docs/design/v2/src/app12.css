@@ -1,0 +1,67 @@
+/* ---------- round twelve: fixes on top of round eleven, measured against DESIGN.md ---------- */
+
+/* Tokens: the composer radius is 14 (DESIGN.md radii.composer), not 16 */
+:root{--r-cz:14px}
+
+/* Text tones for diff counts and Failed. The status hues stay as DESIGN.md has them for dots and bars;
+   text needs 4.5:1 on every surface it sits on, including the selected row */
+html[data-mode=light] .ds,html[data-mode=light] .st-f,html[data-mode=light] .cc-nt,html[data-mode=light] .ct-s.s-failed{--add:#13753c;--del:#c4311f}
+html[data-mode=dark] .ds,html[data-mode=dark] .st-f,html[data-mode=dark] .ct-s.s-failed{--del:#ff6b57}
+
+/* Provider colours in charts come from the provider tokens (Claude terracotta, Codex titanium, xAI indigo);
+   round nine's violet, teal and amber overrides are gone */
+.u0,html[data-mode=dark] .u0,html[data-mode=light] .u0{background:var(--u0)}
+.u1,html[data-mode=dark] .u1,html[data-mode=light] .u1{background:var(--u1)}
+.u2,html[data-mode=dark] .u2,html[data-mode=light] .u2{background:var(--u2)}
+
+/* The thread list sits on the canvas, the rail on the recessed chrome */
+[data-list-el]{background:var(--bg)}
+
+/* Selected rows sit on surface_2: their metadata steps up to secondary so it keeps 4.5:1 */
+.ar[aria-current=true] .ar-2,.ar[aria-current=true] .ar-s,.wr[aria-current=true] .wr-1 i,.wr[aria-current=true] .wr-2{color:var(--t2)}
+
+/* Keycaps are Geist, never mono */
+kbd.kbd,.menu kbd.kbd,.mp-s kbd.kbd{font-family:var(--sans)}
+
+/* Overview: the card heading had the h4's default top margin, a 15px dead band on every card */
+.oc-h{margin:0 0 2px}
+.oc{padding:6px}
+/* Card links are quiet until the card is hovered or focused; when shown they read at full contrast */
+.oc-h .lnk{opacity:0;color:var(--t2)}
+.oc:hover .oc-h .lnk,.oc:focus-within .oc-h .lnk,.oc-h .lnk:focus-visible{opacity:1}
+/* The overview floats beside the thread only while the tools panel is closed */
+.app[data-panel-on=on] [data-mn] .ov{display:none}
+
+/* New thread cockpit: centred in the stage */
+.na{min-height:100%;justify-content:center;padding:40px 20px;box-sizing:border-box}
+
+/* Concentric corners: rows inside a 12px card with 6px padding are 6px */
+.cc-nc,.cc-r,.cc-mr{border-radius:var(--r-sm)}
+/* Secondary buttons inside dark cards: surface_1 on surface_1 was invisible */
+html[data-mode=dark] .cc-card .btn:not(.pri){background:var(--s2)}
+html[data-mode=dark] .cc-card .btn:not(.pri):hover{background:var(--s3)}
+
+/* Model picker effort: a segmented track with the provider's own level names */
+.mp-t{position:static;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:2px;flex:1;height:30px;padding:2px;border-radius:var(--r-ctl);background:var(--bg2);box-shadow:inset 0 0 0 1px var(--line)}
+.mp-t::before,.mp-t::after{content:none}
+.mp-t button{position:static;display:grid;place-items:center;height:26px;padding:0 4px;border-radius:var(--r-sm);font-size:12px;font-weight:500;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background-color var(--t-hover) var(--easeout),color var(--t-hover) var(--easeout)}
+.mp-t button.on{color:var(--t2)}
+.mp-t button:hover{color:var(--t1);background:var(--s1)}
+.mp-t button[aria-pressed=true]{color:var(--t1);background:var(--s2);box-shadow:inset 0 0 0 1px var(--line2)}
+.mp-ev{display:none}
+
+/* Traces: the ruler uses the row's own grid, so ticks sit over the lanes */
+.tr-ruler{grid-template-columns:184px 1fr 48px;gap:8px;padding:0 14px}
+.tr-row{grid-template-columns:184px 1fr 48px}
+/* At the docked width the five tick labels collide; keep 0, middle and end, all five at full width */
+.tr-ticks span:nth-child(2),.tr-ticks span:nth-child(4){visibility:hidden}
+.app[data-full=on] .tr-ticks span{visibility:visible}
+html[data-mode=dark] .tr-det .btn:not(.pri){background:var(--s2)}
+
+/* Menu rows read at row-title weight and size, not 14px */
+.menu-r b{font-size:13px}
+
+/* Rows inside Command Center cards: round nine's negative margins pushed them past the card's padding */
+.cc-card .cc-r,.cc-card .cc-nc,.cc-card .cc-mr{margin:0;width:100%;border-radius:var(--r-sm)}
+/* Durations on a selected trace row step up to secondary, like row metadata */
+.tr-row[aria-selected=true] .tr-dur{color:var(--t2)}
