@@ -171,7 +171,7 @@ impl OutboundQueue {
             // Single JSON object (legacy pretty/compact snapshot).
             let stored: StoredPeer = crate::json_from_slice(&raw)
                 .map_err(|e| QueueError::Corrupt(format!("{}: {e}", path.display())))?;
-            return Ok(ring_from_stored(stored)?);
+            return ring_from_stored(stored);
         }
         // JSONL: first line header, then frames.
         let text = std::str::from_utf8(&raw)
