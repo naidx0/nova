@@ -6,10 +6,14 @@
 //! sub-agent's brief, a session Nova itself drove) or the harness. Only the person's lines and curated notes can answer;
 //! an agent's text is never quoted back as the person's preference. Secrets are redacted before anything is stored.
 pub mod import_claude;
+pub mod import_codex;
 pub mod import_memory;
+pub mod import_store;
 pub mod query;
 pub mod store;
 
+pub use import_codex::import_codex;
+pub use import_store::import_from_store;
 pub use query::{Answer, BrainAsk, BrainReply, Confidence, Here, Quote, Status};
 pub use store::BrainStore;
 

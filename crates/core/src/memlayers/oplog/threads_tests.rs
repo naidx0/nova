@@ -1316,3 +1316,58 @@ fn a_copy_leaves_the_list_with_its_computer_and_comes_back_with_it() {
     );
     assert_eq!(moved.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
+
+#[test]
+fn pilot_uid_converges_across_two_stores_in_mem_ops() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    let shared_uid = crate::ids::PilotId::new().0;
+    let make_pilot = |id: &str| {
+        let mut p = pilot(id, "Scout");
+        p.pilot_uid = Some(shared_uid.clone());
+        p
+    };
+    a.put_teammate(&make_pilot("scout")).unwrap();
+    b.put_teammate(&make_pilot("scout")).unwrap();
+
+    let a_dev = a.mem_device().unwrap();
+    let b_dev = b.mem_device().unwrap();
+    let a_ops = a.mem_ops_since(&a_dev, 0).unwrap();
+    let b_ops = b.mem_ops_since(&b_dev, 0).unwrap();
+    let a_uid = a_ops
+        .iter()
+        .find(|o| o.kind == "pilot")
+        .map(|o| o.uid.clone())
+        .expect("a pilot op");
+    let b_uid = b_ops
+        .iter()
+        .find(|o| o.kind == "pilot")
+        .map(|o| o.uid.clone())
+        .expect("b pilot op");
+
+    assert_eq!(a_uid, b_uid);
+    assert_eq!(a_uid.len(), 32);
+    assert!(a_uid.chars().all(|c| c.is_ascii_alphanumeric()));
+    assert_eq!(
+        a_uid,
+        crate::ids::UuidV7::parse(&shared_uid)
+            .unwrap()
+            .compact_hex()
+    );
+}
+
+#[test]
+fn auto_thread_backfill_false_skips_scanning_local_threads() {
+    let mut s = Store::memory_db().unwrap();
+    s.set_auto_thread_backfill(false);
+    let _tid = s
+        .create_thread("Private before linking", "claude", None)
+        .unwrap();
+    let dev = s.mem_device().unwrap();
+    let _vec = s.mem_vector().unwrap();
+    let ops = s.mem_ops_since(&dev, 0).unwrap();
+    assert!(
+        !ops.iter().any(|o| o.kind == "thread"),
+        "threads must not auto-backfill when auto_thread_backfill is false: {ops:?}"
+    );
+}

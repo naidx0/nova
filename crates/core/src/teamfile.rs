@@ -157,7 +157,7 @@ pub enum Carry {
 
 /// Every key a stored Pilot has (a dotted path inside a carried object), whether it goes in the file, and why.
 /// docs/TEAM-FILE.md is written from this table, and a test fails on a key it does not name.
-pub const FIELDS: [(&str, Carry, &str); 43] = [
+pub const FIELDS: [(&str, Carry, &str); 44] = [
     ("id", Carry::Out, "made again from the name where it lands"),
     ("name", Carry::In, "a taken name comes in as Name-2"),
     ("role", Carry::In, ""),
@@ -220,6 +220,11 @@ pub const FIELDS: [(&str, Carry, &str); 43] = [
         "by name; a connector's tool only when the importing profile has that connector",
     ),
     ("created_at", Carry::Out, "set where it lands"),
+    (
+        "pilot_uid",
+        Carry::Out,
+        "portable identity across your computers",
+    ),
     (
         "mark",
         Carry::Out,
@@ -764,6 +769,7 @@ pub fn file_pilot(t: &Teammate) -> FilePilot {
         approval: _,
         tools,
         created_at: _,
+        pilot_uid: _,
         pilot,
         extra: _,
     } = t;
@@ -936,6 +942,7 @@ impl Plan {
         let mut p = self.clone();
         for t in &mut p.pilots {
             t.created_at = 0;
+            t.pilot_uid = None;
             if let Some(r) = &mut t.routine {
                 r.since = None;
                 if let Some(a) = &mut r.at {

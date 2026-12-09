@@ -347,6 +347,7 @@ fn shell_of(uid: &str, seq: u64) -> ShellItem {
             title: "Fix the form".into(),
             status: "running".into(),
             updated_at: 0,
+            ..Default::default()
         }],
         ..ShellItem::default()
     }

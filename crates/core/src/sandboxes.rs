@@ -13,6 +13,14 @@ use std::path::Path;
 
 pub const LOCAL: &str = "local";
 const KEY: &str = "sandboxes";
+pub const KNOWN_DEVICES_KEY: &str = "devices.known";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownDevice {
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
+}
 /// Set up stops a script after this long.
 const SETUP_TIMEOUT_SECS: u32 = 1800;
 
@@ -143,22 +151,39 @@ fn place(
 }
 
 /// The linked computers' sandbox ids (`device:<key>`) and the names the page shows for them.
-fn device_sandboxes(mates: &[crate::teammates::Teammate]) -> Vec<(String, String)> {
-    mates
-        .iter()
-        .filter_map(|t| {
-            t.device.as_ref().map(|d| {
-                (
-                    format!("device:{}", d.key),
-                    if d.name.is_empty() {
-                        t.name.clone()
-                    } else {
-                        d.name.clone()
-                    },
-                )
-            })
-        })
-        .collect()
+fn device_sandboxes(
+    known: &[KnownDevice],
+    mates: &[crate::teammates::Teammate],
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for d in known {
+        if d.key.trim().is_empty() {
+            continue;
+        }
+        let id = format!("device:{}", d.key);
+        let name = if d.name.trim().is_empty() {
+            d.key.clone()
+        } else {
+            d.name.clone()
+        };
+        if out.iter().all(|(k, _)| *k != id) {
+            out.push((id, name));
+        }
+    }
+    for t in mates {
+        if let Some(d) = &t.device {
+            let id = format!("device:{}", d.key);
+            let name = if d.name.is_empty() {
+                t.name.clone()
+            } else {
+                d.name.clone()
+            };
+            if out.iter().all(|(k, _)| *k != id) {
+                out.push((id, name));
+            }
+        }
+    }
+    out
 }
 
 /// A folder on this computer must be there; another machine's cannot be checked from here.
@@ -207,6 +232,53 @@ pub fn run_setup(folder: &Path, script: &str) -> Result<SetupRun, String> {
 }
 
 impl Store {
+    pub fn known_devices(&self) -> rusqlite::Result<Vec<KnownDevice>> {
+        Ok(self
+            .kv(KNOWN_DEVICES_KEY)?
+            .and_then(|j| crate::json_from_str(&j).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn record_known_device(&self, key: &str, name: &str) -> rusqlite::Result<()> {
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let name = name.trim();
+        let mut list = self.known_devices()?;
+        if let Some(existing) = list.iter_mut().find(|d| d.key == key) {
+            if !name.is_empty() {
+                existing.name = name.to_string();
+            }
+        } else {
+            list.push(KnownDevice {
+                key: key.to_string(),
+                name: name.to_string(),
+            });
+        }
+        self.set_kv(
+            KNOWN_DEVICES_KEY,
+            &crate::json_to_string(&list).unwrap_or_default(),
+        )?;
+        self.changed(Change::Sandboxes);
+        Ok(())
+    }
+
+    pub fn remove_known_device(&self, key: &str) -> rusqlite::Result<bool> {
+        let mut list = self.known_devices()?;
+        let before = list.len();
+        list.retain(|d| d.key != key);
+        if list.len() == before {
+            return Ok(false);
+        }
+        self.set_kv(
+            KNOWN_DEVICES_KEY,
+            &crate::json_to_string(&list).unwrap_or_default(),
+        )?;
+        self.changed(Change::Sandboxes);
+        Ok(true)
+    }
+
     fn saved(&self) -> Result<Vec<Saved>, ApiError> {
         Ok(self
             .kv(KEY)?
@@ -222,6 +294,7 @@ impl Store {
 
     pub fn sandboxes_list(&self) -> Result<Vec<Sandbox>, ApiError> {
         let mates = self.teammates()?;
+        let known = self.known_devices()?;
         let saved = self.saved()?;
         let setting = self.app_settings(None)?.values["sandbox"]
             .as_str()
@@ -231,7 +304,7 @@ impl Store {
             .sandbox
             .or(setting)
             .unwrap_or_else(|| LOCAL.into());
-        let devices = device_sandboxes(&mates);
+        let devices = device_sandboxes(&known, &mates);
         let added: Vec<&Saved> = saved.iter().filter(|r| r.added).collect();
         let placed: Vec<(String, String)> = mates
             .iter()
@@ -321,7 +394,7 @@ impl Store {
             .sandbox
             .or(setting)
             .unwrap_or_else(|| LOCAL.into());
-        let devices = device_sandboxes(&self.teammates()?);
+        let devices = device_sandboxes(&self.known_devices()?, &self.teammates()?);
         let saved = self.saved()?;
         let added: Vec<&Saved> = saved.iter().filter(|r| r.added).collect();
         let p = place(t, &fallback, &devices, &added);
@@ -916,5 +989,39 @@ mod tests {
         assert_eq!((bad.ok, bad.exit_code), (false, Some(3)));
         assert!(!bad.output.contains("sk-ant-api03-aaaa"), "{}", bad.output);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn known_devices_list_sandboxes_and_place_pilots_without_device_teammates() {
+        let s = Store::memory_db().unwrap();
+        let key = "cd".repeat(32);
+        s.record_known_device(&key, "Studio Mac").unwrap();
+
+        let known = s.known_devices().unwrap();
+        assert_eq!(
+            known,
+            vec![KnownDevice {
+                key: key.clone(),
+                name: "Studio Mac".into()
+            }]
+        );
+        assert_eq!(s.teammates().unwrap().len(), 0);
+
+        mate(
+            &s,
+            json!({ "id": "scout", "name": "Scout", "agent": "claude", "sandbox": format!("device:{key}") }),
+        );
+        let boxes = s.sandboxes_list().unwrap();
+        assert!(
+            boxes
+                .iter()
+                .any(|b| b.id == format!("device:{key}") && b.name == "Studio Mac"),
+            "{boxes:?}"
+        );
+        let scout = s.teammate("scout").unwrap().unwrap();
+        assert_eq!(s.pilot_place(&scout).unwrap(), format!("device:{key}"));
+
+        assert!(s.remove_known_device(&key).unwrap());
+        assert!(s.known_devices().unwrap().is_empty());
     }
 }

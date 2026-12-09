@@ -250,15 +250,44 @@ fn uid_known(
         .optional()
 }
 
+fn pilot_uid_hex(c: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    let row: Option<String> = c
+        .query_row("SELECT profile FROM teammates WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let Some(json) = row else {
+        return Ok(None);
+    };
+    let Ok(val) = crate::json_from_str::<serde_json::Value>(&json) else {
+        return Ok(None);
+    };
+    Ok(val
+        .get("pilot_uid")
+        .and_then(|v| v.as_str())
+        .and_then(|s| crate::ids::UuidV7::parse(s).ok())
+        .map(|u| u.compact_hex()))
+}
+
 fn uid_of(c: &rusqlite::Connection, kind: &str, local: &str) -> rusqlite::Result<String> {
     let get = || uid_known(c, kind, local);
     if let Some(u) = get()? {
         return Ok(u);
     }
-    let key = (kind == "project").then(|| project_key(local.trim_start_matches("project:")));
+    let key = match kind {
+        "project" => Some(project_key(local.trim_start_matches("project:"))),
+        PILOT_KIND => pilot_uid_hex(c, local)?,
+        _ => None,
+    };
+    let generated = if key.is_none() {
+        Some(crate::ids::new_id().compact_hex())
+    } else {
+        None
+    };
+    let chosen = key.as_deref().or(generated.as_deref());
     c.execute(
-        "INSERT INTO sync_uids(kind,local,uid) VALUES(?1,?2,IFNULL(?3,lower(hex(randomblob(16)))))",
-        params![kind, local, key],
+        "INSERT INTO sync_uids(kind,local,uid) VALUES(?1,?2,?3)",
+        params![kind, local, chosen],
     )?;
     get().map(Option::unwrap_or_default)
 }
@@ -604,7 +633,18 @@ fn newer_parent(
 
 /// A `thread` op for each thread changed here whose state the log does not hold yet, inside the caller's transaction.
 /// The first time, every thread made here joins (one another computer sent is that computer's to log).
+#[allow(dead_code)]
 pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    thread_pending_with(c, true)
+}
+
+pub(crate) fn thread_pending_with(
+    c: &rusqlite::Connection,
+    auto_backfill: bool,
+) -> rusqlite::Result<()> {
+    if !auto_backfill {
+        return Ok(());
+    }
     let ready = c
         .prepare_cached(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_threads_dirty'",
@@ -2392,7 +2432,7 @@ impl Store {
     /// The highest `seq` held of each device (the `local` chain is never offered).
     pub fn mem_vector(&self) -> Result<BTreeMap<String, i64>, String> {
         // A thread changed here joins this device's chain first, so the vector offers it.
-        thread_pending(&self.conn).map_err(db)?;
+        thread_pending_with(&self.conn, self.auto_thread_backfill).map_err(db)?;
         let mut st = self
             .conn
             .prepare(&format!(
@@ -2411,7 +2451,7 @@ impl Store {
         msg_pending(&self.conn).map_err(db)?;
         pref_pending(&self.conn).map_err(db)?;
         pilot_pending(&self.conn).map_err(db)?;
-        thread_pending(&self.conn).map_err(db)?;
+        thread_pending_with(&self.conn, self.auto_thread_backfill).map_err(db)?;
         let mut st = self
             .conn
             .prepare(&format!(
@@ -2488,7 +2528,7 @@ impl Store {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(db)?;
         // A thread changed here is logged before another computer's state for it can land: the newer one wins.
-        thread_pending(&tx).map_err(db)?;
+        thread_pending_with(&tx, self.auto_thread_backfill).map_err(db)?;
         let mut ops = ops.to_vec();
         crate::sort::by(&mut ops, &|a, b| {
             (&a.device, a.seq).cmp(&(&b.device, b.seq))

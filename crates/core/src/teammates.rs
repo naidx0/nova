@@ -166,6 +166,9 @@ pub struct Teammate {
     pub tools: Option<Vec<String>>,
     #[serde(default)]
     pub created_at: i64,
+    /// Portable UUIDv7 identity preserved across linked machines so pilot memory and attribution never split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pilot_uid: Option<String>,
     /// The Pilots redesign's fields (mark, permission, ask_before, sandbox, spend cap, skills, paused, voice,
     /// instructions, done_when, rules, memory, review), all optional.
     /// Declared before `extra` so serde hands them their keys first.
@@ -175,6 +178,17 @@ pub struct Teammate {
     /// Fields a newer build wrote: kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Ensures `t.pilot_uid` holds a valid UUIDv7 identifier, minting one if missing or malformed.
+pub fn ensure_pilot_uid(t: &mut Teammate) -> &str {
+    if t.pilot_uid
+        .as_deref()
+        .is_some_and(crate::ids::is_valid_uuid_v7)
+    {
+        return t.pilot_uid.as_deref().unwrap_or("");
+    }
+    t.pilot_uid.insert(crate::ids::PilotId::new().0).as_str()
 }
 
 /// A linked computer: its machine key (64 lowercase hex characters, the peer network's only spelling) and its name.
@@ -375,6 +389,9 @@ pub fn validate(
             .clone()
             .or_else(|| editing.and_then(|t| t.tools.clone())),
         created_at: editing.map_or_else(now, |t| t.created_at),
+        pilot_uid: editing
+            .and_then(|t| t.pilot_uid.clone())
+            .or_else(|| Some(crate::ids::PilotId::new().0)),
         pilot: editing.map(|t| t.pilot.clone()).unwrap_or_default(),
         extra: editing.map(|t| t.extra.clone()).unwrap_or_default(),
     })
@@ -2335,6 +2352,24 @@ mod tests {
         // An ordinary teammate writes no device field, so an older build reads it unchanged.
         let plain = validate(&draft("Miso"), None, &[]).unwrap();
         assert!(!crate::json_to_string(&plain).unwrap().contains("device"));
+    }
+
+    #[test]
+    fn pilot_uid_is_minted_by_validate_and_preserved_on_edit() {
+        let mut t = validate(&draft("NovaScout"), None, &[]).unwrap();
+        let uid = t
+            .pilot_uid
+            .clone()
+            .expect("validate mints pilot_uid for new pilot");
+        assert!(crate::ids::is_valid_uuid_v7(&uid));
+
+        let edited = validate(&draft("NovaScout v2"), Some(&t), std::slice::from_ref(&t)).unwrap();
+        assert_eq!(edited.pilot_uid.as_deref(), Some(uid.as_str()));
+
+        t.pilot_uid = Some("not-a-uuid".into());
+        let repaired = ensure_pilot_uid(&mut t).to_string();
+        assert!(crate::ids::is_valid_uuid_v7(&repaired));
+        assert_ne!(repaired, "not-a-uuid");
     }
 
     #[test]

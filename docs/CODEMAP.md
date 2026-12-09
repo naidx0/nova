@@ -96,6 +96,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/history_import.rs` | Claude Code's and Codex's past sessions (ticket 836): only their transcript names in their own session folders are listed and read (bounded streams, never a credential file or a link), into a title, a start time and redacted turn text; what is not the documented shape is skipped and reported |
 | `crates/core/src/home.rs` | Home's overview in one read: what runs and finished today, spend, open goals by due date, pilots at work, what waits, newest results |
 | `crates/core/src/homeapi.rs` | the Home and Factory back ends as JSON commands (`seqd home`), over the app store, the factory store and the spend |
+| `crates/core/src/ids.rs` | portable RFC 9562 UUIDv7 generators, parsers, newtypes (RoomId, PilotId, ArtifactId, DeviceId), and RoomKind classification |
 | `crates/core/src/inbox.rs` | durable inbox for handoffs between the agents of one chat |
 | `crates/core/src/ipc.rs` | local IPC between seqd mcp and the process that owns the harness (Unix socket, or TCP plus token on Windows) |
 | `crates/core/src/legacy.rs` | the pre-rename names accepted for one grace release: old command names, JSON keys and scope prefixes mapped to their pilot forms |
@@ -132,6 +133,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/receipt.rs` | a run's receipt from its run log: tool calls by name, connector calls by scope, provider switches, files written |
 | `crates/core/src/refusal.rs` | the tool-boundary refusal kinds in one table: each says what happened naming the refused thing, then what to do next (who can change it, where) |
 | `crates/core/src/resume.rs` | native continuation of a thread's last vendor session instead of replaying history |
+| `crates/core/src/rooms.rs` | canonical Schema v55 rooms registry, triggers, legacy thread backfill, host transfer, and persisted room stage tabs |
 | `crates/core/src/router.rs` | Auto: which agent, model and effort answer a turn |
 | `crates/core/src/runfolder.rs` | the folder an agent run may use: refuses the data folder and any folder that holds Sequence's own settings, and gives group turns a default folder |
 | `crates/core/src/runlog.rs` | append-only JSONL per thread: user, assistant, tool_call, tool_result and provider_switch, with blobs, redaction, crash recovery, FTS5 search, a linear-scan fallback and continue-by-retrieval |

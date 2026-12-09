@@ -160,6 +160,7 @@ fn full() -> Teammate {
         approval: Some(crate::approval::Mode::Ask),
         tools: Some(vec!["Read".into()]),
         created_at: 1,
+        pilot_uid: Some(crate::ids::PilotId::new().0),
         pilot: Pilot {
             mark: Some(Mark {
                 family: "rays".into(),

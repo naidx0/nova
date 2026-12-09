@@ -7,6 +7,7 @@ fn t(uid: &str, status: &str) -> ShellThread {
         title: format!("Thread {uid}"),
         status: status.into(),
         updated_at: 1,
+        ..Default::default()
     }
 }
 

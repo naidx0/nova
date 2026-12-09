@@ -142,7 +142,14 @@ pub struct TurnOutcome {
 }
 
 /// The kinds a thread can have. Anything else is refused, so a typo never makes a thread vanish from every list.
-pub const THREAD_KINDS: &[&str] = &["chat", "project", "member", "automation", "handoff"];
+pub const THREAD_KINDS: &[&str] = &[
+    "chat",
+    "project",
+    "member",
+    "automation",
+    "handoff",
+    "channel",
+];
 
 /// A project: a folder the agents work in, as the person added it. `id` is the folder's normalized path.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -682,6 +689,9 @@ pub struct Store {
     ///
     /// [`threadtools::ENV_STEPS_HERE`]: crate::threadtools::ENV_STEPS_HERE
     pub(crate) steps_here: bool,
+    /// When true (default in standalone core tests), local threads backfill into sync oplogs automatically.
+    /// Peer mode sets this to false so linked machines do not duplicate local threads unasked.
+    pub(crate) auto_thread_backfill: bool,
 }
 
 pub(crate) fn now() -> i64 {
@@ -1047,7 +1057,8 @@ const HISTORY_COLS: &str =
 ///    mapping dropped (`memlayers::oplog::GONE_V53`).
 /// 54: indexes for ranged per-page chat reads (`CHAT_RANGE_INDEXES_V54`: products by time, replies stream,
 ///    reactions by target message, edited step targets, card answers).
-pub(crate) const SCHEMA_VERSION: i64 = 54;
+/// 55: canonical `rooms` UUIDv7 registry + `channel` kind (`rooms::SCHEMA_V55`, `rooms::TRIGGERS_V55`).
+pub(crate) const SCHEMA_VERSION: i64 = 55;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -1421,6 +1432,7 @@ fn init(conn: &Connection) -> Result<()> {
     }
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
+    conn.execute_batch(crate::rooms::TRIGGERS_V55)?;
     imported_lines_named(conn)?;
     guest_me_on_open(conn)?;
     crate::memlayers::oplog::bindings_on_open(conn)?;
@@ -2198,6 +2210,16 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         if v < 54 {
             conn.execute_batch(CHAT_RANGE_INDEXES_V54)?;
         }
+        if !has("threads", "created_at")? {
+            conn.execute_batch(
+                "ALTER TABLE threads ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
+            )?;
+            conn.execute_batch("UPDATE threads SET created_at = COALESCE(updated_at, 0)")?;
+        }
+        if v < 55 {
+            conn.execute_batch(crate::rooms::SCHEMA_V55)?;
+            crate::rooms::backfill_conn(conn)?;
+        }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
     };
@@ -2496,6 +2518,7 @@ impl Store {
             runlog,
             hook: None,
             steps_here: false,
+            auto_thread_backfill: true,
             workers: Default::default(),
         };
         // The flat `memory` notes move into the layered store once, best effort (the one-engine cutover).
@@ -2522,6 +2545,7 @@ impl Store {
             runlog,
             hook: None,
             steps_here: false,
+            auto_thread_backfill: true,
             workers: Default::default(),
         })
     }
@@ -2533,8 +2557,17 @@ impl Store {
             runlog: None,
             hook: None,
             steps_here: false,
+            auto_thread_backfill: true,
             workers: Default::default(),
         })
+    }
+
+    pub fn set_auto_thread_backfill(&mut self, enabled: bool) {
+        self.auto_thread_backfill = enabled;
+    }
+
+    pub fn auto_thread_backfill(&self) -> bool {
+        self.auto_thread_backfill
     }
 
     /// The process-local fence of automation run ids this store's workers own, scoped to this store
@@ -2753,7 +2786,16 @@ impl Store {
         kind_ok(kind)?;
         let t = now();
         self.conn.execute("INSERT INTO threads(title,agent,parent_id,created_at,updated_at,kind,project) VALUES(?1,?2,?3,?4,?4,?5,?6)", params![title, agent, parent_id, t, kind, project])?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        let _ = crate::rooms::resolve_or_create_conn(
+            &self.conn,
+            id,
+            None,
+            crate::ids::RoomKind::from_thread_kind(kind),
+            None,
+            None,
+        )?;
+        Ok(id)
     }
     /// Create a linked-computer child thread and its durable task association in one transaction. The id derives from
     /// the SQLite thread id, so it cannot collide with a fresh process's in-memory task counter.
@@ -2773,6 +2815,14 @@ impl Store {
             params![title, agent, parent_id, at, project],
         )?;
         let thread_id = tx.last_insert_rowid();
+        let _ = crate::rooms::resolve_or_create_conn(
+            &tx,
+            thread_id,
+            None,
+            crate::ids::RoomKind::CodeThread,
+            None,
+            None,
+        )?;
         let task_id = format!("remote-{thread_id}");
         tx.execute(
             "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,'user','text',?2,?3)",

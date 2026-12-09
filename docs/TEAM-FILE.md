@@ -66,6 +66,7 @@ Generated from `teamfile::FIELDS`; a test fails when a field of a stored Pilot i
 | `approval` | no | access: the importing profile's own choice applies |
 | `tools` | yes | by name; a connector's tool only when the importing profile has that connector |
 | `created_at` | no | set where it lands |
+| `pilot_uid` | no | portable identity across your computers |
 | `mark` | no | its drawn look, picked again where it lands |
 | `permission` | no | access: the importing profile's own choice applies |
 | `ask_before` | no | access: the importing profile's own choice applies |
