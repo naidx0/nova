@@ -491,6 +491,11 @@ impl Endpoint {
                             self.restop_later(Some(*k));
                             None
                         }
+                        LinkEvent::PeerDegraded(k) => {
+                            self.heard.remove(k);
+                            self.down.insert(*k);
+                            None
+                        }
                         LinkEvent::Down => {
                             self.heard.clear();
                             self.all_down = true;

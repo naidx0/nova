@@ -1569,7 +1569,7 @@ impl HostSession {
                 self.direct.clear();
                 self.pull_failed.clear();
             }
-            LinkEvent::PeerDown(k) => {
+            LinkEvent::PeerDown(k) | LinkEvent::PeerDegraded(k) => {
                 if let Some(p) = self.peers.get_mut(&k) {
                     p.online = false;
                 }

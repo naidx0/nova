@@ -1910,6 +1910,10 @@ impl Social {
                 self.online.remove(&k);
                 self.went_down(k);
             }
+            // Dial failed but frames are retained: still not online for sends that need a live path.
+            LinkEvent::PeerDegraded(k) => {
+                self.online.remove(&k);
+            }
             LinkEvent::Down => {
                 for k in std::mem::take(&mut self.online) {
                     self.went_down(k);

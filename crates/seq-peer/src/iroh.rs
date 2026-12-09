@@ -11,10 +11,10 @@
 //! - n0's relays: this machine's IP address and machine key while it is online (it keeps one connection to its
 //!   nearest relay, and checks the latency of the others now and then), which other machine keys it exchanges packets
 //!   with through the relay, when, and how much, until a direct path takes over. Never what is inside.
-//! - Nobody else: no address lookup is published (`dns_discovery` off; when on, n0's DNS server and anyone who asks it
-//!   learn which relay this machine key uses), and nothing is announced on the LAN (`lan_discovery` off; when on,
-//!   everyone on the network sees this machine's key and addresses). Friends learn each other's addresses inside
-//!   sealed frames, and a code's holder from the code's maker.
+//! - Address lookup defaults on (`dns_discovery`): n0's DNS learns which relay this machine key uses. LAN mDNS
+//!   defaults on (`lan_discovery`) when the `iroh-mdns` feature is built in; without that feature the option
+//!   degrades cleanly (no announce, no start error). Friends also learn addresses inside sealed frames, and a
+//!   code's holder from the code's maker.
 //! - Your DNS resolver: the relays' names. Only this computer's own resolver is asked (iroh's fallback to public
 //!   resolvers is turned off).
 //! - A machine connected directly learns the other's IP addresses (that is what direct means).
@@ -58,6 +58,7 @@ use crate::code::{Code, MAX_RELAY_HINT};
 use crate::codes::{RedeemReply, RedeemStep};
 use crate::id::{Identity, KeyId};
 use crate::portmap::{Gateway, MapState, Mapper};
+use crate::queue::OutboundQueue;
 use crate::seal::MAX_SEALED_BYTES;
 use crate::transport::{
     LinkEvent, LinkStatus, PeerAddr, Received, RelayHealth, Route, Rung, Transport, TransportError,
@@ -93,8 +94,24 @@ const MAX_JOINERS: usize = 8;
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
+/// Dial retry schedule: 500ms -> 2s -> 5s -> 15s (cap).
+const REDIAL_STEPS: &[Duration] = &[
+    Duration::from_millis(500),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
 /// The close code for a machine that is not on the allow list.
 const NOT_ALLOWED: u32 = 403;
+
+fn next_redial_backoff(prev: Duration) -> Duration {
+    for &step in REDIAL_STEPS {
+        if prev < step {
+            return step;
+        }
+    }
+    REDIAL_STEPS[REDIAL_STEPS.len() - 1]
+}
 
 const ONLINE: u8 = 0;
 const CONNECTING: u8 = 1;
@@ -179,9 +196,11 @@ pub struct IrohOptions {
     pub channel_queue: usize,
     /// Frames waiting to go to one machine before `send` says `Full`.
     pub peer_queue: usize,
+    /// Directory for the durable per-peer outbound queue. `None`: in-memory only (tests).
+    pub outbox_dir: Option<std::path::PathBuf>,
     pub redial_min: Duration,
     pub redial_max: Duration,
-    /// How long one dial waits before the peer is called down. Tests set it short; the app keeps the network margin.
+    /// How long one dial waits before the peer is called degraded (frames are kept). Tests set it short.
     pub dial_timeout: Duration,
     /// Ask the home router to forward the endpoint's port (NAT-PMP or PCP). Off: while a mapping lasts, anyone on the
     /// internet can reach the endpoint's handshake (strangers are still closed right after it).
@@ -208,12 +227,13 @@ impl Default for IrohOptions {
             relays: Relays::Public,
             bind: None,
             ports: vec![],
-            lan_discovery: false,
-            dns_discovery: false,
+            lan_discovery: true,
+            dns_discovery: true,
             accept_strangers: false,
             channel_queue: 4096,
             peer_queue: 512,
-            redial_min: Duration::from_millis(250),
+            outbox_dir: None,
+            redial_min: Duration::from_millis(500),
             redial_max: Duration::from_secs(15),
             dial_timeout: DIAL_TIMEOUT,
             port_mapping: false,
@@ -411,7 +431,7 @@ struct Shared {
     /// Channels kept to some machines: their frames are taken only from these, and sent only to these.
     restricted: Mutex<HashMap<String, HashSet<KeyId>>>,
     conns: Mutex<HashMap<KeyId, Vec<ConnEntry>>>,
-    pending: Mutex<HashMap<KeyId, VecDeque<Vec<u8>>>>,
+    pending: Mutex<OutboundQueue>,
     dialing: Mutex<HashMap<KeyId, Dialing>>,
     my_addr: Mutex<Option<PeerAddr>>,
     /// Every relay of this machine's list, as the endpoint's last check and its own connection say.
@@ -591,14 +611,26 @@ impl Shared {
         if first {
             self.broadcast(LinkEvent::PeerUp(k));
         }
-        let waiting: Vec<Vec<u8>> = lock(&self.pending)
-            .remove(&k)
-            .map(Vec::from)
-            .unwrap_or_default();
+        let waiting = lock(&self.pending).drain(&k);
+        let mut leftover = Vec::new();
         if let Some(tx) = self.writer(&k) {
-            for f in waiting {
-                let _ = tx.try_send(f);
+            let mut iter = waiting.into_iter();
+            while let Some(f) = iter.next() {
+                match tx.try_send(f) {
+                    Ok(()) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(f))
+                    | Err(tokio::sync::mpsc::error::TrySendError::Closed(f)) => {
+                        leftover.push(f);
+                        leftover.extend(iter);
+                        break;
+                    }
+                }
             }
+        } else {
+            leftover = waiting;
+        }
+        for f in leftover {
+            let _ = lock(&self.pending).push(k, f);
         }
         if let Some(d) = lock(&self.dialing).get_mut(&k) {
             d.backoff = self.opts.redial_min;
@@ -680,13 +712,8 @@ impl Shared {
         if !self.dialable(&k) {
             return Err(TransportError::Offline);
         }
-        {
-            let mut p = lock(&self.pending);
-            let q = p.entry(k).or_default();
-            if q.len() >= self.opts.peer_queue {
-                return Err(TransportError::Full);
-            }
-            q.push_back(frame);
+        if lock(&self.pending).push(k, frame).is_err() {
+            return Err(TransportError::Full);
         }
         let _ = cmd.send(Cmd::Dial(k));
         Ok(())
@@ -709,8 +736,8 @@ pub struct IrohChannel {
 
 impl IrohNode {
     /// Start this machine's endpoint, keyed by its machine key. Refuses at once what can never work (a custom relay
-    /// that is not `https://`, LAN discovery without the `iroh-mdns` feature). With `port_mapping`, the home router is
-    /// found and asked once the endpoint is bound.
+    /// that is not `https://`). LAN mDNS needs the `iroh-mdns` feature; without it `lan_discovery` degrades off.
+    /// With `port_mapping`, the home router is found and asked once the endpoint is bound.
     pub fn start(id: &Identity, opts: IrohOptions) -> Result<IrohNode, String> {
         let gw: Option<Box<dyn Gateway>> = opts
             .port_mapping
@@ -732,9 +759,15 @@ impl IrohNode {
                 crate::local_relay_ca::MARKER
             ));
         }
+        let mut opts = opts;
+        // Feature off: keep defaults valid without failing start (mdns announce simply does not run).
         if opts.lan_discovery && !cfg!(feature = "iroh-mdns") {
-            return Err("LAN discovery needs the iroh-mdns feature, which is not built in".into());
+            opts.lan_discovery = false;
         }
+        let pending = match &opts.outbox_dir {
+            Some(dir) => OutboundQueue::open(dir, opts.peer_queue).map_err(|e| e.to_string())?,
+            None => OutboundQueue::memory(opts.peer_queue),
+        };
         let shared = Arc::new(Shared {
             key: id.key(),
             opts,
@@ -746,7 +779,7 @@ impl IrohNode {
             channels: Mutex::new(HashMap::new()),
             restricted: Mutex::new(HashMap::new()),
             conns: Mutex::new(HashMap::new()),
-            pending: Mutex::new(HashMap::new()),
+            pending: Mutex::new(pending),
             dialing: Mutex::new(HashMap::new()),
             my_addr: Mutex::new(None),
             relay_seen: Mutex::new(vec![]),
@@ -1439,12 +1472,11 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
             Err(e) => {
                 sh.fail(e);
                 lock(&sh.stats).dial_failures += 1;
-                // Frames a session handed over for `k` never left: say so now (system design slice 6, "offline said
-                // at once"), so its outbox stops counting them as sent and the chat shows the friend offline, instead
-                // of each resend queueing behind another dial. A background redial with nothing waiting says nothing.
-                let dropped = lock(&sh.pending).remove(&k).is_some_and(|q| !q.is_empty());
-                if dropped && !sh.connected(&k) {
-                    sh.broadcast(LinkEvent::PeerDown(k));
+                // Keep queued frames (RoomSync durable outbox): a transient dial timeout must not destroy them.
+                // UI hears PeerDegraded so the link looks unhealthy without dropping prompts or events.
+                let retained = lock(&sh.pending).len(&k) > 0;
+                if retained && !sh.connected(&k) {
+                    sh.broadcast(LinkEvent::PeerDegraded(k));
                 }
             }
         }
@@ -1453,9 +1485,10 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
             e.busy = false;
             if !ok {
                 e.next = Instant::now() + e.backoff;
-                e.backoff = (e.backoff * 2).min(sh.opts.redial_max);
+                e.backoff = next_redial_backoff(e.backoff).min(sh.opts.redial_max);
             } else {
                 e.next = Instant::now() + sh.opts.redial_min;
+                e.backoff = sh.opts.redial_min;
             }
         }
     });
@@ -1904,16 +1937,37 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_the_most_private_that_still_work() {
+    fn the_defaults_enable_discovery_and_keep_strangers_out() {
         let o = IrohOptions::default();
         assert_eq!(
             o.relays,
             Relays::Public,
             "needed to meet behind home routers"
         );
-        assert!(!o.lan_discovery, "nothing announced on the network");
-        assert!(!o.dns_discovery, "nothing published to a lookup service");
+        assert!(
+            o.lan_discovery,
+            "LAN mDNS on by default (feature-gated at bind)"
+        );
+        assert!(
+            o.dns_discovery,
+            "DNS discovery on by default for mesh meetups"
+        );
         assert!(!o.accept_strangers, "only allowed machines connect");
+        assert_eq!(o.redial_min, Duration::from_millis(500));
+        assert_eq!(
+            (
+                next_redial_backoff(Duration::from_millis(500)),
+                next_redial_backoff(Duration::from_secs(2)),
+                next_redial_backoff(Duration::from_secs(5)),
+                next_redial_backoff(Duration::from_secs(15)),
+            ),
+            (
+                Duration::from_secs(2),
+                Duration::from_secs(5),
+                Duration::from_secs(15),
+                Duration::from_secs(15),
+            )
+        );
     }
 
     #[test]
@@ -2266,10 +2320,10 @@ mod tests {
         );
     }
 
-    /// Slice 6, "offline said at once": a frame sent to a known address nobody answers is queued (`send` is `Ok`),
-    /// and when that dial fails the channel hears `PeerDown` for the key, so its session marks the friend offline.
+    /// A frame sent to a known address nobody answers is queued (`send` is `Ok`). On dial timeout the
+    /// channel hears `PeerDegraded` and the frames stay queued (RoomSync: zero drop on transient dial loss).
     #[test]
-    fn a_failed_dial_with_frames_waiting_says_the_peer_is_down() {
+    fn a_failed_dial_with_frames_waiting_keeps_them_and_says_degraded() {
         let id = Identity::from_seed(&[5; 32]);
         let o = IrohOptions {
             relays: Relays::Off,
@@ -2296,26 +2350,34 @@ mod tests {
         node.add_addr(to, addr);
         assert_eq!(ch.send(&Route::Peer(to), b"hi".to_vec()), Ok(()));
         let deadline = Instant::now() + DIAL_TIMEOUT + Duration::from_secs(5);
-        let down = loop {
+        let degraded = loop {
             match ch.try_recv() {
-                Some(Received::Link(LinkEvent::PeerDown(k))) => break Some(k),
+                Some(Received::Link(LinkEvent::PeerDegraded(k))) => break Some(k),
                 Some(_) => {}
                 None if Instant::now() > deadline => break None,
                 None => std::thread::sleep(Duration::from_millis(20)),
             }
         };
-        assert_eq!(down, Some(to));
+        assert_eq!(degraded, Some(to));
         assert!(node.stats().dial_failures >= 1, "{:?}", node.stats());
+        assert_eq!(
+            lock(&node.shared.pending).len(&to),
+            1,
+            "transient dial failure must not destroy queued frames"
+        );
     }
 
     #[test]
     fn frames_name_their_channel_and_junk_is_dropped() {
         let id = Identity::from_seed(&[3; 32]);
-        let o = IrohOptions {
+        // Discovery off: without an address, send must stay Offline (not dial via DNS/LAN).
+        let mut o = IrohOptions {
             relays: Relays::Off,
             bind: Some("127.0.0.1:0".parse().unwrap()),
+            dns_discovery: false,
             ..IrohOptions::default()
         };
+        o.lan_discovery = false;
         let node = IrohNode::start(&id, o).unwrap();
         let mut ch = node.channel("c1").unwrap();
         assert!(node.channel("").is_err());

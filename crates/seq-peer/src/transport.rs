@@ -185,6 +185,9 @@ pub enum LinkEvent {
     Down,
     PeerUp(KeyId),
     PeerDown(KeyId),
+    /// A dial timed out or failed, but outbound frames for this peer were kept (durable queue /
+    /// bounded retention). UI may show a degraded link without dropping prompts or events.
+    PeerDegraded(KeyId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
