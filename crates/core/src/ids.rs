@@ -170,11 +170,15 @@ impl<'de> Deserialize<'de> for UuidV7 {
 
 fn entropy_seed() -> &'static [u8; 32] {
     use sha2::{Digest, Sha256};
+    #[cfg(unix)]
     use std::io::Read;
     use std::sync::OnceLock;
     static SEED: OnceLock<[u8; 32]> = OnceLock::new();
     SEED.get_or_init(|| {
+        #[cfg(unix)]
         let mut buf = [0u8; 32];
+        #[cfg(not(unix))]
+        let buf = [0u8; 32];
         #[cfg(unix)]
         if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
             if f.read_exact(&mut buf).is_ok() {
