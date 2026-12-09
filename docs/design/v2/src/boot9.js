@@ -1,9 +1,9 @@
-/* ---------- boot, round eight: pages, mode, every interaction ---------- */
+/* ---------- boot, round nine: pages, mode, every interaction ---------- */
 (() => {
   const M = $('#x-main');
   const PAGES = [['study', 'Study'], ['app', 'App'], ['kit', 'Kit']];
   const S = NB.S;
-  const TITLE = 'Nova v2, round eight';
+  const TITLE = 'Nova v2, round nine';
   /* the panel's tools were renamed: the old act names map onto them */
   const ACT = { tasks: 'changes', agents: 'changes', details: '', overview: '', artifacts: 'preview' };
   THREADS.forEach((t) => { t.act = ACT[t.act] || t.act; });
@@ -49,7 +49,7 @@
   function startTool(app, t) {
     if (app.dataset.panelOn !== 'on') return '';
     const tabs = NB.tabsOf(t.id);
-    if (S.follow && t.s === 'working' && t.act) { if (!tabs.includes(t.act)) tabs.push(t.act); return t.act; }
+    if (S.follow && t.s === 'working' && NB.toolOf(t.act)) { if (!tabs.includes(t.act)) tabs.push(t.act); return t.act; }
     return tabs[tabs.length - 1] || '';
   }
   function openThread(app, id, tab) {
@@ -175,20 +175,20 @@
     const v = btn.dataset.val; MM = { prov: MM && MM.anchor === btn ? MM.prov : provOf(v).k, eff: btn.dataset.eff, q: '', anchor: btn };
     openMenu(modelHtml(), btn, 'mm'); const q = $('[data-mm-q]', MENU); if (q) q.focus();
   }
+  /* the model picker: one list grouped by provider, each model with what it is for; effort as a track; default at the foot */
   function modelHtml() {
-    const v = MM.anchor.dataset.val; const q = MM.q.toLowerCase(); const p = PROVIDERS.find((x) => x.k === MM.prov);
-    const win = (pv) => { const w = WINDOWS.filter((x) => x.prov === pv.n)[0]; return w ? `<span class="mm-w" title="${w.label}: ${w.used}% used"><i style="width:${w.used}%"></i></span>` : ''; };
-    const provs = PROVIDERS.map((x) => `<button type="button" class="mm-p" data-mm-prov="${x.k}" aria-pressed="${x.k === MM.prov && !q}"><b>${x.n}</b><i>${x.how}</i>${win(x)}</button>`).join('');
-    const pool = q ? PROVIDERS.flatMap((x) => x.models.filter((m) => (m[0] + m[1] + x.n).toLowerCase().includes(q)).map((m) => [m, x])) : p.models.map((m) => [m, p]);
-    const models = pool.map(([[n, d, ctx], x]) => `<button type="button" class="mm-r" data-pick-model="${n}" aria-pressed="${n === v}"><span><b>${n}</b><i>${d}</i></span><em>${q ? x.n + ', ' : ''}${ctx}</em>${check(n === v)}</button>`).join('') || '<p class="mm-e">No model matches.</p>';
-    const effs = (provOf(v).k === MM.prov ? provOf(v) : p).eff;
+    const v = MM.anchor.dataset.val; const q = MM.q.toLowerCase();
+    const win = (pv) => { const w = WINDOWS.filter((x) => x.prov === pv.n)[0]; if (!w) return ''; const p = pace(w); return `<span class="mp-w" data-tip="${w.label}: ${w.used}% used. ${p.line}"><span class="ob is-${p.k}"><i style="width:${w.used}%"></i></span>${w.used}%</span>`; };
+    const groups = PROVIDERS.map((x) => [x, x.models.filter((m) => !q || (m[0] + m[1] + x.n).toLowerCase().includes(q))]).filter((g) => g[1].length);
+    const list = groups.map(([x, ms]) => `<div class="mp-g"><b>${x.n}</b><i>${x.how}</i>${win(x)}</div>${ms.map(([n, d, ctx]) => `<button type="button" class="mm-r" data-pick-model="${n}" aria-pressed="${n === v}"><span class="mp-n">${n}</span><span class="mp-d">${d}</span><span class="mp-c">${ctx}</span>${n === v ? ic('check', 15) : '<span class="mp-k"></span>'}</button>`).join('')}`).join('') || '<p class="mm-e">No model matches.</p>';
+    const effs = provOf(v).eff; const j = Math.max(0, effs.indexOf(MM.eff));
     const isDef = S.defModel === v;
-    return `<div class="mm-s">${ic('search', 15)}<input type="text" data-mm-q value="${esc(MM.q)}" placeholder="Search models" aria-label="Search models"><span class="kbd">Ctrl Shift M</span></div><div class="mm-b"><div class="mm-ps">${provs}</div><div class="mm-ms">${models}</div></div><div class="mm-f"><span class="mm-fl">Effort</span><div class="seg sm">${effs.map((x) => `<button type="button" data-pick-eff="${x}" aria-pressed="${x === MM.eff}">${x}</button>`).join('')}</div><span class="sp"></span>${MM.anchor.dataset.def !== undefined ? '<span class="mm-fl">For new agents</span>' : `<button type="button" class="lnk" data-pick-def ${isDef ? 'disabled' : ''}>${isDef ? 'Your default' : 'Make default'}</button>`}</div>`;
+    return `<div class="mp-s">${ic('search', 15)}<input type="text" data-mm-q value="${esc(MM.q)}" placeholder="Search models" aria-label="Search models"><kbd class="kbd">Ctrl Shift M</kbd></div><div class="mp-l scroll">${list}</div><div class="mp-e"><span class="mp-el">Effort</span><span class="mp-t" style="--n:${effs.length};--j:${j}">${effs.map((x, i) => `<button type="button" data-pick-eff="${x}" aria-pressed="${x === MM.eff}" aria-label="${x} effort" class="${i <= j ? 'on' : ''}"><i></i></button>`).join('')}</span><span class="mp-ev">${MM.eff}</span></div><div class="mp-f">${MM.anchor.dataset.def !== undefined ? '<span>For new threads</span>' : `<button type="button" class="lnk" data-pick-def ${isDef ? 'disabled' : ''}>${isDef ? 'Your default for new threads' : 'Make it the default'}</button>`}<span class="sp"></span><span>Arrows pick, left and right set effort</span></div>`;
   }
   const mmDraw = () => { const q = document.activeElement && document.activeElement.matches('[data-mm-q]'); MENU.innerHTML = modelHtml(); if (q) { const i = $('[data-mm-q]', MENU); i.focus(); i.setSelectionRange(i.value.length, i.value.length); } };
   function applyModel(n) {
     const b = MM.anchor; const p = provOf(n); if (!p.eff.includes(MM.eff)) MM.eff = p.eff.includes('High') ? 'High' : p.eff[p.eff.length - 1];
-    b.dataset.val = n; b.dataset.eff = MM.eff; b.innerHTML = `${esc(n)}<i>${MM.eff}</i>`;
+    b.dataset.val = n; b.dataset.eff = MM.eff; b.innerHTML = NB.czm(n, MM.eff); b.dataset.tip = `${n}, ${MM.eff.toLowerCase()} effort. Ctrl Shift M`;
     const app = appEl();
     /* a new provider brings its own permission modes: keep the mode if it has one by that name, else its first */
     const g = b.closest('.cz-g'); const pb = g ? $('.cz-p', g) : b.dataset.def !== undefined && app ? $('[data-pick=perm][data-def]', app) : null;
@@ -204,7 +204,7 @@
     const b = MENU ? MENU.anchor : null; if (b) setPerm(b, k); closeMenu();
   }
   function setPerm(b, k, quiet) {
-    const p = NB.permOf(k, b.dataset.model); b.dataset.val = p[0]; b.innerHTML = `${ic(p[3], 15)}<span>${p[1]}</span>`; b.classList.toggle('is-full', p[0] === 'full'); b.title = `${p[1]}: ${p[2]}. Shift Tab to change`;
+    const p = NB.permOf(k, b.dataset.model); b.dataset.val = p[0]; b.innerHTML = `${ic(p[3], 15)}<span>${p[1]}</span>`; b.classList.toggle('is-full', p[0] === 'full'); b.dataset.tip = `${p[1]}: ${p[2]}. Shift Tab to change`;
     const app = appEl(); const cz = b.closest('.cz'); if (cz) cz.dataset.perm = p[0];
     if (b.dataset.def !== undefined) { S.defAcc = p[0]; return quiet ? null : toast(`New threads start with ${p[1].toLowerCase()}`); }
     if (quiet) { if (app && app.dataset.view === 'agent') byId(app.dataset.cur).acc = p[0]; return null; }
@@ -233,10 +233,17 @@
     if (k === 'chscope') return openMenu(`<div class="menu-h">Show changes</div>${[['Uncommitted', 'Not yet in a commit'], ['Staged', 'In the next commit'], ['Latest turn', 'What the last run changed'], ['Branch', 'Everything since main']].map(([n, dd]) => mrow('data-pick-scope', n, S.chScope || 'Uncommitted', '', n, dd)).join('')}`, btn);
     if (k === 'invite') return openMenu(`<div class="menu-h">People</div>${['maya', 'priya', 'jonas'].map((p) => `<button type="button" class="menu-r" data-invite="${PEOPLE[p].n}">${person(p, 20)}<span><b>${PEOPLE[p].n}</b></span></button>`).join('')}<div class="menu-h">Pilots</div>${['Shipper', 'Scout', 'Maker', 'Reviewer'].map((p) => `<button type="button" class="menu-r" data-invite="${p}">${pf(p, 20)}<span><b>${p}</b><i>${CAST[p].job}</i></span></button>`).join('')}`, btn);
   }
-  function addTabMenu(btn) {
-    const app = appEl(); const open = NB.tabsOf(app.dataset.cur);
-    openMenu(`<div class="menu-h">Open a tool</div>${NB.TOOLS.map(([k, n, i]) => `<button type="button" class="menu-r" data-add="${k}" aria-pressed="${open.includes(k)}">${ic(i, 16)}<span><b>${n}</b></span>${open.includes(k) ? ic('check', 16) : ''}</button>`).join('')}`, btn);
+  /* tools open as a floating palette in the middle of the window; the ones in use and the ones the agent is using now are marked */
+  const TOOL_HINT = { preview: 'Pages and artifacts', changes: 'Files changed', files: 'Browse the worktree', terminal: 'Commands it ran', browser: 'Localhost and the web', plan: 'Steps, editable', side: 'Ask without steering', traces: 'Every span of the run' };
+  function toolsPalette() {
+    const app = appEl(); const t = byId(app.dataset.cur); const open = NB.tabsOf(t.id);
+    let l = $('[data-tp]', app); if (l) l.remove();
+    l = document.createElement('div'); l.className = 'tp'; l.dataset.tp = '';
+    l.innerHTML = `<div class="tp-c" role="dialog" aria-label="Tools"><div class="tp-h"><b>Tools</b><span>${t.s === 'working' ? 'Glowing ones are in use right now' : ''}</span></div><div class="tp-g">${NB.TOOLS.map(([k, n, i]) => { const live = t.s === 'working' && t.act === k; return `<button type="button" class="tp-t ${live ? 'is-live' : ''} ${open.includes(k) ? 'is-open' : ''}" data-add="${k}">${ic(i, 20)}<b>${n}</b><i>${live ? 'In use now' : TOOL_HINT[k]}</i></button>`; }).join('')}</div></div>`;
+    app.appendChild(l); paintPilots(l); const f = $('.tp-t', l); if (f) f.focus({ preventScroll: true });
   }
+  const tpClose = () => { const l = $('[data-tp]', appEl()); if (l) l.remove(); };
+  const addTabMenu = () => toolsPalette();
   function wsMenu(btn) { openMenu(`<div class="menu-h">Workspace</div>${mrow('data-pick-ws', 'team', S.team ? 'team' : 'solo', '<span class="rl-ws mini">A</span>', 'Acme', '4 people, 9 Pilots')}${mrow('data-pick-ws', 'solo', S.team ? 'team' : 'solo', '<span class="rl-ws mini">Y</span>', 'Personal', 'Just you and your Pilots')}`, btn); }
   /* the row menu, as shell/sidebar.rs has it */
   function rowMenuHtml(id) {
@@ -310,7 +317,7 @@
     if (d.ws !== undefined) return MENU && MENU.anchor === el ? closeMenu() : wsMenu(el);
     if (d.mmProv) { MM.prov = d.mmProv; MM.q = ''; return mmDraw(); }
     if (d.pickModel) { applyModel(d.pickModel); toast(`${d.pickModel}, ${MM.eff.toLowerCase()} effort`); return closeMenu(); }
-    if (d.pickEff) { MM.eff = d.pickEff; const b = MM.anchor; b.dataset.eff = d.pickEff; $('i', b).textContent = d.pickEff; if (b.dataset.def === undefined && app.dataset.view === 'agent') byId(app.dataset.cur).eff = d.pickEff; return mmDraw(); }
+    if (d.pickEff) { MM.eff = d.pickEff; const b = MM.anchor; b.dataset.eff = d.pickEff; b.innerHTML = NB.czm(b.dataset.val, d.pickEff); b.dataset.tip = `${b.dataset.val}, ${d.pickEff.toLowerCase()} effort. Ctrl Shift M`; if (b.dataset.def === undefined && app.dataset.view === 'agent') byId(app.dataset.cur).eff = d.pickEff; return mmDraw(); }
     if (d.pickDef !== undefined) { S.defModel = MM.anchor.dataset.val; toast(`${S.defModel} is your default for new agents`); return mmDraw(); }
     if (d.pickPerm) return applyPerm(d.pickPerm);
     if (d.pickWhere) { const ids = MENU.ids || [app.dataset.cur]; closeMenu(); return moveTo(ids, d.pickWhere); }
@@ -321,13 +328,13 @@
     if (d.pickTwo) { S.twoLine = !S.twoLine; closeMenu(); return listDraw(app); }
     if (d.pickWs) { S.team = d.pickWs === 'team'; app.dataset.team = S.team ? 'on' : 'off'; closeMenu(); listDraw(app); titleDraw(app); return toast(S.team ? 'Acme' : 'Personal'); }
     if (d.invite) { closeMenu(); return toast(`${d.invite} added to the channel`); }
-    if (d.add) { closeMenu(); return d.add === 'preview' ? openTab(app, 'preview') : goTo(app, d.add); }
+    if (d.add) { closeMenu(); tpClose(); return d.add === 'preview' ? openTab(app, 'preview') : goTo(app, d.add); }
     if (d.rowMenu) { e.stopPropagation(); if (MENU && MENU.anchor === el) return closeMenu(); return openMenu(rowMenuHtml(d.rowMenu), el); }
     if (d.act) { closeMenu(); return act(d.act, d.id); }
     if (d.ck) { $('[data-cmdk-layer]', app).hidden = true; return ckGo(app, d.ck); }
     if (!app) return;
     /* rail and list */
-    if (d.rail) { S.rail = d.rail; if (!['agent', 'chat', 'new'].includes(app.dataset.view)) return d.rail === 'work' ? openChat(app, app.dataset.chat) : openThread(app, app.dataset.cur); return listDraw(app); }
+    if (d.rail) { S.rail = d.rail; const v = app.dataset.view; if (d.rail === 'work') return v === 'chat' ? listDraw(app) : openChat(app, app.dataset.chat); return v === 'agent' ? listDraw(app) : openThread(app, app.dataset.cur); }
     if (d.viewGo) { if (d.ccTab) S.ccTab = d.ccTab; return setView(app, d.viewGo); }
     if (d.cmdk !== undefined) return openCk(app);
     if (d.kids) { S.kids.has(d.kids) ? S.kids.delete(d.kids) : S.kids.add(d.kids); e.stopPropagation(); return listDraw(app); }
@@ -341,7 +348,7 @@
     if (d.fill) { const ta = $('[data-mn] textarea', app); ta.value = d.fill; ta.focus(); return; }
     /* window */
     if (d.listToggle !== undefined) { app.dataset.list = app.dataset.list === 'on' ? 'off' : 'on'; return; }
-    if (d.tools !== undefined) { if (app.dataset.panelOn === 'on') { app.dataset.panelOn = 'off'; app.dataset.full = 'off'; return titleSync(app); } const tabs = NB.tabsOf(app.dataset.cur); if (tabs.length) return openTab(app, tabs[tabs.length - 1]); return MENU && MENU.anchor === el ? closeMenu() : addTabMenu(el); }
+    if (d.tools !== undefined) { if ($('[data-tp]', app)) return tpClose(); if (app.dataset.panelOn === 'on') { app.dataset.panelOn = 'off'; app.dataset.full = 'off'; return titleSync(app); } return toolsPalette(); }
     if (d.panelClose !== undefined) { app.dataset.panelOn = 'off'; app.dataset.full = 'off'; return titleSync(app); }
     if (d.panelToggle !== undefined) { app.dataset.panelOn = app.dataset.panelOn === 'on' ? 'off' : 'on'; app.dataset.full = 'off'; return; }
     if (d.expand !== undefined) { app.dataset.full = app.dataset.full === 'on' ? 'off' : 'on'; el.innerHTML = ic(app.dataset.full === 'on' ? 'collapse' : 'expand', 15); return; }
@@ -367,8 +374,11 @@
     /* panel */
     if (d.tab) { const pn = $('[data-pnl]', app); if (pn.dataset.kind === 'chat') { const open = S.open[room(app)] || []; return panelSet(app, 'chat', d.tab, d.tab === 'preview' ? open[open.length - 1] : undefined); } const keep = d.tab === 'preview' && S.open[room(app)] && S.open[room(app)].length ? S.open[room(app)].slice(-1)[0] : undefined; return panelSet(app, 'agent', d.tab, keep); }
     if (d.tabClose) { const tabs = NB.tabsOf(app.dataset.cur); tabs.splice(tabs.indexOf(d.tabClose), 1); const pn = $('[data-pnl]', app); return panelSet(app, 'agent', pn.dataset.tool === d.tabClose ? (tabs[tabs.length - 1] || '') : pn.dataset.tool, pn.dataset.sub || undefined); }
-    if (d.addTab !== undefined) return MENU && MENU.anchor === el ? closeMenu() : addTabMenu(el);
-    if (d.artOpen) return artOpen(app, d.artOpen);
+    if (d.addTab !== undefined) return toolsPalette();
+    if (d.artList !== undefined) { const r = room(app); const open = S.open[r] || []; return MENU && MENU.anchor === el ? closeMenu() : openMenu(`<div class="menu-h">Open an artifact</div>${Object.entries(ARTS).map(([k, a]) => `<button type="button" class="menu-r" data-art-open="${k}" aria-pressed="${open.includes(k)}">${ic(KIND_IC[a.kind], 16)}<span><b>${a.n}</b><i>${a.kind}, v${a.v}</i></span>${open.includes(k) ? ic('check', 16) : ''}</button>`).join('')}`, el); }
+    if (d.route) { const ta = $('[data-mn] textarea', app); if (ta) { ta.value = (ta.value.replace(/^@\w+ /, '')); ta.value = `@${d.route} ${ta.value}`; ta.focus(); grow(ta); goBtn(ta.closest('[data-cmp]')); } return; }
+    if (d.jump !== undefined) { const c = $('[data-mn] [data-col]', app); if (c) c.scrollTo({ top: c.scrollHeight, behavior: reduced() ? 'auto' : 'smooth' }); return; }
+    if (d.artOpen) { closeMenu(); return artOpen(app, d.artOpen); }
     if (d.artClose) return artClose(app, d.artClose);
     if (d.artMode) { S.artMode = d.artMode; return panelRedraw(app); }
     if (d.rxB) { const r = el.closest('.rx'); $$('[data-rx-b]', r).forEach((x) => x.setAttribute('aria-pressed', String(x === el))); $$('.rx-p', r).forEach((p) => { p.textContent = '$' + p.dataset[d.rxB]; }); return; }
@@ -401,7 +411,7 @@
   const sep = '<div class="menu-sep"></div>';
   function ctxHtml(el) {
     let x;
-    if ((x = el.closest('[data-step-row]'))) { const v = x.dataset.stepRow; const [pid, i] = v.split(':'); const st = PLANS[pid].steps[+i][1]; return `${cr('stepedit', v, 'write', 'Edit')}${st === 2 ? `<button type="button" class="menu-r" data-step-set="${pid}:${i}:0">${ic('undo', 16)}<span><b>Mark as not done</b></span></button>` : `<button type="button" class="menu-r" data-step-set="${pid}:${i}:2">${ic('check', 16)}<span><b>Mark as done</b></span></button>`}<button type="button" class="menu-r" data-step-mv="${pid}:${i}:-1" ${+i === 0 ? 'disabled' : ''}>${ic('up', 16)}<span><b>Move up</b></span></button><button type="button" class="menu-r" data-step-mv="${pid}:${i}:1" ${+i === PLANS[pid].steps.length - 1 ? 'disabled' : ''}>${ic('down', 16)}<span><b>Move down</b></span></button>${sep}<button type="button" class="menu-r is-del" data-step-del="${v}">${ic('trash', 16)}<span><b>Remove</b></span></button>`; }
+    if ((x = el.closest('[data-step-row]'))) { const v = x.dataset.stepRow; const [pid, i] = v.split(':'); const st = PLANS[pid].steps[+i][1]; return `${cr('stepedit', v, 'write', 'Edit the words')}${cr('stepask', v, 'chat', 'Ask about this step')}${st === 0 ? cr('stepskip', v, 'x', 'Ask it to skip this') : ''}`; }
     if ((x = el.closest('.dg-i'))) { const k = $('[data-dg]', x).dataset.dg; return `${cr('subopen', k, 'right', 'Show its steps')}${cr('submsg', k, 'chat', 'Message it')}${SUBS[k].s === 'done' || SUBS[k].stopped ? '' : sep + cr('substop', k, 'stop', 'Stop', 'is-del')}`; }
     if ((x = el.closest('[data-tab-row]'))) { const k = x.dataset.tabRow; return `${cr('tabclose', k, 'x', 'Close')}${cr('tabothers', k, 'x', 'Close the others')}${cr('tabwin', k, 'popout', 'Open in a window')}`; }
     if ((x = el.closest('.lb,[data-art-open]'))) { const k = x.dataset.artSel || x.dataset.artOpen; return `${cr('artopen', k, 'chat', 'Open in its thread')}${cr('artrename', k, 'write', 'Rename')}${cr('artcopy', k, 'copy', 'Copy link')}${cr('artdl', k, 'download', 'Download')}${sep}${cr('artdel', k, 'trash', 'Delete', 'is-del')}`; }
@@ -415,6 +425,8 @@
   function ctxDo(app, a, v) {
     const ta = $('[data-mn] textarea', app);
     if (a === 'stepedit') { const [, i] = v.split(':'); S.hl = +i; openTab(app, 'plan'); const t = $(`[data-step-t="${v}"]`, app); if (t) { t.focus(); document.getSelection().selectAllChildren(t); } return; }
+    if (a === 'stepask') { const [pid, i] = v.split(':'); if (ta) { ta.value = `About step ${+i + 1}, ${PLANS[pid].steps[+i][0]}: `; ta.focus(); grow(ta); } return; }
+    if (a === 'stepskip') { const [pid, i] = v.split(':'); return toast(`Asked to skip "${PLANS[pid].steps[+i][0]}". The agent decides at its next step`); }
     if (a === 'subopen') return goTo(app, 'agent:' + v);
     if (a === 'submsg') { if (ta) { ta.value = `@${SUBS[v].p} `; ta.focus(); } return; }
     if (a === 'substop') { SUBS[v].stopped = true; mainSet(app, NB.agent(app.dataset.cur)); listDraw(app); ovDraw(app); return toast(`Stopped. Its work stays on ${SUBS[v].wt}.`); }
@@ -465,6 +477,7 @@
   document.addEventListener('keydown', (e) => {
     const app = appEl(); const mod = e.metaKey || e.ctrlKey;
     if (e.key === 'Escape') {
+      if (app && $('[data-tp]', app)) { tpClose(); const b = $('[data-tools]', app); if (b) b.focus(); return; }
       if (MENU) { const a = MENU.anchor; closeMenu(); if (a && a.focus) a.focus(); return; }
       const l = app && $('[data-cmdk-layer]', app); if (l && !l.hidden) { l.hidden = true; return; }
       if (app && app.dataset.view === 'agent' && e.target.matches('.cz textarea') && !e.target.value) { const t = byId(app.dataset.cur); if (t.s === 'working') return interrupt(app, t); }
@@ -490,6 +503,32 @@
     if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); return newAgent(app); }
     if (mod && e.key === '1') { e.preventDefault(); return setView(app, 'cc'); }
   });
+  /* ---------- tooltips: the detail behind a quiet row, after a short beat ---------- */
+  let TIP = null; let tipT = 0;
+  const tipHide = () => { clearTimeout(tipT); if (TIP) { TIP.remove(); TIP = null; } };
+  function tipShow(el) {
+    tipHide(); const d = document.createElement('div'); d.className = 'tip'; d.setAttribute('role', 'tooltip'); d.textContent = el.dataset.tip; document.body.appendChild(d); TIP = d; d.anchor = el;
+    const r = el.getBoundingClientRect(); const w = d.offsetWidth, h = d.offsetHeight;
+    const left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)); const below = r.bottom + 6 + h < innerHeight;
+    d.style.left = left + 'px'; d.style.top = (below ? r.bottom + 6 : r.top - h - 6) + scrollY + 'px';
+  }
+  document.addEventListener('mouseover', (e) => { const el = e.target.closest('[data-tip]'); if (!el || (TIP && TIP.anchor === el)) return; tipHide(); tipT = setTimeout(() => { if (el.isConnected && el.matches(':hover')) tipShow(el); }, 380); });
+  document.addEventListener('mouseout', (e) => { const el = e.target.closest('[data-tip]'); if (el && !el.contains(e.relatedTarget)) tipHide(); });
+  document.addEventListener('focusin', (e) => { if (e.target.matches('[data-tip]:focus-visible')) tipShow(e.target); });
+  document.addEventListener('focusout', tipHide); document.addEventListener('mousedown', tipHide, true); document.addEventListener('scroll', tipHide, true);
+  document.addEventListener('mousedown', (e) => { if (e.target.matches('[data-tp]')) tpClose(); });
+  /* jump to the latest: shows once you scroll up in a long conversation */
+  document.addEventListener('scroll', (e) => { const c = e.target; if (!c.matches || !c.matches('[data-col]')) return; const j = $('[data-jump]', c.closest('[data-mn]')); if (j) j.hidden = c.scrollHeight - c.scrollTop - c.clientHeight < 240; }, true);
+  /* the list and the panel are yours to size: drag the edge, arrows nudge, double-click resets */
+  function rzSet(app, which, w) { const lim = which === 'list' ? [232, 440] : [340, 760]; w = Math.max(lim[0], Math.min(lim[1], Math.round(w))); app.style.setProperty(which === 'list' ? '--lw' : '--pw', w + 'px'); return w; }
+  document.addEventListener('pointerdown', (e) => {
+    const h = e.target.closest('[data-rz]'); if (!h) return; e.preventDefault(); const app = appEl(); const which = h.dataset.rz; h.setPointerCapture(e.pointerId); h.classList.add('is-drag'); document.body.classList.add('is-rz');
+    const move = (ev) => { const r = app.getBoundingClientRect(); rzSet(app, which, which === 'list' ? ev.clientX - r.left - 52 : r.right - ev.clientX); };
+    const up = () => { h.classList.remove('is-drag'); document.body.classList.remove('is-rz'); h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); };
+    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
+  });
+  document.addEventListener('dblclick', (e) => { const h = e.target.closest('[data-rz]'); if (h) appEl().style.removeProperty(h.dataset.rz === 'list' ? '--lw' : '--pw'); });
+  document.addEventListener('keydown', (e) => { const h = e.target.closest && e.target.closest('[data-rz]'); if (!h || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return; e.preventDefault(); const app = appEl(); const which = h.dataset.rz; const cur = parseFloat(getComputedStyle(app).getPropertyValue(which === 'list' ? '--lw' : '--pw')); rzSet(app, which, cur + (e.key === 'ArrowRight' ? 1 : -1) * (which === 'list' ? 1 : -1) * 16); });
   /* ---------- start ---------- */
   const [p, m] = (location.hash.slice(1) || 'study/light').split('/');
   H.dataset.page = PAGES.some((x) => x[0] === p) ? p : 'study'; H.dataset.mode = m === 'dark' ? 'dark' : 'light'; H.dataset.motion = S.motion;
