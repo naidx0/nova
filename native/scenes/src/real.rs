@@ -644,11 +644,13 @@ pub fn note_opened(model: &mut SidebarModel, route: &Route) {
 /// A chat row's second line ("Chat" under the name said nothing): what it is doing
 /// while it works, else the first line of its newest answer, without Markdown's marks.
 /// `reply`: its newest answer (`Store::last_reply`). Nothing said and nothing wrong: no line.
-/// Whether peer chat `chat` gets a Threads row of its own: not a thread's own chat (`n<id>` of a thread in `local`),
-/// and a chat joined from someone else only in Personal. (A chat with one friend is their People row: `dm_partner`.)
+/// Whether peer chat `chat` gets a Threads row of its own.
+/// A shared chat stays listed when its id is `n` plus an integer this machine also uses for a local thread: those
+/// are different rooms. A chat joined from someone else lists only in Personal. (A chat with one friend is their
+/// People row: `dm_partner`.)
 pub fn peer_listed(chat: &str, local: &std::collections::HashSet<i64>, personal: bool) -> bool {
-    let own = chat.strip_prefix('n').and_then(|n| n.parse::<i64>().ok()).is_some_and(|id| local.contains(&id));
-    !own && personal
+    let _ = (chat, local);
+    personal
 }
 
 /// [`peer_row`] with the person's own marks on it from the store: settled.
@@ -1553,17 +1555,29 @@ mod tests {
         assert_eq!((d.status.as_ref(), d.latest.as_deref()), (want, Some(want)));
     }
 
-    /// One chat, one row: a channel's chat never lists again under Threads, nor a direct chat with a friend. A thread's
-    /// own chat (`n<id>`) is its thread's row (a chat with one friend is their People row, on main since #9), and a
-    /// friend's chat this machine joined lists under Personal only.
+    /// A shared chat stays listed beside a local thread with the same integer. A friend's group chat lists in
+    /// Personal only (a chat with one friend is their People row, `dm_partner`, not here).
     #[test]
     fn a_peer_chat_lists_once_in_its_own_place() {
         let local: std::collections::HashSet<i64> = [7].into();
         let listed = |chat: &str, personal: bool| peer_listed(chat, &local, personal);
-        assert!(!listed("n7", true), "the channel's own chat: its channel row stands for it");
+        // The old hide treated `n7` as local thread 7 and dropped the shared channel.
+        assert!(listed("n7", true), "shared chat n7 stays listed beside local thread 7");
         assert!(listed("c2b", true), "a friend's group chat this machine joined, in Personal");
         assert!(!listed("c2b", false), "and not in another workspace");
         assert!(listed("n9", true), "a chat named for a thread this machine does not have is a joined chat");
+    }
+
+    /// Local thread 5 and a shared chat `n5` are both listed. The integer in the shared id is not this machine's thread.
+    #[test]
+    fn peer_listed_lists_local_thread_5_and_shared_chat_n5() {
+        let local: std::collections::HashSet<i64> = [5].into();
+        let mut keys: Vec<String> = local.iter().map(|id| format!("t{id}")).collect();
+        if peer_listed("n5", &local, true) {
+            keys.push("n5".into());
+        }
+        assert_eq!(keys, ["t5", "n5"], "the local thread and the shared chat both stay");
+        assert!(!peer_listed("n5", &local, false), "a joined chat still lists only in Personal");
     }
 
     /// A peer chat with messages never reads "No messages yet" and never shimmers while idle: its row says its newest

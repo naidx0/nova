@@ -1564,7 +1564,9 @@ fn note(
             view.back(ep, t, None, at);
             true
         }
-        Note::Link(LinkEvent::PeerDown(k)) => {
+        // A degraded dial is not a live path (frames stay queued in the transport). The shell marks the watch away,
+        // the same as a peer that went down, and does not drop what the transport kept.
+        Note::Link(LinkEvent::PeerDown(k) | LinkEvent::PeerDegraded(k)) => {
             host.down(Some(k));
             view.down(Some(k));
             true

@@ -1,6 +1,7 @@
-//! Adding to a thread: one menu of who can join it (its Pilots and the agents on this computer; people come in through
-//! the workspace's roles), the same for a new thread's first members and the "+" in a thread's header. An agent added to a stored thread posts one
-//! quiet joined line and reads the conversation when it is first called on (`turn.rs`).
+//! Adding to a thread: one menu of who can join it (people in the workspace, its Pilots, and the agents on this
+//! computer), the same for a new thread's first members and the "+" in a thread's header. A person added to a stored
+//! thread is invited (`Store::invite_chat_person`) and is not a member until they accept. An agent posts one quiet
+//! joined line and reads the conversation when it is first called on (`turn.rs`). A guest cannot invite, add, or approve.
 
 use std::rc::Rc;
 
@@ -305,11 +306,48 @@ pub fn agent_lead(agent: &str, cx: &App) -> Lead {
 /// The add menu's second group: the coding agents found on this computer.
 pub const ON_THIS_COMPUTER: &str = "On this computer";
 
-/// Everyone who can join, grouped (Pilots, the agents on this computer), less the members already in (`have`, member ids). People are not
-/// added here: they come in through the workspace's roles.
+/// Whether `role` may invite a person, add a Pilot, or decide an approval.
+/// A guest (workspace Viewer) may not. No role is refused: fail closed.
+pub fn may_owner_write(role: Option<nova_data::sequence_core::members::Role>) -> bool {
+    role.is_some_and(|r| r.may_run())
+}
+
+/// A person the add menu can offer.
+fn person_candidate(id: &str, name: &str) -> Candidate {
+    Candidate { lead: Lead::Avatar(initials(name).into(), crate::people::fill(id)), member: ChatMember::person(id, name) }
+}
+
+/// People who can be invited: teammates of the workspace on screen, then friends, without this person and without duplicates.
+fn people_here(api: &nova_data::Api) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let consider = |out: &mut Vec<Candidate>, seen: &mut std::collections::HashSet<String>, id: &str, name: &str| {
+        if id.is_empty() || id == "me" || !seen.insert(id.to_string()) {
+            return;
+        }
+        out.push(person_candidate(id, name));
+    };
+    if let Some(ws) = crate::pages::foundations::workspace::current_id(api) {
+        if let Ok(mates) = api.workspace_teammates(ws, "me".into()) {
+            for m in mates {
+                consider(&mut out, &mut seen, &m.member_id, &m.name);
+            }
+        }
+    }
+    if let Some(peers) = api.live.get().and_then(|l| l.peers.get().cloned()) {
+        for f in nova_data::peers::friends(&peers) {
+            consider(&mut out, &mut seen, &f.key, &f.name);
+        }
+    }
+    out
+}
+
+/// Everyone who can join, grouped (People, Pilots, the agents on this computer), less the members already in (`have`, member ids).
 pub fn candidates(have: &[String], cx: &App) -> Vec<(&'static str, Vec<Candidate>)> {
     let fresh = |c: &Candidate| !have.contains(&c.member.id);
-    let (pilots, agents): (Vec<Candidate>, Vec<Candidate>) = match nova_data::api(cx) {
+    let api = nova_data::api(cx);
+    let people = api.as_ref().map(|a| people_here(a)).unwrap_or_default();
+    let (pilots, agents): (Vec<Candidate>, Vec<Candidate>) = match api.as_ref() {
         Some(api) => {
             let pilots = api
                 .teammates_list(None)
@@ -335,7 +373,7 @@ pub fn candidates(have: &[String], cx: &App) -> Vec<(&'static str, Vec<Candidate
                 .collect(),
         ),
     };
-    [("Pilots", pilots), (ON_THIS_COMPUTER, agents)]
+    [("People", people), ("Pilots", pilots), (ON_THIS_COMPUTER, agents)]
         .into_iter()
         .map(|(g, list)| (g, list.into_iter().filter(fresh).collect::<Vec<_>>()))
         .filter(|(_, list)| !list.is_empty())
@@ -467,9 +505,9 @@ impl ThreadView {
         ids
     }
 
-    /// Adds `c` to the thread: before the first message it waits in the new thread's row; on a stored thread it joins
-    /// the thread's chat (made on the first add, with the person and the agent the thread ran on so far) and an agent
-    /// posts its joined line. Nothing runs.
+    /// Adds `c` to the thread: before the first message it waits in the new thread's row; on a stored thread a person
+    /// is invited and a Pilot joins the thread's chat (made on the first add, with the person and the agent the thread
+    /// ran on so far). An agent posts its joined line. Nothing runs. A guest's invite, add, or approval is refused.
     pub fn add_member(&mut self, c: Candidate, cx: &mut Context<Self>) {
         if self.model.kind == super::data::Kind::NewThread {
             if !self.pending.iter().any(|p| p.member.id == c.member.id) {
@@ -480,6 +518,10 @@ impl ThreadView {
         if let (Some(api), Some(id)) = (nova_data::api(cx), self.real_thread()) {
             {
                 let Ok(s) = api.store.lock() else { return };
+                let Some(thread) = s.thread(id).ok().flatten() else { return };
+                if !may_owner_write(Some(s.role_in(thread.project.as_deref(), "me"))) {
+                    return;
+                }
                 let Ok(chat) = s.ensure_thread_chat(id) else { return };
                 if s.chat_members(&chat).unwrap_or_default().is_empty() {
                     let _ = s.add_chat_member(&chat, &ChatMember::person("me", &nova_kit::platform::me().name));
@@ -494,7 +536,11 @@ impl ThreadView {
                         }
                     }
                 }
-                super::turn::join(&s, &chat, id, &c.member);
+                if c.member.kind == MemberKind::Person {
+                    let _ = s.invite_chat_person(&chat, &c.member, "me");
+                } else {
+                    super::turn::join(&s, &chat, id, &c.member);
+                }
             }
             let members = super::real::chat_of(&api, id);
             self.model.members = Some(super::real::group_members(&api, &super::real::chat_id(id), &members));
@@ -790,8 +836,7 @@ mod tests {
         Candidate { member: ChatMember::agent(id, name, id, by_me()), lead: Lead::Icon("agent") }
     }
 
-    /// The Add menu offers Pilots and agents only (people come in through the workspace's roles),
-    /// on the person's data and in samples alike.
+    /// With nobody else in the workspace, the Add menu offers Pilots and agents only, in a sample and on the person's data.
     #[gpui::test]
     fn the_add_menu_offers_pilots_and_agents_never_people(cx: &mut TestAppContext) {
         init(cx);
@@ -807,9 +852,94 @@ mod tests {
             nova_data::serde_json::from_value(nova_data::serde_json::json!({ "id": "wren", "name": "Wren", "agent": "codex" })).unwrap();
         api.store.lock().unwrap().put_teammate(&t).unwrap();
         let real = groups(cx);
-        assert!(real.iter().all(|(g, _)| *g != "People"), "no people group: {:?}", real.iter().map(|(g, _)| g).collect::<Vec<_>>());
+        assert!(real.iter().all(|(g, _)| *g != "People"), "no people group when nobody else is in the workspace: {:?}", real.iter().map(|(g, _)| g).collect::<Vec<_>>());
         let pilots = cx.update(|cx| candidates(&[], cx)).into_iter().find(|(g, _)| *g == "Pilots").map(|(_, l)| l).unwrap_or_default();
         assert_eq!(pilots.iter().map(|c| c.member.id.as_str()).collect::<Vec<_>>(), ["mate:wren"]);
+    }
+
+    /// + Add offers the workspace's people and its Pilots. Someone already in the thread is left out.
+    #[gpui::test]
+    fn the_add_menu_offers_people_and_pilots(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::members::{Loopback, Role};
+        init(cx);
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("chat-add-people"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let mine = api.workspaces_create("Mine".into(), "me".into()).unwrap().id;
+        {
+            let s = api.store.lock().unwrap();
+            let net = Loopback::default();
+            let cy = s.workspace_invite(&net, &mine, "me", "cy", Role::Member).unwrap();
+            s.accept_invite(&net, &cy.code, "cy", "Cy", &[]).unwrap();
+            let t: nova_data::sequence_core::teammates::Teammate =
+                nova_data::serde_json::from_value(nova_data::serde_json::json!({ "id": "wren", "name": "Wren", "agent": "codex" })).unwrap();
+            s.put_teammate(&t).unwrap();
+        }
+        let groups = cx.update(|cx| candidates(&[], cx));
+        let names: Vec<&str> = groups.iter().map(|(g, _)| *g).collect();
+        assert!(names.contains(&"People") && names.contains(&"Pilots"), "people and pilots: {names:?}");
+        let people = groups.iter().find(|(g, _)| *g == "People").map(|(_, l)| l).expect("People");
+        let ids: Vec<&str> = people.iter().map(|c| c.member.id.as_str()).collect();
+        assert!(ids.contains(&"cy") && people.iter().any(|c| c.member.kind == MemberKind::Person), "Cy is offered: {ids:?}");
+        let held = cx.update(|cx| candidates(&["cy".into()], cx));
+        let offered_cy = held.iter().filter(|(g, _)| *g == "People").flat_map(|(_, l)| l).any(|c| c.member.id == "cy");
+        assert!(!offered_cy, "Cy is already in");
+        assert!(held.iter().any(|(g, _)| *g == "Pilots"), "a Pilot is still offered");
+    }
+
+    /// On a stored thread, + Add invites a person and still adds a Pilot as a member.
+    #[gpui::test]
+    fn adding_a_person_invites_them_and_a_pilot_joins(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::chatinvites::InviteState;
+        use nova_data::sequence_core::groupchat::chat_id_of;
+        init(cx);
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("chat-add-invite"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let id = api.create_thread("Launch".into(), "claude".into(), None, None, None).unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx));
+        view.update(cx, |v, cx| {
+            v.add_member(Candidate { member: ChatMember::person("priya", "Priya Shah"), lead: Lead::Avatar("PS".into(), avatar::PRIYA) }, cx);
+            v.add_member(agent("codex", "Codex"), cx);
+        });
+        let s = api.store.lock().unwrap();
+        let chat = chat_id_of(id);
+        let invites = s.chat_invites(Some(&chat)).unwrap();
+        assert_eq!(invites.len(), 1, "one invite: {invites:?}");
+        assert_eq!((invites[0].member_id.as_str(), invites[0].state), ("priya", InviteState::Pending));
+        let members: Vec<String> = s.chat_members(&chat).unwrap().into_iter().map(|m| m.id).collect();
+        assert!(!members.iter().any(|m| m == "priya"), "invited, not a member yet: {members:?}");
+        assert!(members.iter().any(|m| m == "codex"), "the Pilot joined: {members:?}");
+    }
+
+    /// A guest cannot invite, add a Pilot, or decide an approval. An unreadable role is refused too.
+    #[gpui::test]
+    fn a_guest_cannot_invite_approve_or_add(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::groupchat::chat_id_of;
+        use nova_data::sequence_core::members::{Loopback, Role};
+        init(cx);
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("chat-add-guest"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        {
+            let s = api.store.lock().unwrap();
+            let net = Loopback::default();
+            s.ensure_owner("site", "ana", "Ana").unwrap();
+            let inv = s.invite(&net, "site", "ana", "me", Role::Viewer).unwrap();
+            s.accept_invite(&net, &inv.code, "me", "Me", &[]).unwrap();
+        }
+        let id = api.create_thread("Launch".into(), "claude".into(), None, Some("site".into()), None).unwrap();
+        assert_eq!(api.store.lock().unwrap().role_in(Some("site"), "me").label(), "Guest");
+        assert!(!may_owner_write(None), "no role: the approval and the write are refused");
+        assert!(!may_owner_write(Some(Role::Viewer)), "a guest cannot approve or write");
+        assert!(may_owner_write(Some(Role::Owner)) && may_owner_write(Some(Role::Member)));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx));
+        view.update(cx, |v, cx| {
+            v.add_member(Candidate { member: ChatMember::person("priya", "Priya Shah"), lead: Lead::Avatar("PS".into(), avatar::PRIYA) }, cx);
+            v.add_member(agent("codex", "Codex"), cx);
+        });
+        let s = api.store.lock().unwrap();
+        let chat = chat_id_of(id);
+        assert!(s.chat_invites(Some(&chat)).unwrap().is_empty(), "a guest's invite is not written");
+        let members: Vec<String> = s.chat_members(&chat).unwrap().into_iter().map(|m| m.id).collect();
+        assert!(members.iter().all(|m| m != "priya" && m != "codex"), "a guest adds nobody: {members:?}");
     }
 
     /// Pilots can be added in threads and channels alike, from a pop-up that reads cleanly: the
