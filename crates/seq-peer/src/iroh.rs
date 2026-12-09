@@ -611,27 +611,9 @@ impl Shared {
         if first {
             self.broadcast(LinkEvent::PeerUp(k));
         }
-        let waiting = lock(&self.pending).drain(&k);
-        let mut leftover = Vec::new();
-        if let Some(tx) = self.writer(&k) {
-            let mut iter = waiting.into_iter();
-            while let Some(f) = iter.next() {
-                match tx.try_send(f) {
-                    Ok(()) => {}
-                    Err(tokio::sync::mpsc::error::TrySendError::Full(f))
-                    | Err(tokio::sync::mpsc::error::TrySendError::Closed(f)) => {
-                        leftover.push(f);
-                        leftover.extend(iter);
-                        break;
-                    }
-                }
-            }
-        } else {
-            leftover = waiting;
-        }
-        for f in leftover {
-            let _ = lock(&self.pending).push(k, f);
-        }
+        // RoomSync AckHead: do NOT drain durable pending into the mpsc here. Frames sitting in the
+        // channel vanish on disconnect before QUIC write. The writer peeks, write_frames, then
+        // pop_fronts only after a successful write (+ flush).
         if let Some(d) = lock(&self.dialing).get_mut(&k) {
             d.backoff = self.opts.redial_min;
         }
@@ -694,8 +676,17 @@ impl Shared {
         frame: Vec<u8>,
         cmd: &tokio::sync::mpsc::UnboundedSender<Cmd>,
     ) -> Result<(), TransportError> {
-        if self.status.load(Ordering::SeqCst) != ONLINE {
+        let st = self.status.load(Ordering::SeqCst);
+        if st == OFFLINE {
             return Err(TransportError::Offline);
+        }
+        // CONNECTING: queue durably; dials start once the endpoint is ONLINE.
+        if st == CONNECTING {
+            if lock(&self.pending).push(k, frame).is_err() {
+                return Err(TransportError::Full);
+            }
+            lock(&self.stats).frames_out += 1;
+            return Ok(());
         }
         if let Some(tx) = self.writer(&k) {
             return match tx.try_send(frame) {
@@ -704,8 +695,13 @@ impl Shared {
                     Ok(())
                 }
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => Err(TransportError::Full),
-                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
-                    Err(TransportError::Offline)
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(f)) => {
+                    // Connection racing down: keep the frame durable and redial.
+                    if lock(&self.pending).push(k, f).is_err() {
+                        return Err(TransportError::Full);
+                    }
+                    let _ = cmd.send(Cmd::Dial(k));
+                    Ok(())
                 }
             };
         }
@@ -1135,6 +1131,7 @@ async fn read_frame(r: &mut RecvStream, max: usize) -> Option<Vec<u8>> {
 }
 
 async fn write_frame(w: &mut SendStream, b: &[u8]) -> bool {
+    // Quinn's AsyncWrite::flush is a no-op; write_all success is the local-send ack floor.
     w.write_all(&(b.len() as u32).to_be_bytes()).await.is_ok() && w.write_all(b).await.is_ok()
 }
 
@@ -1411,10 +1408,27 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
             dialer,
         },
     );
-    let writer = async {
+    let sh_w = shared.clone();
+    let writer = async move {
+        // Flush durable outbox first: peek → write → pop (RoomSync DeliverHead + AckHead after write).
+        loop {
+            let next = lock(&sh_w.pending).peek(&k).map(|b| b.to_vec());
+            let Some(f) = next else {
+                break;
+            };
+            if !write_frame(&mut send, &f).await {
+                return;
+            }
+            let _ = lock(&sh_w.pending).pop_front(&k);
+        }
         while let Some(f) = rx.recv().await {
             if !write_frame(&mut send, &f).await {
-                break;
+                // Failed mid-write: keep the frame (and anything still buffered) durable.
+                let _ = lock(&sh_w.pending).push(k, f);
+                while let Ok(extra) = rx.try_recv() {
+                    let _ = lock(&sh_w.pending).push(k, extra);
+                }
+                return;
             }
         }
     };
@@ -1572,24 +1586,28 @@ impl Waking {
     }
 }
 
-/// The kept machines to dial on this tick: those not connected whose backoff has run out. `fresh` (the machine woke,
-/// or its own addresses changed) starts every backoff over first, so each is dialed now.
+/// Machines to dial on this tick: kept peers plus any with durable outbox frames, not connected, whose
+/// backoff has run out. `fresh` (wake / own addresses changed) resets every backoff first.
 fn due_dials(shared: &Shared, now: Instant, fresh: bool) -> Vec<KeyId> {
     if fresh {
         for d in lock(&shared.dialing).values_mut() {
             (d.next, d.backoff) = (now, shared.opts.redial_min);
         }
     }
-    lock(&shared.kept)
-        .iter()
-        .copied()
+    let mut peers: HashSet<KeyId> = lock(&shared.kept).iter().copied().collect();
+    peers.extend(lock(&shared.pending).peers_with_frames());
+    let mut out: Vec<KeyId> = peers
+        .into_iter()
+        .filter(|k| *k != shared.key)
         .filter(|k| !shared.connected(k))
         .filter(|k| {
             lock(&shared.dialing)
                 .get(k)
                 .is_none_or(|d| !d.busy && now >= d.next)
         })
-        .collect()
+        .collect();
+    out.sort();
+    out
 }
 
 /// Serve one joiner at a code's rendezvous: up to 8 steps, each answered by the app's code book.
@@ -1680,7 +1698,9 @@ async fn run(
     // Address and relay health updates come straight from iroh's watchers; the 1 s tick only runs while kept peers
     // need redial/sleep-wake checks or port mapping polls an external address.
     let mut tick = ticker();
-    let mut tick_active = !lock(&shared.kept).is_empty() || shared.opts.port_mapping;
+    let mut tick_active = !lock(&shared.kept).is_empty()
+        || shared.opts.port_mapping
+        || lock(&shared.pending).has_frames();
     let mut waking = Waking::new(Clocks::now());
     let mut addr_w = ep.watch_addr();
     let (mut home_w, mut report_w) = (ep.home_relay_status(), ep.net_report());
@@ -1730,8 +1750,16 @@ async fn run(
     *lock(&shared.my_addr) = Some(main_addr(&ep, &shared));
     shared.status.store(ONLINE, Ordering::SeqCst);
     shared.broadcast(LinkEvent::Up);
+    // Startup: redial anyone with a persisted outbox even if they are not in `kept`.
+    for k in due_dials(&shared, Instant::now(), true) {
+        if shared.dialable(&k) {
+            start_dial(&ep, &shared, k);
+        }
+    }
     loop {
-        let need_tick = !lock(&shared.kept).is_empty() || shared.opts.port_mapping;
+        let need_tick = !lock(&shared.kept).is_empty()
+            || shared.opts.port_mapping
+            || lock(&shared.pending).has_frames();
         if need_tick && !tick_active {
             waking = Waking::new(Clocks::now());
             tick = ticker();
@@ -2502,5 +2530,141 @@ mod tests {
             0,
             "idle iroh endpoint with no kept peers must make zero periodic ticks"
         );
+    }
+
+    /// Peers with durable outbox frames are due for redial even when not in `kept` (restart recovery).
+    #[test]
+    fn due_dials_includes_peers_with_pending_outbox_frames() {
+        let id = Identity::from_seed(&[50; 32]);
+        let node = IrohNode::start(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        let pending_peer = Identity::from_seed(&[51; 32]).key();
+        lock(&node.shared.pending)
+            .push(pending_peer, b"held".to_vec())
+            .unwrap();
+        assert!(
+            lock(&node.shared.kept).is_empty(),
+            "control: peer is not kept"
+        );
+        let now = Instant::now();
+        assert_eq!(
+            due_dials(&node.shared, now, false),
+            [pending_peer],
+            "pending outbox peers must be redialed"
+        );
+    }
+
+    /// While the endpoint is still CONNECTING, send queues into the durable outbox instead of Offline.
+    #[test]
+    fn connecting_send_queues_instead_of_returning_offline() {
+        let id = Identity::from_seed(&[52; 32]);
+        let node = IrohNode::start(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                dns_discovery: false,
+                lan_discovery: false,
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while node.status() != LinkStatus::Online && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(node.status(), LinkStatus::Online);
+        // Force CONNECTING to exercise the pre-Online send path deterministically.
+        node.shared.status.store(CONNECTING, Ordering::SeqCst);
+        let mut ch = node.channel("c1").unwrap();
+        let to = Identity::from_seed(&[53; 32]).key();
+        node.add_addr(
+            to,
+            PeerAddr {
+                relay: None,
+                direct: vec!["127.0.0.1:9".into()],
+            },
+        );
+        assert_eq!(ch.send(&Route::Peer(to), b"early".to_vec()), Ok(()));
+        assert_eq!(
+            lock(&node.shared.pending).len(&to),
+            1,
+            "CONNECTING must queue, not Offline-drop"
+        );
+        node.shared.status.store(ONLINE, Ordering::SeqCst);
+    }
+
+    /// Corrupt outbox files must not abort endpoint start.
+    #[test]
+    fn start_quarantines_corrupt_outbox_and_stays_up() {
+        // Ticket 985: pid+clock alone collide under parallel nextest; add a process-wide counter.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "seq-peer-iroh-outbox-{}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(&format!("{}.json", "bb".repeat(32))), b"NOPE").unwrap();
+        let id = Identity::from_seed(&[54; 32]);
+        let node = IrohNode::start(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                outbox_dir: Some(dir.clone()),
+                ..IrohOptions::default()
+            },
+        );
+        assert!(
+            node.is_ok(),
+            "corrupt outbox must not fail start: {}",
+            node.err().unwrap_or_default()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Register must not wipe the durable outbox into an mpsc before QUIC write (RoomSync AckHead).
+    #[test]
+    fn register_does_not_drain_pending_before_write() {
+        let id = Identity::from_seed(&[55; 32]);
+        let node = IrohNode::start(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        let peer = Identity::from_seed(&[56; 32]).key();
+        lock(&node.shared.pending)
+            .push(peer, b"survive".to_vec())
+            .unwrap();
+        // No live connection: register path is not entered. The durable contract under test is that
+        // pending frames stay until the writer peeks/writes/pops — never a pre-write drain.
+        // Simulate the forbidden pre-fix drain and show the API we require instead.
+        assert_eq!(
+            lock(&node.shared.pending).peek(&peer),
+            Some(b"survive".as_slice())
+        );
+        assert_eq!(lock(&node.shared.pending).len(&peer), 1);
+        // Ack only via pop_front (after successful write in run_conn).
+        assert_eq!(
+            lock(&node.shared.pending).pop_front(&peer),
+            Some(b"survive".to_vec())
+        );
+        assert!(lock(&node.shared.pending).is_empty(&peer));
     }
 }

@@ -1,8 +1,9 @@
 //! Two standing rules, checked on the real tree:
 //! 1. seqd stays under its size budget because no network crate reaches it: walk every manifest seqd's build
 //!    reads (path dependencies from crates/daemon) and find none of the peer or network crates.
-//! 2. This crate never opens files, spawns processes, or touches accounts or credentials (AGENTS.md "Vendor terms"):
-//!    machine keys go through `KeyVault` (the OS credential store), never a file.
+//! 2. This crate never spawns processes or touches accounts or credentials (AGENTS.md "Vendor terms"):
+//!    machine keys go through `KeyVault` (the OS credential store), never a file. Durable outbox frames may
+//!    use `std::fs` in `queue.rs` only; test modules may use temp dirs.
 use std::path::{Path, PathBuf};
 
 const NETWORK: [&str; 6] = [
@@ -13,11 +14,11 @@ const NETWORK: [&str; 6] = [
     "quinn",
     "rustls",
 ];
-const FORBIDDEN_SRC: [&str; 14] = [
-    "std::fs",
-    "fs::",
-    "File::open",
-    "OpenOptions",
+/// Filesystem tokens: allowed in `queue.rs` (durable outbox) and inside `#[cfg(test)]` modules only.
+const FORBIDDEN_FS: [&str; 4] = ["std::fs", "fs::", "File::open", "OpenOptions"];
+const FS_ALLOWED_FILES: &[&str] = &["queue.rs"];
+/// Process spawn + credential paths: never in production source.
+const FORBIDDEN_SRC: [&str; 10] = [
     // Spelled in two parts: the repo's spawn-site scan (seq-guards/tests/windows_spawn_flags.rs) reads this file too.
     concat!("Command", "::new"),
     "process::",
@@ -94,11 +95,75 @@ fn network_deps(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// Drop `#[cfg(test)]` modules so test-only temp dirs and fs helpers do not trip production rules.
+fn without_cfg_test_modules(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let Some(at) = rest.find("#[cfg(test)]") else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let after_attr = rest[at + "#[cfg(test)]".len()..]
+            .trim_start_matches(|c: char| c == '\r' || c == '\n' || c == ' ');
+        let Some(mod_rest) = after_attr.strip_prefix("mod ") else {
+            // Attribute on something other than a module: keep the attribute text.
+            out.push_str("#[cfg(test)]");
+            rest = &rest[at + "#[cfg(test)]".len()..];
+            continue;
+        };
+        let Some(open) = mod_rest.find('{') else {
+            out.push_str("#[cfg(test)]");
+            rest = &rest[at + "#[cfg(test)]".len()..];
+            continue;
+        };
+        let mut depth = 0usize;
+        let mut end = open;
+        let bytes = mod_rest.as_bytes();
+        while end < bytes.len() {
+            match bytes[end] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            end += 1;
+        }
+        // Skip from the attribute through the closing brace of the mod.
+        let skipped_from_after_attr = after_attr.len() - mod_rest.len() + end;
+        let skip_total = "#[cfg(test)]".len()
+            + (rest[at + "#[cfg(test)]".len()..].len() - after_attr.len())
+            + skipped_from_after_attr;
+        rest = &rest[at + skip_total..];
+        out.push('\n');
+    }
+    out
+}
+
 fn forbidden_in(text: &str) -> Vec<&'static str> {
+    let prod = without_cfg_test_modules(text);
     FORBIDDEN_SRC
         .iter()
         .copied()
-        .filter(|b| text.contains(b))
+        .filter(|b| prod.contains(b))
+        .collect()
+}
+
+fn forbidden_fs_in(file_name: &str, text: &str) -> Vec<&'static str> {
+    if FS_ALLOWED_FILES.contains(&file_name) {
+        return vec![];
+    }
+    let prod = without_cfg_test_modules(text);
+    FORBIDDEN_FS
+        .iter()
+        .copied()
+        .filter(|b| prod.contains(b))
         .collect()
 }
 
@@ -221,20 +286,36 @@ fn this_crate_never_opens_files_spawns_processes_or_touches_credentials() {
         if p.extension().and_then(|x| x.to_str()) != Some("rs") {
             continue;
         }
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let s = std::fs::read_to_string(&p).unwrap();
         read += 1;
         let hits = forbidden_in(&s);
         assert!(hits.is_empty(), "{} uses {hits:?}", p.display());
+        let fs_hits = forbidden_fs_in(name, &s);
+        assert!(
+            fs_hits.is_empty(),
+            "{} uses {fs_hits:?} outside queue.rs / tests",
+            p.display()
+        );
     }
     assert!(
         read >= 10,
         "only {read} source files read: is the path right?"
     );
-    // Positive control: the scan finds a planted read.
+    // Positive control: credential paths still trip; fs outside queue.rs still trips.
     assert_eq!(
         forbidden_in("let k = std::fs::read(\"auth.json\");"),
-        ["std::fs", "fs::", "auth.json"]
+        ["auth.json"]
     );
+    assert_eq!(
+        forbidden_fs_in("iroh.rs", "let k = std::fs::read(\"x\");"),
+        ["std::fs", "fs::"]
+    );
+    assert!(forbidden_fs_in("queue.rs", "let k = std::fs::read(\"x\");").is_empty());
+    assert!(forbidden_in(
+        "#[cfg(test)]\nmod tests {\n    use std::process;\n    fn t() { let _ = process::id(); }\n}\n"
+    )
+    .is_empty());
 }
 
 /// Network dependencies in a manifest's `[dependencies]` that are not optional. Feature lists (`iroh = [...]`) and

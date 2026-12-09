@@ -3,6 +3,11 @@
 //! Frames queued while a peer is offline survive disconnects and process restarts, then flush in
 //! strict FIFO order on reconnect (`docs/formal/RoomSync.tla`). Capacity is per peer; a full peer
 //! refuses new frames instead of silently dropping the newest.
+//!
+//! On-disk format is append-only JSONL (one frame per line) so a push is O(frame) rather than
+//! rewriting the whole pretty-printed base64 blob under the queue mutex. Compaction rewrites the
+//! file on pop/drain when the prefix shrinks. Corrupt peer files are quarantined so one bad file
+//! cannot abort endpoint start.
 
 use crate::id::{hex, KeyId};
 use serde::{Deserialize, Serialize};
@@ -38,11 +43,10 @@ impl From<io::Error> for QueueError {
     }
 }
 
+/// Legacy whole-file snapshot (pre-JSONL). Still loaded on open for one-release migration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredPeer {
-    /// Monotonic sequence of the next push (1-based for on-disk clarity).
     next_seq: u64,
-    /// Frames still waiting, oldest first: `(seq, base64)`.
     frames: Vec<(u64, String)>,
 }
 
@@ -55,10 +59,23 @@ impl Default for StoredPeer {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LogHeader {
+    next_seq: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LogFrame {
+    seq: u64,
+    b64: String,
+}
+
 #[derive(Debug, Clone)]
 struct PeerRing {
     next_seq: u64,
     frames: VecDeque<(u64, Vec<u8>)>,
+    /// Bytes already appended on disk for this peer (avoids rewriting on every push).
+    disk_len: usize,
 }
 
 impl Default for PeerRing {
@@ -66,11 +83,12 @@ impl Default for PeerRing {
         Self {
             next_seq: 1,
             frames: VecDeque::new(),
+            disk_len: 0,
         }
     }
 }
 
-/// Bounded FIFO outbound queue, optionally persisted under a directory (one JSON file per peer).
+/// Bounded FIFO outbound queue, optionally persisted under a directory (one JSONL file per peer).
 #[derive(Debug)]
 pub struct OutboundQueue {
     capacity: usize,
@@ -89,6 +107,7 @@ impl OutboundQueue {
     }
 
     /// Open or create a durable queue at `root`. Existing peer files are loaded in FIFO order.
+    /// Corrupt peer files are renamed aside (`.corrupt`) and skipped so start can continue.
     pub fn open(root: impl AsRef<Path>, capacity: usize) -> Result<Self, QueueError> {
         let root = root.as_ref().to_path_buf();
         fs::create_dir_all(&root)?;
@@ -99,39 +118,90 @@ impl OutboundQueue {
         };
         for ent in fs::read_dir(&root)? {
             let ent = ent?;
+            let path = ent.path();
             let name = ent.file_name();
             let Some(name) = name.to_str() else {
                 continue;
             };
-            if !name.ends_with(".json") {
+            let (hex_key, legacy) = if let Some(h) = name.strip_suffix(".jsonl") {
+                (h, false)
+            } else if let Some(h) = name.strip_suffix(".json") {
+                (h, true)
+            } else {
                 continue;
-            }
-            let hex_key = &name[..name.len() - 5];
+            };
             let Some(key) = KeyId::from_hex(hex_key) else {
                 continue;
             };
-            let raw = fs::read(ent.path())?;
-            let stored: StoredPeer = crate::json_from_slice(&raw)
-                .map_err(|e| QueueError::Corrupt(format!("peer {}: {e}", key.short())))?;
-            let mut ring = PeerRing {
-                next_seq: stored.next_seq.max(1),
-                frames: VecDeque::new(),
-            };
-            for (seq, b64) in stored.frames {
-                let bytes = base64::Engine::decode(
-                    &base64::engine::general_purpose::STANDARD,
-                    b64.as_bytes(),
-                )
-                .map_err(|e| QueueError::Corrupt(format!("peer {} seq {seq}: {e}", key.short())))?;
-                ring.frames.push_back((seq, bytes));
+            match Self::load_peer_file(&path, legacy) {
+                Ok(ring) => {
+                    let mut ring = ring;
+                    while ring.frames.len() > q.capacity {
+                        ring.frames.pop_front();
+                    }
+                    // Rewrite as JSONL if we loaded the legacy whole-file format.
+                    if legacy {
+                        let _ = q.compact_peer(&key, &ring);
+                        let _ = fs::remove_file(&path);
+                        if let Some(p) = q.peer_path(&key) {
+                            ring.disk_len = fs::metadata(&p).map(|m| m.len() as usize).unwrap_or(0);
+                        }
+                    }
+                    q.peers.insert(key, ring);
+                }
+                Err(e) => {
+                    let dest = path.with_extension(format!(
+                        "{}.corrupt",
+                        path.extension().and_then(|e| e.to_str()).unwrap_or("bin")
+                    ));
+                    let _ = fs::rename(&path, &dest);
+                    let _ = e; // quarantined; start continues
+                }
             }
-            // Enforce capacity after load (truncate oldest if a prior run had a higher cap).
-            while ring.frames.len() > q.capacity {
-                ring.frames.pop_front();
-            }
-            q.peers.insert(key, ring);
         }
         Ok(q)
+    }
+
+    fn load_peer_file(path: &Path, legacy: bool) -> Result<PeerRing, QueueError> {
+        let raw = fs::read(path)?;
+        if raw.is_empty() {
+            return Ok(PeerRing::default());
+        }
+        if legacy || raw.first() == Some(&b'{') && !raw.contains(&b'\n') {
+            // Single JSON object (legacy pretty/compact snapshot).
+            let stored: StoredPeer = crate::json_from_slice(&raw)
+                .map_err(|e| QueueError::Corrupt(format!("{}: {e}", path.display())))?;
+            return Ok(ring_from_stored(stored)?);
+        }
+        // JSONL: first line header, then frames.
+        let text = std::str::from_utf8(&raw)
+            .map_err(|e| QueueError::Corrupt(format!("{}: {e}", path.display())))?;
+        let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+        let header_line = lines
+            .next()
+            .ok_or_else(|| QueueError::Corrupt(format!("{}: empty log", path.display())))?;
+        let header: LogHeader = crate::json_from_slice(header_line.as_bytes())
+            .map_err(|e| QueueError::Corrupt(format!("{} header: {e}", path.display())))?;
+        let mut ring = PeerRing {
+            next_seq: header.next_seq.max(1),
+            frames: VecDeque::new(),
+            disk_len: raw.len(),
+        };
+        for line in lines {
+            let fr: LogFrame = crate::json_from_slice(line.as_bytes())
+                .map_err(|e| QueueError::Corrupt(format!("{} frame: {e}", path.display())))?;
+            let bytes = base64::Engine::decode(
+                &base64::engine::general_purpose::STANDARD,
+                fr.b64.as_bytes(),
+            )
+            .map_err(|e| QueueError::Corrupt(format!("{} seq {}: {e}", path.display(), fr.seq)))?;
+            ring.frames.push_back((fr.seq, bytes));
+        }
+        // Header next_seq can lag when frames were appended without rewriting the header.
+        if let Some(&(seq, _)) = ring.frames.back() {
+            ring.next_seq = ring.next_seq.max(seq.saturating_add(1));
+        }
+        Ok(ring)
     }
 
     pub fn capacity(&self) -> usize {
@@ -144,6 +214,11 @@ impl OutboundQueue {
 
     pub fn is_empty(&self, peer: &KeyId) -> bool {
         self.len(peer) == 0
+    }
+
+    /// True when any peer still holds at least one frame (redial / tick wake).
+    pub fn has_frames(&self) -> bool {
+        self.peers.values().any(|r| !r.frames.is_empty())
     }
 
     pub fn peers_with_frames(&self) -> Vec<KeyId> {
@@ -167,8 +242,8 @@ impl OutboundQueue {
         }
         let seq = ring.next_seq;
         ring.next_seq = ring.next_seq.saturating_add(1);
-        ring.frames.push_back((seq, frame));
-        self.persist_peer(&peer)?;
+        ring.frames.push_back((seq, frame.clone()));
+        self.append_frame(&peer, seq, &frame)?;
         Ok(seq)
     }
 
@@ -186,13 +261,16 @@ impl OutboundQueue {
             ring.frames.pop_front().map(|(_, b)| b)
         };
         if out.is_some() {
-            let _ = self.persist_peer(peer);
+            let _ = self.persist_compact(peer);
         }
         out
     }
 
     /// Take every waiting frame for `peer` in FIFO order (reconnect flush). The peer's queue is
     /// emptied; the caller owns delivery. Persistence is updated.
+    ///
+    /// Prefer peek + pop_front after a successful write for RoomSync AckHead semantics; `drain`
+    /// is for tests and explicit reclaim only.
     pub fn drain(&mut self, peer: &KeyId) -> Vec<Vec<u8>> {
         let frames: Vec<Vec<u8>> = self
             .peers
@@ -200,7 +278,7 @@ impl OutboundQueue {
             .map(|r| r.frames.drain(..).map(|(_, b)| b).collect())
             .unwrap_or_default();
         if !frames.is_empty() {
-            let _ = self.persist_peer(peer);
+            let _ = self.persist_compact(peer);
         }
         frames
     }
@@ -221,60 +299,150 @@ impl OutboundQueue {
     fn peer_path(&self, peer: &KeyId) -> Option<PathBuf> {
         self.root
             .as_ref()
-            .map(|r| r.join(format!("{}.json", hex(&peer.0))))
+            .map(|r| r.join(format!("{}.jsonl", hex(&peer.0))))
     }
 
-    fn persist_peer(&self, peer: &KeyId) -> Result<(), QueueError> {
+    fn append_frame(&mut self, peer: &KeyId, seq: u64, frame: &[u8]) -> Result<(), QueueError> {
+        let Some(path) = self.peer_path(peer) else {
+            return Ok(());
+        };
+        let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, frame);
+        let line = crate::json_to_vec(&LogFrame { seq, b64 })
+            .map_err(|e| QueueError::Io(e.to_string()))?;
+        let ring = self.peers.entry(*peer).or_default();
+        if ring.disk_len == 0 && !path.exists() {
+            // New file: write header then the frame.
+            let header = crate::json_to_vec(&LogHeader {
+                next_seq: ring.next_seq,
+            })
+            .map_err(|e| QueueError::Io(e.to_string()))?;
+            let mut f = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)?;
+            f.write_all(&header)?;
+            f.write_all(b"\n")?;
+            f.write_all(&line)?;
+            f.write_all(b"\n")?;
+            // Durability: flush to OS; avoid sync_all on every frame (compacting pop still rewrites).
+            f.flush()?;
+            ring.disk_len = header.len() + 1 + line.len() + 1;
+            return Ok(());
+        }
+        if ring.disk_len == 0 {
+            // File exists from a prior compact; append frame only after ensuring header matches.
+            return self.persist_compact(peer);
+        }
+        // Update header's next_seq by compacting when it drifts, else append frame line.
+        // Cheapest correct path: rewrite header+frames only when disk_len==0; else append and
+        // patch next_seq via compact every N pushes is complex — rewrite header in place is unsafe.
+        // So: append the frame line, and rewrite the whole file only to refresh next_seq when
+        // compacting on pop. On push we also need next_seq durable: include it by rewriting the
+        // first line is hard with append-only. Compact when creating; on subsequent pushes append
+        // the frame and accept next_seq recovery as max(seq)+1 on open if header is stale.
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        f.write_all(&line)?;
+        f.write_all(b"\n")?;
+        f.flush()?;
+        ring.disk_len = ring.disk_len.saturating_add(line.len() + 1);
+        // Keep header next_seq honest without a full rewrite: compact every push that would leave
+        // header stale is still O(N). Instead bump by rewriting only when frames were empty
+        // (handled above). On open, next_seq = max(header, max frame seq + 1).
+        let _ = peer;
+        Ok(())
+    }
+
+    fn persist_compact(&mut self, peer: &KeyId) -> Result<(), QueueError> {
         let Some(path) = self.peer_path(peer) else {
             return Ok(());
         };
         let ring = self.peers.get(peer).cloned().unwrap_or_default();
+        self.compact_peer(peer, &ring)?;
+        if let Some(r) = self.peers.get_mut(peer) {
+            // disk_len refreshed by compact_peer via rewrite — re-read size.
+            r.disk_len = fs::metadata(&path).map(|m| m.len() as usize).unwrap_or(0);
+            if r.frames.is_empty() && r.next_seq <= 1 {
+                r.disk_len = 0;
+            }
+        }
+        Ok(())
+    }
+
+    fn compact_peer(&self, peer: &KeyId, ring: &PeerRing) -> Result<(), QueueError> {
+        let Some(path) = self.peer_path(peer) else {
+            return Ok(());
+        };
         if ring.frames.is_empty() && ring.next_seq <= 1 {
             if path.exists() {
                 fs::remove_file(&path)?;
             }
             return Ok(());
         }
-        let stored = StoredPeer {
+        let mut out = Vec::new();
+        let header = crate::json_to_vec(&LogHeader {
             next_seq: ring.next_seq,
-            frames: ring
-                .frames
-                .iter()
-                .map(|(seq, b)| {
-                    (
-                        *seq,
-                        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b),
-                    )
-                })
-                .collect(),
-        };
-        let bytes =
-            crate::json_to_vec_pretty(&stored).map_err(|e| QueueError::Io(e.to_string()))?;
-        let tmp = path.with_extension("json.tmp");
+        })
+        .map_err(|e| QueueError::Io(e.to_string()))?;
+        out.extend_from_slice(&header);
+        out.push(b'\n');
+        for (seq, b) in &ring.frames {
+            let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b);
+            let line = crate::json_to_vec(&LogFrame { seq: *seq, b64 })
+                .map_err(|e| QueueError::Io(e.to_string()))?;
+            out.extend_from_slice(&line);
+            out.push(b'\n');
+        }
+        let tmp = path.with_extension("jsonl.tmp");
         {
             let mut f = fs::File::create(&tmp)?;
-            f.write_all(&bytes)?;
-            f.sync_all()?;
+            f.write_all(&out)?;
+            f.flush()?;
         }
         fs::rename(&tmp, &path)?;
+        let _ = peer;
         Ok(())
     }
+}
+
+fn ring_from_stored(stored: StoredPeer) -> Result<PeerRing, QueueError> {
+    let mut ring = PeerRing {
+        next_seq: stored.next_seq.max(1),
+        frames: VecDeque::new(),
+        disk_len: 0,
+    };
+    for (seq, b64) in stored.frames {
+        let bytes =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.as_bytes())
+                .map_err(|e| QueueError::Corrupt(format!("seq {seq}: {e}")))?;
+        ring.frames.push_back((seq, bytes));
+    }
+    if let Some(&(seq, _)) = ring.frames.back() {
+        ring.next_seq = ring.next_seq.max(seq.saturating_add(1));
+    }
+    Ok(ring)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::id::Identity;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     fn key(seed: u8) -> KeyId {
         Identity::from_seed(&[seed; 32]).key()
     }
 
     fn tmp() -> PathBuf {
+        // Ticket 985: pid+clock alone collide under parallel nextest; add a process-wide counter.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let mut p = std::env::temp_dir();
         p.push(format!(
-            "seq-peer-outbox-{}-{}",
+            "seq-peer-outbox-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -352,5 +520,63 @@ mod tests {
         assert_eq!(q.pop_front(&a), Some(b"x".to_vec()));
         assert_eq!(q.peek(&a), Some(b"y".as_slice()));
         assert_eq!(q.len(&a), 1);
+    }
+
+    /// RoomSync AckHead: the head stays durable until explicitly acked (pop), never wiped by a peek/send attempt.
+    #[test]
+    fn peek_leaves_frames_until_pop_ack() {
+        let mut q = OutboundQueue::memory(4);
+        let a = key(7);
+        q.push(a, b"f1".to_vec()).unwrap();
+        q.push(a, b"f2".to_vec()).unwrap();
+        assert_eq!(q.peek(&a), Some(b"f1".as_slice()));
+        assert_eq!(q.len(&a), 2, "peek must not remove anything");
+        assert_eq!(q.pop_front(&a), Some(b"f1".to_vec()));
+        assert_eq!(q.peek(&a), Some(b"f2".as_slice()));
+        assert_eq!(q.len(&a), 1);
+    }
+
+    /// A corrupt peer file is quarantined; open still succeeds and other peers load.
+    #[test]
+    fn corrupt_peer_file_is_quarantined_not_fatal() {
+        let dir = tmp();
+        fs::create_dir_all(&dir).unwrap();
+        let good = key(8);
+        let bad_hex = "aa".repeat(32);
+        {
+            let mut q = OutboundQueue::open(&dir, 8).unwrap();
+            q.push(good, b"ok".to_vec()).unwrap();
+        }
+        fs::write(dir.join(format!("{bad_hex}.json")), b"{not json").unwrap();
+        let q = OutboundQueue::open(&dir, 8).unwrap();
+        assert_eq!(q.len(&good), 1);
+        assert!(q.peers_with_frames().contains(&good));
+        let quarantined: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains("corrupt") || n.ends_with(".bad"))
+            .collect();
+        assert!(
+            !quarantined.is_empty(),
+            "corrupt file must be renamed aside, got {:?}",
+            fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name())
+                .collect::<Vec<_>>()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn has_frames_reports_any_pending_peer() {
+        let mut q = OutboundQueue::memory(4);
+        assert!(!q.has_frames());
+        let a = key(9);
+        q.push(a, b"x".to_vec()).unwrap();
+        assert!(q.has_frames());
+        q.pop_front(&a);
+        assert!(!q.has_frames());
     }
 }
