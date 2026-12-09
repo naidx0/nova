@@ -905,7 +905,7 @@ B.row = (t) => {
   return `<div class="b-row st-settled"><span class="b-row-s">${ic('check', 14)}</span><button type="button" class="b-row-t" data-open-thread="${t.id}">${esc(t.t)}</button><span class="b-row-w">Settled</span><span class="b-row-p">${t.p}, ${t.repo}</span><span class="b-row-n">${t.ago} ago</span></div>`;
 };
 B.home = () => { const c = counts(); return `<div class="b-home">
-  <section class="b-hero"><h1>What should we build?</h1>${B.composer(true)}<div class="b-sugg"><button type="button" data-open-thread="t1">Continue Stage tabs</button><button type="button" data-open-thread="t6">Read the review of PR 351</button><button type="button">Plan Phase 3</button></div></section>
+  <section class="b-hero"><h1>What should we build?</h1>${B.composer(true)}<div class="b-sugg"><button type="button" data-open-thread="t1">Continue Stage tabs</button><button type="button" data-open-thread="t6">Read PR 351 notes</button><button type="button">Plan Phase 3</button></div></section>
   <section class="b-idx"><header><h2>Needs you</h2><span data-needs-n>${c.needs}</span></header>${THREADS.filter((t) => t.s === 'needs').map(B.row).join('')}</section>
   <section class="b-idx"><header><h2>Working</h2><span>${c.working} running, ${c.queued} queued</span></header>${THREADS.filter((t) => ['working', 'queued'].includes(t.s)).map(B.row).join('')}</section>
   <section class="b-idx"><header><h2>Settled</h2><span>43 this week</span><button type="button" class="bt v-link">View all</button></header>${THREADS.filter((t) => t.s === 'settled').map(B.row).join('')}</section>

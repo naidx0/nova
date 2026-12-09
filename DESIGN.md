@@ -415,7 +415,7 @@ Floats at `252px` width beside the conversation in quiet `.oc` cards (`backgroun
 
 - **Composer:** Tight single-row auto-growing textarea (`min-height: 24px`, max `208px`, `border-radius: 14px`, `padding: 10px 12px`). When a Plan is active, a sleek single-line running plan bar docks directly onto the top edge of the composer (`Key the tab map by ArtifactId in seq-shell` `2 of 7 ^`), expanding upward on click.
 - **Bottom control row:** Left `+` attach button, flexible spacer, quiet `Permission` trigger (`7px` semantic dot + label: hollow gray ring `Ask`, emerald `Accept edits`, violet `Plan`, sky `Auto`, red `Bypass`), `Model` trigger (model name + 5-bar stepped effort meter), and `32px` circular monochrome Send/Stop button (`#F5F5F5` bg / `#141414` icon in dark).
-- **Model Picker (`.menu.mm`, `520px` wide):** Top search bar (`Search models` + `Ctrl Shift M`), provider groups (`Claude` + `Your plan, through the Claude CLI` — **strictly zero usage meters inside the picker**), crisp 4-column rows (`112px` model name | flexible description | right-aligned context `1M`/`400K`/`256K` | `15px` checkmark), interactive segmented Effort track (`Low`..`Max`), and footer (`Make it the default` + keyboard hint).
+- **Model Picker (`.menu.mm`, `520px` wide):** Top search bar (`Search models` + `Ctrl Shift M`), provider groups (`Claude` + `Your plan, through the Claude CLI` — **strictly zero usage meters inside the picker**), crisp 4-column rows (`112px` model name | flexible description | right-aligned context `1M`/`400K`/`256K` | `15px` checkmark), interactive segmented Effort track (`Low`..`Max effort`), and footer (`Make it the default` + keyboard hint).
 
 ### 4. Docked Tools Panel & Traces Execution Waterfall
 
