@@ -7,6 +7,18 @@ to a bound, breadth first, and prints the shortest sequence that breaks a senten
 transition broken on purpose, which the walk must catch. A change to the machine adds its event and its sentence to the
 walk first.
 
+## Approvals (`Approvals` and `lean/Approval.lean`)
+
+`docs/formal/Approvals.tla` (`Approvals.cfg`) is one run of `ApprovalHub::request_why` and the ceiling on its mode.
+Ranks match `Mode::rank`: Ask 0, Edits 1, Auto 2, Skip 3, and `effective_mode` keeps the lower one. `request_why` does
+not read the mode. A run with no policy is denied. Computer use is denied unless the seat is attended or this person's
+own paired computer. A call a read-only run refuses is denied. A vendor question (`AskUserQuestion`,
+`request_user_input`, `elicitation`) or `ExitPlanMode` is a card, and an unattended or declining run is denied it
+instead. Anything else the person's own run allows, with no card, including a generated `rm` in Skip. A peer run is a
+card except `mcp__seq__team` and a harness owner-ask. Detach denies a pending card in the same step the run closes, so
+a late answer is not a separate state here. `Approval.lean` proves that function and the ceiling. `RemotePilot.lean`
+still has the three-step rank; that correction belongs with the remote-pilot spec.
+
 ## The staged update
 
 `crates/seq-shell/src/update.rs`: `Core` (what this run verified and unpacked) and `step(&Core, Event)`, and
@@ -83,11 +95,20 @@ idempotent sequence deduplication across reconnect cycles.
 
 ## Portable Remote Pilot (`RemotePilot` and `lean/RemotePilot.lean`)
 
-`docs/formal/RemotePilot.tla` (`RemotePilot.cfg`, 13,326 distinct states) and `docs/formal/lean/RemotePilot.lean` model
-portable remote execution via `PilotEnvelope`, `OutboundQueue`, and ACP cancel-vs-permission resolution. They prove:
-(1) `DurableQueuePreserved`: unacknowledged envelopes and completed results survive link flaps;
-(2) `LocalApprovalCeilingRespected`: effective approval mode is bounded above by the target computer's ceiling;
-(3) `CancelWinsOverPendingPermission`: cancel/steer immediately clears any pending elicited permission and rejects late
-approvals; (4) `OriginNeverDoubleRuns` and `PilotRunsEvenIfOwnerOffline`: idempotent delivery runs at most once and
-completes even when the requester goes offline.
+`docs/formal/RemotePilot.tla` (`RemotePilot.cfg`) and `docs/formal/lean/RemotePilot.lean` model an inline envelope,
+durable queues, and the owner cancel-vs-permission race. Bounds: 2 envelopes, queue length 2, mode ranks
+`{0,1,2}` (Ask, Auto, Skip), one abstract pilot uid `{p1}`. TLC 2.19 checked 23,806,520 distinct states at depth 26.
+The ranks-and-queues model, before identity and guest actions, was 13,326 states.
 
+TLC checks: (1) `DurableQueuePreserved`, unacknowledged envelopes and completed results survive link flaps;
+(2) `EffectiveIsMin` and `LocalApprovalCeilingRespected`, `effectiveRank = Min(localCeiling, askedRank)`;
+(3) `NoSilentPermissionChange`, a stale or missing side-channel rank does not replace that min;
+(4) `EnvelopeIdentity` and `StrippedEnvelopeNotExecuted`, delivery or a tool requires `pilotId # None`, and a refused
+`None` send is not executed; (5) `CancelWinsOverPendingPermission` and `AwaitingMeansPending`, owner cancel clears a
+pending permission and a late approval does not resume it; (6) `GuestFailClosed` and `ToolsNeedOwnerAuth`, a guest
+approve or steer of a pending permission is recorded and does not resume, cancel, or run a tool; a tool runs only as
+the owner, and at rank 0 only after the owner approved; (7) `OriginNeverDoubleRuns` and `PilotRunsEvenIfOwnerOffline`.
+
+The spec does not refine the Rust runner. It has no signature, name, instructions, model, memory, or work folder.
+Lean adds the same ceiling facts plus definitional checks that execution tracks a present pilot uid, a guest seat
+cannot run tools, and a stale rank does not change the min. No `sorry`.

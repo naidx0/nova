@@ -130,4 +130,54 @@ theorem first_delivery_runs_once :
       (applyEnvelope true (applyEnvelope false 0).2) = (true, 1) := by
   simp [applyEnvelope]
 
+
+-- TLA EnvelopeIdentity, GuestFailClosed, and NoSilentPermissionChange, in miniature.
+-- Definitional obligations only. Not a refinement of the Rust runner.
+
+inductive PilotUid where
+  | present
+  deriving DecidableEq
+
+def mayExecute (pilot : Option PilotUid) : Bool :=
+  pilot.isSome
+
+theorem may_execute_iff_pilot_present (pilot : Option PilotUid) :
+    mayExecute pilot = pilot.isSome := rfl
+
+theorem present_uid_may_execute :
+    mayExecute (some PilotUid.present) = true := rfl
+
+theorem stripped_uid_may_not_execute :
+    mayExecute (none : Option PilotUid) = false := rfl
+
+inductive Seat where
+  | owner
+  | guest
+  deriving DecidableEq
+
+def seatMayRunTools : Seat → Bool
+  | .owner => true
+  | .guest => false
+
+theorem owner_may_run_tools : seatMayRunTools .owner = true := rfl
+
+theorem guest_cannot_run_tools : seatMayRunTools .guest = false := rfl
+
+/-- Out-of-band metadata is not an input. Effective mode stays the ceiling min. -/
+def effectiveAfterRace (asked ceiling : Mode) (_stale : Option Mode) : Mode :=
+  effectiveCeiling ceiling asked
+
+theorem stale_metadata_same_rank (asked ceiling : Mode) (a b : Option Mode) :
+    effectiveAfterRace asked ceiling a = effectiveAfterRace asked ceiling b := rfl
+
+theorem race_respects_ceiling (asked ceiling : Mode) (_stale : Option Mode) :
+    (effectiveAfterRace asked ceiling _stale).rank <= ceiling.rank := by
+  unfold effectiveAfterRace
+  exact ceiling_never_escalates ceiling asked
+
+theorem race_respects_asked (asked ceiling : Mode) (_stale : Option Mode) :
+    (effectiveAfterRace asked ceiling _stale).rank <= asked.rank := by
+  unfold effectiveAfterRace
+  exact ceiling_respects_request ceiling asked
+
 end RemotePilot
