@@ -82,6 +82,15 @@ impl Wire {
         }
     }
 
+    /// `me` is told its dial to `other` is unhealthy; the link itself stays up.
+    fn degrade(&self, me: KeyId, other: KeyId) {
+        self.w()
+            .queues
+            .entry(me)
+            .or_default()
+            .push_back(Received::Link(LinkEvent::PeerDegraded(other)));
+    }
+
     /// What `from` sent that `to` has not read is lost, and the connection stays up.
     fn lose(&self, from: KeyId, to: KeyId) {
         let mut w = self.w();
@@ -324,6 +333,31 @@ fn two_devices_take_each_others_notes_and_end_with_the_same_export() {
     assert!(d[0].texts().contains(&"A later note".to_string()));
     assert_eq!(d[0].export(), d[1].export());
     assert_eq!(d[0].eng.stats().ops_dup, 0);
+}
+
+/// A dial that turns unhealthy keeps the computer in the circle (frames stay queued), unlike a drop, which parts it:
+/// the open rounds survive and a later note still crosses without a new link.
+#[test]
+fn a_degraded_peer_stays_up_and_keeps_its_rounds_unlike_a_dropped_one() {
+    let w = Wire::default();
+    let mut d = devs(&w, 2, small());
+    w.link(d[0].key(), d[1].key());
+    settle(&w, &mut d);
+    let before = d[0].eng.peers();
+    w.degrade(d[0].key(), d[1].key());
+    w.degrade(d[1].key(), d[0].key());
+    settle(&w, &mut d);
+    assert_eq!(d[0].eng.peers(), before, "a degraded dial parts nothing");
+    notes(&mut d[0], 3, "after degraded");
+    settle(&w, &mut d);
+    assert_eq!(d[1].texts().len(), 3, "still up: the notes crossed");
+    assert_eq!(d[0].export(), d[1].export());
+
+    w.cut(d[0].key(), d[1].key());
+    settle(&w, &mut d);
+    notes(&mut d[0], 1, "after drop");
+    settle(&w, &mut d);
+    assert_eq!(d[1].texts().len(), 3, "a drop parts it: nothing crosses");
 }
 
 /// `n` notes written on each of two computers one at a time, each synced before the next: the steps SQLite ran on
