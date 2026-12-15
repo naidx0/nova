@@ -163,7 +163,7 @@ function serveApp(dir) {
   writeFileSync(path.join(app, "Contents", "Info.plist"), '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>app.sequence.next</string></dict></plist>');
   const www = path.join(dir, "www");
   mkdirSync(www, { recursive: true });
-  assert.equal(spawnSync("ditto", ["-c", "-k", "--keepParent", app, path.join(www, MAC_ZIP)]).status, 0);
+  assert.equal(spawnSync("ditto", ["-c", "-k", "--keepParent", app, path.join(www, MAC_ZIP)], { windowsHide: true }).status, 0);
   writeFileSync(path.join(www, `${MAC_ZIP}.sha256`), `${sha(readFileSync(path.join(www, MAC_ZIP)))}  ${MAC_ZIP}\n`);
   return pathToFileURL(www).href;
 }
