@@ -135,12 +135,17 @@ fn fixture(i: usize, slot: usize) -> (Spec, Spec, Option<Delta>) {
         }
     };
     static NODE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        let out = std::process::Command::new("node")
+        let mut node = std::process::Command::new("node");
+        sequence_core::process::hide_console(&mut node);
+        let out = node
             .args(["-p", "process.execPath"])
             .output()
-            .unwrap();
+            .expect("the benchmark requires Node on PATH");
         assert!(out.status.success());
-        String::from_utf8(out.stdout).unwrap().trim().into()
+        String::from_utf8(out.stdout)
+            .expect("Node prints its path in UTF-8")
+            .trim()
+            .into()
     });
     w.argv = vec![
         NODE.clone(),

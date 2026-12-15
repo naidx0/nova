@@ -45,7 +45,7 @@ impl Api {
     ) -> R<sequence_core::compact::IdleCompactStatus> {
         self.ui_store()
             .lock()
-            .unwrap()
+            .map_err(e)?
             .idle_compact_status(
                 thread_id,
                 crate::dream::IDLE_BUDGET,
@@ -57,7 +57,7 @@ impl Api {
     pub fn memory_recheck(&self, project_dir: &str) -> R<sequence_core::memlayers::MemoryRecheck> {
         self.ui_store()
             .lock()
-            .unwrap()
+            .map_err(e)?
             .memory_recheck("me", project_dir)
     }
 

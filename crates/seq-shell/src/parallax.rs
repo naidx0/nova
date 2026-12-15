@@ -1,14 +1,17 @@
 //! Trusted local probes only. A fresh working directory is not an OS sandbox.
+use crate::Api;
 use regex::Regex;
 use sequence_core::{
     parallax::{self, Brief, Capture, Regression, Spec},
     process::{hide_console, run_bounded},
     witness::{Choice, Preserve, Probe, State, When, WithinMs, Witness},
 };
+use serde::Deserialize;
+use serde_json::Value;
 use std::{
     fs,
     io::{self, Write},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     process::Command,
     sync::LazyLock,
     time::{Duration, Instant},
@@ -90,7 +93,7 @@ pub fn investigate_git(
     investigate(&working, &broken, budget)
 }
 
-impl crate::Api {
+impl Api {
     pub fn parallax_investigate(working: &Spec, broken: &Spec, budget: usize) -> io::Result<Brief> {
         investigate(working, broken, budget.min(512))
     }
@@ -137,12 +140,107 @@ impl crate::Api {
     }
 }
 
+/// JSON requests shared by local script and UI callers. Only accept trusted commands.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Request {
+    Compare {
+        working: Spec,
+        broken: Spec,
+        budget: usize,
+    },
+    Git {
+        repo: PathBuf,
+        working_rev: String,
+        broken_rev: String,
+        check_argv: Vec<String>,
+        budget: usize,
+    },
+    Replay(Regression),
+    Distinguish {
+        cases: Vec<(u64, Value, Value, Value)>,
+    },
+    Choose {
+        witness: Witness<Value, Value>,
+        choice: Choice,
+        when: When,
+        preserve: Preserve,
+        within_ms: WithinMs,
+    },
+    Verify {
+        probe: Probe<Value, Value>,
+        out: Value,
+        before: State,
+        after: State,
+        elapsed_ms: u64,
+    },
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum Reply {
+    Brief(Box<Brief>),
+    Witness(Option<Witness<Value, Value>>),
+    Probe(Probe<Value, Value>),
+    Passed(bool),
+}
+
+impl Request {
+    pub fn run(self) -> io::Result<Reply> {
+        Ok(match self {
+            Request::Compare {
+                working,
+                broken,
+                budget,
+            } => Reply::Brief(Box::new(Api::parallax_investigate(
+                &working, &broken, budget,
+            )?)),
+            Request::Git {
+                repo,
+                working_rev,
+                broken_rev,
+                check_argv,
+                budget,
+            } => Reply::Brief(Box::new(Api::parallax_investigate_git(
+                &repo,
+                &working_rev,
+                &broken_rev,
+                &check_argv,
+                budget,
+            )?)),
+            Request::Replay(probe) => Reply::Passed(Api::parallax_replay(&probe)?),
+            Request::Distinguish { cases } => Reply::Witness(Api::witness_distinguish(cases)),
+            Request::Choose {
+                witness,
+                choice,
+                when,
+                preserve,
+                within_ms,
+            } => Reply::Probe(Api::witness_choose(
+                witness, choice, when, preserve, within_ms,
+            )),
+            Request::Verify {
+                probe,
+                out,
+                before,
+                after,
+                elapsed_ms,
+            } => Reply::Passed(Api::witness_verify(
+                &probe,
+                &out,
+                &before,
+                &after,
+                elapsed_ms.into(),
+            )),
+        })
+    }
+}
+
 #[cfg(test)]
 fn node(script: &str) -> Vec<String> {
-    let out = Command::new("node")
-        .args(["-p", "process.execPath"])
-        .output()
-        .unwrap();
+    let mut node = Command::new("node");
+    hide_console(&mut node);
+    let out = node.args(["-p", "process.execPath"]).output().unwrap();
     assert!(out.status.success());
     vec![
         String::from_utf8(out.stdout).unwrap().trim().into(),
@@ -174,13 +272,13 @@ fn parallax_replays_cleanly() {
     };
     let mut working = broken.clone();
     working.files.insert("asset".into(), "ok".into());
-    let brief = crate::Api::parallax_investigate(&working, &broken, 32).unwrap();
+    let brief = Api::parallax_investigate(&working, &broken, 32).unwrap();
     assert_eq!(brief.verdict, Verdict::ConfirmedCause);
     assert!(brief.working.stdout.contains("<tmp>"));
     let mut decoded: Brief = crate::json_from_str(&crate::json_to_string(&brief).unwrap()).unwrap();
-    assert!(!crate::Api::parallax_replay(&decoded.probe).unwrap());
+    assert!(!Api::parallax_replay(&decoded.probe).unwrap());
     decoded.probe.spec = decoded.repair.unwrap();
-    assert!(crate::Api::parallax_replay(&decoded.probe).unwrap());
+    assert!(Api::parallax_replay(&decoded.probe).unwrap());
     broken.files.insert("../bad".into(), "".into());
     assert!(capture(&broken).is_err());
 }
@@ -188,12 +286,13 @@ fn parallax_replays_cleanly() {
 #[cfg(test)]
 #[test]
 fn parallax_git_isolates_and_replays_committed_text() {
-    use crate::Api;
     use sequence_core::parallax::{Delta, Verdict};
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     let git = |args: &[&str]| {
-        let out = Command::new("git")
+        let mut git = Command::new("git");
+        hide_console(&mut git);
+        let out = git
             .current_dir(repo)
             .args([
                 "-c",
@@ -249,8 +348,6 @@ fn parallax_git_isolates_and_replays_committed_text() {
 #[cfg(test)]
 #[test]
 fn parallax_witness_contract() {
-    use crate::Api;
-
     let w = Api::witness_distinguish([
         (2, 2, false, true),
         (0, 0, false, false),
