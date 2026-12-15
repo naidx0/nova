@@ -1620,7 +1620,7 @@ function App() {
               {!!(diff[0] || diff[1]) && (
                 <>
                   <span className="green">+{diff[0]}</span>
-                  <span className="red">âˆ’{diff[1]}</span>
+                  <span className="red">−{diff[1]}</span>
                 </>
               )}
               {t.pr_number && (
@@ -2147,7 +2147,7 @@ function App() {
           {coding && current && targets.length > 0 && (
             <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
               onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
-              <Monitor />Continue onâ€¦
+              <Monitor />Continue on…
             </button>
           )}
           <button
@@ -2440,14 +2440,14 @@ function App() {
                     value={text}
                     placeholder={
                       newThread
-                        ? "Describe a task or ask a questionâ€¦"
+                        ? "Describe a task or ask a question…"
                         : task
-                          ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "â€¦"
+                          ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "…"
                           : pilot
                             ? "Message " + pilot.name
                             : channel
                               ? "Message #" + channel.title
-                              : "Send a follow-upâ€¦"
+                              : "Send a follow-up…"
                     }
                     onFocus={() => hush("")}
                     onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
@@ -2704,7 +2704,7 @@ function App() {
                     onFocus={(e) => e.target.select()} />
                 </label>
                 <button className="primary ml-auto" disabled={creating}>
-                  {popup === "Rename" ? "Save" : creating ? "Creatingâ€¦" : "Choose parent folderâ€¦"}
+                  {popup === "Rename" ? "Save" : creating ? "Creating…" : "Choose parent folder…"}
                 </button>
               </>
             )}
@@ -2760,12 +2760,12 @@ function App() {
       })()}
       {popup === "Continue on" && handoff && targets.length > 0 && (
         <Menu label="Continue on" at={handoff.at} close={() => menu("")}>
-          <div className="menu-h">Continue onâ€¦</div>
+          <div className="menu-h">Continue on…</div>
           {targets.map((m) => <HandoffItem key={m.key} machine={m} thread={handoff.thread}
             begin={() => {
               menu("");
               transfer(true);
-              notify((toast) => toast.loading("Copying thread to " + m.name + "â€¦", { id: "handoff" }));
+              notify((toast) => toast.loading("Copying thread to " + m.name + "…", { id: "handoff" }));
             }}
             done={(message) => {
               transfer(false);
