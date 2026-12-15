@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   mkdirSync,
   writeFileSync,
+  readFileSync,
   rmSync,
   existsSync,
 } from "node:fs";
@@ -216,8 +217,8 @@ try {
         await page.waitForTimeout(550);
       }
       if (name === "footer-usage") {
-        await page.locator(".footMeters").hover();
-        await page.locator(".meterDetails").waitFor();
+        await page.locator(".footMeters.context").hover();
+        await page.waitForTimeout(300);
       } else if (name === "quota-tooltip") {
         await page.locator(".usageMeter").hover();
         await checkGrids(".usagePop");
@@ -616,6 +617,7 @@ try {
     page.waitForFunction((url) => document.querySelector("[aria-label=Address]")?.value === url, url);
   await page.locator("article a", { hasText: "http://localhost:4321" }).click();
   await page.getByRole("tab", { name: /Browser/ }).waitFor();
+  // The tab mounts before the Browser effect writes its initial address.
   await address("http://localhost:4321");
   assert.equal(await page.getByLabel("Address").inputValue(), "http://localhost:4321");
   assert.equal(await page.getByRole("tab").count(), 2);
@@ -669,18 +671,52 @@ try {
   assert.match(await foot.locator(".branch").innerText(), /^[\w./-]+$/, "the footer leads with the branch");
   assert.doesNotMatch(await foot.innerText(), /This computer/, "and never the computer");
   assert.equal(await foot.locator(".meter, .quotaGrid").count(), 0);
-  assert.equal(await foot.locator(".usageRing:visible").count(), 2);
-  assert.equal(await foot.locator(".footMeters").innerText(), "", "no always-visible percentages");
+  const gauges = foot.locator(".footMeters");
+  assert.equal(await gauges.count(), 2);
+  assert.equal(await foot.locator(".usageRing").count(), 0);
+  assert.ok(await gauges.evaluateAll((buttons) => buttons.every((b) => {
+    const fill = b.querySelector(".gaugeFill");
+    const box = b.getBoundingClientRect();
+    const composer = b.closest(".composerArea").querySelector(".composer").getBoundingClientRect();
+    const reading = b.querySelector(".gaugeReading").getBoundingClientRect();
+    const branch = b.closest("footer").querySelector(".branch .truncate");
+    const style = getComputedStyle(branch);
+    const label = getComputedStyle(b.querySelector(".gaugeReading"));
+    if (label.fontSize !== "11px" || label.font !== style.font || label.color !== style.color ||
+        Math.abs(reading.top - branch.getBoundingClientRect().top) > 1) return false;
+    return box.left >= composer.left && box.right <= composer.right && box.width === buttons[0].offsetWidth &&
+      Math.abs((reading.left + reading.right - box.left - box.right) / 2) < 1 &&
+      b.offsetHeight === 22 && getComputedStyle(b).borderWidth === "0px" &&
+      (fill ? fill.offsetHeight === 1 && fill.getBoundingClientRect().top >= reading.bottom &&
+        Math.abs(fill.getBoundingClientRect().width - b.clientWidth * parseFloat(b.style.getPropertyValue("--used")) / 100) < 1
+        : b.innerText.includes("—"));
+  })));
+  await foot.evaluate((el) => { el.style.width = "280px"; });
+  assert.ok(await foot.evaluate((el) => el.scrollWidth <= el.clientWidth), "narrow footer stays inside the chat");
+  assert.ok(await foot.evaluate((el) => {
+    const sample = el.cloneNode(true);
+    const reading = sample.querySelector(".gaugeReading");
+    const name = reading.querySelector("span");
+    name.textContent = "Antigravity";
+    reading.replaceChildren(name, "100%");
+    el.after(sample);
+    const fits = name.scrollWidth <= name.clientWidth && sample.scrollWidth <= sample.clientWidth &&
+      reading.getBoundingClientRect().right <= sample.getBoundingClientRect().right;
+    sample.remove();
+    return fits;
+  }), "the full provider and percentage fit even at 280px");
+  await foot.evaluate((el) => el.style.removeProperty("width"));
   await snap("footer-usage");
-  assert.ok(await foot.locator(".solidBar").evaluateAll((bars) =>
-    bars.length === 2 && bars.every((bar) => bar.offsetWidth > bar.offsetHeight && bar.offsetHeight > 0 &&
-      bar.querySelectorAll("i").length === 1 && getComputedStyle(bar.querySelector("i")).maskImage === "none")),
-    "both footer meters have one continuous fill");
-  await foot.locator(".footMeters").click();
-  await checkGrids(".usageMenu");
-  assert.ok(await foot.locator(".meterDetails").isHidden());
-  await page.keyboard.press("Escape");
-  await page.locator(".usageMenu").waitFor({ state: "detached" });
+  for (const gauge of await gauges.all()) {
+    await gauge.focus();
+    const alt = gauge.locator(".gaugeAlt");
+    if (await alt.count()) await page.waitForFunction((el) => getComputedStyle(el).opacity === "1", await alt.elementHandle());
+    await gauge.click();
+    await checkGrids(".usageMenu");
+    assert.equal(await gauge.getAttribute("aria-expanded"), "true");
+    await page.keyboard.press("Escape");
+    await page.locator(".usageMenu").waitFor({ state: "detached" });
+  }
   await page.mouse.move(0, 0);
   const [room, box, width] = await centres();
   assert.ok(Math.abs(room - box) <= 2, "chat box centred before Overview: " + room + " " + box);
@@ -950,6 +986,37 @@ try {
     await page.locator(".transcript article").first().waitFor();
     await page.locator(".working").waitFor({ state: "detached" });
   }
+  // Exercise both entry points without touching the system clipboard.
+  const bytes = png(80, 60);
+  await page.locator(".composer textarea").evaluate((box, data) => {
+    for (const kind of ["paste", "drop"]) {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(data)], kind + ".png", { type: "image/png" }));
+      const options = { bubbles: true, cancelable: true };
+      const event = kind === "paste"
+        ? new ClipboardEvent(kind, { ...options, clipboardData: transfer })
+        : new DragEvent(kind, { ...options, dataTransfer: transfer });
+      if (box.dispatchEvent(event)) throw Error("Image default was not prevented");
+    }
+  }, Array.from(bytes));
+  await page.waitForFunction(() => document.querySelectorAll(".draftImages img").length === 2 &&
+    [...document.querySelectorAll(".draftImages img")].every((img) => img.naturalWidth === 80));
+  await snap("images");
+  const strip = await page.locator(".draftImages").boundingBox();
+  const composer = await page.locator(".composer").boundingBox();
+  assert.ok(strip.y + strip.height <= composer.y, "the previews sit above the composer");
+  assert.equal((await page.locator(".draftImages img").first().boundingBox()).width, 48);
+  await btn("Remove drop.png");
+  assert.equal(await page.locator(".draftImages img").count(), 1);
+  assert.equal(await page.locator(".composer textarea").inputValue(), "");
+  const replies = await page.locator(".transcript article").count();
+  await click("Send");
+  await page.locator(".draftImages").waitFor({ state: "detached" });
+  const sent = await page.locator(".transcript .prompt").filter({ hasText: "attachments" }).last().innerText();
+  const path = sent.trim().slice(1);
+  assert.deepEqual(readFileSync(path.startsWith('"') ? JSON.parse(path) : path), bytes);
+  await page.locator(".transcript article").nth(replies).waitFor();
+  await page.locator(".working").waitFor({ state: "detached" });
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {
