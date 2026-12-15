@@ -275,11 +275,21 @@ pub struct V2CliUpdate {
     pub can_update: bool,
 }
 
+/// The name the background check keeps `cli` under (`seq_clis::TOOLS`): Cursor's card is `cursor`, its tool
+/// `cursor-agent`.
+fn check_tool(cli: &str) -> &str {
+    match cli {
+        "cursor" => "cursor-agent",
+        other => other,
+    }
+}
+
 /// [`V2CliUpdate`] rows for `rows` (each CLI's version, as `cli_versions` reads it), from what `clis` holds.
 pub fn cli_update_rows(rows: &[seq_clis::CliVersion], clis: &seq_clis::Clis) -> Vec<V2CliUpdate> {
     rows.iter()
         .map(|r| {
-            let latest = clis.latest_known(&r.name).ok().flatten();
+            let tool = check_tool(&r.name);
+            let latest = clis.latest_known(tool).ok().flatten();
             let available = match (&r.version, &latest) {
                 (Some(have), Some(new)) => {
                     seq_clis::cmp_versions(new, have) == std::cmp::Ordering::Greater
@@ -291,7 +301,7 @@ pub fn cli_update_rows(rows: &[seq_clis::CliVersion], clis: &seq_clis::Clis) -> 
                 version: r.version.clone(),
                 latest,
                 available,
-                auto: clis.tool_policy(&r.name).ok() == Some(seq_clis::ToolPolicy::AutoWhenIdle),
+                auto: clis.tool_policy(tool).ok() == Some(seq_clis::ToolPolicy::AutoWhenIdle),
                 can_update: seq_clis::update_hint(&r.name).is_some(),
             }
         })
@@ -338,7 +348,7 @@ pub fn set_auto_update(clis: &seq_clis::Clis, name: &str, on: bool) -> R<()> {
     } else {
         seq_clis::ToolPolicy::Notify
     };
-    clis.set_tool_policy(name, policy)
+    clis.set_tool_policy(check_tool(name), policy)
         .map_err(|e| e.to_string())
 }
 
@@ -716,6 +726,51 @@ mod tests {
                 ("gemini", None, false, false, true),
             ]
         );
+    }
+
+    /// Cursor's card is `cursor`, but the background check keeps it as `cursor-agent` (`seq_clis::TOOLS`): the card
+    /// reads what the check found and saved under that name, and its switch writes the policy the check reads.
+    #[test]
+    fn cursor_reads_and_sets_what_the_check_keeps_as_cursor_agent() {
+        let clis = seq_clis::Clis::memory().unwrap();
+        clis.latest_cached(
+            &seq_clis::Sources {
+                http: &CursorHttp,
+                registry: "http://npm",
+                github: "http://gh",
+            },
+            "cursor-agent",
+            1,
+        )
+        .unwrap();
+        set_auto_update(&clis, "cursor", true).unwrap();
+        assert_eq!(
+            clis.tool_policy("cursor-agent").unwrap(),
+            seq_clis::ToolPolicy::AutoWhenIdle,
+            "the policy the check reads"
+        );
+        let row = &cli_update_rows(
+            &[seq_clis::version_status(
+                "cursor",
+                Some("2026.01.01-aaaaaaa"),
+            )],
+            &clis,
+        )[0];
+        assert_eq!(row.name, "cursor");
+        assert_eq!(row.latest.as_deref(), Some("2026.10.01"));
+        assert!(row.available && row.auto);
+    }
+
+    struct CursorHttp;
+    impl seq_clis::Http for CursorHttp {
+        fn get(&self, url: &str) -> seq_clis::Result<String> {
+            match url {
+                "https://cursor.com/install" => Ok(
+                    "DOWNLOAD_URL=\"https://downloads.cursor.com/lab/2026.10.01-bbbbbbb/linux/x64/agent-cli-package.tar.gz\"".into(),
+                ),
+                _ => Err(seq_clis::Error::Http(format!("404 {url}"))),
+            }
+        }
     }
 
     struct FoundHttp;

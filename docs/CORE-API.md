@@ -523,8 +523,20 @@ reset.
 | Desktop method (`engine.rs`) | params | result |
 |---|---|---|
 | `thread_limit_targets` | `{thread_id}` | `string[]`: providers "Switch now" may take: `Live::failover_candidates` for the held provider (another provider, signed in, with room; never another account of the same one); while waiting, the pause's `switch_to` |
-| `thread_limit_switch` | `{thread_id, to}` | `null`. `to` must be one of the targets, else an error and nothing moves. Waiting: `thread_switch_now`. Ended: the timed resume is cleared, `to` becomes the thread's agent (`turn_clear_model`), a `failover` note row is stored and the last prompt runs again on `to` with live `thread://event`s |
+| `thread_limit_switch` | `{thread_id, to}` | `null`. `to` must be one of the targets, else an error and nothing moves. Waiting: `thread_switch_now`. Ended: under one store lock the hold must still be the very limit row it was read from, then the timed resume is cleared, `to` becomes the thread's agent (`turn_clear_model`), a `failover` note row is stored and the thread is `queued` (a send in the gap queues behind it); the last prompt runs again on `to`, on the account `to` was just checked on, with live `thread://event`s |
 | `thread_auto_resume` | `{thread_id, on}` | the hold after it. Sets `Store::set_auto_resume(on)` and, for an ended turn, `turn_resume_at(resets_at_ms)` or clears it; turning it off while waiting stops the turn |
+
+### CLI updates (`seq_shell::agents`)
+
+The background check (`seq_clis::Clis::tick`, at launch and every 6 hours in the app) caches the newest version of each
+CLI and acts on its policy (`seq_clis::ToolPolicy`). Settings > Providers reads that cache and sets the policy; it never
+asks the network itself. A CLI is named as its provider card is (`cursor`), and kept by the check under its tool name
+(`cursor-agent`).
+
+| Desktop method (`engine.rs`) | params | result |
+|---|---|---|
+| `cli_updates` | `{}` | `{name, version, latest, available, auto, can_update}[]`, one per installed CLI: `version` read with `--version`, `latest` the newest the check found (null before its first look or when it found none), `available` when `latest` is newer, `auto` when its policy is `auto_when_idle`, `can_update` when it has its own update command (`seq_clis::update_hint`, run by `cli_update`) |
+| `cli_auto_update` | `{name, on}` | `null`. On sets the policy to `auto_when_idle` (the check updates it once no turn runs on it); off sets `notify` |
 
 The new-thread computer picker passes a linked device key and the folder on that device. Machine
 requests carry no Pilot identity. A named Pilot keeps its stable UID, instructions, model and tool

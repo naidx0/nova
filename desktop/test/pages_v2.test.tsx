@@ -883,3 +883,17 @@ test("a provider's CLI shows its version, an update when one is found, and wheth
   const running = render({ version: "2.1.4", latest: "2.1.9", available: true }, "Updating Claude Code");
   assert.match(running, /disabled=""[^>]*>Updating…</);
 });
+
+test("a CLI whose version could not be read is never called up to date", () => {
+  const render = (cli: Record<string, unknown>) => renderToStaticMarkup(
+    <pages.CliUpdateRows
+      cli={{ name: "claude", available: false, auto: false, can_update: true, ...cli }}
+      name="Claude Code" busy="" update={() => {}} auto={() => {}} />,
+  );
+  const known = render({ latest: "2.1.9" });
+  assert.match(known, /Version unknown/);
+  assert.match(known, /Latest is 2\.1\.9\./);
+  assert.doesNotMatch(known, /Up to date/);
+  assert.match(known, />Update now</, "it can still be updated");
+  assert.match(render({}), /Checked for a new version at launch and every 6 hours\./);
+});

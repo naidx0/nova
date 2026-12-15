@@ -4373,9 +4373,11 @@ export function CliUpdateRows({
         note={
           cli.available
             ? "Version " + cli.latest + " is available."
-            : cli.latest
-              ? "Up to date."
-              : "Checked for a new version at launch and every 6 hours."
+            : !cli.latest
+              ? "Checked for a new version at launch and every 6 hours."
+              : cli.version
+                ? "Up to date."
+                : "Latest is " + cli.latest + "."
         }
       >
         {cli.can_update && (
