@@ -483,6 +483,12 @@ fn spawn_pump_with(
                         let _ = live.events.send(&name, payload);
                     }
                 }
+                // Another computer asked this one to update: the app's own updater takes it from here.
+                if let Some(version) = peers.connect.take_update() {
+                    let _ = live
+                        .events
+                        .send("connect://update", json!({ "version": version }));
+                }
                 // Shared docs edited while their chat was not live go out whole once it is (#1677).
                 let unsent = live
                     .store

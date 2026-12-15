@@ -517,7 +517,8 @@ test("the Connect contract is typed and dispatched", async (t) => {
   await assert.rejects(call("connect.admit", {key:"invalid", code:"0000 0000 0000 0000 0000 0000"}), /key|code|sign in/i);
   await assert.rejects(call("connect.revoke", { key: "invalid" }), /key/i);
   await assert.rejects(call("connect.handoff", {key:"invalid", thread:"1"}), /key|computer|sign in/i);
-  for (const name of ["status", "signin_start", "signin_poll", "machines", "admit", "revoke", "port_forward", "handoff"]) {
+  await assert.rejects(call("connect.update", {key:"invalid", version:"0.3.3"}), /key|computer|sign in/i);
+  for (const name of ["status", "signin_start", "signin_poll", "machines", "admit", "revoke", "port_forward", "handoff", "update"]) {
     assert.ok(api.includes('"connect.' + name + '"'), name);
   }
 });

@@ -5305,14 +5305,15 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.revoke` | `{key}` | `ConnectStatus` after unlink and renewal of the sealed sync and environment sessions |
 | `connect.port_forward` | `{key,port}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<id>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
+| `connect.update` | `{key,version}`, a release version (three whole numbers, an optional leading `v`) | `{queued:true}` once that computer took the ask; it emits `connect://update` `{version}` to its own app, whose updater installs only a release its own signed check found |
 
 `ConnectStatus` carries `signed_in`, `bound`, nullable `person` and `machine`, `pending` machine rows for an
 approver, and `online_count` including this computer. While waiting for admission, refresh status every two
 seconds. Signing in and becoming active are separate steps. The desktop sends `connect://status` on background
-refreshes. Each `ConnectMachine` carries `key,name,this,fingerprint,online,state,transport,os,providers,rtt_ms`,
+refreshes. Each `ConnectMachine` carries `key,name,this,fingerprint,online,state,transport,os,providers,rtt_ms,version`,
 except that another computer's pending row has no `fingerprint`: its code is read off that computer.
 State is Active, Pending or Revoked. Transport is Direct P2P or Relay when known. The fleet call probes online
-computers over the sealed channel for OS, providers and round-trip time in milliseconds. Unknown measurements
+computers over the sealed channel for OS, providers, the Nova release it runs (`version`) and round-trip time in milliseconds. Unknown measurements
 are null and unknown providers are an empty list.
 
 Both preview and handoff require current admission and circle membership on each end. A preview stream asks the
