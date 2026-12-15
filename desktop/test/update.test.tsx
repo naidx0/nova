@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
-import { spawn, spawnSync } from "node:child_process";
+import { execSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -245,6 +245,33 @@ test("Windows: a copy that fails puts the old install back whole", { skip: !onWi
     assert.equal(read(join(root, "version.txt")), "old", staged);
     assert.equal(existsSync(join(root, "seqd.exe")), true, staged);
     assert.equal(existsSync(root + ".old"), false, staged);
+  }
+});
+
+test("Windows: the swap reads the install by its long path, as running processes report theirs", { skip: !onWindows && "PowerShell swap" }, (t) => {
+  const root = join(world(), "Example Install Folder");
+  put(root, ["sequence.exe"]);
+  const short = execSync(`cmd /c for %I in ("${root}") do @echo %~sI`, { encoding: "utf8" }).trim();
+  if (short === root) return t.skip("no 8.3 names on this volume");
+  const script = updater.swap("win32", { pid: 1, staged: "C:\\x", root: short }).args.at(-1);
+  assert.ok(script.includes(root), script);
+  assert.ok(!script.includes(short), "the short name never reaches the comparison");
+});
+
+test("Windows: the app itself still running leaves the install untouched, wherever it runs from", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old");
+  windowsInstall(staged, "new");
+  // Running from outside the install, so only the app's own pid says it has not quit.
+  const live = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { windowsHide: true, stdio: "ignore" });
+  try {
+    const run = runWindows(updater.swap("win32", { pid: live.pid, staged, root, wait: 1, hidden: true }));
+    assert.equal(live.exitCode, null, "the app was running for the whole swap");
+    assert.notEqual(run.status, 0, run.stdout + run.stderr);
+    assert.doesNotMatch(run.stdout, /opened/);
+    assert.equal(read(join(root, "version.txt")), "old");
+  } finally {
+    live.kill();
   }
 });
 

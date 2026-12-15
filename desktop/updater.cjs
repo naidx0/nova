@@ -2,6 +2,7 @@
 // update.rs: only a release whose nova.json a release key signed counts, and its archive is refused unless its size and
 // SHA-256 match that manifest). Here: the notes of every release since this one, rolled up; the swap of the verified
 // folder into the install once this app has quit; and the thread to reopen after it.
+const { realpathSync } = require("node:fs");
 
 /** A release version as three numbers, or null for anything else (a prerelease, a nightly, a typo). */
 function semver(tag) {
@@ -93,6 +94,10 @@ function installRoot(platform, execPath) {
 function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
   if (platform === "win32") {
     const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+    // A process reports its long path; an install reached by its 8.3 short name would never match it.
+    try {
+      root = realpathSync.native(root);
+    } catch {}
     const script = [
       "$ErrorActionPreference = 'Stop'",
       `$root = [IO.Path]::GetFullPath(${q(root)}).TrimEnd('\\')`,
@@ -104,6 +109,7 @@ function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
       // One deadline for both waits, so the whole wait stays within `wait` seconds.
       `  $until = (Get-Date).AddSeconds(${Number(wait)})`,
       `  Wait-Process -Id ${Number(pid)} -Timeout ${Number(wait)} -ErrorAction SilentlyContinue`,
+      `  if (Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue) { $open = $false; throw 'Nova is still running; the update was not installed.' }`,
       "  do {",
       "    $left = Get-Process sequence, seqd, seq-bridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root + '\\', [StringComparison]::OrdinalIgnoreCase) }",
       "    if (-not $left) { break }",
