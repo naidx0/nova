@@ -600,3 +600,82 @@ test("Machines shows transport, latency, provider and active runs with the onlin
   for (const word of ["machineState green", "Build host", "Linux", "Direct P2P", "14 ms", "Active runs", "Codex", "Build"])
     assert.ok(html.includes(word), word);
 });
+
+const job = (over: Record<string, unknown> = {}) => ({
+  id: "j1", peer: "peer", peer_name: "Build host", sent: true, state: "running", check: null,
+  revision: "0123456789abcdef0123456789abcdef01234567", ...over,
+}) as import("../src/api").RemoteJob;
+
+test("Control is mission control: one-click Approve and Deny, Pilots at work and live remote jobs", () => {
+  const thread = { id: "9", title: "Build logs", workspace: "Studio", status: "Working", last_at_ms: DAY };
+  const ask = (id: string, vendor: boolean) => ({ item: { id, thread_id: 9, tool: "Bash", label: "Run " + id }, vendor });
+  const html = station({
+    page: "Control",
+    home: { ...home, workbench: { threads: [thread] }, pending: [ask("tests", false), ask("pick", true)] },
+    activity: { status: [{ id: "scout", state: "working", task: "Fix the login", thread_id: 9 }, { id: "docs", state: "idle" }],
+      threads: [], usage: {}, outputs: {} },
+    jobs: { available: true, jobs: [job(), job({ id: "j2", state: "completed", check: { exit: 0 } })] },
+  });
+  assert.equal(html.match(/>Approve</g)?.length, 1, "a vendor question is answered in its thread, never here");
+  assert.equal(html.match(/>Deny</g)?.length, 1);
+  assert.equal(html.match(/>Review/g)?.length, 2, "every request still jumps to its thread");
+  for (const word of ["Pilots at work", "Scout", "Fix the login", "Remote jobs", "Sent to Build host", "01234567"])
+    assert.ok(html.includes(word), word);
+  assert.ok(!html.includes("Docs Keeper</b>"), "an idle Pilot is not at work");
+  assert.equal(html.match(/class="jobRow"/g)?.length, 1, "Control lists only the jobs still going");
+});
+
+test("Memory health counts stale anchors, says where compaction stands and offers a recheck", () => {
+  const memory = {
+    notes: [], docs: [], by_scope: [],
+    anchors: [
+      { id: 1, text: "Login uses the session cookie", path: "src/auth.rs", stale: true },
+      { id: 2, text: "Prices live in one table", path: "src/price.rs", stale: false },
+    ],
+    compact: [
+      { thread_id: "4", title: "Long refactor", ready: true, context_percent: 80, threshold_percent: 75 },
+      { thread_id: "5", title: "Docs pass", ready: false, context_percent: 90, threshold_percent: 75 },
+    ],
+  };
+  const html = renderToStaticMarkup(<pages.MemoryHealth memory={memory} refresh={() => {}} />);
+  for (const word of ["Code anchors", "1 stale", "2 anchored notes", "src/auth.rs", "Login uses the session cookie",
+    "Idle compaction: 1 ready, 1 due", "Recheck anchors"])
+    assert.ok(html.includes(word), word);
+  assert.ok(!html.includes("src/price.rs"), "a current anchor is not flagged");
+  const calm = renderToStaticMarkup(<pages.MemoryHealth memory={{ ...memory, anchors: [], compact: [] }} refresh={() => {}} />);
+  for (const word of ["All current", "Idle compaction: all under the mark"]) assert.ok(calm.includes(word), word);
+  assert.equal(pages.recheckLine({ checked: 3, stale: 1 }), "Checked 3 anchors: 1 stale");
+  assert.equal(pages.recheckLine({ checked: 1, stale: 0 }), "Checked 1 anchor: all current");
+  assert.equal(pages.recheckLine({ checked: 0, stale: 0 }), "No anchored notes to check");
+});
+
+test("Remote jobs list every job with its check, open to a review, and say when the mesh is off", () => {
+  const html = renderToStaticMarkup(<pages.RemoteJobs available jobs={[
+    job(), job({ id: "j2", sent: false, peer_name: null, state: "failed", check: { exit: 2 } }),
+  ]} />);
+  for (const word of ["Sent to Build host", "From a linked computer", "Running", "Failed", "Check failed (exit 2)"])
+    assert.ok(html.includes(word), word);
+  assert.equal(pages.jobCheck({ exit: 0 }), "Check passed");
+  assert.equal(pages.jobCheck("timed_out"), "Check timed out");
+  assert.equal(pages.jobCheck(null), "");
+  const off = renderToStaticMarkup(<pages.RemoteJobs available={false} jobs={[]} />);
+  assert.match(off, /Remote jobs appear once this computer is linked/);
+  assert.match(renderToStaticMarkup(<pages.RemoteJobs available jobs={[]} />), /No remote jobs yet/);
+  const detail = renderToStaticMarkup(<pages.JobDetail
+    review={{ what_changed: "Prepared seq/abc at 0123", what_passed: "", needs_decision: true,
+      next_action: "Fix the failing check (exit 2) and retry with a new key" }}
+    events={["queued", "dispatched", "running", "verifying", "failed"]} />);
+  for (const word of ["Prepared seq/abc at 0123", "Needs you", "Fix the failing check", "Queued", "Verifying", "Failed"])
+    assert.ok(detail.includes(word), word);
+});
+
+test("a Capability Card names its transport rung and refreshes from the linked computer", () => {
+  assert.deepEqual(["lan", "direct", "relay", "mailbox"].map((r) => pages.rungName(r as any)),
+    ["Local network", "Direct P2P", "Relay", "Mailbox"]);
+  const host = { ...peer, connection: peer, providers: [{ id: "codex" }], running: [], queued: 0 };
+  const html = renderToStaticMarkup(<fleet.ConnectContext.Provider value={{} as any}>
+    <pages.Station {...{ home, providers, machines: [host], page: "Machines",
+      jobs: { available: true, jobs: [job()] } } as any} />
+  </fleet.ConnectContext.Provider>);
+  for (const word of ["Refresh card", "Remote jobs", "Sent to Build host"]) assert.ok(html.includes(word), word);
+});

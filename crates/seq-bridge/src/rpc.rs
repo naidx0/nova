@@ -313,7 +313,16 @@ pub fn dispatch(
         "search" => views::search(api, &p)?,
         "branch" => files::branch(&folder()?),
         "branches" => json!(api.repo_branches(folder()?.to_string_lossy().into_owned())?),
-        "memory" => json!(api.v2_memory_snapshot()?),
+        "memory" => views::memory(api)?,
+        "memory_recheck" => views::recheck(api, project)?,
+        "idle_compact_status" => json!(api.idle_compact_status(id()?)?),
+        "remote_jobs" => views::remote_jobs(api)?,
+        "machine_capabilities" => json!(api.device_capabilities(&s("device")?)?),
+        "job_review" => json!(api.job_review(&s("id")?)?),
+        "job_events" => {
+            let after = p["after"].as_u64().unwrap_or(0);
+            json!(api.job_events(&s("id")?, usize::try_from(after).map_err(e)?)?)
+        }
         "audit" => json!(api.audit_log(from_value(p["limit"].clone()).map_err(e)?)?),
         "skills" => json!(seq_shell::rt::block_on(Api::skills_list(project))?),
         "artifacts" if thread.is_some() => {

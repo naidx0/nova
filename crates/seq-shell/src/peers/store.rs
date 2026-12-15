@@ -143,6 +143,25 @@ impl PeerDb {
         rows.collect::<Result<_, _>>().map_err(e)
     }
 
+    /// The newest `limit` jobs, newest first.
+    pub(super) fn jobs<T: DeserializeOwned>(&self, limit: usize) -> R<Vec<(String, T)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, record FROM jobs ORDER BY rowid DESC LIMIT ?1")
+            .map_err(e)?;
+        let rows = stmt
+            .query_map([limit as i64], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))
+            .map_err(e)?;
+        rows.map(|row| {
+            let (id, record) = row.map_err(e)?;
+            Ok((
+                id,
+                crate::json_from_str(&record).map_err(|e| e.to_string())?,
+            ))
+        })
+        .collect()
+    }
+
     pub(super) fn job<T: DeserializeOwned>(&self, id: &str) -> R<Option<T>> {
         let row: Option<String> = self
             .conn
