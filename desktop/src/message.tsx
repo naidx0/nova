@@ -652,12 +652,15 @@ export function Steps({ rows, seconds, active, hideThinking, root, waiting }: {
 }
 
 // One chip per page or doc a turn made: a file it wrote again is its newest version, in the place of its first. A
-// code file it edited makes none: Files changed lists it.
+// code file it edited makes none: Files changed lists it. A published SVG, CSV or JSON (a page of blocks) is stored
+// as code with no path, and a drawn .svg file as code with its path: each still makes one.
+const PICTURE = /\.(svg|png|jpe?g|gif|webp|avif)$/i;
+const editedCode = (a: TurnArtifact) => a.kind === "code" && !!a.path && !PICTURE.test(a.path);
 const artifactKey = (a: TurnArtifact) => (a.path || a.title).trim().toLowerCase();
 export function artifactsByTurn(items: TurnArtifact[]) {
   const turns = new Map<number, TurnArtifact[]>();
   for (const item of items) {
-    if (item.turn_id == null || item.kind === "code") continue;
+    if (item.turn_id == null || editedCode(item)) continue;
     const group = turns.get(item.turn_id) ?? [];
     const at = group.findIndex((a) => artifactKey(a) === artifactKey(item));
     if (at < 0) group.push(item);
@@ -673,7 +676,6 @@ export function chipLabel(a: TurnArtifact, turn: TurnArtifact[]) {
   return shared && a.path ? a.path.split(/[\\/]/).at(-1)! : label;
 }
 // A launcher's glyph says what opening it shows: a folder, a web page, a picture or drawing, code, else a document.
-const PICTURE = /\.(svg|png|jpe?g|gif|webp|avif)$/i;
 const CODE = /\.(m?[jt]sx?|rs|py|json|css|go|rb|java|kt|swift|c|h|cpp|sh|toml|ya?ml|diff|patch)$/i;
 export function artifactGlyph(a: TurnArtifact) {
   const kinds = [a.kind, a.language].map((k) => (k || "").toLowerCase());
@@ -682,6 +684,8 @@ export function artifactGlyph(a: TurnArtifact) {
   if (is("folder", "dir", "directory") || /[\\/]$/.test(path)) return FolderOpen;
   if (is("html", "htm", "page") || /\.html?$/i.test(path)) return Globe;
   if (is("svg", "image", "drawing", "diagram", "canvas") || PICTURE.test(path)) return ImageGlyph;
+  // Published data (no path): JSON is a page of blocks, CSV a table, both read as a document.
+  if (a.kind === "code" && !path && is("json", "csv")) return Artifact;
   // A language names code by its extension (json, ts, rs) or its name.
   if (is("code", "diff", "patch", "javascript", "typescript", "rust", "python") || CODE.test(path) || CODE.test("." + kinds[1]))
     return FileCode2;

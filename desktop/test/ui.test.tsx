@@ -864,6 +864,32 @@ test("what the agent says between its steps reads inside the work log, and only 
   assert.match(block(".steps .said"), /color: var\(--t2\)/);
 });
 
+test("a published drawing or page of blocks is stored as code, and still gets its launcher and glyph", async () => {
+  // The engine keeps a published SVG, CSV or JSON as kind "code" with no path (core artifacts.rs publish), and a drawn
+  // .svg file as kind "code" with its path. Skipping every "code" row hid their launchers.
+  const { artifactsByTurn, ArtifactChip } = await import("../src/message");
+  const icons = await import("../src/icons");
+  const a = (id: number, title: string, path: string, language: string) => ({ id, turn_id: 5, title, path, kind: "code", language });
+  const turn = artifactsByTurn([
+    a(1, "Flow", "", "svg"),
+    a(2, "Launch report", "", "json"),
+    a(3, "Pricing table", "", "csv"),
+    a(4, "logo", "assets/logo.svg", "text"),
+    a(5, "Drive", "src/drive/Drive.tsx", "tsx"),
+    a(6, "package", "package.json", "json"),
+  ]).get(5)!;
+  assert.deepEqual(turn.map((x) => x.id), [1, 2, 3, 4], "edited code files still make none");
+  const glyph = (Icon: React.ComponentType) => renderToStaticMarkup(<Icon />);
+  const chip = (x: (typeof turn)[number]) => renderToStaticMarkup(<ArtifactChip artifact={x} label={x.title} onOpen={() => {}} />);
+  assert.ok(chip(turn[0]).includes(glyph(icons.ImageGlyph)), "a published SVG is a drawing");
+  assert.ok(chip(turn[1]).includes(glyph(icons.Artifact)), "published JSON is a document of blocks");
+  assert.ok(chip(turn[2]).includes(glyph(icons.Artifact)), "published CSV is a table");
+  assert.ok(chip(turn[3]).includes(glyph(icons.ImageGlyph)), "a drawn .svg file");
+  // A drawing opens as a page in Browser, never as Markdown text.
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  assert.match(main, /a\.kind === "html" \|\| a\.language === "html" \|\| artifactGlyph\(a\) === ImageGlyph/);
+});
+
 test("each artifact launcher wears its kind's glyph before its title, and sits close under the reply", async () => {
   const { ArtifactChip } = await import("../src/message");
   const icons = await import("../src/icons");

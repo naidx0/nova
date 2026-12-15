@@ -49,6 +49,7 @@ import {
   Sliders,
   Avatar,
   Artifact,
+  ImageGlyph,
   Activity,
   SquarePen,
   Repo,
@@ -108,6 +109,7 @@ import {
   WaitingOn,
   waitingOn,
   ArtifactChip,
+  artifactGlyph,
   artifactsByTurn,
   chipLabel,
   liveVerb,
@@ -957,7 +959,7 @@ function Transcript({
                   onOpen={async () => {
                     const content = await call("artifact", { id: a.id });
                     open(
-                      a.kind === "html" || a.language === "html" || a.path.endsWith(".html")
+                      a.kind === "html" || a.language === "html" || artifactGlyph(a) === ImageGlyph || a.path.endsWith(".html")
                         ? { tool: "Browser", name: a.title || a.path, html: content }
                         : { tool: "Preview", name: a.title || a.path, markdown: content },
                     );
