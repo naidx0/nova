@@ -2739,7 +2739,8 @@ function App() {
       )}
       {popup === "Update" && updates.offer && (
         <Suspense fallback={null}>
-          <UpdateSheet offer={updates.offer} step={updates.step} install={updates.install} clear={updates.clear}
+          <UpdateSheet offer={updates.offer} step={updates.step} install={updates.install}
+            refresh={updates.refresh} clear={updates.clear}
             rows={link.rows} close={() => menu("")} openExternal={(url) => void window.nova.openExternal(url)} />
         </Suspense>
       )}

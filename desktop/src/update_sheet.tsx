@@ -53,10 +53,11 @@ export function settle(fleet: Fleet, rows: ConnectMachine[], version: string): F
   return next;
 }
 
-export function UpdateSheet({ offer, step, install, clear, rows, close, openExternal }: {
+export function UpdateSheet({ offer, step, install, refresh, clear, rows, close, openExternal }: {
   offer: UpdateOffer;
   step: Step;
   install: () => void;
+  refresh: () => Promise<UpdateOffer | null>;
   clear: () => void;
   rows: ConnectMachine[];
   close: () => void;
@@ -64,6 +65,7 @@ export function UpdateSheet({ offer, step, install, clear, rows, close, openExte
 }) {
   const [fleet, setFleet] = useState<Fleet>({});
   const [sending, setSending] = useState(false);
+  const [checking, setChecking] = useState(false);
   const targets = destinations(rows);
   const busy = step.kind === "download" || step.kind === "relaunch";
   const waiting = Object.values(fleet).some((r) => r.state === "Updating");
@@ -151,6 +153,16 @@ export function UpdateSheet({ offer, step, install, clear, rows, close, openExte
             </button>
           )}
           <button className="link" onClick={() => openExternal(offer.url)}>Release notes on GitHub</button>
+          <button className="link" disabled={checking || busy} onClick={async () => {
+            setChecking(true);
+            try {
+              await refresh();
+            } catch {
+              // Offline: the offer already shown stays.
+            } finally {
+              setChecking(false);
+            }
+          }}>{checking ? "Checking" : "Check now"}</button>
         </div>
       </section>
     </div>

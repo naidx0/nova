@@ -514,7 +514,7 @@ export type UpdateOffer = {
 };
 export type UpdateResume = { thread?: string; page?: string };
 export type UpdateBridge = {
-  (op: "check"): Promise<UpdateOffer | null>;
+  (op: "check" | "refresh"): Promise<UpdateOffer | null>;
   (op: "install", resume: UpdateResume): Promise<{ version: string }>;
   (op: "resume"): Promise<UpdateResume | null>;
 };

@@ -174,7 +174,7 @@ test("the rail shows the cloud button only when an update waits, titled with its
 
 test("the sheet shows the jump, every skipped release, and offers the fleet only with another online computer", () => {
   const sheet = (rows: ConnectMachine[], step: Step = { kind: "idle" }) =>
-    renderToStaticMarkup(<ui.UpdateSheet offer={offer} step={step} install={() => {}} clear={() => {}}
+    renderToStaticMarkup(<ui.UpdateSheet offer={offer} step={step} install={() => {}} refresh={async () => null} clear={() => {}}
       rows={rows} close={() => {}} openExternal={() => {}} />);
   const html = sheet([machine({ this: true }), machine({ key: "bb".repeat(32), online: false })]);
   assert.match(html, /role="dialog"/);
@@ -184,6 +184,7 @@ test("the sheet shows the jump, every skipped release, and offers the fleet only
   assert.match(html, /<li>Fleet updates<\/li>/);
   assert.match(html, /Update this computer/);
   assert.match(html, /Release notes on GitHub/);
+  assert.match(html, /<button class="link">Check now<\/button>/);
   assert.ok(!html.includes("Update all online machines"), "no other computer is online");
   assert.match(sheet([machine({ this: true }), machine({})]), /Update all online machines \(1\)/);
   const loading = sheet([], { kind: "download", done: 25, total: 100 });
@@ -210,4 +211,26 @@ test("Update all online machines asks each computer, and shows Queued, Updating,
   assert.deepEqual(ui.settle(fleet, [{ ...a, online: false, version: "0.3.3" }], "0.3.3"), fleet, "restarting");
   assert.equal(ui.settle(fleet, [{ ...a, version: "0.3.3" }, { ...b, version: "0.3.3" }], "0.3.3")[a.key].state, "Updated");
   assert.equal(ui.settle(fleet, [{ ...b, version: "0.3.3" }], "0.3.3")[b.key].state, "Offline");
+});
+
+test("the check runs at launch and every four hours, never twice at once, and stops on quit", async () => {
+  let tick: (() => void) | undefined, every = 0, cleared = false, runs = 0;
+  let finish: (() => void) | undefined;
+  const timers = {
+    setInterval: (fn: () => void, ms: number) => { tick = fn; every = ms; return 7; },
+    clearInterval: (id: number) => { cleared = id === 7; },
+  };
+  const check = () => { runs++; return new Promise<void>((done) => { finish = done; }); };
+  const poller = updater.poll(check, timers);
+  assert.equal(runs, 1, "checked at launch");
+  assert.equal(every, 4 * 60 * 60 * 1000);
+  tick!();
+  assert.equal(poller.now(), poller.now(), "a check asked for while one runs shares it");
+  assert.equal(runs, 1, "no second check while the first is out");
+  finish!();
+  await new Promise((r) => setTimeout(r, 0));
+  tick!();
+  assert.equal(runs, 2, "the interval checks again");
+  poller.stop();
+  assert.ok(cleared, "quit clears the interval");
 });

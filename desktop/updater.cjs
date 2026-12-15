@@ -143,4 +143,23 @@ async function install({ found, resume, platform, packaged, pid, execPath, reque
   return { version: found.latest };
 }
 
-module.exports = { semver, compare, notes, rollup, missing, installRoot, swap, resumeState, install };
+/** The engine's own cadence (update.rs POLL_EVERY). */
+const POLL_EVERY = 4 * 60 * 60 * 1000;
+
+/**
+ * Check now and every four hours. A check asked for while one is out (the timer, or Check now) shares it; `stop`
+ * clears the timer when the app quits.
+ */
+function poll(check, timers = globalThis) {
+  let running;
+  const now = () =>
+    (running ??= new Promise((done) => done(check())).finally(() => {
+      running = undefined;
+    }));
+  now().catch(() => {});
+  const id = timers.setInterval(() => void now().catch(() => {}), POLL_EVERY);
+  id?.unref?.();
+  return { now, stop: () => timers.clearInterval(id) };
+}
+
+module.exports = { semver, compare, notes, rollup, missing, installRoot, swap, resumeState, install, poll };

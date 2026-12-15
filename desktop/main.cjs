@@ -333,7 +333,7 @@ function appVersion() {
 // a release; it reads no network, so it is read even then.
 const updatesOff = process.env.NOVA_DISABLE_UPDATE_CHECK === "1";
 const fixture = app.isPackaged ? undefined : process.env.NOVA_UPDATE_FIXTURE;
-let found, installing;
+let found, installing, poller;
 const shown = (f) => f && { current: f.current, latest: f.latest, url: f.url, releases: f.releases };
 function tellUi(topic, payload) {
   if (win && !win.isDestroyed()) win.webContents.send("event", { topic, payload });
@@ -396,6 +396,7 @@ function handle(name, fn) {
   });
 }
 app.on("before-quit", stop);
+app.on("before-quit", () => poller?.stop());
 // Quit waits for the engine, at most until stop()'s kill. An engine left running holds the instance lock on
 // Windows, and quitting past a hung one also hangs Electron on the engine's open pipes.
 let held = false;
@@ -474,6 +475,7 @@ app
     handle("update", (op, arg) => {
       // What the last check found; the window hears of the next one as update://available.
       if (op === "check") return shown(found) ?? null;
+      if (op === "refresh") return poller ? poller.now() : checkUpdates();
       if (op === "install") return installUpdate(arg);
       if (op === "resume") return takeResume();
       throw Error("Unknown update request");
@@ -494,8 +496,8 @@ app
     });
     await win.loadURL(entry);
     win.show();
-    void checkUpdates();
-    setInterval(checkUpdates, 4 * 60 * 60 * 1000).unref();
+    // At launch and every four hours; Check now in the sheet shares a check already out.
+    poller = updater.poll(checkUpdates);
   })
   .catch(() => {
     console.error("Nova could not start");

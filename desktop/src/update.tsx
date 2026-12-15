@@ -55,5 +55,11 @@ export function useUpdate(resume: () => UpdateResume) {
       offs.forEach((off) => off());
     };
   }, [bridge, install]);
-  return { offer, step, install, clear: () => setStep({ kind: "idle" }) };
+  // Check now: what the feed says this minute. An offer gone (a release withdrawn) leaves the sheet's last one shown.
+  const refresh = useCallback(async () => {
+    const o = await bridge?.("refresh");
+    if (o) setOffer(o);
+    return o ?? null;
+  }, [bridge]);
+  return { offer, step, install, refresh, clear: () => setStep({ kind: "idle" }) };
 }
