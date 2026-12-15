@@ -274,10 +274,56 @@ export type MemoryNote = {
   pinned: boolean;
   project?: string;
 };
+/** A note tied to a file: stale once the file no longer matches what the note was written against. */
+export type AnchoredNote = { id: number; text: string; path: string; stale: boolean };
+/** A thread whose context has passed the idle compaction mark, or whose compacted history is ready. */
+export type CompactRow = {
+  thread_id: string;
+  title: string;
+  ready: boolean;
+  context_percent: number;
+  threshold_percent: number;
+};
 export type MemorySnapshot = {
   notes: MemoryNote[];
   docs: Data[];
   by_scope: [string, number][];
+  anchors: AnchoredNote[];
+  compact: CompactRow[];
+};
+export type AnchorCount = { checked: number; stale: number };
+export type JobState =
+  | "queued"
+  | "dispatched"
+  | "running"
+  | "verifying"
+  | "completed"
+  | "blocked"
+  | "cancelled"
+  | "failed";
+export type JobCheck = { exit: number } | "timed_out" | "output_limit" | "interrupted" | "start_failed";
+export type RemoteJob = {
+  id: string;
+  peer: string;
+  peer_name: string | null;
+  sent: boolean;
+  state: JobState;
+  check: JobCheck | null;
+  revision: string;
+};
+export type JobReview = {
+  what_changed: string;
+  what_passed: string;
+  needs_decision: boolean;
+  next_action: string;
+};
+export type CapabilityCard = {
+  device_id: string;
+  os: string;
+  installed_clis: string[];
+  shared_repos: string[];
+  online_state: string;
+  transport_rung: "lan" | "direct" | "relay" | "mailbox";
 };
 export type AuditRow = {
   thread_id: number;
@@ -572,6 +618,12 @@ export interface DesktopRpc {
   turnChanges: [{ thread: string }, TurnChanges[]];
   search: [ProjectScope & { query: string; commands?: string[] }, SearchResult];
   memory: [NoArgs, MemorySnapshot];
+  memory_recheck: [{ project?: string }, AnchorCount & { projects: (AnchorCount & { project: string })[] }];
+  idle_compact_status: [{ thread: string }, Omit<CompactRow, "thread_id" | "title">];
+  remote_jobs: [NoArgs, { available: boolean; jobs: RemoteJob[] }];
+  machine_capabilities: [{ device: string }, CapabilityCard];
+  job_review: [{ id: string }, JobReview];
+  job_events: [{ id: string; after?: number }, JobState[]];
   audit: [{ limit?: number }, AuditRow[]];
   skills: [{ project?: string }, Skill[]];
   artifacts: [{ thread?: string; before?: number }, Artifact[]];
@@ -1268,6 +1320,7 @@ const refreshArea: Record<string, EventArea | undefined> = {
   models: "providers",
   control_list: "control",
   devices_list: "devices",
+  remote_jobs: "devices",
   provider_status: "providers",
   routine_approvals: "routines",
   teammate_memory_list: "memory",

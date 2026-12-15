@@ -86,6 +86,7 @@ import {
   type Provider,
   type Thread,
   type TurnArtifact,
+  type DesktopRpc,
 } from "./api";
 import { Bot, ChannelTile, PilotModel, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
 // The pages and Settings are not drawn at launch: they load after the first paint, before anyone opens one.
@@ -927,6 +928,7 @@ function App() {
   const active = sub(provider?.id);
   const usage = useQuery("usage", {}, config);
   const fleet = useQuery("machines", {}, config);
+  const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs", {}, rev + config);
   const link = useConnect();
   const legacy: Data[] = fleet.data?.machines || [];
   const machines: Data[] = link.rows.length ? link.rows.map((m) => {
@@ -1112,6 +1114,7 @@ function App() {
     refresh,
     usage: usage.data,
     machines,
+    jobs: jobs.data,
     provider: provider?.id,
     model: model?.id,
     pilot,

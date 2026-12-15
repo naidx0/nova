@@ -1177,3 +1177,62 @@ button.connectUrl {
 :root footer :is(.footMeters, .context) .fig {
   color: var(--t2);
 }
+
+/* ---------- Control Plane: approvals, remote jobs, memory health ---------- */
+.approvalRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.approvalRow > .wide {
+  flex: 1;
+  min-width: 0;
+}
+.decide {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.jobRow {
+  border-top: 1px solid var(--line);
+}
+.jobRow:first-child {
+  border-top: 0;
+}
+.jobRow > summary {
+  padding: 8px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.jobRow > summary::-webkit-details-marker {
+  display: none;
+}
+.jobRow[open] > summary > svg:last-child {
+  transform: rotate(90deg);
+}
+.jobDetail {
+  display: grid;
+  gap: 6px;
+  padding: 0 0 12px 28px;
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.jobEvents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jobEvents > li + li::before {
+  content: "→";
+  margin-right: 12px;
+  color: var(--t3);
+}
+.memoryHealth .anchorRow {
+  gap: 12px;
+  font-size: var(--f12);
+}
