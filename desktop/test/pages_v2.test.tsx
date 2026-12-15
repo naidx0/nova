@@ -805,7 +805,9 @@ test("the limit card counts down to the reset in hours and minutes", () => {
   assert.equal(limitCard.resetsIn(74 * MIN, 0), "Resets in 1h 14m");
   assert.equal(limitCard.resetsIn(60 * MIN, 0), "Resets in 1h");
   assert.equal(limitCard.resetsIn(30_000, 0), "Resets in 1m", "never 0 while time is left");
-  assert.equal(limitCard.resetsIn(-5, 0), "Resets in 1m");
+  // Was "Resets in 1m": a reset already past froze the card on a minute that never ran out. It says so instead.
+  assert.equal(limitCard.resetsIn(-5, 0), "Limit reset");
+  assert.equal(limitCard.resetsIn(0, 0), "Limit reset");
   assert.equal(limitCard.resetsIn((2 * 1440 + 3 * 60) * MIN, 0), "Resets in 2d 3h");
   const reset = Date.UTC(2030, 0, 1, 12);
   assert.equal(limitCard.resetsIn(reset, reset - 30 * 1440 * MIN), "Resets Jan 1", "past a week, the date");
@@ -829,6 +831,19 @@ test("the limit card says whether the turn resumes by itself and offers only ano
   assert.doesNotMatch(paused, /Switch to/, "no other provider is signed in");
   assert.doesNotMatch(render(hold, ["claude"]), /Switch to/, "never the provider that is out of usage");
   assert.doesNotMatch(armed, /style=|\u00b7/);
+});
+
+test("a limit whose reset has passed says so, and the card wakes for each minute up to it, then no more", () => {
+  const hold = { provider: "claude", resets_at_ms: 1_000, armed: false, waiting: false };
+  const html = renderToStaticMarkup(
+    <limitCard.LimitCard hold={hold} targets={[]} now={2_000} onAuto={() => {}} onSwitch={() => {}} onDismiss={() => {}} />,
+  );
+  assert.match(html, /Limit reset/);
+  assert.doesNotMatch(html, /Resets in/);
+  assert.equal(limitCard.untilChange(90 * 1000, 0), 30_000, "to the next whole minute");
+  assert.equal(limitCard.untilChange(60 * 1000, 0), 60_000);
+  assert.equal(limitCard.untilChange(1_000, 0), 1_000, "the last wake is the reset itself");
+  assert.equal(limitCard.untilChange(1_000, 1_000), undefined, "past the reset nothing wakes it again");
 });
 
 test("Continuity: auto-resume on, failover opt-in and cross-provider, a backup pick only with two providers", () => {
