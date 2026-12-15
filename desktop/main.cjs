@@ -1,5 +1,6 @@
 const {
   app,
+  clipboard,
   BrowserWindow,
   WebContentsView,
   ipcMain,
@@ -12,6 +13,7 @@ const {
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { mkdtempSync, mkdirSync } = require("node:fs");
+const { mkdir, readdir, unlink, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join, basename, dirname } = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -316,6 +318,28 @@ async function preview(spec) {
     tell();
   }
 }
+const imageLimit = 25 * 1024 * 1024;
+async function saveImage(bytes) {
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > imageLimit)
+    throw Error("Images must be at most 25 MB.");
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ext = data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? "png"
+    : data[0] === 255 && data[1] === 216 && data[2] === 255 ? "jpg"
+    : /^GIF8[79]a/.test(data.toString("latin1", 0, 6)) ? "gif"
+    : data.toString("latin1", 0, 4) === "RIFF" && data.toString("latin1", 8, 12) === "WEBP" ? "webp"
+    : null;
+  if (!ext) throw Error("Use a PNG, JPEG, GIF or WebP image.");
+  const dir = join(app.getPath("userData"), "attachments");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const name = Date.now() + "-" + randomBytes(12).toString("hex") + "." + ext;
+  const path = join(dir, name);
+  await writeFile(path, data, { flag: "wx", mode: 0o600 });
+  const files = (await readdir(dir)).filter((f) => /^\d{13}-[a-f0-9]{24}\.(png|jpg|gif|webp)$/.test(f)).sort().reverse();
+  for (const [i, file] of files.entries())
+    if (i >= 500 || Number(file.slice(0, 13)) < Date.now() - 30 * 86400000)
+      await unlink(join(dir, file)).catch(() => {});
+  return path;
+}
 function handle(name, fn) {
   ipcMain.handle(name, (ev, ...args) => {
     if (
@@ -381,6 +405,14 @@ app
       stop();
     });
     handle("rpc", request);
+    handle("saveImage", saveImage);
+    handle("clipboardImage", () => {
+      const image = clipboard.readImage();
+      if (image.isEmpty()) return null;
+      const png = image.toPNG();
+      if (png.length > imageLimit) throw Error("Images must be at most 25 MB.");
+      return png;
+    });
     handle("cancelGoogle", () => google?.cancel());
     handle("googleSignin", async (client) => {
       google?.cancel();

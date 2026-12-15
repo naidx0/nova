@@ -1212,6 +1212,37 @@ header .tb[aria-pressed="true"] {
     inset 0 0 0 1px rgba(255, 255, 255, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
+.draftImages {
+  display: flex;
+  gap: var(--r-card);
+  padding: var(--cz-in) var(--r-card);
+  overflow-x: auto;
+}
+.draftImages button {
+  position: relative;
+  flex: none;
+  border-radius: var(--r-ctl);
+  box-shadow: 0 0 0 1px var(--line2);
+}
+.draftImages img {
+  width: 3rem;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--r-ctl);
+  background: var(--s1);
+}
+.draftImages svg {
+  position: absolute;
+  inset: 0 0 auto auto;
+  transform: translate(25%, -25%);
+  width: 1rem;
+  height: 1rem;
+  padding: 0.125rem;
+  border-radius: var(--pill);
+  background: var(--bg);
+  color: var(--t1);
+  box-shadow: var(--shadow);
+}
 .composer textarea {
   display: block;
   resize: none;
@@ -1279,17 +1310,17 @@ input::placeholder {
   color: var(--t2);
   font-weight: 400;
 }
-/* The strip under the composer, 6px below it. Its items pad by the composer's own inset, so the branch glyph starts
+/* The strip under the composer, 8px below it. Its items pad by the composer's own inset, so the branch glyph starts
    under the + button's edge and the last figure ends over the send button's. */
 footer {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   height: 22px;
-  margin-top: 6px;
+  margin-top: 8px;
   padding: 0;
   color: var(--t3);
-  font-size: 11.5px;
+  font-size: var(--f11);
 }
 footer > button {
   display: flex;
@@ -1297,22 +1328,20 @@ footer > button {
   min-width: 0;
   gap: 6px;
   padding: 0 var(--cz-in);
+  padding-bottom: 2px;
   min-height: 22px;
   height: 22px;
   color: var(--t3);
-  font-size: 11.5px;
-  font-weight: 400;
-  border-radius: 6px;
+  font: 400 var(--f11)/1.3 var(--sans);
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--r-xs);
   white-space: nowrap;
 }
 footer svg {
   width: 13px;
   height: 13px;
 }
-footer .branch {
-  font: 11px var(--mono);
-}
-footer .branch:not(:disabled):hover {
+footer > button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--s1);
   color: var(--t1);
 }
@@ -1321,85 +1350,81 @@ footer .branch:disabled {
 }
 footer .footMeters {
   position: relative;
-  color: var(--t3);
-  border-radius: var(--pill);
-  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 0 0 max-content;
+  min-width: min(76px, 36%);
+  max-width: 36%;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
 }
-footer .footMeters:not(:disabled):hover,
-footer .footMeters[data-trigger]:focus-visible {
-  background: var(--s1);
-  color: var(--t1);
+.footMeters + .footMeters {
+  margin-left: var(--cz-in);
+}
+footer .footMeters:last-child {
+  margin-right: var(--cz-in);
+}
+.footMeters.context {
+  --quota: var(--mark-azure);
+}
+.footMeters:has(.gaugeFill)::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 1px;
+  height: 1px;
+  background: var(--line2);
+}
+.gaugeFill {
+  position: absolute;
+  bottom: 1px;
+  left: 0;
+  width: var(--used);
+  height: 1px;
+  background: color-mix(in srgb, var(--t2) 90%, var(--quota, var(--u1)));
+  opacity: 0.48;
+  transition: width var(--t-panel) var(--soft);
+}
+.gaugePace,
+.footMeters .mark {
+  position: absolute;
+  bottom: 0;
+  height: 4px;
+  opacity: 0.65;
+}
+.footMeters .mark {
+  width: 1px;
+  background: var(--t3);
+}
+.gaugePace {
+  border-left: 1px dotted var(--t3);
+}
+.gaugeAlt,
+.gaugeReading {
+  position: relative;
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+  max-width: 100%;
+  gap: 5px;
+  transition: opacity var(--t-hover) var(--ease);
+}
+.gaugeReading > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gaugeAlt,
+.footMeters:is(:hover, :focus) .gaugeReading:has(+ .gaugeAlt) {
+  opacity: 0;
+}
+.footMeters:is(:hover, :focus) .gaugeAlt {
+  opacity: 1;
 }
 /* Keep the composer in place while Overview floats above it. */
 footer[inert] {
   visibility: hidden;
-}
-.usageRing {
-  width: 14px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: conic-gradient(var(--quota, var(--u1)) var(--used), var(--s3) 0);
-  mask: radial-gradient(transparent 45%, currentColor 50%);
-}
-.usageRing.context {
-  --quota: var(--t2);
-}
-.usageRing:not([style]) {
-  border: 1px dashed var(--t3);
-}
-.meterDetails {
-  display: none;
-  position: absolute;
-  z-index: 70;
-  right: 0;
-  bottom: calc(100% + 6px);
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 12px;
-  color: var(--t1);
-  font-size: var(--f12);
-  text-align: left;
-  border: 1px solid var(--line2);
-  border-radius: var(--r-card);
-  background: var(--pop);
-  box-shadow: var(--pop-shadow);
-  pointer-events: none;
-}
-.footMeters[aria-expanded="false"]:is(:hover, :focus-visible) .meterDetails {
-  display: grid;
-}
-.meterDetails .fig {
-  text-align: right;
-}
-.meterDetails small {
-  grid-column: 1 / -1;
-  color: var(--t2);
-  font-size: var(--f11);
-}
-.solidBar {
-  position: relative;
-  width: 72px;
-  height: 4px;
-  background: var(--s3);
-  border-radius: var(--pill);
-}
-.solidBar i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--t2);
-  transition: width var(--t-panel) var(--soft);
-}
-.meterDetails > .solidBar:nth-child(2) i {
-  background: var(--quota, var(--t2));
-}
-.solidBar .mark {
-  position: absolute;
-  top: -2px;
-  bottom: -2px;
-  width: 1px;
-  background: var(--t1);
 }
 /* The rail's usage: a solid bar per plan, its fill scaled by transform from the left. */
 .rail .railBar {
@@ -1430,7 +1455,7 @@ footer[inert] {
   footer > :first-child {
     padding-left: var(--cz-in);
   }
-  footer > :last-child {
+  footer > :last-child:not(.footMeters) {
     padding-right: var(--cz-in);
   }
   footer .branch .truncate {
