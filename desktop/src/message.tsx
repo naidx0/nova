@@ -79,6 +79,9 @@ export function Toasts({ theme }: { theme: "light" | "dark" }) {
 }
 // A web link in a reply opens in the app's Browser tool: the window itself never navigates.
 export const Follow = createContext<(url: string) => void>(() => {});
+// The open project's files, so inline code in a message that names one of them opens it in Files.
+export type ProjectFileList = { list: string[]; open: (path: string) => void };
+export const ProjectFiles = createContext<ProjectFileList | null>(null);
 const nearby = /^(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|(?:\d{1,3}\.){3}\d{1,3}|[\w-]+\.(?:local|localhost))(?::\d+)?(?:[/?#]|$)/i;
 // What a person types in the address bar, as the page to load: a bare port or a machine on this network is plain
 // HTTP, anything else HTTPS. A typed scheme is kept.

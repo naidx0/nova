@@ -1,9 +1,13 @@
-import { memo, useContext, useMemo, useRef, useState } from "react";
+import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
 import { Check, Copy } from "./icons";
-import { Follow, Pending, Visual, visualFence } from "./message";
+import { Follow, Pending, ProjectFiles, Visual, visualFence, type ProjectFileList } from "./message";
 import { reasons, titleOf } from "./inline_ui";
+import { resolveFileRef } from "./file_ref";
+// Code inside a fenced or indented block is code to read, and code inside a link belongs to the link: neither is a
+// file chip.
+const PlainCode = createContext(false);
 function Code({ children }: React.PropsWithChildren) {
   const ref = useRef<HTMLPreElement>(null);
   const [copied, set] = useState(false);
@@ -19,7 +23,9 @@ function Code({ children }: React.PropsWithChildren) {
       >
         {copied ? <Check /> : <Copy />}
       </button>
-      <pre ref={ref}>{children}</pre>
+      <pre ref={ref}>
+        <PlainCode.Provider value>{children}</PlainCode.Provider>
+      </pre>
     </div>
   );
 }
@@ -35,13 +41,30 @@ function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }
         if (/^https?:\/\//i.test(href)) follow(href);
       }}
     >
-      {children}
+      <PlainCode.Provider value>{children}</PlainCode.Provider>
     </a>
   );
+}
+// Inline code that names one of the project's files opens it in Files; anything else stays plain code.
+export function FileCode({ text, files }: { text: string; files: ProjectFileList }) {
+  const hit = resolveFileRef(text, files.list);
+  if (!hit) return <code>{text}</code>;
+  return (
+    <button type="button" className="fileRef" title={"Open " + hit.path} onClick={() => files.open(hit.path)}>
+      <code>{text}</code>
+    </button>
+  );
+}
+function InlineCode({ className, children }: React.PropsWithChildren<{ className?: string }>) {
+  const plain = useContext(PlainCode),
+    files = useContext(ProjectFiles);
+  if (plain || !files || typeof children !== "string") return <code className={className}>{children}</code>;
+  return <FileCode text={children} files={files} />;
 }
 const plugins = [gfm],
   components = {
     pre: Code,
+    code: InlineCode,
     a: Link,
     img: ({ alt }: { alt?: string }) => <span>{alt}</span>,
   };

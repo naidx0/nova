@@ -1725,6 +1725,26 @@ article :not(pre) > code {
   font-size: 0.86em;
   box-shadow: inset 0 0 0 1px var(--line);
 }
+/* Inline code that names a project file: the same chip, and it opens the file. Hover lifts its edge to the link
+   colour so it reads as something to press without a box at rest. */
+article .fileRef {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  vertical-align: baseline;
+}
+article .fileRef:not(:disabled):hover {
+  background: none;
+  color: inherit;
+}
+article .fileRef:hover > code {
+  background: var(--s2);
+  box-shadow: inset 0 0 0 1px var(--plan);
+}
 .code {
   margin: 14px 0;
   padding: 14px 16px;

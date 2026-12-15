@@ -118,6 +118,7 @@ import {
   duration,
   loadMarkdown,
   Follow,
+  ProjectFiles,
   notify,
   toastTime,
   Toasts,
@@ -274,6 +275,17 @@ export type RowState = "NeedsYou" | "Working" | "Waiting" | "Failed" | "Stopped"
 // A thread row's corner state, derived on every draw and never stored: Needs you, then Working or Waiting from the
 // live run, then Failed, Stopped or Done while the thread last changed after the person last saw it (the open thread
 // is seen), else Idle, which shows only how long ago it last moved. Opened Done threads are not settled for the person.
+// When the chat lists files, as the key of one read: a thread's own folder, or the project while Search or an @
+// mention picks a file. A thread with no folder has no files to list. The key moves with the folder, a picker
+// opening and the count of changed files, so a new file shows up without rereading on every step.
+export function fileListing(o: { thread?: string; workspace?: string; project?: string; picking: boolean; changed: number }) {
+  if (o.workspace === "" || !(o.workspace || (o.picking && (o.thread || o.project)))) return null;
+  return JSON.stringify([o.thread, o.workspace, o.project, o.picking, o.changed]);
+}
+// A reread that lists the same files keeps the list it had, so what is built from it is built once.
+export function steadyList(last: string[] | undefined, next: string[] | undefined) {
+  return last && next && last.length === next.length && last.every((f, i) => f === next[i]) ? last : next;
+}
 export function rowState(t: { status: string; last_at_ms?: number }, needs: boolean, seenAt = 0, open = false): RowState {
   if (needs) return "NeedsYou";
   if (t.status === "Working" || t.status === "Waiting") return t.status;
@@ -1243,12 +1255,20 @@ function App() {
   const after = text.slice(caret ?? text.length);
   const mention = before.match(/(?:^|\s)([@/])([^\s]*)$/);
   const slash = mention?.[1] === "/";
-  const files = useQuery<string[]>(
-    (popup === "Search" || mention?.[1] === "@") && (thread || scope.project)
-      ? "files"
-      : "",
-    scope,
-    rev,
+  // An open thread keeps its folder's files listed, so a file a message names opens in Files. The list is read again
+  // when its key moves, never on the global revision, which ticks on every event of a live run.
+  const listing = fileListing({
+    thread, workspace: current?.workspace, project: scope.project,
+    picking: popup === "Search" || mention?.[1] === "@", changed: changes.data?.length ?? 0,
+  });
+  const listed = useRef({ key: "", n: 0 });
+  if (listing && listed.current.key !== listing) listed.current = { key: listing, n: listed.current.n + 1 };
+  const files = useQuery<string[]>(listing ? "files" : "", scope, listed.current.n);
+  const fileList = useRef<string[]>(undefined);
+  fileList.current = steadyList(fileList.current, files.data);
+  const projectFiles = useMemo(
+    () => (fileList.current ? { list: fileList.current, open: (name: string) => open({ tool: "Files", name }) } : null),
+    [fileList.current],
   );
   const messages: Data[] = detail.data?.messages || [];
   const edits = useQuery<{ id: number; files: Change[] }[]>(
@@ -2047,6 +2067,7 @@ function App() {
   return (
     <ConnectContext.Provider value={link}>
     <Follow.Provider value={followLink}>
+    <ProjectFiles.Provider value={projectFiles}>
     <div
       className="shell"
       onPointerDown={(e) => {
@@ -2995,6 +3016,7 @@ function App() {
         </div>
       )}
     </div>
+    </ProjectFiles.Provider>
     </Follow.Provider>
     </ConnectContext.Provider>
   );
