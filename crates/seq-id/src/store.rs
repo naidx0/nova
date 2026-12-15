@@ -37,6 +37,7 @@ fn machine_of(r: &rusqlite::Row) -> rusqlite::Result<Machine> {
         attested_at: r.get(4)?,
         added_at: r.get(5)?,
         circle: r.get(6)?,
+        relay_hint: r.get(7)?,
     })
 }
 
@@ -76,6 +77,16 @@ impl SqliteStore {
         .map_err(|e| e.to_string())?;
         // Old files predate the circle column; a fresh file already has it, so a duplicate-column answer is fine.
         let _ = conn.execute("ALTER TABLE machines ADD COLUMN circle TEXT", []);
+        if !conn
+            .column_exists(None, "machines", "relay_hint")
+            .map_err(e)?
+        {
+            conn.execute(
+                "ALTER TABLE machines ADD COLUMN relay_hint INTEGER NOT NULL DEFAULT 0",
+                [],
+            )
+            .map_err(e)?;
+        }
         Ok(SqliteStore { conn })
     }
 }
@@ -181,14 +192,25 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    fn delete_machine_sessions(&self, person_id: &str, key: &KeyId) -> Result<(), String> {
-        self.conn
+    fn revoke_machine(&self, person_id: &str, key: &KeyId) -> Result<bool, String> {
+        let tx = self.conn.unchecked_transaction().map_err(e)?;
+        let key = key.to_hex();
+        let revoked = tx
             .execute(
-                "DELETE FROM sessions WHERE person_id=?1 AND machine=?2",
-                params![person_id, key.to_hex()],
+                "UPDATE machines SET state='revoked' WHERE person_id=?1 AND key=?2 AND state='active'",
+                params![person_id, key],
             )
             .map_err(e)?;
-        Ok(())
+        if revoked == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM sessions WHERE person_id=?1 AND machine=?2",
+            params![person_id, key],
+        )
+        .map_err(e)?;
+        tx.commit().map_err(e)?;
+        Ok(true)
     }
 
     fn put_machine(&self, m: &Machine) -> Result<(), String> {
@@ -215,7 +237,7 @@ impl Store for SqliteStore {
     fn machine(&self, person_id: &str, key: &KeyId) -> Result<Option<Machine>, String> {
         self.conn
             .query_row(
-                "SELECT key, person_id, name, state, attested_at, added_at, circle
+                "SELECT key, person_id, name, state, attested_at, added_at, circle, relay_hint
                  FROM machines WHERE person_id=?1 AND key=?2",
                 params![person_id, key.to_hex()],
                 machine_of,
@@ -228,8 +250,8 @@ impl Store for SqliteStore {
         let mut st = self
             .conn
             .prepare(
-                "SELECT key, person_id, name, state, attested_at, added_at, circle
-                 FROM machines WHERE person_id=?1 ORDER BY added_at, key",
+                "SELECT key, person_id, name, state, attested_at, added_at, circle, relay_hint
+                 FROM machines WHERE person_id=?1 ORDER BY rowid",
             )
             .map_err(e)?;
         let rows = st
@@ -252,6 +274,11 @@ impl Store for SqliteStore {
                 params![person_id, key.to_hex(), state_name(state)],
             )
             .map_err(e)?;
+        Ok(())
+    }
+
+    fn set_relay(&self, person_id: &str, key: &KeyId, hint: u8) -> Result<(), String> {
+        self.conn.execute("UPDATE machines SET relay_hint=?3 WHERE person_id=?1 AND key=?2 AND state='active'",params![person_id,key.to_hex(),hint]).map_err(e)?;
         Ok(())
     }
 

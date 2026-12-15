@@ -34,7 +34,7 @@ test("new findings fail", () => {
 
 // main() through fake tools: it reads the real scripts/deps-baseline.txt, so a stale entry there shows here.
 const clean = { output: "advisories ok\n", status: 0 };
-const isNative = (args) => args.join(" ").includes("--manifest-path native/Cargo.toml");
+const isBridge = (args) => args.join(" ").includes("--manifest-path crates/seq-bridge/Cargo.toml");
 function check(deny) {
   const errors = [];
   const logs = [];
@@ -51,27 +51,27 @@ function check(deny) {
 
 test("both workspaces clean exit 0", () => {
   const calls = [];
-  const result = check((args) => { calls.push(isNative(args)); return clean; });
+  const result = check((args) => { calls.push(isBridge(args)); return clean; });
   assert.deepEqual(calls, [false, true]);
   assert.deepEqual(result, { exitCode: 0, errors: "", logs: "" });
 });
 
 test("an advisory the old baseline listed is a finding now", () => {
-  const result = check((args) => (isNative(args) ? clean : { output: "error[vulnerability] RUSTSEC-2026-0384: tokio\n", status: 1 }));
+  const result = check((args) => (isBridge(args) ? clean : { output: "error[vulnerability] RUSTSEC-2026-0384: tokio\n", status: 1 }));
   assert.equal(result.exitCode, 1);
   assert.match(result.errors, /advisory RUSTSEC-2026-0384/);
 });
 
-test("a native-only advisory is reported", () => {
-  const result = check((args) => (isNative(args) ? { output: "error[unmaintained] RUSTSEC-2026-9998: native dep\n", status: 1 } : clean));
+test("a bridge-only advisory is reported", () => {
+  const result = check((args) => (isBridge(args) ? { output: "error[unmaintained] RUSTSEC-2026-9998: bridge dep\n", status: 1 } : clean));
   assert.equal(result.exitCode, 1);
   assert.match(result.errors, /advisory RUSTSEC-2026-9998/);
 });
 
 test("a cargo deny failure that names no advisory fails", () => {
-  const result = check((args) => (isNative(args) ? { output: "error: failed to parse deny.toml\n", status: 1 } : clean));
+  const result = check((args) => (isBridge(args) ? { output: "error: failed to parse deny.toml\n", status: 1 } : clean));
   assert.equal(result.exitCode, 1);
-  assert.match(result.errors, /native workspace\) failed without naming an advisory:\nerror: failed to parse deny.toml/);
+  assert.match(result.errors, /bridge workspace\) failed without naming an advisory:\nerror: failed to parse deny.toml/);
 });
 
 test("a missing cargo-deny still reads as SKIP", () => {

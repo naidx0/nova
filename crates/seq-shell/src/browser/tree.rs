@@ -119,7 +119,7 @@ impl Drop for Tree {
 
 /// Windows: a job object whose processes end when its handle closes, so a dropped tree ends too.
 #[cfg(windows)]
-mod win {
+pub(super) mod win {
     use std::io;
     use tokio::process::Child;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -139,6 +139,23 @@ mod win {
     // The handle is only passed to the job functions, which any thread may call.
     unsafe impl Send for Job {}
     unsafe impl Sync for Job {}
+
+    /// A test can exit between creating a suspended child and assigning its per-command job.
+    /// The outer job is inherited at creation. Only this process holds its kill-on-close handle.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn contain_test_children() {
+        use std::sync::OnceLock;
+        use windows::Win32::System::Threading::GetCurrentProcess;
+
+        static JOB: OnceLock<Job> = OnceLock::new();
+        JOB.get_or_init(|| {
+            let job = Job::new().expect("create the test process job");
+            // SAFETY: the job is live and the pseudo-handle refers to this test process.
+            unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) }
+                .expect("contain the test process before it launches children");
+            job
+        });
+    }
 
     impl Job {
         pub fn new() -> io::Result<Job> {
@@ -220,4 +237,55 @@ mod win {
             Err(io::Error::other("could not run the browser it started"))
         }
     }
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn a_test_app_reaps_a_child_even_before_its_job_is_assigned() {
+    use std::os::windows::process::CommandExt;
+    use std::sync::Arc;
+    use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+
+    const NAME: &str = "browser::tree::a_test_app_reaps_a_child_even_before_its_job_is_assigned";
+    const DIR: &str = "NOVA_TEST_SUSPENDED_CHILD_DIR";
+    let exe = std::env::current_exe().unwrap();
+    if let Some(dir) = std::env::var_os(DIR) {
+        let dir = std::path::PathBuf::from(dir);
+        let (hub, _asks) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
+        let _live = crate::live::Live::new_in(
+            Arc::new(sequence_core::sync::Mutex::new(
+                sequence_core::Store::memory_db().unwrap(),
+            )),
+            hub,
+            Arc::default(),
+            dir.join("approvals.sock"),
+            dir.join("no-seqd.exe"),
+            Arc::new(crate::NoEvents),
+            dir.join("data"),
+            dir.join("home"),
+            Box::new(Vec::new),
+        );
+        // process-wrap creates Git and fake CLIs suspended, then assigns their job and resumes them.
+        let mut pending = std::process::Command::new(exe)
+            .arg("--list")
+            .creation_flags(CREATE_NO_WINDOW.0 | CREATE_SUSPENDED.0)
+            .spawn()
+            .unwrap();
+        assert!(pending.try_wait().unwrap().is_none());
+        std::process::exit(42);
+    }
+
+    // An outer job counts survivors and cleans up even when this assertion fails.
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new(exe);
+    cmd.args([NAME, "--exact"]).env(DIR, dir.path());
+    sequence_core::process::hide_console_tokio(&mut cmd);
+    let mut tree = Tree::spawn(&mut cmd).unwrap();
+    assert_eq!(tree.child.wait().await.unwrap().code(), Some(42));
+    let until = Instant::now() + Duration::from_secs(2);
+    while tree.alive() && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!tree.alive(), "a suspended child survived the test app");
 }

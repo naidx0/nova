@@ -13,7 +13,7 @@ import { ROOT, CODEMAP, listFiles, unitsFromFiles, parseCodemap, problems, rende
 
 // The folders whose contents are units. Named here as literals and walked below, so `verify touched` (which selects a script test that
 // walks a folder for any change under it) runs this test when a crate, a Rust module or a UI file is added.
-const WALKED = ["crates/", "native/app/src/", "scripts/"];
+const WALKED = ["crates/", "desktop/src/", "scripts/"];
 const realText = () => fs.readFileSync(path.join(ROOT, CODEMAP), "utf8");
 
 test("every crate, module, UI file and script in the tree is in docs/CODEMAP.md with a purpose, and no row names nothing", () => {

@@ -1,6 +1,6 @@
 //! A panic in one run is to end that run only, so nothing it held may break the runs after it.
 //!
-//! Locks: every crate under `crates/` or `native/` whose product code depends on sequence-core takes `Mutex`, `RwLock`
+//! Locks: every crate under `crates/` whose product code depends on sequence-core takes `Mutex`, `RwLock`
 //! and `Condvar` from `sequence_core::sync` (crates/core/src/sync.rs), never from `std::sync`. std's locks poison: a
 //! panic while one is held makes every later `.lock().unwrap()` (or `Condvar::wait`) on it panic too, in every run,
 //! until the app restarts. The crate set comes from each Cargo.toml: core itself, and each crate that names it under
@@ -21,12 +21,12 @@ fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Crates under `crates/` and `native/` (repo-relative) whose Cargo.toml names sequence-core as its own package or
+/// Crates under `crates/` (repo-relative) whose Cargo.toml names sequence-core as its own package or
 /// under a `dependencies` table (`[dependencies]`, `[target.'..'.dependencies]`), not `[dev-dependencies]` or
 /// `[build-dependencies]`: only those can name it in their src.
 fn subject_crates(root: &Path) -> Vec<String> {
     let mut out = vec![];
-    let dirs = ["crates", "native"]
+    let dirs = ["crates"]
         .iter()
         .filter_map(|d| std::fs::read_dir(root.join(d)).ok().map(|rd| (d, rd)));
     for (d, e) in dirs.flat_map(|(d, rd)| rd.flatten().map(move |e| (d, e))) {
@@ -304,7 +304,7 @@ fn the_crate_set_is_read_from_the_cargo_files() {
         "crates/seq-mcp",
         "crates/seq-providers",
         "crates/seq-shell",
-        "native/data",
+        "crates/seq-bridge",
     ] {
         assert!(
             crates.contains(&c.to_string()),
@@ -317,7 +317,7 @@ fn the_crate_set_is_read_from_the_cargo_files() {
         "crates/seq-guards",
         "crates/seq-relay",
         "crates/seq-usage",
-        "native/scenes",
+        "desktop",
     ] {
         assert!(!crates.contains(&c.to_string()), "{c} in {crates:?}");
     }

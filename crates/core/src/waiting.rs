@@ -24,8 +24,8 @@ const FINDINGS: &str = "FROM automation_runs r WHERE r.status='failed' AND r.end
      AND r.id=(SELECT max(x.id) FROM automation_runs x WHERE x.project=r.project AND x.automation_id=r.automation_id \
                AND x.status IN ('completed','failed','stopped')) \
      AND EXISTS(SELECT 1 FROM control_items c WHERE c.project=r.project AND c.id=r.automation_id AND c.kind='automation')";
-/// A finished side thread that still has its worktree: its work was neither merged nor discarded.
-const MERGES: &str = "FROM threads WHERE status='done' AND worktree<>''";
+/// A finished or stopped side thread that still has its worktree: its work was neither merged nor discarded.
+const MERGES: &str = "FROM threads WHERE status IN ('done','stopped') AND worktree<>''";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct Waiting {
@@ -1023,6 +1023,15 @@ mod tests {
         s.end_thread_worktree(side).unwrap();
         assert_eq!(merge(&s), None);
         assert_eq!(s.waiting(T0).unwrap().merges, 0);
+    }
+
+    /// A side thread the person stopped keeps its worktree's work: it still waits to be merged or discarded (lane K2).
+    #[test]
+    fn a_stopped_side_thread_with_a_worktree_still_waits_to_merge() {
+        let s = Store::memory_db().unwrap();
+        let (_, side) = full_with_asks(&s);
+        s.set_status(side, "stopped").unwrap();
+        assert_eq!(s.waiting(T0).unwrap().merges, 1);
     }
 
     #[test]

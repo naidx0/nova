@@ -79,6 +79,27 @@ pub struct ThreadOutputs {
     pub earlier: Vec<ThreadOutput>,
 }
 
+/// How much of an artifact's text, in characters, the library keeps for its card's preview.
+pub const OUTPUT_PEEK: usize = 600;
+
+/// One artifact in the library (every thread's): its newest version, its thread, who made it and when, and the start
+/// of its text ([`OUTPUT_PEEK`] characters) for its card.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Output {
+    pub artifact_id: i64,
+    pub thread_id: i64,
+    pub thread_title: String,
+    pub key: String,
+    pub title: String,
+    pub kind: String,
+    pub language: String,
+    pub version: i64,
+    /// As [`ThreadOutput::by`].
+    pub by: String,
+    pub at: i64,
+    pub peek: String,
+}
+
 /// One bounded page of artifact metadata, newest first. `next_before_id` is absent at the end.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ArtifactMetaPage {
@@ -293,7 +314,7 @@ fn language_name(l: &str) -> &str {
 /// Widget kinds the harness `show` tool renders in the chat (app/ui/src/widgets.tsx, shapes in genui.ts). `page` (wave 11)
 /// is a whole page made of the other kinds plus heading, text and a view-only filter (app/ui/src/pages.ts): the app shows it as
 /// a card that opens in the pane, with versions.
-pub const SHOW_KINDS: [&str; 13] = [
+pub const SHOW_KINDS: [&str; 14] = [
     "stats",
     "table",
     "explorer",
@@ -313,6 +334,9 @@ pub const SHOW_KINDS: [&str; 13] = [
     "voice_start",
     // An interactive setting card or quote in the chat: renders live toggles/pickers bound to Settings.
     "setting",
+    // A small visual inside the reply (`{v: 1, title, html, height?}`): the app compiles the markup to its HTML and SVG
+    // subset and draws it in a sandboxed frame; a fence written `nova-ui` in the reply is the same card.
+    "inline",
 ];
 
 /// Fixed setting keys a `show {kind: "setting"}` card may reference, alongside `tool.<slug>` connector switches.
@@ -608,9 +632,41 @@ pub const TREND_MAX: usize = 120;
 /// The most bars one compare card draws.
 pub const COMPARE_MAX: usize = 8;
 
+/// An `inline` card (`{v: 1, title, html, height?}`): its title and markup in UTF-8 bytes, and its height hint in CSS
+/// pixels. The app compiles the markup to its visual subset and shows anything outside it as source.
+pub const INLINE_TITLE_MAX: usize = 120;
+pub const INLINE_HTML_MAX: usize = 32 * 1024;
+pub const INLINE_HEIGHT: std::ops::RangeInclusive<u64> = 80..=2000;
+
 /// The most columns and rows one rows card draws.
 pub const ROWS_COLS: usize = 5;
 pub const ROWS_MAX: usize = 8;
+
+/// An `inline` card's envelope: exactly `v: 1`, `title`, `html` and an optional `height`, within their limits. It takes
+/// no action, URL or anything else; what the markup may hold is the app's compiler's to say.
+fn check_inline(data: &serde_json::Value) -> Result<(), String> {
+    let shape = "an inline widget needs exactly {v: 1, title: string (1 to 120 bytes), html: string (at most 32 KiB), height?: integer 80 to 2000}";
+    let obj = data.as_object().ok_or(shape)?;
+    let title = data["title"].as_str().map(str::trim).unwrap_or_default();
+    let html = data["html"].as_str().unwrap_or_default();
+    let ok = obj
+        .keys()
+        .all(|k| matches!(k.as_str(), "v" | "title" | "html" | "height"))
+        && data["v"].as_u64() == Some(1)
+        && !title.is_empty()
+        && title.len() <= INLINE_TITLE_MAX
+        && !html.trim().is_empty()
+        && html.len() <= INLINE_HTML_MAX
+        && (data["height"].is_null()
+            || data["height"]
+                .as_u64()
+                .is_some_and(|h| INLINE_HEIGHT.contains(&h)));
+    if ok {
+        Ok(())
+    } else {
+        Err(shape.into())
+    }
+}
 
 /// Check one `show` tool call against the shape its card reads (the same checks as genui.ts `widgetValid`), so a
 /// card that could not be drawn is refused with a reason the agent can fix instead of reaching the chat.
@@ -642,6 +698,9 @@ pub fn check_widget_in(
     }
     if !data.is_object() {
         return Err("widget data must be a JSON object".into());
+    }
+    if kind == "inline" {
+        return check_inline(data);
     }
     if !matches!(kind, "page" | "voice_start" | "setting") && !data["action"].is_null() {
         check_action(&data["action"], thread)?;
@@ -1025,6 +1084,55 @@ mod tests {
         ];
         for (k, d) in &bad {
             assert!(check_widget(k, d).is_err(), "{k} {d}");
+        }
+    }
+
+    #[test]
+    fn an_inline_card_is_checked_by_its_envelope_and_carries_no_action() {
+        use serde_json::json;
+        let ok = json!({"v": 1, "title": "Latency", "html": "<section><strong>84 ms</strong></section>", "height": 112});
+        assert_eq!(check_widget("inline", &ok), Ok(()));
+        assert_eq!(
+            check_widget(
+                "inline",
+                &json!({"v": 1, "title": "Latency", "html": "<p>x</p>"})
+            ),
+            Ok(())
+        );
+        assert!(
+            !PAGE_BLOCKS.contains(&"inline"),
+            "a visual is a reply's, never a page block"
+        );
+        let title = "\u{e9}".repeat(INLINE_TITLE_MAX / 2);
+        assert_eq!(
+            check_widget(
+                "inline",
+                &json!({"v": 1, "title": title, "html": "<p>x</p>"})
+            ),
+            Ok(()),
+            "the title limit counts bytes, and the limit itself is allowed"
+        );
+        let html = "x".repeat(INLINE_HTML_MAX);
+        assert_eq!(
+            check_widget("inline", &json!({"v": 1, "title": "t", "html": html})),
+            Ok(())
+        );
+        let bad = [
+            json!({"v": 1, "title": "t", "html": "<p>x</p>", "action": {"label": "Go", "say": "go"}}),
+            json!({"v": 1, "title": "t", "html": "<p>x</p>", "url": "https://example.com"}),
+            json!({"v": 2, "title": "t", "html": "<p>x</p>"}),
+            json!({"title": "t", "html": "<p>x</p>"}),
+            json!({"v": 1, "title": "  ", "html": "<p>x</p>"}),
+            json!({"v": 1, "title": "\u{e9}".repeat(INLINE_TITLE_MAX / 2 + 1), "html": "<p>x</p>"}),
+            json!({"v": 1, "title": "t", "html": "x".repeat(INLINE_HTML_MAX + 1)}),
+            json!({"v": 1, "title": "t", "html": " "}),
+            json!({"v": 1, "title": "t", "html": "<p>x</p>", "height": 79}),
+            json!({"v": 1, "title": "t", "html": "<p>x</p>", "height": 2001}),
+            json!({"v": 1, "title": "t", "html": "<p>x</p>", "height": 120.5}),
+            json!([1]),
+        ];
+        for d in &bad {
+            assert!(check_widget("inline", d).is_err(), "{d}");
         }
     }
 

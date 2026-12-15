@@ -63,6 +63,7 @@ pub struct BoundedOutput {
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    /// Cut short: the deadline passed, or the caller stopped it ([`run_bounded_until`]).
     pub timed_out: bool,
     /// Output reached `max_out` and the command was stopped.
     pub truncated: bool,
@@ -153,10 +154,31 @@ pub fn run_bounded(
 
 /// [`run_bounded`], with `input` (when given) written to the command's stdin, which is then closed.
 pub fn run_bounded_input(
+    command: std::process::Command,
+    input: Option<&[u8]>,
+    timeout: std::time::Duration,
+    max_out: usize,
+) -> std::io::Result<BoundedOutput> {
+    run(command, input, timeout, max_out, None)
+}
+
+/// [`run_bounded`], stopped with everything it started once `stop` is set, as at its deadline: a read whose asker is
+/// gone leaves nothing running (on Windows a folder a command runs in cannot be deleted).
+pub fn run_bounded_until(
+    command: std::process::Command,
+    timeout: std::time::Duration,
+    max_out: usize,
+    stop: &std::sync::atomic::AtomicBool,
+) -> std::io::Result<BoundedOutput> {
+    run(command, None, timeout, max_out, Some(stop))
+}
+
+fn run(
     mut command: std::process::Command,
     input: Option<&[u8]>,
     timeout: std::time::Duration,
     max_out: usize,
+    stop: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::io::Result<BoundedOutput> {
     use crate::sync::Mutex;
     use process_wrap::std::CommandWrap;
@@ -248,7 +270,8 @@ pub fn run_bounded_input(
                 break;
             }
         }
-        if out.truncated || start.elapsed() >= timeout {
+        let stopped = stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
+        if out.truncated || stopped || start.elapsed() >= timeout {
             out.timed_out = !out.truncated;
             let _ = child.start_kill();
             if !exited {
@@ -263,7 +286,7 @@ pub fn run_bounded_input(
         let mut wait = timeout.saturating_sub(start.elapsed());
         if let Some(drained) = gone_at {
             wait = wait.min(GONE_DRAIN.saturating_sub(drained.elapsed()));
-        } else if exited || poll {
+        } else if exited || poll || stop.is_some() {
             wait = wait.min(TICK);
         }
         match rx.recv_timeout(wait) {

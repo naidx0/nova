@@ -70,35 +70,8 @@ fn nightly_tests_exist() {
         "verify rust (the nightly) runs the workspace under the nightly profile"
     );
 
-    // The native workspace leaves its test programs that take the screen to the nightly, by binary id.
-    let native = std::fs::read_to_string(root.join("native/.config/nextest.toml")).unwrap();
-    let ids: Vec<&str> = native
-        .lines()
-        .filter(|l| l.trim_start().starts_with("default-filter") && l.contains("not "))
-        .flat_map(|l| l.split("binary_id(").skip(1))
-        .filter_map(|s| s.split(')').next())
-        .collect();
-    assert!(!ids.is_empty(), "read the native default-filter");
-    for id in ids {
-        let (pkg, bin) = id.split_once("::").expect("package::binary");
-        let dir = match pkg {
-            "sequence" => "native/app",
-            _ => panic!("{pkg}: add its directory here"),
-        };
-        let manifest = std::fs::read_to_string(root.join(dir).join("Cargo.toml")).unwrap();
-        assert!(
-            manifest.contains(&format!("name = \"{bin}\"")),
-            "{id} is a [[test]] of {dir}/Cargo.toml"
-        );
-    }
-    assert!(
-        native.contains("[profile.nightly]\ndefault-filter = 'all()'"),
-        "the native nightly profile runs every test"
-    );
-    assert!(
-        verify.contains(
-            r#""--manifest-path", "native/Cargo.toml", "--workspace", "--profile", "nightly""#
-        ),
-        "the nightly runs the native workspace under its nightly profile"
-    );
+    let manifest = std::fs::read_to_string(root.join("desktop/package.json")).unwrap();
+    assert!(manifest.contains("test/capture.mjs") && manifest.contains("test/*.test.tsx"));
+    assert!(root.join("desktop/test/capture.mjs").is_file());
+    assert!(verify.contains("desktop-check.mjs"));
 }

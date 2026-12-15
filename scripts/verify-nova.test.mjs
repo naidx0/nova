@@ -44,6 +44,48 @@ test("the world runs the fake ACP agent as Antigravity, so the picker can hand a
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test("a script that names $FIXTURE gets folders, a bare repository with fake gh rows and gh, all in the run's temp", () => {
+  const base = tmp("fixture");
+  const run = { world: path.join(base, "world"), evidence: path.join(base, "evidence") };
+  const script = path.join(base, "script.txt");
+  fs.writeFileSync(script, "workbench\npick folder $FIXTURE/notes\ntype $FIXTURE/atlas.git\nquit\n");
+  const env = vn.makeWorld(run, { env: [] }, script);
+  const f = path.join(run.world, "tmp", "fixture");
+  const steps = fs.readFileSync(path.join(run.evidence, "script.txt"), "utf8");
+  assert.ok(steps.includes(`pick folder ${f}/notes`) && steps.includes(`type ${f}/atlas.git`), "the driver reads the filled path");
+  assert.ok(!steps.includes("$FIXTURE"));
+  for (const d of ["notes", "drafts", "code"]) assert.ok(fs.statSync(path.join(f, d)).isDirectory(), d);
+  // Cloned the way the app's Clone sheet does: no network, a README and the fake gh's rows for the PRs station.
+  const out = path.join(base, "atlas");
+  assert.equal(spawnSync("git", ["clone", "-q", path.join(f, "atlas.git"), out], { windowsHide: true }).status, 0);
+  assert.ok(fs.existsSync(path.join(out, "README.md")));
+  assert.equal(fs.readFileSync(path.join(out, ".fake-gh", "auth"), "utf8").trim(), "ok");
+  assert.ok(JSON.parse(fs.readFileSync(path.join(out, ".fake-gh", "pr-list.json"), "utf8")).length > 0);
+  if (process.platform !== "win32") assert.match(fs.readlinkSync(path.join(run.world, "bin", "gh")), /fake-gh$/, "gh is the fake, on the world's PATH");
+  if (process.platform !== "win32") {
+    // The app's git holds a clone long enough for the Clone sheet's Cloning step to be drawn, then clones for real.
+    const at = Date.now();
+    const held = path.join(base, "held");
+    assert.equal(spawnSync("git", ["clone", "-q", path.join(f, "atlas.git"), held], { env: { PATH: env.PATH, FAKE_GIT_CLONE_S: "1", HOME: base }, windowsHide: true }).status, 0);
+    assert.ok(Date.now() - at >= 1000, "clone is held");
+    assert.ok(fs.existsSync(path.join(held, "README.md")), "and still clones");
+  }
+  const git = spawnSync("git", ["--version"], { env: { PATH: env.PATH }, windowsHide: true });
+  assert.equal(git.status, 0, "git is on the app's PATH, to clone and make worktrees");
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test("control: a script that never names $FIXTURE gets no fixture and no gh", () => {
+  const base = tmp("nofixture");
+  const run = { world: path.join(base, "world"), evidence: path.join(base, "evidence") };
+  const script = path.join(base, "script.txt");
+  fs.writeFileSync(script, "quit\n");
+  vn.makeWorld(run, { env: [] }, script);
+  assert.ok(!fs.existsSync(path.join(run.world, "tmp", "fixture")));
+  assert.ok(!fs.existsSync(path.join(run.world, "bin", process.platform === "win32" ? "gh.cmd" : "gh")));
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test("evidence that names this computer is caught, in any case and any text file", () => {
   assert.ok(vn.realNames().some((n) => n.toLowerCase() === host.toLowerCase()), "this computer's host name is one of its real names");
   const dir = tmp("evidence");
@@ -95,17 +137,46 @@ test("control: a shot 500 ms or more after the last change passes, and a pinned 
   assert.deepEqual(vn.unsettledShots("clock 0\npress sb-toggle\nclock 48\nshot d\nclock off\nwait 500\nshot e\n"), []);
 });
 
-test("every step the driver parses is classed for the shot check, and only those", () => {
-  const src = fs.readFileSync(path.join(REPO, "native", "app", "src", "script.rs"), "utf8");
-  const words = vn.driverSteps(src);
-  assert.ok(words.includes("click") && words.includes("shot"), `the driver's table is read: ${words}`);
-  assert.deepEqual(Object.keys(vn.STEP_CLASS).sort(), [...words].sort());
+// The driver now shoots generated tab, range and settings names as well as literal scene ids.
+function desktopScenes(src) {
+  const scenes = [...src.matchAll(/await snap\("([\w-]+)"\)/g)].map(m => m[1]);
+  const values = (variable) => {
+    const list = src.match(new RegExp('for \\(const ' + variable + ' of \\[([^\\]]+)\\]\\)'))[1];
+    return [...list.matchAll(/"([^"]+)"/g)].map(m => m[1]);
+  };
+  assert.match(src, /await snap\(tab\.toLowerCase\(\)\)/);
+  assert.match(src, /await snap\("usage-" \+ r\)/);
+  assert.equal([...src.matchAll(/await snap\(/g)].length, scenes.length + 2);
+  scenes.push(...values("tab").map(t => t.toLowerCase()), ...values("r").map(r => "usage-" + r));
+  const loops = [...src.matchAll(/^([ ]*)for \(const theme of \["light", "dark"\]\) \{([\s\S]*?)^\1\}/gm)];
+  assert.equal(loops.length, 5, "snap, toast, search, profile and settings each shoot both themes");
+  assert.match(loops[0][2], /name \+ "-" \+ theme \+ "\.png"/);
+  for (const [, , body] of loops.slice(1)) {
+    scenes.push(...[...body.matchAll(/"(\w[\w-]*)-" \+ theme \+ "\.png"/g)].map(m => m[1]));
+  }
+  assert.match(loops.at(-1)[2], /name\.split\(" "\)\[0\]\.toLowerCase\(\) \+ "-settings-" \+ theme \+ "\.png"/);
+  scenes.push(...values("name").map(n => n.split(" ")[0].toLowerCase() + "-settings"));
+  assert.equal(new Set(scenes).size, scenes.length, "duplicate scene id");
+  return scenes.sort();
+}
+
+test("the desktop driver captures the complete scene set in both themes and unknown legacy steps fail", () => {
+  const src = fs.readFileSync(path.join(REPO, "desktop", "test", "capture.mjs"), "utf8");
+  assert.deepEqual(desktopScenes(src), [
+    "activity", "approvals", "artifacts", "browser", "channel", "coding", "commands", "computers-settings",
+    "connectors", "control", "files", "general-settings", "keybinds-settings", "machines", "memory", "mentions",
+    "models", "new", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
+    "plugins", "profile", "providers-settings", "prs", "question", "routines", "search", "settings", "skills",
+    "toast", "traces", "usage", "usage-30d", "usage-90d",
+  ]);
+  assert.throws(() => desktopScenes(src.replace('["light", "dark"]', '["light"]')), /both themes/);
+  assert.throws(() => desktopScenes(src.replace('snap("files")', 'snap("browser")')), /duplicate scene/);
   assert.throws(() => vn.unsettledShots("teleport home\nwait 500\nshot a\n"), /teleport is not a step the driver knows/, "an unclassed step fails the check");
 });
 
-test("every script beside the skill and every pull request shot script waits before each shot", () => {
+test("every script beside the skill waits before each shot", () => {
   const root = REPO;
-  const files = [path.join(".claude", "skills", "verify-nova", "scripts"), path.join("tests", "fixtures", "shots")]
+  const files = [path.join(".claude", "skills", "verify-nova", "scripts")]
     .flatMap((d) => fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith(".txt")).map((f) => path.join(d, f)));
   assert.ok(files.length > 20, `the scripts are found (${files.length})`);
   const bad = files.flatMap((f) => vn.unsettledShots(fs.readFileSync(path.join(root, f), "utf8"), f).map((b) => b.why));

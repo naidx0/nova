@@ -10,6 +10,9 @@ pub mod page;
 mod tree;
 pub mod ws;
 
+#[cfg(all(windows, any(test, feature = "testing")))]
+pub(crate) use tree::win::contain_test_children;
+
 use attach::{BrowserSource, Yours};
 use chrome::ChromeDriver;
 use seq_mcp::browser::{BrowserAsk, BrowserOut, BrowserTool};

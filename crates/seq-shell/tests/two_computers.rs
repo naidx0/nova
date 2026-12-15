@@ -62,6 +62,8 @@ fn node_options() -> IrohOptions {
     IrohOptions {
         relays,
         bind: envv("SEQ_TWO_PC_BIND").and_then(|a| a.parse().ok()),
+        lan_discovery: false,
+        dns_discovery: false,
         redial_min: Duration::from_millis(100),
         redial_max: Duration::from_millis(800),
         relay_only: envv("SEQ_TWO_PC_RELAY_ONLY").is_some(),
@@ -149,6 +151,26 @@ fn handle_cmd(
                 .map_err(|e| e.to_string());
             reply(id, r);
         }
+        // Every Pilot on this computer (loopback floor: zero auto device stand-ins after a link).
+        "pilots" => {
+            let r = store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .teammates()
+                .map(|ts| json!({ "pilots": ts }))
+                .map_err(|e| e.to_string());
+            reply(id, r);
+        }
+        // Chat owner sets a member's mode; a guest/member machine must be denied (fail-closed approve).
+        "set_mode" => reply(
+            id,
+            peers.with(|m| {
+                let chat = v["chat"].as_str().unwrap_or_default();
+                let member = v["member"].as_str().unwrap_or_default();
+                let changes = m.set_mode(chat, member, Mode::Auto, now)?;
+                Ok(json!({ "changes": changes }))
+            }),
+        ),
         "key" => reply(id, peers.with(|m| Ok(json!({ "key": m.key().to_hex() })))),
         "status" => reply(id, peers.with(|m| Ok(json!({ "status": m.peers_status() })))),
         "sync" => reply(
@@ -616,7 +638,7 @@ fn node_main() -> ! {
         store.clone(),
         peers.clone(),
         Box::new(move |_: &Store| {
-            sequence_core::envapi::Roots::new(Some(&home), &[project.clone()], &[])
+            sequence_core::envapi::Roots::new(Some(&home), std::slice::from_ref(&project), &[])
         }),
     );
     say(&json!({ "ev": "ready" }));
@@ -1727,5 +1749,160 @@ fn pilots_reach_the_other_computer_and_edits_come_back() {
     );
     assert_eq!(get(&home, "ada")["sandbox"], "home-box");
     assert_eq!(get(&laptop, "ada")["sandbox"], "laptop-box");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Loopback floor (CK6 / T8): after a device link there are zero synthetic device Pilot rows; Scout keeps
+/// `pilot_uid`, instructions and model across computers; a guest/member cannot set an owner-scoped approve mode.
+#[test]
+fn loopback_floor_zero_device_pilots_scout_identity_guest_approve_denied() {
+    let _one = serial();
+    let (relay, _keep) = relay();
+    let env = relay_env(&relay);
+    let dir = root("v2-floor");
+
+    // --- zero fake device Pilot rows after link ---
+    let (mut home, mut laptop) = (
+        Proc::spawn("Home", &dir.join("home"), &refs(&env)),
+        Proc::spawn("Laptop", &dir.join("laptop"), &refs(&env)),
+    );
+    ready(&home);
+    ready(&laptop);
+    link(&home, &laptop);
+    let pilots_of = |p: &Proc| p.cmd(json!({ "cmd": "pilots" }))["pilots"].clone();
+    for p in [&home, &laptop] {
+        let list = pilots_of(p);
+        let rows = list.as_array().cloned().unwrap_or_default();
+        let device_rows: Vec<_> = rows
+            .iter()
+            .filter(|t| t.get("device").is_some_and(|d| !d.is_null()))
+            .cloned()
+            .collect();
+        assert!(
+            device_rows.is_empty(),
+            "{}: zero device Pilot rows after link, got {device_rows:?}\n{}",
+            p.name,
+            p.tail()
+        );
+    }
+
+    // --- Scout identity preserved across the link ---
+    const SCOUT_UID: &str = "0193a8b2-0000-7000-8000-0000000000a1";
+    home.json(json!({ "cmd": "pilot_put", "pilot": {
+        "id": "scout",
+        "name": "Scout",
+        "agent": "claude",
+        "model": "haiku",
+        "role": "watch",
+        "pilot_uid": SCOUT_UID,
+        "instructions": "Prefer loopback proofs over theater."
+    }}));
+    let get = |p: &Proc| p.cmd(json!({ "cmd": "pilot", "pilot_id": "scout" }))["pilot"].clone();
+    assert!(
+        wait(90, || get(&laptop)["name"] == "Scout"),
+        "laptop never got Scout:\nlaptop sync: {}\nhome sync: {}\n{}",
+        sync_of(&laptop),
+        sync_of(&home),
+        laptop.tail()
+    );
+    let remote = get(&laptop);
+    assert_eq!(
+        remote["pilot_uid"], SCOUT_UID,
+        "Scout pilot_uid must travel: {remote}"
+    );
+    assert_eq!(
+        remote["model"], "haiku",
+        "Scout model must travel: {remote}"
+    );
+    assert_eq!(
+        remote["instructions"], "Prefer loopback proofs over theater.",
+        "Scout instructions must travel: {remote}"
+    );
+    assert!(
+        remote.get("device").map(|d| d.is_null()).unwrap_or(true),
+        "Scout is not a device stand-in: {remote}"
+    );
+    home.kill();
+    laptop.kill();
+
+    // --- guest / non-owner approve denied (set_mode is owner-scoped) ---
+    let person = |name: &str| {
+        let mut e = env.clone();
+        e.push(("SEQ_TWO_PC_PERSON".into(), name.into()));
+        e
+    };
+    let (rae_env, sam_env) = (person("Rae"), person("Sam"));
+    let (rae, sam) = (
+        Proc::spawn("Rae-mac", &dir.join("rae"), &refs(&rae_env)),
+        Proc::spawn("Sam-pc", &dir.join("sam"), &refs(&sam_env)),
+    );
+    ready(&rae);
+    ready(&sam);
+    let code = rae.json(json!({ "cmd": "friend_code" }))["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let joined = sam.json(json!({ "cmd": "join", "code": code }));
+    assert_eq!(joined["result"]["reply"], "pending", "{joined}");
+    assert!(
+        wait(30, || rae.cmd(json!({ "cmd": "joins" }))["joins"]
+            .as_array()
+            .is_some_and(|j| !j.is_empty())),
+        "friend request never arrived:\n{}",
+        rae.tail()
+    );
+    rae.json(json!({ "cmd": "friend_approve" }));
+    let friend_of = |p: &Proc| p.cmd(json!({ "cmd": "friends" }))["friends"].clone();
+    for (p, other) in [(&rae, "Sam"), (&sam, "Rae")] {
+        assert!(
+            wait(150, || friend_of(p)
+                .as_array()
+                .is_some_and(|f| f.len() == 1 && f[0]["name"] == other)),
+            "{}: {other} is not a friend yet: {}\n{}",
+            p.name,
+            friend_of(p),
+            p.tail()
+        );
+    }
+    let chat = rae.json(json!({ "cmd": "start_chat" }))["chat"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        wait(60, || sam.cmd(json!({ "cmd": "invitations" }))["list"]
+            .as_array()
+            .is_some_and(|l| !l.is_empty())),
+        "chat invitation never arrived:\n{}",
+        sam.tail()
+    );
+    assert_eq!(sam.json(json!({ "cmd": "accept" }))["chat"], chat.as_str());
+    for p in [&rae, &sam] {
+        assert!(
+            wait(60, || p.cmd(json!({ "cmd": "people_in", "chat": chat }))
+                ["people"]
+                == 2),
+            "{}: both people are not in the chat:\n{}",
+            p.name,
+            p.tail()
+        );
+    }
+    // Sam is a member (guest for owner-scoped writes): set_mode must fail closed on Sam's machine.
+    let denied = sam.cmd(json!({
+        "cmd": "set_mode",
+        "chat": chat,
+        "member": "rae"
+    }));
+    assert_eq!(
+        denied["ok"], false,
+        "guest/member set_mode must not succeed: {denied}"
+    );
+    let err = denied["error"].as_str().unwrap_or_default();
+    assert!(
+        err.contains("only the chat's owner"),
+        "guest approve deny must name the owner rule, got {err:?}"
+    );
+    // Positive control: the owner can set the mode.
+    rae.json(json!({ "cmd": "set_mode", "chat": chat, "member": "sam" }));
+
     let _ = std::fs::remove_dir_all(&dir);
 }

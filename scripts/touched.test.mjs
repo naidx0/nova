@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { nativeArea, nativeFilter, nativeTestTargets, scenesReach, scenesModule, nativePackages, relativeImports, plan, buildContext, changedPaths, repoPlan, GUARD_ROOTS, WIDE, CHECKS, literals, stripLineComments, pathRefs, crateInfo, npmCliPath, SITE_INPUTS } from "./touched.mjs";
+import { relativeImports, plan, buildContext, changedPaths, repoPlan, GUARD_ROOTS, WIDE, CHECKS, literals, stripLineComments, pathRefs, crateInfo, npmCliPath, SITE_INPUTS } from "./touched.mjs";
 
 const ctx = (over = {}) => ({
   crates: { "crates/core": "sequence-core", "crates/daemon": "sequence-daemon" },
@@ -39,15 +39,6 @@ test("a crate change selects clippy and tests for the crate and its dependents",
 test("a deleted .rs file is not a fmt target", () => {
   const p = plan(["crates/core/src/gone.rs"], ctx());
   assert.deepEqual(p.run.fmt, [], "rustfmt --check cannot check a file that is gone");
-});
-
-test("a native change selects the native tests only", () => {
-  const p = plan(["native/scenes/src/x.rs"], ctx());
-  assert.equal(p.rules[0].rule, "native");
-  assert.ok(p.selected["native tests"]);
-  assert.ok(p.selected.guards, "native/ is a guard root");
-  assert.ok(!p.selected["rust tests"], "native is its own workspace");
-  assert.ok(!p.selected.fmt, "native/ was never rustfmt-conformed: per-file rustfmt recurses whole module trees");
 });
 
 test("a scripts change with no importer selects every script test", () => {
@@ -101,7 +92,7 @@ test("retired documentation artifacts do not select everything", () => {
     const p = plan([f], ctx());
     assert.equal(p.rules[0].rule, "docs", f);
     assert.ok(!p.everything, f);
-    assert.ok(!p.selected["native tests"], f);
+    assert.ok(!p.selected["desktop tests"], f);
   }
 });
 
@@ -120,7 +111,7 @@ test("the git hook config and .gitignore select the script tests, not everything
     assert.equal(p.rules[0].rule, rule, f);
     assert.ok(p.run.scriptTests, f);
     assert.ok(!p.everything, f);
-    assert.ok(!p.run.native, f);
+    assert.ok(!p.run.desktop, f);
   }
 });
 
@@ -151,8 +142,8 @@ test("a shared Rust input widens to the workspace", () => {
   for (const f of ["Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".config/nextest.toml"]) {
     const q = plan([f], ctx());
     assert.ok(q.run.workspace, f);
-    assert.ok(!q.everything, `${f}: the Rust workspace, not the site, tools and native/ too`);
-    assert.ok(!q.run.native && !q.run.siteTests && !q.run.fidelity, f);
+    assert.ok(!q.everything, `${f}: the Rust workspace, not the site, tools and desktop too`);
+    assert.ok(!q.run.desktop && !q.run.siteTests, f);
   }
   assert.ok(p.widened.length > 0);
   assert.ok(p.selected.clippy);
@@ -187,16 +178,16 @@ test("pathRefs finds repo paths in literals", () => {
 });
 
 test("pathRefs reads a folder named with its trailing slash, the bare roots too, as a walk of it (#1758)", () => {
-  const refs = pathRefs(`const WALKED = ["crates/", "native/app/src/", "scripts/"]; read("docs/brand/pilot/states/")`);
-  for (const d of ["crates", "native/app/src", "scripts", "docs/brand/pilot/states"]) assert.ok(refs.has(d), d);
+  const refs = pathRefs(`const WALKED = ["crates/", "desktop/src/", "scripts/"]; read("docs/brand/pilot/states/")`);
+  for (const d of ["crates", "desktop/src", "scripts", "docs/brand/pilot/states"]) assert.ok(refs.has(d), d);
   assert.ok(![...refs].some((p) => p.endsWith("/")), "no ref keeps its slash");
   assert.deepEqual([...pathRefs(`format!("tools/{}", name)`)], [], "a format string's folder prefix names no folder");
 });
 
-test("a new Rust module, native app file or script selects codemap.test.mjs on the real tree (#1194, #1758)", () => {
+test("a new Rust module, desktop file or script selects codemap.test.mjs on the real tree (#1194, #1758)", () => {
   const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
   const ctx = buildContext(root, { meta: {} });
-  for (const f of ["crates/seq-shell/src/brand_new.rs", "native/app/src/brand_new.rs", "crates/core/src/brand_new.rs"]) {
+  for (const f of ["crates/seq-shell/src/brand_new.rs", "desktop/src/brand_new.tsx", "crates/core/src/brand_new.rs"]) {
     const scripts = ctx.references(f).scripts.map((x) => x.test);
     assert.ok(scripts.includes("scripts/codemap.test.mjs"), `${f} selects ${scripts.join(", ") || "no script test"}`);
   }
@@ -227,20 +218,20 @@ test("site tests are scanned for the paths they name, outside the site folders o
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const specimen = {
     "site/tests/inv.test.mjs": `path.join(root, 'docs/factory/inv.md'); read('site/public/own.html');`,
-    "site-nova/tests/rel.test.mjs": `new URL('../../native/kit/src/p.rs', import.meta.url); walk("docs/shots");`,
+    "site-nova/tests/rel.test.mjs": `new URL('../../desktop/src/p.tsx', import.meta.url); walk("docs/shots");`,
     "scripts/z.test.mjs": `read("docs/other.md"); read("../docs/rel.md");`,
   };
   for (const [f, text] of Object.entries(specimen)) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); }
   const c = buildContext(root, { meta: {} });
   const sites = (f) => c.references(f).sites.map((s) => s.test);
   assert.deepEqual(sites("docs/factory/inv.md"), ["site/tests/inv.test.mjs"]);
-  assert.deepEqual(sites("native/kit/src/p.rs"), ["site-nova/tests/rel.test.mjs"], "a path relative to the test's folder counts");
+  assert.deepEqual(sites("desktop/src/p.tsx"), ["site-nova/tests/rel.test.mjs"], "a path relative to the test's folder counts");
   assert.deepEqual(sites("docs/shots/a.png"), ["site-nova/tests/rel.test.mjs"], "a named folder covers what it holds");
   assert.deepEqual(sites("docs/other.md"), [], "a script test's reference is not a site test's");
   assert.deepEqual(sites("site/public/own.html"), [], "the site rule already covers the site folders");
   assert.deepEqual(c.references("docs/rel.md").scripts, [], "script tests keep their own scan");
   const inputs = c.inputs().site;
-  for (const p of ["docs/factory/inv.md", "native/kit/src/p.rs", "docs/shots"]) assert.ok(inputs.includes(p), `${p}: a cached green run must not hide a change to it`);
+  for (const p of ["docs/factory/inv.md", "desktop/src/p.tsx", "docs/shots"]) assert.ok(inputs.includes(p), `${p}: a cached green run must not hide a change to it`);
   assert.ok(!inputs.includes("docs/other.md"));
   assert.ok(!inputs.includes("site/public/own.html"));
 });
@@ -307,122 +298,39 @@ test("a scripts change runs the tests that import it, directly or through anothe
   assert.deepEqual([...plan(["docs/WORKFLOW.md"], c).run.test], []);
 });
 
-test("native selection follows the crate graph: a scenes change never reaches kit's tests, the app and a test file are leaves, a reader is kept", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "native-graph-"));
-  const put = (f, t) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t); };
-  put("native/Cargo.toml", '[workspace]\nmembers = ["kit", "shell", "scenes", "app"]\n[workspace.dependencies]\nnova-kit = { path = "kit" }\n');
-  put("native/kit/Cargo.toml", '[package]\nname = "nova-kit"\n');
-  put("native/shell/Cargo.toml", '[package]\nname = "nova-shell"\n[dependencies]\nnova-kit.workspace = true\n');
-  put("native/scenes/Cargo.toml", '[package]\nname = "nova-scenes"\n[dependencies]\nnova-kit.workspace = true\nnova-shell = { path = "../shell" }\n[dev-dependencies]\nnova-scenes = { path = ".", features = ["catalog"] }\n');
-  put("native/app/Cargo.toml", '[package]\nname = "sequence"\n[dependencies]\nnova-scenes = { path = "../scenes" }\n');
-  for (const f of ["native/kit/src/card.rs", "native/scenes/src/lib.rs", "native/scenes/src/pages/surfaces/doc.rs", "native/scenes/src/pages/tokens.rs", "native/app/src/main.rs", "native/Cargo.lock"]) put(f, "");
-  put("native/kit/tests/fonts.rs", "#[test] fn f() {}");
-  // A kit test that scans a scenes file: a change there must still run it.
-  put("native/kit/tests/token_scan.rs", 'const T: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scenes/src/pages/tokens.rs"));');
-  const c = buildContext(root, { meta: { packages: [], workspace_members: [] } });
-  const sel = (...fs) => { const p = plan(fs, c); return [nativePackages(p.run).join(","), nativeFilter(p.run)]; };
-  assert.deepEqual(sel("native/scenes/src/pages/surfaces/doc.rs"), ["nova-scenes,sequence", "(package(nova-scenes) & kind(lib) & (test(/^pages::surfaces::/))) | (package(nova-scenes) & kind(test)) | package(sequence)"]);
-  assert.deepEqual(sel("native/scenes/src/lib.rs"), ["nova-scenes,sequence", "package(nova-scenes) | package(sequence)"], "scenes reaches the app, never kit");
-  assert.deepEqual(sel("native/kit/src/card.rs"), ["nova-kit,nova-scenes,nova-shell,sequence", "package(nova-kit) | package(nova-scenes) | package(nova-shell) | package(sequence)"]);
-  assert.deepEqual(sel("native/app/src/main.rs"), ["sequence", "package(sequence)"], "the app is a leaf");
-  assert.deepEqual(sel("native/kit/tests/fonts.rs"), ["nova-kit", "(package(nova-kit) & binary(fonts))"], "a test file is a leaf");
-  assert.deepEqual(sel("native/scenes/src/pages/tokens.rs"), ["nova-kit,nova-scenes,sequence", "package(nova-scenes) | package(sequence) | (package(nova-kit) & binary(token_scan))"], "the kit test that reads it runs, alone");
-  assert.equal(sel("native/Cargo.lock")[1], null, "workspace configuration: every native test");
-  assert.equal(sel("LICENSE", "native/scenes/src/pages/surfaces/doc.rs")[1], null, "an unmapped path: everything");
-  // Without the native graph (no checkout to read), the old area rule stands and shared code runs everything.
-  assert.match(nativeFilter(plan(["native/scenes/src/pages/home.rs", "native/scenes/src/chat/view/row.rs"], ctx()).run), /test\(\/\^chat::\/\) \| test\(\/\^pages::home::\/\)/);
-  assert.equal(nativeFilter(plan(["native/kit/src/card.rs"], ctx()).run), null);
-  assert.equal(nativeArea("native/scenes/tests/two_line_cards.rs"), null);
-  fs.rmSync(root, { recursive: true, force: true });
-});
-
-test("a test that reads another crate's source is selected by a change there (#2168: chat/mod.rs turned kit's brand_icons red)", () => {
+test("Rust source scans run when their renderer inputs change", () => {
   const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
   const c = buildContext(root, { meta: {} });
-  const filter = (...fs) => nativeFilter(plan(fs, c).run) ?? "";
-  // brand_icons walks root().join("native") (two up from kit); fonts and kit's icons.rs name "scenes/src" one up.
-  const chat = filter("native/scenes/src/chat/mod.rs");
-  for (const want of ["(package(nova-kit) & binary(integration) & test(/^brand_icons::/))", "(package(nova-kit) & binary(integration) & test(/^fonts::/))", "(package(nova-kit) & kind(lib) & test(/^icons::/))", "(package(nova-scenes) & kind(lib) & test(/^copy_rules::/))"]) assert.ok(chat.includes(want), `chat/mod.rs selects ${want}`);
-  // Negative controls: kit's other tests stay out, the readers' own modules run alone, and a path no native test reads selects none.
-  assert.ok(!/package\(nova-kit\)(?! &)/.test(chat), "kit is not run whole");
-  assert.ok(!filter("crates/core/src/lib.rs").includes("brand_icons"), "a crates change selects no kit scan");
-  assert.ok(!chat.includes("test(/^button::/)"), "a kit test that reads no scenes source is not selected");
+  const sources = [...c.files].filter(f=>/^desktop\/src\/.+\.(tsx?|css)$/.test(f));
+  assert.ok(sources.length>4);
+  for(const file of sources) {
+    const p=plan([file],c);
+    assert.ok(p.selected.guards && p.selected["desktop tests"],file);
+    assert.ok(!p.selected["site tests"],file);
+  }
+  assert.ok(!plan(["docs/unrelated.md"],c).selected["desktop tests"]);
 });
 
-test("native source readers: a climb to native/ or the repo root, an own-crate walk, and a read outside #[cfg(test)]", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "native-readers-"));
-  const put = (f, t) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t); };
-  put("native/Cargo.toml", '[workspace]\nmembers = ["kit", "scenes", "data"]\n');
-  put("native/kit/Cargo.toml", '[package]\nname = "nova-kit"\n');
-  put("native/data/Cargo.toml", '[package]\nname = "nova-data"\n');
-  put("native/scenes/Cargo.toml", '[package]\nname = "nova-scenes"\n[dependencies]\nnova-kit = { path = "../kit" }\n');
-  for (const f of ["native/scenes/src/lib.rs", "native/scenes/src/pages/home/mod.rs", "native/scenes/src/pages/settings/mod.rs", "native/data/src/lib.rs"]) put(f, "");
-  const M = 'std::path::Path::new(env!("CARGO_MANIFEST_DIR"))';
-  put("native/kit/tests/walk_all.rs", `#[test] fn t() { let r = ${M}.join("../.."); let _ = r.join("native"); }`);
-  put("native/kit/tests/walk_src.rs", `#[test] fn t() { let r = ${M}.join("../.."); for k in r.join("native").read_dir() { let _ = k.join("src"); } }`);
-  put("native/scenes/tests/flow.rs", "");
-  put("native/kit/tests/named.rs", `#[test] fn t() { let r = ${M}.join(".."); for d in ["scenes/src/pages/home"] { let _ = r.join(d); } }`);
-  put("native/kit/tests/no_climb.rs", '#[test] fn t() { let _ = std::path::Path::new("native"); let _ = "scenes/src"; }');
-  put("native/kit/src/scan.rs", `pub fn f() {}\n#[cfg(test)]\nmod tests { #[test] fn t() { let _ = ${M}.join("..").join("scenes/src"); } }`);
-  put("native/kit/src/loader.rs", `pub fn load() -> std::path::PathBuf { ${M}.join("..").join("data/src") }`);
-  put("native/scenes/src/copy_rules.rs", `#[cfg(test)]\nmod tests { #[test] fn t() { let _ = ${M}.join("src"); } }`);
-  put("native/scenes/src/pages/surfaces.rs", `#[cfg(test)]\nmod tests { #[test] fn t() { let _ = ${M}; let open = ["src", "src/signup/x.tsx"]; } }`);
-  const c = buildContext(root, { meta: { packages: [], workspace_members: [] } });
-  const readers = (f) => c.nativeReaders(f);
-  assert.deepEqual(readers("native/scenes/src/pages/home/mod.rs"), ["lib:nova-kit:scan", "lib:nova-scenes:copy_rules", "nova-kit:named", "nova-kit:walk_all", "nova-kit:walk_src"]);
-  assert.deepEqual(readers("native/scenes/src/pages/settings/mod.rs"), ["lib:nova-kit:scan", "lib:nova-scenes:copy_rules", "nova-kit:walk_all", "nova-kit:walk_src"], "named.rs reads only home");
-  assert.deepEqual(readers("native/scenes/tests/flow.rs"), ["nova-kit:walk_all"], "a walk that joins each crate's src reads no tests/ file");
-  assert.deepEqual(readers("native/data/src/lib.rs"), ["nova-kit", "nova-kit:walk_all", "nova-kit:walk_src"], "a read in runtime code runs its crate whole");
-  assert.ok(!readers("native/scenes/src/pages/home/mod.rs").some((r) => /no_climb|surfaces/.test(r)), "no climb, no read; a bare \"src\" outside a join and a path that is not there name nothing");
-  assert.deepEqual(readers("native/scenes/src/copy_rules.rs"), ["lib:nova-kit:scan", "nova-kit:walk_all", "nova-kit:walk_src"], "a file is not its own reader");
-  assert.equal(nativeFilter(plan(["native/scenes/src/pages/settings/mod.rs"], c).run).includes("(package(nova-scenes) & kind(lib) & test(/^copy_rules::/))"), true);
-  fs.rmSync(root, { recursive: true, force: true });
-});
-
-test("every native binary(name) the planner names is a real cargo test target; a module file selects the binary that includes it", () => {
+test("every bridge or guard test selected by the planner belongs to the Cargo package, including test modules", () => {
   const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-  // The oracle is cargo itself: the test targets `cargo metadata` lists for the native workspace (#2124's gate failed to parse
-  // `binary(rev1244)`: kit's tests/*.rs are modules of its one `integration` binary, autotests = false).
-  const meta = spawnSync("cargo", ["metadata", "--manifest-path", path.join(root, "native/Cargo.toml"), "--no-deps", "--offline", "--format-version", "1"], { encoding: "utf8", windowsHide: true });
-  assert.equal(meta.status, 0, meta.stderr);
-  const real = new Set(JSON.parse(meta.stdout).packages.flatMap((p) => p.targets.filter((t) => t.kind.includes("test")).map((t) => `${p.name}:${t.name}`)));
-  const ctx = buildContext(root, { meta: {} });
-  const filter = (fs) => nativeFilter(plan(fs, ctx).run) ?? "";
-  const named = (fs) => [...filter(fs).matchAll(/package\(([\w-]+)\) & binary\(([\w-]+)\)/g)].map((m) => `${m[1]}:${m[2]}`);
-  // Every file under a native crate's tests/, and #2124's two scenes paths (the ones kit's module files read).
-  const testFiles = [...ctx.files].filter((f) => /^native\/[^/]+\/tests\/.+\.rs$/.test(f));
-  assert.ok(testFiles.length > 20, `the subject set is the real tree's (${testFiles.length} files)`);
-  const all = new Set();
-  for (const f of [...testFiles, "native/scenes/src/pages/home/tests_real.rs", "native/scenes/tests/profile_usage.rs"]) for (const b of named([f])) { all.add(b); assert.ok(real.has(b), `${f} names binary ${b}, which cargo does not build`); }
-  // The module file selects the binary that includes it, narrowed to its own module's tests; a crate root still selects its own whole.
-  assert.equal(filter(["native/kit/tests/rev1244.rs"]), "(package(nova-kit) & binary(integration) & test(/^rev1244::/))");
-  assert.equal(filter(["native/kit/tests/rev1244.rs", "native/kit/tests/integration.rs"]), "(package(nova-kit) & binary(integration))", "the whole binary covers its module");
-  assert.deepEqual(named(["native/scenes/tests/sidebar_folds.rs"]), ["nova-scenes:sidebar_folds"]);
-  // Negative control: a module-only file never becomes binary(<its file name>), and a tests/ file in no binary runs its package whole.
-  for (const m of ["glide", "hairline_cards", "rev1244", "shared_mark"]) assert.ok(![...all].includes(`nova-kit:${m}`), m);
-  const loose = nativeTestTargets('[package]\nname = "k"\nautotests = false\n[[test]]\nname = "integration"\npath = "tests/integration.rs"\n',
-    ["tests/integration.rs", "tests/glide.rs", "tests/stray.rs", "tests/deep.rs", "tests/deep/inner.rs"],
-    (f) => ({ "tests/integration.rs": '#[path = "glide.rs"]\nmod glide;\n// mod stray;\nmod deep;', "tests/deep.rs": "mod inner;" })[f] ?? "");
-  assert.deepEqual(Object.fromEntries(loose), { "tests/integration.rs": ["integration"], "tests/glide.rs": ["integration@glide"], "tests/deep.rs": ["integration@deep"], "tests/deep/inner.rs": ["integration@deep::inner"] }, "a commented-out mod is not a module");
-  // A helper two binaries include is in both.
-  const shared = nativeTestTargets('[package]\nname = "s"\n', ["tests/a.rs", "tests/b.rs", "tests/common/mod.rs"], (f) => (f === "tests/common/mod.rs" ? "" : "mod common;"));
-  assert.deepEqual(shared.get("tests/common/mod.rs"), ["a@common", "b@common"]);
+  const meta = spawnSync("cargo", ["metadata","--no-deps","--offline","--format-version","1"], {cwd:root,encoding:"utf8",windowsHide:true});
+  assert.equal(meta.status,0,meta.stderr);
+  const parsed=JSON.parse(meta.stdout);
+  const ctx=buildContext(root,{meta:parsed});
+  const checked = new Set();
+  for(const pkg of parsed.packages) {
+    const dir=path.relative(root,path.dirname(pkg.manifest_path)).replaceAll("\\","/");
+    const files=[...ctx.files].filter(f=>f.startsWith(dir+"/tests/")&&f.endsWith(".rs"));
+    for(const file of files) {
+      const run=plan([file],ctx).run;
+      assert.ok(run.workspace||run.test.has(pkg.name),file);
+      checked.add(pkg.name);
+    }
+    if(pkg.name==="seq-guards"){
+      const names=pkg.targets.filter(t=>t.kind.includes("test")).map(t=>t.name);
+      assert.ok(names.includes("guards_suite") && !names.includes("token_map"));
+    }
+  }
+  assert.ok(checked.has("seq-guards")&&checked.has("sequence-core"));
 });
 
-test("a scenes change reaches the files that name its module, through shared files, and stops at a page area or a re-export", () => {
-  const S = (f) => `native/scenes/src/${f}`;
-  const tree = (extra = {}) => new Map(Object.entries({
-    "lib.rs": "pub mod pages;\npub use hub::{Hub, run};", "hub.rs": "use crate::pages::foundations::meter::bar;",
-    "pages/foundations/meter.rs": "pub fn bar() {}", "pages/home/view.rs": "use crate::Hub;", "pages/settings/x.rs": "fn f() { meter::bar(); }",
-    "pages/chat_free.rs": "", "other.rs": "", ...extra }).map(([k, v]) => [S(k), v]));
-  const r = scenesReach(S("pages/foundations/meter.rs"), tree(), { limit: 1 });
-  // meter is named by hub.rs and settings; hub (no area) is named through lib.rs's re-export (crate::Hub) by home.
-  assert.deepEqual([...r].sort(), [S("hub.rs"), S("pages/foundations/meter.rs"), S("pages/home/view.rs"), S("pages/settings/x.rs")]);
-  assert.equal(scenesModule(S("pages/foundations/meter.rs")), "pages::foundations::meter::");
-  assert.equal(scenesModule(S("pages/foundations/mod.rs")), "pages::foundations::");
-  // Negative controls: a crate root, a macro export and an in-crate `pub use` of the module run every scenes test.
-  assert.equal(scenesReach(S("pages/foundations/mod.rs"), tree()), null);
-  assert.equal(scenesReach(S("pages/foundations/meter.rs"), tree({ "pages/foundations/meter.rs": "#[macro_export]\nmacro_rules! m {}" }), { limit: 1 }), null);
-  assert.equal(scenesReach(S("pages/foundations/meter.rs"), tree({ "pages/foundations/mod.rs": "pub use meter::bar;" }), { limit: 1 }), null);
-  assert.equal(scenesReach(S("pages/foundations/meter.rs"), tree(), { limit: 0.2 }), null, "a reach over the limit runs everything");
-});

@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIRS = ["native/scenes/src", "crates/core/src"];
+const DIRS = ["crates/core/src"];
 const DIRECT = /(?<![\]\)\s])\.sort_by(?:_key)?\(/;
 const isTest = (f) => /(^|\/)tests?(_[a-z_]+)?\.rs$|_tests\.rs$|\/tests\//.test(f) || f.endsWith("core/src/sort.rs");
 
@@ -38,10 +38,10 @@ test("app code sorts through sequence_core::sort, not a direct sort_by per closu
 test("a planted direct sort_by is found; the helper, a sub-slice sort and a test file are not", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sort-sites-"));
   try {
-    fs.mkdirSync(path.join(dir, "native/scenes/src/pages"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "native/scenes/src/pages/a.rs"), "fn f(v: &mut Vec<u8>) {\n    v.sort_by(|a, b| a.cmp(b));\n}\n");
-    fs.writeFileSync(path.join(dir, "native/scenes/src/pages/b.rs"), "fn g(v: &mut Vec<u8>) {\n    nova_data::sequence_core::sort::by(v, &|a, b| a.cmp(b));\n    v[..2].sort_by_key(|x| *x);\n}\n");
-    fs.writeFileSync(path.join(dir, "native/scenes/src/pages/c_tests.rs"), "fn t(mut v: Vec<u8>) { v.sort_by_key(|x| *x); }\n");
-    assert.deepEqual(scan(dir), ["native/scenes/src/pages/a.rs:2"]);
+    fs.mkdirSync(path.join(dir, "crates/core/src/pages"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "crates/core/src/pages/a.rs"), "fn f(v: &mut Vec<u8>) {\n    v.sort_by(|a, b| a.cmp(b));\n}\n");
+    fs.writeFileSync(path.join(dir, "crates/core/src/pages/b.rs"), "fn g(v: &mut Vec<u8>) {\n    nova_data::sequence_core::sort::by(v, &|a, b| a.cmp(b));\n    v[..2].sort_by_key(|x| *x);\n}\n");
+    fs.writeFileSync(path.join(dir, "crates/core/src/pages/c_tests.rs"), "fn t(mut v: Vec<u8>) { v.sort_by_key(|x| *x); }\n");
+    assert.deepEqual(scan(dir), ["crates/core/src/pages/a.rs:2"]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

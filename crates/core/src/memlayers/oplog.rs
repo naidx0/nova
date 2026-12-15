@@ -225,6 +225,21 @@ pub fn project_key(folder: &str) -> String {
     )
 }
 
+/// A git remote URL as the repository it names, `host/owner/repo` in lower case, the same for its ssh, https,
+/// scp-like and `.git` spellings (no user, password, scheme or port); `None` for text that names no repository. The
+/// sidebar groups one repository's threads from every computer by it.
+pub fn git_remote_identity(url: &str) -> Option<String> {
+    remote(url.trim())
+}
+
+/// The repository of a [`project_key`]: a `git:` key without the folder inside it (after `#`); a `path:` key as it is.
+pub fn project_repo(key: &str) -> &str {
+    match key.strip_prefix("git:") {
+        Some(_) => key.split_once('#').map_or(key, |(repo, _)| repo),
+        None => key,
+    }
+}
+
 /// `https://user@Host:443/Owner/Repo.git` and `git@host:owner/repo` alike as `host/owner/repo`.
 fn remote(url: &str) -> Option<String> {
     let rest = match url.split_once("://") {
@@ -250,28 +265,114 @@ fn uid_known(
         .optional()
 }
 
+fn pilot_uid_hex(c: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    let row: Option<String> = c
+        .query_row("SELECT profile FROM teammates WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let Some(json) = row else {
+        return Ok(None);
+    };
+    let Ok(val) = crate::json_from_str::<serde_json::Value>(&json) else {
+        return Ok(None);
+    };
+    Ok(val
+        .get("pilot_uid")
+        .and_then(|v| v.as_str())
+        .and_then(|s| crate::ids::UuidV7::parse(s).ok())
+        .map(|u| u.compact_hex()))
+}
+
+/// A legacy thread with no stored mapping derives its portable id from its row: `legacy_thread_room_id(id, created_at)` as plain hex (the derivation a
+/// backfilled room takes). Its `rooms.room_uid` is not used: a peer chat's is shared between people, and each
+/// computer's copy of that chat is its own row.
+fn thread_uid_hex(c: &rusqlite::Connection, local: &str) -> rusqlite::Result<Option<String>> {
+    let Ok(id) = local.parse::<i64>() else {
+        return Ok(None);
+    };
+    let at: Option<i64> = c
+        .query_row("SELECT created_at FROM threads WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(at.map(|at| {
+        crate::ids::legacy_thread_room_id(id, at)
+            .as_str()
+            .replace('-', "")
+    }))
+}
+
+/// The portable id `local` of `kind` gets the first time it needs one, derived from the record itself so that two
+/// computers holding the same record derive the same id: a project's key, a Pilot's `pilot_uid` (or the id a legacy
+/// profile's would be), a preference's key, a thread's id and creation time, a workspace's id and creation time. A record this computer
+/// does not hold is derived from this device and its local id: stable here, never another computer's.
+fn derived_uid(c: &rusqlite::Connection, kind: &str, local: &str) -> rusqlite::Result<String> {
+    use crate::ids::deterministic_uuid;
+    let found = match kind {
+        "project" => Some(project_key(local.trim_start_matches("project:"))),
+        PILOT_KIND => match pilot_uid_hex(c, local)? {
+            Some(u) => Some(u),
+            None => crate::ids::legacy_pilot_id(local).compact_hex().ok(),
+        },
+        "pref" => Some(deterministic_uuid("pref", local).compact_hex()),
+        "thread" => match uid_known(c, "chat", local)? {
+            Some(uid) => Some(uid),
+            None => thread_uid_hex(c, local)?,
+        },
+        "chat" => thread_uid_hex(c, local)?,
+        "workspace" => c
+            .query_row(
+                "SELECT created_at FROM workspaces WHERE id=?1",
+                [local],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(|at| deterministic_uuid("workspace", &format!("{local}\n{at}")).compact_hex()),
+        _ => None,
+    };
+    match found {
+        Some(u) => Ok(u),
+        None => Ok(deterministic_uuid(kind, &format!("{}\n{local}", device(c)?)).compact_hex()),
+    }
+}
+
 fn uid_of(c: &rusqlite::Connection, kind: &str, local: &str) -> rusqlite::Result<String> {
     let get = || uid_known(c, kind, local);
     if let Some(u) = get()? {
         return Ok(u);
     }
-    let key = (kind == "project").then(|| project_key(local.trim_start_matches("project:")));
+    let chosen = derived_uid(c, kind, local)?;
     c.execute(
-        "INSERT INTO sync_uids(kind,local,uid) VALUES(?1,?2,IFNULL(?3,lower(hex(randomblob(16)))))",
-        params![kind, local, key],
+        "INSERT INTO sync_uids(kind,local,uid) VALUES(?1,?2,?3)",
+        params![kind, local, chosen],
     )?;
     get().map(Option::unwrap_or_default)
 }
 
+fn known_local(
+    c: &rusqlite::Connection,
+    kind: &str,
+    uid: &str,
+) -> rusqlite::Result<Option<String>> {
+    let local = c
+        .prepare_cached(
+            "SELECT local FROM sync_uids WHERE kind=?1 AND uid=?2 ORDER BY local LIMIT 1",
+        )?
+        .query_row([kind, uid], |r| r.get(0))
+        .optional()?;
+    if local.is_some() || !matches!(kind, "chat" | "thread") {
+        return Ok(local);
+    }
+    // Two devices may have opened the same Pilot independently. Keep each one's outbound id.
+    c.prepare_cached("SELECT CAST(thread_id AS TEXT) FROM sync_dm_alias WHERE uid=?1")?
+        .query_row([uid], |r| r.get(0))
+        .optional()
+}
+
 /// The local id a portable one names here; one this device does not know stays as it came.
 fn local_of(c: &rusqlite::Connection, kind: &str, uid: &str) -> rusqlite::Result<String> {
-    Ok(c.query_row(
-        "SELECT local FROM sync_uids WHERE kind=?1 AND uid=?2 ORDER BY local LIMIT 1",
-        [kind, uid],
-        |r| r.get(0),
-    )
-    .optional()?
-    .unwrap_or_else(|| uid.to_string()))
+    Ok(known_local(c, kind, uid)?.unwrap_or_else(|| uid.to_string()))
 }
 
 /// A chat message's portable body (`msg` ops): its thread's uid, the title and agent a first sighting materializes
@@ -385,6 +486,7 @@ DELETE FROM sync_uids WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads W
 /// part of the rule only and are dropped.
 pub(crate) const THREADS_SCHEMA: &str = concat!(
     "
+CREATE TABLE IF NOT EXISTS sync_dm_alias(uid TEXT PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS sync_threads_dirty(id INTEGER PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS threads_sync_new AFTER INSERT ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
@@ -443,6 +545,10 @@ END;"
 
 /// Set once every thread made here before thread state travelled was marked for its first `thread` op.
 const THREADS_BACKFILLED: &str = "sync.threads";
+
+/// `app_kv` flag written by [`crate::store::Store::set_auto_thread_backfill`]. Missing or anything but `"1"`
+/// means off, so a rebuild cannot dump every local thread when a device links.
+pub(crate) const AUTO_THREAD_BACKFILL: &str = "sync.auto_thread_backfill";
 
 /// The Pilot whose DM local thread `id` is (`teammates::dm_thread_key`).
 fn dm_pilot(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String>> {
@@ -604,7 +710,23 @@ fn newer_parent(
 
 /// A `thread` op for each thread changed here whose state the log does not hold yet, inside the caller's transaction.
 /// The first time, every thread made here joins (one another computer sent is that computer's to log).
+#[allow(dead_code)]
 pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let on: Option<String> = c
+        .prepare_cached("SELECT value FROM app_kv WHERE key=?1")?
+        .query_row([AUTO_THREAD_BACKFILL], |r| r.get(0))
+        .optional()?;
+    // Missing key is off: a store that never opted in does not scan every thread into the log.
+    thread_pending_with(c, on.as_deref() == Some("1"))
+}
+
+pub(crate) fn thread_pending_with(
+    c: &rusqlite::Connection,
+    auto_backfill: bool,
+) -> rusqlite::Result<()> {
+    if !auto_backfill {
+        return Ok(());
+    }
     let ready = c
         .prepare_cached(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_threads_dirty'",
@@ -704,7 +826,7 @@ struct Seed<'a> {
 
 /// The live local thread portable id `uid` maps to; a mapping whose row is gone is dropped.
 fn mapped(c: &rusqlite::Connection, uid: &str) -> rusqlite::Result<Option<i64>> {
-    let Ok(id) = local_of(c, "thread", uid)?.parse::<i64>() else {
+    let Some(id) = known_local(c, "thread", uid)?.and_then(|s| s.parse::<i64>().ok()) else {
         return Ok(None);
     };
     let live = c
@@ -719,6 +841,25 @@ fn mapped(c: &rusqlite::Connection, uid: &str) -> rusqlite::Result<Option<i64>> 
     Ok(live.then_some(id))
 }
 
+/// Call only for a newly inserted row. SQLite can reuse a deleted row number.
+/// The conversation and the memory scoped to it travel under the same identity.
+pub(crate) fn bind_thread(c: &rusqlite::Connection, id: i64, uid: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO sync_uids(kind,local,uid) VALUES('thread',?1,?2),('chat',?1,?2)",
+        params![id.to_string(), uid],
+    )?;
+    rebind_chat_notes(c, uid, id)
+}
+
+// A note can arrive before the first message that gives its portable chat a local thread.
+fn rebind_chat_notes(c: &rusqlite::Connection, from: &str, into: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE mem_entries SET layer_key=?2 WHERE layer='chat' AND layer_key=?1",
+        params![from, into.to_string()],
+    )?;
+    Ok(())
+}
+
 /// Thread `uid` made here from `seed`, mapped to its uid.
 fn make(c: &rusqlite::Connection, uid: &str, seed: &Seed) -> rusqlite::Result<i64> {
     c.execute(
@@ -730,10 +871,7 @@ fn make(c: &rusqlite::Connection, uid: &str, seed: &Seed) -> rusqlite::Result<i6
         "DELETE FROM sync_uids WHERE kind='thread' AND uid=?1",
         [uid],
     )?;
-    c.execute(
-        "INSERT INTO sync_uids(kind,local,uid) VALUES('thread',?1,?2)",
-        params![id.to_string(), uid],
-    )?;
+    bind_thread(c, id, uid)?;
     Ok(id)
 }
 
@@ -772,6 +910,11 @@ fn fold_into(c: &rusqlite::Connection, from: i64, into: i64) -> rusqlite::Result
         "UPDATE messages SET thread_id=?2 WHERE thread_id=?1",
         [from, into],
     )?;
+    rebind_chat_notes(c, &from.to_string(), into)?;
+    c.execute(
+        "UPDATE sync_dm_alias SET thread_id=?2 WHERE thread_id=?1",
+        params![from, into],
+    )?;
     // A side thread that shared the copy's workspace follows the DM's; one put elsewhere keeps its place.
     let was: Option<String> =
         c.query_row("SELECT workspace FROM threads WHERE id=?1", [from], |r| {
@@ -788,7 +931,7 @@ fn fold_into(c: &rusqlite::Connection, from: i64, into: i64) -> rusqlite::Result
         }
     }
     c.execute(
-        "DELETE FROM sync_uids WHERE kind='thread' AND local=?1",
+        "DELETE FROM sync_uids WHERE kind IN ('thread','chat') AND local=?1",
         [from.to_string()],
     )?;
     c.execute(
@@ -846,16 +989,22 @@ fn home(
         };
     };
     Ok(Some(match (here, dm_here(c, p)?) {
-        (Some(copy), Some(own)) if copy != own => {
-            fold_into(c, copy, own)?;
+        (copy, Some(own)) if copy != Some(own) => {
+            if let Some(copy) = copy {
+                fold_into(c, copy, own)?;
+            }
+            c.execute(
+                "INSERT INTO sync_dm_alias(uid, thread_id) VALUES(?1,?2)",
+                params![uid, own],
+            )?;
+            rebind_chat_notes(c, uid, own)?;
             own
         }
-        (None, Some(own)) => own,
         (Some(id), _) => {
             link_dm(c, p, id)?;
             id
         }
-        (None, None) => {
+        (None, _) => {
             let id = make(c, uid, seed)?;
             link_dm(c, p, id)?;
             id
@@ -2238,6 +2387,30 @@ impl Store {
             .map_err(db)
     }
 
+    /// Every copy here of another computer's thread still in the thread list, by its id here: [`Store::thread_owner`]
+    /// for each, in one read.
+    pub fn thread_owners(&self) -> Result<HashMap<i64, ThreadOwner>, String> {
+        let mut st = self
+            .conn
+            .prepare_cached(
+                "SELECT id, device, project, key FROM sync_thread_owner WHERE dropped IS NULL",
+            )
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    ThreadOwner {
+                        device: r.get(1)?,
+                        project: r.get(2)?,
+                        key: r.get(3)?,
+                    },
+                ))
+            })
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+
     /// Drop from the thread list each copy whose owner's key `keep` refuses (a computer out of the device circle, or
     /// every one on a computer that left it), and bring back each one it takes again; how many copies moved. A copy
     /// with no key yet stays as it is. The rows stay, so linking that computer again shows them at once.
@@ -2314,15 +2487,7 @@ impl Store {
 
     /// The thread here that portable id `uid` names, if it is here.
     pub fn thread_with_uid(&self, uid: &str) -> Result<Option<i64>, String> {
-        let local: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT local FROM sync_uids WHERE kind='thread' AND uid=?1",
-                [uid],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(db)?;
+        let local = known_local(&self.conn, "thread", uid).map_err(db)?;
         let Some(id) = local.and_then(|l| l.parse::<i64>().ok()) else {
             return Ok(None);
         };
@@ -2392,7 +2557,7 @@ impl Store {
     /// The highest `seq` held of each device (the `local` chain is never offered).
     pub fn mem_vector(&self) -> Result<BTreeMap<String, i64>, String> {
         // A thread changed here joins this device's chain first, so the vector offers it.
-        thread_pending(&self.conn).map_err(db)?;
+        thread_pending_with(&self.conn, self.auto_thread_backfill).map_err(db)?;
         let mut st = self
             .conn
             .prepare(&format!(
@@ -2411,7 +2576,7 @@ impl Store {
         msg_pending(&self.conn).map_err(db)?;
         pref_pending(&self.conn).map_err(db)?;
         pilot_pending(&self.conn).map_err(db)?;
-        thread_pending(&self.conn).map_err(db)?;
+        thread_pending_with(&self.conn, self.auto_thread_backfill).map_err(db)?;
         let mut st = self
             .conn
             .prepare(&format!(
@@ -2488,7 +2653,7 @@ impl Store {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(db)?;
         // A thread changed here is logged before another computer's state for it can land: the newer one wins.
-        thread_pending(&tx).map_err(db)?;
+        thread_pending_with(&tx, self.auto_thread_backfill).map_err(db)?;
         let mut ops = ops.to_vec();
         crate::sort::by(&mut ops, &|a, b| {
             (&a.device, a.seq).cmp(&(&b.device, b.seq))
@@ -2810,3 +2975,5 @@ mod heads_tests;
 mod sweep_tests;
 #[cfg(test)]
 mod threads_tests;
+#[cfg(test)]
+mod uid_tests;

@@ -1399,7 +1399,11 @@ impl Accounts {
     pub fn cli_args(&self, id: &str) -> Result<Vec<String>> {
         let a = self.get(id)?;
         if a.kind == AccountKind::Cli {
-            return Ok(match a.model.as_deref().filter(|m| !m.is_empty()) {
+            let model = a
+                .model
+                .as_deref()
+                .filter(|m| !m.is_empty() && *m != "default");
+            return Ok(match model {
                 Some(m) => sequence_core::providers::registry()
                     .provider(&a.provider)
                     .map(|p| p.args(m, None))

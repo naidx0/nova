@@ -1,0 +1,143 @@
+import { useRef, useEffect, useState } from "react";
+import { call, reason, useQuery, type Data, type Prefs } from "./api";
+import { EditorView, keymap, lineNumbers } from "@codemirror/view";
+import { EditorState } from "@codemirror/state";
+import { MergeView, unifiedMergeView } from "@codemirror/merge";
+import { javascript } from "@codemirror/lang-javascript";
+// A diff, or a file to read and edit. An edited file keeps its buffer when the file changes on disk underneath it,
+// and Save (or Ctrl+S) writes it through the engine, which says plainly when it will not write that file.
+export default function Editor({
+  name,
+  scope,
+  prefs,
+  diff,
+  rev,
+  editable = false,
+  children,
+}: {
+  name: string;
+  scope: Data;
+  prefs: Prefs;
+  diff: boolean;
+  rev: number;
+  editable?: boolean;
+  // The file's bar: what the caller shows beside its save state.
+  children?: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const [state, set] = useState<{ kind: "clean" | "edited" | "saving" | "saved" | "failed"; note?: string }>({ kind: "clean" });
+  const edited = useRef(false);
+  const { data, error } = useQuery("read", { ...scope, name }, rev);
+  async function save() {
+    const text = view.current?.state.doc.toString();
+    if (text === undefined || !edited.current) return;
+    set({ kind: "saving" });
+    try {
+      await call("rules_save", { path: name, text, project: scope.project });
+      edited.current = false;
+      set({ kind: "saved" });
+    } catch (e) {
+      set({ kind: "failed", note: reason(e) });
+    }
+  }
+  const saving = useRef(save);
+  saving.current = save;
+  useEffect(() => {
+    if (!data || (editable && edited.current)) return;
+    const parent = ref.current!;
+    // A buffer kept through a refresh gives way once it is saved.
+    if (editable) view.current?.destroy();
+    const extensions = [
+      EditorView.editable.of(editable),
+      EditorState.readOnly.of(!editable),
+      lineNumbers(),
+      prefs.wrap ? EditorView.lineWrapping : [],
+      /\.[jt]sx?$/.test(name)
+        ? javascript({ typescript: true, jsx: true })
+        : [],
+      editable
+        ? [
+            keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void saving.current(), true) }]),
+            EditorView.updateListener.of((u) => {
+              if (!u.docChanged) return;
+              edited.current = true;
+              set({ kind: "edited" });
+            }),
+          ]
+        : [],
+    ];
+    const margin = 4; // unchanged context lines
+    const options = {
+      highlightChanges: prefs.words,
+      collapseUnchanged: { margin, minSize: 2 * margin },
+    };
+    const editor =
+      diff && prefs.split
+        ? new MergeView({
+            parent,
+            a: { doc: data.before, extensions },
+            b: { doc: data.after, extensions },
+            ...options,
+          })
+        : new EditorView({
+            parent,
+            doc: data.after,
+            extensions: [
+              ...extensions,
+              diff
+                ? unifiedMergeView({
+                    original: data.before,
+                    ...options,
+                    mergeControls: false,
+                  })
+                : [],
+            ],
+          });
+    if (editor instanceof EditorView) view.current = editor;
+    return () => {
+      // An edited buffer outlives a refresh of the file under it.
+      if (editable && edited.current) return;
+      editor.destroy();
+      view.current = null;
+    };
+  }, [data?.before, data?.after, prefs.wrap, prefs.split, prefs.words, diff, name, editable]);
+  useEffect(() => () => view.current?.destroy(), []);
+  if (!editable)
+    return (
+      <div className={prefs.compact ? "compact" : ""}>
+        <div ref={ref} />
+        {error}
+      </div>
+    );
+  const said = {
+    clean: "",
+    edited: "Edited",
+    saving: "Saving…",
+    saved: "Saved",
+    failed: "Not saved",
+  }[state.kind];
+  return (
+    <>
+      <div className="fileBar">
+        {children}
+        <span className="saveState" data-state={state.kind} title={state.note}>
+          {said}
+        </span>
+        <button
+          className="saveFile"
+          title="Save (Ctrl+S)"
+          disabled={state.kind !== "edited" && state.kind !== "failed"}
+          onClick={() => void save()}
+        >
+          Save
+        </button>
+      </div>
+      {state.kind === "failed" && <p className="saveNote">{state.note}</p>}
+      <div className={"scroll" + (prefs.compact ? " compact" : "")}>
+        <div ref={ref} />
+        {error}
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,653 @@
+use crate::{files, views};
+use seq_shell::{e, Api, R};
+use sequence_core::approval::Decision;
+use serde_json::{from_value, json, Value};
+use std::sync::Arc;
+
+pub type CodeLogin =
+    Arc<sequence_core::sync::Mutex<Option<(String, seq_shell::providers::CodeLoginHandle)>>>;
+
+// Match the engine's side-thread naming policy. Never overwrite a person's later rename.
+fn name_new_thread(api: &Arc<Api>, id: &str, prompt: String) {
+    let Ok(tid) = id.parse::<i64>() else { return };
+    let Some(initial) = api
+        .store
+        .lock()
+        .ok()
+        .and_then(|db| db.thread(tid).ok().flatten())
+    else {
+        return;
+    };
+    let api = api.clone();
+    seq_shell::rt::spawn(async move {
+        let Some(title) = api.name_thread(tid, prompt, String::new()).await.title else {
+            return;
+        };
+        let renamed = api.store.lock().is_ok_and(|db| {
+            db.thread(tid)
+                .ok()
+                .flatten()
+                .is_some_and(|t| !t.archived && t.title == initial.title)
+                && db.rename_thread(tid, &title).unwrap_or(false)
+        });
+        if renamed {
+            api.events
+                .emit("thread://renamed", json!({"thread_id":tid, "title":title}));
+        }
+    });
+}
+
+fn thread_of(req: &seq_shell::v2_bridge::V2PromptRequest) -> Option<i64> {
+    req.thread_id.as_deref()?.trim().parse().ok()
+}
+
+/// Bridge sends to an open thread go one at a time, so the queue row a send adds is the one row that is new since the
+/// queue as it stood just before: two equal messages never claim one row.
+static SENDING: sequence_core::sync::Mutex<()> = sequence_core::sync::Mutex::new(());
+
+/// Send `req`. When it was queued behind a running turn, also the id of its own queue row; `None` when it started a
+/// turn, or when another sender queued the same words at the same moment (then it stays queued, never misdirected).
+fn send(api: &Arc<Api>, req: seq_shell::v2_bridge::V2PromptRequest) -> R<(String, Option<i64>)> {
+    let Some(tid) = thread_of(&req) else {
+        return Ok((api.v2_send_prompt(req)?, None));
+    };
+    let _one = SENDING.lock().map_err(e)?;
+    let ids = |q: Vec<sequence_core::turnqueue::QueueItem>| q.into_iter().map(|q| q.id);
+    let before: Vec<i64> = ids(api.queue_list(tid).map_err(|e| e.message)?).collect();
+    let text = req.text.trim().to_owned();
+    let sent = api.v2_send_prompt(req)?;
+    // The send happened: a failed read after it leaves the message queued rather than failing a done write.
+    let new: Vec<i64> = api
+        .queue_list(tid)
+        .map(|q| {
+            q.into_iter()
+                .filter(|q| !before.contains(&q.id) && q.who.is_none() && q.text.trim() == text)
+                .map(|q| q.id)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((sent, (new.len() == 1).then(|| new[0])))
+}
+
+/// A message sent while the thread's turn runs lands in its queue (`v2_send_prompt`), and the desktop has no open chat
+/// to send that queue when the turn ends. So it steers its own row `row`: first in line, the running turn stopped
+/// (`queue_send_queued`), and, once that turn has ended, claimed and sent as the next turn with its live events.
+fn steer(api: &Arc<Api>, tid: i64, row: i64, req: seq_shell::v2_bridge::V2PromptRequest) -> R<()> {
+    use seq_shell::chat::SendVerb;
+    api.queue_send_queued(tid, row, SendVerb::Steer)
+        .map_err(|e| e.message)?;
+    let api = api.clone();
+    seq_shell::rt::spawn(async move {
+        // A thread that cannot be read counts as working: its message stays queued, never sent over a live turn.
+        let busy = |api: &Api| {
+            api.store.lock().map_or(true, |db| {
+                db.thread(tid).map_or(true, |t| {
+                    t.is_some_and(|t| {
+                        sequence_core::store::ThreadStatus::parse(&t.status)
+                            .is_some_and(sequence_core::store::ThreadStatus::is_working)
+                    })
+                })
+            })
+        };
+        // A stopped turn ends within moments; one that never does keeps the message queued, never lost.
+        for _ in 0..600 {
+            if !busy(&api) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        // Claim the row itself: sent already by whatever ended the turn, or still running, it is left alone.
+        if busy(&api) || !api.queue_remove(row).unwrap_or(false) {
+            return;
+        }
+        match send(&api, req.clone()) {
+            // Another turn started in between: this send queued behind it, so steer that row.
+            Ok((_, Some(next))) => {
+                let _ = steer(&api, tid, next, req);
+            }
+            Ok(_) => {}
+            Err(why) => {
+                if let Ok(db) = api.store.lock() {
+                    let _ = db.add_message(tid, "user", "text", &req.text);
+                    let _ = db.add_message(tid, "agent", "error", &why);
+                }
+                api.events.emit(
+                    "thread://event",
+                    json!({"thread_id":tid,"event":{"type":"error","message":why}}),
+                );
+            }
+        }
+    });
+    Ok(())
+}
+
+pub fn dispatch(
+    api: &Arc<Api>,
+    login: CodeLogin,
+    connect: crate::connect::Client,
+    method: &str,
+    p: Value,
+) -> R<Value> {
+    let s = |k: &str| {
+        p[k].as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("Missing {k}"))
+    };
+    let id = || s("thread")?.parse::<i64>().map_err(e);
+    let project = p["project"].as_str().map(str::to_owned);
+    let thread = p["thread"].as_str().map(str::to_owned);
+    let folder = || files::folder(api, &p);
+    Ok(match method {
+        "connect.status" | "connect.machines" => {
+            crate::connect::dispatch(api, &connect, method, &p)?
+        }
+        "connect.signin_start" | "connect.signin_poll" => {
+            crate::connect::dispatch(api, &connect, method, &p)?
+        }
+        "connect.admit" | "connect.revoke" => crate::connect::dispatch(api, &connect, method, &p)?,
+        "connect.port_forward" | "connect.handoff" => {
+            crate::connect::dispatch(api, &connect, method, &p)?
+        }
+        "home" => {
+            let pending = api
+                .approvals_pending()
+                .iter()
+                .map(|q| {
+                    let vendor = sequence_core::asks::VENDOR_ASK_TOOLS.contains(&q.tool());
+                    let fields = sequence_core::asks::vendor_fields(q.tool(), q.input());
+                    let mut item = json!(q);
+                    // Vendor payloads can describe secret fields. Only send the validated public form.
+                    if vendor {
+                        item["input"] = Value::Null;
+                    }
+                    let once = api.approval_terms(q.id()).and_then(|terms| terms.once);
+                    json!({"item":item,"fields":fields,"vendor":vendor,"once":once})
+                })
+                .collect::<Vec<_>>();
+            json!({
+                "workbench":&*api.v2_workbench_snapshot()?,
+                "projects":api.projects_list()?,
+                "pilots":api.teammates_list(None)?,
+                "channels":api.chats_list()?,
+                "spaces":api.workspaces_list(Some("me".into()))?,
+                "pending":pending
+            })
+        }
+        "models" => {
+            json!({"providers":Api::list_models().providers,"defaults":api.v2_model_defaults()?,"accounts":api.accounts_list()?})
+        }
+        "default" => json!(api.v2_set_default_model(s("provider")?, s("model")?, s("effort")?)?),
+        "account" => {
+            let a = api.accounts_use_default(&s("provider")?, &s("label")?, &s("model")?)?;
+            crate::usage_watch::notify_accounts_changed();
+            json!(a.id)
+        }
+        "project" => json!(seq_shell::rt::block_on(api.project_add(
+            s("path")?,
+            s("name")?,
+            s("path")?
+        ))?),
+        "thread" => json!({"row":api.store.lock().map_err(e)?.thread(id()?).map_err(e)?}),
+        "detail" => {
+            let pilot = {
+                let db = api.store.lock().map_err(e)?;
+                seq_shell::dm::teammate_of(&db, id()?)
+            };
+            let members = api.chat_members(sequence_core::groupchat::chat_id_of(id()?))?;
+            let tid = id()?;
+            let artifacts = api.reads(move |db| -> R<Vec<Value>> {
+                let page = db.artifacts_meta_page(tid, None).map_err(e)?.items;
+                let (Some(first), Some(last)) = (page.first(), page.last()) else {
+                    return Ok(Vec::new());
+                };
+                let owners = db.artifact_turns(tid, first.id, last.id).map_err(e)?;
+                Ok(page
+                    .iter()
+                    .map(|a| {
+                        let mut item = json!(a);
+                        item["turn_id"] = json!(owners.get(&a.id));
+                        item
+                    })
+                    .collect())
+            })?;
+            json!({"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":api.thread_messages(tid,None,None)?,"artifacts":artifacts})
+        }
+        "artifact" => json!(seq_shell::rt::block_on(
+            api.artifact_content(p["id"].as_i64().ok_or("Missing artifact")?)
+        )?),
+        "send" => {
+            let req: seq_shell::v2_bridge::V2PromptRequest = from_value(p).map_err(e)?;
+            let prompt = req.thread_id.is_none().then(|| req.text.clone());
+            let (tid, row) = send(api, req.clone())?;
+            if let Some(text) = prompt {
+                name_new_thread(api, &tid, text);
+            }
+            if let (Some(t), Some(row)) = (thread_of(&req), row) {
+                // The message is queued already, so the send stands: a row another sender took is sent by it.
+                let _ = steer(api, t, row, req);
+            }
+            json!(tid)
+        }
+        "agent_commands" => {
+            let tid = thread
+                .as_deref()
+                .map(str::parse::<i64>)
+                .transpose()
+                .map_err(e)?;
+            let db = api.store.lock().map_err(e)?;
+            let row = tid.map(|t| db.thread(t)).transpose().map_err(e)?.flatten();
+            let folder = row
+                .as_ref()
+                .and_then(|r| r.worktree.as_ref().map(|w| &w.path).or(r.project.as_ref()))
+                .or(project.as_ref());
+            json!(db.agent_commands(tid, &s("provider")?, folder.map(String::as_str)))
+        }
+        "archived_threads" => json!(api
+            .store
+            .lock()
+            .map_err(e)?
+            .threads()
+            .map_err(e)?
+            .into_iter()
+            .filter(|t| t.archived
+                && t.parent_id.is_none()
+                && !matches!(t.kind.as_str(), "member" | "handoff")
+                && (t.kind != "project" || !t.agent.is_empty()))
+            .map(|t| json!({"id":t.id.to_string(),"title":t.title}))
+            .collect::<Vec<_>>()),
+        "restore_thread" => json!(api.thread_set_archived(id()?, false)?),
+        "always_allow" => {
+            return dispatch(
+                api,
+                login,
+                connect,
+                "answer",
+                json!({"thread":s("thread")?,"id":s("id")?,"decision":"always"}),
+            )
+        }
+        "skill_text" | "skill_save" => files::skill(api, &p, method == "skill_save")?,
+        "stopChild" => json!(api.v2_stop_subagent(s("thread")?, s("id")?)?),
+        "stop" => json!(api.v2_stop_thread(s("thread")?)?),
+        "action" => {
+            json!(api.v2_thread_action(s("thread")?, from_value(p["action"].clone()).map_err(e)?)?)
+        }
+        "access" => json!(api.v2_permission_modes(thread, s("model")?)?),
+        "mode" => json!(api.v2_set_permission_mode(s("thread")?, s("model")?, s("mode")?)?),
+        "answer" => {
+            let tid = id()?;
+            let key = s("id")?;
+            let q = api
+                .approvals_pending()
+                .into_iter()
+                .find(|q| q.id() == key && q.thread_id() == Some(tid))
+                .ok_or("Question expired")?;
+            let sent = match s("decision")?.as_str() {
+                "deny" => api.respond_approval(key, Decision::Deny),
+                "allow" if !sequence_core::asks::VENDOR_ASK_TOOLS.contains(&q.tool()) => {
+                    api.respond_approval(key, Decision::Allow)
+                }
+                "always"
+                    if !sequence_core::asks::VENDOR_ASK_TOOLS.contains(&q.tool())
+                        && api
+                            .approval_terms(&key)
+                            .is_some_and(|terms| terms.once.is_none()) =>
+                {
+                    api.respond_approval(key, Decision::AllowAlways)
+                }
+                "decline" => api.decline_pending(tid, &key, &s("reason")?).is_some(),
+                "reply" => api.answer_pending(tid, &key, &p["answers"]),
+                _ => false,
+            };
+            if !sent {
+                return Err("Question expired or incomplete".into());
+            }
+            json!(true)
+        }
+        "usage" => {
+            let limits = api.account_limits()?;
+            json!({"summary":api.v2_usage_snapshot()?,"limits":limits,"meters":views::meters(&limits)})
+        }
+        "settings" => views::settings(api, None)?,
+        "settings.save" => views::settings(api, Some(&p["patch"]))?,
+        "search" => views::search(api, &p)?,
+        "branch" => files::branch(&folder()?),
+        "branches" => json!(api.repo_branches(folder()?.to_string_lossy().into_owned())?),
+        "memory" => json!(api.v2_memory_snapshot()?),
+        "audit" => json!(api.audit_log(from_value(p["limit"].clone()).map_err(e)?)?),
+        "skills" => json!(seq_shell::rt::block_on(Api::skills_list(project))?),
+        "artifacts" if thread.is_some() => {
+            json!(seq_shell::rt::block_on(api.list_artifacts(id()?, p["before"].as_i64()))?.items)
+        }
+        "artifacts" => {
+            let rows = api.store.lock().map_err(e)?.outputs(200).map_err(e)?;
+            json!(rows
+                .into_iter()
+                .map(|row| {
+                    let mut v = json!(row);
+                    v["id"] = json!(row.artifact_id);
+                    v
+                })
+                .collect::<Vec<_>>())
+        }
+        "plugins" => json!(api
+            .connectors_list(None)?
+            .connectors
+            .into_iter()
+            .filter(|c| c.extra.get("plugin").is_some_and(|v| v["id"].is_string()))
+            .collect::<Vec<_>>()),
+        "routines" => {
+            json!({"pilots":api.teammates_list(s("space").ok())?,"state":api.routines_state(),"approvals":api.routine_approvals()?,"runs":api.routine_runs(None,None)?})
+        }
+        "routine.toggle" => {
+            let pilot = s("id")?;
+            let mut r = api
+                .teammates_list(None)?
+                .into_iter()
+                .find(|t| t.id == pilot)
+                .and_then(|t| t.routine)
+                .ok_or("Unknown routine")?;
+            r.enabled = p["enabled"].as_bool().ok_or("Missing enabled")?;
+            json!(api.teammate_routine_set(pilot, Some(r))?)
+        }
+        "pilot.export" => json!(api
+            .pilot_export(&s("id")?, &folder()?)
+            .map_err(|err| err.message)?),
+        "pilot.missing" => json!(api.pilot_missing_connectors(s("id")?)?),
+        "devices_link" => {
+            let peers = api
+                .live
+                .get()
+                .and_then(|l| l.peers.get())
+                .ok_or("Devices unavailable")?;
+            seq_shell::rt::block_on(seq_shell::peers::commands::redeem_invite(
+                peers,
+                s("code")?,
+                Some(true),
+                None,
+                None,
+            ))?
+        }
+        "accounts_pin" | "accounts_pinned" => {
+            let tid = id()?;
+            api.store
+                .lock()
+                .map_err(e)?
+                .thread(tid)
+                .map_err(e)?
+                .ok_or("Unknown thread")?;
+            let live = api.live.get().ok_or("Accounts unavailable")?;
+            let accounts =
+                seq_accounts::Accounts::open(live.data.clone(), live.home.clone()).map_err(e)?;
+            if method == "accounts_pin" {
+                json!(accounts.pin_thread(tid, &s("account_id")?).map_err(e)?)
+            } else {
+                json!(accounts.pin(tid).map_err(e)?)
+            }
+        }
+        "provider_code_login" => {
+            let provider = s("provider")?;
+            let rx = {
+                let mut current = login.lock().map_err(e)?;
+                if current.is_some() {
+                    return Err("A code sign-in is already running".into());
+                }
+                let (handle, rx) = api.provider_code_login(&provider)?;
+                *current = Some((provider.clone(), handle));
+                rx
+            };
+            let events = api.events.clone();
+            seq_shell::rt::spawn(async move {
+                use seq_shell::providers::CodeLoginEvent;
+                while let Ok(step) = rx.recv().await {
+                    let progress = match step {
+                        CodeLoginEvent::Starting => json!({"step":"starting"}),
+                        CodeLoginEvent::Url(url) => json!({"step":"awaiting_code","url":url}),
+                        CodeLoginEvent::Done => json!({"step":"connected"}),
+                        CodeLoginEvent::Failed(_) => {
+                            json!({"step":"failed","reason":"Sign-in did not finish"})
+                        }
+                    };
+                    events.emit(
+                        "accounts://connect",
+                        json!({"id":provider,"progress":progress}),
+                    );
+                }
+                if let Ok(mut current) = login.lock() {
+                    current.take();
+                }
+                crate::usage_watch::notify_accounts_changed();
+            });
+            Value::Null
+        }
+        "provider_code_submit" | "provider_code_cancel" => {
+            let current = login.lock().map_err(e)?;
+            let (provider, handle) = current.as_ref().ok_or("No sign-in waiting")?;
+            if provider != &s("provider")? {
+                return Err("Wrong sign-in provider".into());
+            }
+            if method == "provider_code_submit" {
+                handle.submit(&s("code")?)?;
+            } else {
+                handle.cancel();
+            }
+            Value::Null
+        }
+        "accounts_add" => {
+            use seq_shell::accounts::NewAccount;
+            let how = match s("kind")?.as_str() {
+                "cli" => NewAccount::CliSignIn,
+                "api_key" => NewAccount::ApiKey(s("key")?.into()),
+                "proxy" => NewAccount::Proxy {
+                    base_url: s("url")?,
+                    key: s("key").ok().map(Into::into),
+                },
+                _ => return Err("Invalid account kind".into()),
+            };
+            let row = api.accounts_add(&s("provider")?, &s("label")?, how)?;
+            crate::usage_watch::notify_accounts_changed();
+            json!(row)
+        }
+        "accounts_connect" | "accounts_connect_own" | "accounts_sign_in_again" => {
+            let key = if method == "accounts_sign_in_again" {
+                s("account_id")?
+            } else {
+                s("provider")?
+            };
+            let progress = match method {
+                "accounts_connect" => api.accounts_connect(&key)?,
+                "accounts_connect_own" => api.accounts_connect_own(&key)?,
+                _ => api.accounts_sign_in_again(&key)?,
+            };
+            let events = api.events.clone();
+            seq_shell::rt::spawn(async move {
+                while let Ok(step) = progress.recv().await {
+                    events.emit("accounts://connect", json!({"id":key,"progress":step}));
+                }
+                crate::usage_watch::notify_accounts_changed();
+            });
+            Value::Null
+        }
+        "accounts_read_plans" => json!(api.accounts_read_plans()?.recv_blocking().map_err(e)?),
+        "connector_sign_in" => {
+            let events = api.events.clone();
+            let key = s("id")?;
+            seq_shell::rt::block_on(api.connector_sign_in(key.clone(), move |step| {
+                events.emit("connectors://sign_in", json!({"id":key,"progress":step}))
+            }))?;
+            Value::Null
+        }
+        "devices_list" => json!(api.devices_list()?),
+        "device_questions" => json!(api.device_questions()),
+        "device_question_answer" => {
+            api.device_question_answer(
+                &s("chat_id")?,
+                &s("run")?,
+                &s("id")?,
+                p["allow"].as_bool().ok_or("Missing allow")?,
+            )?;
+            Value::Null
+        }
+        "machines" => views::machines(api)?,
+        "prs" => {
+            if p["refresh"] == true {
+                api.v2_github_forget();
+            }
+            json!(api.v2_github_snapshot()?)
+        }
+        "pilot" => json!(api.teammate_save(
+            from_value(p["draft"].clone()).map_err(e)?,
+            s("id").ok(),
+            s("space").ok()
+        )?),
+        "activity" => {
+            use sequence_core::store::PilotOutput;
+            let activity = api.pilot_activity().map_err(|err| err.message)?;
+            let now = seq_shell::routines::now_ms();
+            let db = api.store.lock().map_err(e)?;
+            let usage = db
+                .pilot_usage(now - 604_800_000, now)
+                .map_err(e)?
+                .into_iter()
+                .map(|(id, u)| {
+                    (
+                        id,
+                        json!({"runs":u.runs,"tokens":u.tokens,"last":u.last_active}),
+                    )
+                })
+                .collect::<serde_json::Map<_, _>>();
+            let mut outputs = serde_json::Map::new();
+            for t in db.teammates().map_err(e)? {
+                let dm = seq_shell::dm::dm_thread(&db, &t.id);
+                let rows = db
+                    .recent_pilot_outputs(&t, dm, 8)
+                    .map_err(e)?
+                    .into_iter()
+                    .map(|r| match r {
+                        PilotOutput::Task {
+                            thread_id,
+                            title,
+                            status,
+                        } => json!({"thread_id":thread_id,"title":title,"status":status}),
+                        PilotOutput::Artifact {
+                            thread_id,
+                            title,
+                            key,
+                            ..
+                        } => json!({"thread_id":thread_id,"title":title,"key":key}),
+                    })
+                    .collect::<Vec<_>>();
+                outputs.insert(t.id, json!(rows));
+            }
+            json!({"status":activity.status,"threads":activity.threads,"usage":usage,"outputs":outputs})
+        }
+        "message" => {
+            let tid = id()?;
+            let events = api.events.clone();
+            let emit = Arc::new(move |event: sequence_core::AgentEvent| {
+                events.emit("thread://event", json!({"thread_id":tid,"event":event}));
+                true
+            });
+            seq_shell::rt::block_on(api.run_pilot_context(
+                tid,
+                &s("pilot")?,
+                &s("text")?,
+                vec![],
+                project,
+                emit,
+            ))?;
+            Value::Null
+        }
+        "dm" => api.teammate_dm(s("id")?, project)?,
+        "routine" => {
+            json!(api.teammate_routine_set(s("id")?, from_value(p["routine"].clone()).map_err(e)?)?)
+        }
+        "workspace" => json!(if let Ok(space) = s("id") {
+            api.workspaces_rename(space, "me".into(), s("name")?)?
+        } else {
+            api.workspaces_create(s("name")?, "me".into())?
+        }),
+        "channel" => {
+            let chat = api.v2_create_channel(&s("name")?, "You")?;
+            let tid = chat
+                .strip_prefix('n')
+                .ok_or("Missing channel thread")?
+                .parse::<i64>()
+                .map_err(e)?;
+            if project.is_some() {
+                api.thread_set_project(tid, project)?;
+            }
+            if let Ok(pilot) = s("pilot") {
+                api.chat_add_teammate(chat, pilot, None)?;
+            }
+            json!(tid.to_string())
+        }
+        "post" => {
+            let tid = id()?;
+            let events = api.events.clone();
+            let emit = Arc::new(move |author: &str, event: sequence_core::AgentEvent| {
+                events.emit(
+                    "thread://event",
+                    json!({"thread_id":tid,"author":author,"event":event}),
+                );
+            });
+            json!(seq_shell::rt::block_on(api.group_chat_turn(
+                sequence_core::groupchat::chat_id_of(tid),
+                tid,
+                "me".into(),
+                s("text")?,
+                vec![],
+                emit,
+                || project
+            ))?)
+        }
+        "tools" => {
+            json!({"catalog":api.tools_catalog()?,"installed":api.connectors_list(None)?.connectors})
+        }
+        "connect" => json!(api.tools_connect(s("id")?, s("token").ok())?),
+        "mcp" => json!(seq_shell::rt::block_on(api.connector_add(
+            from_value(p.clone()).map_err(e)?,
+            from_value(p["secrets"].clone()).map_err(e)?
+        ))?),
+        "switch" => {
+            json!(api.connector_set(s("id")?, s("provider")?, Some(p["enabled"] == true))?)
+        }
+        "remove" => json!(api.connector_remove(s("id")?)?),
+        "review" | "install" => {
+            let dir = s("path")?;
+            if !std::path::Path::new(&dir).is_absolute() || !std::path::Path::new(&dir).is_dir() {
+                return Err("Pick a local folder".into());
+            }
+            if method == "review" {
+                json!(api.plugin_preview(dir)?)
+            } else {
+                json!(seq_shell::rt::block_on(api.plugin_install(
+                    dir,
+                    from_value(p["secrets"].clone()).map_err(e)?
+                ))?)
+            }
+        }
+        "uninstall" | "uninstall_plugin" => json!(api.plugin_uninstall(s("id")?)?),
+        "files" => files::list(&folder()?)?,
+        "turnChanges" => files::turn_changes(
+            folder().ok().as_deref(),
+            &api.thread_messages(id()?, None, None)?,
+        ),
+        "changes" => files::changes(&folder()?)?,
+        "read" => files::read(&folder()?, &s("name")?)?,
+        "processes" => json!(api.v2_live_processes(s("thread")?)?),
+        _ => {
+            let result = crate::engine::dispatch(api, method, &p)?;
+            if matches!(
+                method,
+                "accounts_set_default"
+                    | "accounts_remove"
+                    | "accounts_adopt_login"
+                    | "accounts_rename"
+            ) {
+                crate::usage_watch::notify_accounts_changed();
+                api.events.emit("accounts://changed", Value::Null);
+            }
+            result
+        }
+    })
+}

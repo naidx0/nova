@@ -1,0 +1,282 @@
+//! The model and effort new threads start on, and the effort last chosen for each model: kept on this computer only,
+//! in `app_kv` (never Settings' Main document, which joins the device log and keeps no effort).
+use super::off_ui;
+use crate::{Api, R};
+use sequence_core::providers::Registry;
+use sequence_core::store::Store;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const DEFAULT_KEY: &str = "v2.default_model";
+const EFFORTS_KEY: &str = "v2.model_efforts";
+
+/// A model as a provider lists it, at an effort (`None`: the model lists no effort and none was kept).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct V2ModelPick {
+    pub provider: String,
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+/// What the picker reads: the model new threads start on and the effort last chosen for each model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct V2ModelDefaults {
+    /// `None`: no default was made on this computer. A kept default whose model is no longer offered reads as its
+    /// provider's first model (the first provider's, when the provider is gone too).
+    pub default: Option<V2ModelPick>,
+    /// The effort last chosen for each model, keyed `provider/model`.
+    pub efforts: BTreeMap<String, String>,
+}
+
+fn effort_key(provider: &str, model: &str) -> String {
+    format!("{provider}/{model}")
+}
+
+/// `effort` is a level `model` takes: one the registry names, and one of the model's own when it lists any.
+fn check_effort(reg: &Registry, provider: &str, model: &str, effort: &str) -> R<()> {
+    let m = reg
+        .provider(provider)
+        .and_then(|p| p.model(model))
+        .ok_or_else(|| format!("{provider} offers no model called {model}."))?;
+    if !reg.effort_labels.contains_key(effort)
+        || !(m.efforts.is_empty() || m.efforts.iter().any(|e| e == effort))
+    {
+        return Err(format!("{model} has no effort called {effort}."));
+    }
+    Ok(())
+}
+
+/// The kept default as the registry offers it now: a model no longer listed falls back to its provider's first model,
+/// a provider no longer listed to the first provider's; the effort is the kept one when the model takes it, else the
+/// model's recommended one.
+pub fn resolve_default(reg: &Registry, kept: &V2ModelPick) -> Option<V2ModelPick> {
+    let (p, m) = match reg.provider(&kept.provider) {
+        Some(p) => (p, p.model(&kept.model).or_else(|| p.models.first())?),
+        None => reg
+            .providers
+            .iter()
+            .find_map(|p| Some((p, p.models.first()?)))?,
+    };
+    let effort = (kept.effort.clone())
+        .filter(|e| check_effort(reg, &p.id, &m.id, e).is_ok())
+        .or_else(|| m.recommended.clone());
+    Some(V2ModelPick {
+        provider: p.id.clone(),
+        model: m.id.clone(),
+        effort,
+    })
+}
+
+fn kept_default(s: &Store) -> Option<V2ModelPick> {
+    let raw = s.kv(DEFAULT_KEY).ok().flatten()?;
+    crate::json_from_str(&raw).ok()
+}
+
+fn kept_efforts(s: &Store) -> BTreeMap<String, String> {
+    (s.kv(EFFORTS_KEY).ok().flatten())
+        .and_then(|raw| crate::json_from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn remember_effort(s: &Store, provider: &str, model: &str, effort: &str) -> R<()> {
+    let mut all = kept_efforts(s);
+    all.insert(effort_key(provider, model), effort.to_string());
+    let body = serde_json::to_string(&all).map_err(crate::e)?;
+    s.set_kv(EFFORTS_KEY, &body).map_err(crate::e)
+}
+
+/// Read what `s` keeps against `reg`.
+pub fn read_defaults(s: &Store, reg: &Registry) -> V2ModelDefaults {
+    V2ModelDefaults {
+        default: kept_default(s).and_then(|k| resolve_default(reg, &k)),
+        efforts: kept_efforts(s),
+    }
+}
+
+/// What a prompt runs on when it leaves something out: with no `model`, the default (`None`: none is kept, and the
+/// agent is picked as before) at its effort; with a model and no `effort`, the effort last chosen for that model.
+pub(super) fn prompt_pick(
+    s: &Store,
+    reg: &Registry,
+    provider: Option<&str>,
+    model: Option<&str>,
+    effort: Option<String>,
+) -> (Option<V2ModelPick>, Option<String>) {
+    let d = read_defaults(s, reg);
+    let Some(m) = model else {
+        let effort = effort.or_else(|| d.default.as_ref().and_then(|p| p.effort.clone()));
+        return (d.default, effort);
+    };
+    let effort = effort.or_else(|| {
+        let p = reg
+            .providers
+            .iter()
+            .find(|p| provider.is_none_or(|id| p.id == id) && p.model(m).is_some())?;
+        d.efforts.get(&effort_key(&p.id, m)).cloned()
+    });
+    (None, effort)
+}
+
+impl Api {
+    /// The default model and effort for new threads on this computer, and the effort last chosen for each model,
+    /// read off the UI thread.
+    pub fn v2_model_defaults(&self) -> R<V2ModelDefaults> {
+        let store = std::sync::Arc::clone(&self.store);
+        let live = self.live.get().cloned();
+        off_ui(move || {
+            let reg = Api::models_for(live.as_deref());
+            let s = store.lock().unwrap_or_else(|e| e.into_inner());
+            read_defaults(&s, &reg)
+        })
+    }
+
+    /// Make `provider`'s `model` at `effort` the default for new threads on this computer, off the UI thread; the
+    /// effort is also remembered for that model. A model the provider does not offer, or an effort it does not take,
+    /// is refused and nothing is written.
+    pub fn v2_set_default_model(
+        &self,
+        provider: String,
+        model: String,
+        effort: String,
+    ) -> R<V2ModelDefaults> {
+        let store = std::sync::Arc::clone(&self.store);
+        let live = self.live.get().cloned();
+        off_ui(move || {
+            let reg = Api::models_for(live.as_deref());
+            check_effort(&reg, &provider, &model, &effort)?;
+            let s = store.lock().unwrap_or_else(|e| e.into_inner());
+            let pick = V2ModelPick {
+                provider,
+                model,
+                effort: Some(effort),
+            };
+            let body = serde_json::to_string(&pick).map_err(crate::e)?;
+            s.set_kv(DEFAULT_KEY, &body).map_err(crate::e)?;
+            remember_effort(
+                &s,
+                &pick.provider,
+                &pick.model,
+                pick.effort.as_deref().unwrap_or(""),
+            )?;
+            Ok(read_defaults(&s, &reg))
+        })?
+    }
+
+    /// Remember `effort` as the one last chosen for `provider`'s `model` on this computer, off the UI thread; the next
+    /// pick of that model starts there. Refused like [`Api::v2_set_default_model`].
+    pub fn v2_set_model_effort(&self, provider: String, model: String, effort: String) -> R<()> {
+        let store = std::sync::Arc::clone(&self.store);
+        let live = self.live.get().cloned();
+        off_ui(move || {
+            let reg = Api::models_for(live.as_deref());
+            check_effort(&reg, &provider, &model, &effort)?;
+            let s = store.lock().unwrap_or_else(|e| e.into_inner());
+            remember_effort(&s, &provider, &model, &effort)
+        })?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sequence_core::providers::builtin_registry;
+
+    fn pick(p: &str, m: &str, e: Option<&str>) -> V2ModelPick {
+        V2ModelPick {
+            provider: p.into(),
+            model: m.into(),
+            effort: e.map(String::from),
+        }
+    }
+
+    /// A default naming a model its provider no longer offers reads as that provider's first model, at that model's
+    /// recommended effort when it does not take the kept one; a gone provider falls to the first provider's first.
+    #[test]
+    fn an_unknown_default_falls_back_to_the_providers_first_model() {
+        let reg = builtin_registry();
+        let claude = reg.provider("claude").unwrap();
+        let first = &claude.models[0];
+        let listed = &claude.models[1];
+        assert_eq!(
+            resolve_default(&reg, &pick("claude", &listed.id, Some("high"))),
+            Some(pick("claude", &listed.id, Some("high"))),
+            "a listed model stays as kept"
+        );
+        assert_eq!(
+            resolve_default(&reg, &pick("claude", "opus-1999", Some("high"))),
+            Some(pick("claude", &first.id, Some("high")))
+        );
+        assert_eq!(
+            resolve_default(&reg, &pick("claude", &listed.id, Some("ultra"))),
+            Some(pick("claude", &listed.id, listed.recommended.as_deref())),
+            "an effort the model does not take reads as its recommended"
+        );
+        let top = reg.providers.iter().find(|p| !p.models.is_empty()).unwrap();
+        assert_eq!(
+            resolve_default(&reg, &pick("gone-agent", "x", None)).map(|p| (p.provider, p.model)),
+            Some((top.id.clone(), top.models[0].id.clone()))
+        );
+    }
+
+    /// The default and each model's effort are kept on this computer (`app_kv`), never in Settings' Main document,
+    /// which syncs to the person's other computers and keeps no effort.
+    #[test]
+    fn the_default_and_each_models_effort_are_kept_on_this_computer() {
+        let api = super::super::tests::test_api();
+        assert_eq!(api.v2_model_defaults().unwrap(), V2ModelDefaults::default());
+        let reg = Api::list_models();
+        let claude = reg.provider("claude").unwrap();
+        let (a, b) = (claude.models[0].id.clone(), claude.models[1].id.clone());
+        let d = api
+            .v2_set_default_model("claude".into(), a.clone(), "high".into())
+            .unwrap();
+        assert_eq!(d.default, Some(pick("claude", &a, Some("high"))));
+        api.v2_set_model_effort("claude".into(), b.clone(), "low".into())
+            .unwrap();
+        let read = api.v2_model_defaults().unwrap();
+        assert_eq!(read.default, Some(pick("claude", &a, Some("high"))));
+        assert_eq!(
+            read.efforts.get(&format!("claude/{a}")).map(String::as_str),
+            Some("high")
+        );
+        assert_eq!(
+            read.efforts.get(&format!("claude/{b}")).map(String::as_str),
+            Some("low")
+        );
+        let s = api.store.lock().unwrap();
+        assert!(
+            s.app_settings(None).unwrap().values["default_model"].is_null(),
+            "Settings' synced default is untouched"
+        );
+    }
+
+    /// Fail closed: a model not offered or an effort the model does not take is refused, and nothing is written.
+    #[test]
+    fn an_unoffered_model_or_effort_is_refused_and_nothing_is_kept() {
+        let api = super::super::tests::test_api();
+        let reg = Api::list_models();
+        let a = reg.provider("claude").unwrap().models[0].id.clone();
+        for (p, m, e) in [
+            ("claude", "opus-1999", "high"),
+            ("nobody", "x", "high"),
+            ("claude", a.as_str(), "ultra"),
+            ("claude", a.as_str(), "loud"),
+        ] {
+            assert!(
+                api.v2_set_default_model(p.into(), m.into(), e.into())
+                    .is_err(),
+                "{p} {m} {e}"
+            );
+            assert!(
+                api.v2_set_model_effort(p.into(), m.into(), e.into())
+                    .is_err(),
+                "{p} {m} {e}"
+            );
+        }
+        assert_eq!(api.v2_model_defaults().unwrap(), V2ModelDefaults::default());
+        // Control: the same model at an effort it takes is kept.
+        assert!(api
+            .v2_set_model_effort("claude".into(), a, "high".into())
+            .is_ok());
+    }
+}

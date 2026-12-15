@@ -120,14 +120,25 @@ pub struct FileRoutine {
 pub enum Wake {
     AppStart,
     ThreadDone,
+    PrOpened,
+    CiFailed,
+    ErrorSpike,
+    NewEmail,
 }
 
 impl Wake {
+    /// Every event, in [`crate::teammates::ROUTINE_EVENTS`] order.
+    const ALL: [Wake; 6] = [
+        Wake::AppStart,
+        Wake::ThreadDone,
+        Wake::PrOpened,
+        Wake::CiFailed,
+        Wake::ErrorSpike,
+        Wake::NewEmail,
+    ];
+
     fn word(self) -> &'static str {
-        match self {
-            Wake::AppStart => crate::teammates::ROUTINE_EVENTS[0],
-            Wake::ThreadDone => crate::teammates::ROUTINE_EVENTS[1],
-        }
+        crate::teammates::ROUTINE_EVENTS[self as usize]
     }
 }
 
@@ -157,7 +168,7 @@ pub enum Carry {
 
 /// Every key a stored Pilot has (a dotted path inside a carried object), whether it goes in the file, and why.
 /// docs/TEAM-FILE.md is written from this table, and a test fails on a key it does not name.
-pub const FIELDS: [(&str, Carry, &str); 43] = [
+pub const FIELDS: [(&str, Carry, &str); 44] = [
     ("id", Carry::Out, "made again from the name where it lands"),
     ("name", Carry::In, "a taken name comes in as Name-2"),
     ("role", Carry::In, ""),
@@ -186,7 +197,7 @@ pub const FIELDS: [(&str, Carry, &str); 43] = [
     (
         "routine.on",
         Carry::In,
-        "app_start or thread_done, nothing else",
+        "app_start, thread_done, pr_opened, ci_failed, error_spike or new_email, nothing else",
     ),
     ("routine.at", Carry::In, ""),
     ("routine.at.time", Carry::In, ""),
@@ -220,6 +231,11 @@ pub const FIELDS: [(&str, Carry, &str); 43] = [
         "by name; a connector's tool only when the importing profile has that connector",
     ),
     ("created_at", Carry::Out, "set where it lands"),
+    (
+        "pilot_uid",
+        Carry::Out,
+        "portable identity across your computers",
+    ),
     (
         "mark",
         Carry::Out,
@@ -259,7 +275,7 @@ pub const FIELDS: [(&str, Carry, &str); 43] = [
     (
         "instructions",
         Carry::In,
-        "shown in full before the import is confirmed",
+        "at most 4000 characters (600 before; an older file reads unchanged); shown in full before the import is confirmed",
     ),
     ("done_when", Carry::In, ""),
     ("rules", Carry::In, ""),
@@ -538,11 +554,14 @@ fn texts(f: &TeamFile) -> Vec<Text<'_>> {
         let of = |what: &str| format!("{name}'s {what}");
         v.push(text(of("role"), role, 48, false));
         v.push(text(of("job"), job, 600, true));
-        v.extend(
-            instructions
-                .as_deref()
-                .map(|s| text(of("instructions"), s, 600, true)),
-        );
+        v.extend(instructions.as_deref().map(|s| {
+            text(
+                of("instructions"),
+                s,
+                crate::pilots::MAX_INSTRUCTIONS_CHARS,
+                true,
+            )
+        }));
         v.extend(
             done_when
                 .as_deref()
@@ -764,6 +783,7 @@ pub fn file_pilot(t: &Teammate) -> FilePilot {
         approval: _,
         tools,
         created_at: _,
+        pilot_uid: _,
         pilot,
         extra: _,
     } = t;
@@ -828,11 +848,7 @@ fn file_routine(r: &Routine) -> Option<FileRoutine> {
     } = r;
     let on = match on.as_deref() {
         None => None,
-        Some(w) => Some(
-            [Wake::AppStart, Wake::ThreadDone]
-                .into_iter()
-                .find(|k| k.word() == w)?,
-        ),
+        Some(w) => Some(Wake::ALL.into_iter().find(|k| k.word() == w)?),
     };
     Some(FileRoutine {
         prompt: prompt.clone(),
@@ -936,6 +952,7 @@ impl Plan {
         let mut p = self.clone();
         for t in &mut p.pilots {
             t.created_at = 0;
+            t.pilot_uid = None;
             if let Some(r) = &mut t.routine {
                 r.since = None;
                 if let Some(a) = &mut r.at {

@@ -34,13 +34,6 @@ shared="${SEQ_DEV_VENV:-${XDG_CACHE_HOME:-$HOME/.cache}/sequence-dev-venv}"
 [ -e .venv-dev ] || ln -s "$shared" .venv-dev
 "$(vpy .venv-dev)" -c "import yaml, PIL; print('setup-dev: .venv-dev has PyYAML', yaml.__version__, 'and Pillow', PIL.__version__)"
 
-# The fidelity harness's venv (tools/fidelity/requirements.txt), shared the same way; reinstalled only when the file changes.
-fid="${SEQ_FIDELITY_VENV:-${XDG_CACHE_HOME:-$HOME/.cache}/sequence-fidelity-venv}"
-[ -x "$(vpy "$fid")" ] || "$py" -m venv "$fid"
-want=$(cksum < tools/fidelity/requirements.txt)
-[ "$(cat "$fid/.requirements" 2>/dev/null)" = "$want" ] || { "$(vpy "$fid")" -m pip install --quiet --disable-pip-version-check -r tools/fidelity/requirements.txt && echo "$want" > "$fid/.requirements"; }
-[ -e tools/fidelity/.venv ] || ln -s "$fid" tools/fidelity/.venv
-
 command -v cargo >/dev/null 2>&1 || { echo "setup-dev: no cargo on PATH (install rustup; AGENTS.md: export PATH=\$HOME/.cargo/bin:\$PATH)" >&2; exit 1; }
 cargo build -p sequence-daemon
 echo "setup-dev: seqd built in ${CARGO_TARGET_DIR:-target}/debug (bench-agents finds it there; keep the same CARGO_TARGET_DIR when you run the tests)"

@@ -627,6 +627,72 @@ pub fn event(name: &str) {
     }
 }
 
+/// The routine triggers something outside the app's own run engine tells ([`crate::Api::routine_trigger`]): the app
+/// itself fires `app_start` and `thread_done`.
+pub const TOLD_EVENTS: [&str; 4] = ["pr_opened", "ci_failed", "error_spike", "new_email"];
+
+/// The failing-check count each thread's last pull request read saw, this process (`ci_failed`'s edge).
+type FailedChecks = sequence_core::sync::Mutex<std::collections::HashMap<i64, usize>>;
+static CHECKS_FAILED: std::sync::LazyLock<FailedChecks> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Item 11: a read of thread `tid`'s pull request saw `failed` failing checks. `ci_failed` fires on the edge from none
+/// failing (or no read yet) to some, once per edge, so a poll that keeps reading the same red checks wakes nothing
+/// again. Whether it fired.
+pub fn note_checks(tid: i64, failed: usize) -> bool {
+    let before = CHECKS_FAILED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(tid, failed)
+        .unwrap_or(0);
+    let fired = before == 0 && failed > 0;
+    if fired {
+        event("ci_failed");
+    }
+    fired
+}
+
+impl crate::Api {
+    /// Start only the selected Pilot's enabled routine, through the ordinary held runner.
+    pub fn routine_run_now(&self, id: &str) -> crate::R<()> {
+        let live = self.live.get().ok_or("The run engine is not ready.")?;
+        let t = {
+            let s = self.store.lock().map_err(|e| e.to_string())?;
+            let t = s
+                .teammate(id)
+                .map_err(crate::e)?
+                .ok_or("That Pilot is gone.")?;
+            if !t
+                .routine
+                .as_ref()
+                .is_some_and(|r| r.enabled && !r.prompt.trim().is_empty())
+            {
+                return Err("That routine is missing or disabled.".into());
+            }
+            s.sandbox_allows(id).map_err(|e| e.message)?;
+            if t.device.is_some()
+                || s.pilot_place(&t).map_err(|e| e.message)? != sequence_core::sandboxes::LOCAL
+            {
+                return Err("Run now requires a local Pilot.".into());
+            }
+            t
+        };
+        run_with(live, &t, "manual", None)
+    }
+
+    /// A routine trigger told from outside the run engine (a connector's new email or error spike, a pull request
+    /// seen elsewhere): one of [`TOLD_EVENTS`], else refused, never passed on (fail closed). The routines that wake on
+    /// it run on the next pass, braked and spaced as every event is.
+    pub fn routine_trigger(&self, event_name: String) -> crate::R<()> {
+        let name = event_name.trim();
+        if !TOLD_EVENTS.contains(&name) {
+            return Err(format!("A routine cannot be woken by {name}."));
+        }
+        event(name);
+        Ok(())
+    }
+}
+
 /// The thread id encoded in a legacy or registry-generated run id.
 fn thread_of(run_id: &str) -> Option<i64> {
     sequence_core::runs::thread_id_from_run_id(run_id)
@@ -1418,6 +1484,9 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
     }
     let id = {
         let s = live.store.lock().unwrap();
+        if why == "manual" && s.routine_running(&t.id) {
+            return Err("That routine is already running.".into());
+        }
         match intent {
             Some(key) => match s
                 .begin_routine_run_for_intent(key, &t.id, why)
@@ -1432,8 +1501,34 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
         }
     };
     // Read before the spawn, which takes the store itself.
-    let hold_ms = u64::from(live.store.lock().unwrap().hold_hours()) * 3_600_000;
+    let hold_ms = u64::from(
+        live.store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hold_hours(),
+    ) * 3_600_000;
     let started = home(live, t, r.project.as_deref()).and_then(|parent| {
+        // Auto (item 4): the router picks the computer for this run; none qualifies fails the run, never runs here.
+        let place = live
+            .store
+            .lock()
+            .unwrap()
+            .pilot_place(t)
+            .map_err(|e| e.message);
+        if place.as_deref() == Ok(sequence_core::sandboxes::AUTO) {
+            let p = crate::peers::commands::auto_place(live, t, r.project.as_deref())?;
+            if let Some(k) = p.strip_prefix("device:") {
+                let d = crate::peers::devices::device_pilot(
+                    &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+                    k,
+                )
+                .ok_or("That computer is unlinked.")?;
+                let mode = crate::pilot_run_mode(t);
+                let (tid, _) =
+                    crate::peers::commands::ask_device(live, parent, &d, &r.prompt, mode)?;
+                return Ok((parent, tid));
+            }
+        }
         let run = {
             let s = live.store.lock().map_err(|e| e.to_string())?;
             sequence_core::groupchat::spawn_run(&s, parent, &t.agent, Some(t))?
@@ -1765,6 +1860,75 @@ mod tests {
             Some("Could not store routine approval question: disk full"),
             "an unrelated successful write does not prove recovery"
         );
+    }
+
+    /// Item 11: `ci_failed` fires on the edge from no failing checks to some, once; a trigger told from outside is one
+    /// of the four the spec names, and nothing else (the app's own two included) passes.
+    #[test]
+    fn ci_failed_fires_on_its_edge_and_only_the_told_triggers_pass() {
+        assert!(!note_checks(9_101, 0), "green");
+        assert!(note_checks(9_101, 2), "first red");
+        assert!(!note_checks(9_101, 3), "still red");
+        assert!(!note_checks(9_101, 0), "green again");
+        assert!(note_checks(9_101, 1), "red again");
+        assert!(note_checks(9_102, 1), "a first read already red");
+        let api = crate::Api {
+            store: Arc::new(sequence_core::sync::Mutex::new(
+                sequence_core::Store::memory_db().unwrap(),
+            )),
+            trace_db_path: None,
+            hub: sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto).0,
+            socket: std::path::PathBuf::from("unused.sock"),
+            runs: Arc::new(sequence_core::runs::RunRegistry::default()),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        };
+        for ev in TOLD_EVENTS {
+            assert!(tm::ROUTINE_EVENTS.contains(&ev));
+            api.routine_trigger(ev.into()).unwrap();
+        }
+        for bad in ["app_start", "thread_done", "deploy_done", ""] {
+            assert!(api.routine_trigger(bad.into()).is_err(), "{bad}");
+        }
+    }
+
+    /// Item 4, the routine door: a routine of a Pilot placed Auto asks the router; when no computer qualifies the run
+    /// is recorded failed with the router's reason and nothing is spawned here. Red before: the routine ran here.
+    #[test]
+    fn an_auto_pilots_routine_with_no_qualifying_computer_fails_closed() {
+        use sequence_core::sync::Mutex;
+        use sequence_core::Store;
+        let (hub, _asks) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
+        let dir = tempfile::Builder::new()
+            .prefix("seq-auto-routine-")
+            .tempdir()
+            .unwrap();
+        let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+        let live = Live::new_in(
+            store.clone(),
+            hub,
+            Arc::new(sequence_core::runs::RunRegistry::default()),
+            dir.path().join("socket"),
+            dir.path().join("seqd"),
+            Arc::new(crate::NoEvents),
+            dir.path().join("data"),
+            dir.path().join("home"),
+            Box::new(Vec::new),
+        );
+        let t: Teammate = serde_json::from_value(serde_json::json!({
+            "id": "ada", "name": "Ada", "agent": "claude", "sandbox": "auto",
+            "routine": { "every_minutes": 60, "prompt": "check the inbox" }
+        }))
+        .unwrap();
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let e = run_with(&live, &t, "every", None).unwrap_err();
+        assert!(e.contains("(claude)"), "{e}");
+        let runs = store.lock().unwrap().routine_runs(Some("ada"), 5).unwrap();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(runs[0].status, "failed");
+        assert!(runs[0].note.contains("(claude)"), "{}", runs[0].note);
+        assert_eq!(runs[0].thread_id, None, "nothing was spawned");
     }
 
     #[test]

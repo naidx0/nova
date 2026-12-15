@@ -41,7 +41,7 @@ The renderer draws the eyes bigger than the contract size: up to **1.45×** (a 5
 
 - **The part that carries the face is the main mass.** Exaggerate it beyond the real object's proportions as far as the face needs, and no further: once the eyes have their room, extra bulk only crowds out the parts that make the object recognizable.
 - **Grow the face part in place.** Find the room by thickening or widening the part the face naturally sits on, along the structure it belongs to, and scale its neighbors with it. Never insert a separate block for the face that the rest of the object merely hangs off.
-- **Room around the drawn eyes.** At scale `s` and spacing `p` the face area needs roughly `(p + 12·s + 9)` × `(16·s + 9)` units of calm solid fill (scale 1, spacing 15: about 36 × 25). The engine's strict check draws the eyes at the full 1.45× and wants at least 4.5 units of clearance from the outline at rest, for both pill and happy arcs, plus full gaze travel.
+- **Room around the drawn eyes.** At scale `s` and spacing `p` the face area needs roughly `(p + 12×s + 9)` × `(16×s + 9)` units of calm solid fill (scale 1, spacing 15: about 36 × 25). The engine's strict check draws the eyes at the full 1.45× and wants at least 4.5 units of clearance from the outline at rest, for both pill and happy arcs, plus full gaze travel.
 - Fix a short face by **enlarging the face part**, never by shrinking `scale` below 1 or squeezing `spacing`.
 
 ## Visual hierarchy

@@ -273,7 +273,7 @@ fn an_unverified_fact_never_replaces_a_trusted_one() {
 fn secrets_never_reach_the_model_or_the_memory() {
     let s = Store::memory_db().unwrap();
     let t = chat(&s);
-    let key = "sk-ant-api03-Zq8vN2xLm4Pr7Tk1Wy9Bc3Df6Gh0Jk5Lm8Np2Qr4St7Uv";
+    let key = &format!("sk-ant-api03-{}", "a1B2c3D4e5".repeat(5));
     say(
         &s,
         t,

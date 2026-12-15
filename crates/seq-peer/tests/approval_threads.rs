@@ -201,6 +201,7 @@ fn a_note_never_answers_the_approval_and_never_reaches_an_agent() {
                 run: None,
                 chain: vec![],
                 attribution: vec![],
+                pilot_envelope: None,
             },
         };
         SignedEnvelope::seal(&id, &p).unwrap().to_bytes()
@@ -377,6 +378,7 @@ fn notes_are_short_plain_words_from_people_and_a_thread_has_room_for_a_few() {
             run: None,
             chain: vec![],
             attribution: vec![],
+            pilot_envelope: None,
         },
     };
     w.peers[ana]

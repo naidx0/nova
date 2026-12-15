@@ -159,11 +159,11 @@ pub(crate) fn pilot_cap(store: &Store, data: Option<&Path>, pilot: &str) -> Resu
 impl Api {
     /// Runs `f` with homeapi's context; `spend_too` reads `usage.db` first. The data folder (`usage.db`, `factory.json`) is
     /// the run engine's; an Api with no run engine (a test) reads no spend and keeps its tickets in the chat store.
-    fn home_ctx<T>(
+    fn home_ctx<T: Send + 'static>(
         &self,
         spend_too: bool,
         read_only: bool,
-        f: impl FnOnce(&Ctx) -> Result<T, ApiError>,
+        f: impl FnOnce(&Ctx) -> Result<T, ApiError> + Send + 'static,
     ) -> Result<T, ApiError> {
         let data = self.live.get().map(|l| l.data.clone());
         let now = jiff::Timestamp::now().as_millisecond();
@@ -172,39 +172,41 @@ impl Api {
             _ => Err("not read".into()),
         };
         let tz = jiff::tz::TimeZone::system();
-        let store_arc = if read_only {
-            self.ui_store()
-        } else {
-            self.store.clone()
-        };
-        let store = store_arc.lock().unwrap();
         mem_embedder_start(&self.store);
-        let path = match &data {
-            Some(d) => factory_path(d)?,
-            None => None,
-        };
-        let Some(path) = path else {
-            return f(&Ctx {
-                store: &store,
-                factory: &store,
+        let run = move |store: &Store| {
+            let path = match &data {
+                Some(d) => factory_path(d)?,
+                None => None,
+            };
+            let Some(path) = path else {
+                return f(&Ctx {
+                    store,
+                    factory: store,
+                    now,
+                    tz,
+                    spend,
+                });
+            };
+            let mut slot = FACTORY.lock().unwrap();
+            if slot.as_ref().is_none_or(|(p, _)| *p != path) {
+                factorystore::check(&path).map_err(store_err)?;
+                *slot = Some((path.clone(), Store::open(&path).map_err(store_err)?));
+            }
+            let factory = &slot.as_ref().expect("opened above").1;
+            f(&Ctx {
+                store,
+                factory,
                 now,
                 tz,
                 spend,
-            });
+            })
         };
-        let mut slot = FACTORY.lock().unwrap();
-        if slot.as_ref().is_none_or(|(p, _)| *p != path) {
-            factorystore::check(&path).map_err(store_err)?;
-            *slot = Some((path.clone(), Store::open(&path).map_err(store_err)?));
+        // A read goes to the store's read owner; a write holds the writer here.
+        if read_only {
+            self.reads(run)
+        } else {
+            run(&self.store.lock().unwrap())
         }
-        let factory = &slot.as_ref().expect("opened above").1;
-        f(&Ctx {
-            store: &store,
-            factory,
-            now,
-            tz,
-            spend,
-        })
     }
 
     /// One Home or Factory command by its name and JSON arguments, as `seqd home` runs it.
@@ -226,7 +228,8 @@ impl Api {
                 | "sandboxes_list"
                 | "ticket_activity"
         );
-        self.home_ctx(spend, read_only, |ctx| homeapi::call(ctx, cmd, &args))
+        let cmd = cmd.to_string();
+        self.home_ctx(spend, read_only, move |ctx| homeapi::call(ctx, &cmd, &args))
     }
 
     pub fn home_overview(&self) -> Result<HomeOverview, ApiError> {
@@ -236,7 +239,9 @@ impl Api {
     }
 
     pub fn waiting_history(&self, limit: usize) -> Result<Vec<Answered>, ApiError> {
-        self.home_ctx(false, true, |c| c.store.waiting_history(c.factory, limit))
+        self.home_ctx(false, true, move |c| {
+            c.store.waiting_history(c.factory, limit)
+        })
     }
 
     pub fn factory_board(&self) -> Result<FactoryBoard, ApiError> {
@@ -245,27 +250,35 @@ impl Api {
 
     /// The board of one project (its factory id); `None` is the whole board.
     pub fn factory_board_in(&self, project: Option<&str>) -> Result<FactoryBoard, ApiError> {
-        self.home_ctx(false, true, |c| {
-            Ok(c.factory.factory_board_in(c.now, project)?)
+        let project = project.map(str::to_string);
+        self.home_ctx(false, true, move |c| {
+            Ok(c.factory.factory_board_in(c.now, project.as_deref())?)
         })
     }
 
     /// Workspace `workspace`'s default project (its first factory), if it has any.
     pub fn default_project(&self, workspace: &str) -> Result<Option<String>, ApiError> {
-        self.home_ctx(false, true, |c| Ok(c.factory.default_factory(workspace)?))
+        let workspace = workspace.to_string();
+        self.home_ctx(false, true, move |c| {
+            Ok(c.factory.default_factory(&workspace)?)
+        })
     }
 
     /// Workspace `workspace`'s projects as (id, name), the default one first.
     pub fn factories_in(&self, workspace: &str) -> Result<Vec<(String, String)>, ApiError> {
-        self.home_ctx(false, true, |c| Ok(c.factory.factories_in(workspace)?))
+        let workspace = workspace.to_string();
+        self.home_ctx(false, true, move |c| {
+            Ok(c.factory.factories_in(&workspace)?)
+        })
     }
 
     pub fn ticket_activity(&self, id: i64) -> Result<TicketActivity, ApiError> {
-        self.home_ctx(false, true, |c| homeapi::ticket_activity(c, id))
+        self.home_ctx(false, true, move |c| homeapi::ticket_activity(c, id))
     }
 
     pub fn docs_list(&self, sort: &str, limit: Option<usize>) -> Result<Vec<DocItem>, ApiError> {
-        self.home_ctx(false, true, |c| c.store.docs_list(sort, limit))
+        let sort = sort.to_string();
+        self.home_ctx(false, true, move |c| c.store.docs_list(&sort, limit))
     }
 
     pub fn sandboxes_list(&self) -> Result<Vec<Sandbox>, ApiError> {
@@ -291,7 +304,7 @@ impl Api {
         let tid = self.home_call("ticket_thread", serde_json::json!({ "id": id }))?["thread_id"]
             .as_i64()
             .ok_or_else(|| store_err("The ticket has no conversation."))?;
-        let ticket = self.home_ctx(false, true, |c| Ok(c.factory.ticket(id)?));
+        let ticket = self.home_ctx(false, true, move |c| Ok(c.factory.ticket(id)?));
         let ticket =
             ticket?.ok_or_else(|| ApiError::not_found(format!("There is no ticket {id}.")))?;
         let th = self.store.lock().unwrap().thread(tid).map_err(store_err)?;
@@ -578,7 +591,12 @@ impl Api {
             }
             let mut t = None;
             for link in &links {
-                t = Some(self.home_ctx(false, false, |c| Ok(c.factory.link_ticket(id, link)?))?);
+                let link = link.clone();
+                t = Some(
+                    self.home_ctx(false, false, move |c| {
+                        Ok(c.factory.link_ticket(id, &link)?)
+                    })?,
+                );
             }
             out.extend(t);
         }
@@ -1147,7 +1165,8 @@ mod tests {
                 Some("ef".repeat(32)),
             )
             .unwrap_err();
-        assert_eq!(err, "That computer has no Pilot here yet; pair it again.");
+        // A fresh link runs without a Pilot. Only the missing device link explains this refusal.
+        assert_eq!(err, "That computer is unlinked.");
         assert_eq!(threads(), before, "no thread was made");
         // The Pilot row gone, the pin is stale: the list says so.
         api.store.lock().unwrap().remove_teammate("studio").unwrap();

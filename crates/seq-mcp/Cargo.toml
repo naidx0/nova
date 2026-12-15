@@ -14,6 +14,8 @@ path = "tests/mcp_suite.rs"
 async-trait = "0.1.92"
 futures = "0.3.34"
 getrandom = "0.4"
+# The exit sweep of private config dirs a session still holds (`ClaudeMcpConfigFile`).
+libc = "0.2"
 rmcp = { version = "3.9", default-features = false, features = ["server", "client", "transport-io", "macros"] }
 seq-providers = { version = "0.2.0", path = "../seq-providers" }
 sequence-core = { version = "0.2.0", path = "../core" }

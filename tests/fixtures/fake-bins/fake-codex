@@ -52,6 +52,8 @@ def log_turn(session, cwd):
             "total_token_usage": {"total_tokens": rollouts[session][1]}}}}) + "\n")
 def reply_to(prompt):
     """The turn's reply, the same in `exec` and app-server modes: the echo, or a rule's answer below."""
+    receipt = fake_shot.pilot_receipt(prompt, "Codex") if hasattr(fake_shot, "pilot_receipt") else None
+    if receipt: return receipt
     # The echo must not carry the prompt's own marker examples (core groupchat::REACT_HOW): a reply with a marker in it is a reaction.
     said = f"codex_home={os.environ.get('CODEX_HOME','')} got: {prompt}".replace("[[react:", "[ react:")
     # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the answer an agent would give, never the echo.
@@ -154,6 +156,9 @@ if os.environ.get("FAKE_SPAWN_LOG"):
     with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env}) + "\n")
 def out(o): o["jsonrpc"] = "2.0"; sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def note(method, params): out({"method": method, "params": params})
+def mode_capture(p):  # FAKE_MODE_CAPTURE: one JSON line per thread/start or thread/resume, its approval policy and sandbox
+    if os.environ.get("FAKE_MODE_CAPTURE"):
+        with open(os.environ["FAKE_MODE_CAPTURE"], "a", encoding="utf-8") as f: f.write(json.dumps({"agent": "codex", "approvalPolicy": p.get("approvalPolicy"), "sandbox": p.get("sandbox")}) + "\n")
 def seq_cfg(config):
     """The `seq` server's thread/start entry: the dotted `mcp_servers.seq` key, or the whole `mcp_servers`
     table a strict (read only) launch sends instead."""
@@ -189,7 +194,7 @@ for line in sys.stdin:
         elif p.get("cursor") == "p2": out({"id": i, "result": {"data": allm[1:], "nextCursor": None}})
         else: out({"id": i, "result": {"data": allm, "nextCursor": None}})
     elif meth == "thread/resume":
-        requested = p.get("threadId", "")
+        requested = p.get("threadId", ""); mode_capture(p)
         if os.environ.get("FAKE_CODEX_RESUME"):  # what the resume asked for; its folder, sandbox and config hold for the thread
             with open(os.environ["FAKE_CODEX_RESUME"], "w", encoding="utf-8") as f: json.dump(p, f)
             start = p
@@ -206,7 +211,7 @@ for line in sys.stdin:
                 threads = max(threads, int(str(requested)[4:]))
     elif meth == "thread/start" or meth == "thread/fork":
         if meth == "thread/start":
-            start = p
+            start = p; mode_capture(p)
             if os.environ.get("FAKE_CODEX_START"):
                 with open(os.environ["FAKE_CODEX_START"], "w", encoding="utf-8") as f: json.dump(p, f)
         threads += 1; tid = f"thr_{threads}"

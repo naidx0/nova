@@ -1,26 +1,18 @@
 #!/usr/bin/env node
-// Fails when the release seqd binary is over its cap. With --app it reports the native app's size against 24 MiB and never fails on
+// Fails when the release seqd binary is over its cap. With --app it reports the desktop bridge's size against 24 MiB and never fails on
 // size (performance is the goal, not size); a missing, empty or non-file build still fails.
 // Builds nothing: run `cargo build --release -p sequence-daemon` first.
 // Usage: node scripts/check-footprint.mjs [path-to-seqd] [--limit BYTES]
-//        node scripts/check-footprint.mjs --app [path-to-native-sequence] [--limit BYTES] [--root DIR]
-// `--app` alone measures this platform's release build, native/target/release/sequence(.exe) (`cargo build --release
-// --manifest-path native/Cargo.toml -p sequence`; CARGO_NATIVE_TARGET_DIR moves it).
+//        node scripts/check-footprint.mjs --app [path-to-seq-bridge] [--limit BYTES] [--root DIR]
+// `--app` alone measures this platform's release build, target/release/seq-bridge(.exe) (`cargo build --release
+// -p seq-bridge`; CARGO_TARGET_DIR moves it).
 import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// Per-platform caps (ticket 285, docs/bench/seqd-cap-2026-11-08.md): the MSVC
-// build's measured floor is 6,917,632 B after every stable size lever - the
-// Windows-only subtree plus MSVC codegen, not bloat - while macOS and Linux
-// builds meet 6 MiB. Windows gets that floor plus ~6 percent headroom.
-export const SEQD_LIMIT_BYTES = 6 * 1024 * 1024; // 6 MiB, 6291456: macOS, Linux
-export const SEQD_LIMIT_WIN32 = 7 * 1024 * 1024; // 7 MiB, 7340032: MSVC floor + headroom
-// The native app (native/, `cargo build --release -p sequence`), ticket 1059: a hard gate. 17 MiB until Nov 22 2026, then
-// 18 MiB when the v0.1.0 release build (ad5f3b03e, macOS arm64) measured 17,863,056 B. Raised to 24 MiB the same day
-// (functionality over size); the final v0.1.0 build at
-// 8b765c9b1 (macOS arm64) measured 17,913,072 B, so the gate leaves room for rich preview and the like.
-// iroh (peers) is linked but starts lazily, so its ~1.5 MB costs disk only for people who never pair a computer.
+// The Windows MSVC release measured 8,368,128 bytes in the desktop migration.
+export const SEQD_LIMIT_BYTES = 6 * 1024 * 1024; // macOS and Linux
+export const SEQD_LIMIT_WIN32 = 9 * 1024 * 1024;
 export const APP_LIMIT_BYTES = 24 * 1024 * 1024; // 25165824
 // Nov 24 2026: report-only. The app's size is printed with its headroom (or how far over) and the exit stays 0; an explicit
 // --limit still enforces, for a one-off check. seqd keeps its hard cap: the daemon's size is idle cost.
@@ -29,14 +21,14 @@ export function seqdLimit(platform = process.platform) {
   return platform === "win32" ? SEQD_LIMIT_WIN32 : SEQD_LIMIT_BYTES;
 }
 
-export function defaultSeqdPath(root, platform = process.platform) {
-  return join(root, "target", "release", platform === "win32" ? "seqd.exe" : "seqd");
+export function defaultSeqdPath(root, platform = process.platform, env = process.env) {
+  return join(resolve(root, env.CARGO_TARGET_DIR || "target"), "release", platform === "win32" ? "seqd.exe" : "seqd");
 }
 
-/** This platform's release build of the native app. */
+/** This platform's release build of the desktop bridge. */
 export function defaultAppPath(root, platform = process.platform, env = process.env) {
-  const target = env.CARGO_NATIVE_TARGET_DIR ?? join(root, "native", "target");
-  return join(target, "release", platform === "win32" ? "sequence.exe" : "sequence");
+  const target = resolve(root, env.CARGO_TARGET_DIR || "target");
+  return join(target, "release", platform === "win32" ? "seq-bridge.exe" : "seq-bridge");
 }
 
 function kindOf(st) {

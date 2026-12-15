@@ -1,0 +1,811 @@
+import { useState, useEffect, useRef, useMemo, useSyncExternalStore } from "react";
+import { Menu, Item } from "./menu";
+import { lazy, Suspense } from "react";
+import {
+  FileCode2,
+  ChevronRight,
+  X,
+  FolderOpen,
+  GitCompare,
+  Terminal,
+  Globe,
+  Activity,
+  WrapText,
+  WholeWord,
+  Rows3,
+  ArrowLeft,
+  Monitor,
+  GitBranch,
+  GitPullRequest,
+  PanelRight,
+  Search,
+  Artifact,
+  MessageSquare,
+  Square,
+  AlertCircle,
+  Ring,
+  CheckCircle,
+  Plus,
+  RefreshCw,
+  ArrowRight,
+  toolIcons,
+} from "./icons";
+import { SelectPill } from "./select_pill";
+import {
+  useQuery,
+  tools,
+  type Prefs,
+  type SetPref,
+  type Panel,
+  type Change,
+  type Data,
+} from "./api";
+import { Meter, Figure, contextPercent, windowsOf } from "./quota";
+import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, type Span } from "./message";
+const DiffEditor = lazy(() => import("./editor"));
+function Editor(props: React.ComponentProps<typeof DiffEditor>) {
+  return (
+    <Suspense fallback={<small>Opening file...</small>}>
+      <DiffEditor {...props} />
+    </Suspense>
+  );
+}
+export function Stats({ add, del }: Pick<Change, "add" | "del">) {
+  return (
+    <span className="stats">
+      {add === null ? (
+        "Binary"
+      ) : (
+        <>
+          <span className="green">+{add}</span>{" "}
+          <span className="red">−{del}</span>
+        </>
+      )}
+    </span>
+  );
+}
+export function Changed({
+  changes,
+  open,
+}: {
+  changes: Change[];
+  open: (p: Panel) => void;
+}) {
+  const [more, set] = useState(false);
+  if (!changes.length) return null;
+  return (
+    <section className="changed">
+      <div className="line">
+        <b>
+          {changes.length} {changes.length === 1 ? "file" : "files"} changed
+        </b>
+        <button onClick={() => open({ tool: "Changes" })}>
+          Review <ChevronRight />
+        </button>
+      </div>
+      {changes.slice(0, more ? undefined : 4).map((c) => (
+        <button
+          className="wide"
+          key={c.name}
+          onClick={() => open({ tool: "Changes", name: c.name })}
+        >
+          <FileCode2 />
+          <span className="truncate">{c.name.split("/").at(-1)}</span>
+          <span className="truncate muted">
+            {c.name.split("/").slice(0, -1).join("/")}
+          </span>
+          <Stats {...c} />
+        </button>
+      ))}
+      {changes.length > 4 && (
+        <button onClick={() => set(!more)}>
+          {more ? "Show less" : "Show " + (changes.length - 4) + " more"}
+        </button>
+      )}
+    </section>
+  );
+}
+// The page is a native view drawn over the window, so anything that opens over it (a menu, a list, a dialog, the
+// palette) would draw behind it. While one is open anywhere in the window the page steps aside.
+export const OVERLAYS = '.menu:not(.suggest), .mask, [role="dialog"], [role="listbox"], [cmdk-dialog]';
+const watchers = new Set<() => void>();
+let overlaid = false;
+let watcher: MutationObserver | undefined;
+function look() {
+  const open = !!document.querySelector(OVERLAYS);
+  if (open === overlaid) return;
+  overlaid = open;
+  watchers.forEach((w) => w());
+}
+export function watchOverlay(changed: () => void) {
+  watchers.add(changed);
+  if (!watcher) {
+    watcher = new MutationObserver(look);
+    watcher.observe(document.body, { childList: true, subtree: true });
+    look();
+  }
+  return () => {
+    watchers.delete(changed);
+    if (watchers.size) return;
+    watcher?.disconnect();
+    watcher = undefined;
+  };
+}
+export const overlayOpen = () => overlaid;
+export const useOverlay = () => useSyncExternalStore(watchOverlay, overlayOpen);
+// The address bar keeps its own history: Back and Forward step through the pages opened here, Reload loads the page
+// again. The page itself draws edge to edge under the bar, with no frame of its own.
+function Browser({
+  html,
+  start = "",
+  hidden,
+}: {
+  html?: string;
+  start?: string;
+  hidden: boolean;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  hidden = useOverlay() || hidden;
+  const [trail, move] = useState({ pages: [] as string[], at: -1, load: 0 });
+  const url = trail.pages[trail.at] || "";
+  const [draft, write] = useState(url);
+  useEffect(() => write(url), [url]);
+  function go(next: string) {
+    if (!next) return;
+    move((t) => t.pages[t.at] === next
+      ? { ...t, load: t.load + 1 }
+      : { pages: [...t.pages.slice(0, t.at + 1), next], at: t.at + 1, load: t.load });
+  }
+  useEffect(() => go(start), [start]);
+  useEffect(() => {
+    if (hidden || (!url && html == null)) return;
+    const sync = () => {
+      const bounds = host.current!.getBoundingClientRect();
+      const { x, y, width } = bounds;
+      const height = Math.floor(bounds.height);
+      const dark = document.documentElement.dataset.theme === "dark";
+      (window.nova.preview as (spec: unknown) => Promise<void>)({
+        html,
+        url,
+        dark,
+        rect: {
+          x: Math.round(x),
+          y: Math.round(y),
+          width: Math.floor(width),
+          height,
+        },
+      });
+    };
+    const observer = new ResizeObserver(sync);
+    observer.observe(host.current!);
+    window.addEventListener("resize", sync);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", sync);
+      window.nova.preview(null);
+    };
+  }, [html, url, hidden, trail.load]);
+  useEffect(() => {
+    if (html != null || hidden) return;
+    return window.nova.listen((ev) => {
+      if (ev.topic === "preview.url" && typeof (ev as { url?: unknown }).url === "string") {
+        write((ev as { url: string }).url);
+      }
+    });
+  }, [html, hidden]);
+  const step = (by: number) => move((t) => ({ ...t, at: t.at + by }));
+  return (
+    <>
+      {html == null && (
+        <form
+          className="addressBar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            go(browserUrl(draft));
+          }}
+        >
+          <button type="button" title="Back" disabled={trail.at < 1} onClick={() => step(-1)}>
+            <ArrowLeft />
+          </button>
+          <button type="button" title="Forward" disabled={trail.at >= trail.pages.length - 1} onClick={() => step(1)}>
+            <ChevronRight />
+          </button>
+          <button type="button" title="Reload" disabled={!url} onClick={() => go(url)}>
+            <RefreshCw />
+          </button>
+          <label className="address">
+            <Globe />
+            <input
+              name="url"
+              aria-label="Address"
+              placeholder="localhost:3000 or a site"
+              spellCheck={false}
+              autoComplete="off"
+              value={draft}
+              onChange={(e) => write(e.target.value)}
+              onFocus={(e) => e.target.select()}
+            />
+          </label>
+          <button title="Go" disabled={!draft.trim()}>
+            <ArrowRight />
+          </button>
+        </form>
+      )}
+      <div className="viewport" ref={host}>
+        {!url && html == null && <p className="muted">Open a page: type an address, or click a link in the chat</p>}
+      </div>
+    </>
+  );
+}
+type Folder = { folders: Map<string, Folder>; files: string[] };
+function fileTree(paths: string[]) {
+  const folder = (): Folder => ({ folders: new Map(), files: [] });
+  const root = folder();
+  for (const path of paths) {
+    let node = root;
+    const parts = path.split("/");
+    const leaf = parts.pop()!;
+    for (const dir of parts) {
+      if (!node.folders.has(dir)) node.folders.set(dir, folder());
+      node = node.folders.get(dir)!;
+    }
+    node.files.push(leaf);
+  }
+  return root;
+}
+function Files({ scope, prefs, rev, name, changes, select }: {
+  scope: Data; prefs: Prefs; rev: number; name?: string;
+  changes: Change[]; select: (path?: string) => void;
+}) {
+  const { data, error } = useQuery<string[]>("files", scope, rev);
+  const [filter, search] = useState("");
+  const [limit, show] = useState(300);
+  const [folds, fold] = useState<Record<string, boolean>>({});
+  const query = filter.trim().toLowerCase();
+  const tree = useMemo(() => fileTree((data || []).filter((p) => p.toLowerCase().includes(query))), [data, query]);
+  const changed = new Map(changes.map((c) => [c.name, c]));
+  const selected = name || (query ? undefined : data?.[0]);
+  const items: React.ReactNode[] = [];
+  const row = "wide min-h-6! h-6.5 pl-[calc(var(--spacing)*(2+3.5*var(--depth)))]! gap-1.5! py-0! text-xs font-normal! [&_svg]:size-3.5!";
+  function visit(dir: Folder, base: string, depth: number) {
+    const style = { "--depth": depth } as React.CSSProperties;
+    for (const [label, child] of dir.folders) {
+      if (items.length > limit) return;
+      const path = base + label + "/";
+      const expanded = folds[path] ?? (!!query || !!selected?.startsWith(path));
+      items.push(
+        <button key={path} className={row} style={style} aria-expanded={expanded}
+          onClick={() => fold({ ...folds, [path]: !expanded })}>
+          <ChevronRight className={expanded ? "rotate-90" : ""} />
+          <FolderOpen /><span className="truncate">{label}</span>
+        </button>,
+      );
+      if (expanded) visit(child, path, depth + 1);
+    }
+    for (const label of dir.files) {
+      if (items.length > limit) return;
+      const path = base + label;
+      const diff = changed.get(path);
+      items.push(
+        <button key={path} className={row + " aria-current:bg-(--s2)!"} title={path} style={style}
+          aria-current={selected === path} onClick={() => select(path)}>
+          <span className="w-3.5 shrink-0" /><FileCode2 />
+          <span className="truncate grow">{label}</span>
+          {diff && <Stats {...diff} />}
+        </button>,
+      );
+    }
+  }
+  visit(tree, "", 0);
+  return (
+    <div className="@container flex-1 min-h-0">
+      <div className="flex h-full">
+        <div className={"min-w-0 flex-col gap-2 @lg:flex @lg:w-58 @lg:border-r @lg:border-(--line) @lg:pr-2 " +
+          (name ? "hidden" : "flex w-full")}>
+          <label className="flex items-center gap-2 rounded-lg bg-(--s1) px-2.5 text-(--t3) focus-within:ring-1 ring-(--line2)">
+            <Search />
+            <input className="w-full min-w-0 bg-transparent! border-0! py-1.5! px-0! text-xs outline-none!"
+              placeholder="Find a file" aria-label="Find a file" value={filter}
+              onChange={(e) => { search(e.target.value); show(300); fold({}); }} />
+          </label>
+          <div className="scroll">
+            {error ? <p>{error}</p> : !data ? <small>Reading files…</small>
+              : !items.length ? <p>{query ? "No matching files" : "No files yet"}</p> : items.slice(0, limit)}
+            {items.length > limit && <button onClick={() => show(limit + 300)}>Show more</button>}
+          </div>
+        </div>
+        {selected && (
+          <div className={"min-w-0 flex-1 flex-col @lg:flex @lg:pl-2 " + (name ? "flex" : "hidden")}>
+            <Editor key={selected} name={selected} {...{ scope, prefs, rev }} diff={false} editable>
+              <button className="@lg:hidden!" title="Back to files" onClick={() => select()}><ArrowLeft /></button>
+              <span className="truncate mono" title={selected}>{selected}</span>
+            </Editor>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Mission clock: how far into the run a moment is.
+const mark = (ms: number) => {
+  const n = Math.max(0, Math.round(ms / 1000));
+  return "T+" + String(Math.floor(n / 60)).padStart(2, "0") + ":" + String(n % 60).padStart(2, "0");
+};
+const lasted = (ms: number) => (ms < 10000 ? (ms / 1000).toFixed(1) + "s" : duration(Math.round(ms / 1000)));
+type Turn = ReturnType<typeof traceGroups>[number];
+// Traces, as telemetry: totals up top, then each turn on the run's clock with its spans on a shared timeline. A span
+// opens to its full payload. A long run draws only the lines in view.
+export function Traces({ rows }: { rows: Data[] }) {
+  const groups = useMemo(() => traceGroups(rows), [rows]);
+  const [expanded, expand] = useState<Record<number, boolean>>({});
+  const isOpen = (id: number) => expanded[id] ?? id === groups.at(-1)?.id;
+  if (!groups.length) return <p className="m-auto muted">No traces yet</p>;
+  const start = groups[0].start;
+  const spans = groups.flatMap((g) => g.spans);
+  const errors = spans.filter((s) => s.error).length;
+  const all = groups.every((g) => isOpen(g.id));
+  const bar = (s: { at: number; end: number }, g: { start: number; end: number }) => {
+    const span = Math.max(1, g.end - g.start);
+    return {
+      left: Math.min(98, ((s.at - g.start) * 100) / span) + "%",
+      width: Math.max(2, ((s.end - s.at) * 100) / span) + "%",
+    };
+  };
+  const lines = groups.flatMap((g) => [{ g }, ...(isOpen(g.id) ? g.spans.map((s) => ({ g, s })) : [])]);
+  const draw = ({ g, s }: { g: Turn; s?: Span }) => {
+    if (!s)
+      return (
+        <div key={"t" + g.id} className="traceHead" data-later={g.id !== groups[0].id || undefined}>
+          <button className="turnHead" aria-expanded={isOpen(g.id)}
+            onClick={() => expand({ ...expanded, [g.id]: !isOpen(g.id) })}>
+            <ChevronRight className="caret" />
+            <time>{mark(g.start - start)}</time>
+            <span className="truncate">{g.title}</span>
+            <span className="num">{lasted(g.end - g.start)}</span>
+          </button>
+          <div className="gantt" aria-hidden>
+            {g.spans.map((s) => (
+              <i key={s.id} data-kind={s.kind} data-error={s.error || undefined} style={bar(s, g)} />
+            ))}
+          </div>
+        </div>
+      );
+    const Icon = glyphs[s.kind];
+    return (
+      <details key={s.id} className="span" data-error={s.error || undefined}>
+        <summary>
+          <time>{mark(s.at - start)}</time>
+          <i className="state" />
+          <Icon />
+          <b>{s.label}</b>
+          <span className="payload">{s.text}</span>
+          <span className="track"><i style={bar(s, g)} /></span>
+          <span className="num">{lasted(s.end - s.at)}</span>
+        </summary>
+        <pre>{s.text || s.label}</pre>
+      </details>
+    );
+  };
+  return (
+    <div className="scroll traces">
+      <div className="telemetry">
+        <span><small>Turns</small><b><Figure value={groups.length} /></b></span>
+        <span><small>Spans</small><b><Figure value={spans.length} /></b></span>
+        <span><small>Elapsed</small><b>{lasted(groups.at(-1)!.end - start)}</b></span>
+        <span><small>Errors</small><b className={errors ? "red" : undefined}><Figure value={errors} /></b></span>
+        <button onClick={() => expand(Object.fromEntries(groups.map((g) => [g.id, !all])))}>
+          {all ? "Fold all" : "Open all"}
+        </button>
+      </div>
+      {lines.length > VIRTUAL_AFTER
+        ? <LongList items={lines} draw={draw} size={26} className="traceList" />
+        : <div className="traceList">{lines.map(draw)}</div>}
+    </div>
+  );
+}
+const Console = lazy(() => import("./terminal"));
+export function Workbench({
+  scope,
+  panel,
+  open,
+  changes,
+  prefs,
+  save,
+  hidden,
+  rev,
+  traces,
+  children,
+  error,
+}: {
+  scope: Data;
+  panel: Panel;
+  open: (p?: Panel) => void;
+  changes: Change[];
+  prefs: Prefs;
+  save: SetPref;
+  hidden: boolean;
+  rev: number;
+  traces: Data[];
+  children?: React.ReactNode;
+  error?: string;
+}) {
+  const { tool, name } = panel;
+  const artifact = panel.html != null || panel.markdown != null || tool === "Preview";
+  const sideThread = tool === "Side thread";
+  const kit = tools.includes(tool) && !artifact;
+  // The open tool tabs, each with the panel it last showed (a file, a diff, a page). A tab stays mounted while
+  // another is in front, so a terminal keeps its session and a page its place.
+  const [kept, keep] = useState<Panel[]>([]);
+  const tabs = kit && !kept.some((t) => t.tool === tool) ? [...kept, panel] : kept;
+  useEffect(() => {
+    if (kit) keep((list) => list.some((t) => t.tool === tool) ? list.map((t) => (t.tool === tool ? panel : t)) : [...list, panel]);
+  }, [panel]);
+  const [adding, add] = useState(false);
+  function shut(t: string) {
+    const rest = tabs.filter((x) => x.tool !== t);
+    keep(rest);
+    if (t === tool) open(rest.at(-1) ?? { tool: "Tools" });
+  }
+  const sum = (key: "add" | "del") =>
+    changes.reduce((s, c) => s + (c[key] ?? 0), 0);
+  const [limit, expand] = useState(12);
+  const [folded, fold] = useState<Record<string, boolean>>({});
+  const rows = name
+    ? [...changes].sort(
+        (a, b) => Number(b.name === name) - Number(a.name === name),
+      )
+    : changes;
+  function body(p: Panel) {
+    const front = p.tool === tool;
+    switch (p.tool) {
+      case "Changes":
+        return (
+          <>
+            <div className="line">
+              <span>
+                Working tree <Stats add={sum("add")} del={sum("del")} />
+              </span>
+              <SelectPill
+                label="Diff layout"
+                value={prefs.split ? "Split" : "Unified"}
+                options={["Unified", "Split"]}
+                onChange={(v) => save({ split: v === "Split" })}
+              />
+            </div>
+            <div className="seg diffOptions">
+              <button title="Wrap long lines" aria-pressed={prefs.wrap} onClick={() => save({ wrap: !prefs.wrap })}>
+                <WrapText />
+                Wrap
+              </button>
+              <button title="Mark changed words" aria-pressed={prefs.words} onClick={() => save({ words: !prefs.words })}>
+                <WholeWord />
+                Words
+              </button>
+              <button title="Compact rows" aria-pressed={prefs.compact} onClick={() => save({ compact: !prefs.compact })}>
+                <Rows3 />
+                Compact
+              </button>
+            </div>
+            <div className="scroll" key={p.name}>
+              {error || (!rows.length && <p>No changes</p>)}
+              {rows.length > 1 && (
+                <nav className="changeIndex" aria-label="Changed files">
+                  {rows.map((c) => (
+                    <button key={c.name} className="wide" onClick={() => {
+                      fold({ ...folded, [c.name]: false });
+                      document.getElementById("diff-" + c.name)?.scrollIntoView({ block: "start", behavior: "smooth" });
+                    }}>
+                      <FileCode2 />
+                      <span className="truncate">{c.name.split("/").at(-1)}</span>
+                      <span className="truncate muted">{c.name.split("/").slice(0, -1).join("/")}</span>
+                      <Stats {...c} />
+                    </button>
+                  ))}
+                </nav>
+              )}
+              {rows.slice(0, limit).map((c) => (
+                <section key={c.name} id={"diff-" + c.name}>
+                  <button className="filehead" aria-expanded={!folded[c.name]}
+                    onClick={() => fold({ ...folded, [c.name]: !folded[c.name] })}>
+                    <ChevronRight className="caret" />
+                    <FileCode2 />
+                    <span className="truncate">
+                      {c.name.includes("/") && <span className="dir">{c.name.split("/").slice(0, -1).join("/")}/</span>}
+                      {c.name.split("/").at(-1)}
+                    </span>
+                    <Stats {...c} />
+                  </button>
+                  {!folded[c.name] && <Editor name={c.name} scope={scope} prefs={prefs} diff rev={rev} />}
+                </section>
+              ))}
+              {rows.length > limit && (
+                <button onClick={() => expand(limit + 12)}>Show more</button>
+              )}
+            </div>
+          </>
+        );
+      case "Files":
+        return <Files {...{ scope, prefs, rev, changes }} name={p.name} select={(n) => open({ tool: "Files", name: n })} />;
+      case "Terminal":
+        return (
+          <Suspense fallback={<small>Opening terminal...</small>}>
+            <Console scope={scope} theme={prefs.theme} />
+          </Suspense>
+        );
+      case "Browser":
+        return <Browser start={(p as Data).url} hidden={hidden || !front} />;
+      case "Traces":
+        return <Traces rows={traces} />;
+    }
+  }
+  return (
+    <aside className="bench">
+      <div className="benchHead">
+        {artifact || sideThread ? (
+          <div className="line min-w-0 grow">
+            {artifact ? <Artifact /> : <MessageSquare />}
+            <b className="truncate">{artifact ? name || "Preview" : "Side thread"}</b>
+          </div>
+        ) : (
+          <div className="ptabs" role="tablist" aria-label="Tools">
+            {tabs.map((t) => {
+              const Icon = toolIcons[t.tool];
+              return (
+                <div key={t.tool} className="ptab" role="tab" aria-selected={t.tool === tool}>
+                  <button onClick={() => open(t)}>
+                    <Icon />
+                    <span>{t.tool}</span>
+                  </button>
+                  <button className="ptabX" title={"Close " + t.tool} onClick={() => shut(t.tool)}>
+                    <X />
+                  </button>
+                </div>
+              );
+            })}
+            <button className="ptabAdd" title="Open a tool" data-trigger aria-expanded={adding}
+              onClick={() => add(!adding)}>
+              <Plus />
+            </button>
+          </div>
+        )}
+        <button title={artifact ? "Close preview" : sideThread ? "Close side thread" : "Close tools"}
+          className="ptabClose" onClick={() => open()}>
+          <X />
+        </button>
+        {adding && (
+          <Menu label="Open a tool" className="toolMenu" close={() => add(false)}>
+            {tools.map((t) => (
+              <Item key={t} icon={toolIcons[t]} label={t} current={tabs.some((x) => x.tool === t)}
+                onClick={() => {
+                  add(false);
+                  open(tabs.find((x) => x.tool === t) ?? { tool: t });
+                }} />
+            ))}
+          </Menu>
+        )}
+      </div>
+      {children}
+      {tool === "Tools" && (
+        <div className="scroll launcher flex flex-col items-center justify-center-safe">
+          <div className="launchList w-full max-w-64">
+            <div className="muted px-2.5 pb-1">Open a tool</div>
+            {tools.map((t) => {
+              const Icon = toolIcons[t];
+              return (
+                <button key={t} type="button" className="launchRow min-h-8! py-1!" onClick={() => open({ tool: t })}>
+                  <Icon /><span>{t}</span><ChevronRight />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {tabs.map((t) => (
+        <div key={t.tool} className="benchPane" data-tool={t.tool} hidden={!kit || t.tool !== tool}>
+          {body(t)}
+        </div>
+      ))}
+      {artifact && tool === "Browser" && <Browser html={panel.html} hidden={hidden} />}
+      {tool === "Preview" && (
+        <div className="scroll">
+          <Message user={false} text={panel.markdown || ""} />
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function Row({
+  icon: Icon,
+  label,
+  value,
+  onClick,
+}: {
+  icon: React.ComponentType;
+  label: React.ReactNode;
+  value?: React.ReactNode;
+  onClick?: () => void;
+}) {
+  const body = (
+    <>
+      <span className="ovIcon">
+        <Icon />
+      </span>
+      <span className="ovLabel">{label}</span>
+      <span className="ovValue">{value}</span>
+    </>
+  );
+  return onClick ? (
+    <button type="button" className="ovRow" onClick={onClick}>
+      {body}
+    </button>
+  ) : (
+    <div className="ovRow">{body}</div>
+  );
+}
+function Section({
+  title,
+  count,
+  children,
+}: React.PropsWithChildren<{ title: string; count?: React.ReactNode }>) {
+  return (
+    <section className="ovSection">
+      <h4>
+        <span>{title}</span>
+        {count != null && <span className="ovCount">{count}</span>}
+      </h4>
+      {children}
+    </section>
+  );
+}
+const agentState = (a: Data, pending: Data[]) =>
+  pending.some((q) => String(q.item.thread_id) === a.id)
+    ? "Needs you"
+    : a.stopped
+      ? "Stopped"
+      : a.running
+      ? "Running"
+      : a.failed
+        ? "Failed"
+        : "Done";
+const stateIcon: Record<string, React.ComponentType> = {
+  "Needs you": AlertCircle,
+  Running: Ring,
+  Failed: X,
+  Done: CheckCircle,
+  Stopped: Square,
+};
+function UsageRow({ label, percent }: { label: string; percent?: number }) {
+  return (
+    <div className="usageRow">
+      <span className="truncate">{label}</span>
+      <Meter cells={24} value={percent === undefined ? undefined : percent / 100} />
+      <span>{percent === undefined ? "—" : <Figure value={percent} suffix="%" />}</span>
+    </div>
+  );
+}
+
+export function Overview({
+  thread,
+  machine,
+  branch,
+  changes,
+  agents,
+  pending,
+  plans,
+  detail,
+  open,
+  close,
+  drawer,
+}: {
+  thread: Data;
+  machine: string;
+  branch: string;
+  changes: Change[];
+  agents: Data[];
+  pending: Data[];
+  plans: Data[];
+  detail?: Data;
+  open: (p: Panel) => void;
+  close: () => void;
+  // Where the chat has no room beside it, Overview floats over the chat's right edge and slides away when shut.
+  drawer?: { open: boolean; hover: (on: boolean) => void };
+}) {
+  const [all, more] = useState(false);
+  const add = changes.reduce((n, c) => n + (c.add ?? 0), 0),
+    del = changes.reduce((n, c) => n + (c.del ?? 0), 0);
+  const order = [...agents].sort(
+    (a, b) => Number(!!b.running) - Number(!!a.running),
+  );
+  const live = agents.filter((a) => a.running).length;
+  const windows = plans.flatMap(windowsOf);
+  return (
+    <aside className={drawer ? "overview" : "overview enter"} aria-label="Overview"
+      data-drawer={drawer ? (drawer.open ? "open" : "shut") : undefined} inert={drawer && !drawer.open}
+      onMouseEnter={drawer && (() => drawer.hover(true))} onMouseLeave={drawer && (() => drawer.hover(false))}>
+      <div className="ovHead">
+        <span>Overview</span>
+        <button title={drawer ? "Close overview" : "Minimize overview"} onClick={close}>
+          <PanelRight />
+        </button>
+      </div>
+      <div className="scroll">
+        <Section title="Environment">
+          <Row
+            icon={GitBranch}
+            label={<span className="mono">{branch}</span>}
+            value={
+              add || del ? (
+                <Stats add={add} del={del} />
+              ) : (
+                "Clean"
+              )
+            }
+            onClick={() => open({ tool: "Changes" })}
+          />
+          <Row icon={Monitor} label={machine} />
+          {thread.pr_number && (
+            <Row
+              icon={GitPullRequest}
+              label={`#${thread.pr_number}`}
+              value={thread.pr_state || "Open"}
+            />
+          )}
+        </Section>
+        {!!changes.length && (
+          <Section title="Changed" count={<Figure value={changes.length} />}>
+            {changes.slice(0, 5).map((c) => (
+              <Row
+                key={c.name}
+                icon={FileCode2}
+                label={c.name.split("/").at(-1)}
+                value={<Stats {...c} />}
+                onClick={() => open({ tool: "Changes", name: c.name })}
+              />
+            ))}
+            {changes.length > 5 && (
+              <Row
+                icon={ChevronRight}
+                label={"Review all " + changes.length}
+                onClick={() => open({ tool: "Changes" })}
+              />
+            )}
+          </Section>
+        )}
+        {!!agents.length && (
+          <Section title="Agents" count={live ? <><Figure value={live} /> running</> : <Figure value={agents.length} />}>
+            {(all ? order : order.slice(0, 4)).map((a) => {
+              const state = agentState(a, pending);
+              const Icon = stateIcon[state];
+              return (
+                <Row
+                  key={a.id}
+                  icon={Icon}
+                  label={a.title || a.model}
+                  value={<span className={state.replace(" ", "")}>{state}</span>}
+                  onClick={() => open({ tool: "Side thread", name: a.id })}
+                />
+              );
+            })}
+            {order.length > 4 && (
+              <Row
+                icon={ChevronRight}
+                label={all ? "Show less" : "Show all " + order.length}
+                onClick={() => more(!all)}
+              />
+            )}
+          </Section>
+        )}
+        <Section title="Context">
+          <UsageRow label="Window" percent={contextPercent(detail)} />
+        </Section>
+        <Section title="Plan Usage">
+          {windows.length ? windows.map((w, i) => (
+            <UsageRow key={i} label={w.label} percent={Math.round(w.used_pct)} />
+          )) : <UsageRow label="Unavailable" />}
+        </Section>
+      </div>
+    </aside>
+  );
+}

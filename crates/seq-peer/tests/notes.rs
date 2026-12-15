@@ -358,6 +358,7 @@ fn the_machine_that_runs_the_agent_checks_a_note_again() {
             0,
             &[],
             &[],
+            None,
             &mut loops,
             w.now,
         )

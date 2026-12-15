@@ -7,8 +7,6 @@
 //
 // Writes, from nothing but blend.js:
 //   docs/brand/concepts/good-company/logo/nova-icon-{day,night}.svg     the icon (512 box), the sky embedded
-//   docs/brand/nova/app-icon/nova-icon-{day,night}-macos-{32..1024}.png  macOS sizes (bundle_macos.py, make_windows_icon.py)
-//   native/scenes/assets/brand-icon-{day,night}.png                    the app's own copy, the 64 frame (its SVG renderer draws no images)
 // Then run `node scripts/make-brand.mjs` and `node scripts/make-raster.mjs` for the site's copies.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,15 +45,12 @@ function seats(gap) {
     `<path transform="matrix(1 0 0 -1 0 256)" d="${q}"/>`, `<path transform="matrix(-1 0 0 -1 256 256)" d="${q}"/>`].join('');
 }
 
-/**
- * The icon in a `size` box. The four seats fill the whole `plate` at `inset` (the macOS grid: 824 of 1024 at 100,
- * full-bleed elsewhere) with a transparent exterior and open center star. Small sizes widen the gap so the star
- * stays crisp at 16 px.
- */
-function icon(mode, jpg, { size = 512, inset = 0, plate = size, k = 1, gap = 12 } = {}) {
+/** The website's full-bleed SVG with a transparent exterior and open center star. */
+function icon(mode, jpg) {
   const { edge } = LOOK[mode];
-  const s = (plate * k) / 192;
-  const off = inset + (plate - 256 * s) / 2;
+  const size = 512, gap = 12;
+  const s = size / 192;
+  const off = (size - 256 * s) / 2;
   const id = `n${mode[0]}`;
   const body = `<defs><clipPath id="${id}">${seats(gap)}</clipPath></defs>`
     + `<g transform="translate(${off} ${off}) scale(${s})">`
@@ -63,9 +58,6 @@ function icon(mode, jpg, { size = 512, inset = 0, plate = size, k = 1, gap = 12 
     + `<g fill="none" stroke="${edge}" stroke-width="${1.5 / Math.max(s, 1)}">${seats(gap)}</g></g>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Nova"><title>Nova</title>${body}</svg>\n`;
 }
-
-const SMALL = (size) => ({ size, k: 1, gap: 18 }); // full-bleed optical cut for 16 and 32 (at 1x and 2x)
-const MACOS = (size) => ({ size, inset: (size * 100) / 1024, plate: (size * 824) / 1024 });
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 const page = await browser.newPage({ viewport: { width: 1024, height: 1024 }, deviceScaleFactor: 1 });
@@ -86,23 +78,10 @@ async function wash(mode) {
   }, `data:image/bmp;base64,${bmp}`);
 }
 
-async function png(svg, size, out) {
-  await page.setViewportSize({ width: size, height: size });
-  const data = Buffer.from(svg).toString('base64');
-  await page.setContent(`<style>html,body{margin:0;background:transparent}img{display:block;width:${size}px;height:${size}px}</style><img src="data:image/svg+xml;base64,${data}">`);
-  await page.locator('img').evaluate((i) => i.decode());
-  await page.screenshot({ path: out, omitBackground: true, clip: { x: 0, y: 0, width: size, height: size } });
-  console.log(path.relative(ROOT, out));
-}
-
 for (const mode of ['day', 'night']) {
   const jpg = await wash(mode);
   const svg = path.join(BOOK, `logo/nova-icon-${mode}.svg`);
   fs.writeFileSync(svg, icon(mode, jpg));
   console.log(path.relative(ROOT, svg));
-  // macOS: 32 and 64 are 16 and 32 at 2x, full bleed; 128 up stand on the 824/1024 grid.
-  for (const px of [32, 64]) await png(icon(mode, jpg, SMALL(px)), px, path.join(ROOT, `docs/brand/nova/app-icon/nova-icon-${mode}-macos-${px}.png`));
-  for (const px of [128, 256, 512, 1024]) await png(icon(mode, jpg, MACOS(px)), px, path.join(ROOT, `docs/brand/nova/app-icon/nova-icon-${mode}-macos-${px}.png`));
-  fs.copyFileSync(path.join(ROOT, `docs/brand/nova/app-icon/nova-icon-${mode}-macos-64.png`), path.join(ROOT, `native/scenes/assets/brand-icon-${mode}.png`));
 }
 await browser.close();

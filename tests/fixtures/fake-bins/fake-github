@@ -83,7 +83,7 @@ class World:
     def note(self, method, path, login, status, wrote):
         if not self.log:
             return
-        with open(self.log, "a", encoding="utf-8") as f:
+        with open(self.log, "a", encoding="utf-8", newline="\n") as f:
             f.write(f"{method} {path} {login or '-'} {status}\n")
         if wrote:
             with open(self.log + ".gists.json", "w", encoding="utf-8") as f:

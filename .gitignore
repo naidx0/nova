@@ -22,7 +22,6 @@ packages/
 example-plugin-out/
 # scripts/setup-dev.sh links the per-machine dev venv here
 /.venv-dev
-/tools/fidelity/.venv
 
 # scripts/release-local.sh output (archives and checksums; never committed)
 /dist-release/

@@ -17,6 +17,11 @@ path = "tests/rev1174_root.rs"
 name = "run_folder"
 path = "tests/run_folder.rs"
 
+# Its own binary: an ACP agent's advertised modes are kept process-wide.
+[[test]]
+name = "permission_modes"
+path = "tests/permission_modes.rs"
+
 [[test]]
 name = "friend_env"
 path = "tests/friend_env.rs"

@@ -8,9 +8,7 @@ amends ".config/hk/Config.pkl"
 
 local rustfmt = new Step {
   glob = List("**/*.rs")
-  // native/ is its own workspace, hand-formatted and kept out of fmt (native stays
-  // manual); formatting a staged native file rewrites the whole file and collides with every other native lane.
-  exclude = List("native/**", "target/**")
+  exclude = List("target/**")
   check = "rustfmt --edition 2021 --check {{files}}"
   fix = "rustfmt --edition 2021 {{files}}"
 }

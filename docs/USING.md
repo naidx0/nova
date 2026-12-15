@@ -108,14 +108,22 @@ fact only a Pilot said is marked unverified until you accept it. Open **Home > M
 
 ## Your computers and your friends
 
-**Link your computers** in **Settings > Devices > Add**. Choose **Link a computer**, then either paste the code or
-`sequence://join` link from the other computer, or pick **Show my code instead** and type it there. Before the link is
-made, both computers show six groups of characters. Check that they match. **Link a server** links a machine over SSH.
-A linked computer can run Pilots and work, and its row shows whether it is connected. Both computers of a link get a
-Pilot for the other, whichever one showed the code.
+Open **Settings > Computers & Mesh** or **Command Center > Machines**. Set **Account server** to your
+Nova registry URL unless it comes from `SEQUENCE_ID_URL`. Use the same registry and account on each computer.
+For GitHub, copy the code and open the verification link. Nova checks for approval automatically. Email uses
+a code from your inbox. Google opens in your browser and requires the registry's Google web client to list
+`http://127.0.0.1:47831` as an authorized JavaScript origin.
 
-**Remove** on a computer ends its link. Its threads leave your other computers, and theirs leave it, until you link it
-again. SSH links are left alone.
+The first computer becomes active. For each new computer, compare its fingerprint with the one on an active
+computer before choosing **Admit**. **Dismiss** leaves the request in Machines. For a headless server, set
+`SEQUENCE_ID_URL` and run `seq-bridge connect`. Keep it running while you use the server.
+**Revoke** ends an active computer's access after confirmation.
+
+Select **Continue on…** in a thread or right-click its sidebar row to copy the conversation to another online
+computer. The original stays here. Files, git changes and provider sessions stay on the source computer.
+In a remote thread, open an HTTP localhost link with a port from 1024 to 65535 to preview it beside the chat.
+
+**Device pairing and hosting in the native app**
 
 **Host for new links and shares**, in a computer's detail, makes it your host: new links and friend codes are made
 there. You can still add a device, link a server or show a friend code from any of your computers: it asks the host
@@ -129,11 +137,6 @@ computer of yours they never met (one on an older version is asked to reopen the
 second yes to the shared chats notice: the one you gave on the computer the chats come from counts there too. Each
 friend's chat says once that you moved it and stays on your row in their People, and the chat on the computer it left
 (and its row under **Shared chats**) says which of your computers it runs on now. Chats between your own computers stay where they are, and so do chats in a team someone else runs.
-
-Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.
-Each of your other computers then says once that the new one joined, with **Remove**. A computer you removed does not
-link again on its own: its Devices page says which computer removed it, with **Ask to link again** when it is signed in
-to GitHub (on a server, type `link`). Then say yes on one of your other computers.
 
 ![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices.png#gh-light-mode-only)
 ![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices-dark.png#gh-dark-mode-only)

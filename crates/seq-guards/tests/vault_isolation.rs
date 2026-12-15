@@ -544,7 +544,7 @@ fn controls_every_rule_finds_a_planted_violation() {
 fn manifests() -> Vec<(String, String, String)> {
     let r = root();
     let mut out = vec![];
-    for dir in ["crates", "native"] {
+    for dir in ["crates"] {
         let Ok(rd) = std::fs::read_dir(r.join(dir)) else {
             continue;
         };
@@ -680,13 +680,7 @@ fn switches_testing_on(manifest: &str) -> bool {
 fn every_crate_that_links_the_vault_tests_on_the_throwaway_store() {
     let m = manifests();
     let linkers = test_linkers(&m);
-    for known in [
-        "seq-accounts",
-        "seq-shell",
-        "sequence-daemon",
-        "nova-data",
-        "sequence",
-    ] {
+    for known in ["seq-accounts", "seq-shell", "sequence-daemon", "seq-bridge"] {
         assert!(
             linkers.iter().any(|l| l == known),
             "{known} not found among {linkers:?}: is the scan reading the right manifests?"
@@ -707,9 +701,8 @@ fn every_crate_that_links_the_vault_tests_on_the_throwaway_store() {
         .iter()
         .map(|(_, rel, t)| (rel.clone(), t.clone()))
         .collect();
-    for ws in ["Cargo.toml", "native/Cargo.toml"] {
-        all.push((ws.to_string(), std::fs::read_to_string(r.join(ws)).unwrap()));
-    }
+    let ws = "Cargo.toml";
+    all.push((ws.to_string(), std::fs::read_to_string(r.join(ws)).unwrap()));
     let outside: Vec<String> = all
         .iter()
         .flat_map(|(rel, t)| {

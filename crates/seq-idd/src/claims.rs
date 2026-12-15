@@ -138,6 +138,9 @@ fn decode<T: serde::de::DeserializeOwned>(part: &str) -> Result<T, String> {
 }
 
 impl Claims for GoogleClaims {
+    fn client_id(&self) -> Option<&str> {
+        Some(&self.client_id)
+    }
     fn email_of(&self, credential: &str) -> Result<String, String> {
         let parts: Vec<&str> = credential.split('.').collect();
         if parts.len() != 3 {

@@ -589,6 +589,9 @@ pub enum Refusal {
     ClockAhead {
         ahead_ms: u64,
     },
+    /// A [`crate::pilot::SignedPilotEnvelope`] that failed signature, context, target, route, or field verification,
+    /// or rode on a chat frame that is not a prompt.
+    BadPilotEnvelope,
 }
 
 /// One file a places frame names: relative path, whether it was an edit, and its decay stamp.
@@ -747,6 +750,9 @@ pub enum Frame {
         /// every machine. Empty for anything but a prompt, and for a prompt from an old peer.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attribution: Vec<CallAttribution>,
+        /// Atomic signed Pilot/Machine run envelope (device-circle chats only; refused elsewhere).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pilot_envelope: Option<crate::pilot::SignedPilotEnvelope>,
     },
     /// A membership request; the host applies it to the roster and logs it.
     MemberOp {
@@ -944,6 +950,7 @@ mod tests {
                 run: None,
                 chain: vec![],
                 attribution: vec![],
+                pilot_envelope: None,
             },
         }
     }

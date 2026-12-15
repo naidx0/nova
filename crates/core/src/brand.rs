@@ -1,4 +1,4 @@
-//! The product's name, in one place. The native app and the window titles read this constant;
+//! The product's name, in one place. The desktop app's window title and the bridge say this constant;
 //! the test below checks every place that names the product still says it.
 
 /// What the person reads where the product names itself.
@@ -21,25 +21,24 @@ mod tests {
 
     #[test]
     fn every_place_that_names_the_product_says_the_same_name() {
-        // The old shell's brand files went with it (issue #230); the native app is the product
-        // shell now. Its window title reads PRODUCT through this same constant.
-        let main = repo("native/app/src/main.rs");
+        // The native app went with `native/` (337380e5); the desktop app is the product shell now. Its window title and
+        // its start failure say APP_NAME, and the bridge's "already open" reads PRODUCT through this same constant.
         assert!(
-            main.contains("brand::APP_NAME"),
-            "window title must read APP_NAME"
+            repo("desktop/index.html").contains(&format!("<title>{APP_NAME}</title>")),
+            "the window title is APP_NAME"
         );
         assert!(
-            repo("native/app/src/mac.rs").contains("brand::APP_NAME"),
-            "the app menu must read APP_NAME"
+            repo("desktop/main.cjs").contains(&format!("\"{APP_NAME} could not start\"")),
+            "the start failure names APP_NAME"
         );
         assert!(
-            repo("native/tools/bundle_macos.py").contains(&format!("NAME = \"{APP_NAME}\"")),
-            "the bundle's CFBundleName is APP_NAME"
+            repo("crates/seq-bridge/src/boot.rs").contains("sequence_core::brand::PRODUCT"),
+            "the bridge names the product through PRODUCT"
         );
         assert_eq!(APP_NAME, "Nova");
-        assert!(main.contains("the native Sequence Nova app"));
         // Negative control: an old name is not what the files say.
         assert_ne!(PRODUCT, "Sequence");
+        assert!(!repo("desktop/index.html").contains("<title>Sequence"));
     }
 
     #[test]

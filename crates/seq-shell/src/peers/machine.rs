@@ -190,6 +190,9 @@ pub struct RunRequest {
     pub provider: String,
     /// The Pilot the mentioned agent is (its id here), when its owner shared it as one: the run is that Pilot's.
     pub pilot: Option<String>,
+    /// The signed envelope a linked computer sent with this prompt, verified for this computer ([`Machine::device_place`]):
+    /// the mode, model, effort, route and place of the ask. Nothing else is read as one.
+    pub envelope: Option<seq_peer::PilotEnvelope>,
     pub prompt: PeerPrompt,
     /// This machine's folder for the chat (the run works there; it is never sent), or the one a linked computer's
     /// prompt was started in here (`place.folder`, resolved).
@@ -225,7 +228,14 @@ struct Joined {
     dirty: bool,
 }
 
+#[derive(Default)]
+struct DeviceStop {
+    requested: bool,
+    target: Option<(std::sync::Arc<sequence_core::runs::RunRegistry>, String)>,
+}
+
 struct Active {
+    stop: DeviceStop,
     agent: String,
     hops: u8,
     /// The people whose prompts led to this run: its answer carries them, so whoever it prompts runs no looser.
@@ -243,7 +253,13 @@ struct Active {
     /// those of runs it started, 17d).
     pub(crate) from_key: KeyId,
     pub(crate) approvals: HashSet<String>,
+    /// The Pilot this run is on linked computers' presence heartbeats (`None`: not a Pilot run), and whether it failed.
+    presence: Option<String>,
+    failed: bool,
 }
+
+/// A heartbeat goes out at least this often while there is something to tell (what this computer runs).
+const PRESENCE_EVERY_MS: i64 = 30_000;
 
 /// What a code's maker offered, kept while this person decides (never stored).
 struct Offered {
@@ -353,6 +369,8 @@ pub struct PeerNotice {
     pub host_seq: u64,
     pub title: String,
     pub sender: String,
+    /// The sender's person id in the chat's roster (`sender` is the name shown).
+    pub from: String,
     pub text: String,
 }
 
@@ -368,6 +386,15 @@ pub struct Machine {
     pub(crate) net: Box<dyn Net>,
     pub(crate) social: Social,
     social_t: Box<dyn Transport>,
+    /// Sealed channel that carries [`seq_peer::PresenceEvent`] heartbeats between linked computers.
+    presence_t: Box<dyn Transport>,
+    /// Pilot runs this machine is advertising.
+    local_runs: Vec<seq_peer::LiveRunPresence>,
+    /// Latest live Pilot runs heard from each device id.
+    remote_runs: BTreeMap<String, Vec<seq_peer::LiveRunPresence>>,
+    presence_dirty: bool,
+    /// When this machine last sent its heartbeat (Unix ms).
+    presence_sent_at: i64,
     pub(crate) picture: Option<(String, Vec<u8>)>,
     pub(crate) book: CodeBook,
     codes: HashMap<String, (Code, Box<dyn CodeOpen>)>,
@@ -616,7 +643,8 @@ impl Machine {
         let mut machine =
             Machine::with_db_blob_store(db, vault, default_name, start_net, now, blob_store)?;
         machine.dir = dir.to_path_buf();
-        if let Some(error) = blob_store_error {
+        // A standing platform note never hides what opening found (state set aside, a chat left unopened).
+        if let Some(error) = blob_store_error.filter(|_| machine.store_error.is_none()) {
             machine.note_error(error);
         }
         Ok(machine)
@@ -682,6 +710,10 @@ impl Machine {
         let net: Box<dyn Net> = Box::new(super::net::OfflineNet(id.key()));
         let social_t: Box<dyn Transport> =
             Box::new(Sealed::new(Chan(net.channel("social")?), id.clone()));
+        let presence_t: Box<dyn Transport> = Box::new(Sealed::new(
+            Chan(net.channel("pilot-presence")?),
+            id.clone(),
+        ));
         let book = CodeBook::new(id.clone(), &me.person_id, &me.name);
         let mut m = Machine {
             db,
@@ -694,6 +726,11 @@ impl Machine {
             net,
             social,
             social_t,
+            presence_t,
+            local_runs: Vec::new(),
+            remote_runs: BTreeMap::new(),
+            presence_dirty: false,
+            presence_sent_at: 0,
             picture,
             book,
             codes: HashMap::new(),
@@ -996,22 +1033,21 @@ impl Machine {
             self.db.get("runs_begun")?.unwrap_or_default();
         self.queued_dirty = !unstarted.is_empty() || !cut.is_empty();
         self.placed = self.db.get("runs_placed")?.unwrap_or_default();
-        for (p, hosted) in unstarted.into_values() {
-            self.queue_runs(vec![p], hosted);
+        // The side saved with each run is not read: `queue_runs` takes it from the chat as it is now.
+        for (p, _) in unstarted.into_values() {
+            self.queue_runs(vec![p]);
         }
         let queued = &self.queued;
         self.placed.retain(|k, _| queued.contains_key(k));
-        for (p, hosted) in cut.into_values() {
+        for (p, _) in cut.into_values() {
             let run = run_id(&p.message_id, &p.agent);
-            if hosted {
-                if let Some(h) = self.hosted.get_mut(&p.chat_id) {
-                    h.s.agent_resumed(&run, &p.agent);
-                }
+            if let Some(h) = self.hosted.get_mut(&p.chat_id) {
+                h.s.agent_resumed(&run, &p.agent);
             } else if let Some(j) = self.joined.get_mut(&p.chat_id) {
                 j.s.agent_resumed(&run, &p.agent);
             }
             let chat = p.chat_id.clone();
-            self.queue_runs(vec![p], hosted);
+            self.queue_runs(vec![p]);
             self.runs.retain(|r| r.run != run || r.chat_id != chat);
             let why = "the app closed while this run was working: ask again to run it";
             self.fail_run(&chat, &run, why, now);
@@ -1057,6 +1093,9 @@ impl Machine {
     fn reopen_channels(&mut self) -> R<()> {
         self.net_gen += 1;
         self.social_t = self.chan("social")?;
+        self.presence_t = self.chan("pilot-presence")?;
+        self.presence_dirty =
+            !self.local_runs.is_empty() || !self.local_capability_tokens().is_empty();
         let hosted: Vec<String> = self.hosted.keys().cloned().collect();
         for c in hosted {
             let t = self.chan(&c)?;
@@ -1507,6 +1546,7 @@ impl Machine {
                 host_seq,
                 title,
                 sender,
+                from: from.into(),
                 text: text.into(),
             });
         }
@@ -1540,6 +1580,29 @@ impl Machine {
             .get(chat)
             .map(|h| &h.meta)
             .or_else(|| self.joined.get(chat).map(|j| &j.meta))
+    }
+
+    /// The roster of `chat` from whichever session holds it here (a member's before its first snapshot: none).
+    fn chat_roster(&self, chat: &str) -> Option<&seq_peer::roster::Roster> {
+        self.hosted
+            .get(chat)
+            .map(|h| h.s.roster())
+            .or_else(|| self.joined.get(chat).and_then(|j| j.s.roster()))
+    }
+
+    /// Open `agent`'s run card in `chat` on whichever session holds it; the refusal, when it is refused.
+    fn chat_agent_started(
+        &mut self,
+        chat: &str,
+        run: &str,
+        agent: &str,
+    ) -> Option<seq_peer::wire::Refusal> {
+        if let Some(h) = self.hosted.get_mut(chat) {
+            return h.s.agent_started(run, agent).err();
+        }
+        self.joined
+            .get_mut(chat)
+            .and_then(|j| j.s.agent_started(run, agent).err())
     }
 
     pub(crate) fn set_chat_meta(&mut self, chat: &str, meta: ChatMeta) {
@@ -1641,7 +1704,7 @@ impl Machine {
         };
         h.dirty = true;
         let r = f(&mut h.s, &mut sink);
-        self.queue_runs(out, true);
+        self.queue_runs(out);
         self.after_host_events(chat);
         Ok(r)
     }
@@ -1769,7 +1832,7 @@ impl Machine {
         };
         j.dirty = true;
         let r = j.s.release(held, &mut sink);
-        self.queue_runs(out, false);
+        self.queue_runs(out);
         self.after_member_events(chat);
         r
     }
@@ -1923,24 +1986,37 @@ impl Machine {
         };
         h.s.agent_text(agent, &text, &to, hops, &chain, &root, &mut sink, now)
             .map_err(super::ops::member_refusal_text)?;
-        self.queue_runs(out, true);
+        self.queue_runs(out);
         Ok(None)
     }
 
-    fn queue_runs(&mut self, prompts: Vec<PeerPrompt>, hosted: bool) {
+    /// Queue the runs a pump's prompts asked of this machine. One path for the host and a member: the session that
+    /// holds the prompt's chat now gives the roster and the card, never the caller (a run saved before the chat moved
+    /// host still runs, on the side that holds it).
+    pub(crate) fn queue_runs(&mut self, prompts: Vec<PeerPrompt>) {
         for mut p in prompts {
-            let mut place = match hosted {
-                true => match self.device_place(&mut p) {
-                    Some(place) => place,
+            let hosted = self.hosted.contains_key(&p.chat_id);
+            // Host and member alike: a linked computer's prompt runs only with its verified `PilotEnvelope`
+            // (mode, model, folder), and a bad or stripped one never runs.
+            let (mut place, envelope): (_, Option<seq_peer::PilotEnvelope>) =
+                match self.device_place(&mut p) {
+                    Some(placed) => placed,
                     None => continue,
-                },
-                false => Default::default(),
-            };
+                };
             let run = run_id(&p.message_id, &p.agent);
             let key = format!("{}/{run}", p.chat_id);
-            // Started again at launch: where its ask placed it, kept with the run.
-            if place.is_none() {
-                place = self.placed.get(&key).cloned().unwrap_or_default();
+            // Started again at launch: where its ask placed it, kept with the run (a verified envelope already fills
+            // `folder`, so merge any missing fields from the saved placement without overriding the envelope's folder).
+            if let Some(saved) = self.placed.get(&key) {
+                if place.thread.is_none() {
+                    place.thread.clone_from(&saved.thread);
+                }
+                if place.title.is_none() {
+                    place.title.clone_from(&saved.title);
+                }
+                if place.folder.is_none() {
+                    place.folder.clone_from(&saved.folder);
+                }
             }
             let asked = place.clone();
             let mut project = self.chat_meta(&p.chat_id).and_then(|m| m.project.clone());
@@ -1953,11 +2029,7 @@ impl Machine {
                 .chat_meta(&p.chat_id)
                 .map(|m| m.fetch)
                 .unwrap_or_default();
-            let roster = if hosted {
-                self.hosted.get(&p.chat_id).map(|h| h.s.roster())
-            } else {
-                self.joined.get(&p.chat_id).and_then(|j| j.s.roster())
-            };
+            let roster = self.chat_roster(&p.chat_id);
             let member = roster.and_then(|r| r.agent(&p.agent));
             let Some(provider) = member.and_then(|a| a.agent.clone()) else {
                 continue;
@@ -1972,9 +2044,14 @@ impl Machine {
                 (Some(m), _) => self.hide_for(m),
                 (None, _) => Hide::new(None, "", self.home.as_deref()),
             };
+            let presence_pilot = envelope
+                .as_ref()
+                .and_then(|e| e.pilot_id.clone())
+                .or(pilot.clone());
             self.active.insert(
                 (p.chat_id.clone(), run.clone()),
                 Active {
+                    stop: DeviceStop::default(),
                     agent: p.agent.clone(),
                     hops: p.hops,
                     chain: p.chain.clone(),
@@ -1985,20 +2062,14 @@ impl Machine {
                     stream_refused: false,
                     from_key: p.from_key,
                     approvals: HashSet::new(),
+                    presence: presence_pilot.clone(),
+                    failed: false,
                 },
             );
             // The run is live on this machine before its first event: open its stream so remote cards show it
             // working, and open this machine's own card the same way. A refusal is named on the card like a
             // refused event is.
-            let refused = if hosted {
-                self.hosted
-                    .get_mut(&p.chat_id)
-                    .and_then(|h| h.s.agent_started(&run, &p.agent).err())
-            } else {
-                self.joined
-                    .get_mut(&p.chat_id)
-                    .and_then(|j| j.s.agent_started(&run, &p.agent).err())
-            };
+            let refused = self.chat_agent_started(&p.chat_id, &run, &p.agent);
             self.emit(
                 "peer://stream",
                 json!({ "chat_id": &p.chat_id, "run": &run, "agent": &p.agent, "events": [], "local": true }),
@@ -2006,7 +2077,7 @@ impl Machine {
             if let Some(why) = refused {
                 self.stream_refused(&p.chat_id, &run, &p.agent, &why);
             }
-            if hosted && self.device_of_chat(&p.chat_id).is_some() {
+            if self.device_of_chat(&p.chat_id).is_some() {
                 let why = match placed {
                     Some(Err(why)) => Some(why),
                     _ => self.work_folder_refusal(project.as_deref()),
@@ -2021,17 +2092,230 @@ impl Machine {
                 self.placed.insert(key, asked);
             }
             self.queued_dirty = true;
+            let room = p.chat_id.clone();
             self.runs.push(RunRequest {
                 chat_id: p.chat_id.clone(),
                 run,
                 provider,
                 pilot,
+                envelope,
                 prompt: p,
                 project,
                 place,
                 fetch,
                 hosted,
             });
+            if let Some(id) = presence_pilot {
+                self.note_live_pilot(&id, &room, None);
+            }
+        }
+    }
+
+    /// Remember one Pilot run and send it to linked computers on the next pump.
+    /// A field that would not survive [`seq_peer::PresenceEvent::validate`] is dropped.
+    pub(crate) fn note_live_pilot(&mut self, pilot_id: &str, room_id: &str, step: Option<&str>) {
+        let run = seq_peer::LiveRunPresence {
+            pilot_id: pilot_id.to_string(),
+            room_id: room_id.to_string(),
+            status: seq_peer::RunPresenceStatus::Working,
+            step: step.map(str::to_string),
+        };
+        let probe = seq_peer::PresenceEvent {
+            device_id: self.presence_device_id(),
+            capabilities: Vec::new(),
+            active_runs: vec![run.clone()],
+        };
+        if probe.validate().is_err() {
+            return;
+        }
+        if let Some(slot) = self
+            .local_runs
+            .iter_mut()
+            .find(|r| r.pilot_id == run.pilot_id && r.room_id == run.room_id)
+        {
+            *slot = run;
+        } else {
+            self.local_runs.push(run);
+        }
+        self.presence_dirty = true;
+    }
+
+    /// A Pilot run's status changed: its heartbeat entry says so on the next pump (an entry this machine never
+    /// noted stays unnoted).
+    fn set_live_status(
+        &mut self,
+        pilot_id: &str,
+        room_id: &str,
+        status: seq_peer::RunPresenceStatus,
+    ) {
+        let entry = (self.local_runs.iter_mut())
+            .find(|r| r.pilot_id == pilot_id && r.room_id == room_id && r.status != status);
+        if let Some(r) = entry {
+            r.status = status;
+            self.presence_dirty = true;
+        }
+    }
+
+    /// A Pilot run ended here: idle, or failed, told once on the next heartbeat and then dropped from it.
+    fn end_live_run(&mut self, pilot_id: Option<&str>, room_id: &str, failed: bool) {
+        use seq_peer::RunPresenceStatus as S;
+        if let Some(pilot) = pilot_id {
+            self.set_live_status(pilot, room_id, if failed { S::Failed } else { S::Idle });
+        }
+    }
+
+    /// Tests: put raw bytes on the presence channel to `to`, as a computer that does not follow the rules would.
+    #[cfg(test)]
+    pub(crate) fn send_presence_raw(&mut self, to: KeyId, bytes: Vec<u8>) -> bool {
+        (self.presence_t)
+            .send(&seq_peer::transport::Route::Peer(to), bytes)
+            .is_ok()
+    }
+
+    /// This machine's id on presence heartbeats (its peer key, stable and one line).
+    pub fn presence_device_id(&self) -> String {
+        self.key().to_hex()
+    }
+
+    /// What goes on the heartbeat changed: send it on the next pump.
+    pub(crate) fn presence_changed(&mut self) {
+        self.presence_dirty = true;
+    }
+
+    /// Forget what `key` said of its live runs (its link ended).
+    pub(crate) fn forget_presence_of(&mut self, key: &KeyId) {
+        self.remote_runs.remove(&key.to_hex());
+    }
+
+    /// Where Pilot `pilot_id` is live now, by computer (`presence_device_id`): this one's own runs, then what linked
+    /// computers last said, for a Pilot's details on any of the person's computers.
+    pub fn live_runs_of_pilot(&self, pilot_id: &str) -> Vec<(String, seq_peer::LiveRunPresence)> {
+        let me = self.presence_device_id();
+        let mine = self.local_runs.iter().map(|r| (&me, r));
+        let theirs =
+            (self.remote_runs.iter()).flat_map(|(d, runs)| runs.iter().map(move |r| (d, r)));
+        mine.chain(theirs)
+            .filter(|(_, r)| r.pilot_id == pilot_id)
+            .map(|(d, r)| (d.clone(), r.clone()))
+            .collect()
+    }
+
+    /// Auto-route ([`super::devices::select_target_machine`]): this computer and every linked computer that said what
+    /// it runs, each with its load (runs here; working or waiting Pilot runs a linked computer told). One that never
+    /// told is not a candidate, so nothing is sent to a computer on a guess.
+    pub fn auto_route(
+        &self,
+        req: &super::devices::AutoRouteRequest,
+    ) -> Result<super::devices::AutoRouteChoice, super::devices::AutoRouteError> {
+        self.auto_route_with(req, self.local_capabilities())
+    }
+
+    /// [`auto_route`](Self::auto_route) with this computer's own snapshot `local`: a Pilot turn here asks what its
+    /// CLIs are (`Live::detected`), not only what it offered its linked computers.
+    pub fn auto_route_with(
+        &self,
+        req: &super::devices::AutoRouteRequest,
+        local: seq_clis::MachineCapabilities,
+    ) -> Result<super::devices::AutoRouteChoice, super::devices::AutoRouteError> {
+        use super::devices::MachineCandidate;
+        use seq_peer::RunPresenceStatus as S;
+        let online: Vec<KeyId> = self.net.peers().into_iter().map(|p| p.key).collect();
+        let mut all = vec![MachineCandidate {
+            key: "local".into(),
+            name: self.device_name(),
+            is_local: true,
+            online: true,
+            capabilities: local,
+            active_slots: self.active.len() as u32,
+        }];
+        for (key, caps) in self.peer_capabilities() {
+            let busy = (self.remote_runs.get(&key.to_hex()).into_iter().flatten())
+                .filter(|r| matches!(r.status, S::Working | S::NeedsYou))
+                .count();
+            all.push(MachineCandidate {
+                key: key.to_hex(),
+                name: self.device_shown_name(&key).unwrap_or_else(|| key.short()),
+                is_local: false,
+                online: online.contains(&key),
+                capabilities: caps,
+                active_slots: busy as u32,
+            });
+        }
+        super::devices::select_target_machine(req, &all)
+    }
+
+    /// Live Pilot runs last heard from `device_id`.
+    pub fn live_runs_of(&self, device_id: &str) -> Vec<seq_peer::LiveRunPresence> {
+        self.remote_runs.get(device_id).cloned().unwrap_or_default()
+    }
+
+    fn recv_presence(&mut self) {
+        for _ in 0..32 {
+            match self.presence_t.try_recv() {
+                Some(seq_peer::transport::Received::Frame { from, bytes }) => {
+                    // Only a linked computer, about itself: the sealed sender's key is the heartbeat's device id.
+                    if !self.social.device_keys().contains(&from) {
+                        continue;
+                    }
+                    if let Ok(ev) = seq_peer::PresenceEvent::decode_wire(&bytes) {
+                        if ev.device_id == from.to_hex() {
+                            self.note_peer_capabilities(from, &ev.capabilities);
+                            self.remote_runs.insert(ev.device_id, ev.active_runs);
+                        }
+                    }
+                }
+                Some(seq_peer::transport::Received::Link(_)) => {}
+                None => break,
+            }
+        }
+    }
+
+    fn broadcast_presence(&mut self, now: i64) {
+        self.recv_presence();
+        // Sent when it changed, and again every `PRESENCE_EVERY_MS` to the linked computers online now, so one that
+        // came online since hears it too; never to one that is not online.
+        let due = now.saturating_sub(self.presence_sent_at) >= PRESENCE_EVERY_MS;
+        if !self.presence_dirty && !(due && !self.local_capability_tokens().is_empty()) {
+            return;
+        }
+        let online: Vec<KeyId> = self.net.peers().into_iter().map(|p| p.key).collect();
+        let mut peers = self.social.device_keys();
+        peers.retain(|k| online.contains(k));
+        if peers.is_empty() {
+            return;
+        }
+        use seq_peer::RunPresenceStatus as S;
+        let ended = |r: &seq_peer::LiveRunPresence| matches!(r.status, S::Idle | S::Failed);
+        // One heartbeat carries at most the cap: what ended first goes, then the oldest, so a long day of runs never
+        // stops presence (a list over the cap does not validate and would never be sent again).
+        while self.local_runs.len() > seq_peer::pilot::MAX_PRESENCE_ACTIVE_RUNS {
+            let at = self.local_runs.iter().position(ended).unwrap_or(0);
+            self.local_runs.remove(at);
+        }
+        let ev = seq_peer::PresenceEvent {
+            device_id: self.presence_device_id(),
+            capabilities: self.local_capability_tokens(),
+            active_runs: self.local_runs.clone(),
+        };
+        let Ok(bytes) = ev.encode_wire() else {
+            return;
+        };
+        let mut all = true;
+        for k in &peers {
+            if self
+                .presence_t
+                .send(&seq_peer::transport::Route::Peer(*k), bytes.clone())
+                .is_err()
+            {
+                all = false;
+            }
+        }
+        self.presence_sent_at = now;
+        if all {
+            // Told once: an ended run leaves the next heartbeat, which goes out because the list changed.
+            let before = self.local_runs.len();
+            self.local_runs.retain(|r| !ended(r));
+            self.presence_dirty = self.local_runs.len() != before;
         }
     }
 
@@ -2083,6 +2367,7 @@ impl Machine {
         self.active.insert(
             (chat.to_string(), run.clone()),
             Active {
+                stop: DeviceStop::default(),
                 agent: agent.clone(),
                 hops: 0,
                 chain: vec![],
@@ -2093,6 +2378,8 @@ impl Machine {
                 stream_refused: false,
                 from_key,
                 approvals: HashSet::new(),
+                presence: None,
+                failed: false,
             },
         );
         let refused = self
@@ -2136,6 +2423,7 @@ impl Machine {
             return;
         };
         let (agent, hosted) = (a.agent.clone(), a.hosted);
+        let waited = !a.approvals.is_empty();
         // Done can be followed by a failing process Exit; keep the active stream open until Live supplies its final
         // process outcome so peer askers cannot settle successfully too early.
         let done = matches!(ev, AgentEvent::Exit { .. });
@@ -2148,6 +2436,19 @@ impl Machine {
             }
             _ => {}
         }
+        // A Pilot run that waits on the person needs them on every linked computer; answered, it works again.
+        let waits = !a.approvals.is_empty();
+        if let (Some(pilot), true) = (a.presence.clone(), waits != waited) {
+            let status = if !waits {
+                seq_peer::RunPresenceStatus::Working
+            } else {
+                seq_peer::RunPresenceStatus::NeedsYou
+            };
+            self.set_live_status(&pilot, chat, status);
+        }
+        let Some(a) = self.active.get_mut(&key) else {
+            return;
+        };
         // A run's file goes out whole, so it is scrubbed whole (its text names the folders as any output does).
         let blob = match &ev {
             AgentEvent::Artifact {
@@ -2208,6 +2509,11 @@ impl Machine {
             .or_else(|| self.chat_meta(chat).map(|meta| self.hide_for(meta)))
             .unwrap_or_else(|| Hide::new(None, "", self.home.as_deref()));
         let outcome = hide.scrub_peer_outcome(outcome);
+        if outcome.kind == seq_peer::stream::PeerOutcomeKind::Failed {
+            if let Some(a) = self.active.get_mut(&key) {
+                a.failed = true;
+            }
+        }
         if let Some(host) = self.hosted.get_mut(chat) {
             host.s.agent_outcome(run, outcome);
         } else if let Some(member) = self.joined.get_mut(chat) {
@@ -2315,6 +2621,52 @@ impl Machine {
             || held
     }
 
+    pub(crate) fn on_device_stop(&mut self, from: KeyId, chat: &str, run: &str, message: &str) {
+        if self.device_of_chat(chat) != Some(from) {
+            return;
+        }
+        let id = format!("{chat}/{run}");
+        let Some((prompt, _)) = self.queued.get(&id).or_else(|| self.begun.get(&id)) else {
+            return;
+        };
+        if prompt.from_key != from || prompt.message_id != message {
+            return;
+        }
+        let Some(active) = self.active.get_mut(&(chat.to_owned(), run.to_owned())) else {
+            return;
+        };
+        if active.from_key != from || run_id(message, &active.agent) != run {
+            return;
+        }
+        active.stop.requested = true;
+        if let Some((registry, local)) = active.stop.target.take() {
+            registry.stop_run(&local);
+        }
+    }
+
+    /// Bind this verified device prompt to its executor's own cancellation channel.
+    pub(crate) fn bind_device_stop(
+        &mut self,
+        req: &RunRequest,
+        registry: std::sync::Arc<sequence_core::runs::RunRegistry>,
+        local: &str,
+    ) {
+        let Some(active) = self.active.get_mut(&(req.chat_id.clone(), req.run.clone())) else {
+            return;
+        };
+        if active.from_key != req.prompt.from_key
+            || req.envelope.is_none()
+            || req.run != run_id(&req.prompt.message_id, &active.agent)
+        {
+            return;
+        }
+        if active.stop.requested {
+            registry.stop_run(local);
+        } else {
+            active.stop.target = Some((registry, local.to_owned()));
+        }
+    }
+
     /// Approval `id` of run `run` in `chat` waits now, and the run started from `from`'s prompt.
     pub(crate) fn active_approval(&self, chat: &str, run: &str, from: &KeyId, id: &str) -> bool {
         self.active
@@ -2330,6 +2682,7 @@ impl Machine {
         };
         self.queued_dirty |= self.begun.remove(&format!("{chat}/{run}")).is_some();
         if self.chat_meta(chat).is_none() {
+            self.end_live_run(a.presence.as_deref(), chat, a.failed);
             return;
         }
         let tail = a.stream.finish();
@@ -2365,7 +2718,7 @@ impl Machine {
                 }
                 h.s.agent_done(run);
             }
-            self.queue_runs(out, true);
+            self.queue_runs(out);
         } else if let Some(j) = self.joined.get_mut(chat) {
             j.dirty = true;
             if !text.is_empty() {
@@ -2379,6 +2732,7 @@ impl Machine {
             }
             j.s.agent_done(run);
         }
+        self.end_live_run(a.presence.as_deref(), chat, a.failed || refused.is_some());
         // A refused post must not look like a quiet finish: the run's card fails with the reason here (the
         // terminal batch carries it to the chat) and the machine's status names it.
         if let Some(outcome) = refused {
@@ -2397,6 +2751,7 @@ impl Machine {
     /// Receive, act, store, send. Call every 20 ms or so.
     pub fn pump(&mut self, now: i64) -> R<()> {
         self.net.tick();
+        self.recv_presence();
         if self.addr != self.net.addr() {
             self.addr = self.net.addr();
             self.book.set_addr(self.addr.clone());
@@ -2414,7 +2769,6 @@ impl Machine {
         self.social.pump(&mut *self.social_t, now);
         // Social events first: a linked computer's mode for a prompt is known before that prompt is taken (17d).
         self.after_social_events(now);
-        self.retry_device_modes(now);
         self.retry_device_terminals();
         self.resend_lost_answers();
         self.mail_in(now);
@@ -2457,8 +2811,8 @@ impl Machine {
         }
         // `mail_in` routed mail only to chats that are here, so nothing is left.
         self.mail.inbox.clear();
-        self.queue_runs(host_prompts, true);
-        self.queue_runs(member_prompts, false);
+        self.queue_runs(host_prompts);
+        self.queue_runs(member_prompts);
         self.fail_without_folder(now);
         self.answer_codes(now);
         self.sync_codes(now);
@@ -2480,6 +2834,7 @@ impl Machine {
         self.team_tick(now);
         self.ws_tick(now);
         self.note_presence(now);
+        self.broadcast_presence(now);
         // Store, then send.
         match self.persist() {
             Ok(()) => {
@@ -3275,14 +3630,17 @@ impl Machine {
                         self.note_error(e);
                     }
                 }
-                SocialEvent::DeviceAsk {
+                // An older computer's side frame for a prompt: nothing in it is read. The mode, model and place ride
+                // only in the prompt's signed envelope ([`Machine::device_place`]), so none can race it.
+                SocialEvent::DeviceAsk { .. } => {}
+                SocialEvent::DeviceStop {
                     key,
+                    chat_id,
+                    run,
                     message_id,
-                    mode,
-                    model,
-                    effort,
-                    place,
-                } => self.on_device_ask(key, message_id, mode, model, effort, place),
+                } => {
+                    self.on_device_stop(key, &chat_id, &run, &message_id);
+                }
                 SocialEvent::DeviceAnswer {
                     key,
                     chat_id,
@@ -3445,6 +3803,11 @@ impl Machine {
     /// Which opening of the channels this is: the sync opens its channel again when it changes.
     pub fn net_gen(&self) -> u64 {
         self.net_gen
+    }
+
+    /// Force fresh per-peer seals for sync and environment calls after account revocation.
+    pub(crate) fn rotate_device_channels(&mut self) {
+        self.net_gen += 1;
     }
 
     /// The memory sync channel on the network now, sealed (and its network's wake), with [`Machine::net_gen`].
@@ -4560,5 +4923,63 @@ mod reserved_id_tests {
             assert_eq!(seq_peer::peer_person_id(id), "me-2", "{id:?}");
         }
         assert_eq!(seq_peer::peer_person_id("ada"), "ada");
+    }
+}
+
+#[cfg(test)]
+mod pilot_presence_tests {
+    use super::*;
+    use crate::peers::net::MemNetwork;
+    use crate::peers::testing::MemVault;
+    use seq_peer::social::{DeviceKind, DeviceLink};
+
+    const T0: i64 = 1_792_600_000_000;
+    const PILOT: &str = "0193a8b2-0000-7000-8000-000000000001";
+    const ROOM: &str = "0193a8b2-0000-7000-8000-000000000002";
+
+    fn machine(net: &MemNetwork, name: &str) -> Machine {
+        let net = net.clone();
+        let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
+        Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), name, f, T0).unwrap()
+    }
+
+    #[test]
+    fn a_pilot_run_on_one_machine_is_live_run_presence_on_the_other() {
+        let net = MemNetwork::new();
+        let mut home = machine(&net, "Home");
+        let mut laptop = machine(&net, "Laptop");
+        assert!(home.social.link_device(DeviceLink {
+            key: laptop.key(),
+            name: "Laptop".into(),
+            since: T0,
+            host: true,
+            kind: DeviceKind::Computer,
+            expires_at: None,
+        }));
+        assert!(laptop.social.link_device(DeviceLink {
+            key: home.key(),
+            name: "Home".into(),
+            since: T0,
+            host: false,
+            kind: DeviceKind::Computer,
+            expires_at: None,
+        }));
+        home.go_online().unwrap();
+        laptop.go_online().unwrap();
+        home.note_live_pilot(PILOT, ROOM, Some("reading the diff"));
+        let mut heard = Vec::new();
+        for _ in 0..40 {
+            home.pump(T0).unwrap();
+            laptop.pump(T0).unwrap();
+            heard = laptop.live_runs_of(&home.presence_device_id());
+            if heard.len() == 1 {
+                break;
+            }
+        }
+        assert_eq!(heard.len(), 1, "the laptop never read the pilot run");
+        assert_eq!(heard[0].pilot_id, PILOT);
+        assert_eq!(heard[0].room_id, ROOM);
+        assert_eq!(heard[0].status, seq_peer::RunPresenceStatus::Working);
+        assert_eq!(heard[0].step.as_deref(), Some("reading the diff"));
     }
 }

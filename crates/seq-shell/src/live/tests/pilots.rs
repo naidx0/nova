@@ -1,0 +1,386 @@
+//! A pilot's limits, its side threads and the messages sent to them.
+use super::*;
+
+// #1042: a Pilot's run is stamped with its Pilot, so its spend counts toward its limit.
+fn review1200_run(
+    store: &Arc<Mutex<Store>>,
+    thread: i64,
+    run_id: Option<&str>,
+    session: &str,
+) -> seq_usage::Spend {
+    let db = Arc::new(Mutex::new(
+        seq_usage::Usage::memory(jiff::tz::TimeZone::UTC).unwrap(),
+    ));
+    let usage = Some(db.clone());
+    let mut agent = "claude".to_string();
+    let mut account = String::new();
+    let mut session_id = String::new();
+    let mut model = String::new();
+    let mut viewer = true;
+    for ev in [
+        AgentEvent::Session {
+            session_id: session.into(),
+            model: "claude-sonnet-4-5".into(),
+        },
+        AgentEvent::Usage {
+            input_tokens: 1000,
+            output_tokens: 1000,
+            cache_read_tokens: 0,
+            cache_creation_tokens: 0,
+            reasoning_tokens: 0,
+            context_tokens: 0,
+            context_window: 0,
+            cost_micro_usd: None,
+        },
+    ] {
+        process_live_event(
+            ev,
+            run_id,
+            seq_usage::RunClass::ChatTurn,
+            store,
+            &usage,
+            thread,
+            &mut agent,
+            &mut account,
+            &|_| String::new(),
+            "d0",
+            &mut session_id,
+            &mut model,
+            &crate::peers::sanitize::Hide::default(),
+            None,
+            &mut viewer,
+            &|_| true,
+        )
+        .unwrap();
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        + 1000;
+    let s = db.lock().unwrap().spend(now).unwrap();
+    assert!(s.month_usd > 0.0, "the run's usage was written: {s:?}");
+    s
+}
+
+fn review1200_atlas(store: &Arc<Mutex<Store>>) -> sequence_core::teammates::Teammate {
+    let t: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+        "id": "atlas", "name": "Atlas", "agent": "claude", "spend_cap_month_usd": 50.0
+    }))
+    .unwrap();
+    store.lock().unwrap().put_teammate(&t).unwrap();
+    t
+}
+
+/// Positive control: a delegated side thread carries the `teammate` marker, so its session is stamped.
+#[test]
+fn review1200_a_pilots_side_thread_counts_toward_its_limit() {
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let t = review1200_atlas(&store);
+    let tid = {
+        let s = store.lock().unwrap();
+        let lead = s.create_thread("lead", "claude", None).unwrap();
+        let tid = s.create_thread("side", "claude", Some(lead)).unwrap();
+        s.add_message(tid, "agent", "teammate", &crate::teammates::marker(&t))
+            .unwrap();
+        tid
+    };
+    let s = review1200_run(&store, tid, None, "sess-side");
+    assert!(s.pilots.get("atlas").is_some_and(|v| *v > 0.0), "{s:?}");
+}
+
+/// The main Pilot path: a turn in the Pilot's DM (dm::open, then the direct turn's `who` marker, exactly as
+/// turn.rs records it) must count toward the Pilot's own month.
+#[test]
+fn review1200_a_pilots_dm_turn_counts_toward_its_limit() {
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let t = review1200_atlas(&store);
+    let tid = {
+        let s = store.lock().unwrap();
+        let tid = crate::dm::open(&s, &t, None).unwrap();
+        crate::teammates::record_direct_turn_for_run(&s, tid, &t, "hi", "run-dm").unwrap();
+        tid
+    };
+    let s = review1200_run(&store, tid, None, "sess-dm");
+    assert!(
+        s.pilots.get("atlas").is_some_and(|v| *v > 0.0),
+        "a DM turn's spend is not Atlas's: {s:?}"
+    );
+}
+
+/// An automation run as a Pilot (`automation_turn` with a mate): its own `automation` thread, the direct turn's
+/// `who` marker, no `teammate` marker.
+#[test]
+fn review1200_a_pilots_automation_run_counts_toward_its_limit() {
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let t = review1200_atlas(&store);
+    let tid = {
+        let s = store.lock().unwrap();
+        let tid = s
+            .create_thread_as("nightly", "claude", None, "automation", None)
+            .unwrap();
+        crate::teammates::record_direct_turn_for_run(&s, tid, &t, "go", "run-auto").unwrap();
+        tid
+    };
+    // turn.rs binds a Pilot's run (`Turn.teammate`) by its run id before the run streams.
+    crate::teammates::bind_run(
+        "run-auto",
+        crate::teammates::MateRun {
+            teammate: t.id.clone(),
+            project: None,
+            chat: Some(tid),
+        },
+    );
+    let s = review1200_run(&store, tid, Some("run-auto"), "sess-auto");
+    crate::teammates::unbind_run("run-auto");
+    assert!(
+        s.pilots.get("atlas").is_some_and(|v| *v > 0.0),
+        "an automation run as Atlas is not Atlas's: {s:?}"
+    );
+}
+
+/// Negative control: a lead's turn in a chat where a Pilot was once @-mentioned is the lead's, not the Pilot's.
+#[test]
+fn review1200_a_leads_turn_after_a_mention_is_no_pilots() {
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let t = review1200_atlas(&store);
+    let tid = {
+        let s = store.lock().unwrap();
+        let tid = s.create_thread("lead", "claude", None).unwrap();
+        crate::teammates::record_direct_turn_for_run(&s, tid, &t, "@atlas hi", "run-at").unwrap();
+        tid
+    };
+    let s = review1200_run(&store, tid, Some("run-lead"), "sess-lead");
+    assert!(s.pilots.is_empty(), "{s:?}");
+}
+
+/// A lead stops its own side thread while it works (the child's stop fires, as the person's Stop does); a thread
+/// that is not one of its side threads is refused and keeps running.
+#[tokio::test]
+async fn thread_stop_ends_the_leads_own_side_thread_and_nothing_else() {
+    let dir = scratch("thread-stop");
+    let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+    let live = &app.live;
+    let (lead, side, other) = {
+        let s = live.store.lock().unwrap();
+        let lead = s.create_thread("lead", "claude", None).unwrap();
+        let side = s
+            .create_thread_as("side", "claude", Some(lead), "chat", None)
+            .unwrap();
+        let other = s.create_thread("someone else", "claude", None).unwrap();
+        let _ = s.set_status(side, "running");
+        (lead, side, other)
+    };
+    live.runs.lock().unwrap().insert("stop-lead".into(), lead);
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    assert!(live.children.register(side, lead, tx));
+    let (tx2, mut rx2) = tokio::sync::oneshot::channel();
+    assert!(live.children.register(other, 0, tx2));
+    let caller = Caller {
+        run_id: "stop-lead".into(),
+        depth: 0,
+    };
+    let h = AppHarness(live.clone());
+    let t = h
+        .thread_stop(&caller, side)
+        .await
+        .expect("its own side thread stops");
+    assert_eq!(t.thread_id, side);
+    assert!(
+        rx.try_recv().is_ok(),
+        "the side thread's run was not told to stop"
+    );
+    assert!(
+        live.children.stopped_by_lead(side),
+        "its lead stopped it, and its result says so"
+    );
+    match h.thread_stop(&caller, other).await {
+        Err(HarnessError::NoTeam(_)) => {}
+        got => panic!("a thread that is not the lead's must be refused: {got:?}"),
+    }
+    assert!(rx2.try_recv().is_err(), "another thread was stopped");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #1042: the lead messaging an earlier side thread of a Pilot at or over its spend limit gets
+/// the limit line on its tool call; the thread takes no prompt and no turn starts. Control: on the same host, a
+/// Pilot with the same limit and nothing spent takes the prompt and starts a turn.
+#[tokio::test]
+async fn thread_message_to_an_over_cap_pilots_side_thread_is_refused() {
+    let dir = scratch("cap-thread-message");
+    let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+    let live = &app.live;
+    std::fs::create_dir_all(&live.data).unwrap();
+    let u =
+        seq_usage::Usage::open(live.data.join("usage.db"), jiff::tz::TimeZone::system()).unwrap();
+    assert!(u
+        .insert_run(seq_usage::RunUsage {
+            provider: "claude".into(),
+            account_id: "acc".into(),
+            session_id: "s-atlas".into(),
+            project: "p".into(),
+            model: "claude-sonnet-4-5".into(),
+            ts: jiff::Timestamp::now().as_millisecond(),
+            input: 1_000_000,
+            output: 0,
+            cache_write: 0,
+            cache_read: 0,
+            reasoning: 0,
+            request_id: None,
+            task_class: seq_usage::RunClass::ChatTurn,
+        })
+        .unwrap());
+    u.set_session_pilot("s-atlas", "atlas").unwrap();
+    drop(u);
+    let t: sequence_core::teammates::Teammate = serde_json::from_value(
+        json!({ "id": "atlas", "name": "Atlas", "agent": "claude", "spend_cap_month_usd": 1.0 }),
+    )
+    .unwrap();
+    let under: sequence_core::teammates::Teammate = serde_json::from_value(
+        json!({ "id": "birch", "name": "Birch", "agent": "claude", "spend_cap_month_usd": 1.0 }),
+    )
+    .unwrap();
+    let (lead, side, birch) = {
+        let s = live.store.lock().unwrap();
+        s.put_teammate(&t).unwrap();
+        s.put_teammate(&under).unwrap();
+        let lead = s.create_thread("lead", "claude", None).unwrap();
+        let side = s
+            .create_thread_as("side", "claude", Some(lead), "chat", None)
+            .unwrap();
+        s.add_message(side, "agent", "teammate", &crate::teammates::marker(&t))
+            .unwrap();
+        let _ = s.set_status(side, "done");
+        let birch = s
+            .create_thread_as("under", "claude", Some(lead), "chat", None)
+            .unwrap();
+        s.add_message(
+            birch,
+            "agent",
+            "teammate",
+            &crate::teammates::marker(&under),
+        )
+        .unwrap();
+        let _ = s.set_status(birch, "done");
+        (lead, side, birch)
+    };
+    live.runs.lock().unwrap().insert("cap-lead".into(), lead);
+    live.hub.set_run_mode("cap-lead", Mode::Ask);
+    let count = |thread: i64| {
+        live.store
+            .lock()
+            .unwrap()
+            .messages(thread, 0, 1000)
+            .unwrap()
+            .len()
+    };
+    let started = |thread: i64| {
+        live.tasks
+            .lock()
+            .unwrap()
+            .contains_key(&sequence_core::team::task_id(thread))
+    };
+    let caller = Caller {
+        run_id: "cap-lead".into(),
+        depth: 0,
+    };
+    let before = count(birch);
+    let got = AppHarness(live.clone())
+        .thread_message(&caller, birch, "check it")
+        .await;
+    assert_eq!(
+        (got.ok(), count(birch), started(birch)),
+        (Some(sequence_core::team::task_id(birch)), before + 1, true),
+        "control: a Pilot under its limit takes the prompt and starts a turn"
+    );
+    let before = count(side);
+    let got = AppHarness(live.clone())
+        .thread_message(&caller, side, "check it again")
+        .await;
+    match got {
+        Err(HarnessError::Failed(why)) => {
+            assert!(why.starts_with("Atlas reached its"), "{why}")
+        }
+        other => panic!("an over-cap Pilot's side thread must be refused: {other:?}"),
+    }
+    assert_eq!(count(side), before, "nothing written");
+    assert!(
+        !started(side) && !live.child_runs.lock().unwrap().contains_key(&side),
+        "no turn started"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Pilot that sends another Pilot's side thread a new turn leaves a `messaged` row in its own chat, by it and
+/// naming that Pilot, so the chat shows who it messaged; a plain agent's side thread leaves none.
+#[tokio::test]
+async fn thread_message_to_a_pilots_side_thread_is_noted_in_the_lead() {
+    let dir = scratch("noted-thread-message");
+    let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+    let live = &app.live;
+    let t: sequence_core::teammates::Teammate =
+        serde_json::from_value(json!({ "id": "atlas", "name": "Atlas", "agent": "claude" }))
+            .unwrap();
+    let (lead, side, plain) = {
+        let s = live.store.lock().unwrap();
+        s.put_teammate(&t).unwrap();
+        let lead = s.create_thread("Planner", "claude", None).unwrap();
+        s.set_kv(&sequence_core::teammates::dm_thread_key(lead), "planner")
+            .unwrap();
+        let side = s
+            .create_thread_as("side", "claude", Some(lead), "chat", None)
+            .unwrap();
+        s.add_message(side, "agent", "teammate", &crate::teammates::marker(&t))
+            .unwrap();
+        let plain = s
+            .create_thread_as("plain", "claude", Some(lead), "chat", None)
+            .unwrap();
+        let _ = s.set_status(side, "done");
+        let _ = s.set_status(plain, "done");
+        (lead, side, plain)
+    };
+    live.runs.lock().unwrap().insert("noted-lead".into(), lead);
+    live.hub.set_run_mode("noted-lead", Mode::Ask);
+    let caller = Caller {
+        run_id: "noted-lead".into(),
+        depth: 0,
+    };
+    let noted = |live: &Live| -> Vec<(Value, Option<String>)> {
+        let s = live.store.lock().unwrap();
+        let by: HashMap<i64, String> = s.message_authors(lead).unwrap().into_iter().collect();
+        s.messages(lead, 0, 1000)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == "messaged")
+            .map(|m| {
+                (
+                    serde_json::from_str(&m.body).unwrap(),
+                    by.get(&m.id).cloned(),
+                )
+            })
+            .collect()
+    };
+    AppHarness(live.clone())
+        .thread_message(&caller, plain, "check it")
+        .await
+        .unwrap();
+    assert!(
+        noted(live).is_empty(),
+        "control: a plain agent's side thread"
+    );
+    AppHarness(live.clone())
+        .thread_message(&caller, side, "check it again")
+        .await
+        .unwrap();
+    let rows = noted(live);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (
+            rows[0].0["pilot"].as_str(),
+            rows[0].0["thread"].as_i64(),
+            rows[0].1.as_deref()
+        ),
+        (Some("mate:atlas"), Some(side), Some("mate:planner"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

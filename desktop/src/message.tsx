@@ -1,0 +1,817 @@
+import { Component, Suspense, createContext, lazy, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Data, TurnArtifact } from "./api";
+import { inlineWidget, reasons, type InlineV1 } from "./inline_ui";
+import {
+  AlertCircle,
+  Brain,
+  CheckCircle,
+  Dots,
+  Wave,
+  Ring,
+  Shimmer,
+  ChevronRight,
+  FileCode2,
+  Globe,
+  Search,
+  Sliders,
+  SquarePen,
+  Terminal,
+} from "./icons";
+export const shortCount = (n: number) =>
+  new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(n);
+export function title(input: string) {
+  const head = input
+    .trim()
+    .replace(/^(?:please |can you |could you )+/i, "")
+    .split(/[.!?\n]/)[0]
+    .replace(/[*#`]/g, "")
+    .trim();
+  const words = head.slice(0, 55).split(/\s+/);
+  if (head.length > 55 && words.length > 1) words.pop();
+  const t =
+    words
+      .slice(0, 9)
+      .join(" ")
+      .replace(/ (and|the|a|or|with|to|for|in)$/i, "") || "New thread";
+  return t[0].toUpperCase() + t.slice(1);
+}
+// The window's one toaster (sonner): Settle and Archive with Undo, copies, limit hits and a Pilot that finished. It
+// loads after the first paint; a notice raised before it is up waits for it, so none is lost.
+let sonner: Pick<typeof import("sonner"), "Toaster" | "toast"> | undefined;
+let up = () => {};
+const mounted = new Promise<void>((resolve) => (up = resolve));
+export const loadToasts = () => import("sonner").then(({ Toaster, toast }) => (sonner = { Toaster, toast }));
+export type Toast = typeof import("sonner").toast;
+export function notify(show: (toast: Toast) => void) {
+  void Promise.all([loadToasts(), mounted]).then(() => show(sonner!.toast));
+}
+// How long a notice stays: two seconds and a quarter-second a word, at most fifteen.
+export const toastTime = (...text: (string | undefined)[]) =>
+  Math.min(15000, 2000 + 240 * text.join(" ").trim().split(/\s+/).filter(Boolean).length);
+// At most three notices stack, the newest in front; one under the pointer holds the whole stack.
+export function Toasts({ theme }: { theme: "light" | "dark" }) {
+  const [ready, set] = useState(!!sonner);
+  useEffect(() => {
+    if (!ready) void loadToasts().then(() => set(true));
+    else up();
+  }, [ready]);
+  if (!sonner) return null;
+  return (
+    <sonner.Toaster theme={theme} position="bottom-right" visibleToasts={3} gap={14} offset={{ right: 20, bottom: 124 }}
+      icons={{ success: <CheckCircle />, info: <AlertCircle />, warning: <AlertCircle />, error: <AlertCircle />, loading: <Ring /> }}
+      toastOptions={{
+        unstyled: true,
+        classNames: {
+          toast: "toast", content: "toastBody", title: "toastTitle", description: "toastNote",
+          actionButton: "toastAction", cancelButton: "toastAction", icon: "toastIcon",
+        },
+      }} />
+  );
+}
+// A web link in a reply opens in the app's Browser tool: the window itself never navigates.
+export const Follow = createContext<(url: string) => void>(() => {});
+const nearby = /^(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|(?:\d{1,3}\.){3}\d{1,3}|[\w-]+\.(?:local|localhost))(?::\d+)?(?:[/?#]|$)/i;
+// What a person types in the address bar, as the page to load: a bare port or a machine on this network is plain
+// HTTP, anything else HTTPS. A typed scheme is kept.
+export function browserUrl(input: string) {
+  const text = input.trim();
+  if (!text || /^https?:\/\//i.test(text)) return text;
+  if (/^:?\d{2,5}(?:[/?#]|$)/.test(text)) return "http://localhost" + (text[0] === ":" ? "" : ":") + text;
+  return (nearby.test(text) ? "http://" : "https://") + text;
+}
+// The file a step read, as a URL the window may show. A network share is never fetched.
+export function fileUrl(path: string, root?: string) {
+  const own = (p: string) => p.replace(/\\/g, "/");
+  const p = own(path.trim());
+  const full = /^[a-z]:\//i.test(p) || /^\/(?!\/)/.test(p) ? p
+    : root && !p.startsWith("//") ? own(root).replace(/\/$/, "") + "/" + p : "";
+  if (!full || full.startsWith("//")) return;
+  return "file://" + (full.startsWith("/") ? "" : "/") + encodeURI(full).replace(/[?#]/g, encodeURIComponent);
+}
+const picture = /\.(?:png|jpe?g|webp|gif)$/i;
+// The Markdown renderer is the largest part of a reply and no reply is drawn at launch, so it loads after the first
+// paint. A reply that arrives before it has loaded shows as plain text for that frame.
+let markdown: typeof import("./markdown") | undefined;
+export const loadMarkdown = () => import("./markdown").then((m) => (markdown = m));
+// An inline visual's renderer, its frame and its fonts load the first time a reply has one.
+const GenUi = lazy(() => import("./genui"));
+// The reserved slot a visual stands in while its fence is still arriving or its renderer is loading.
+export function Pending() {
+  return (
+    <div className="genui pending" role="status" aria-label="Building visual">
+      <div className="genuiHead">
+        <Shimmer text="Building visual" className="genuiTitle" />
+      </div>
+      <div className="genuiSkeleton" aria-hidden>
+        <i />
+        <i />
+        <i />
+      </div>
+    </div>
+  );
+}
+// What a visual is when it cannot be drawn: its title, why, and its source as text.
+export function Unshown({ data, reason }: { data: InlineV1; reason: string }) {
+  return (
+    <div className="genui" data-state="failed">
+      <div className="genuiHead">
+        <span className="genuiTitle truncate">{data.title}</span>
+      </div>
+      <p className="genuiReason" role="status">{reason}</p>
+      <pre className="genuiSource">{data.html}</pre>
+    </div>
+  );
+}
+class Boundary extends Component<{ data: InlineV1; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? <Unshown data={this.props.data} reason={reasons.frame} /> : this.props.children;
+  }
+}
+export function Visual({ data }: { data: InlineV1 }) {
+  return (
+    <Boundary data={data}>
+      <Suspense fallback={<Pending />}>
+        <GenUi data={data} />
+      </Suspense>
+    </Boundary>
+  );
+}
+// A Pilot or channel reply carries who wrote it; the caller supplies the face. Only an agent's own reply in the
+// transcript draws its visuals (`inline`); a prompt, a step's narration or a preview shows a visual fence as code.
+export const Message = memo(function Message({
+  text,
+  user,
+  streaming = false,
+  inline = false,
+  author,
+  face,
+}: {
+  text: string;
+  user: boolean;
+  streaming?: boolean;
+  inline?: boolean;
+  author?: string;
+  face?: React.ReactNode;
+}) {
+  const [more, set] = useState(false);
+  const [, loaded] = useState(!!markdown);
+  useEffect(() => {
+    if (!user && !markdown) void loadMarkdown().then(() => loaded(true));
+  }, [user]);
+  if (user) {
+    const long = text.length > 700 || text.split("\n").length > 10;
+    return (
+      <div className="prompt">
+        {long && !more
+          ? text.split("\n").slice(0, 10).join("\n").slice(0, 700) + "…"
+          : text}
+        {long && (
+          <button onClick={() => set(!more)}>
+            Show {more ? "less" : "more"}
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <>
+      {author && (
+        <div className="author">
+          {face}
+          <span className="truncate">{author}</span>
+        </div>
+      )}
+      <article className={streaming ? "streaming" : undefined}>
+        {markdown ? (
+          <markdown.default text={text} inline={inline} streaming={streaming} />
+        ) : (
+          <p className="whitespace-pre-wrap">{text}</p>
+        )}
+      </article>
+    </>
+  );
+});
+export const duration = (n: number) =>
+  n >= 3600
+    ? Math.floor(n / 3600) + "h " + Math.floor((n % 3600) / 60) + "m"
+    : n >= 60
+      ? Math.floor(n / 60) + "m " + (n % 60) + "s"
+      : n + "s";
+export type StepKind = "read" | "search" | "edit" | "run" | "web" | "tool" | "think";
+export type Step = {
+  kind: StepKind;
+  verb: string;
+  now: string;
+  what: string;
+  more: string;
+  text: string;
+  n?: number;
+  // The step failed, or was declined or stopped: it never folds, and says so.
+  failed?: boolean;
+  // Of a repeated step's runs, how many failed.
+  failures?: number;
+  // Words the agent said between its steps, read in the log as written.
+  said?: boolean;
+};
+// A step as the transcript hands it over: its stored text, whether the agent reported it failed, and whether it is
+// words the agent said on the way.
+export type StepInput = string | { text: string; failed?: boolean; said?: boolean };
+// Drivers write a step as "Label  target  detail" with a past-tense label; the
+// first word names the glyph and the present tense the live line says.
+const verbs: Record<string, [StepKind, string]> = {
+  Read: ["read", "Reading"],
+  Opened: ["read", "Opening"],
+  Viewed: ["read", "Viewing"],
+  Looked: ["read", "Looking"],
+  Listed: ["read", "Listing"],
+  Checked: ["read", "Checking"],
+  Searched: ["search", "Searching"],
+  Found: ["search", "Finding"],
+  Explored: ["search", "Exploring"],
+  Edited: ["edit", "Editing"],
+  Wrote: ["edit", "Writing"],
+  Created: ["edit", "Creating"],
+  Deleted: ["edit", "Deleting"],
+  Renamed: ["edit", "Renaming"],
+  Moved: ["edit", "Moving"],
+  Drew: ["edit", "Drawing"],
+  Ran: ["run", "Running"],
+  Run: ["run", "Running"],
+  Stopped: ["run", "Stopping"],
+  Fetched: ["web", "Fetching"],
+  Browsed: ["web", "Browsing"],
+  Used: ["tool", "Using"],
+  Called: ["tool", "Calling"],
+  Updated: ["tool", "Updating"],
+  Sent: ["tool", "Sending"],
+  Published: ["tool", "Publishing"],
+  Showed: ["tool", "Showing"],
+  Replied: ["tool", "Replying"],
+  Proposed: ["tool", "Proposing"],
+  Entered: ["tool", "Entering"],
+  Left: ["tool", "Leaving"],
+  Watched: ["tool", "Watching"],
+};
+export const glyphs: Record<StepKind, React.ComponentType> = {
+  read: FileCode2,
+  search: Search,
+  edit: SquarePen,
+  run: Terminal,
+  web: Globe,
+  tool: Sliders,
+  think: Brain,
+};
+// Prose that happens to open with a verb is a thought: labels are short and unpunctuated.
+export function parseStep(row: string): Step {
+  const parts = row.split(/ {2,}/);
+  const label = parts[0].trim();
+  const word = label.split(" ")[0];
+  const hit = verbs[word];
+  if (!hit || label.length > 48 || /[.:;!?,]$/.test(label))
+    return { kind: "think", verb: "Thought", now: "Thinking", what: "", more: "", text: row };
+  return {
+    kind: /\bweb\b/.test(label) ? "web" : hit[0],
+    verb: label,
+    now: hit[1] + label.slice(word.length),
+    what: parts[1]?.trim() ?? "",
+    more: parts.slice(2).join("  ").trim(),
+    text: row,
+  };
+}
+const toStep = (row: StepInput): Step => {
+  if (typeof row === "string") return parseStep(row);
+  if (row.said) return { kind: "think", verb: "Said", now: "Writing", what: "", more: "", text: row.text, said: true };
+  const step = parseStep(row.text);
+  return row.failed ? { ...step, failed: true, failures: 1 } : step;
+};
+// A failed tool call, an error, or a call the person declined: the row a transcript must never fold away.
+const failedRow = (row: Data) => {
+  if (row.kind === "error") return true;
+  try {
+    return JSON.parse(row.body)?.status === "failed";
+  } catch {
+    return false;
+  }
+};
+const work = (m: Data) => m.role !== "user" && ["step", "thinking", "error"].includes(m.kind);
+// The steps of one turn, as Steps takes them: each tool call once, at its latest state.
+export const stepRows = (turn: Data[]): StepInput[] =>
+  mergeSteps(turn.filter(work))
+    .map((m) => ({ text: storedText(m), failed: failedRow(m) }))
+    .filter((r) => r.text);
+// The same step over and over is one row with a count, and says how many of its runs failed; thoughts in a row read
+// as one.
+export function group(steps: Step[]) {
+  const out: Step[] = [];
+  for (const s of steps) {
+    const p = out.at(-1);
+    if (p && s.kind === "think" && p.kind === "think" && !s.failed && !p.failed && !s.said && !p.said)
+      p.text += "\n\n" + s.text;
+    else if (p && s.kind !== "think" && p.kind === s.kind && p.verb === s.verb && p.what === s.what) {
+      p.n = (p.n ?? 1) + 1;
+      p.more = s.more || p.more;
+      p.failures = (p.failures ?? 0) + (s.failed ? 1 : 0) || undefined;
+      p.failed = p.failed || s.failed;
+    } else out.push({ ...s });
+  }
+  return out;
+}
+// Only looking folds: reads, searches and fetches change nothing, so two or more in a row read as one line that
+// opens to them. Edits, commands, tool calls, thoughts and anything that failed always keep a line of their own.
+const looks = (s: Step) => !s.failed && (s.kind === "read" || s.kind === "search" || s.kind === "web");
+type Batch = { kind: StepKind; steps: Step[] };
+type Item = Step | Batch;
+export function batch(steps: Step[]): Item[] {
+  const out: Item[] = [];
+  for (let i = 0; i < steps.length; ) {
+    let j = i;
+    while (j < steps.length && looks(steps[j])) j++;
+    if (j - i >= 2) {
+      out.push({ kind: steps[i].kind, steps: steps.slice(i, j) });
+      i = j;
+    } else out.push(steps[i++]);
+  }
+  return out;
+}
+const counts: [StepKind, (n: number) => string][] = [
+  ["read", (n) => `read ${n} ${n === 1 ? "file" : "files"}`],
+  ["search", (n) => (n === 1 ? "searched once" : `searched ${n} times`)],
+  ["edit", (n) => `edited ${n} ${n === 1 ? "file" : "files"}`],
+  ["run", (n) => `ran ${n} ${n === 1 ? "command" : "commands"}`],
+  ["web", (n) => `browsed ${n} ${n === 1 ? "page" : "pages"}`],
+  ["tool", (n) => `used ${n} ${n === 1 ? "tool" : "tools"}`],
+];
+// What a folded run of looking did, every count printed: "Read 4 files and searched 2 times".
+export function looked(steps: Step[]) {
+  const said = counts
+    .map(([kind, say]) => [steps.filter((s) => s.kind === kind).reduce((n, s) => n + (s.n ?? 1), 0), say] as const)
+    .filter(([n]) => n > 0)
+    .map(([n, say]) => say(n));
+  const line = said.length > 1 ? said.slice(0, -1).join(", ") + " and " + said.at(-1) : said[0] ?? "";
+  return line && line[0].toUpperCase() + line.slice(1);
+}
+export function tally(steps: Step[]) {
+  const said = counts
+    .map(([kind, say]) => [steps.filter((s) => s.kind === kind).length, say] as const)
+    .filter(([n]) => n > 0)
+    .slice(0, 3)
+    .map(([n, say]) => say(n))
+    .join(", ");
+  return said && said[0].toUpperCase() + said.slice(1);
+}
+// One timer per live line, a tick a second; the base resets when a new row lands.
+function useClock(on: boolean, base: number) {
+  const [extra, set] = useState(0);
+  useEffect(() => {
+    set(0);
+    if (!on) return;
+    let id = setTimeout(function tick() {
+      set((n) => n + 1);
+      id = setTimeout(tick, 1000);
+    }, 1000);
+    return () => clearTimeout(id);
+  }, [on, base]);
+  return base + extra;
+}
+function Diff({ more }: { more: string }) {
+  const m = /^\+(\d+) -(\d+)$/.exec(more);
+  if (!m) return <span className="truncate">{more}</span>;
+  return (
+    <span className="num">
+      <span className="green">+{m[1]}</span> <span className="red">−{m[2]}</span>
+    </span>
+  );
+}
+function Thought({ text }: { text: string }) {
+  const [open, set] = useState(false);
+  return (
+    <div className="thought">
+      <button type="button" className="step" data-kind="think" aria-expanded={open} onClick={() => set(!open)}>
+        <Brain />
+        <span className="verb">Thought</span>
+        {!open && <span className="what truncate">{text.split("\n")[0]}</span>}
+        <ChevronRight className="caret" />
+      </button>
+      <div className="fold" data-open={open} inert={!open}>
+        <p>{text.trim()}</p>
+      </div>
+    </div>
+  );
+}
+// A picture a step read shows under it. One that will not load (moved, or not allowed) shows nothing.
+function Picture({ src }: { src: string }) {
+  const [failed, fail] = useState(false);
+  if (failed) return null;
+  return <img className="stepPicture" src={src} alt="" loading="lazy" decoding="async" onError={() => fail(true)} />;
+}
+function Row({ step, clock, root }: { step: Step; clock?: number; root?: string }) {
+  const now = clock !== undefined;
+  if (step.said) return <div className="said"><Message user={false} text={step.text} /></div>;
+  if (step.kind === "think" && !now && !step.failed) return <Thought text={step.text} />;
+  const Glyph = !now ? glyphs[step.kind]
+    : step.kind === "think" ? Wave
+    : step.kind === "search" || step.now.startsWith("Searching") ? Dots
+    : Ring;
+  // A live thought streams under its line instead of repeating its first words beside it.
+  const what = step.kind === "think" ? (now ? "" : step.text.split("\n")[0]) : step.what;
+  const src = step.kind === "read" && picture.test(step.what) ? fileUrl(step.what, root) : undefined;
+  return (
+    <>
+      <div className={now ? "step now" : "step"} data-kind={step.kind} data-failed={step.failed || undefined}>
+        <Glyph />
+        {now ? <Shimmer className="verb" text={step.now} />
+          : <span className="verb">{step.failed && step.kind === "think" ? "Failed" : step.verb}</span>}
+        {what && (
+          <span className="what truncate" title={what}>
+            {what}
+          </span>
+        )}
+        <span className="aside">
+          {(step.n ?? 1) > 1 && <em>{step.n} times</em>}
+          {(step.n ?? 1) > 1 && !!step.failures && <em className="bad">{step.failures} failed</em>}
+          {step.more && <Diff more={step.more} />}
+          {clock !== undefined && <span className="num">{duration(clock)}</span>}
+        </span>
+      </div>
+      {now && step.kind === "think" && step.text && (
+        <p className="liveThought">{step.text.slice(-2400)}</p>
+      )}
+      {src && <Picture key={src} src={src} />}
+    </>
+  );
+}
+function Stack({ item, root }: { item: Batch; root?: string }) {
+  const [open, set] = useState(false);
+  const Glyph = glyphs[item.steps.every((s) => s.kind === item.kind) ? item.kind : "search"];
+  return (
+    <div className="stack">
+      <button type="button" className="step" data-kind={item.kind} aria-expanded={open} onClick={() => set(!open)}>
+        <Glyph />
+        <span className="verb">{looked(item.steps)}</span>
+        <span className="what truncate">{item.steps.at(-1)!.what}</span>
+        <ChevronRight className="caret" />
+      </button>
+      <div className="fold" data-open={open} inert={!open}>
+        <div className="stepList">
+          {open && item.steps.map((s, i) => <Row key={i} step={s} root={root} />)}
+        </div>
+      </div>
+    </div>
+  );
+}
+const item = (s: Item, i: number, root?: string) =>
+  "steps" in s ? <Stack key={i} item={s} root={root} /> : <Row key={i} step={s} root={root} />;
+// Past this many lines a list draws only the ones in view (a turn's steps, the Traces timeline), so thousands of
+// lines scroll as lightly as a few. The virtualizer is not needed at launch, so it loads the first time a long list
+// shows; until then the first lines draw plainly.
+export const VIRTUAL_AFTER = 80;
+let virtual: Pick<typeof import("@tanstack/react-virtual"), "useVirtualizer"> | undefined;
+export const loadVirtual = () => import("@tanstack/react-virtual").then(({ useVirtualizer }) => (virtual = { useVirtualizer }));
+type Long<T> = { items: T[]; draw: (item: T, i: number) => React.ReactNode; size: number; className: string };
+export function LongList<T>(props: Long<T>) {
+  const [ready, set] = useState(!!virtual);
+  useEffect(() => {
+    if (!ready) void loadVirtual().then(() => set(true));
+  }, [ready]);
+  return ready ? <InView {...props} />
+    : <div className={props.className}>{props.items.slice(0, VIRTUAL_AFTER).map(props.draw)}</div>;
+}
+// The lines in view of the pane that scrolls them, and a few either side. The list keeps its full height, so the
+// scrollbar and everything below it stay where they would be.
+function InView<T>({ items, draw, size, className }: Long<T>) {
+  const host = useRef<HTMLDivElement>(null);
+  const [scroller, find] = useState<HTMLElement | null>(null);
+  const [offset, place] = useState(0);
+  useLayoutEffect(() => {
+    const list = host.current!;
+    const pane = list.closest<HTMLElement>(".scroll");
+    find(pane);
+    if (!pane) return;
+    const measure = () => place(list.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane.firstElementChild ?? pane);
+    return () => observer.disconnect();
+  }, []);
+  const rows = virtual!.useVirtualizer({
+    count: items.length,
+    getScrollElement: () => scroller,
+    estimateSize: () => size,
+    overscan: 12,
+    scrollMargin: offset,
+  });
+  return (
+    <div ref={host} className={className + " longList"} style={{ "--total": rows.getTotalSize() + "px" } as React.CSSProperties}>
+      {rows.getVirtualItems().map((row) => (
+        <div key={row.key} ref={rows.measureElement} data-index={row.index} className="longRow"
+          style={{ "--at": row.start - offset + "px" } as React.CSSProperties}>
+          {draw(items[row.index], row.index)}
+        </div>
+      ))}
+    </div>
+  );
+}
+function List({ steps, root }: { steps: Step[]; root?: string }) {
+  const items = batch(steps);
+  return items.length > VIRTUAL_AFTER
+    ? <LongList items={items} draw={(s, i) => item(s, i, root)} size={26} className="stepList" />
+    : <div className="stepList">{items.map((s, i) => item(s, i, root))}</div>;
+}
+// What a finished turn's log opens to: every step, thought and word said on the way, in order.
+export const Log = ({ rows, root }: { rows: StepInput[]; root?: string }) => (
+  <List steps={group(rows.map(toStep))} root={root} />
+);
+const thinking: Step = { kind: "think", verb: "Thought", now: "Thinking", what: "", more: "", text: "" };
+// Live: earlier steps fold under a count, the last one stays, then the one line happening now.
+// Done: one line, how long and what it did; it opens to every step. Folds stay mounted
+// once opened so closing animates instead of vanishing.
+export function Steps({ rows, seconds, active, hideThinking, root }: {
+  rows: StepInput[];
+  seconds: number;
+  active?: boolean;
+  hideThinking?: boolean;
+  // The project folder a step's relative path is in.
+  root?: string;
+}) {
+  const [open, set] = useState(false);
+  const [seen, see] = useState(false);
+  const clock = useClock(!!active && !hideThinking, seconds);
+  if (hideThinking || (!rows.length && !active)) return null;
+  const parsed = rows.map(toStep);
+  const steps = group(parsed);
+  const toggle = (
+    label: React.ReactNode,
+    aside?: string,
+  ) => (
+    <button
+      type="button"
+      className="head"
+      aria-expanded={open}
+      onClick={() => {
+        see(true);
+        set(!open);
+      }}
+    >
+      <ChevronRight className="caret" />
+      <span>{label}</span>
+      {aside && <span className="tally truncate">{aside}</span>}
+    </button>
+  );
+  const fold = (list: Step[]) => (
+    <div className="fold" data-open={open} inert={!open}>
+      {seen ? <List steps={list} root={root} /> : <div className="stepList" />}
+    </div>
+  );
+  if (active) {
+    const live = steps.at(-1) ?? thinking;
+    const done = steps.slice(0, -1);
+    const older = done.slice(0, -1);
+    return (
+      <div className="steps live" aria-live="polite">
+        {!!older.length && (
+          <>
+            {toggle(`${older.length} ${older.length === 1 ? "step" : "steps"}`)}
+            {fold(older)}
+          </>
+        )}
+        {done.slice(-1).map((s) => <Row key={older.length} step={s} root={root} />)}
+        <Row key="now" step={live} clock={clock} root={root} />
+      </div>
+    );
+  }
+  return (
+    <div className="steps">
+      {toggle(seconds > 0 ? "Worked for " + duration(seconds) : "Steps", tally(parsed))}
+      {fold(steps)}
+    </div>
+  );
+}
+
+// One chip per page or doc a turn made: a file it wrote again is its newest version, in the place of its first. A
+// code file it edited makes none: Files changed lists it.
+const artifactKey = (a: TurnArtifact) => (a.path || a.title).trim().toLowerCase();
+export function artifactsByTurn(items: TurnArtifact[]) {
+  const turns = new Map<number, TurnArtifact[]>();
+  for (const item of items) {
+    if (item.turn_id == null || item.kind === "code") continue;
+    const group = turns.get(item.turn_id) ?? [];
+    const at = group.findIndex((a) => artifactKey(a) === artifactKey(item));
+    if (at < 0) group.push(item);
+    else if (item.id > group[at].id) group[at] = item;
+    turns.set(item.turn_id, group);
+  }
+  return turns;
+}
+// A chip says its title; two files of one turn that share a title say their file names instead.
+export function chipLabel(a: TurnArtifact, turn: TurnArtifact[]) {
+  const label = a.title || a.path;
+  const shared = turn.some((b) => b !== a && (b.title || b.path) === label);
+  return shared && a.path ? a.path.split(/[\\/]/).at(-1)! : label;
+}
+// What the turn is doing now, from its newest row: writing its reply, thinking, or the step it is on.
+export function liveVerb(turn: Data[]) {
+  for (let i = turn.length - 1; i >= 0; i--) {
+    const row = turn[i];
+    if (row.role === "user") break;
+    if (row.kind === "text") return "Writing";
+    if (row.kind === "thinking") return "Thinking";
+    if (row.kind === "step") {
+      const step = parseStep(storedText(row));
+      return step.kind === "think" ? "Thinking" : step.now.split(" ")[0];
+    }
+  }
+  return "Thinking";
+}
+// The line under a live turn: what it is doing, shimmering, and how long the turn has run, a tick a second.
+export function Working({ since, verb }: { since?: number; verb: string }) {
+  const [opened] = useState(Date.now);
+  const start = since ?? opened;
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    let id = 0;
+    const next = () => {
+      id = window.setTimeout(() => {
+        tick(Date.now());
+        next();
+      }, 1000 - ((Date.now() - start) % 1000));
+    };
+    next();
+    return () => clearTimeout(id);
+  }, [start]);
+  return (
+    <div className="working">
+      <Ring />
+      <Shimmer key={verb} text={verb} />
+      <span className="elapsed num">{duration(Math.max(0, Math.floor((now - start) / 1000)))}</span>
+    </div>
+  );
+}
+
+// The events a turn's live reply ends on. A stopped turn ends on its `exit` alone: it sends no `done`.
+export const endsStream = (event?: Record<string, any>) =>
+  ["done", "error", "exit"].includes(event?.type ?? "");
+
+// Only agent events are encoded. A user's example can itself be valid JSON.
+export function storedText(row: Record<string, any>) {
+  if (row.role === "user") return row.body;
+  try {
+    const event = JSON.parse(row.body);
+    if (event?.type === "text" && typeof event.delta === "string")
+      return event.delta;
+    if (event?.type === "thinking") return event.text;
+    if (event?.type === "step")
+      return [event.label, event.target, event.detail]
+        .filter(Boolean)
+        .join("  ");
+    if (event?.type === "error")
+      return event.message || event.error || row.body;
+    if (["done", "session", "usage", "result"].includes(event?.type)) return "";
+  } catch {
+    /* Plain messages from older stores. */
+  }
+  return row.body;
+}
+
+// Partial events have already been written when a refresh overlaps a live stream.
+// Keep one React text tree per reply, including while the final snapshot catches up.
+export function turnReply(rows: Record<string, any>[], live: string): string[] {
+  const items: string[] = [];
+  let lastAuthor: string | undefined;
+  for (const row of rows) {
+    if (row.kind !== "text" || row.role === "user") {
+      lastAuthor = undefined;
+      continue;
+    }
+    const author = row.author ?? row.role;
+    const text = storedText(row);
+    if (items.length && author === lastAuthor) items[items.length - 1] += text;
+    else items.push(text);
+    lastAuthor = author;
+  }
+  if (live) {
+    const snapshot = items.join("");
+    if (!snapshot) return [live];
+    if (live.startsWith(snapshot)) {
+      const rest = live.slice(snapshot.length);
+      // Words after a step start a new reply; they never join the words said before the step.
+      if (lastAuthor !== undefined) items[items.length - 1] += rest;
+      else if (rest) items.push(rest);
+      return items;
+    }
+    if (!snapshot.startsWith(live) && !snapshot.endsWith(live)) {
+      const tail = items.at(-1)!;
+      if (live.startsWith(tail)) items[items.length - 1] = live;
+      else items.push(live);
+    }
+  }
+  return items;
+}
+
+// A turn as its log and its reply. What the agent said before a later step is narration: it reads inside the log, in
+// its place among the steps, and only the words after the last step stand as the reply. A finished turn that ended on
+// a step keeps its last words as the reply. A channel's turns keep every reply in the open.
+// A visual fence as an agent writes one: the opener alone on its line, at the start of the line.
+export const visualFence = /^(`{3,}|~{3,})(nova-ui|html-live)[ \t]*\r?$/m;
+// An inline visual in a turn: drawn before reply run `at` (after the last run when `at` is the run count).
+export type TurnVisual = { at: number; key: string; data: InlineV1 };
+export function workLog(turn: Data[], live: string, { active = false, channel = false } = {}) {
+  const rows = mergeSteps(turn);
+  const runs = turnReply(rows, live);
+  // A turn that shows a visual keeps all its words in the open, in order around its visuals; its steps stay in the log.
+  const visuals: TurnVisual[] = [];
+  let runsSoFar = 0,
+    lastAuthor: string | undefined;
+  for (const m of rows) {
+    if (m.kind === "text" && m.role !== "user") {
+      const author = m.author ?? m.role;
+      if (!(runsSoFar && author === lastAuthor)) runsSoFar++;
+      lastAuthor = author;
+      continue;
+    }
+    lastAuthor = undefined;
+    const data = inlineWidget(m);
+    if (data) visuals.push({ at: runsSoFar, key: "w" + m.id, data });
+  }
+  const shown = visuals.length > 0 || runs.some((r) => visualFence.test(r));
+  let end = -1;
+  if (!channel && !shown) rows.forEach((m, i) => work(m) && (end = i));
+  const log: StepInput[] = [];
+  let run = 0;
+  rows.forEach((m, i) => {
+    const prior = rows[i - 1];
+    if (m.kind === "text" && m.role !== "user") {
+      if (prior?.kind === "text" && prior.role !== "user" && (prior.author ?? prior.role) === (m.author ?? m.role)) return;
+      if (i < end && runs[run]?.trim()) log.push({ text: runs[run], said: true });
+      if (i < end) run++;
+    } else if (work(m)) {
+      const text = storedText(m);
+      if (text) log.push({ text, failed: failedRow(m) });
+    }
+  });
+  let reply = runs.slice(run);
+  const last = log.findLastIndex((r) => typeof r !== "string" && r.said);
+  if (!active && !reply.length && last >= 0) reply = [(log.splice(last, 1)[0] as { text: string }).text];
+  return { rows, log, reply, visuals };
+}
+
+// Tool starts and results share a call id, even when other calls finish in between.
+export function mergeSteps(rows: Data[]) {
+  const calls = new Map<string, number>();
+  const merged: Data[] = [];
+  for (const row of rows) {
+    if (row.role === "user") calls.clear();
+    if (row.kind === "step") {
+      let id: string | undefined;
+      try { id = JSON.parse(row.body)?.id; } catch { /* Older steps are plain text. */ }
+      if (id) {
+        const key = JSON.stringify([row.run_id, id]);
+        const prior = calls.get(key);
+        if (prior !== undefined) {
+          merged[prior] = row;
+          continue;
+        }
+        calls.set(key, merged.length);
+      }
+    }
+    merged.push(row);
+  }
+  return merged;
+}
+
+// A span runs from its own row to the next one in its turn; the last runs to the turn's end.
+export type Span = { id: number; kind: StepKind; label: string; text: string; at: number; end: number; error?: boolean };
+export function traceGroups(rows: Data[]) {
+  const groups: { id: number; title: string; start: number; end: number; spans: Span[] }[] = [];
+  let previous: Data | undefined;
+  for (const row of mergeSteps(rows)) {
+    const { id, created_at: at } = row;
+    if (!groups.length || row.role === "user")
+      groups.push({ id, title: row.role === "user" ? row.body : "Run", start: at, end: at, spans: [] });
+    const group = groups.at(-1)!;
+    group.end = Math.max(group.end, at);
+    const last = group.spans.at(-1);
+    const text = storedText(row);
+    if (row.kind === "text" && row.role !== "user") {
+      if (last && previous?.kind === "text" && previous.author === row.author)
+        last.text += text;
+      else group.spans.push({ id, kind: "tool", label: "Reply", text, at, end: at });
+    } else if (row.kind === "step" || row.kind === "thinking") {
+      const step = parseStep(text);
+      group.spans.push({
+        id, kind: step.kind, label: step.verb, at, end: at,
+        text: step.kind === "think" ? text : [step.what, step.more].filter(Boolean).join("  "),
+      });
+    } else if (row.kind === "error") group.spans.push({ id, kind: "run", label: "Error", text, at, end: at, error: true });
+    previous = row;
+  }
+  for (const g of groups)
+    g.spans.forEach((s, i) => (s.end = Math.max(s.at, g.spans[i + 1]?.at ?? g.end)));
+  return groups;
+}

@@ -779,6 +779,24 @@ pub async fn discover_acp(
     account: &AccountEnv,
     cwd: &Path,
 ) -> Result<Vec<Model>> {
+    acp_models(&acp_session_new(program, args, account, cwd).await?)
+}
+
+fn acp_models(answer: &Value) -> Result<Vec<Model>> {
+    let list = parse_acp_session(answer);
+    if list.is_empty() {
+        return Err(Error::Protocol("agent advertised no models".into()));
+    }
+    Ok(list)
+}
+
+/// `initialize` and one `session/new`, then the agent is stopped: the session's answer.
+async fn acp_session_new(
+    program: &Path,
+    args: &[String],
+    account: &AccountEnv,
+    cwd: &Path,
+) -> Result<Value> {
     let spec = spec_for(program, account, cwd);
     let mut w = Wire::open(&spec, args)?;
     let r = within("acp session/new", async {
@@ -795,11 +813,7 @@ pub async fn discover_acp(
     })
     .await;
     w.close();
-    let list = parse_acp_session(&r?);
-    if list.is_empty() {
-        return Err(Error::Protocol("agent advertised no models".into()));
-    }
-    Ok(list)
+    r
 }
 
 /// What [`check_acp`] learned from an agent that answered.
@@ -880,7 +894,12 @@ pub async fn discover(
         "claude" => discover_claude(program, account, cwd).await,
         "codex" => discover_codex(program, account, cwd).await,
         "pi" => discover_pi(program, account, cwd).await,
-        _ => discover_acp(program, acp_args, account, cwd).await,
+        // The same answer lists the agent's own permission modes: kept, so its mode pill shows before a first run.
+        _ => {
+            let answer = acp_session_new(program, acp_args, account, cwd).await?;
+            crate::modes::note_session_answer(provider, &answer);
+            acp_models(&answer)
+        }
     }
 }
 
@@ -1122,6 +1141,16 @@ pub struct CacheEntry {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Cache {
     pub providers: BTreeMap<String, CacheEntry>,
+    /// Each ACP agent's own permission modes as its last session answer listed them, by provider.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modes: BTreeMap<String, ModesEntry>,
+}
+
+/// An ACP agent's modes and the CLI version that listed them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ModesEntry {
+    pub version: Option<String>,
+    pub modes: crate::modes::ProviderModes,
 }
 
 impl Cache {
@@ -1161,6 +1190,24 @@ impl Cache {
         }
         done
     }
+    /// The modes `provider` listed at exactly this CLI version.
+    pub fn modes_for(
+        &self,
+        provider: &str,
+        version: Option<&str>,
+    ) -> Option<&crate::modes::ProviderModes> {
+        self.modes
+            .get(provider)
+            .filter(|e| e.version.as_deref() == version)
+            .map(|e| &e.modes)
+    }
+
+    /// Keep `modes` as what its provider listed at `version`.
+    pub fn keep_modes(&mut self, version: Option<String>, modes: crate::modes::ProviderModes) {
+        self.modes
+            .insert(modes.provider.clone(), ModesEntry { version, modes });
+    }
+
     /// A fresh entry for this CLI version, if there is one.
     pub fn fresh(&self, provider: &str, version: Option<&str>, now_ms: i64) -> Option<&CacheEntry> {
         self.providers.get(provider).filter(|e| {
@@ -1249,6 +1296,37 @@ mod tests {
             &json!({ "requiresOpenaiAuth": false }),
             &json!({})
         ));
+    }
+
+    /// An ACP agent's modes are kept in the models cache under the CLI version that listed them: read back for that
+    /// version, never for another, and an older cache without them still loads.
+    #[test]
+    fn the_cache_keeps_an_acp_agents_modes_by_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        let listed = crate::modes::ProviderModes {
+            provider: "gemini".into(),
+            modes: vec![crate::modes::ModeOption {
+                id: "code".into(),
+                label: "Code".into(),
+                detail: String::new(),
+                kind: crate::modes::ModeKind::Other,
+            }],
+            default: "code".into(),
+        };
+        let mut cache = Cache::default();
+        cache.keep_modes(Some("1.2.0".into()), listed.clone());
+        cache.save(&path).unwrap();
+        let back = Cache::load(&path);
+        assert_eq!(back.modes_for("gemini", Some("1.2.0")), Some(&listed));
+        assert_eq!(
+            back.modes_for("gemini", Some("1.3.0")),
+            None,
+            "a newer CLI is asked again"
+        );
+        assert_eq!(back.modes_for("grok", Some("1.2.0")), None);
+        std::fs::write(&path, r#"{"providers":{}}"#).unwrap();
+        assert!(Cache::load(&path).modes.is_empty(), "an older cache loads");
     }
 
     /// 1035: a CLI list that names a model by its bare family ("Fable") reaches the pickers by its exact name.

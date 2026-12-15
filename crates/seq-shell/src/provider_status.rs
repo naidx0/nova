@@ -16,6 +16,69 @@ static BOOKS: LazyLock<Mutex<BTreeMap<PathBuf, Book>>> = LazyLock::new(Mutex::de
 /// One check at a time: two presses never spawn the same CLI together.
 static CHECKING: Mutex<()> = Mutex::new(());
 
+/// The ACP agents this process has asked for their permission modes: each is asked at most once, one at a time.
+static MODES_ASKED: LazyLock<Mutex<std::collections::BTreeSet<String>>> =
+    LazyLock::new(Mutex::default);
+
+/// An ACP agent's own permission modes before its first run on this computer (its modes come only in a session
+/// answer): the list the models cache keeps for its CLI version, else one probe of the agent, `initialize` and
+/// `session/new` with no prompt (`seq_providers::modes::probe_acp`), kept there for that version. Each agent is asked at
+/// most once per process; `None` when it is not installed, not an ACP agent, or lists no modes.
+pub(crate) fn acp_modes_before_first_run(
+    live: Option<std::sync::Arc<crate::live::Live>>,
+    agent: &str,
+) -> Option<seq_providers::modes::ProviderModes> {
+    let acp = seq_providers::acp_args(agent)?;
+    let mut asked = MODES_ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = seq_providers::modes::provider_modes(agent) {
+        return Some(m);
+    }
+    if !asked.insert(agent.to_string()) {
+        return None;
+    }
+    let detected = live
+        .as_ref()
+        .map_or_else(seq_clis::detect, |l| l.detected());
+    let cli = detected.into_iter().find(|d| d.kind == agent)?;
+    let version = seq_clis::read_version(&cli.path, &[]);
+    let path = seq_providers::models::cache_path(
+        &live
+            .as_ref()
+            .map_or_else(crate::live::data_dir, |l| l.data.clone()),
+    );
+    if let Some(m) = seq_providers::models::Cache::load(&path).modes_for(agent, version.as_deref())
+    {
+        seq_providers::modes::remember(m.clone());
+        return Some(m.clone());
+    }
+    let account = live.as_ref().map_or_else(
+        || seq_providers::AccountEnv {
+            provider: agent.into(),
+            ..Default::default()
+        },
+        |l| l.account_for(0, agent),
+    );
+    let cwd = std::env::temp_dir();
+    let m = crate::rt::block_on(seq_providers::modes::probe_acp(
+        agent, &cli.path, acp, &account, &cwd,
+    ))
+    .ok()
+    .flatten()?;
+    let mut cache = seq_providers::models::Cache::load(&path);
+    cache.keep_modes(version, m.clone());
+    let _ = cache.save(&path);
+    Some(m)
+}
+
+/// Forget which agents were asked, as a new process would.
+#[cfg(all(test, unix))]
+pub(crate) fn forget_probes() {
+    MODES_ASKED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
 fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
@@ -159,7 +222,6 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use seq_providers::probe::AuthStatus;
-    #[cfg(unix)]
     use sequence_core::detect::DetectedCli;
 
     #[cfg(unix)]
@@ -169,7 +231,6 @@ mod tests {
             .join(name)
     }
 
-    #[cfg(unix)]
     fn api_with_detect(
         dir: &std::path::Path,
         detect: Box<dyn Fn() -> Vec<DetectedCli> + Send + Sync>,
@@ -188,6 +249,27 @@ mod tests {
         );
         let _ = api.live.set(live);
         std::sync::Arc::new(api)
+    }
+
+    #[test]
+    fn the_workbench_uses_the_model_cache_of_its_own_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = api_with_detect(dir.path(), Box::new(Vec::new));
+        let mut model = sequence_core::providers::registry()
+            .provider("codex")
+            .unwrap()
+            .models[0]
+            .clone();
+        model.id = "profile-only-model".into();
+        let effort = model.efforts[0].clone();
+        let pick = || api.v2_set_default_model("codex".into(), model.id.clone(), effort.clone());
+        assert!(pick().is_err(), "unknown before the provider check");
+        api.remember_models("codex", std::slice::from_ref(&model));
+        pick().unwrap();
+        let saved = api.v2_model_defaults().unwrap().default.unwrap();
+        assert_eq!(saved.model, model.id);
+        let modes = api.v2_permission_modes(None, model.id).unwrap().unwrap();
+        assert_eq!(modes.provider, "codex");
     }
 
     /// A person-asked check uses the app's injected detector and files what the provider probe answers: version,
@@ -423,5 +505,126 @@ mod tests {
             .provider("gemini")
             .expect("runs still resolve Gemini CLI");
         assert!(!gemini.acp.is_empty(), "its ACP support stays");
+    }
+
+    #[cfg(unix)]
+    fn acp_agent(dir: &std::path::Path) -> std::sync::Arc<crate::Api> {
+        api_with_detect(
+            dir,
+            Box::new(|| {
+                vec![DetectedCli {
+                    kind: "antigravity".into(),
+                    name: "Antigravity".into(),
+                    path: fake("fake-acp"),
+                }]
+            }),
+        )
+    }
+
+    #[cfg(unix)]
+    fn calls(path: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// An ACP agent's composer showed no permission pill until it had run once here. Before that first run the pill
+    /// asks the agent the way it answers: `initialize` and one `session/new`, no prompt. It asks once, and keeps the
+    /// answer in the models cache under the CLI version.
+    #[cfg(unix)]
+    #[test]
+    fn an_acp_agents_modes_show_before_its_first_run_from_one_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls.txt");
+        std::env::set_var("FAKE_ACP_MODES", "1");
+        std::env::set_var("FAKE_ACP_CALLS", &log);
+        let api = acp_agent(dir.path());
+        let read = || {
+            api.v2_permission_modes(None, "antigravity".into())
+                .unwrap()
+                .expect("the agent's own modes before any run")
+        };
+        let m = read();
+        assert_eq!(
+            (
+                m.modes.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+                m.selected.as_str()
+            ),
+            (vec!["ask", "code", "architect"], "code")
+        );
+        assert_eq!(calls(&log), ["initialize", "session/new"], "no prompt");
+        assert_eq!(read(), m);
+        assert_eq!(calls(&log).len(), 2, "asked once");
+        let version = crate::commands::cli_versions(&api.detected())
+            .get("antigravity")
+            .cloned();
+        let path = seq_providers::models::cache_path(&dir.path().join("data"));
+        assert_eq!(
+            seq_providers::models::Cache::load(&path)
+                .modes_for("antigravity", version.as_deref())
+                .map(|c| c.default.as_str()),
+            Some("code"),
+            "kept for this CLI version"
+        );
+    }
+
+    /// A list kept for this CLI version is read back without starting the agent; an agent whose answer lists no modes
+    /// still shows no pill (and is asked once).
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_list_starts_nothing_and_a_modeless_agent_shows_no_pill() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls.txt");
+        std::env::set_var("FAKE_ACP_CALLS", &log);
+        std::env::remove_var("FAKE_ACP_MODES");
+        let api = acp_agent(dir.path());
+        assert_eq!(
+            api.v2_permission_modes(None, "antigravity".into()).unwrap(),
+            None
+        );
+        assert_eq!(calls(&log), ["initialize", "session/new"]);
+        assert_eq!(
+            api.v2_permission_modes(None, "antigravity".into()).unwrap(),
+            None
+        );
+        assert_eq!(calls(&log).len(), 2, "a modeless agent is asked once");
+
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls.txt");
+        std::env::set_var("FAKE_ACP_CALLS", &log);
+        let api = acp_agent(dir.path());
+        let version = crate::commands::cli_versions(&api.detected())
+            .get("antigravity")
+            .cloned();
+        let path = seq_providers::models::cache_path(&dir.path().join("data"));
+        let mut cache = seq_providers::models::Cache::default();
+        cache.keep_modes(
+            version,
+            seq_providers::modes::ProviderModes {
+                provider: "antigravity".into(),
+                modes: vec![seq_providers::modes::ModeOption {
+                    id: "careful".into(),
+                    label: "Careful".into(),
+                    detail: String::new(),
+                    kind: seq_providers::modes::ModeKind::Other,
+                }],
+                default: "careful".into(),
+            },
+        );
+        cache.save(&path).unwrap();
+        // This process already asked once above; a kept list is what a new process reads, so forget the ask.
+        super::forget_probes();
+        let m = api
+            .v2_permission_modes(None, "antigravity".into())
+            .unwrap()
+            .expect("the kept list");
+        assert_eq!(m.selected, "careful");
+        assert!(
+            calls(&log).is_empty(),
+            "nothing was started: {:?}",
+            calls(&log)
+        );
     }
 }

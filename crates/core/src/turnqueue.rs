@@ -176,6 +176,25 @@ impl Store {
         }
     }
 
+    /// The permission mode the person picked in the composer for `thread_id`'s runs: `mode` in `provider`'s own words
+    /// (`seq_providers::modes`), kept with the agent it belongs to so another agent's run never reads it.
+    pub fn set_thread_permission_mode(
+        &self,
+        thread_id: i64,
+        provider: &str,
+        mode: &str,
+    ) -> Result<(), ApiError> {
+        self.set_kv(&perm_mode_key(thread_id), &format!("{provider}\n{mode}"))?;
+        Ok(())
+    }
+
+    /// [`Self::set_thread_permission_mode`]'s `(provider, mode)` for `thread_id`; `None` until one is picked.
+    pub fn thread_permission_mode(&self, thread_id: i64) -> Option<(String, String)> {
+        let v = self.kv(&perm_mode_key(thread_id)).ok().flatten()?;
+        let (p, m) = v.split_once('\n')?;
+        Some((p.to_string(), m.to_string()))
+    }
+
     /// The mode the queued turn taken last for `thread_id` runs in ([`Self::queue_add_in`]), once: the turn that starts
     /// reads it and it is gone.
     pub fn take_next_mode(&self, thread_id: i64) -> Option<crate::approval::Mode> {
@@ -308,6 +327,10 @@ pub(crate) fn own_prompt_key(thread_id: i64) -> String {
 
 pub(crate) fn access_key(thread_id: i64) -> String {
     format!("thread.access.{thread_id}")
+}
+
+pub(crate) fn perm_mode_key(thread_id: i64) -> String {
+    format!("thread.permission_mode.{thread_id}")
 }
 
 pub(crate) fn next_mode_key(thread_id: i64) -> String {
@@ -504,7 +527,7 @@ impl Store {
             // outlive the thread; a missing one fails this pass for nobody).
             let ok = self
                 .thread(thread_id)?
-                .is_some_and(|t| !t.archived && t.status != "stopped");
+                .is_some_and(|t| !t.archived && !ThreadStatus::Stopped.is(&t.status));
             if !ok {
                 let _ = self.conn.execute(
                     "UPDATE turn_next SET resume_at=NULL WHERE thread_id=?1",
@@ -569,6 +592,28 @@ mod tests {
             s.thread_access(a),
             Some(false),
             "keep asking is an answer too"
+        );
+    }
+
+    /// The composer's permission mode is the thread's own, kept with its agent, and replaced by a later pick.
+    #[test]
+    fn a_threads_permission_mode_is_kept_with_its_agent() {
+        let s = Store::memory_db().unwrap();
+        let (a, b) = (
+            s.create_thread("one", "claude", None).unwrap(),
+            s.create_thread("two", "codex", None).unwrap(),
+        );
+        assert_eq!(s.thread_permission_mode(a), None, "none picked yet");
+        s.set_thread_permission_mode(a, "claude", "plan").unwrap();
+        assert_eq!(
+            (s.thread_permission_mode(a), s.thread_permission_mode(b)),
+            (Some(("claude".into(), "plan".into())), None)
+        );
+        s.set_thread_permission_mode(a, "codex", "read-only")
+            .unwrap();
+        assert_eq!(
+            s.thread_permission_mode(a),
+            Some(("codex".into(), "read-only".into()))
         );
     }
 

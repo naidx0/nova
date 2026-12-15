@@ -67,6 +67,7 @@ fn call_bytes(
             run: None,
             chain: vec![],
             attribution: calls,
+            pilot_envelope: None,
         },
     };
     SignedEnvelope::seal(&id, &p).unwrap().to_bytes()

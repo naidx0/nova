@@ -1,6 +1,5 @@
-//! No U+00B7 anywhere in code, docs or UI copy. The shell source is scanned here too (native/);
-//! this one covers the rest of the tree: crates, tests (the fake binaries included), docs, scripts, the Tauri shell
-//! and the native app (it shipped two before the scan reached it: the gate's F1, Nov 7 2026).
+//! No U+00B7 anywhere in code, docs or UI copy: crates, tests (the fake binaries included), docs, scripts and the
+//! desktop (the retired native app shipped two before the scan reached it: the gate's F1, Nov 7 2026).
 //! A fixture that needs the character writes it as an escape (`\u00b7` in the Python fakes), never as the character.
 use std::path::{Path, PathBuf};
 
@@ -60,7 +59,7 @@ fn root() -> PathBuf {
 fn no_middle_dot_in_crates_tests_docs_scripts_and_the_shell() {
     let mut hits = vec![];
     let mut read = 0;
-    for d in ["crates", "tests", "docs", "scripts", "native"] {
+    for d in ["crates", "tests", "docs", "scripts", "desktop", "assets"] {
         scan(&root().join(d), &mut hits, &mut read);
     }
     assert!(read > 100, "only {read} files scanned: is the path right?");
@@ -107,6 +106,10 @@ fn escaped_dots(src: &str) -> Vec<usize> {
     let (mut skip, mut pending) = (0usize, false);
     let is_dot = |hex: &str| u32::from_str_radix(hex, 16).ok() == Some(0xB7);
     while i < b.len() {
+        if !src.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
         let c = b[i];
         if c == b'\n' {
             line += 1;
@@ -207,16 +210,12 @@ fn escaped_dots(src: &str) -> Vec<usize> {
 
 /// Files that still draw an escaped dot, with how many and why: the count may only fall, and an entry goes when its file
 /// is clean.
-const OWED: [(&str, usize, &str); 1] = [(
-    "native/scenes/src/chat/mod.rs",
-    2,
-    "scene 102tt replays Claude's own \"Not logged in | Please run /login\" with the dot; the file is held until #2142",
-)];
+const OWED: [(&str, usize, &str); 0] = [];
 
-/// Rule 6 on screen (orchestrator, Nov 23 2026): no string literal the native app draws spells U+00B7 as an escape. A
-/// separator is `nova_kit::typeface::SEP`, drawn as a gap by `parted`.
+/// Rule 6 on screen (orchestrator, Nov 23 2026): no string literal the desktop draws spells U+00B7 as an escape. A
+/// separator is drawn as a gap.
 #[test]
-fn no_escaped_middle_dot_in_native_strings() {
+fn no_escaped_middle_dot_in_desktop_strings() {
     let esc = |hex: &str| format!("\\u{{{hex}}}");
     // Controls: an escape in a drawn string is caught, in either spelling; the rest are not drawn.
     for planted in [
@@ -252,15 +251,21 @@ fn no_escaped_middle_dot_in_native_strings() {
                 if !SKIP_DIRS.contains(&name.as_str()) && name != "vendor" && name != "tests" {
                     rs(&p, out);
                 }
-            } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") {
+            } else if [".tsx", ".ts", ".cjs", ".rs"]
+                .iter()
+                .any(|ext| name.ends_with(ext))
+                && !name.ends_with("_tests.rs")
+            {
                 out.push(p);
             }
         }
     }
-    rs(&root().join("native"), &mut files);
+    rs(&root().join("desktop/src"), &mut files);
+    rs(&root().join("crates/seq-bridge/src"), &mut files);
+    rs(&root().join("crates/seq-shell/src"), &mut files);
     assert!(
         files.len() > 100,
-        "only {} native sources read",
+        "only {} desktop and shell sources read",
         files.len()
     );
     let (mut hits, mut owed) = (vec![], vec![]);
@@ -271,7 +276,11 @@ fn no_escaped_middle_dot_in_native_strings() {
             .display()
             .to_string()
             .replace('\\', "/");
-        let found = escaped_dots(&std::fs::read_to_string(f).unwrap());
+        let source = std::fs::read_to_string(f).unwrap();
+        if !rel.ends_with(".rs") {
+            assert!(!source.to_ascii_lowercase().contains("\\u00b7"), "{rel}");
+        }
+        let found = escaped_dots(&source);
         match OWED.iter().find(|(p, ..)| *p == rel) {
             Some((_, n, why)) if found.is_empty() || found.len() > *n => {
                 owed.push(format!("{rel}: owed {n} ({why}), found {found:?}"))
@@ -282,7 +291,7 @@ fn no_escaped_middle_dot_in_native_strings() {
     }
     assert!(
         hits.is_empty() && owed.is_empty(),
-        "U+00B7 as an escape in a drawn string (use nova_kit::typeface::SEP and parted):\n{}\n\nowed files clean or over:\n{}",
+        "U+00B7 as an escape in a drawn string (use a layout gap):\n{}\n\nowed files clean or over:\n{}",
         hits.join("\n"),
         owed.join("\n")
     );

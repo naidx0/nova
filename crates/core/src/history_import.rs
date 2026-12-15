@@ -229,8 +229,16 @@ pub fn open_session(root: &Path, path: &Path, max: u64) -> Result<std::fs::File,
 /// instead of once per file (#902). By stat only.
 pub struct Never(Vec<(u64, u64)>);
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread built a [`Never`]: each build stats every credential name in up to 7 folders.
+    pub static NEVER_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Never {
     pub fn under(root: &Path) -> Never {
+        #[cfg(test)]
+        NEVER_BUILT.with(|n| n.set(n.get() + 1));
         Never(credential_ids(root))
     }
 
@@ -248,6 +256,49 @@ impl Never {
 /// A whole file of at most `max` bytes under the agent's `root`, read only through [`open_session`]'s checks (#896).
 pub fn read_whole(root: &Path, path: &Path, max: u64) -> Result<Vec<u8>, &'static str> {
     Never::under(root).read_whole(path, max)
+}
+
+/// Read only the selected regular file, starting the no-follow walk at the volume root.
+pub fn read_selected(path: &Path, max: u64) -> Result<Vec<u8>, &'static str> {
+    if !path.is_absolute() {
+        return Err("link or relative path");
+    }
+    let root = path.ancestors().last().ok_or("unreadable")?;
+    let never = credential_ids(root);
+    let f = open_listed(root, path, &never, max)?;
+    #[cfg(windows)]
+    {
+        // Check the opened handle too. A parent can become a junction between lookup and open.
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetFinalPathNameByHandleW(
+                h: *mut std::ffi::c_void,
+                buf: *mut u16,
+                len: u32,
+                flags: u32,
+            ) -> u32;
+        }
+        let mut buf = vec![0u16; 32768];
+        // SAFETY: the file and the entire writable buffer live through the call.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(f.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
+        } as usize;
+        if n == 0 || n >= buf.len() {
+            return Err("unreadable");
+        }
+        let name = String::from_utf16(&buf[..n]).map_err(|_| "unreadable")?;
+        // Windows returns backslashes even when the picker joined a path with forward slashes.
+        // Keep the exact handle comparison, including case, without resolving any parent links.
+        let selected = path
+            .to_str()
+            .ok_or("unreadable")?
+            .trim_start_matches(r"\\?\");
+        if name.trim_start_matches(r"\\?\") != selected.replace('/', r"\") {
+            return Err("link");
+        }
+    }
+    whole(f, max)
 }
 
 fn whole(file: std::fs::File, max: u64) -> Result<Vec<u8>, &'static str> {

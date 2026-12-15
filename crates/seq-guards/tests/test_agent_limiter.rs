@@ -5,7 +5,7 @@
 //! Checked per call, not per file: every `seq_providers::open(..)` (also a bare `open(..)` imported from
 //! `seq_providers`, or `X::open(..)` through `use seq_providers as X`) must take `isolated(..)`, or a plain variable
 //! whose `.keepalive.push(` comes earlier in the same `fn`. Scans `crates/daemon/tests`, `crates/seq-providers/tests`
-//! and the `#[cfg(test)]` modules of `crates/seq-shell/src/live.rs`.
+//! the `#[cfg(test)]` modules of `crates/seq-shell/src/live.rs` and its submodules, and the live engine's test files.
 use std::path::{Path, PathBuf};
 
 const DIRS: &[&str] = &[
@@ -13,8 +13,13 @@ const DIRS: &[&str] = &[
     "crates/seq-providers/tests",
     "crates/seq-mcp/tests",
 ];
-/// Source files whose `#[cfg(test)] mod .. { }` blocks are scanned (the rest of the file is app code).
-const TEST_MODS: &[&str] = &["crates/seq-shell/src/live.rs"];
+/// Source files, or folders of them, whose `#[cfg(test)] mod .. { }` blocks are scanned (the rest is app code).
+const TEST_MODS: &[&str] = &["crates/seq-shell/src/live.rs", "crates/seq-shell/src/live"];
+/// The live engine's test files (`live/tests.rs` and its submodules), test code throughout: scanned whole.
+const LIVE_TESTS: &[&str] = &[
+    "crates/seq-shell/src/live/tests.rs",
+    "crates/seq-shell/src/live/tests",
+];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -701,12 +706,37 @@ fn test_agents_start_on_their_own_limiter() {
             .any(|f| f.ends_with("daemon/tests/team_tools.rs")),
         "the scan must reach crates/daemon/tests"
     );
-    let mut scanned: Vec<(PathBuf, bool)> = files.into_iter().map(|f| (f, false)).collect();
-    scanned.extend(TEST_MODS.iter().map(|f| (root.join(f), true)));
+    let expand = |list: &[&str]| {
+        let mut out = Vec::new();
+        for f in list {
+            let p = root.join(f);
+            if p.is_dir() {
+                rust_files(&p, &mut out);
+            } else {
+                out.push(p);
+            }
+        }
+        out
+    };
+    let live_tests = expand(LIVE_TESTS);
+    assert!(
+        live_tests.len() > 10,
+        "the scan must reach the live engine's test files: {live_tests:?}"
+    );
+    // (file, only its `#[cfg(test)]` modules, one of live's tests)
+    let mut scanned: Vec<(PathBuf, bool, bool)> =
+        files.into_iter().map(|f| (f, false, false)).collect();
+    scanned.extend(
+        expand(TEST_MODS)
+            .into_iter()
+            .filter(|f| !live_tests.contains(f))
+            .map(|f| (f, true, true)),
+    );
+    scanned.extend(live_tests.into_iter().map(|f| (f, false, true)));
     let mut bad = Vec::new();
     let mut calls = 0;
     let mut in_test_mods = 0;
-    for (f, only_test_mods) in &scanned {
+    for (f, only_test_mods, live_test) in &scanned {
         let rel = f
             .strip_prefix(&root)
             .unwrap()
@@ -722,7 +752,7 @@ fn test_agents_start_on_their_own_limiter() {
         }
         for (line, ok) in open_calls(&source, *only_test_mods) {
             calls += 1;
-            in_test_mods += usize::from(*only_test_mods);
+            in_test_mods += usize::from(*live_test);
             if !ok {
                 bad.push(format!("{rel}:{line}"));
             }
@@ -731,7 +761,7 @@ fn test_agents_start_on_their_own_limiter() {
     assert!(calls >= 20, "the scan found only {calls} open calls");
     assert!(
         in_test_mods >= 10,
-        "the scan must reach the live.rs test module ({in_test_mods} calls)"
+        "the scan must reach the live engine's tests ({in_test_mods} calls)"
     );
     assert!(
         bad.is_empty(),

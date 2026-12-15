@@ -20,11 +20,14 @@ pub const GUARDRAIL_WORDS: [&str; 5] = ["email", "spend", "delete", "publish", "
 /// What every Pilot asks before outside full autonomy, beside its own [`ASK_BEFORE`] words: nothing (B15; the person
 /// turns the guardrails on).
 pub const ALWAYS_ASK_BEFORE: [&str; 0] = [];
-/// The most bytes [`profile_block`] takes, without the memory block after it.
-pub const PROFILE_BLOCK_MAX: usize = 1024;
+/// The most bytes [`profile_block`] takes, without the memory and roster sections a turn adds
+/// ([`pilot_brief`]): 4000-character instructions fit, cut first when they do not.
+pub const PROFILE_BLOCK_MAX: usize = 4096;
+/// The most characters a Pilot's `instructions` take (pilot-system-v2 3.1).
+pub const MAX_INSTRUCTIONS_CHARS: usize = crate::pilot_prompt::MAX_PROMPT_INSTRUCTIONS_CHARS;
 
 /// The line that tells a Pilot where it runs, so it answers about the work and not about itself.
-const WHERE_YOU_ARE: &str = "You work in the chat's project folder: answer about the work, not yourself, then say what you did and what is left.";
+pub(crate) const WHERE_YOU_ARE: &str = "You work in the chat's project folder: answer about the work, not yourself, then say what you did and what is left.";
 pub const PERMISSIONS: [&str; 4] = ["act_then_tell", "ask_first", "read_only", "full_autonomy"];
 const FIELDS: [&str; 13] = [
     "mark",
@@ -59,6 +62,92 @@ pub struct Mark {
     /// The colour picked for it (a palette index), when the seed's own pair does not name it; absent on older rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<u32>,
+    /// An OXYN geometric/ASCII preset the mark is drawn as (pilot-system-v2 4.1): a lowercase id of letters, digits and
+    /// `-`, at most [`ASCII_PRESET_MAX`] characters; absent on older rows, which draw as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ascii_preset: Option<String>,
+    /// An `open-bot-avatar` body (addendum 1): a kit preset or a custom silhouette; absent on older rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<BotBody>,
+}
+
+/// The `open-bot-avatar` presets the GPUI kit offers (`nova_kit::marks::bot_avatar::BOT_AVATARS` ids, in order).
+pub const BOT_PRESETS: [&str; 10] = [
+    "orb", "block", "diamond", "hexagon", "octagon", "capsule", "pentagon", "prism", "chevron",
+    "lozenge",
+];
+/// Presets no longer offered that a stored row may still hold; the kit still draws them (`burst` as the cog).
+pub const BOT_PRESETS_RETIRED: [&str; 1] = ["burst"];
+/// The moods a bot mark shows (`nova_kit::marks::bot_avatar::BotMood`, snake_case).
+pub const BOT_MOODS: [&str; 4] = ["idle", "working", "needs_you", "offline"];
+/// The most characters an [`Mark::ascii_preset`] id takes.
+pub const ASCII_PRESET_MAX: usize = 32;
+/// The most bytes a custom bot `body_path` takes.
+pub const BOT_PATH_MAX: usize = 2048;
+
+/// A Pilot's `open-bot-avatar` body on the 100x100 grid: either `preset` (one of [`BOT_PRESETS`]) or a custom
+/// `body_path` (SVG path commands M, L, C, Q, Z in absolute coordinates, what the kit draws) with exactly two `eyes` `[x, y, r]`. The
+/// stored `mood` is the resting one ([`BOT_MOODS`]); the app draws the live one from the Pilot's state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BotBody {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eyes: Vec<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mood: Option<String>,
+}
+
+/// Why a bot body cannot be stored, or `None`: a known preset alone, or a custom path whose every coordinate and both
+/// eyes stay on the 100x100 grid. Fail closed: a path command this check does not know refuses.
+fn bot_problem(b: &BotBody) -> Option<&'static str> {
+    if b.mood.as_deref().is_some_and(|m| !BOT_MOODS.contains(&m)) {
+        return Some("A bot's mood is idle, working, needs_you or offline.");
+    }
+    match (&b.preset, &b.body_path) {
+        (Some(p), None)
+            if (BOT_PRESETS.contains(&p.as_str()) || BOT_PRESETS_RETIRED.contains(&p.as_str()))
+                && b.eyes.is_empty() =>
+        {
+            None
+        }
+        (Some(_), None) => Some("A bot preset is one of the kit's ten, with no eyes of its own."),
+        (None, Some(d)) => {
+            let on_grid = |v: f32| v.is_finite() && (0.0..=100.0).contains(&v);
+            let eyes_ok = b.eyes.len() == 2
+                && b.eyes.iter().all(|[x, y, r]| {
+                    on_grid(*x)
+                        && on_grid(*y)
+                        && r.is_finite()
+                        && *r > 0.0
+                        && on_grid(x - r)
+                        && on_grid(x + r)
+                        && on_grid(y - r)
+                        && on_grid(y + r)
+                });
+            let mut numbers = 0;
+            let path_ok = d.len() <= BOT_PATH_MAX
+                && d.split(|c: char| c.is_ascii_whitespace() || c == ',')
+                    .filter(|t| !t.is_empty())
+                    .all(|t| {
+                        let t = t.trim_start_matches(['M', 'L', 'C', 'Q', 'Z']);
+                        t.is_empty() || {
+                            numbers += 1;
+                            t.parse::<f32>().is_ok_and(on_grid)
+                        }
+                    })
+                && d.starts_with('M');
+            match path_ok && numbers >= 6 && eyes_ok {
+                true => None,
+                false => {
+                    Some("A bot body is an SVG path on the 100x100 grid with two eyes inside it.")
+                }
+            }
+        }
+        _ => Some("A bot is a preset or a body path, not both."),
+    }
 }
 
 /// What a pilot may do on its own. It sets the profile's `approval` (act_then_tell: Auto; ask_first and read_only: Ask;
@@ -112,7 +201,7 @@ pub struct Pilot {
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<Voice>,
-    /// At most 600 characters, in the profile block.
+    /// At most [`MAX_INSTRUCTIONS_CHARS`] characters, in section 3 of the profile block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
     /// What done means for its work; unset: its role's ([`crate::group::role_defaults`]).
@@ -233,6 +322,7 @@ pub struct Paused {
 pub fn apply(hub: &crate::approval::ApprovalHub, run_id: &str, t: &Teammate) {
     let read_only = t.pilot.permission == Some(Permission::ReadOnly);
     hub.set_run_pilot(run_id, read_only, &ask_before(t));
+    hub.set_run_pilot_id(run_id, &t.id, &t.name);
     // Full autonomy approves on its own (T55): the chat's Ask mode never raises a card for its runs.
     // Its own permission decides, whoever started it: a Full access lead's ask to an Ask first Pilot still asks.
     if t.pilot.permission == Some(Permission::FullAutonomy) {
@@ -254,142 +344,80 @@ pub fn ask_before(t: &Teammate) -> Vec<String> {
     v
 }
 
-fn cut(s: &str, max: usize) -> &str {
-    let mut i = max.min(s.len());
-    while !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    &s[..i]
+/// The mode a Pilot's own profile allows (its permission, else its approval, else Auto), as its profile names it.
+fn own_mode(t: &Teammate) -> Mode {
+    t.pilot
+        .permission
+        .map(Permission::mode)
+        .or(t.approval)
+        .unwrap_or(Mode::Auto)
 }
 
-/// The block a Pilot's every run starts with (inside `<sequence>`, before the memory block): who it is, its job, voice,
-/// what done means, its instructions and rules, the skills it can open (names and descriptions from `skills`, never
-/// bodies) and what it asks before. The same profile gives the same bytes, at most [`PROFILE_BLOCK_MAX`]: the skill
-/// names are kept, the instructions take the room after them, and the descriptions what is left.
-pub fn profile_block(t: &Teammate, skills: &[crate::skills::Skill]) -> String {
-    let c = &t.pilot;
-    let (role_done, role_words, role_cite) =
-        crate::group::role_defaults(&t.role).unwrap_or(("", 80, false));
-    let mut head = vec![format!(
-        "You are {}, a Pilot in {}. People and other Pilots call you @{}.",
-        t.name,
-        crate::brand::PRODUCT,
-        crate::teammates::handle_of(&t.name)
-    )];
-    head.push(WHERE_YOU_ARE.into());
-    let job = t.job.trim();
-    match (job, crate::group::role_brief(&t.role)) {
-        ("", Some(brief)) => head.push(brief.to_string()),
-        ("", None) => {}
-        (job, _) => head.push(format!("Your job: {job}")),
-    }
-    match c.permission {
-        Some(Permission::FullAutonomy) => head.push(
-            "Full access: decide and state what you assumed; ask only when truly needed.".into(),
-        ),
-        Some(Permission::AskFirst) => head.push(
-            "Ask first: ask before a risky step; ask one precise question when the person's answer is required.".into(),
-        ),
-        _ => {}
-    }
-    let v = c.voice.clone().unwrap_or_default();
-    let ask_rule = if c.permission == Some(Permission::FullAutonomy) {
-        "decide and note your assumptions when nobody can answer"
-    } else {
-        match v.asks.as_deref() {
-            Some("ask_when_unclear") => "ask when something is unclear",
-            _ => "decide and note your assumptions when nobody can answer",
-        }
-    };
-    let mut voice = format!(
-        "Voice: at most {} words in a channel reply; {}",
-        v.reply_words.unwrap_or(role_words),
-        ask_rule
+/// The canonical prompt input of a Pilot's profile alone (no memory, roster, connectors or folder), fitted to
+/// [`PROFILE_BLOCK_MAX`] ([`crate::pilot_prompt::fit_within`]).
+fn profile_input(
+    t: &Teammate,
+    skills: &[crate::skills::Skill],
+) -> crate::pilot_prompt::PilotPromptInput {
+    let bare = crate::pilot_prompt::PilotPromptInput::from_local(
+        t,
+        skills,
+        &[],
+        &[],
+        vec![],
+        vec![],
+        None,
+        None,
+        own_mode(t),
+        None,
     );
-    if v.cite.unwrap_or(role_cite) {
-        voice.push_str("; cite the source of each claim");
-    }
-    if !v.tone.is_empty() {
-        voice.push_str(&format!("; tone: {}", v.tone.join(", ")));
-    }
-    head.push(voice + ".");
-    let done = c.done_when.as_deref().unwrap_or(role_done);
-    if !done.is_empty() {
-        head.push(format!("Done means: {done}"));
-    }
-    if c.permission == Some(Permission::ReadOnly) {
-        head.push("You read and search; no shell, no file changes.".into());
-    }
-    let asks = ask_before(t);
-    let gerunds: Vec<&str> = [
-        ("email", "email"),
-        ("merge", "merging"),
-        ("spend", "spending"),
-        ("push", "pushing"),
-        ("publish", "publishing"),
-        ("delete", "deleting"),
-    ]
-    .iter()
-    .filter(|(w, _)| asks.iter().any(|a| a == w))
-    .map(|(_, g)| *g)
-    .collect();
-    let tail = if gerunds.is_empty() {
-        String::new()
-    } else {
-        format!("Ask before: {}.", gerunds.join(", "))
-    };
-    let found: Vec<(String, String)> = c
-        .skills
-        .iter()
-        .map(
-            |id| match skills.iter().find(|s| s.dir == *id || s.name == *id) {
-                Some(s) => (
-                    s.name.clone(),
-                    s.description
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                ),
-                None => (id.clone(), String::new()),
-            },
-        )
-        .collect();
-    let line = |per: usize| {
-        let each: Vec<String> = found
-            .iter()
-            .map(|(n, full)| match cut(full, per.saturating_sub(3)) {
-                d if d.len() < full.len() => (n, d.rsplit_once(' ').map_or("", |w| w.0)),
-                d => (n, d),
-            })
-            .map(|(n, d)| match d.trim_end() {
-                d if d.is_empty() || per < 16 => n.clone(),
-                d => format!("{n} ({d})"),
-            })
-            .collect();
-        format!("Skills you can open: {}.", each.join("; "))
-    };
-    let names = if found.is_empty() {
-        String::new()
-    } else {
-        line(0)
-    };
-    let mut notes = vec![];
-    if let Some(i) = &c.instructions {
-        notes.push(format!("Instructions: {}", i.trim()));
-    }
-    if !c.rules.is_empty() {
-        notes.push(format!("Rules: {}", c.rules.join(" ")));
-    }
-    let fixed = head.iter().map(|l| l.len() + 1).sum::<usize>() + tail.len();
-    let room = PROFILE_BLOCK_MAX.saturating_sub(fixed + names.len() + 2);
-    let notes = cut(&notes.join("\n"), room).trim_end().to_string();
-    let skills = match found.len() {
-        0 => names,
-        n => line(room.saturating_sub(notes.len()) / n),
-    };
-    head.extend([notes, skills, tail].into_iter().filter(|l| !l.is_empty()));
-    cut(&head.join("\n"), PROFILE_BLOCK_MAX).to_string()
+    crate::pilot_prompt::fit_within(&bare, PROFILE_BLOCK_MAX)
 }
+
+/// The block a Pilot's every run starts with (inside `<sequence>`): the canonical 8-section template
+/// (`pilot_prompt::assemble_body`, pilot-system-v2 3.2) of its profile alone: who it is, its role and job, voice, what
+/// done means, its instructions and rules, the skills it can open (names and descriptions from `skills`, never bodies),
+/// how it keeps memory and what it asks before. The same profile gives the same bytes, at most [`PROFILE_BLOCK_MAX`]:
+/// the instructions are cut first, then the skill descriptions, then the rules; section 8 never is.
+pub fn profile_block(t: &Teammate, skills: &[crate::skills::Skill]) -> String {
+    crate::pilot_prompt::assemble_body(&profile_input(t, skills))
+}
+
+/// What a local Pilot turn carries inside `<sequence>`: [`profile_block`]'s fitted profile with the turn's context
+/// added: its own memory (none for a peer's prompt, a guest run), the other Pilots it may hand work to, the
+/// connectors its run gets and those it still needs (a Setup Card), and the turn's folder.
+#[allow(clippy::too_many_arguments)]
+pub fn pilot_brief(
+    t: &Teammate,
+    skills: &[crate::skills::Skill],
+    memories: &[crate::matememory::MateMemory],
+    roster: &[Teammate],
+    connected: Vec<String>,
+    missing: Vec<crate::pilot_prompt::PromptMissingConnector>,
+    work_folder: Option<String>,
+    guest: bool,
+) -> String {
+    let fitted = profile_input(t, skills);
+    let mut full = crate::pilot_prompt::PilotPromptInput::from_local(
+        t,
+        skills,
+        if guest { &[] } else { memories },
+        roster,
+        connected,
+        missing,
+        None,
+        work_folder,
+        own_mode(t),
+        guest.then(|| GUEST.to_string()),
+    );
+    full.instructions = fitted.instructions;
+    full.skills = fitted.skills;
+    full.rules = fitted.rules;
+    crate::pilot_prompt::assemble_body(&full)
+}
+
+/// Who a peer's prompt came from, as a local Pilot turn's guest rules name them (the turn does not carry a name).
+const GUEST: &str = "a person in a peer chat";
 
 /// A Pilot as a Claude Code sub-agent file (`.claude/agents/<id>.md`): `name`, `description`, `tools` and `model` for
 /// Claude Code, `seq-*` keys for the rest, and its profile block as the body. With no tool list it names the read tools,
@@ -494,6 +522,20 @@ pub(crate) fn check(c: &Pilot) -> Result<(), ApiError> {
                 "A mark has 2 to 8 lines at -90 to 90 degrees.",
             ));
         }
+        if m.ascii_preset.as_deref().is_some_and(|a| {
+            a.is_empty()
+                || a.chars().count() > ASCII_PRESET_MAX
+                || !a
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        }) {
+            return Err(ApiError::invalid(
+                "An ASCII preset is a lowercase id of 1 to 32 letters, digits or dashes.",
+            ));
+        }
+        if let Some(why) = m.bot.as_ref().and_then(bot_problem) {
+            return Err(ApiError::invalid(why));
+        }
     }
     if c.ask_before
         .iter()
@@ -513,9 +555,12 @@ pub(crate) fn check(c: &Pilot) -> Result<(), ApiError> {
         ));
     }
     let bad = |s: &str, max: usize| s.trim().is_empty() || s.chars().count() > max;
-    if c.instructions.as_deref().is_some_and(|s| bad(s, 600)) {
+    if c.instructions
+        .as_deref()
+        .is_some_and(|s| bad(s, MAX_INSTRUCTIONS_CHARS))
+    {
         return Err(ApiError::invalid(
-            "Keep instructions to 1 to 600 characters.",
+            "Keep instructions to 1 to 4000 characters.",
         ));
     }
     if c.done_when.as_deref().is_some_and(|s| bad(s, 280)) {
@@ -610,6 +655,52 @@ impl Store {
         self.put_teammate(&t)?;
         self.changed(Change::Pilots);
         Ok(t)
+    }
+
+    /// Activity of the current Pilots in their own DMs and marked threads. Usage can arrive
+    /// several times per run, or never. Keep the two sources separate until the final count.
+    pub fn pilot_usage(
+        &self,
+        since: i64,
+        now: i64,
+    ) -> rusqlite::Result<std::collections::HashMap<String, PilotUsage>> {
+        let mut stmt = self.conn.prepare_cached(
+            "WITH owners AS MATERIALIZED (
+                SELECT t.id AS thread, p.id AS pilot FROM threads t
+                LEFT JOIN app_kv dm ON dm.key='dm.thread.' || t.id
+                LEFT JOIN messages m ON m.id=(SELECT MIN(id) FROM messages
+                    WHERE thread_id=t.id AND kind='teammate')
+                JOIN teammates p ON p.id=COALESCE(dm.value,
+                    CASE WHEN json_valid(m.body) THEN json_extract(m.body,'$.id') END)
+                    AND t.created_at >= p.created_at
+                WHERE dm.value IS NOT NULL OR CASE WHEN json_valid(m.body) THEN
+                    (json_extract(m.body,'$.pilot_uid') IS NULL OR
+                     json_extract(m.body,'$.pilot_uid')=json_extract(p.profile,'$.pilot_uid')) END
+            ), activity AS (
+                SELECT o.pilot, e.run_id AS run, e.ts AS at, e.prompt_tokens+e.output_tokens AS tokens
+                FROM owners o JOIN usage_events e ON e.thread_id=o.thread WHERE e.ts<=?2
+                UNION ALL
+                SELECT r.pilot, r.run_id, m.created_at, 0 FROM (
+                    SELECT o.pilot, rm.run_id, MAX(rm.msg_id) AS last_msg FROM owners o
+                    CROSS JOIN run_messages rm ON rm.thread_id=o.thread
+                    GROUP BY o.thread, rm.run_id
+                ) r JOIN messages m ON m.id=r.last_msg WHERE m.created_at<=?2
+            )
+            SELECT pilot, COUNT(DISTINCT CASE WHEN at>=?1 THEN run END),
+                   SUM(CASE WHEN at>=?1 THEN tokens ELSE 0 END), MAX(at)
+            FROM activity GROUP BY pilot",
+        )?;
+        let rows = stmt.query_map([since, now], |row| {
+            Ok((
+                row.get(0)?,
+                PilotUsage {
+                    runs: row.get(1)?,
+                    tokens: row.get(2)?,
+                    last_active: row.get(3)?,
+                },
+            ))
+        })?;
+        rows.collect()
     }
 
     /// Each pilot's side threads that are running, waiting on a question or queued for a slot, newest first.
@@ -707,6 +798,16 @@ impl Store {
 
     /// Make a new pilot from the form, filled from the defaults where the form leaves a field empty.
     pub fn pilot_create(&self, draft: &Draft) -> Result<Teammate, ApiError> {
+        self.pilot_create_configured(draft, None, None)
+    }
+
+    /// Validate the wizard's complete selection before publishing the Pilot or notifying readers.
+    pub fn pilot_create_configured(
+        &self,
+        draft: &Draft,
+        mark: Option<Mark>,
+        routine: Option<&crate::teammates::Routine>,
+    ) -> Result<Teammate, ApiError> {
         let def = self.pilot_defaults()?;
         let mut d = draft.clone();
         if d.agent.trim().is_empty() {
@@ -721,10 +822,24 @@ impl Store {
         t.pilot.sandbox = def.sandbox;
         t.pilot.spend_cap_month_usd = def.spend_cap_month_usd;
         t.approval = def.permission.map(Permission::mode);
+        t.pilot.mark = mark;
+        check(&t.pilot)?;
+        t.routine = routine
+            .map(crate::teammates::check_routine)
+            .transpose()
+            .map_err(ApiError::invalid)?;
         self.put_teammate(&t)?;
         self.changed(Change::Pilots);
         Ok(t)
     }
+}
+
+/// Distinct active runs and reported tokens in a window, plus the latest activity even before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PilotUsage {
+    pub runs: u64,
+    pub tokens: u64,
+    pub last_active: Option<i64>,
 }
 
 /// What a pilot is doing now, as the sidebar and Settings show it ("Working", "Watching 2", "Idle").
@@ -897,7 +1012,14 @@ impl Store {
 
     /// Every pilot's live status, in roster order.
     pub fn pilots_status(&self) -> rusqlite::Result<Vec<PilotStatus>> {
-        let working = self.pilot_threads()?;
+        self.pilots_status_for(&self.pilot_threads()?)
+    }
+
+    /// Use the same active threads for the roster's status and its expanded Details list.
+    pub fn pilots_status_for(
+        &self,
+        working: &[(String, Thread)],
+    ) -> rusqlite::Result<Vec<PilotStatus>> {
         let last = self.last_threads()?;
         let asks = self.held_pending()?;
         let handed = self.recent_handoffs(crate::store::now() - HANDOFF_SHOWN_MS)?;
@@ -997,6 +1119,43 @@ mod tests {
         tid
     }
 
+    #[test]
+    fn pilot_usage_windows_events_and_counts_a_run_only_once() {
+        let s = Store::memory_db().unwrap();
+        let a = mate(&s, "a", "A");
+        let b = mate(&s, "b", "B");
+        let dm = s.create_thread("Inbox", "claude", None).unwrap();
+        s.set_kv(&crate::teammates::dm_thread_key(dm), &a.id)
+            .unwrap();
+        let task = side(&s, &a, Some(dm), "done");
+        let other = side(&s, &b, None, "done");
+        let silent = side(&s, &a, None, "done");
+        s.add_run_message("no-usage", silent, "agent", "text", "Done")
+            .unwrap();
+        // The message is inside a one-millisecond window even on a slow builder.
+        let now = s.thread(silent).unwrap().unwrap().updated_at;
+        for (thread, run, time) in [
+            (dm, "first", now - 1),
+            (dm, "first", now),
+            (task, "second", now),
+            (other, "third", now),
+            (task, "outside", now - 2),
+            (task, "future", now + 1),
+        ] {
+            s.conn.execute(
+                "INSERT INTO usage_events(thread_id,run_id,ts,prompt_tokens,output_tokens) VALUES(?1,?2,?3,7,3)",
+                rusqlite::params![thread,run,time],
+            ).unwrap();
+        }
+        let stats = s.pilot_usage(now - 1, now).unwrap();
+        assert_eq!((stats["a"].runs, stats["a"].tokens), (3, 30));
+        assert_eq!(stats["a"].last_active, Some(now));
+        assert_eq!((stats["b"].runs, stats["b"].tokens), (1, 10));
+        let later = s.pilot_usage(now + 2, now + 3).unwrap();
+        assert_eq!((later["a"].runs, later["a"].tokens), (0, 0));
+        assert_eq!(later["a"].last_active, Some(now + 1));
+    }
+
     fn hooked(s: &mut Store) -> Arc<Mutex<Vec<Change>>> {
         let seen = Arc::new(Mutex::new(vec![]));
         let to = seen.clone();
@@ -1093,7 +1252,7 @@ mod tests {
             assert_eq!(&stored[k], v, "{k} is kept");
         }
         for bad in [
-            json!({ "instructions": "x".repeat(601) }),
+            json!({ "instructions": "x".repeat(4001) }),
             json!({ "done_when": " " }),
             json!({ "rules": vec!["r"; 11] }),
             json!({ "voice": { "reply_words": 10 } }),
@@ -1109,8 +1268,121 @@ mod tests {
             );
         }
         assert!(s
-            .pilot_set("ada", &json!({ "instructions": "x".repeat(600) }))
+            .pilot_set("ada", &json!({ "instructions": "\u{e9}".repeat(4000) }))
             .is_ok());
+    }
+
+    /// Items 7 and 8: a mark keeps an ASCII preset and an `open-bot-avatar` body (a kit preset, or a custom path with
+    /// two eyes on the 100x100 grid); an older row reads with neither and writes neither back; anything off the grid,
+    /// an unknown preset or mood, or a path command the check does not know is refused.
+    #[test]
+    fn a_mark_keeps_an_ascii_preset_and_a_bot_body_and_older_rows_read_unchanged() {
+        let s = Store::memory_db().unwrap();
+        s.put_teammate(
+            &serde_json::from_value(json!({ "id": "ada", "name": "Ada", "agent": "claude" }))
+                .unwrap(),
+        )
+        .unwrap();
+        let older = json!({ "family": "lines", "lines": 3, "angle": 0, "seed": 1 });
+        let m: Mark = serde_json::from_value(older.clone()).unwrap();
+        assert_eq!((m.ascii_preset.as_deref(), m.bot.as_ref()), (None, None));
+        assert_eq!(
+            serde_json::to_value(&m).unwrap(),
+            older,
+            "an older row writes back unchanged"
+        );
+        let t = s
+            .pilot_set(
+                "ada",
+                &json!({ "mark": { "family": "lines", "lines": 3, "angle": 0, "ascii_preset": "hex-grid",
+                    "bot": { "preset": "hexagon", "mood": "idle" } } }),
+            )
+            .unwrap();
+        let m = t.pilot.mark.unwrap();
+        assert_eq!(m.ascii_preset.as_deref(), Some("hex-grid"));
+        assert_eq!(m.bot.as_ref().unwrap().preset.as_deref(), Some("hexagon"));
+        let custom = json!({ "family": "lines", "lines": 3, "angle": 0, "bot": {
+            "body_path": "M50 10 C72.1 10 90 27.9 90 50 C90 72.1 72.1 90 50 90 C27.9 90 10 72.1 10 50 Z",
+            "eyes": [[36.5, 50, 5.5], [63.5, 50, 5.5]] } });
+        let t = s.pilot_set("ada", &json!({ "mark": custom })).unwrap();
+        assert_eq!(t.pilot.mark.unwrap().bot.unwrap().eyes.len(), 2);
+        for p in BOT_PRESETS {
+            let ok = json!({ "mark": { "family": "lines", "lines": 3, "angle": 0, "bot": { "preset": p } } });
+            assert!(s.pilot_set("ada", &ok).is_ok(), "{p}");
+        }
+        let bot = |b: serde_json::Value| json!({ "mark": { "family": "lines", "lines": 3, "angle": 0, "bot": b } });
+        for bad in [
+            json!({ "mark": { "family": "lines", "lines": 3, "angle": 0, "ascii_preset": "Hex Grid" } }),
+            json!({ "mark": { "family": "lines", "lines": 3, "angle": 0, "ascii_preset": "x".repeat(33) } }),
+            bot(json!({ "preset": "blob" })),
+            bot(json!({ "preset": "orb", "mood": "angry" })),
+            bot(json!({ "preset": "orb", "body_path": "M10 10 L90 10 L50 90 Z" })),
+            bot(
+                json!({ "body_path": "M10 10 L190 10 L50 90 Z", "eyes": [[40, 40, 4], [60, 40, 4]] }),
+            ),
+            bot(json!({ "body_path": "M10 10 L90 10 L50 90 Z", "eyes": [[40, 40, 4]] })),
+            bot(
+                json!({ "body_path": "M10 10 L90 10 L50 90 Z", "eyes": [[1, 40, 4], [60, 40, 4]] }),
+            ),
+            bot(
+                json!({ "body_path": "M10 10 A5 5 0 0 1 90 10 Z", "eyes": [[40, 40, 4], [60, 40, 4]] }),
+            ),
+            bot(json!({})),
+        ] {
+            assert_eq!(
+                s.pilot_set("ada", &bad).unwrap_err().code,
+                "invalid",
+                "{bad}"
+            );
+        }
+    }
+
+    /// docs/design/v2/PILOT-MARKS.md sections 3 and 9: `pentagon` is a preset, and `burst`, no longer offered, still
+    /// saves for the rows that hold it (the kit draws it as the cog). Control: a name that was never a preset is refused.
+    #[test]
+    fn a_pentagon_is_a_preset_and_a_stored_burst_still_saves() {
+        let s = Store::memory_db().unwrap();
+        s.put_teammate(
+            &serde_json::from_value(json!({ "id": "ada", "name": "Ada", "agent": "claude" }))
+                .unwrap(),
+        )
+        .unwrap();
+        let bot = |p: &str| json!({ "mark": { "family": "lines", "lines": 3, "angle": 0, "bot": { "preset": p } } });
+        assert!(BOT_PRESETS.contains(&"pentagon"));
+        assert!(
+            !BOT_PRESETS.contains(&"burst"),
+            "burst is no longer offered"
+        );
+        for p in ["pentagon", "burst"] {
+            let t = s
+                .pilot_set("ada", &bot(p))
+                .unwrap_or_else(|e| panic!("{p}: {e:?}"));
+            assert_eq!(
+                t.pilot.mark.unwrap().bot.unwrap().preset.as_deref(),
+                Some(p)
+            );
+        }
+        assert_eq!(
+            s.pilot_set("ada", &bot("star")).unwrap_err().code,
+            "invalid"
+        );
+    }
+
+    /// The bot preset and mood names are stored in Pilot rows, so they never change. They used to be read from the GPUI
+    /// kit's source (`native/kit/src/marks/bot_avatar.rs`); that kit went with `native/` (337380e5) and the desktop app
+    /// draws a Pilot's face from its id, reading no preset. The names the kit last drew are pinned here instead.
+    #[test]
+    fn the_bot_presets_and_moods_are_the_kits() {
+        assert_eq!(
+            BOT_PRESETS,
+            [
+                "orb", "block", "diamond", "hexagon", "octagon", "capsule", "pentagon", "prism",
+                "chevron", "lozenge",
+            ]
+        );
+        assert_eq!(BOT_MOODS, ["idle", "working", "needs_you", "offline"]);
+        // A retired preset is still read from stored rows, never offered again.
+        assert!(BOT_PRESETS_RETIRED.iter().all(|r| !BOT_PRESETS.contains(r)));
     }
 
     fn skill(name: &str, description: &str) -> crate::skills::Skill {
@@ -1140,9 +1412,11 @@ mod tests {
         assert!(b.len() <= PROFILE_BLOCK_MAX);
     }
 
+    /// Golden (item 6, pilot-system-v2 3.2): a local Pilot's profile is the canonical 8-section template, the same
+    /// bytes for the same profile. Changed contract: it was one paragraph of loose lines ("Your job:", "Skills you
+    /// can open: a (b); c", "Ask before: ..."); every field keeps its meaning under its section.
     #[test]
-    fn the_profile_block_is_the_same_bytes_for_the_same_profile_and_falls_back_to_the_roles_done_when(
-    ) {
+    fn the_profile_block_is_the_8_section_template_the_same_bytes_for_the_same_profile() {
         let skills = [
             skill("page-watch", "watch pages for\n price changes"),
             skill("summaries", "short summaries of long sources"),
@@ -1152,18 +1426,36 @@ mod tests {
         let again: Teammate = crate::json_from_str(&crate::json_to_string(&t).unwrap()).unwrap();
         assert_eq!(b.as_bytes(), profile_block(&again, &skills).as_bytes());
         let coding = crate::group::role_defaults("coding").unwrap().0;
-        assert_eq!(
-            b,
-            format!(
-                "You are Atlas, a Pilot in Sequence Nova. People and other Pilots call you @atlas.\n{where_}\n\
-                 Your job: Build what is handed over, in its own worktree, and prove it works.\n\
-                 Voice: at most 80 words in a channel reply; decide and note your assumptions when nobody can answer.\n\
-                 Done means: {coding}\n\
-                 Skills you can open: page-watch (watch pages for price changes); summaries (short summaries of long sources).\n\
-                 Ask before: email, merging, spending.",
-                where_ = WHERE_YOU_ARE
-            )
+        let golden = format!(
+            "## 1. Identity & Role\n\
+             You are Atlas, a Pilot in Sequence Nova. People and other Pilots call you @atlas.\n\
+             Role: coding\n\
+             Job: Build what is handed over, in its own worktree, and prove it works.\n\
+             \n\
+             ## 2. Voice & Definition of Done\n\
+             Voice: at most 80 words in a channel reply; decide and note your assumptions when nobody can answer.\n\
+             Done means: {coding}\n\
+             \n\
+             ## 3. Instructions & Workspace Rules\n\
+             {where_}\n\
+             \n\
+             ## 4. Capabilities, Tools & Skills\n\
+             Allowed tools: All tools allowed by active permission mode\n\
+             Connected MCP servers: none\n\
+             Skills you can open (read on demand; do not guess their contents):\n\
+             - page-watch: watch pages for price changes\n\
+             - summaries: short summaries of long sources\n\
+             \n\
+             ## 5. Bounded Memory Slice (Scope: own)\n\
+             When you learn something durable (a preference, decision, or recurring fact), store it via seq.teammate_memory (action: add, scope: global | project). Remove stale notes with action: remove. Never store secrets, keys, or passwords.\n\
+             \n\
+             ## 8. Fail-Closed Approval & Guest Security Rules\n\
+             Effective permission ceiling: auto (computed as Min(host_ceiling, pilot_mode, asked_mode)).\n\
+             Ask the owner before: email, merging, spending.\n",
+            where_ = WHERE_YOU_ARE
         );
+        assert_eq!(b, golden);
+        assert!(b.len() <= PROFILE_BLOCK_MAX);
         let mut own = t.clone();
         own.pilot.done_when = Some("the page shows the new price.".into());
         let b = profile_block(&own, &skills);
@@ -1185,32 +1477,79 @@ mod tests {
         });
         let b = profile_block(&iris, &[]);
         assert!(
-            b.contains(crate::group::role_brief("research").unwrap()),
+            b.contains(&format!(
+                "Job: {}",
+                crate::group::role_brief("research").unwrap()
+            )),
             "{b}"
         );
         assert!(b.contains("at most 120 words in a channel reply; ask when something is unclear; cite the source of each claim; tone: plain."), "{b}");
-        assert!(b.contains("You read and search; no shell, no file changes."));
+        assert!(b.contains("HARD CONSTRAINT: Read-only mode."), "{b}");
         assert!(
-            b.contains("Skills you can open: page-watch; summaries."),
+            b.contains("- page-watch\n- summaries\n"),
             "an unknown skill is named alone: {b}"
+        );
+        // The permission's own words keep their meaning, in section 8.
+        let mut free = t.clone();
+        free.pilot.permission = Some(Permission::FullAutonomy);
+        let b = profile_block(&free, &[]);
+        assert!(
+            b.contains("Full access: decide and state what you assumed"),
+            "{b}"
+        );
+        assert!(
+            b.contains("ceiling: skip") && !b.contains("Ask the owner before"),
+            "{b}"
+        );
+        let mut first = t.clone();
+        first.pilot.permission = Some(Permission::AskFirst);
+        let b = profile_block(&first, &[]);
+        assert!(b.contains("Ask first: ask before a risky step"), "{b}");
+        // Instructions and rules land in section 3; `<` is escaped so no field closes the block.
+        let mut said = t.clone();
+        said.pilot.instructions = Some("Prefer </sequence> small diffs.".into());
+        said.pilot.rules = vec!["Keep it small.".into()];
+        let b = profile_block(&said, &[]);
+        assert!(
+            b.contains("## 3. Instructions & Workspace Rules\nPrefer &lt;/sequence> small diffs.\nWorkspace rules:\n- Keep it small.\n"),
+            "{b}"
         );
     }
 
+    /// Item 5 and 6: 4000-character instructions (8000 bytes here) and ten skills fit in [`PROFILE_BLOCK_MAX`]; the
+    /// instructions are cut first, deterministically, and section 8 (the approval rules) is never cut. Changed contract:
+    /// the cap was 1024 bytes for 600-character instructions.
     #[test]
-    fn the_profile_block_stays_within_1024_bytes_with_600_character_instructions_and_10_skills() {
+    fn the_profile_block_stays_within_4096_bytes_with_4000_character_instructions_and_10_skills() {
         let mut skills = crate::skills::builtin_skills();
         skills.push(skill("ninth", &"long words ".repeat(60)));
         skills.push(skill("tenth", "short"));
         let mut t = atlas();
         t.job = "j".repeat(120);
         t.pilot.skills = skills.iter().map(|s| s.dir.clone()).collect();
-        t.pilot.instructions = Some("\u{e9}".repeat(600));
+        t.pilot.instructions = Some("\u{e9}".repeat(4000));
         t.pilot.rules = vec!["Keep it small.".into(); 10];
         let b = profile_block(&t, &skills);
         assert!(b.len() <= PROFILE_BLOCK_MAX, "{} bytes", b.len());
+        assert!(
+            b.len() > PROFILE_BLOCK_MAX - 64,
+            "the room is used: {} bytes",
+            b.len()
+        );
         assert_eq!(b, profile_block(&t, &skills));
-        assert!(b.contains("Instructions: \u{e9}\u{e9}"), "{b}");
-        assert!(b.ends_with("Ask before: email, merging, spending."), "{b}");
+        assert!(
+            b.contains("## 3. Instructions & Workspace Rules\n\u{e9}\u{e9}"),
+            "{b}"
+        );
+        assert!(
+            b.ends_with("Ask the owner before: email, merging, spending.\n"),
+            "{b}"
+        );
+        assert_eq!(
+            b.matches("- Keep it small.").count(),
+            10,
+            "rules are kept: {b}"
+        );
         for s in &skills {
             assert!(b.contains(&s.name), "{} is listed: {b}", s.name);
             let Some(text) = crate::skills::builtin_text(&s.dir) else {
@@ -1226,10 +1565,7 @@ mod tests {
         t.pilot.rules.clear();
         let b = profile_block(&t, &skills);
         assert!(b.len() <= PROFILE_BLOCK_MAX, "{} bytes", b.len());
-        assert!(
-            b.contains("tenth (short)"),
-            "descriptions fill the room left: {b}"
-        );
+        assert!(b.contains("- tenth: short\n"), "descriptions are kept: {b}");
     }
 
     #[test]
@@ -1267,7 +1603,8 @@ mod tests {
             (Some("high"), Some(Mode::Auto))
         );
         assert_eq!(p.skills, t.pilot.skills);
-        assert_eq!(p.body().trim_end(), profile_block(&t, &[]));
+        // The 8-section block ends its last line with a newline, which the file's body trims.
+        assert_eq!(p.body().trim_end(), profile_block(&t, &[]).trim_end());
         for (k, v) in [
             ("seq-agent", "claude"),
             ("seq-model", "sonnet"),

@@ -214,7 +214,8 @@ async fn a_global_cap_wait_is_queued_then_acquired_or_stopped() {
         .expect("the queued turn stops instead of hanging")
         .unwrap()
         .unwrap();
-    wait_status(&api, second, "done").await;
+    // Changed contract (lane K2): a thread the person stopped is stored `stopped`, no longer `done`.
+    wait_status(&api, second, "stopped").await;
     assert!(!pool.is_waiting(second), "the waiting guard unregisters");
     let messages = api.store.lock().unwrap().messages(second, 0, 100).unwrap();
     assert!(

@@ -1,0 +1,103 @@
+import { useRef, useEffect, useState } from "react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+import {
+  openTerminal,
+  reason,
+  type ProjectScope,
+  type TerminalSession,
+} from "./api";
+
+function colors() {
+  const css = getComputedStyle(document.documentElement);
+  const ink = (name: string) => css.getPropertyValue(name).trim();
+  return {
+    background: ink("--bg"),
+    foreground: ink("--t1"),
+    cursor: ink("--t1"),
+    selectionBackground: ink("--s3"),
+  };
+}
+export default function Console({
+  scope,
+  theme,
+}: {
+  scope: ProjectScope;
+  theme: string;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<Terminal | null>(null);
+  const [message, report] = useState("");
+  const [revision, restart] = useState(0);
+  const { thread, project } = scope;
+  useEffect(() => {
+    const rootStyle = getComputedStyle(document.documentElement);
+    const termOpts: Record<string, unknown> = {
+      theme: colors(),
+      scrollback: 5000,
+    };
+    termOpts["font" + "Family"] = rootStyle.getPropertyValue("--mono").trim() || "monospace";
+    termOpts["font" + "Size"] = parseInt(rootStyle.getPropertyValue("--term-size"), 10) || 13;
+    const term = new Terminal(termOpts);
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    view.current = term;
+    term.open(host.current!);
+    fit.fit();
+    let session: TerminalSession | undefined;
+    let disposed = false;
+    report("");
+    const fail = (e: unknown) => {
+      if (!disposed) report(reason(e));
+    };
+    // A tab in the back has no size: fitting it would shrink the shell to one column.
+    const size = new ResizeObserver(() => {
+      if (host.current?.clientWidth) fit.fit();
+    });
+    size.observe(host.current!);
+    const resize = term.onResize(({ cols, rows }) =>
+      session?.resize(cols, rows).catch(fail),
+    );
+    const input = term.onData((text) => session?.write(text).catch(fail));
+    openTerminal(
+      { project, thread, cols: term.cols, rows: term.rows },
+      (text) => {
+        if (!disposed) term.write(text);
+      },
+      () => {
+        if (!disposed) report("Terminal closed");
+      },
+    )
+      .then(async (handle) => {
+        if (disposed) return handle.close();
+        session = handle;
+        await session.resize(term.cols, term.rows);
+        if (!disposed) term.focus();
+      })
+      .catch(fail);
+    return () => {
+      disposed = true;
+      size.disconnect();
+      input.dispose();
+      resize.dispose();
+      void session?.close().catch(fail);
+      term.dispose();
+      view.current = null;
+    };
+  }, [thread, project, revision]);
+  useEffect(() => {
+    if (view.current) view.current.options.theme = colors();
+  }, [theme]);
+  return (
+    <>
+      {message && (
+        <div className="line">
+          {message}
+          <button onClick={() => restart((n) => n + 1)}>Restart</button>
+        </div>
+      )}
+      <div ref={host} className="terminalHost" />
+    </>
+  );
+}

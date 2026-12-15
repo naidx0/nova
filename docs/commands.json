@@ -4,14 +4,16 @@
     "fmt": "cargo fmt --all -- --check",
     "clippy": "cargo clippy --workspace --all-targets --locked -- -D warnings",
     "scripts": "node --test 'scripts/*.test.mjs'",
-    "rust": "cargo nextest run --workspace --locked",
-    "native_build": "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run",
-    "native_test": "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace",
-    "bundle": "python3 native/tools/bundle_macos_test.py"
+    "rust": "cargo nextest run --workspace --locked"
   },
   "build": {
-    "seqd": "cargo build --release -p sequence-daemon",
-    "app": "cargo run --manifest-path native/Cargo.toml -p sequence",
+    "seqd_size": "node scripts/check-footprint.mjs",
+    "bridge": "cargo build --locked -p seq-bridge -p sequence-daemon",
+    "app": "npm start --prefix desktop",
     "workspace_tests": "cargo test --workspace"
+  },
+  "desktop": {
+    "test": "npm ci --prefix desktop && npm run build --prefix desktop && npm test --prefix desktop",
+    "check": "node scripts/desktop-check.mjs"
   }
 }

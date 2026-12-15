@@ -131,7 +131,28 @@ fn explicit_exit_reasons_distinguish_stop_unexpected_and_legacy_rows() {
     )
     .unwrap();
     assert_eq!(s.turn_outcomes(stopped).unwrap()[0].result, "stopped");
-    assert_eq!(s.thread(stopped).unwrap().unwrap().status, "done");
+    // Changed contract (lane K2): a top-level thread the person stopped is stored `stopped`, as a stopped side thread
+    // is (lane G), never `done`; the run path below stores it the same way.
+    assert_eq!(s.thread(stopped).unwrap().unwrap().status, "stopped");
+
+    let run_stopped = s.create_thread("Run stopped", "claude", None).unwrap();
+    s.add_run_message("stop-run", run_stopped, "user", "text", "stop")
+        .unwrap();
+    s.record_run_event_id(
+        "stop-run",
+        run_stopped,
+        "claude",
+        "d1",
+        &AgentEvent::Exit {
+            code: Some(0),
+            duration_ms: 1,
+            stderr_tail: String::new(),
+            termination: Some(ExitTermination::Stopped),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.turn_outcomes(run_stopped).unwrap()[0].result, "stopped");
+    assert_eq!(s.thread(run_stopped).unwrap().unwrap().status, "stopped");
 
     let unexpected = s.create_thread("Unexpected", "claude", None).unwrap();
     s.add_run_message("unexpected-run", unexpected, "user", "text", "crash")

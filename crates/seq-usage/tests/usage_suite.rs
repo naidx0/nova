@@ -9,11 +9,17 @@ mod bounded_walk;
 #[path = "busy_and_bad_files.rs"]
 mod busy_and_bad_files;
 
+#[path = "cost_rollup.rs"]
+mod cost_rollup;
+
 #[path = "cursor_tail.rs"]
 mod cursor_tail;
 
 #[path = "habits.rs"]
 mod habits;
+
+#[path = "reader.rs"]
+mod reader;
 
 #[path = "review_head_prefix.rs"]
 mod review_head_prefix;

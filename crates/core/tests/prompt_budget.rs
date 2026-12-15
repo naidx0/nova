@@ -291,7 +291,11 @@ async fn pilot_dm() -> Overhead {
     let noted = preamble_with(true, Some(&brief));
     // A warm turn pays the setting line and the @id line (the persona's first line) only; the full
     // `role` goes out on a fresh session, a native resume and every 8th warm turn (turn.rs).
-    let warm = preamble_with(false, Some(&brief_in(Setting::Chat, full.lines().next())));
+    // The persona's first line that is not a section heading, as `teammates::turn_persona` sends it.
+    let id_line = full
+        .lines()
+        .find(|l| !l.starts_with("## ") && !l.trim().is_empty());
+    let warm = preamble_with(false, Some(&brief_in(Setting::Chat, id_line)));
     let instructions = seq_mcp::instructions_at(0, seq_mcp::DEFAULT_MAX_DEPTH);
     let thread = thread_server(store, thread_id, true);
     let caps = Caps {

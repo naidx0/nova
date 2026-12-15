@@ -20,6 +20,59 @@ pub const LOG_KEEP: i64 = seq_peer::host::LOG_KEEP as i64;
 
 type R<T> = Result<T, String>;
 
+/// People and agents on a saved host or member roster. A blob that is not JSON has no members.
+/// An unknown person role is `guest` (no write). An unknown agent kind is skipped.
+fn roster_members(saved: &str) -> Vec<sequence_core::rooms::ImportedMember> {
+    use sequence_core::rooms::{ImportedMember, RoomRole};
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(saved) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(people) = value["roster"]["people"].as_array() {
+        for person in people {
+            let Some(id) = person["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let role = match person["role"].as_str() {
+                Some("owner") => RoomRole::Owner,
+                Some("admin") | Some("member") => RoomRole::Member,
+                _ => RoomRole::Guest,
+            };
+            out.push(ImportedMember {
+                member_kind: "person".into(),
+                member_id: id.into(),
+                role,
+            });
+        }
+    }
+    if let Some(agents) = value["roster"]["agents"].as_array() {
+        for agent in agents {
+            let Some(id) = agent["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let member_kind = match agent["kind"].as_str() {
+                Some("agent") if sequence_core::groupchat::member_teammate(id).is_some() => "pilot",
+                Some("agent") => "agent",
+                _ => continue,
+            };
+            out.push(ImportedMember {
+                member_kind: member_kind.into(),
+                member_id: id.into(),
+                role: RoomRole::Member,
+            });
+        }
+    }
+    out
+}
+
 fn e(x: rusqlite::Error) -> String {
     format!("the peer store: {x}")
 }
@@ -118,6 +171,21 @@ impl PeerDb {
             .map_err(|x| format!("the peer store's {key} does not read: {x}"))
     }
 
+    /// Copy each `chats` row into `rooms` and `room_members`. A second call inserts nothing new.
+    pub fn import_into_rooms(&self, store: &sequence_core::Store) -> R<usize> {
+        let mut added = 0usize;
+        for chat in self.chats()? {
+            let members = roster_members(&chat.saved);
+            let fresh = store
+                .import_peer_chat(&chat.chat_id, &members)
+                .map_err(|e| format!("the room import: {e}"))?;
+            if fresh {
+                added += 1;
+            }
+        }
+        Ok(added)
+    }
+
     pub fn chats(&self) -> R<Vec<ChatRow>> {
         let mut st = self
             .conn
@@ -158,6 +226,49 @@ impl PeerDb {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .map_err(e)
+    }
+
+    /// Older hosts saved the shared chat position as the ask sequence. Only
+    /// recover the sender counter from this computer's own signed prompt.
+    pub(crate) fn host_prompt_sequence(
+        &self,
+        chat: &str,
+        position: u64,
+        me: &seq_peer::KeyId,
+    ) -> Option<u64> {
+        use seq_peer::{Frame, MessageKind, SignedEnvelope};
+
+        let row: String = self
+            .conn
+            .query_row(
+                "SELECT entry FROM log WHERE chat_id = ?1 AND seq = ?2",
+                params![chat, position],
+                |r| r.get(0),
+            )
+            .ok()?;
+        let saved: seq_peer::host::SavedEntry = crate::json_from_str(&row).ok()?;
+        let log = SignedEnvelope::open(saved.entry.as_bytes()).ok()?;
+        let Frame::Log { host_seq, entry } = log.payload.frame else {
+            return None;
+        };
+        if saved.seq != position
+            || host_seq != position
+            || log.key != *me
+            || log.payload.chat != chat
+        {
+            return None;
+        }
+        let prompt = entry.verify().ok()?;
+        (prompt.key == *me
+            && prompt.payload.chat == chat
+            && matches!(
+                prompt.payload.frame,
+                Frame::Chat {
+                    msg: MessageKind::Prompt,
+                    ..
+                }
+            ))
+        .then_some(prompt.payload.seq)
     }
 
     /// A hosted chat's log entries, oldest first (the JSON of each `seq_peer::host::SavedEntry`).
@@ -537,6 +648,114 @@ mod tests {
             .unwrap();
         assert_eq!(v, 99);
         drop(c);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An older peers.db (user_version 0, the chat tables, no rooms) imports once per chat_id.
+    /// Running the import again does not add a room or a member.
+    #[test]
+    fn peer_chat_import_upgrades_an_old_peers_db_without_duplicates() {
+        let d = tmp("import");
+        let path = d.join("peers.db");
+        let saved = |people: &str, agents: &str| {
+            format!(r#"{{"v":1,"roster":{{"people":[{people}],"agents":[{agents}]}}}}"#)
+        };
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE chats(chat_id TEXT PRIMARY KEY, role TEXT NOT NULL, saved TEXT NOT NULL, meta TEXT NOT NULL);
+                 CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE log(chat_id TEXT NOT NULL, seq INTEGER NOT NULL, entry TEXT NOT NULL, PRIMARY KEY(chat_id, seq));
+                 CREATE TABLE history(chat_id TEXT NOT NULL, n INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY(chat_id, n));
+                 PRAGMA user_version = 0;",
+            )
+            .unwrap();
+            let rows = [
+                (
+                    "c1",
+                    saved(
+                        r#"{"id":"alex","role":"owner"},{"id":"bo","role":"member"},{"id":"ada","role":"admin"}"#,
+                        r#"{"id":"mate:ada","kind":"agent","name":"Ada"},{"id":"claude","kind":"agent","name":"Claude"},{"id":"nope","kind":"bot"}"#,
+                    ),
+                ),
+                (
+                    "c2",
+                    saved(
+                        r#"{"id":"sam","role":"owner"},{"id":"pat","role":"vip"}"#,
+                        "",
+                    ),
+                ),
+                ("c3", "not json".into()),
+            ];
+            for (id, body) in rows {
+                c.execute(
+                    "INSERT INTO chats(chat_id, role, saved, meta) VALUES(?1, 'host', ?2, '{}')",
+                    params![id, body],
+                )
+                .unwrap();
+            }
+        }
+        let db = PeerDb::open(&path).unwrap();
+        let version: i64 = db
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 1, "opening the old file brings it to this schema");
+        let store = sequence_core::Store::memory_db().unwrap();
+        assert_eq!(db.import_into_rooms(&store).unwrap(), 3);
+        assert_eq!(db.import_into_rooms(&store).unwrap(), 0);
+
+        let room = |id: &str| {
+            let uid = sequence_core::rooms::peer_chat_room_uid(id);
+            store.room_by_uid(&uid).unwrap().expect(id)
+        };
+        assert_eq!(room("c1").kind, sequence_core::ids::RoomKind::Channel);
+        assert_eq!(room("c1").thread_id, None);
+        let members = |id: &str| store.room_member_rows(&room(id).room_uid).unwrap();
+        let c1 = members("c1");
+        assert_eq!(c1.len(), 5);
+        assert_eq!(
+            c1.iter().find(|m| m.member_id == "alex").unwrap().role,
+            "owner"
+        );
+        assert_eq!(
+            c1.iter().find(|m| m.member_id == "bo").unwrap().role,
+            "member"
+        );
+        assert_eq!(
+            c1.iter().find(|m| m.member_id == "ada").unwrap().role,
+            "member"
+        );
+        assert_eq!(
+            c1.iter()
+                .find(|m| m.member_id == "mate:ada")
+                .unwrap()
+                .member_kind,
+            "pilot"
+        );
+        assert_eq!(
+            c1.iter()
+                .find(|m| m.member_id == "claude")
+                .unwrap()
+                .member_kind,
+            "agent"
+        );
+        assert!(c1.iter().all(|m| m.member_id != "nope"));
+        let c2 = members("c2");
+        assert_eq!(c2.len(), 2);
+        assert_eq!(
+            c2.iter().find(|m| m.member_id == "sam").unwrap().role,
+            "owner"
+        );
+        assert_eq!(
+            c2.iter().find(|m| m.member_id == "pat").unwrap().role,
+            "guest"
+        );
+        assert!(members("c3").is_empty());
+        assert_eq!(db.import_into_rooms(&store).unwrap(), 0);
+        assert_eq!(members("c1").len(), 5);
+        assert_eq!(members("c2").len(), 2);
+        drop(db);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

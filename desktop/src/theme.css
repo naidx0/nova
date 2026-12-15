@@ -1,0 +1,4249 @@
+@import "tailwindcss";
+@font-face {
+  font-weight: 100 900;
+  font-style: normal;
+  font-family: Geist;
+  font-display: block;
+  src: url("./fonts/Geist.ttf") format("truetype");
+}
+@font-face {
+  font-weight: 100 900;
+  font-style: normal;
+  font-family: "Geist Mono";
+  font-display: block;
+  src: url("./fonts/GeistMono.ttf") format("truetype");
+}
+:root {
+  --sans: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  --default-font-family: var(--sans);
+  --default-mono-font-family: var(--mono);
+  --pop: #ffffff;
+  --pop-shadow: 0 10px 32px rgba(0, 0, 0, 0.1), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --bg: #ffffff;
+  --bg2: #f7f7f7;
+  --s1: #f3f3f3;
+  --s2: #eaeaea;
+  --s3: #dfdfdf;
+  --line: rgba(0, 0, 0, 0.07);
+  --line2: rgba(0, 0, 0, 0.13);
+  --t1: #141414;
+  --t2: #525252;
+  --t3: #6e6e6e;
+  --sky: #6e56cf;
+  --skyw: rgba(110, 86, 207, 0.09);
+  --onsky: #ffffff;
+  --sel: #ececec;
+  --hov: #f3f3f3;
+  --live: rgba(20, 20, 20, 0.03);
+  --plan: #6e56cf;
+  --planw: rgba(110, 86, 207, 0.1);
+  --add: #1fb85c;
+  --add-text: #13753c;
+  --del: #f2452e;
+  --del-text: #c4311f;
+  --ok: #16794a;
+  --bad: #c4291a;
+  --ok18: #13753c;
+  --bad18: #c4311f;
+  --warn: #c2410c;
+  --okw: rgba(22, 121, 74, 0.1);
+  --badw: rgba(196, 41, 26, 0.09);
+  --u0: #c2603f;
+  --u1: #6e6e6e;
+  --u2: #27408f;
+  --card18: #f9f9f9;
+  --thumb18: #ffffff;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  --r-win: 14px;
+  --r-cz: 14px;
+  --r-card: 12px;
+  --r-row: 8px;
+  --r-ctl: 8px;
+  --r-sm: 6px;
+  --r-xs: 4px;
+  --pill: 999px;
+  --f11: 11px;
+  --f12: 12px;
+  --f13: 13px;
+  --f14: 14px;
+  --fast: 120ms;
+  --med: 200ms;
+  --t-hover: 120ms;
+  --t-menu: 160ms;
+  --t-fold: 220ms;
+  --t-panel: 200ms;
+  --t-snap: 380ms;
+  --t-out: 100ms;
+  --t-sheet: 240ms;
+  --t-press: 60ms;
+  --t-spin: 560ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Springs as linear() curves, sampled from the spring itself: --spring is Motion's spring at bounce 0.28 (it
+     overshoots 4% once and settles), --soft the critically damped spring (no overshoot). Both end at rest, so the
+     transition's own duration is the spring's settle time. Exits never ease in. */
+  --spring: linear(0, 0.068, 0.223, 0.405, 0.581, 0.73, 0.847, 0.931, 0.986, 1.018, 1.034, 1.038, 1.036, 1.03, 1.023,
+    1.017, 1.011, 1.006, 1.003, 1.001, 0.999, 0.999, 1);
+  --easeout: cubic-bezier(0, 0, 0.58, 1);
+  --soft: linear(0, 0.066, 0.204, 0.357, 0.498, 0.618, 0.715, 0.79, 0.847, 0.889, 0.921, 0.944, 0.96, 0.972, 0.98,
+    0.986, 0.99, 0.993, 0.995, 0.997, 0.998, 0.998, 1);
+  --glide: cubic-bezier(0.42, 0, 0.58, 1);
+  --drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --t-drawer: 420ms;
+  --linear: linear;
+  --lw: 304px;
+  --cw: 800px;
+  --pw: 456px;
+  --term-size: 13px;
+  --avatar-bg: #1b172a;
+  --avatar-mid: #6e56cf;
+  --avatar-hi: #d9d3f3;
+  --quiet: #5c5c5c;
+  /* Project mark tones (icons.tsx `tones`): ten accents, distinct in hue and even in weight on a white sidebar. */
+  --mark-slate: #56677d;
+  --mark-azure: #2563d9;
+  --mark-indigo: #4f46e5;
+  --mark-violet: #8b45c9;
+  --mark-rose: #d13a6a;
+  --mark-ember: #d4541f;
+  --mark-amber: #b07d06;
+  --mark-moss: #4f8a24;
+  --mark-jade: #0f8f6b;
+  --mark-cyan: #0b84a5;
+  /* Inline visuals' series colours (genui.tsx hands them to each frame), resolved per theme. */
+  --chart-1: var(--plan);
+  --chart-2: var(--u2);
+  --chart-3: var(--u0);
+  --chart-4: var(--u1);
+  --chart-5: var(--mark-jade);
+  --chart-6: var(--mark-cyan);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #141414;
+  --bg2: #0e0e0e;
+  --s1: #1f1f1f;
+  --s2: #262626;
+  --s3: #303030;
+  --line: rgba(255, 255, 255, 0.07);
+  --line2: rgba(255, 255, 255, 0.13);
+  --t1: #f5f5f5;
+  --t2: #b0b0b0;
+  --t3: #878787;
+  --sky: #a594ff;
+  --skyw: rgba(165, 148, 255, 0.13);
+  --onsky: #0e0e0e;
+  --sel: #242424;
+  --hov: #1b1b1b;
+  --live: rgba(245, 245, 245, 0.035);
+  --plan: #a594ff;
+  --planw: rgba(165, 148, 255, 0.15);
+  --add: #1fb85c;
+  --add-text: #1fb85c;
+  --del: #f2452e;
+  --del-text: #ff6b57;
+  --ok: #4ade80;
+  --bad: #ff7a66;
+  --ok18: #1fb85c;
+  --bad18: #ff6b57;
+  --warn: #fb923c;
+  --okw: rgba(74, 222, 128, 0.13);
+  --badw: rgba(255, 122, 102, 0.13);
+  --u0: #d97757;
+  --u1: #8e8e93;
+  --u2: #6f86d9;
+  --card18: #1a1a1a;
+  --thumb18: #f5f5f5;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --quiet: #a8a8a8;
+  --pop: #141414;
+  --pop-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --mark-slate: #98a8bd;
+  --mark-azure: #6ea4ff;
+  --mark-indigo: #8f8cff;
+  --mark-violet: #bf8cf5;
+  --mark-rose: #f27aa0;
+  --mark-ember: #f48a5c;
+  --mark-amber: #e6b43c;
+  --mark-moss: #93c75e;
+  --mark-jade: #48cfa4;
+  --mark-cyan: #4cc4e3;
+  color-scheme: dark;
+}
+html,
+body,
+button,
+input,
+select,
+textarea,
+kbd {
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+body {
+  font: 400 var(--f13)/1.5 var(--sans);
+  background: var(--bg);
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+/* Scrollbars stay out of sight until the pointer is over the thing that
+   scrolls: a 6px pill on a clear track, never an OS gutter. The webkit
+   pseudo-elements only apply while scrollbar-width and scrollbar-color are unset. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: var(--pill);
+}
+:hover::-webkit-scrollbar-thumb {
+  background: var(--line2);
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--t3) 55%, transparent);
+}
+button,
+select,
+.pill,
+.line,
+.line > span,
+header,
+.filehead,
+.tabs,
+.metrics,
+.profile,
+.setup,
+.working,
+.threadRow,
+.seg,
+.metrics > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+button,
+select,
+.pill {
+  min-height: 30px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: var(--r-ctl);
+  font-weight: 500;
+  color: var(--t2);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--t-hover) var(--easeout),
+    color var(--t-hover) var(--easeout),
+    box-shadow var(--t-hover) var(--easeout),
+    transform var(--t-hover) var(--easeout);
+}
+button:not(:disabled):hover {
+  background: var(--s1);
+  color: var(--t1);
+}
+button[aria-pressed="true"] {
+  background: var(--s2);
+  color: var(--t1);
+}
+button:disabled {
+  cursor: default;
+  color: var(--quiet);
+}
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 1.5px solid var(--plan);
+  outline-offset: 2px;
+}
+button.primary,
+button.primary:hover {
+  background: var(--t1);
+  color: var(--bg);
+  padding: 6px 13px;
+  border-radius: 20px;
+}
+button.primary:disabled {
+  background: var(--s2);
+  color: var(--quiet);
+}
+button.send {
+  padding: 7px;
+  border-radius: 50%;
+}
+button.primary:not(:disabled):active,
+button.send:not(:disabled):active,
+.composeBar button:not(:disabled):active,
+header .tb:not(:disabled):active,
+.ptab:not(:disabled):active,
+.seg button:not(:disabled):active,
+.steps .head:not(:disabled):active,
+.pill:not(:disabled):active,
+.tile:active {
+  transform: scale(0.96);
+  transition-duration: var(--t-press);
+}
+/* Refresh turns once per click. It jumps to -360deg on press, which looks the
+   same, and springs home on release. Keyed on the glyph so every refresh gets it. */
+button:has(> svg > path[d^="M224,48V96"]) > svg {
+  transition: transform var(--t-spin) var(--soft);
+}
+button:not(:disabled):active:has(> svg > path[d^="M224,48V96"]) > svg {
+  transform: rotate(-360deg);
+  transition-duration: 0s;
+}
+select,
+.pill {
+  background: var(--s1);
+  border-radius: 18px;
+  padding-inline: 12px;
+  font-size: var(--f12);
+  line-height: 1.4;
+}
+select {
+  border: 1px solid var(--line);
+}
+input:not(
+  [type="checkbox"],
+  [type="radio"],
+  [type="range"],
+  .xterm-helper-textarea
+),
+.dialog textarea {
+  display: block;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-ctl);
+  padding: 9px 12px;
+  background: var(--bg);
+  color: var(--t1);
+}
+label {
+  font-weight: 500;
+}
+svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+h1 {
+  font-size: 26px;
+  line-height: 1.25;
+  font-weight: 550;
+  letter-spacing: -0.04em;
+}
+h2 {
+  font-size: 19px;
+  font-weight: 550;
+  letter-spacing: -0.025em;
+}
+h3 {
+  font-size: var(--f14);
+  font-weight: 550;
+  margin: 28px 0 12px;
+}
+h4 {
+  font-size: var(--f12);
+  font-weight: 500;
+  color: var(--quiet);
+  margin: 20px 8px 6px;
+}
+b,
+strong {
+  font-weight: 600;
+}
+p,
+.muted {
+  color: var(--quiet);
+}
+code,
+pre,
+.console {
+  font-family: var(--mono);
+  font-size: var(--f12);
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wide {
+  width: 100%;
+  min-height: 32px;
+  text-align: left;
+}
+.line {
+  justify-content: space-between;
+  min-height: 40px;
+}
+.scroll {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  flex: 1;
+}
+.shell,
+main,
+.sidebar,
+.rail,
+.chat,
+.bench,
+.picker {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.shell {
+  height: 100dvh;
+}
+/* The resizable panes (react-resizable-panels): the sidebar beside the main column, and the chat beside Tools. Each
+   pane is a flex column that fills its panel; the panel groups size themselves, so their own 100% sizes give way to
+   the flex layout they sit in. */
+.split {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto !important;
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.pane.center {
+  position: relative;
+  flex-direction: row;
+}
+/* A pane's content sits in a host node portalled into it (main.tsx Slot); neither box draws, so the content lays out
+   as the pane's own children. */
+.slot {
+  display: contents;
+}
+/* The first paint, before the panes library loads: the same panes in plain flex at the same widths. */
+.split[data-plain],
+.workspace[data-plain] {
+  display: flex;
+}
+.split[data-plain] > .side {
+  flex: none;
+  width: var(--side);
+}
+.split[data-plain] > .grow,
+.workspace[data-plain] > .grow {
+  flex: 1;
+}
+.workspace[data-plain] > .half {
+  flex: none;
+  width: 50%;
+}
+/* A pane's edge: a 1px rule, with a hit area the library widens to 10px. */
+.edge {
+  position: relative;
+  z-index: 4;
+  flex: none;
+  width: 1px;
+  background: var(--line);
+  outline: none;
+  transition: background-color var(--t-hover) var(--easeout);
+}
+.edge:is([data-separator="hover"], [data-separator="active"], [data-separator="focus"]) {
+  background: var(--line2);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .split[data-snapping]:not([data-resizing]) > [data-panel] {
+    transition: flex-grow var(--t-snap) var(--soft);
+  }
+}
+main,
+.chat,
+.sidebar,
+.rail,
+.bench,
+.picker {
+  flex-direction: column;
+}
+main,
+.chat,
+.workspace {
+  flex: 1;
+}
+.rail,
+.sidebar {
+  flex: none;
+  background: var(--bg2);
+  border-right: 1px solid var(--line);
+  user-select: none;
+}
+.sidebar {
+  flex: 1;
+  border-right: 0;
+}
+.rail {
+  position: relative;
+  width: 52px;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 0 12px;
+}
+.rail button {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  justify-content: center;
+  padding: 0;
+  color: var(--t3);
+}
+.rail button[aria-pressed="true"] {
+  color: var(--t1);
+}
+.rail button.identity {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  margin-bottom: 10px;
+  border-radius: var(--r-ctl);
+  background: var(--t1);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+.rail button.identity:not(:disabled):hover {
+  background: var(--t1);
+  color: var(--bg);
+  opacity: 0.88;
+}
+.rail .rail-sep {
+  width: 20px;
+  height: 1px;
+  background: var(--line2);
+  margin: 6px 0;
+}
+.rail svg {
+  width: 20px;
+  height: 20px;
+}
+.rail .avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  outline: 1px solid var(--line2);
+}
+.count {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  background: var(--plan);
+  color: var(--onsky);
+  border-radius: var(--pill);
+  min-width: 16px;
+  padding: 0 4px;
+  font: 600 10px/16px var(--sans);
+}
+.rail .usageMeter {
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+}
+.rail .usageMeter .tooltip {
+  display: none;
+  position: absolute;
+  left: 50px;
+  right: auto;
+  top: auto;
+  bottom: -4px;
+  z-index: 80;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 10px 12px;
+  color: var(--t1);
+  font-size: 12px;
+  line-height: 1.75;
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
+  transform-origin: left bottom;
+}
+.usageMeter .tooltip > span {
+  display: block;
+}
+.usageMeter .tooltip > span:empty {
+  height: 8px;
+}
+.usageMeter .tooltip > span:first-child,
+.usageMeter .tooltip > span:empty + span {
+  font-weight: 500;
+  color: var(--t2);
+}
+/* The rail's usage card (main.tsx) replaces the meter's own text tooltip, which stays for assistive tech only. */
+.rail .usageMeter .tooltip {
+  display: none !important;
+}
+.usageDock {
+  position: relative;
+}
+.menu.usagePop {
+  left: 46px;
+  right: auto;
+  top: auto;
+  bottom: -6px;
+  z-index: 80;
+  width: 296px;
+  max-height: min(560px, 80vh);
+  transform-origin: left bottom;
+  animation-name: side;
+}
+.menu.usageMenu {
+  width: 300px;
+  max-height: min(460px, 60vh);
+}
+.usageAccount {
+  padding: 4px 8px 10px;
+}
+.usageAccount + .usageAccount {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.usageWho {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 8px;
+  font-size: var(--f13);
+}
+.usageWho b {
+  flex: none;
+  font-weight: 600;
+}
+.usageWho span {
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.usageNone {
+  padding: 8px;
+}
+/* A window: its name and percent, a bar with a tick at even pace, when it resets. */
+.gauge + .gauge {
+  margin-top: 10px;
+}
+.gaugeLine {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.gaugeLine b {
+  font-weight: 500;
+  color: var(--t1);
+}
+.gaugeBar {
+  position: relative;
+  height: 6px;
+  margin: 5px 0 4px;
+  border-radius: var(--pill);
+  background: var(--s2);
+}
+.gaugeBar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--t1);
+  transition: width var(--t-panel) var(--soft);
+}
+.gauge[data-ahead] .gaugeBar > i {
+  background: var(--warn);
+}
+.gaugeBar .pace {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--t3);
+  box-shadow: 0 0 0 1.5px var(--pop);
+}
+.gauge small {
+  font-size: 11px;
+  color: var(--t3);
+}
+.menu .usageOpen {
+  min-height: 34px;
+  margin-top: 4px;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+}
+.sidebar {
+  position: relative;
+  padding: 0 10px 10px;
+}
+.sidebar > .line {
+  height: 48px;
+  padding-left: 8px;
+  gap: 0;
+  flex: none;
+  margin-bottom: 10px;
+}
+.sidebar > .line b {
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.sidebar > .line button,
+.workspaceList .line button {
+  color: var(--t3);
+  padding: 6px;
+}
+.empty,
+.workspaceList p {
+  padding: 12px 10px;
+}
+.workspaceList p {
+  padding-block: 0;
+  color: var(--t3);
+  font-size: 12px;
+}
+.workspaceList .line {
+  margin-top: 12px;
+}
+.workspaceList h4 {
+  margin: 0 8px;
+  color: var(--t1);
+}
+.shelves section {
+  margin-bottom: 16px;
+}
+.settled {
+  max-height: 42%;
+  overflow: auto;
+  flex: none;
+}
+.shelf {
+  width: 100%;
+  color: var(--t2);
+  font-size: 11.5px;
+  margin-bottom: 4px;
+}
+.shelf i {
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
+.shelf svg,
+.rowMeta svg {
+  height: 13px;
+  width: 13px;
+}
+.rowMeta .spin {
+  height: 14px;
+  width: 14px;
+}
+.shelf[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+/* Thread rows, Round 18: a quiet card at rest (no outline, no box), s1 under
+   the pointer, s2 when open. Each row carries its own surface in --row so the
+   floating actions fade into whatever the row is wearing. */
+.threadRow {
+  --row: var(--bg2);
+  position: relative;
+  border-radius: var(--r-row);
+  margin-bottom: 2px;
+  transition: background-color var(--t-hover) var(--easeout);
+}
+.threadRow[data-leaving] {
+  pointer-events: none;
+}
+.threadRow:is(:hover, :focus-within) {
+  --row: var(--hov);
+  background: var(--row);
+}
+.threadRow[data-current="true"] {
+  --row: var(--sel);
+  background: var(--row);
+}
+.threadRow .threadLink {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  align-items: stretch;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 10px;
+  text-align: left;
+  font-weight: 400;
+  color: var(--t2);
+  border-radius: var(--r-row);
+  background: none;
+  outline: none;
+}
+.threadRow .threadLink:not(:disabled):hover {
+  background: none;
+}
+.threadRow .threadLink:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--plan);
+}
+.rowTitle {
+  font-size: 13.5px;
+  line-height: 20px;
+}
+.threadRow:is([data-current="true"], :has(.Working, .NeedsYou)) .rowTitle {
+  color: var(--t1);
+  font-weight: 500;
+}
+.rowMeta,
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 17.25px;
+  font-weight: 400;
+  color: var(--t3);
+}
+.rowMeta {
+  height: 18px;
+  gap: 10px;
+  font-size: var(--f12);
+  line-height: 18px;
+  overflow: hidden;
+}
+.rowMeta:first-child {
+  gap: 12px;
+}
+.status svg {
+  width: 14px;
+  height: 14px;
+}
+.status {
+  gap: 5px;
+  font-weight: 500;
+}
+.status.Working {
+  color: var(--t1);
+}
+.threadRow .pin {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 1px 1px 1px 20px;
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: linear-gradient(90deg, transparent, var(--row) 18px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--easeout);
+}
+.threadRow:is(:hover, :focus-within) .pin {
+  opacity: 1;
+  pointer-events: auto;
+}
+.threadRow .pin button {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  color: var(--t3);
+  transform: translateX(4px);
+  transition:
+    transform 200ms var(--soft),
+    background-color var(--t-hover) var(--easeout),
+    color var(--t-hover) var(--easeout);
+}
+.threadRow .pin button:nth-child(2) { transition-delay: 20ms, 0s, 0s; }
+.threadRow .pin button:nth-child(3) { transition-delay: 40ms, 0s, 0s; }
+.threadRow .pin button:nth-child(4) { transition-delay: 60ms, 0s, 0s; }
+.threadRow:is(:hover, :focus-within) .pin button {
+  transform: none;
+}
+.threadRow .pin button:not(:disabled):hover {
+  background: var(--s2);
+  color: var(--t1);
+}
+.threadRow[data-current="true"] .pin button:not(:disabled):hover {
+  background: var(--s3);
+}
+.threadRow .pin button:not(:disabled):active {
+  transform: scale(0.92);
+  transition-duration: var(--t-press);
+}
+.threadRow .pin svg {
+  width: 16px;
+  height: 16px;
+}
+/* A project's mark before its name: a thin-stroke geometric mark in its tone, which opens a picker of tones and
+   marks. A closed outline tints its face; a node is solid. */
+.projectMark {
+  color: var(--mark, var(--t2));
+  width: 14px;
+  height: 14px;
+  flex: none;
+  stroke-width: 1.4;
+}
+.projectMark .face {
+  fill: currentColor;
+  fill-opacity: 0.18;
+}
+.projectMark .core {
+  fill: currentColor;
+  stroke: none;
+}
+.threadRow .markPick {
+  position: absolute;
+  top: 9px;
+  left: 6px;
+  z-index: 1;
+  width: 20px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--r-xs);
+}
+.threadRow .threadLink .rowMeta:first-child {
+  padding-left: 16px;
+}
+/* Ten tones in one row and sixteen marks in two rows of eight, each grid filling the same width edge to edge. */
+.menu.markMenu {
+  top: 30px;
+  bottom: auto;
+  left: 4px;
+  min-width: 0;
+  width: min(276px, calc(100% - 8px));
+  transform-origin: left top;
+}
+.markGrid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px 6px 8px;
+}
+.markGrid[aria-label="Tone"] {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+.markGrid button {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  aspect-ratio: 1;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--r-sm);
+}
+.markGrid .projectMark {
+  width: 16px;
+  height: 16px;
+}
+.markGrid i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 12%, transparent);
+}
+.markGrid [aria-checked="true"] {
+  background: var(--s1);
+  box-shadow: inset 0 0 0 1.5px var(--t1);
+}
+.projectGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.NeedsYou,
+.color0 {
+  color: var(--plan);
+}
+.green,
+.Done,
+.color1 {
+  color: var(--add-text);
+}
+.red,
+.Failed {
+  color: var(--del-text);
+}
+.color2 {
+  color: var(--u0);
+}
+header,
+.sidebar > .line {
+  -webkit-app-region: drag;
+}
+header button,
+.sidebar button {
+  -webkit-app-region: no-drag;
+}
+header {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 152px 0 12px;
+  user-select: none;
+}
+header button {
+  color: var(--t3);
+}
+header .tb {
+  min-height: 28px;
+  height: 28px;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: var(--t2);
+}
+header .tb svg {
+  width: 15px;
+  height: 15px;
+}
+header .tb[aria-pressed="true"] {
+  background: var(--s1);
+  color: var(--t1);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.workspace {
+  flex: 1;
+  min-height: 0;
+  height: auto !important;
+}
+.chat {
+  padding: 0 28px 10px;
+  container-type: inline-size;
+}
+.measure {
+  width: 100%;
+  max-width: 744px;
+  margin-inline: auto;
+}
+.chat.new {
+  overflow: auto;
+  padding-block: 20px 28px;
+  justify-content: safe center;
+}
+.new .measure {
+  max-width: 620px;
+}
+.welcome {
+  text-align: center;
+  margin-bottom: 22px;
+}
+.welcome .mark svg {
+  width: 46px;
+  height: 46px;
+  margin: 0 auto 18px;
+}
+.welcome h1 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  margin-bottom: 6px;
+}
+.welcome p {
+  font-size: 13.5px;
+  color: var(--t3);
+}
+/* Where a new thread runs, on one centred line: repo, computer, worktree, split by hairlines. */
+.setup {
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.setup > i {
+  width: 1px;
+  height: 14px;
+  flex: none;
+  background: var(--line2);
+}
+.setup button {
+  min-width: 0;
+  max-width: 34%;
+  height: 30px;
+  min-height: 30px;
+  gap: 7px;
+  padding-inline: 10px;
+  border-radius: var(--pill);
+  font: 450 12.5px/1.5 var(--sans);
+  color: var(--t2);
+}
+.setup button:not(:disabled):hover,
+.setup button[aria-expanded="true"] {
+  background: var(--s1);
+  color: var(--t1);
+}
+.setup button[aria-pressed="true"] {
+  color: var(--t1);
+}
+.setup .toggle {
+  position: relative;
+  width: 24px;
+  height: 14px;
+  flex: none;
+  border-radius: var(--pill);
+  background: var(--s3);
+  transition: background-color var(--t-hover) var(--easeout);
+}
+.setup .toggle::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bg);
+  transition: transform var(--t-menu) var(--spring);
+}
+.setup [aria-pressed="true"] .toggle {
+  background: var(--t1);
+}
+.setup [aria-pressed="true"] .toggle::after {
+  transform: translateX(10px);
+}
+.setup svg,
+.model svg {
+  width: 14px;
+  height: 14px;
+}
+.setup svg + svg {
+  width: 12px;
+}
+.composerArea {
+  position: relative;
+  /* How far the composer's buttons sit in from its edge; the strip under it keeps the same inset. */
+  --cz-in: 7px;
+}
+.new .composerArea {
+  --cz-in: 8px;
+}
+.composer {
+  background: var(--bg);
+  border-radius: 16px;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.03);
+  transition: box-shadow var(--t-hover) ease-out;
+}
+[data-theme="dark"] .composer {
+  background: #181818;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.composer:focus-within {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.26);
+}
+[data-theme="dark"] .composer:focus-within {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.composer textarea {
+  display: block;
+  resize: none;
+  outline: none;
+  font: 400 14px/1.5 var(--sans);
+  padding: 15px 18px 2px;
+  width: 100%;
+  min-height: 52px;
+  max-height: 22vh;
+  field-sizing: content;
+}
+textarea::placeholder,
+input::placeholder {
+  color: var(--t3);
+}
+.composeBar {
+  display: flex;
+  align-items: center;
+  height: 46px;
+  padding: 0 var(--cz-in);
+  gap: 6px;
+}
+.composeBar .add,
+.composeBar .send {
+  border-radius: 50%;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+  flex: none;
+}
+.composeBar .add,
+.model {
+  background: var(--s1);
+}
+.composeBar .add:not(:disabled):hover,
+.model:not(:disabled):hover,
+.composeBar .add[aria-expanded="true"],
+.model[aria-expanded="true"] {
+  background: var(--s2);
+}
+.composeBar .add svg {
+  transition: transform var(--t-menu) var(--soft);
+}
+.composeBar .add[aria-expanded="true"] svg {
+  transform: rotate(45deg);
+}
+.composeBar .send:disabled {
+  background: var(--t1);
+  color: var(--bg);
+  opacity: 0.85;
+}
+.model {
+  color: var(--t1);
+  gap: 5px;
+  padding: 0 10px 0 12px;
+  font-size: 13px;
+  border-radius: var(--pill);
+  max-width: calc(100% - 80px);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.model span,
+.starters span {
+  color: var(--t2);
+  font-weight: 400;
+}
+/* The strip under the composer, 6px below it. Its items pad by the composer's own inset, so the branch glyph starts
+   under the + button's edge and the last figure ends over the send button's. */
+footer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  margin-top: 6px;
+  padding: 0;
+  color: var(--t3);
+  font-size: 11.5px;
+}
+footer > :is(button, .context) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  padding: 0 var(--cz-in);
+  min-height: 22px;
+  height: 22px;
+  color: var(--t3);
+  font-size: 11.5px;
+  font-weight: 400;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+footer svg {
+  width: 13px;
+  height: 13px;
+}
+footer .branch {
+  font: 11px var(--mono);
+}
+footer .branch:not(:disabled):hover {
+  background: var(--s1);
+  color: var(--t1);
+}
+footer .branch:disabled {
+  color: var(--t3);
+}
+footer .footMeters,
+footer .context {
+  color: var(--t3);
+  border-radius: var(--pill);
+  flex: none;
+}
+footer .footMeters:not(:disabled):hover,
+footer .footMeters[data-trigger]:focus-visible {
+  background: var(--s1);
+  color: var(--t1);
+}
+footer .meter,
+.rail .meter {
+  display: grid;
+  grid-template-columns: repeat(9, 3px);
+  gap: 1px;
+}
+footer .meter i,
+.rail .meter i {
+  width: 3px;
+  height: 7px;
+  background: var(--s3);
+  mask: linear-gradient(
+    currentColor 3px,
+    transparent 3px 4px,
+    currentColor 4px
+  );
+}
+footer .footMeters .on,
+.rail .meter .on {
+  background: var(--warn);
+}
+footer .context .on {
+  background: var(--t2);
+}
+@container (max-width:420px) {
+  footer > :is(button, .context) {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+  footer > :first-child {
+    padding-left: var(--cz-in);
+  }
+  footer > :last-child {
+    padding-right: var(--cz-in);
+  }
+  footer .footMeters span:not(.meter),
+  footer .branch .truncate {
+    display: none;
+  }
+}
+@container (max-width:310px) {
+  footer {
+    height: auto;
+    flex-wrap: wrap;
+  }
+  .model span {
+    display: none;
+  }
+}
+.starters {
+  margin: 8px 0 0;
+  display: grid;
+  gap: 0;
+}
+.starters button {
+  height: 34px;
+  color: var(--t1);
+  white-space: nowrap;
+  gap: 8px;
+  min-width: 0;
+}
+.starters svg {
+  color: var(--t3);
+}
+.starters span {
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.starters button + button {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.chat:not(.new) .composer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: end;
+  column-gap: 6px;
+  padding: var(--cz-in);
+  border-radius: 22px;
+}
+.chat:not(.new) .composeBar {
+  display: contents;
+}
+.chat:not(.new) .composeBar > .grow {
+  display: none;
+}
+.chat:not(.new) .composer textarea {
+  grid-area: 1 / 2;
+  min-height: 30px;
+  padding: 4px;
+}
+.chat:not(.new) .add { grid-area: 1 / 1; }
+.chat:not(.new) .task { grid-area: 1 / 3; }
+.chat:not(.new) .model { grid-area: 1 / 4; }
+.chat:not(.new) .send { grid-area: 1 / 5; }
+.chat:not(.new) .model,
+.chat:not(.new) .task {
+  max-width: 26cqi;
+  padding-inline: 8px;
+  font-size: var(--f12);
+  background: transparent;
+  border-radius: var(--pill);
+  gap: 5px;
+}
+.chat:not(.new) .model b {
+  font-weight: 500;
+}
+.chat:not(.new) .task[aria-pressed="true"] {
+  background: var(--planw);
+  color: var(--plan);
+}
+.chat:not(.new) .task svg {
+  width: 14px;
+  height: 14px;
+}
+.conversation .pilotModels {
+  right: 40px;
+  transform-origin: right bottom;
+}
+.chat:not(.new) .send:disabled {
+  background: var(--s2);
+  color: var(--quiet);
+}
+.conversation .transcript {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 24px;
+}
+.conversation .transcript .measure {
+  margin-top: auto;
+}
+.conversation .prompt,
+.conversation article {
+  width: fit-content;
+  max-width: 80%;
+  padding: 8px 12px;
+  font-size: var(--f14);
+  line-height: 1.5;
+}
+.conversation .prompt {
+  margin-block: 16px;
+  border-radius: 18px 18px 6px 18px;
+  background: var(--planw);
+}
+.conversation article {
+  margin: 4px 0;
+  background: var(--s1);
+  border-radius: 6px 18px 18px;
+}
+.conversation article > :last-child {
+  margin-bottom: 0;
+}
+@container (max-width: 500px) {
+  .chat:not(.new) .composer {
+    grid-template-columns: auto 1fr auto auto;
+  }
+  .chat:not(.new) .composer textarea { grid-area: 1 / 1 / 2 / -1; padding-inline: 10px; }
+  .chat:not(.new) .add { grid-area: 2 / 1; }
+  .chat:not(.new) .task { grid-area: 2 / 2; justify-self: start; }
+  .chat:not(.new) .model { grid-area: 2 / 3; max-width: 40cqi; }
+  .chat:not(.new) .send { grid-area: 2 / 4; }
+}
+/* Both gutters stay reserved so the column, and the composer under it, stay
+   centred whether or not the scrollbar shows. It reaches 6px further out than
+   its padding, past the gutters, so the column is exactly the composer's width. */
+.transcript {
+  margin-inline: -18px;
+  padding: 28px 12px 48px;
+  overflow-anchor: none;
+  user-select: text;
+  scrollbar-gutter: stable both-edges;
+  /* The column fades out at both edges instead of being cut by them. */
+  mask-image: linear-gradient(transparent, currentColor 28px, currentColor calc(100% - 44px), transparent);
+}
+/* No resting scrollbar beside the conversation: a faint thumb shows only while it scrolls. */
+.transcript:hover::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.transcript[data-scrolling]::-webkit-scrollbar-thumb {
+  background: var(--line2);
+}
+.author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 14px 0 4px;
+  font-size: var(--f12);
+  font-weight: 500;
+  color: var(--t2);
+}
+.author > svg,
+.author > img {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.prompt {
+  background: var(--s1);
+  padding: 10px 14px;
+  margin: 12px 0 20px auto;
+  border-radius: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--f14);
+  width: fit-content;
+  max-width: 90%;
+}
+article {
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  padding-bottom: 16px;
+}
+article p {
+  color: inherit;
+  margin-bottom: 12px;
+}
+article li p {
+  margin: 0;
+}
+article ul,
+article ol {
+  padding-left: 24px;
+  list-style: disc;
+  margin-bottom: 14px;
+}
+article ol {
+  list-style: decimal;
+}
+article table {
+  display: block;
+  overflow: auto;
+  margin: 16px 0;
+  width: max-content;
+  max-width: 100%;
+  border-collapse: collapse;
+}
+article th,
+article td {
+  border: 1px solid var(--line2);
+  padding: 6px 12px;
+}
+article h1,
+article h2,
+article h3 {
+  margin: 12px 0;
+  font-size: 17px;
+}
+article a {
+  color: var(--plan);
+  text-decoration: underline;
+}
+code,
+.code {
+  background: var(--s1);
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+/* Inline code is a quiet chip; a block is a recessed well with a hairline edge, a step below the page in both
+   themes, so code reads as its own surface without a heavy box. */
+article :not(pre) > code {
+  padding: 1px 5px;
+  font-size: 0.86em;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.code {
+  margin: 14px 0;
+  padding: 14px 16px;
+  position: relative;
+  border-radius: var(--r-card);
+  background: var(--bg2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.code button {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  background: var(--bg2);
+  color: var(--t3);
+}
+.code pre {
+  white-space: pre;
+  overflow: auto;
+  padding-right: 32px;
+  font: 12.5px/1.6 var(--mono);
+}
+/* Dark: body copy sits a step under full ink so bold words, headings and code stand forward of it. */
+[data-theme="dark"] article {
+  color: color-mix(in srgb, var(--t1) 86%, var(--bg));
+}
+[data-theme="dark"] article :is(strong, b, h1, h2, h3, code) {
+  color: var(--t1);
+}
+[data-theme="dark"] .prompt {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.code pre code {
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+/* The run, Round 18: one line when done; while live, older steps fold under a
+   count, the last stays, and the one line happening now shimmers. */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 12px;
+}
+.steps .head,
+.steps .step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 8px 0 4px;
+  margin-left: -4px;
+  border-radius: var(--r-sm);
+  font-size: var(--f13);
+  font-weight: 450;
+  line-height: 1.4;
+  color: var(--t2);
+  text-align: left;
+}
+.steps .head {
+  align-self: flex-start;
+  max-width: calc(100% + 4px);
+  color: var(--t2);
+}
+.steps :is(.head, button.step):not(:disabled):hover,
+.steps .head[aria-expanded="true"] {
+  background: var(--s1);
+  color: var(--t1);
+}
+.steps .tally {
+  font-weight: 400;
+  color: var(--t3);
+}
+.steps .head:hover .tally {
+  color: var(--t2);
+}
+.steps .caret {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--t3);
+  transition: transform var(--t-fold) var(--soft);
+}
+.steps [aria-expanded="true"] > .caret {
+  transform: rotate(90deg);
+}
+.steps .step > svg:not(.caret),
+.steps .step > .spin {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--t3);
+}
+/* A live glyph fills its whole box where an icon keeps a margin inside its own, so it draws at 14px in the icon's
+   15px place, on whole pixels: the same optical size, and the words never move when the step finishes. */
+.steps .step > .spin,
+.working > .spin {
+  width: 14px;
+  height: 14px;
+  margin: 0 1px 0 0;
+}
+.steps .verb {
+  flex: none;
+}
+.steps .what {
+  min-width: 0;
+  color: var(--t1);
+}
+.steps .step:is([data-kind="read"], [data-kind="edit"], [data-kind="run"], [data-kind="search"]) .what {
+  font: 12px/1.4 var(--mono);
+}
+.steps .aside {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: var(--f12);
+  color: var(--t3);
+  white-space: nowrap;
+}
+.steps .aside em {
+  font-style: normal;
+}
+.steps .fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--t-fold) var(--soft),
+    opacity var(--t-fold) var(--soft);
+}
+.steps .fold[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.steps .fold > * {
+  min-height: 0;
+}
+.steps .stepList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 5px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line2);
+}
+.steps .stepList > :first-child {
+  margin-top: 4px;
+}
+.steps .thought .step {
+  width: calc(100% + 12px);
+  color: var(--t2);
+}
+.steps .thought .what {
+  color: var(--t2);
+  font-style: italic;
+}
+.steps .thought p {
+  margin: 2px 0 6px 18px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line2);
+  font-size: var(--f13);
+  font-style: italic;
+  line-height: 1.6;
+  color: var(--t2);
+  white-space: pre-wrap;
+}
+/* Words said between steps read in the log as quiet prose, a step under the reply. */
+.steps .said {
+  color: var(--t2);
+  padding: 4px 0;
+}
+.steps .said article {
+  font-size: var(--f13);
+  line-height: 1.6;
+  color: inherit;
+  padding-bottom: 0;
+}
+.steps .said article p:last-child {
+  margin-bottom: 0;
+}
+.steps .now {
+  color: var(--t1);
+}
+/* A step that settles rises in above the live line, on the compositor, so the line it pushes down never jumps. */
+.steps.live > .step:not(.now) {
+  animation: enter var(--t-menu) var(--easeout);
+}
+.steps .now .verb {
+  font-weight: 500;
+}
+.steps .now > .spin:first-child {
+  color: var(--t1);
+}
+/* A live thought streams under its line into a window up to 256px tall: its newest lines in full ink, older ones
+   decaying as they rise, the oldest gone at the top. */
+.steps .liveThought {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-height: 256px;
+  margin: 2px 0 6px 6px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+  font-size: var(--f13);
+  font-style: italic;
+  line-height: 1.55;
+  color: var(--t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  mask-image: linear-gradient(transparent, color-mix(in srgb, currentColor 30%, transparent) 35%, currentColor 80%);
+}
+/* A picture a step read, under its line. */
+.steps .stepPicture {
+  display: block;
+  align-self: flex-start;
+  max-width: min(320px, calc(100% - 24px));
+  max-height: 180px;
+  margin: 4px 0 8px 24px;
+  object-fit: contain;
+  border-radius: var(--r-ctl);
+  background: var(--s1);
+  box-shadow: 0 0 0 1px var(--line);
+}
+/* A long turn's steps: only the lines in view are drawn, each at its place in a list of the full height. */
+.longList {
+  position: relative;
+  height: var(--total);
+}
+.longList > .longRow {
+  position: absolute;
+  inset: 0 0 auto;
+  transform: translateY(var(--at));
+}
+.steps .longList > .longRow {
+  left: 14px;
+}
+/* A step that failed, was declined or stopped keeps its line, its verb in the failure ink. */
+.steps .step[data-failed] .verb,
+.steps .aside .bad {
+  color: var(--bad18);
+}
+/* Reads and searches in a row: one line with every count that opens to each. */
+.steps .stack > .step {
+  width: 100%;
+}
+.steps .stack > .step .caret {
+  margin-left: auto;
+}
+.bench pre,
+.approval pre {
+  padding: 12px;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--s1);
+  border-radius: var(--r-ctl);
+}
+.working {
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 28px;
+  font-size: var(--f14);
+}
+.working > .spin {
+  color: var(--t1);
+}
+/* The live glyphs: a 14px slot over a strip of dot-matrix frames (icons.tsx). The strip steps up a frame at a time
+   as a Web Animation (motion.ts) on the compositor. Block, as Tailwind's preflight makes the SVG icons beside it. */
+.spin {
+  position: relative;
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  overflow: hidden;
+}
+.spin > i.reel {
+  position: absolute;
+  inset: 0 0 auto;
+  display: block;
+}
+.spin > i.reel > svg {
+  display: block;
+  width: 14px;
+  height: auto;
+}
+.rest {
+  opacity: 0.35;
+}
+.changed,
+.approval {
+  border: 1px solid var(--line2);
+  border-radius: var(--r-card);
+  padding: 6px 10px;
+}
+.changed {
+  background: var(--card18);
+  border-color: var(--line);
+  padding: 4px 8px;
+}
+.changed .line button {
+  margin-left: auto;
+}
+.changed .line b {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.changed .wide {
+  min-height: 27px;
+  gap: 6px;
+}
+.changed .wide svg {
+  width: 14px;
+  height: 14px;
+}
+.artifactChip {
+  display: inline-flex;
+  margin: 0 6px 12px 0;
+}
+/* An artifact as a card: the top half is a miniature of the page at half
+   scale, fading into the card's own surface; the bottom half names it. */
+.artifactCard {
+  --card: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  max-width: 420px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  color: var(--t1);
+}
+button.artifactCard:not(:disabled):hover,
+.artifactCard:hover {
+  --card: var(--s1);
+  background: var(--card);
+}
+.artifactCard .preview {
+  position: relative;
+  height: 112px;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--bg2);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.artifactCard .preview > * {
+  width: 200%;
+  transform: scale(0.5);
+  transform-origin: 0 0;
+}
+.artifactCard .preview::after {
+  content: "";
+  position: absolute;
+  inset: 40% 0 0;
+  background: linear-gradient(to bottom, transparent, var(--card));
+}
+.artifactCard .meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px 12px;
+}
+.artifactCard .meta > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--t2);
+}
+.artifactCard .meta b {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifactCard .meta i {
+  display: block;
+  font-style: normal;
+  font-size: var(--f12);
+  color: var(--t3);
+}
+/* A channel's face: a rounded square with its #, the size of a Pilot's avatar. */
+.chanTile {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--s2);
+  color: var(--t1);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1;
+}
+.chanTile.sm {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  font-size: 15px;
+}
+.chanTile svg {
+  width: 18px;
+  height: 18px;
+}
+.chanTile.sm svg {
+  width: 16px;
+  height: 16px;
+}
+/* Plugins, skills and other installed things: one compact line each, an icon
+   tile, a name over a short note, controls on the right. No card around it. */
+.listRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 10px;
+  border-radius: var(--r-row);
+  text-align: left;
+  transition: background-color var(--t-hover) var(--easeout);
+}
+.listRow:hover {
+  background: var(--s1);
+}
+.listRow > .listIcon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--s1);
+  color: var(--t2);
+}
+.listRow:hover > .listIcon {
+  background: var(--bg);
+}
+.listRow > .listIcon svg {
+  width: 16px;
+  height: 16px;
+}
+.listRow > .listText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.35;
+}
+.listRow > .listText b {
+  font-size: var(--f13);
+  font-weight: 500;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listRow > .listText i {
+  font-style: normal;
+  font-size: var(--f12);
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listRow > .listTag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: var(--f11);
+  font-weight: 500;
+  color: var(--t3);
+  background: var(--s1);
+}
+.changed .line {
+  padding-inline: 8px;
+}
+.changed button {
+  font-size: var(--f12);
+}
+.stats {
+  margin-left: auto;
+  font-family: var(--mono);
+  white-space: nowrap;
+  font-size: var(--f12);
+}
+.approval {
+  max-height: 30vh;
+  overflow: auto;
+  margin-bottom: 12px;
+  border-color: var(--plan);
+}
+.approval label,
+.approval input {
+  margin: 6px;
+}
+.dialog,
+.sheet,
+[role="alert"] {
+  background: var(--bg);
+  border: 1px solid var(--line2);
+  box-shadow: var(--shadow);
+  border-radius: var(--r-card);
+}
+.menu,
+.tooltip {
+  background: var(--pop);
+  border: 1px solid var(--line2);
+  box-shadow: var(--pop-shadow);
+  border-radius: var(--r-card);
+}
+.menu {
+  position: absolute;
+  z-index: 70;
+  padding: 4px;
+  bottom: calc(100% + 6px);
+  max-height: 42vh;
+  overflow: auto;
+  min-width: 232px;
+  transform-origin: left bottom;
+  animation: pop var(--t-menu) var(--easeout);
+}
+.new .menu {
+  bottom: calc(100% - 46px);
+  max-height: min(340px, 34vh);
+}
+.menu > button,
+.menu .item,
+.menu [role="option"] {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--f13);
+  font-weight: 450;
+  color: var(--t1);
+  text-align: left;
+  transition: none;
+}
+.menu .item > svg,
+.menu [role="option"] > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--t2);
+}
+.menu .item .itemCheck {
+  width: 14px;
+  height: 14px;
+  color: var(--plan);
+}
+.menu button:not(:disabled):hover,
+.menu button:focus-visible,
+.menu [aria-selected="true"] {
+  background: var(--s1);
+  outline: none;
+}
+.menu .item:disabled {
+  color: var(--quiet);
+}
+.itemText {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
+  text-align: left;
+}
+.itemText small {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--t3);
+}
+.itemText small.path {
+  font: 11px var(--mono);
+}
+.menu .item:has(small) {
+  min-height: 40px;
+}
+.menu-h {
+  padding: 8px 8px 4px;
+  font-size: var(--f11);
+  font-weight: 500;
+  color: var(--t2);
+}
+.menu-sep {
+  display: block;
+  height: 1px;
+  margin: 4px -4px;
+  background: var(--line);
+}
+kbd {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--t3);
+}
+.suggest {
+  left: 0;
+  width: min(320px, 100%);
+  overscroll-behavior: contain;
+  scroll-padding-block: 32px 4px;
+}
+.suggest .menu-h {
+  position: sticky;
+  top: -4px;
+  background: var(--pop);
+  z-index: 1;
+}
+.suggest[aria-label="Files"] .menu-h {
+  font-family: var(--mono);
+}
+.suggest .item[aria-selected="true"] {
+  background: var(--s2);
+}
+.addMenu {
+  left: 0;
+}
+.seg.menuSeg {
+  display: flex;
+  gap: 2px;
+  margin: 2px 4px 6px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--s1);
+}
+.seg.menuSeg button {
+  flex: 1;
+  justify-content: center;
+  min-height: 26px;
+  padding: 0;
+  border-radius: var(--r-xs);
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.seg.menuSeg button:not(:disabled):hover {
+  background: none;
+  color: var(--t1);
+}
+.seg.menuSeg button[aria-pressed="true"] {
+  background: var(--pop);
+  color: var(--t1);
+  box-shadow: 0 0 0 1px var(--line2);
+}
+.profileMenu {
+  left: 58px;
+  bottom: 10px;
+  width: 268px;
+  max-height: none;
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 10px;
+}
+.who .avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+.who b {
+  font-weight: 500;
+}
+.rail .me {
+  border-radius: 50%;
+}
+.rail .me[aria-expanded="true"] .avatar {
+  outline: 1.5px solid var(--plan);
+  outline-offset: 2px;
+}
+/* The model picker: effort first, as a slider under the level's name and the model's; the model's name opens the
+   full list. The permission mode sits beside effort's bolt (.pickMode) and opens the provider's modes in place of the
+   slider; the chat box itself carries no mode. */
+.picker {
+  right: min(44px, 5%);
+  width: min(352px, 95%);
+  max-height: min(60vh, 480px);
+  padding: 6px;
+  transform-origin: right bottom;
+}
+.pickBody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.picker h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 8px 4px;
+  font-size: var(--f11);
+  font-weight: 500;
+  color: var(--t1);
+}
+.picker h4 small {
+  font-size: inherit;
+  font-weight: 400;
+}
+/* Bolt and mode on the left, Reset on the right, each side as wide as the other so the title stays centred. */
+.pickHead {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 68px;
+  align-items: center;
+  padding: 4px 0 8px;
+}
+.pickLead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pickReset {
+  justify-self: end;
+}
+.pickIcon,
+.pickReset,
+.menu .pickMode {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  color: var(--t3);
+}
+.pickIcon svg,
+.pickReset svg {
+  width: 15px;
+  height: 15px;
+}
+.menu .pickMode {
+  border-radius: 50%;
+  color: var(--t2);
+  transition: background-color var(--t-hover) ease-out, color var(--t-hover) ease-out;
+}
+.menu .pickMode:not(:disabled):hover,
+.menu .pickMode[aria-pressed="true"] {
+  background: var(--s1);
+  color: var(--t1);
+}
+.menu .pickMode[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+/* The provider's modes, one slot each, where the slider was. */
+.modeSlots {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 4px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  animation: enter var(--t-menu) var(--soft);
+}
+.menu .modeSlots .item {
+  min-height: 42px;
+  height: auto;
+  padding: 6px 10px;
+  gap: 10px;
+  border-radius: var(--r-ctl);
+}
+.menu .modeSlots .item[aria-checked="true"] {
+  background: var(--s1);
+}
+.modeSlots .itemText small {
+  color: var(--t3);
+}
+.pickTitle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  gap: 1px;
+}
+.pickTitle b {
+  font-size: var(--f14);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.menu .pickModel {
+  width: auto;
+  max-width: 100%;
+  min-height: 22px;
+  gap: 2px;
+  padding: 0 6px;
+  font-size: var(--f12);
+  font-weight: 400;
+  color: var(--t3);
+}
+.menu .pickModel:not(:disabled):hover {
+  background: none;
+  color: var(--t1);
+}
+.pickModel svg {
+  width: 12px;
+  height: 12px;
+}
+/* A pill track 28px tall with a round 34px knob that stands proud of it above and below, crisp ringed and lifted.
+   The knob's centre rests half a knob (--edge) in from each end, so the fill always ends under the knob and the
+   stops sit at the knob's resting centres (Effort in main.tsx reads the knob's width for the same edge). */
+.effortTrack {
+  --knob-size: 34px;
+  --edge: calc(var(--knob-size) / 2);
+  --dot: 6px;
+  --knob: var(--bg);
+  --knob-ring: rgba(0, 0, 0, 0.1);
+  --knob-shadow: 0 0 0 0.5px var(--knob-ring), 0 1px 2px rgba(0, 0, 0, 0.14), 0 4px 12px rgba(0, 0, 0, 0.16);
+  --fill: color-mix(in srgb, var(--t1) 86%, transparent);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  margin: 10px 4px 14px;
+  padding: 0 calc(var(--edge) - var(--dot) / 2);
+  border-radius: var(--pill);
+  background: var(--s2);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+  touch-action: none;
+  cursor: pointer;
+}
+[data-theme="dark"] .effortTrack {
+  --knob: var(--t1);
+  --knob-ring: rgba(0, 0, 0, 0.6);
+  --knob-shadow: 0 0 0 1px var(--knob-ring), 0 1px 2px rgba(0, 0, 0, 0.45), 0 6px 14px rgba(0, 0, 0, 0.55);
+  --fill: color-mix(in srgb, var(--t1) 42%, transparent);
+  background: var(--s3);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+/* A press near the track counts: the reach is taller than the track itself. */
+.effortTrack::before {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+}
+.effortTrack .fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(2 * var(--edge) + (100% - 2 * var(--edge)) * var(--i) / (var(--n) - 1));
+  border-radius: inherit;
+  background: var(--fill);
+  transition: width var(--t-menu) var(--spring);
+}
+.effortTrack .knob {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--edge) + (100% - 2 * var(--edge)) * var(--i) / (var(--n) - 1));
+  width: var(--knob-size);
+  height: var(--knob-size);
+  border-radius: 50%;
+  background: var(--knob);
+  box-shadow: var(--knob-shadow);
+  transform: translate(-50%, -50%);
+  transition: left var(--t-menu) var(--spring), box-shadow var(--t-hover) ease-out, transform var(--t-hover) ease-out;
+  pointer-events: none;
+}
+.effortTrack[data-drag] :is(.fill, .knob) {
+  transition: none;
+}
+.effortTrack[data-drag] .knob {
+  transform: translate(-50%, -50%) scale(1.04);
+}
+.menu .effortTrack button {
+  position: relative;
+  width: var(--dot);
+  min-width: var(--dot);
+  height: var(--dot);
+  min-height: var(--dot);
+  padding: 0;
+  border-radius: 50%;
+  background: var(--t3);
+  opacity: 0.55;
+}
+.menu .effortTrack button[data-on] {
+  background: var(--knob);
+  opacity: 0.7;
+}
+.menu .effortTrack button:is(:hover, :focus-visible) {
+  background: var(--t1);
+  opacity: 1;
+  outline: none;
+}
+.effortTrack:focus-within .knob {
+  box-shadow: var(--knob-shadow), 0 0 0 4px color-mix(in srgb, var(--t1) 14%, transparent);
+}
+.effortTrack.cue .knob {
+  animation: cue var(--t-fold) var(--soft);
+}
+.modeGlyph {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  stroke-width: 1.35;
+}
+.menu .pickMode .modeGlyph {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.45;
+}
+.menu .item[aria-checked="true"] > .modeGlyph {
+  color: var(--t1);
+}
+.pickBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  flex: none;
+  font-size: var(--f13);
+}
+.menu .pickBar button {
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.pickList {
+  max-height: min(44vh, 400px);
+}
+.modelRow {
+  gap: 2px;
+}
+.modelRow button:first-child {
+  justify-content: space-between;
+}
+.modelRow button[aria-pressed="true"] {
+  color: var(--plan);
+  background: none;
+}
+.modelRow button:last-child {
+  color: var(--t3);
+  padding-inline: 8px;
+}
+.modelRow svg {
+  width: 14px;
+  height: 14px;
+}
+.modelRow button:first-child svg {
+  color: var(--plan);
+}
+.effortControl {
+  padding: 0 8px 6px;
+  flex: none;
+}
+.effortControl h4 {
+  margin: 6px 4px 8px;
+}
+.effortChoices {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  position: relative;
+  background: var(--s1);
+  padding: 3px;
+  border-radius: var(--pill);
+}
+.effortChoices::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / var(--n));
+  transform: translateX(calc(100% * var(--i)));
+  transition: transform var(--t-menu) var(--spring);
+  background: var(--planw);
+  border-radius: var(--pill);
+}
+.effortChoices button {
+  position: relative;
+  padding: 0;
+  justify-content: center;
+  font-size: var(--f12);
+  border-radius: var(--pill);
+}
+/* A model pick in the keep-open picker lands on effort with a short ring. */
+.effortChoices.cue {
+  animation: cue var(--t-fold) var(--soft);
+}
+.menu .effortChoices button:is(:hover, :focus-visible) {
+  background: transparent;
+}
+.menu .effortChoices button[aria-checked="true"] {
+  color: color-mix(in srgb, var(--plan) 76%, var(--t1));
+  font-weight: 600;
+}
+.menu .effortChoices button:focus-visible {
+  outline: 1px solid var(--plan);
+  outline-offset: -1px;
+}
+.mask {
+  position: fixed;
+  inset: 0;
+  background: #0e0e0e66;
+  display: grid;
+  place-items: center;
+  z-index: 55;
+}
+.dialog {
+  padding: 24px;
+  width: min(460px, 92vw);
+  max-height: 80vh;
+  overflow: auto;
+}
+.dialog label {
+  display: grid;
+  margin: 16px 0;
+  gap: 6px;
+}
+.search {
+  width: 580px;
+}
+.search input {
+  width: 100%;
+}
+.search p {
+  margin: 12px 8px;
+}
+/* Looking Glass (cmdk): groups under small heads; the row under the keyboard or the pointer is lit. */
+.search [cmdk-group-heading] {
+  padding: 8px 8px 4px;
+  font-size: var(--f11);
+  font-weight: 500;
+  color: var(--t3);
+}
+.search [cmdk-item] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: var(--r-ctl);
+  font-weight: 500;
+  color: var(--t2);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--t-hover) var(--easeout), color var(--t-hover) var(--easeout);
+}
+.search [cmdk-item][data-selected="true"] {
+  background: var(--s1);
+  color: var(--t1);
+}
+.search [cmdk-item] svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.search [cmdk-empty] {
+  padding: 12px 8px;
+  color: var(--t3);
+}
+.sheet {
+  position: relative;
+  display: flex;
+  width: min(980px, 94vw);
+  height: min(680px, 92vh);
+  overflow: hidden;
+  border-radius: 18px;
+}
+.sheet nav {
+  flex: none;
+  overflow: auto;
+  width: 228px;
+  padding: 14px 10px;
+}
+.sheet nav h2 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 10px 20px;
+}
+.sheet nav button {
+  font-size: 13px;
+  font-weight: 450;
+  margin: 2px 0;
+  gap: 10px;
+}
+.sheet nav button[aria-pressed="true"] {
+  font-weight: 500;
+}
+.settingsSearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0 0 8px;
+}
+.sheet .settingsSearch input[placeholder] {
+  width: 100%;
+  height: 34px;
+  border: 0;
+  background: var(--s1);
+  padding: 0 10px 0 32px;
+  font-weight: 400;
+}
+.settingsSearch svg {
+  position: absolute;
+  left: 10px;
+  color: var(--t3);
+  width: 14px;
+}
+.sheet .close {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+}
+.sheet .scroll {
+  padding: 56px 32px 36px 20px;
+}
+.sheet h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+.sheet h3 {
+  font-size: 12px;
+  margin: 20px 0 8px;
+  font-weight: 450;
+  color: var(--t3);
+}
+.sheet .line > h3 {
+  margin: 0;
+}
+.group {
+  border-radius: var(--r-card);
+  border: 1px solid var(--line);
+  padding: 0 16px;
+  background: var(--card18);
+}
+.group > .line {
+  min-height: 60px;
+  font-weight: 500;
+  line-height: 1.4;
+  gap: 16px;
+}
+.group .line p {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--quiet);
+}
+.group > .line + .line {
+  border-top: 1px solid var(--line);
+}
+.selectPill {
+  position: relative;
+  flex: none;
+}
+.selectPill select {
+  appearance: none;
+  background: var(--s1);
+  border: 0;
+  color: var(--t1);
+  font-size: 12px;
+  min-height: 26px;
+  padding: 3px 28px 3px 12px;
+}
+.selectPill svg {
+  position: absolute;
+  right: 9px;
+  pointer-events: none;
+  transform: rotate(90deg);
+  width: 11px;
+  color: var(--t3);
+}
+button[role="switch"] {
+  width: 34px;
+  min-height: 20px;
+  border-radius: 20px;
+  padding: 3px;
+  background: var(--line2);
+}
+button[role="switch"] i {
+  height: 14px;
+  width: 14px;
+  border-radius: 50%;
+  background: var(--thumb18);
+  transition: transform var(--t-hover) ease-out;
+}
+button[role="switch"][aria-checked="true"] {
+  background: var(--t1);
+}
+button[role="switch"][aria-checked="true"] i {
+  background: var(--bg);
+  transform: translateX(14px);
+}
+.bench {
+  padding: 0 12px 14px;
+  position: relative;
+  flex: 1;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.workspace[data-resizing] .bench {
+  user-select: none;
+}
+.bench > .line,
+.bench > .flex {
+  flex-wrap: wrap;
+}
+.benchHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  min-height: 46px;
+}
+.ptabs {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+/* Tool tabs: the one in front shows its name and a close mark; the rest are their glyph until hovered. The + at the
+   end opens another tool. */
+.benchHead {
+  position: relative;
+}
+.ptab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 28px;
+  border-radius: var(--r-ctl);
+  color: var(--t3);
+}
+.ptab > button:first-child {
+  min-height: 28px;
+  height: 28px;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  color: inherit;
+  transition: none;
+}
+.ptab svg {
+  width: 15px;
+  height: 15px;
+}
+.ptab:not([aria-selected="true"]) span {
+  display: none;
+}
+.ptab > .ptabX {
+  display: none;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  margin-right: 4px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--t3);
+}
+.ptab > .ptabX svg {
+  width: 11px;
+  height: 11px;
+}
+.ptab[aria-selected="true"] > .ptabX {
+  display: flex;
+}
+.ptab[aria-selected="true"] {
+  background: var(--s1);
+  color: var(--t1);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.ptab[aria-selected="true"] > button:first-child {
+  padding-right: 4px;
+}
+.ptabAdd {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
+  color: var(--t3);
+}
+.ptabAdd svg {
+  width: 15px;
+  height: 15px;
+}
+.menu.toolMenu {
+  top: 42px;
+  bottom: auto;
+  left: 0;
+  transform-origin: left top;
+}
+.benchPane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+/* The Browser: Back, Forward and Reload, then the address in a quiet field. The page under it runs edge to edge. */
+.addressBar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  flex: none;
+}
+.addressBar > button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
+  color: var(--t2);
+}
+.addressBar > button:disabled {
+  color: var(--quiet);
+  opacity: 0.6;
+}
+.addressBar svg {
+  width: 15px;
+  height: 15px;
+}
+.addressBar .address {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  margin: 0 4px;
+  padding: 0 12px;
+  border-radius: var(--pill);
+  background: var(--s1);
+  color: var(--t3);
+}
+.addressBar .address:focus-within {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.addressBar .address svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.addressBar .address input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: var(--f12) var(--mono);
+  color: var(--t1);
+}
+.viewport {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  margin: 0 -12px -14px;
+  place-items: center;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.viewport p {
+  font-size: var(--f12);
+}
+/* A file open to edit: its path, whether it is saved, and Save. */
+.fileBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  flex: none;
+  font-size: var(--f12);
+}
+.fileBar .saveState {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--t3);
+}
+.fileBar .saveState[data-state="edited"]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--t1);
+  vertical-align: 1px;
+}
+.fileBar .saveState[data-state="saved"] {
+  color: var(--add-text);
+}
+.fileBar .saveState[data-state="failed"] {
+  color: var(--del-text);
+}
+.fileBar .saveFile {
+  flex: none;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: var(--pill);
+  background: var(--s1);
+  font-size: var(--f12);
+}
+.saveNote {
+  font-size: var(--f12);
+  color: var(--t3);
+}
+/* Changes: an index of the changed files up top, then each file's diff under a header that folds it. */
+.changeIndex {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.changeIndex .wide {
+  min-height: 28px;
+  height: 28px;
+  gap: 8px;
+  font-size: var(--f12);
+  font-weight: 400;
+}
+.changeIndex svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--t3);
+}
+.changeIndex .stats,
+button.filehead .stats {
+  margin-left: auto;
+  flex: none;
+}
+button.filehead {
+  width: 100%;
+  gap: 8px;
+  justify-content: flex-start;
+  border-radius: 0;
+  font-weight: 400;
+  text-align: left;
+}
+button.filehead svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--t3);
+}
+button.filehead .caret {
+  width: 11px;
+  height: 11px;
+  transition: transform var(--t-fold) var(--soft);
+}
+button.filehead[aria-expanded="true"] .caret {
+  transform: rotate(90deg);
+}
+/* Traces as telemetry: totals in a strip, each turn on the run's clock with its spans on one timeline. */
+.traces {
+  font-size: var(--f12);
+}
+.telemetry {
+  display: flex;
+  gap: 1px;
+  margin-bottom: 12px;
+  overflow: hidden;
+  border-radius: var(--r-card);
+  background: var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.telemetry > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px;
+  background: var(--bg);
+}
+.telemetry small {
+  font: 500 10px/1 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--t3);
+}
+.telemetry b {
+  font: 500 15px/1.2 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--t1);
+}
+.telemetry b.red {
+  color: var(--del-text);
+}
+.telemetry > button {
+  flex: none;
+  padding: 0 12px;
+  border-radius: 0;
+  background: var(--bg);
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.traceHead[data-later] {
+  padding-top: 12px;
+}
+.turnHead {
+  width: 100%;
+  min-height: 30px;
+  gap: 8px;
+  padding: 0 6px;
+  justify-content: flex-start;
+  text-align: left;
+  font-weight: 500;
+  color: var(--t1);
+}
+.turnHead .caret,
+.traces .span svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--t3);
+}
+.turnHead .caret {
+  transition: transform var(--t-fold) var(--soft);
+}
+.turnHead[aria-expanded="true"] .caret {
+  transform: rotate(90deg);
+}
+.traces time {
+  flex: none;
+  white-space: nowrap;
+  font: 11px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--t3);
+}
+.turnHead .num {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+  font: 11px var(--mono);
+  color: var(--t2);
+}
+.gantt,
+.traces .span .track {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--s1);
+}
+.gantt {
+  height: 6px;
+  margin: 2px 6px 6px 26px;
+}
+.gantt i,
+.traces .span .track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 1px;
+  background: var(--t3);
+}
+.gantt i[data-kind="think"] {
+  background: var(--line2);
+}
+.gantt i[data-error],
+.traces .span[data-error] .track i {
+  background: var(--del-text);
+}
+.traces .span summary {
+  display: grid;
+  grid-template-columns: 52px 6px 12px max-content minmax(0, 1fr) 48px 44px;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 6px 0 26px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  list-style: none;
+}
+.traces .span summary::-webkit-details-marker {
+  display: none;
+}
+.traces .span summary:hover {
+  background: var(--s1);
+}
+.traces .span .state {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--add-text);
+}
+.traces .span[data-error] .state {
+  background: var(--del-text);
+}
+.traces .span b {
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--t1);
+}
+.traces .span .payload {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px var(--mono);
+  color: var(--t3);
+}
+.traces .span .num {
+  white-space: nowrap;
+  text-align: right;
+  font: 11px var(--mono);
+  color: var(--t2);
+}
+.traces .span pre {
+  margin: 2px 6px 8px 26px;
+  font: 11px/1.55 var(--mono);
+  white-space: pre-wrap;
+}
+.ptabClose {
+  flex: none;
+  color: var(--t3);
+}
+.launcher {
+  padding: 6px 2px;
+}
+/* Tools opens on a list: one row per tool, its glyph, its name, a chevron
+   that arrives on hover. */
+.launchList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+button.launchRow {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  gap: 12px;
+  border-radius: var(--r-row);
+  text-align: left;
+  font-weight: 450;
+  color: var(--t1);
+}
+button.launchRow > svg:first-child {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--t2);
+}
+button.launchRow > :not(svg) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.launchRow > svg:last-child:not(:first-child) {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--t3);
+  opacity: 0;
+  transform: translateX(-3px);
+  transition:
+    opacity var(--t-hover) var(--easeout),
+    transform var(--t-menu) var(--soft);
+}
+button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
+  opacity: 1;
+  transform: none;
+}
+.launchGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 6px;
+}
+.tile {
+  min-height: 56px;
+  padding: 8px 12px;
+  gap: 12px;
+  border-radius: 10px;
+  background: var(--bg2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--t1);
+}
+.tile:not(:disabled):hover {
+  background: var(--s1);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.tile > svg {
+  width: 18px;
+  height: 18px;
+  color: var(--t2);
+}
+.tile .itemText > span {
+  font-weight: 500;
+}
+.diffOptions {
+  display: flex;
+  gap: 2px;
+}
+.diffOptions button {
+  min-height: 28px;
+  font-size: var(--f12);
+}
+.bench .crumb {
+  width: 100%;
+  font: var(--f12) var(--mono);
+}
+/* Overview never moves the chat box. Where the window has room (main.tsx measures it) it sits beside the full 744px
+   column; elsewhere it is a drawer over the chat's right edge that slides in on --drawer and away again when shut. */
+.workspace {
+  --ow: 264px;
+}
+.overview {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: var(--ow);
+  min-height: 0;
+  padding: 0 8px 16px 12px;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+}
+.overview[data-drawer] {
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  padding-top: 2px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-card);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  transition: transform var(--t-drawer) var(--drawer), opacity var(--t-drawer) var(--drawer);
+}
+.overview[data-drawer="shut"] {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateX(calc(100% + 16px));
+  transition: transform var(--t-drawer) var(--drawer), opacity var(--t-drawer) var(--drawer),
+    visibility 0s var(--t-drawer);
+}
+.overview .ovHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.ovHead button {
+  color: var(--t3);
+  padding: 6px;
+}
+.ovSection {
+  margin-bottom: 18px;
+}
+.ovSection h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 22px;
+  margin: 0 0 2px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t2);
+}
+.ovCount {
+  font-weight: 400;
+}
+.overview .ovRow {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--t1);
+  text-align: left;
+}
+.ovIcon {
+  display: grid;
+  place-items: center;
+  color: var(--t2);
+}
+.ovIcon svg {
+  width: 14px;
+  height: 14px;
+}
+.ovLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ovLabel .mono {
+  font: 11.5px var(--mono);
+}
+.ovValue {
+  font-size: var(--f12);
+  color: var(--t3);
+  white-space: nowrap;
+}
+.ovValue .stats {
+  font-size: 11.5px;
+}
+.usageRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 4ch;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 8px;
+  font-size: var(--f12);
+}
+.usageRow > :last-child {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--t2);
+}
+.usageRow .meter {
+  display: grid;
+  grid-template-rows: repeat(2, auto);
+  grid-auto-flow: column;
+}
+.usageRow .meter i {
+  width: 5px;
+  height: 5px;
+}
+.ovSection:last-child .meter .on {
+  background: var(--warn);
+}
+.filehead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg2);
+  padding: 10px;
+  border-block: 1px solid var(--line);
+  font: var(--f12) var(--mono);
+}
+.cm-editor {
+  font: var(--f12)/1.8 var(--mono);
+}
+.compact .cm-editor {
+  line-height: 1.35;
+}
+.bench .cm-gutters {
+  background: var(--bg2);
+  color: var(--quiet);
+  border: 0;
+}
+.bench .cm-mergeView {
+  overflow: auto;
+}
+.bench .cm-mergeViewEditor {
+  overflow: auto;
+}
+/* A diff reads as tints, never underlines: a line added or removed takes a soft wash of its colour, the words that
+   changed inside it a deeper one, and a 3px bar in the gutter marks the run. Both themes take the same weights of the
+   same two inks, so additions and deletions are equally easy to scan. */
+.bench {
+  --diff-add: color-mix(in srgb, var(--add) 9%, transparent);
+  --diff-del: color-mix(in srgb, var(--del) 8%, transparent);
+  --diff-add-word: color-mix(in srgb, var(--add) 19%, transparent);
+  --diff-del-word: color-mix(in srgb, var(--del) 17%, transparent);
+}
+[data-theme="dark"] .bench {
+  --diff-add: color-mix(in srgb, var(--add) 10%, transparent);
+  --diff-del: color-mix(in srgb, var(--del) 10%, transparent);
+  --diff-add-word: color-mix(in srgb, var(--add) 21%, transparent);
+  --diff-del-word: color-mix(in srgb, var(--del) 21%, transparent);
+}
+.bench .benchPane .cm-editor .cm-changedLine,
+.bench .benchPane .cm-merge-b .cm-changedLine {
+  background: var(--diff-add);
+}
+.bench .benchPane .cm-editor .cm-deletedChunk,
+.bench .benchPane .cm-merge-a .cm-changedLine {
+  padding-left: 0;
+  background: var(--diff-del);
+}
+.bench .benchPane .cm-editor .cm-changedText {
+  border-radius: 2px;
+  background: var(--diff-add-word);
+}
+.bench .benchPane .cm-merge-a .cm-changedText,
+.bench .benchPane .cm-editor .cm-deletedChunk .cm-deletedText {
+  border-radius: 2px;
+  background: var(--diff-del-word);
+}
+.bench .benchPane .cm-editor .cm-deletedLine {
+  padding: 0 2px 0 6px;
+  color: color-mix(in srgb, var(--t1) 82%, var(--del-text));
+}
+.bench .benchPane .cm-editor .cm-changeGutter {
+  width: 3px;
+  padding: 0;
+}
+.bench .benchPane .cm-editor .cm-changedLineGutter,
+.bench .benchPane .cm-merge-b .cm-changedLineGutter {
+  background: var(--add);
+}
+.bench .benchPane .cm-editor .cm-deletedLineGutter,
+.bench .benchPane .cm-merge-a .cm-changedLineGutter {
+  background: var(--del);
+}
+/* Line numbers right-aligned in a fixed column, quiet, in the code's own figures. */
+.bench .benchPane .cm-lineNumbers .cm-gutterElement {
+  min-width: 36px;
+  padding: 0 10px 0 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.bench .benchPane .cm-editor .cm-gutters {
+  background: var(--bg);
+}
+.bench .benchPane .cm-editor .cm-collapsedLines {
+  padding: 3px 12px;
+  background: var(--s1);
+  color: var(--t3);
+  font: 11px var(--sans);
+}
+.bench .benchPane .cm-editor .cm-collapsedLines::before,
+.bench .benchPane .cm-editor .cm-collapsedLines::after {
+  content: none;
+}
+/* Each changed file is a card: its header sticks while its diff scrolls under it, the folder quiet and the file's
+   own name in full ink, its counts aligned at the right edge. */
+.benchPane[data-tool="Changes"] section[id^="diff-"] {
+  margin-bottom: 10px;
+  overflow: clip;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-card);
+  background: var(--bg);
+}
+.benchPane[data-tool="Changes"] button.filehead {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--t1);
+  font: 500 var(--f12) var(--mono);
+}
+.benchPane[data-tool="Changes"] button.filehead[aria-expanded="false"] {
+  border-bottom: 0;
+}
+.benchPane[data-tool="Changes"] button.filehead:hover {
+  background: var(--s1);
+}
+.filehead .dir {
+  color: var(--t3);
+  font-weight: 400;
+}
+button.filehead .stats,
+.changeIndex .stats {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.terminalHost {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.terminalHost .xterm {
+  height: 100%;
+}
+/* A page that scrolls keeps the same column as one that does not, so its title and tabs hold still between tabs. */
+.scroll:has(> .station):not(.inspector) {
+  scrollbar-gutter: stable both-edges;
+}
+.station {
+  max-width: 1054px;
+  padding: 36px 32px 64px;
+  margin: auto;
+}
+.stationHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 28px;
+}
+.tabs {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.stationHead h1 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.tabs button,
+.seg button {
+  border-radius: var(--pill);
+  padding-inline: 13px;
+  font-weight: 450;
+}
+.tabs button[aria-pressed="true"] {
+  font-weight: 500;
+}
+.station > .line {
+  min-height: 48px;
+}
+.station .group {
+  margin: 12px 0;
+  padding: 12px 16px;
+}
+.station details {
+  padding: 10px 0;
+  cursor: pointer;
+}
+.station .group .line {
+  min-height: 38px;
+}
+.workspaceList .pilotLink,
+.station .pilotLink {
+  gap: 9px;
+  padding: 7px;
+}
+.pilotLink small {
+  display: block;
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.pilotLink .bot,
+.profile .bot {
+  height: 36px;
+  width: 36px;
+}
+.inspector {
+  flex: 0 0 min(31%, 312px);
+  border-left: 1px solid var(--line);
+}
+.inspector .station {
+  padding: 12px 16px 20px;
+}
+.profile {
+  position: relative;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.profile .menu {
+  bottom: auto;
+  top: 80%;
+  right: 0;
+}
+.profile .actions {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  order: 1;
+}
+.profile .actions button {
+  font-size: 12px;
+  min-height: 28px;
+  line-height: 16px;
+}
+.profile h1 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.profile p {
+  font-size: 12px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--t2);
+  margin-bottom: 20px;
+  align-items: center;
+}
+.metrics > span {
+  gap: 5px;
+  min-width: 0;
+}
+.metrics > span:nth-child(even) {
+  justify-self: end;
+}
+.metrics .pill {
+  min-height: 24px;
+  padding-block: 2px;
+}
+.metrics .meter i {
+  width: 4px;
+  height: 4px;
+}
+.inspector h3 {
+  color: var(--t3);
+  font-size: 12px;
+  margin: 22px 0 6px;
+}
+.inspector .line {
+  flex-wrap: wrap;
+}
+.inspector .wide {
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.station .toolRow {
+  gap: 16px;
+  min-height: 60px;
+  border-bottom: 1px solid var(--line);
+}
+.toolRow > span > svg {
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: var(--r-ctl);
+  background: var(--s1);
+  color: var(--t2);
+}
+.toolRow p {
+  font-size: 12px;
+}
+.toolRow small {
+  flex: none;
+  white-space: nowrap;
+}
+.toolRow button {
+  flex: none;
+}
+.dot {
+  background: var(--add-text);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.meter {
+  display: flex;
+  gap: 2px;
+}
+.meter i {
+  width: 8px;
+  height: 8px;
+  background: var(--s2);
+}
+.meter .on {
+  background: var(--t2);
+}
+.heroes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 10px 0 16px;
+  color: var(--t3);
+  font-size: 12px;
+}
+.heroes > div,
+.daily {
+  background: var(--card18);
+  border-radius: var(--r-card);
+  padding: 12px 16px;
+}
+.heroes strong {
+  display: block;
+  color: var(--t1);
+  font-size: 24px;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+.daily {
+  padding: 12px 16px 18px;
+}
+.daily .muted {
+  padding-top: 10px;
+  min-height: 0;
+  font-size: 12px;
+}
+.chart {
+  display: flex;
+  gap: 8px;
+  height: 192px;
+}
+.bar {
+  flex: 1;
+  display: grid;
+  grid-template-rows: repeat(16, 1fr);
+  gap: 3px;
+  position: relative;
+}
+.period30,
+.period90 {
+  gap: 4px;
+}
+.period30 .bar,
+.period90 .bar {
+  gap: 2px;
+}
+.bar i {
+  background-color: var(--s1);
+  border-radius: 1px;
+}
+.bar:is(:hover, :focus-visible) {
+  z-index: 3;
+}
+.legend,
+.legend span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.legend {
+  gap: 18px;
+  flex-wrap: wrap;
+  margin: 8px 0 16px;
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.legend i,
+.tooltip i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.today,
+.group code {
+  font: var(--f12) Geist;
+  border-radius: 4px;
+  border: 1px solid var(--line2);
+  padding: 3px 8px;
+}
+.tooltip .line {
+  min-height: 24px;
+  gap: 20px;
+}
+.provider.limit {
+  grid-template-columns: minmax(96px, auto) 1fr auto 50px;
+}
+.provider {
+  display: grid;
+  grid-template-columns: 110px 1fr 68px 50px;
+  gap: 12px;
+  align-items: center;
+  margin: 16px 0;
+}
+.track {
+  background: var(--s2);
+  height: 12px;
+  mask: repeating-linear-gradient(
+    to right,
+    currentColor 0 5px,
+    transparent 5px 7px
+  );
+  position: relative;
+}
+.track:after {
+  content: "";
+  position: absolute;
+  inset: 5px 0;
+  background: var(--bg);
+  height: 2px;
+}
+.track div {
+  background: var(--t1);
+  height: 100%;
+}
+.tooltip {
+  position: absolute;
+  top: 20%;
+  width: max-content;
+  z-index: 5;
+  padding: 8px 12px;
+  pointer-events: none;
+}
+/* The one line happening now shimmers, and only it: a soft 72px band of the brightest ink crosses the words left to
+   right in 30 steps over 2.4s, from just before them to just past them (Shimmer in icons.tsx). Neutral greys only:
+   --t2 at rest, --t1 at the band's peak, no hue. Only composited transforms move, so nothing repaints. Held still
+   (low power, reduced motion) the words take the peak ink. */
+.shimmer {
+  position: relative;
+  display: inline-block;
+  overflow: clip;
+  color: var(--t1);
+  --sweep: 2400ms;
+  --band: 72px;
+}
+.glint {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="full"] .shimmer {
+    color: var(--t2);
+  }
+  [data-motion="full"] .glint {
+    display: block;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  /* Each window is half the band, its weights at 0, 10.8, 25.2 and 36px: 0, .12, .55 and 1 on the way up, the
+     same back down on the second. */
+  .glint > i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(var(--band) / 2);
+    overflow: hidden;
+    mask-image: linear-gradient(90deg, transparent, rgb(0 0 0 / 0.12) 30%, rgb(0 0 0 / 0.55) 70%, rgb(0 0 0));
+  }
+  .glint > i + i {
+    mask-image: linear-gradient(90deg, rgb(0 0 0), rgb(0 0 0 / 0.55) 30%, rgb(0 0 0 / 0.12) 70%, transparent);
+  }
+  .glint > i::after {
+    content: attr(data-text);
+    position: absolute;
+    top: 0;
+    left: 0;
+    color: var(--t1);
+    font-style: normal;
+    white-space: nowrap;
+  }
+}
+.paint0 {
+  background: var(--u0) !important;
+}
+.paint1 {
+  background: var(--u1) !important;
+}
+.paint2 {
+  background: var(--u2) !important;
+}
+/* Every other model: the neutral series faded, since --quiet reads as the same grey as --u1. */
+.paint3 {
+  background: color-mix(in srgb, var(--u1) 45%, transparent) !important;
+}
+[role="alert"] {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  color: var(--del-text);
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.enter {
+  animation: enter var(--t-menu) var(--easeout);
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+    filter: blur(2px);
+  }
+}
+@keyframes side {
+  from {
+    opacity: 0;
+    transform: translateX(-4px) scale(0.98);
+    filter: blur(2px);
+  }
+}
+@keyframes cue {
+  40% { box-shadow: 0 0 0 3px var(--planw); }
+}
+.profileMenu {
+  animation-name: side;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@media (max-width: 1150px) {
+  .chat {
+    padding-inline: 16px;
+  }
+  .setup {
+    gap: 0;
+  }
+}
+@media (max-width: 1000px) {
+  .inspector {
+    flex-basis: 250px;
+  }
+  .station {
+    padding-inline: 20px;
+  }
+  .chat {
+    padding-inline: 14px;
+  }
+}
+
+/* Toasts: sonner keeps the stack, the timers and the swipe; the card is the kit's popover. */
+[data-sonner-toaster] {
+  --width: 360px;
+  font-family: inherit;
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: var(--width);
+  padding: 12px 12px 12px 14px;
+  border-radius: var(--r-card);
+  background: var(--pop);
+  border: 1px solid var(--line2);
+  box-shadow: var(--pop-shadow);
+  font-size: var(--f13);
+  color: var(--t1);
+}
+.toastIcon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 19px;
+  color: var(--t2);
+}
+.toastIcon svg {
+  width: 14px;
+  height: 14px;
+}
+.toast[data-type="success"] .toastIcon {
+  color: var(--ok);
+}
+.toast[data-type="warning"] .toastIcon {
+  color: var(--warn);
+}
+.toast[data-type="error"] .toastIcon {
+  color: var(--bad);
+}
+.toastBody {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.toastTitle {
+  font-weight: 500;
+  line-height: 19px;
+}
+.toastNote {
+  color: var(--t2);
+  font-size: var(--f12);
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+.toastAction {
+  flex: none;
+  align-self: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-row);
+  font-size: var(--f12);
+  font-weight: 500;
+  color: var(--t1);
+  background: var(--hov);
+  transition: background-color var(--t-hover) var(--easeout);
+}
+.toastAction:hover {
+  background: var(--sel);
+}
+
+.connectToast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 50;
+  max-width: min(360px, 90vw);
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border-radius: var(--r-card);
+  background: var(--pop);
+  border: 1px solid var(--line2);
+  box-shadow: var(--pop-shadow);
+  font-size: var(--f13);
+}
+.connectToast p {
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.connectToast code {
+  font-family: var(--mono);
+  color: var(--plan);
+}
+
+/* A turn reads in three clear parts, each with room around it: the run (its steps and a thought), the files it
+   changed as one ruled card, then the reply. */
+.transcript .steps {
+  margin-bottom: 16px;
+}
+.transcript .changed {
+  margin: 4px 0 24px;
+  border-color: var(--line2);
+}
+.transcript .changed .line {
+  min-height: 34px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.transcript .changed .line b {
+  color: var(--t1);
+}
+.steps .thought p {
+  margin: 4px 0 10px 18px;
+}
+.transcript .artifactChip {
+  color: var(--t2);
+}
+/* The live line under a turn: what it is doing, and how long the turn has run, ticking. */
+.working .elapsed {
+  color: var(--t3);
+  font-size: var(--f13);
+}
+
+/* The model picker opens at once: a short rise and fade, no blur. Each provider is a ruled group; its older models
+   fold under one quiet line. */
+.menu.picker {
+  animation: pick var(--fast) var(--easeout);
+}
+@keyframes pick {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.985);
+  }
+}
+.picker h4 {
+  font-weight: 600;
+}
+.pickProvider + .pickProvider {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.menu .olderToggle {
+  width: 100%;
+  min-height: 28px;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.menu .olderToggle:hover {
+  color: var(--t1);
+}
+.olderToggle .caret {
+  width: 12px;
+  height: 12px;
+  transition: transform var(--fast) var(--easeout);
+}
+.olderToggle[aria-expanded="true"] .caret {
+  transform: rotate(90deg);
+}
+
+/* Notices belong to the screen being worked on: they rise from the chat's own corner, above its composer, never
+   over Tools (whose page is a native view drawn above the window). */
+.pane.center [data-sonner-toaster] {
+  position: absolute;
+}
+
+/* Beside the chat, Overview is part of the workspace: no seam to the chat, and its sections ruled apart. */
+.overview:not([data-drawer]) {
+  border-left-color: transparent;
+  padding-top: 4px;
+}
+.overview:not([data-drawer]) .ovSection + .ovSection {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* An inline visual (genui.tsx): one hairline card, its title and a Preview and Source switch above a sandboxed frame.
+   The frame sizes itself to its content between 80 and 1200px; Source shows the visual's markup as text. */
+.genui {
+  margin: 14px 0;
+  border-radius: var(--r-card);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  overflow: hidden;
+}
+.genuiHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 6px 4px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.genuiTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--f13);
+  font-weight: 500;
+  color: var(--t1);
+}
+.genuiToggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--pill);
+  background: var(--s1);
+}
+.genuiToggle button {
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: var(--pill);
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.genuiToggle button[aria-pressed="true"] {
+  background: var(--bg);
+  color: var(--t1);
+  box-shadow: 0 0 0 1px var(--line2);
+}
+.genuiFrame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color-scheme: normal;
+}
+.genuiSource {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 480px;
+  overflow: auto;
+  white-space: pre;
+  font: 12.5px/1.6 var(--mono);
+  color: var(--t2);
+  background: var(--bg2);
+}
+.genuiReason {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 14px;
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.genuiReason button {
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: var(--pill);
+  font-size: var(--f12);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.genui.pending .genuiTitle {
+  flex: none;
+}
+/* While a visual's fence is still arriving it holds a quiet, still skeleton the height of a small card. */
+.genuiSkeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 124px;
+  padding: 16px 14px;
+  box-sizing: border-box;
+}
+.genuiSkeleton i {
+  display: block;
+  height: 10px;
+  border-radius: var(--pill);
+  background: var(--s1);
+}
+.genuiSkeleton i:nth-child(1) {
+  width: 32%;
+}
+.genuiSkeleton i:nth-child(2) {
+  width: 78%;
+}
+.genuiSkeleton i:nth-child(3) {
+  width: 56%;
+}

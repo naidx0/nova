@@ -28,6 +28,8 @@ def load_mcp_config_arg():
 if os.environ.get("FAKE_ARG_CAPTURE"):  # whole file or none, as the probe below
     with open(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: f.write("\n".join(a))
     os.replace(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", os.environ["FAKE_ARG_CAPTURE"])
+if os.environ.get("FAKE_MODE_CAPTURE") and "--permission-mode" in a:  # one JSON line per start: the mode it was started in
+    with open(os.environ["FAKE_MODE_CAPTURE"], "a", encoding="utf-8") as f: f.write(json.dumps({"agent": "claude", "mode": a[a.index("--permission-mode") + 1]}) + "\n")
 if os.environ.get("FAKE_MCP_CAPTURE") and "--mcp-config" in a:  # the run's --mcp-config as Claude reads it (test secrets only)
     with open(os.environ["FAKE_MCP_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: json.dump(load_mcp_config_arg(), f)
     os.replace(os.environ["FAKE_MCP_CAPTURE"] + ".tmp", os.environ["FAKE_MCP_CAPTURE"])
@@ -437,7 +439,11 @@ for line in turns:
     for k, (name, raw) in enumerate(_tools if _tools_first else []):
         out({"type": "assistant", "message": {"id": f"msg_{n}x{k}", "content": [{"type": "tool_use", "id": f"tu_tool_{n}_{k}", "name": name, "input": json.loads(raw)}]}})
         out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"tu_tool_{n}_{k}", "content": "ok"}]}})
-    if "Name this chat in 2 to 6 words" in text:
+    receipt = fake_shot.pilot_receipt(text, "Claude") if hasattr(fake_shot, "pilot_receipt") else None
+    if receipt:
+        assert "--tools=" not in a and "--mcp-config" in a
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": receipt}]}})
+    elif "Name this chat in 2 to 6 words" in text:
         # Like a cheap model naming a chat (app naming.rs): the request's words that say what the work is, never a greeting.
         import re
         req = re.search(r"<request>(.*?)</request>", text, re.S)
@@ -681,6 +687,14 @@ for line in turns:
         continue
     # The namer's cheap call still answers, so a test can hold a turn while its thread is named.
     if os.environ.get("FAKE_HOLD") and "Name this chat in 2 to 6 words" not in text: continue
+    # FAKE_STUCK (or a "STUCK" line): the turn says a word, starts a shell command that never returns, and the CLI stops
+    # reading stdin, so an interrupt control_request is never answered (a CLI blocked in a hung build or a dev server).
+    if (os.environ.get("FAKE_STUCK") or _re.search(r"^STUCK\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M)) \
+            and "Name this chat in 2 to 6 words" not in text:
+        out({"type": "assistant", "message": {"id": f"msg_{n}s", "content": [
+            {"type": "text", "text": "Starting the dev server."},
+            {"type": "tool_use", "id": f"toolu_stuck_{n}", "name": "Bash", "input": {"command": "npm run dev"}}]}})
+        time.sleep(3600)
     # FAKE_ASKS_FILE (ticket 26, what an approved bot chat can do): a JSON list of [tool, input] calls the agent asks
     # permission for in every turn, in order, the way the CLI asks under its permission prompt. It says what it was told,
     # " call <k> <tool>: allow|deny", and after a deny " told <k>: <message>". An allowed Edit or Write whose input has

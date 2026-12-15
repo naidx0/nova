@@ -24,9 +24,9 @@ const WIN = process.platform === "win32";
 const EXE = WIN ? ".exe" : "";
 
 /** The checks a lane defers to a batch: the ones that take minutes and a browser, plus the two cargo workspaces
- *  (the workspace Rust test and the native app's), the slowest steps a `touched` run selects. Every other check
+ *  (the workspace Rust test and the desktop app's), the slowest steps a `touched` run selects. Every other check
  *  runs in the lane. */
-export const BIG_CHECKS = ["rust tests", "native tests"];
+export const BIG_CHECKS = ["rust tests", "desktop tests"];
 /** The heavy-job limit: never more children at once than this, whatever --jobs says. */
 export const MAX_JOBS = 3;
 export const DEFAULT_JOBS = 2;

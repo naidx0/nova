@@ -215,6 +215,17 @@ fn run_status(outcome: &seq_providers::failover::Outcome) -> RunStatus {
     }
 }
 
+/// The thread's stored status when a brief run ends: a stop is `stopped`, never `failed` or `done`.
+fn thread_end(outcome: &seq_providers::failover::Outcome) -> sequence_core::store::ThreadStatus {
+    use seq_providers::failover::Outcome;
+    use sequence_core::store::ThreadStatus;
+    match outcome {
+        Outcome::Finished => ThreadStatus::Done,
+        Outcome::Stopped => ThreadStatus::Stopped,
+        Outcome::Failed(_) | Outcome::Limit(_) => ThreadStatus::Failed,
+    }
+}
+
 fn settle_budget_error(gates: &[sequence_core::control::Gate]) -> Option<String> {
     if gates.len() > MAX_SETTLE_CHECKS {
         Some(format!(
@@ -1215,9 +1226,7 @@ pub async fn run(args: &[String], store: &Store, db: &Path) -> Result<String, St
         move |(reply, outcome), (events, mut settlement_errors)| async move {
             settle_hub.detach(&settle_run_id);
             settle_harness.finish_run(&settle_run_id).await;
-            let ok = matches!(outcome, seq_providers::failover::Outcome::Finished);
-            if let Err(error) = settle_store.set_status(thread, if ok { "done" } else { "failed" })
-            {
+            if let Err(error) = settle_store.set_status(thread, thread_end(&outcome).as_str()) {
                 settlement_errors.push(format!("The thread status could not be saved: {error}"));
             }
             let settlement = brief_settlement(
@@ -1592,6 +1601,20 @@ mod settlement_tests {
             .gate_runs(&other.to_string_lossy(), 10)
             .unwrap()
             .is_empty());
+    }
+
+    /// A brief run someone stopped is stored `stopped`, as a chat turn's is; finished is `done`, the rest `failed`.
+    #[test]
+    fn a_stopped_brief_run_is_stored_stopped() {
+        use seq_providers::failover::Outcome;
+        for (outcome, want) in [
+            (Outcome::Finished, "done"),
+            (Outcome::Stopped, "stopped"),
+            (Outcome::Failed("x".into()), "failed"),
+            (Outcome::Limit("x".into()), "failed"),
+        ] {
+            assert_eq!(thread_end(&outcome).as_str(), want, "{outcome:?}");
+        }
     }
 
     #[tokio::test]

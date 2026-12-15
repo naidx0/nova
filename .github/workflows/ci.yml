@@ -1,22 +1,19 @@
 # CI: every pull request to main and every push to main. The `checks` job at the end is the one to require: it is green
-# only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks. The Windows
-# native tests, which cannot fail yet, run in windows-tests.yml.
-#   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the native jobs run only when
+# only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks.
+#   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the Electron jobs run only when
 #              it reaches what they build or read, and rust-macos and rust-windows only when it reaches the root
 #              workspace's macOS-only or Windows-only code
 #   lint       fmt and clippy of the root workspace (on a Linux runner, as the next three)
 #   scripts    the script tests
 #   site       the site's build and tests (when the change reaches site/, site-nova/ or what they read)
-#   fidelity   the fidelity scorer's tests (when it reaches tools/fidelity/)
 #   formal     the TLA+ specs and the Lean proof (when it reaches docs/formal/ or the script that checks them)
-#   rust       the root workspace's tests, in three parts
+#   rust       the root workspace's tests, in five parts
 #   rust-macos the root workspace on macOS: every test (the browser and keyring ones, MACOS_TESTS, only there) and clippy
-#   rust-windows the root workspace on Windows: its tests built, and clippy (windows-tests.yml runs the tests)
-#   native-clippy the native workspace's clippy (Windows)
-#   macos      the native app: build, tests and the bundle test (macOS)
-#   windows    the native app: build the app and the tests (Windows)
+#   rust-windows the root workspace on Windows: its tests built, and clippy
+#   electron-macos   the Electron desktop: the bridge's tests, the renderer's build and tests, and the capture (macOS)
+#   electron-windows the Electron desktop: the bridge built, the renderer's typecheck, tests and build (Windows)
 #   secrets    the secret scan (gitleaks)
-# Nova ships on macOS and Windows; the Linux app is built and tested by hand (linux-app.yml), not on pull requests.
+# Nova ships on macOS and Windows.
 # Only main saves a cache; a pull request restores main's. caches.yml keeps main to one entry per target dir or registry family.
 # Fake binaries only (tests/fixtures): no real CLI, account or network in tests. Actions are pinned to a commit.
 name: ci
@@ -48,14 +45,10 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
-  # The app embeds the commit it was built from (native/app/build.rs), so every new commit rebuilt the app crate and all
-  # its tests. Here every build carries this one name; native/app/tests/build_commit.rs checks that a checkout's build
-  # still reads HEAD.
-  NOVA_BUILD_COMMIT: "000000000000"
 
 jobs:
-  # A pull request that touches nothing the native app builds or reads (docs, a script, a crate it never links) skips the
-  # native jobs: they are the long ones. One that reaches it builds it on macOS and Windows and runs its tests on macOS.
+  # A pull request that touches nothing the Electron desktop builds or reads (docs, a script, a crate it never links) skips
+  # the Electron jobs: they are the long ones. One that reaches it checks it on macOS and Windows.
   # The root workspace on macOS (rust-macos) runs only for a change to its macOS-only code: a source that names a macOS
   # cfg or a module declared under one, the build's own files, or the modules MACOS_TESTS runs. On Windows
   # (rust-windows), the same for its Windows-only code. A push to main runs everything.
@@ -64,20 +57,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      native: ${{ steps.reach.outputs.native }}
-      native-tests: ${{ steps.reach.outputs.native-tests }}
+      electron: ${{ steps.reach.outputs.electron }}
       desktop: ${{ steps.reach.outputs.desktop }}
       desktop-tests: ${{ steps.reach.outputs.desktop-tests }}
       windows-root: ${{ steps.reach.outputs.windows-root }}
       site: ${{ steps.reach.outputs.site }}
-      fidelity: ${{ steps.reach.outputs.fidelity }}
       formal: ${{ steps.reach.outputs.formal }}
     steps:
       # A pull request is checked out as its merge with main: the first parent is main, so the diff is the change alone.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
-      - name: does it reach the native app, the root workspace's macOS-only or Windows-only code, the site, fidelity or the formal specs
+      - name: does it reach the Electron desktop, the root workspace's macOS-only or Windows-only code, the site or the formal specs
         id: reach
         env:
           EVENT: ${{ github.event_name }}
@@ -154,23 +145,6 @@ jobs:
           node --test --test-reporter=tap $files site-nova/tests/*.test.mjs | tee "$RUNNER_TEMP/site.tap"
           grep -Eq '^# pass [1-9]' "$RUNNER_TEMP/site.tap" || { echo "::error::no site test ran"; exit 1; }
 
-  fidelity:
-    name: fidelity tests
-    needs: changes
-    if: needs.changes.outputs.fidelity == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.12"
-      - name: packages
-        run: |
-          python -m pip install -r tools/fidelity/requirements.txt || { echo "::error::could not check: pip could not install tools/fidelity/requirements.txt"; exit 1; }
-      - name: pytest
-        run: python -m pytest tools/fidelity/tests -q
-
   formal:
     name: formal checks (TLA+ and Lean)
     needs: changes
@@ -194,7 +168,7 @@ jobs:
         run: PATH="$HOME/.elan/bin:$PATH" TLA2TOOLS="$RUNNER_TEMP/tla2tools.jar" node scripts/formal-check.mjs
 
   # The root workspace's tests run on Linux: the account runs 20 Linux jobs at once and only 5 macOS ones, and every pull
-  # request queues for macOS. Three runners, each building from the same cache and running a third (nextest --partition).
+  # request queues for macOS. Five runners, each building from the same cache and running a fifth (nextest --partition).
   rust:
     name: cargo test (${{ matrix.part }}/5)
     runs-on: ubuntu-latest
@@ -333,9 +307,8 @@ jobs:
           path: target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
-  # The root workspace on Windows, as the PC's local gate had it: the code under a Windows cfg, and the Windows branch of
-  # a cfg!, build and are linted nowhere else. Its tests build here, and windows-tests.yml runs them on the target main's
-  # run of this job saves, without blocking until their Windows reds are fixed. On a Dev Drive, as the native jobs.
+  # The root workspace on Windows: the code under a Windows cfg, and the Windows branch of a cfg!, build and are linted
+  # nowhere else. Its tests build here. On a Dev Drive, as the Electron Windows job.
   rust-windows:
     name: cargo test and clippy (Windows)
     needs: changes
@@ -394,18 +367,24 @@ jobs:
           path: ${{ env.DEV_DRIVE_WORKSPACE }}/target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
-  macos:
-    name: native app (macOS)
+  # The Electron desktop on macOS: the bridge and its tests, then scripts/desktop-check.mjs, the same check a desk runs:
+  # npm ci, the typecheck and production build (vite.config.ts fails the build when the launch chunk passes its 380 KB
+  # budget), the component tests, seq-bridge and seqd built, the bridge's desktop tests and the isolated capture.
+  electron-macos:
+    name: Electron desktop (macOS)
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.electron == 'true'
     runs-on: macos-15
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: native -> target
+          workspaces: . -> target
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -415,56 +394,27 @@ jobs:
         id: target
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: native/target
-          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target
+          key: electron-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
-            native-${{ runner.os }}-
+            electron-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            electron-${{ runner.os }}-
       - name: date the unchanged sources back
-        run: node scripts/ci-mtimes.mjs restore native/target
+        run: node scripts/ci-mtimes.mjs restore target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.12"
-      # One build for the app and the tests: a separate `cargo build` compiled gpui without the features the tests' dev
-      # dependencies turn on, so the test step rebuilt gpui and every crate above it (5m 53s). nextest builds the
-      # `sequence` binary too (native/app's integration tests run it); the next line checks it is there.
-      - name: build (the app and the test binaries)
+      - name: build (the bridge and its test binaries)
         id: build
         run: |
-          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
-          test -x native/target/debug/sequence
-          node scripts/ci-mtimes.mjs stamp native/target
-      - name: bundle test (Nova.app layout, Info.plist, icon)
-        run: |
-          python -m pip install pillow==12.2.0
-          python native/tools/bundle_macos_test.py
-      # The runner image turns Reduce motion on; the kit reads it (motion::os_reduce_motion), so the motion tests would
-      # see every animation land at once.
-      - name: Reduce motion off
-        run: |
-          defaults write com.apple.universalaccess reduceMotion -bool false
-          test "$(defaults read com.apple.universalaccess reduceMotion)" = 0
-      # A process per test (native/.config/nextest.toml): the motion tests read one clock. A pull request whose change is all
-      # in native/ runs the tests the local touched run would (scripts/touched.mjs nativeFilter, through ci-changes.mjs);
-      # main, and any other change, runs every one.
-      - name: tests (no GPU)
-        env:
-          TESTS: ${{ needs.changes.outputs.native-tests || 'all()' }}
-        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --profile ci --no-fail-fast -E "$TESTS"
-      - name: name the failed tests
+          cargo nextest run --locked -p seq-bridge --no-run
+          test -x target/debug/seq-bridge
+          node scripts/ci-mtimes.mjs stamp target
+      - name: bridge tests
+        run: cargo nextest run --locked -p seq-bridge --no-fail-fast
+      - name: desktop install, typecheck, build within its budget, component tests, bridge end to end and capture
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node scripts/ci-test-report.mjs native/target/nextest/ci/junit.xml --root native
-      - name: keep the test report
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: junit-native-macos
-          path: native/target/nextest/ci/junit.xml
-          retention-days: 30
-          if-no-files-found: ignore
+        run: node scripts/desktop-check.mjs
       # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
       # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
       # older entry of the family.
@@ -472,14 +422,15 @@ jobs:
         if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: native/target
+          path: target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
-  # The native app on Windows: the app and its tests built, none run. `checks` waits for this one.
-  windows:
-    name: native app (Windows)
+  # The Electron desktop on Windows: the bridge and its tests built, and the renderer installed, typechecked, tested and
+  # built within its launch budget. The capture runs on macOS.
+  electron-windows:
+    name: Electron desktop (Windows)
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.electron == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -490,116 +441,66 @@ jobs:
           drive-size: 40GB
           workspace-copy: true
           trusted-dev-drive: true
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          components: clippy
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }} -> target
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
-      # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
       - name: restore the target dir
         id: target
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
-          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/target
+          key: electron-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
-            native-${{ runner.os }}-
-      # A restored target that fills the 25 GB dev drive is worse than a cold build. Drop disabled incremental output and
-      # reset above 20 GiB; main's save then holds only the current build instead of accumulating older variants.
-      - name: measure the free disk before compilation
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        shell: pwsh
-        run: Get-PSDrive -Name C,D,E
+            electron-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            electron-${{ runner.os }}-
+      # A restored target that fills the dev drive is worse than a cold build: reset it above 20 GiB.
       - name: cap the restored target
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        run: node scripts/ci-mtimes.mjs cap native/target 20
+        run: node scripts/ci-mtimes.mjs cap target 20
       - name: date the unchanged sources back
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        run: node scripts/ci-mtimes.mjs restore native/target
+        run: node scripts/ci-mtimes.mjs restore target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
-      # One build for the app and the tests (see the macOS job). windows-tests.yml runs the tests, on the target this saves.
-      - name: build (the app and the test binaries)
+      - name: build (the bridge and its test binaries)
         id: build
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         shell: bash
         run: |
-          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
-          test -f native/target/debug/sequence.exe
-          node scripts/ci-mtimes.mjs stamp native/target
-      # On main the native clippy runs here too, before the save, so the target native-clippy restores carries its build.
-      - name: clippy (native), so main's target carries it
-        if: github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
+          cargo nextest run --locked -p seq-bridge --no-run
+          test -f target/debug/seq-bridge.exe
+          node scripts/ci-mtimes.mjs stamp target
+      - name: desktop install
+        if: ${{ !cancelled() }}
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        run: cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
-      - name: measure the target before saving
-        if: always() && steps.build.outcome == 'success'
+        run: npm ci --prefix desktop --no-audit --no-fund
+      - name: desktop typecheck
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}/desktop
+        run: npx tsc --noEmit
+      - name: desktop component tests
+        if: ${{ !cancelled() }}
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        shell: bash
-        run: du -sh native/target
-      # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
-      # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
-      # older entry of the family.
+        run: npm test --prefix desktop
+      # vite.config.ts fails the build when the launch chunk passes its 380 KB budget.
+      - name: desktop production build within its budget
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: npm run build --prefix desktop
       - name: save the target dir
         if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/target
           key: ${{ steps.target.outputs.cache-primary-key }}
-
-  # The native workspace's clippy, denying every warning, beside the Windows build rather than after it: the build sets the
-  # wall time of a pull request that does not reach macOS-only code. It reads the Windows code paths; macOS-only code is
-  # linted by no job yet. It builds on the target main's windows job saves after linting.
-  native-clippy:
-    name: native clippy (Windows)
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
-        with:
-          drive-size: 40GB
-          workspace-copy: true
-          trusted-dev-drive: true
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
-          # The windows job's registry entry, read only: the windows job saves it.
-          shared-key: windows
-          cache-targets: false
-          cache-on-failure: true
-          save-if: false
-      # The target dir the windows job saves on main.
-      - name: restore the target dir
-        id: target
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
-          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
-            native-${{ runner.os }}-
-      - name: cap the restored target
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        run: node scripts/ci-mtimes.mjs cap native/target 20
-      - name: date the unchanged sources back
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        run: node scripts/ci-mtimes.mjs restore native/target
-      - name: clippy (native)
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        run: cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 
   secrets:
     name: secret scan
@@ -623,7 +524,7 @@ jobs:
   fast-gate:
     name: fast gate
     if: always()
-    needs: [changes, lint, scripts, site, fidelity, formal, rust, secrets]
+    needs: [changes, lint, scripts, site, formal, rust, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -631,18 +532,17 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci-changes.mjs
-            scripts/touched.mjs
           sparse-checkout-cone-mode: false
       - name: Every lint, script and test job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SKIPPABLE: site:site fidelity:fidelity formal:formal
+          SKIPPABLE: site:site formal:formal
         run: node scripts/ci-changes.mjs verdict
 
   checks:
     name: checks
     if: always()
-    needs: [changes, lint, scripts, site, fidelity, formal, rust, rust-macos, rust-windows, macos, windows, native-clippy, secrets]
+    needs: [changes, lint, scripts, site, formal, rust, rust-macos, rust-windows, electron-macos, electron-windows, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -650,10 +550,9 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci-changes.mjs
-            scripts/touched.mjs
           sparse-checkout-cone-mode: false
       - name: Every job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SKIPPABLE: macos:native windows:native native-clippy:native rust-macos:desktop rust-windows:windows-root site:site fidelity:fidelity formal:formal
+          SKIPPABLE: electron-macos:electron electron-windows:electron rust-macos:desktop rust-windows:windows-root site:site formal:formal
         run: node scripts/ci-changes.mjs verdict

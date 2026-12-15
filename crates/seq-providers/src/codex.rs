@@ -133,15 +133,32 @@ mod wire {
 /// A run's Codex `(approvalPolicy, sandbox)`. Full auto: `never` with no sandbox, so Codex asks about nothing and runs
 /// on its own settings (its exec-policy rules still hold); Nova adds no permission layer of its own. A run that only
 /// reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes) runs in the read-only
-/// sandbox, where Codex itself refuses a write. A friend's run never reaches Codex ([`crate::refusal_for`]).
+/// sandbox, where Codex itself refuses a write. A friend's run never reaches Codex ([`crate::refusal_for`]). A mode the
+/// person picked ([`crate::modes`]) is Codex's own preset: Read only is `on-request` in the read-only sandbox, Auto
+/// `on-request` in `workspace-write`.
 pub fn policy_for(spec: &SessionSpec) -> (&'static str, &'static str) {
-    let sandbox = if spec.codes_elsewhere || spec.setup_tools.as_deref().is_some_and(read_only_list)
-    {
-        "read-only"
-    } else {
-        "danger-full-access"
-    };
-    ("never", sandbox)
+    use crate::PermissionMode as M;
+    let reads = spec.codes_elsewhere || spec.setup_tools.as_deref().is_some_and(read_only_list);
+    match spec.permission_mode.as_deref().map(M::parse) {
+        None | Some(Some(M::FullAccess)) => (
+            "never",
+            if reads {
+                "read-only"
+            } else {
+                "danger-full-access"
+            },
+        ),
+        // Codex's Auto preset (`/approvals`): it writes in the folder and asks for anything outside.
+        Some(Some(M::Auto)) => (
+            "on-request",
+            if reads {
+                "read-only"
+            } else {
+                "workspace-write"
+            },
+        ),
+        _ => ("on-request", "read-only"),
+    }
 }
 
 /// A non-empty setup list that names no tool that writes (the hub's [`sequence_core::approval::WRITE_ASKS`]: the shell,

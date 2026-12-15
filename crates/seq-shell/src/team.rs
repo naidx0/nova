@@ -120,6 +120,19 @@ impl Api {
                 .map_err(|x| x.to_string())
         })
     }
+    /// Adds Pilot `teammate_id` to chat `chat_id` (a channel) and logs the join in the chat's room
+    /// (`Store::add_chat_teammate`). `None` when the store holds no such teammate.
+    pub fn chat_add_teammate(
+        &self,
+        chat_id: String,
+        teammate_id: String,
+        by: Option<String>,
+    ) -> R<Option<ChatMember>> {
+        with(self, |s| {
+            s.add_chat_teammate(&chat_id, &teammate_id, by.as_deref().unwrap_or("me"))
+                .map_err(|x| x.to_string())
+        })
+    }
 }
 
 /// UI wave 3 slice 1: adding a person to a chat invites them (`sequence_core::chatinvites`). They show as invited and

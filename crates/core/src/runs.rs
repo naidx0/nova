@@ -148,6 +148,9 @@ struct ChildTree {
     /// Threads that were told to stop (leads, and everything below them): nothing may register under them
     /// until the thread runs again.
     stopped: HashSet<i64>,
+    /// Threads their lead stopped with its `thread stop` tool (and what they started), not the person: the result the
+    /// lead hears says so. Cleared when the thread is asked for a new turn.
+    by_lead: HashSet<i64>,
 }
 
 impl ChildTree {
@@ -256,6 +259,7 @@ impl ChildStops {
             return false;
         }
         g.stopped.remove(&child);
+        g.by_lead.remove(&child);
         g.nodes.insert(
             child,
             Child {
@@ -293,12 +297,30 @@ impl ChildStops {
 
     /// Stop `thread` itself when it is a delegated thread, and everything below it. Returns how many were signalled.
     pub fn stop_thread(&self, thread: i64) -> usize {
+        self.stop_thread_as(thread, false)
+    }
+
+    /// [`ChildStops::stop_thread`] from the lead's own `thread stop` tool: the results its lead hears say the lead
+    /// stopped them, not the person.
+    pub fn stop_thread_by_lead(&self, thread: i64) -> usize {
+        self.stop_thread_as(thread, true)
+    }
+
+    fn stop_thread_as(&self, thread: i64, by_lead: bool) -> usize {
         let mut g = self.inner.lock().unwrap();
         let mut all = g.below(thread);
         all.push(thread);
+        if by_lead {
+            g.by_lead.extend(all.iter().copied());
+        }
         let n = g.stop(all);
         g.prune();
         n
+    }
+
+    /// `thread`'s last stop came from its lead's `thread stop` tool rather than the person.
+    pub fn stopped_by_lead(&self, thread: i64) -> bool {
+        self.inner.lock().unwrap().by_lead.contains(&thread)
     }
 }
 
@@ -430,6 +452,8 @@ pub enum TaskStatus {
     Running,
     Done,
     Failed,
+    /// The person, or the lead with its `thread stop` tool, stopped it before it finished: not a failure.
+    Stopped,
 }
 
 /// A delegated task of a lead's run that has ended while the lead's turn was being held open for it.
@@ -637,6 +661,7 @@ pub fn continuation(done: &[Settled]) -> String {
             TaskStatus::Running => "running".to_string(),
             TaskStatus::Done => "done".to_string(),
             TaskStatus::Failed => "failed".to_string(),
+            TaskStatus::Stopped => "stopped".to_string(),
         };
         if let Some(r) = &t.receipt {
             status.push_str(", ");
@@ -1098,6 +1123,44 @@ Tests pass.";
         assert!(lines[2].contains(RESULT_CUT_NOTE), "{c}");
         assert!(words(&c) < words(&long) / 3, "{} words", words(&c));
         assert!(!c.contains('\u{b7}'), "no middle dot: {c}");
+    }
+
+    /// Who stopped a side thread: the lead's `thread stop` marks it (and what it started), the person's Stop does not, and
+    /// a new turn of it forgets the mark.
+    #[test]
+    fn a_stop_remembers_whether_the_lead_made_it() {
+        let c = ChildStops::default();
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        assert!(c.register(2, 1, tx));
+        let (tx, _rx3) = tokio::sync::oneshot::channel();
+        assert!(c.register(3, 2, tx));
+        let (tx, _rx4) = tokio::sync::oneshot::channel();
+        assert!(c.register(4, 1, tx));
+        assert_eq!(c.stop_thread_by_lead(2), 2);
+        assert!(c.stopped_by_lead(2) && c.stopped_by_lead(3));
+        assert_eq!(c.stop_thread(4), 1);
+        assert!(!c.stopped_by_lead(4), "the person's stop");
+        assert!(c.queue(2, 1));
+        assert!(!c.stopped_by_lead(2), "a new turn forgets the lead's stop");
+    }
+
+    /// A side thread the person or its lead stopped reaches the lead as `stopped`, never `failed`: on `await`'s wire and
+    /// in the continuation line.
+    #[test]
+    fn a_stopped_task_reads_stopped_to_its_lead() {
+        assert_eq!(
+            serde_json::to_value(TaskStatus::Stopped).unwrap(),
+            serde_json::json!("stopped")
+        );
+        let c = continuation(&[Settled {
+            task_id: "task-9".into(),
+            status: TaskStatus::Stopped,
+            result: "The person stopped it before it finished.".into(),
+            receipt: None,
+        }]);
+        let line = c.lines().nth(1).unwrap();
+        assert!(line.contains("task-9") && line.contains("stopped"), "{c}");
+        assert!(!line.contains("failed"), "{c}");
     }
 
     #[test]

@@ -417,7 +417,7 @@ fn reserved(h: &str) -> bool {
 /// host -> the repo-relative files whose product literals name it.
 fn outbound_hosts() -> BTreeMap<String, BTreeSet<String>> {
     let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for d in ["crates", "native"] {
+    for d in ["crates"] {
         for (rel, v) in views(&root().join(d)) {
             if v.skel.is_empty() {
                 continue;

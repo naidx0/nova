@@ -13,6 +13,21 @@ const KEEP_REMOTE_TASK_HISTORY: i64 = 256;
 
 pub type Result<T> = rusqlite::Result<T>;
 
+/// A Pilot's recent work, opened by artifact key or by local coding thread.
+pub enum PilotOutput {
+    Artifact {
+        thread_id: i64,
+        key: String,
+        title: String,
+        version: i64,
+    },
+    Task {
+        thread_id: i64,
+        title: String,
+        status: String,
+    },
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Thread {
     pub id: i64,
@@ -142,7 +157,14 @@ pub struct TurnOutcome {
 }
 
 /// The kinds a thread can have. Anything else is refused, so a typo never makes a thread vanish from every list.
-pub const THREAD_KINDS: &[&str] = &["chat", "project", "member", "automation", "handoff"];
+pub const THREAD_KINDS: &[&str] = &[
+    "chat",
+    "project",
+    "member",
+    "automation",
+    "handoff",
+    "channel",
+];
 
 /// A project: a folder the agents work in, as the person added it. `id` is the folder's normalized path.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -675,6 +697,8 @@ pub struct Store {
     pub(crate) runlog: Option<std::path::PathBuf>,
     /// Told after a chat-screen write ([`crate::changes`]); `None` until a shell sets one.
     pub(crate) hook: Option<crate::changes::ChangeHook>,
+    /// Coalesces [`crate::changes::Change::Messages`] over a stream.
+    pub(crate) message_tell: crate::changes::MessageTell,
     /// Automation run ids this process's workers own in this store; shared so a worker token can
     /// release its run without the store lock.
     pub(crate) workers: std::sync::Arc<crate::sync::Mutex<std::collections::HashSet<i64>>>,
@@ -682,6 +706,23 @@ pub struct Store {
     ///
     /// [`threadtools::ENV_STEPS_HERE`]: crate::threadtools::ENV_STEPS_HERE
     pub(crate) steps_here: bool,
+    /// When true (default in standalone core tests), local threads backfill into sync oplogs automatically.
+    /// Peer mode sets this to false so linked machines do not duplicate local threads unasked.
+    pub(crate) auto_thread_backfill: bool,
+}
+
+/// Who made artifact `a` (a row of `artifacts a`), as two columns: the member that posted last before it was made (a
+/// Pilot's name), then the agent its turn ran on (the turn's "who" marker). The thread's agent stands in for neither.
+macro_rules! output_by {
+    () => {
+        "(SELECT COALESCE(cm.name, m.author) FROM messages m LEFT JOIN chat_members cm ON cm.chat_id='n'||m.thread_id AND cm.id=m.author
+             WHERE m.thread_id=a.thread_id AND m.role='assistant' AND m.author IS NOT NULL AND m.created_at<=a.created_at ORDER BY m.id DESC LIMIT 1),
+            (SELECT json_extract(w.body,'$.agent') FROM messages w
+             WHERE w.thread_id=a.thread_id AND w.kind='who' AND w.created_at<=a.created_at
+               AND json_extract(w.body,'$.agent') NOT LIKE 'tm:%'
+               AND NOT EXISTS (SELECT 1 FROM messages u WHERE u.thread_id=w.thread_id AND u.role='user' AND u.id>w.id AND u.created_at<=a.created_at)
+             ORDER BY w.id DESC LIMIT 1)"
+    };
 }
 
 pub(crate) fn now() -> i64 {
@@ -718,6 +759,9 @@ CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   role TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, uid TEXT);
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
+-- The room preview looks up the latest text even when the new row is a tool step.
+CREATE INDEX IF NOT EXISTS messages_thread_text ON messages(thread_id, id) WHERE kind='text';
+CREATE INDEX IF NOT EXISTS messages_teammate ON messages(thread_id, id) WHERE kind='teammate';
 CREATE INDEX IF NOT EXISTS messages_handoff ON messages(created_at) WHERE kind='handoff';
 CREATE TABLE IF NOT EXISTS run_messages(
   run_id TEXT NOT NULL, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -762,6 +806,8 @@ CREATE TABLE IF NOT EXISTS run_artifacts(
   artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
   PRIMARY KEY(run_id, thread_id, artifact_id));
 CREATE INDEX IF NOT EXISTS run_artifacts_thread ON run_artifacts(thread_id, run_id, artifact_id);
+CREATE INDEX IF NOT EXISTS run_artifacts_item ON run_artifacts(thread_id, artifact_id, run_id);
+CREATE INDEX IF NOT EXISTS messages_prompt_time ON messages(thread_id, created_at, id) WHERE role='user' AND kind='text';
 CREATE TRIGGER IF NOT EXISTS run_artifacts_thread_guard BEFORE INSERT ON run_artifacts
 WHEN NOT EXISTS(SELECT 1 FROM artifacts WHERE id=NEW.artifact_id AND thread_id=NEW.thread_id)
 BEGIN SELECT RAISE(ABORT, 'run artifact thread mismatch'); END;
@@ -1047,7 +1093,13 @@ const HISTORY_COLS: &str =
 ///    mapping dropped (`memlayers::oplog::GONE_V53`).
 /// 54: indexes for ranged per-page chat reads (`CHAT_RANGE_INDEXES_V54`: products by time, replies stream,
 ///    reactions by target message, edited step targets, card answers).
-pub(crate) const SCHEMA_VERSION: i64 = 54;
+/// 55: canonical `rooms` UUIDv7 registry + `channel` kind (`rooms::SCHEMA_V55`, `rooms::TRIGGERS_V55`).
+///    Members, events and `room_summary` are ensured on open (`rooms::ensure_v55_side`). Version 55 already
+///    shipped `rooms` and `room_stage_tabs`, so a store stamped 55 gains the side tables without a version bump.
+///    An open that already has those tables, their triggers, and a summary for every room only reads.
+/// 56: `room_stage_tabs` gains `artifact_id` and a `tab_kind` check (`rooms::STAGE_TABS_V56`); the table is rebuilt
+///    with every row kept (`rooms::stage_tabs_v56`).
+pub(crate) const SCHEMA_VERSION: i64 = 56;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -1250,7 +1302,8 @@ pub(crate) fn fold_ended_replies(c: &Connection) -> rusqlite::Result<()> {
 fn ends_reply(ev: &AgentEvent) -> bool {
     matches!(
         ev,
-        AgentEvent::Step { .. }
+        AgentEvent::Thinking { .. }
+            | AgentEvent::Step { .. }
             | AgentEvent::Plan { .. }
             | AgentEvent::Approval { .. }
             | AgentEvent::ApprovalResolved { .. }
@@ -1421,6 +1474,10 @@ fn init(conn: &Connection) -> Result<()> {
     }
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
+    conn.execute_batch(crate::rooms::TRIGGERS_V55)?;
+    // Side tables shipped after version 55 was stamped. Read first: an up-to-date store must not take the
+    // write lock. A missing table, trigger, or summary is created here.
+    crate::rooms::ensure_v55_side(conn)?;
     imported_lines_named(conn)?;
     guest_me_on_open(conn)?;
     crate::memlayers::oplog::bindings_on_open(conn)?;
@@ -2198,6 +2255,20 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         if v < 54 {
             conn.execute_batch(CHAT_RANGE_INDEXES_V54)?;
         }
+        if !has("threads", "created_at")? {
+            conn.execute_batch(
+                "ALTER TABLE threads ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
+            )?;
+            conn.execute_batch("UPDATE threads SET created_at = COALESCE(updated_at, 0)")?;
+        }
+        if v < 55 {
+            conn.execute_batch(crate::rooms::SCHEMA_V55)?;
+            crate::rooms::backfill_conn(conn)?;
+        }
+        // Version 56: `room_stage_tabs` names the artifact a tab shows and checks its kind.
+        if v < 56 {
+            crate::rooms::stage_tabs_v56(conn)?;
+        }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
     };
@@ -2480,6 +2551,20 @@ const REPLY_UID_OF: &str = concat!(
  FROM messages m WHERE m.id=?1 AND m.role='agent' AND m.kind='text'"
 );
 
+/// A turn's exit as its thread's stored status: `stopped` for a stop (the person's or its lead's), `done` for a clean
+/// end, else `failed`. A stopped turn is neither done nor failed.
+fn exit_status(
+    code: Option<i32>,
+    termination: Option<crate::event::ExitTermination>,
+    errored: bool,
+) -> ThreadStatus {
+    match termination {
+        Some(crate::event::ExitTermination::Stopped) => ThreadStatus::Stopped,
+        _ if code == Some(0) && !errored => ThreadStatus::Done,
+        _ => ThreadStatus::Failed,
+    }
+}
+
 impl Store {
     /// A harness server for a run whose steps show in its thread: thread tools write no activity row there.
     pub fn set_steps_shown_here(&mut self, on: bool) {
@@ -2491,13 +2576,18 @@ impl Store {
         let conn = Connection::open(path)?;
         init_alone(path, &conn)?;
         let runlog = path.parent().map(|d| d.join("runlogs"));
-        let s = Self {
+        let mut s = Self {
             conn,
             runlog,
             hook: None,
             steps_here: false,
+            auto_thread_backfill: false,
+            message_tell: Default::default(),
             workers: Default::default(),
         };
+        // Linking a device must not copy every local thread into the op log. Persist the flag before any
+        // import so a rebuild on this connection sees the same answer as `mem_ops_since`.
+        s.set_auto_thread_backfill(false);
         // The flat `memory` notes move into the layered store once, best effort (the one-engine cutover).
         s.import_memory_once();
         // Memory holds facts: the chat-line copies older builds kept go, once (`memfacts`).
@@ -2522,19 +2612,40 @@ impl Store {
             runlog,
             hook: None,
             steps_here: false,
+            auto_thread_backfill: false,
+            message_tell: Default::default(),
             workers: Default::default(),
         })
     }
     pub fn memory_db() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         init(&conn)?;
-        Ok(Self {
+        let mut s = Self {
             conn,
             runlog: None,
             hook: None,
             steps_here: false,
+            auto_thread_backfill: false,
+            message_tell: Default::default(),
             workers: Default::default(),
-        })
+        };
+        s.set_auto_thread_backfill(false);
+        Ok(s)
+    }
+
+    pub fn set_auto_thread_backfill(&mut self, enabled: bool) {
+        self.auto_thread_backfill = enabled;
+        let value = if enabled { "1" } else { "0" };
+        // Best effort: a failed write still leaves the in-memory flag, and a missing key reads as off.
+        let _ = self.conn.execute(
+            "INSERT INTO app_kv(key,value) VALUES(?1,?2)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![crate::memlayers::oplog::AUTO_THREAD_BACKFILL, value],
+        );
+    }
+
+    pub fn auto_thread_backfill(&self) -> bool {
+        self.auto_thread_backfill
     }
 
     /// The process-local fence of automation run ids this store's workers own, scoped to this store
@@ -2551,6 +2662,16 @@ impl Store {
             .path()
             .filter(|p| !p.is_empty())
             .map(str::to_string)
+    }
+
+    /// Moves whenever the data this connection reads may have changed: another connection's commit
+    /// (`PRAGMA data_version`) or a write through this one (`total_changes`). A reader compares two marks to know
+    /// whether what it built from the store is still current.
+    pub fn change_mark(&self) -> Result<(i64, u64)> {
+        let version = self
+            .conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))?;
+        Ok((version, self.conn.total_changes()))
     }
 
     /// The run-log directory this store writes, when it has one.
@@ -2751,10 +2872,44 @@ impl Store {
         project: Option<&str>,
     ) -> Result<i64> {
         kind_ok(kind)?;
-        let t = now();
-        self.conn.execute("INSERT INTO threads(title,agent,parent_id,created_at,updated_at,kind,project) VALUES(?1,?2,?3,?4,?4,?5,?6)", params![title, agent, parent_id, t, kind, project])?;
-        Ok(self.conn.last_insert_rowid())
+        let tx = Savepoint::new(&self.conn, "new_thread")?;
+        let id = self.insert_thread(title, agent, parent_id, kind, project, "idle")?;
+        tx.release()?;
+        Ok(id)
     }
+
+    /// Inside the caller's transaction, give a new local thread its room's identity before it can sync.
+    fn insert_thread(
+        &self,
+        title: &str,
+        agent: &str,
+        parent_id: Option<i64>,
+        kind: &str,
+        project: Option<&str>,
+        status: &str,
+    ) -> Result<i64> {
+        let t = now();
+        self.conn.execute(
+            "INSERT INTO threads(title,agent,parent_id,created_at,updated_at,kind,project,status) VALUES(?1,?2,?3,?4,?4,?5,?6,?7)",
+            params![title, agent, parent_id, t, kind, project, status],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        let room = crate::rooms::resolve_or_create_conn(
+            &self.conn,
+            id,
+            None,
+            crate::ids::RoomKind::from_thread_kind(kind),
+            None,
+            None,
+        )?;
+        // The shell publishes only threads with a sync mapping. Keep the room key private until first use.
+        self.conn.execute(
+            "INSERT OR REPLACE INTO sync_uids(kind,local,uid) VALUES('chat',?1,?2)",
+            params![id.to_string(), room.room_uid.replace('-', "")],
+        )?;
+        Ok(id)
+    }
+
     /// Create a linked-computer child thread and its durable task association in one transaction. The id derives from
     /// the SQLite thread id, so it cannot collide with a fresh process's in-memory task counter.
     pub fn create_remote_task(
@@ -2768,20 +2923,19 @@ impl Store {
     ) -> Result<(i64, String)> {
         let tx = self.conn.unchecked_transaction()?;
         let at = now();
-        tx.execute(
-            "INSERT INTO threads(title,agent,status,parent_id,created_at,updated_at,kind,project) VALUES(?1,?2,'running',?3,?4,?4,'chat',?5)",
-            params![title, agent, parent_id, at, project],
-        )?;
-        let thread_id = tx.last_insert_rowid();
+        let thread_id =
+            self.insert_thread(title, agent, Some(parent_id), "chat", project, "running")?;
         let task_id = format!("remote-{thread_id}");
         tx.execute(
             "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,'user','text',?2,?3)",
             params![thread_id, prompt, at],
         )?;
-        tx.execute(
+        if !teammate.is_empty() {
+            tx.execute(
             "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,'agent','teammate',?2,?3)",
             params![thread_id, teammate, at],
         )?;
+        }
         tx.execute(
             "INSERT INTO remote_tasks(task_id,thread_id,parent_id,agent,title,state,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,'pending',?6,?6)",
             params![task_id, thread_id, parent_id, agent, title, at],
@@ -2924,7 +3078,7 @@ impl Store {
         let (state, terminal_outcome, thread_status) = match RemoteTaskState::from(outcome) {
             RemoteTaskState::Completed => ("completed", "completed", ThreadStatus::Done),
             RemoteTaskState::Failed => ("failed", "failed", ThreadStatus::Failed),
-            RemoteTaskState::Stopped => ("failed", "stopped", ThreadStatus::Done),
+            RemoteTaskState::Stopped => ("failed", "stopped", ThreadStatus::Stopped),
             _ => unreachable!(),
         };
         set_thread_status_tx(&tx, thread_id, thread_status, at)?;
@@ -2940,6 +3094,8 @@ impl Store {
             [KEEP_REMOTE_TASK_HISTORY],
         )?;
         tx.commit()?;
+        self.message_written(thread_id, true);
+        self.reply_to_room(thread_id);
         Ok(true)
     }
 
@@ -3446,6 +3602,10 @@ impl Store {
         for (id, updated_at) in &orphans {
             set_thread_status_tx(&tx, *id, ThreadStatus::Failed, *updated_at)?;
         }
+        if !orphans.is_empty() {
+            // The first sync offer after restart must include both terminal events.
+            crate::memlayers::oplog::msg_pending(&tx)?;
+        }
         tx.commit()?;
         Ok(orphans.len())
     }
@@ -3640,6 +3800,7 @@ impl Store {
         if role == "user" && kind == "text" {
             self.runlog_sink_user(thread_id, body, None);
         }
+        self.message_written(thread_id, !streamed_piece(role, kind, body));
         Ok(id)
     }
 
@@ -3674,7 +3835,17 @@ impl Store {
         if role == "user" && kind == "text" {
             self.runlog_sink_user(thread_id, body, None);
         }
+        self.message_written(thread_id, !streamed_piece(role, kind, body));
         Ok(msg_id)
+    }
+
+    /// The assignment that opened a child session, independent of the visible page.
+    pub fn first_prompt(&self, thread_id: i64) -> Result<Option<(i64, String)>> {
+        self.conn.query_row(
+            "SELECT id,body FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' ORDER BY id LIMIT 1",
+            params![thread_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()
     }
 
     /// Who asked a thread's latest prompt, and when (ms): the author stamped on it (a guest in a shared thread), `None`
@@ -3690,6 +3861,21 @@ impl Store {
             )
             .optional()?;
         Ok(got.map(|(a, at)| (a.filter(|a| !a.is_empty() && a != "me"), at)))
+    }
+
+    /// When the thread's newest run began (ms): the time of that run's first row, its prompt. A clock counted from it
+    /// reads the same however often the thread is reopened. `None` before any run wrote a row.
+    pub fn run_started_at(&self, thread_id: i64) -> Result<Option<i64>> {
+        self.conn
+            .query_row(
+                "SELECT MIN(m.created_at) FROM run_messages rm JOIN messages m ON m.id=rm.msg_id
+                 WHERE rm.thread_id=?1 AND rm.run_id=(SELECT run_id FROM run_messages WHERE thread_id=?1
+                 ORDER BY msg_id DESC LIMIT 1)",
+                params![thread_id],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .map(Option::flatten)
     }
 
     /// `add_run_message` that also stamps the author on the message (J1: a session prompt keeps who asked).
@@ -3724,6 +3910,7 @@ impl Store {
         if role == "user" && kind == "text" {
             self.runlog_sink_user(thread_id, body, author);
         }
+        self.message_written(thread_id, !streamed_piece(role, kind, body));
         Ok(msg_id)
     }
     /// 1057: a reply that has ended is stored as one row. Each reply among the thread's trailing streamed text rows (after
@@ -3871,6 +4058,7 @@ impl Store {
         // sweeps it), and sweeping at every batch rescanned the whole open reply each time (a 10,000-delta stream).
         tx.commit()?;
         self.runlog_sink_assistant(thread_id, agent, &deltas.concat());
+        self.message_written(thread_id, false);
         Ok(())
     }
 
@@ -3932,6 +4120,7 @@ impl Store {
         // sweeps it), and sweeping at every batch rescanned the whole open reply each time (a 10,000-delta stream).
         tx.commit()?;
         self.runlog_sink_assistant(thread_id, agent, &deltas.concat());
+        self.message_written(thread_id, false);
         Ok(ids)
     }
     /// Page of messages after `after_id` (keyset pagination for the virtualized list), oldest
@@ -4889,6 +5078,82 @@ impl Store {
         r.collect()
     }
 
+    /// Personal pages share one agentless project, without a channel or a run. Use a savepoint
+    /// so a rejected first page never leaves a thread and a stale edit never replaces newer text.
+    pub fn save_library_page(
+        &self,
+        edit: Option<(i64, String, i64)>,
+        title: &str,
+        text: &str,
+    ) -> std::result::Result<(i64, String), String> {
+        let title = title.trim();
+        if title.is_empty() || text.trim().is_empty() {
+            return Err("Add a title and some text before saving.".into());
+        }
+        if title.chars().count() > 120 {
+            return Err("Keep the page title to 120 characters.".into());
+        }
+        let key = edit
+            .as_ref()
+            .map(|(_, k, _)| k.clone())
+            .unwrap_or_else(|| format!("nova-page-{}", crate::ids::new_id()));
+        let page = crate::artifacts::page_from_show(&serde_json::json!({
+            "key": key, "title": title,
+            "blocks": [{"kind":"text","data":{"text":text}}]
+        }))?;
+        let err = |e: rusqlite::Error| e.to_string();
+        let tx = Savepoint::new(&self.conn, "library_page").map_err(err)?;
+        let home = self
+            .conn
+            .query_row(
+                "SELECT t.id FROM threads t WHERE t.kind='project' AND t.agent=''
+                 AND t.title='My pages' AND NOT EXISTS (SELECT 1 FROM chats WHERE id='n'||t.id)
+                 AND EXISTS (SELECT 1 FROM artifacts a WHERE a.thread_id=t.id
+                             AND a.kind='page' AND a.key GLOB 'nova-page-*') LIMIT 1",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(err)?;
+        let thread = match (home, edit) {
+            (Some(id), Some((thread, _, version)))
+                if id == thread && key.starts_with("nova-page-") =>
+            {
+                let current = self
+                    .conn
+                    .query_row(
+                        "SELECT version,kind FROM artifacts WHERE thread_id=?1 AND key=?2
+                         ORDER BY version DESC LIMIT 1",
+                        params![thread, key],
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+                    )
+                    .optional()
+                    .map_err(err)?;
+                if current != Some((version, "page".into())) {
+                    return Err("This page changed. Copy your edits and reopen it.".into());
+                }
+                id
+            }
+            (_, Some(_)) => return Err("This page is no longer available.".into()),
+            (Some(id), None) => id,
+            (None, None) => self
+                .create_thread_as("My pages", "", None, "project", None)
+                .map_err(err)?,
+        };
+        self.add_artifact(
+            thread,
+            &page.key,
+            &page.title,
+            "",
+            &page.kind,
+            &page.language,
+            &page.content,
+        )
+        .map_err(err)?;
+        tx.release().map_err(err)?;
+        Ok((thread, key))
+    }
+
     /// Save a new version of an artifact; returns the stored row with its diff against the previous version. The same
     /// content as the newest version is that version, not a new one (the harness `artifact` tool stores a page and then
     /// the chat's copy of the same event arrives; the UI drops a repeat the same way).
@@ -4977,6 +5242,7 @@ impl Store {
                 Ok(None)
             }
             AgentEvent::Text { .. }
+            | AgentEvent::Thinking { .. }
             | AgentEvent::Step { .. }
             | AgentEvent::Plan { .. }
             | AgentEvent::Approval { .. }
@@ -5019,17 +5285,16 @@ impl Store {
                     set_thread_status_tx(
                         &tx,
                         thread_id,
-                        if *termination == Some(crate::event::ExitTermination::Stopped)
-                            || (*code == Some(0) && !errored)
-                        {
-                            ThreadStatus::Done
-                        } else {
-                            ThreadStatus::Failed
-                        },
+                        exit_status(*code, *termination, errored),
                         at,
                     )?;
                 }
+                // Offer the folded reply with its ending event, even if the link stays idle.
+                if ends_reply(ev) {
+                    crate::memlayers::oplog::msg_pending(&tx)?;
+                }
                 tx.commit()?;
+                self.message_written(thread_id, ends_reply(ev));
                 self.turn_ended(thread_id, ev);
                 Ok(Some(msg_id))
             }
@@ -5235,18 +5500,49 @@ impl Store {
         r.collect()
     }
 
+    /// Every thread's artifacts for the library, each at its newest version, newest first, at most `limit`: who made it
+    /// (as [`Self::thread_outputs`] says), when, and the start of its text.
+    pub fn outputs(&self, limit: usize) -> Result<Vec<crate::artifacts::Output>> {
+        const SQL: &str = concat!(
+            "SELECT a.id,a.thread_id,t.title,a.key,a.title,a.kind,a.language,a.version,t.agent,a.created_at,substr(a.content,1,?2),",
+            output_by!(),
+            " FROM artifacts a JOIN threads t ON t.id=a.thread_id
+              WHERE a.id IN (SELECT MAX(id) FROM artifacts GROUP BY thread_id, key) ORDER BY a.id DESC LIMIT ?1"
+        );
+        self.conn
+            .prepare_cached(SQL)?
+            .query_map(
+                params![limit as i64, crate::artifacts::OUTPUT_PEEK as i64],
+                |r| {
+                    Ok(crate::artifacts::Output {
+                        artifact_id: r.get(0)?,
+                        thread_id: r.get(1)?,
+                        thread_title: r.get(2)?,
+                        key: r.get(3)?,
+                        title: r.get(4)?,
+                        kind: r.get(5)?,
+                        language: r.get(6)?,
+                        version: r.get(7)?,
+                        by: r
+                            .get::<_, Option<String>>(11)?
+                            .or(r.get::<_, Option<String>>(12)?)
+                            .unwrap_or(r.get(8)?),
+                        at: r.get(9)?,
+                        peek: r.get(10)?,
+                    })
+                },
+            )?
+            .collect()
+    }
+
     /// What thread `thread_id` produced (each artifact's latest version) and what its project's other threads did, both
     /// newest first; the earlier ones capped at 50 (T52: the Files tab).
     pub fn thread_outputs(&self, thread_id: i64) -> Result<crate::artifacts::ThreadOutputs> {
-        const COLS: &str = "SELECT a.id,a.thread_id,t.title,a.key,a.title,a.path,a.kind,t.agent,a.created_at,
-            (SELECT COALESCE(cm.name, m.author) FROM messages m LEFT JOIN chat_members cm ON cm.chat_id='n'||m.thread_id AND cm.id=m.author
-             WHERE m.thread_id=a.thread_id AND m.role='assistant' AND m.author IS NOT NULL AND m.created_at<=a.created_at ORDER BY m.id DESC LIMIT 1),
-            (SELECT json_extract(w.body,'$.agent') FROM messages w
-             WHERE w.thread_id=a.thread_id AND w.kind='who' AND w.created_at<=a.created_at
-               AND json_extract(w.body,'$.agent') NOT LIKE 'tm:%'
-               AND NOT EXISTS (SELECT 1 FROM messages u WHERE u.thread_id=w.thread_id AND u.role='user' AND u.id>w.id AND u.created_at<=a.created_at)
-             ORDER BY w.id DESC LIMIT 1)
-            FROM artifacts a JOIN threads t ON t.id=a.thread_id";
+        const COLS: &str = concat!(
+            "SELECT a.id,a.thread_id,t.title,a.key,a.title,a.path,a.kind,t.agent,a.created_at,",
+            output_by!(),
+            " FROM artifacts a JOIN threads t ON t.id=a.thread_id"
+        );
         let row = |r: &rusqlite::Row<'_>| -> Result<crate::artifacts::ThreadOutput> {
             let agent: String = r.get(7)?;
             Ok(crate::artifacts::ThreadOutput {
@@ -5280,6 +5576,58 @@ impl Store {
             .query_map(params![thread_id], row)?
             .collect::<Result<Vec<_>>>()?;
         Ok(crate::artifacts::ThreadOutputs { here, earlier })
+    }
+
+    /// Recent outputs in this Pilot's DM and side threads, including finished work.
+    /// The first teammate marker owns a side thread, as in `thread_teammate`.
+    pub fn recent_pilot_outputs(
+        &self,
+        pilot: &crate::teammates::Teammate,
+        dm: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<PilotOutput>> {
+        let mut s = self.conn.prepare_cached(&format!(
+            "WITH tasks AS (
+                SELECT id,title,status,updated_at FROM ({})
+                WHERE dm=?1 AND status IN ('done','failed','stopped')
+             ), owned(thread_id) AS (
+                SELECT ?1 UNION ALL
+                SELECT t.thread_id FROM (SELECT thread_id FROM artifacts UNION SELECT id FROM tasks) t
+                JOIN messages m ON m.id=(SELECT MIN(id) FROM messages
+                    WHERE thread_id=t.thread_id AND kind='teammate')
+                WHERE json_valid(m.body) AND json_extract(m.body,'$.id')=?2
+                  AND (json_extract(m.body,'$.pilot_uid') IS NULL OR json_extract(m.body,'$.pilot_uid')=?3)
+             )
+             SELECT thread_id,title,key,version,NULL AS status,created_at AS at,id AS seq
+             FROM artifacts WHERE id IN (
+                SELECT MAX(id) FROM artifacts WHERE thread_id IN owned GROUP BY thread_id,key
+             )
+             UNION ALL
+             SELECT id,title,NULL,NULL,status,updated_at,id FROM tasks WHERE id IN owned
+             ORDER BY at DESC,seq DESC LIMIT ?4",
+             crate::teammates::PILOT_TASKS
+        ))?;
+        let rows = s.query_map(
+            params![dm, pilot.id, pilot.pilot_uid, limit as i64],
+            |row| {
+                let thread_id = row.get(0)?;
+                let title = row.get(1)?;
+                Ok(match row.get(4)? {
+                    Some(status) => PilotOutput::Task {
+                        thread_id,
+                        title,
+                        status,
+                    },
+                    None => PilotOutput::Artifact {
+                        thread_id,
+                        title,
+                        key: row.get(2)?,
+                        version: row.get(3)?,
+                    },
+                })
+            },
+        )?;
+        rows.collect()
     }
 
     /// Every version of a thread's artifacts without their content: what a list needs (name, version, size, diff).
@@ -5352,6 +5700,34 @@ impl Store {
             items,
             next_before_id,
         })
+    }
+
+    /// Prompt ids for one metadata page. A later run may reuse the very same artifact version.
+    pub fn artifact_turns(
+        &self,
+        thread_id: i64,
+        first: i64,
+        last: i64,
+    ) -> Result<std::collections::HashMap<i64, i64>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT a.id, CASE WHEN COUNT(ra.run_id)>0 THEN MIN((
+                SELECT m.id FROM run_messages rm JOIN messages m ON m.id=rm.msg_id
+                WHERE rm.thread_id=a.thread_id AND rm.run_id=ra.run_id
+                  AND m.role='user' AND m.kind='text' ORDER BY rm.msg_id LIMIT 1
+             )) ELSE (
+                SELECT m.id FROM messages m WHERE m.thread_id=a.thread_id
+                  AND m.role='user' AND m.kind='text' AND m.created_at<=a.created_at
+                ORDER BY m.created_at DESC,m.id DESC LIMIT 1
+             ) END AS prompt
+             FROM artifacts a LEFT JOIN run_artifacts ra
+               ON ra.thread_id=a.thread_id AND ra.artifact_id=a.id
+             WHERE a.thread_id=?1 AND a.id BETWEEN ?2 AND ?3
+             GROUP BY a.id HAVING prompt IS NOT NULL",
+        )?;
+        let rows = stmt.query_map(params![thread_id, first, last], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        rows.collect()
     }
 
     /// One version's stored content.
@@ -5736,9 +6112,20 @@ impl Store {
         if matches!(ev, AgentEvent::Done { .. }) {
             let _ = self.summarize_turns(thread_id);
         }
+        if matches!(ev, AgentEvent::Done { .. } | AgentEvent::Exit { .. }) {
+            self.reply_to_room(thread_id);
+        }
         // A plan stands in for the thread's goal when it has none (`goals::goal_get`).
         if matches!(ev, AgentEvent::Plan { .. }) {
             self.changed(crate::changes::Change::Goal { thread_id });
+        }
+    }
+
+    /// The turn's finished reply joins its room's log ([`Store::log_pilot_reply`]). Best effort: a reply the log
+    /// misses stays in the thread.
+    fn reply_to_room(&self, thread_id: i64) {
+        if let Err(e) = self.log_pilot_reply(thread_id) {
+            eprintln!("sequence: thread {thread_id}: reply not in the room log: {e}");
         }
     }
 
@@ -5770,6 +6157,7 @@ impl Store {
         }
         match ev {
             AgentEvent::Text { .. }
+            | AgentEvent::Thinking { .. }
             | AgentEvent::Step { .. }
             | AgentEvent::Plan { .. }
             | AgentEvent::Approval { .. }
@@ -5868,13 +6256,7 @@ impl Store {
                 }
                 self.set_status(
                     thread_id,
-                    if *termination == Some(crate::event::ExitTermination::Stopped)
-                        || (*code == Some(0) && !errored)
-                    {
-                        "done"
-                    } else {
-                        "failed"
-                    },
+                    exit_status(*code, *termination, errored).as_str(),
                 )?;
                 Ok(Some(id))
             }
@@ -5929,6 +6311,10 @@ impl Store {
                     crate::memlayers::oplog::msg_pending(&tx)?;
                 }
                 tx.commit()?;
+                self.message_written(thread_id, !streamed_piece("agent", &kind, &body));
+                if matches!(ev, AgentEvent::Done { .. }) {
+                    self.reply_to_room(thread_id);
+                }
                 Ok(Some(id))
             }
             AgentEvent::Artifact { .. } => self.record_event_id(thread_id, "", "", ev),
@@ -5940,6 +6326,73 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artifact_turns_keep_the_original_run_and_fall_back_only_for_legacy_versions() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("test", "claude", None).unwrap();
+        let first = s
+            .add_run_message("one", t, "user", "text", "first")
+            .unwrap();
+        let next = s
+            .add_run_message("two", t, "user", "text", "second")
+            .unwrap();
+        let save = |run, body| {
+            s.add_run_artifact(run, t, "a", "A", "", "doc", "markdown", body)
+                .unwrap()
+                .id
+        };
+        let a = save("one", "first");
+        assert_eq!(save("two", "first"), a);
+        let b = save("two", "second");
+        let old = s
+            .add_artifact(t, "b", "B", "", "doc", "markdown", "old")
+            .unwrap();
+        s.conn
+            .execute("UPDATE messages SET created_at=id WHERE thread_id=?1", [t])
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE artifacts SET created_at=?1 WHERE id=?2",
+                [first, old.id],
+            )
+            .unwrap();
+        let turns = s.artifact_turns(t, a, old.id).unwrap();
+        assert_eq!(turns[&a], first);
+        assert_eq!(turns[&b], next);
+        assert_eq!(turns[&old.id], first);
+        assert_eq!(s.artifact_turns(t, b, b).unwrap().len(), 1);
+    }
+
+    /// A reader's change mark moves on the writer's commit, and a store in memory's moves on its own write; a
+    /// read leaves either where it was.
+    #[test]
+    fn store_change_mark_moves_on_a_write_and_stays_on_a_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let writer = Store::open(&db).unwrap();
+        let reader = Store::open_read_only(&db).unwrap();
+        let before = reader.change_mark().unwrap();
+        reader.threads().unwrap();
+        assert_eq!(reader.change_mark().unwrap(), before, "a read is no change");
+        writer.create_thread("A", "claude", None).unwrap();
+        assert_ne!(
+            reader.change_mark().unwrap(),
+            before,
+            "another connection's commit"
+        );
+
+        let mem = Store::memory_db().unwrap();
+        let before = mem.change_mark().unwrap();
+        mem.threads().unwrap();
+        assert_eq!(mem.change_mark().unwrap(), before);
+        mem.create_thread("B", "claude", None).unwrap();
+        assert_ne!(
+            mem.change_mark().unwrap(),
+            before,
+            "this connection's own write"
+        );
+    }
 
     /// Two programs opening one new store at the same moment (the app and `seqd`, or two briefs) both open it: each
     /// schema step reads before it alters, and two at once added the same column twice ("duplicate column name").
@@ -6465,6 +6918,45 @@ mod tests {
         );
         drop(migrated);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn direct_thinking_survives_the_reply_and_reopening_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("thought.db");
+        let s = Store::open(&db).unwrap();
+        let t = s.create_thread("Rail", "claude", None).unwrap();
+        let thought = AgentEvent::Thinking {
+            text: "Check the rail.".into(),
+        };
+        let answer = AgentEvent::Text {
+            delta: "Ready.".into(),
+        };
+        s.record_run_event_id("run-a", t, "claude", "d0", &thought)
+            .unwrap();
+        s.record_run_event_id("run-a", t, "claude", "d0", &answer)
+            .unwrap();
+        s.record_event(t, "claude", "d0", &thought).unwrap();
+        // A member's work copied into a shared conversation stays private.
+        assert!(s
+            .keep_event_by(t, &thought, Some("mate:scout"))
+            .unwrap()
+            .is_none());
+        drop(s);
+        let rows = Store::open(&db).unwrap().messages(t, 0, 10).unwrap();
+        let kinds: Vec<_> = rows
+            .iter()
+            .map(|m| (m.kind.as_str(), m.run_id.as_deref()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("thinking", Some("run-a")),
+                ("text", Some("run-a")),
+                ("thinking", None)
+            ]
+        );
+        assert_eq!(rows[0].body, crate::json_to_string(&thought).unwrap());
     }
 
     #[test]
@@ -7113,6 +7605,33 @@ mod tests {
         (n.load(Ordering::Relaxed), out)
     }
 
+    #[test]
+    fn a_room_preview_does_not_rescan_all_steps_for_each_new_message() {
+        let mut s = Store::memory_db().unwrap();
+        let t = s.create_thread("preview", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "Keep this preview")
+            .unwrap();
+        let insert = |s: &Store| {
+            s.conn.execute("INSERT INTO messages(thread_id,role,kind,body,created_at,uid) VALUES(?1,'agent','step','{}',1,lower(hex(randomblob(16))))", [t]).unwrap();
+        };
+        let preview = |s: &Store| {
+            s.conn.query_row("SELECT last_preview FROM room_summary WHERE room_uid=(SELECT room_uid FROM rooms WHERE thread_id=?1)", [t], |r| r.get::<_, String>(0)).unwrap()
+        };
+        insert(&s);
+        let small = steps(&mut s, insert).0;
+        for _ in 0..256 {
+            insert(&s);
+        }
+        let large = steps(&mut s, insert).0;
+        assert_eq!(preview(&s), "Keep this preview");
+        s.add_message(t, "user", "text", "New preview").unwrap();
+        assert_eq!(preview(&s), "New preview");
+        assert_eq!(
+            small, large,
+            "steps between text rows must not increase the next insert's cost"
+        );
+    }
+
     /// A store holding `n` run rows of another thread, each logged, as a store some months old holds them.
     fn with_run_rows(n: i64) -> Store {
         let s = Store::memory_db().unwrap();
@@ -7527,6 +8046,58 @@ mod tests {
             [("Tiers", "Pricing", "codex")],
             "the project's other thread, not another project's"
         );
+    }
+
+    /// The library lists every thread's artifacts, each once at its newest version, newest first, with who made it,
+    /// its kind and language, and the start of its text; past `limit` it stops.
+    #[test]
+    fn the_library_lists_every_threads_artifacts_once_newest_first() {
+        let s = Store::memory_db().unwrap();
+        let site = s
+            .create_thread_as("Signup", "claude", None, "chat", Some("C:/site"))
+            .unwrap();
+        let blog = s
+            .create_thread_as("Blog", "codex", None, "chat", Some("C:/blog"))
+            .unwrap();
+        s.add_artifact(site, "form", "Form", "", "html", "html", "<form>")
+            .unwrap();
+        s.add_artifact(blog, "post", "Post", "", "markdown", "markdown", "# Post")
+            .unwrap();
+        s.add_artifact(site, "form", "Form", "", "html", "html", "<form v2>")
+            .unwrap();
+        let long = "x".repeat(crate::artifacts::OUTPUT_PEEK * 3);
+        s.add_artifact(blog, "data", "Data", "", "code", "csv", &long)
+            .unwrap();
+        let all = s.outputs(10).unwrap();
+        let got: Vec<(&str, &str, i64, &str, &str)> = all
+            .iter()
+            .map(|o| {
+                (
+                    o.title.as_str(),
+                    o.thread_title.as_str(),
+                    o.version,
+                    o.by.as_str(),
+                    o.language.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Data", "Blog", 1, "codex", "csv"),
+                ("Form", "Signup", 2, "claude", "html"),
+                ("Post", "Blog", 1, "codex", "markdown"),
+            ],
+            "every thread's, each once at its newest version, newest first"
+        );
+        assert_eq!(all[1].peek, "<form v2>", "the newest version's text");
+        assert_eq!(
+            all[0].peek.len(),
+            crate::artifacts::OUTPUT_PEEK,
+            "a long text's start only"
+        );
+        assert!(all.iter().all(|o| o.at > 0 && !o.kind.is_empty()));
+        assert_eq!(s.outputs(2).unwrap().len(), 2, "no more than asked");
     }
 
     /// Outputs read "model-factory, Anthropic" when a Devin run on a thread started on Claude made it: an output is
@@ -8741,6 +9312,35 @@ mod tests {
         }
     }
 
+    /// A run's clock starts at its first row and stays there while the run writes more; the next run starts anew.
+    #[test]
+    fn run_started_at_is_the_newest_runs_first_row() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("clock", "claude", None).unwrap();
+        assert_eq!(s.run_started_at(t).unwrap(), None);
+        let first = s.add_run_message("run-1", t, "user", "text", "go").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        s.add_run_message("run-1", t, "agent", "text", "working")
+            .unwrap();
+        let at = |id: i64| {
+            s.messages(t, 0, 50)
+                .unwrap()
+                .into_iter()
+                .find(|m| m.id == id)
+                .unwrap()
+                .created_at
+        };
+        assert_eq!(s.run_started_at(t).unwrap(), Some(at(first)));
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let second = s
+            .add_run_message("run-2", t, "user", "text", "again")
+            .unwrap();
+        s.add_run_message("run-2", t, "agent", "text", "on it")
+            .unwrap();
+        assert_eq!(s.run_started_at(t).unwrap(), Some(at(second)));
+        assert!(at(second) > at(first));
+    }
+
     #[test]
     fn remote_task_state_from_actual_rows() {
         let s = Store::memory_db().unwrap();
@@ -8748,7 +9348,8 @@ mod tests {
         for (outcome, status, result) in [
             (RemoteTaskOutcome::Completed, "done", "finished"),
             (RemoteTaskOutcome::Failed, "failed", "failed"),
-            (RemoteTaskOutcome::Stopped, "done", "stopped"),
+            // Changed contract (lane G): a stopped linked-computer child reads `stopped`, not `done`.
+            (RemoteTaskOutcome::Stopped, "stopped", "stopped"),
         ] {
             let (child, task) = s
                 .create_remote_task("review", "codex", parent, None, "review", "mate")
@@ -8878,8 +9479,8 @@ mod tests {
                     .as_deref(),
                 Some("stopped")
             );
-            // S8 makes stopped remote threads done like stopped local threads.
-            assert_eq!(s.thread(child).unwrap().unwrap().status, "done");
+            // Changed contract (lane G, replacing S8's `done`): a stopped child thread reads `stopped`, its own word.
+            assert_eq!(s.thread(child).unwrap().unwrap().status, "stopped");
             assert_eq!(s.turn_outcomes(child).unwrap()[0].result, "stopped");
             let messages = s.messages(child, 0, 20).unwrap();
             assert_eq!(messages.iter().filter(|m| m.kind == "error").count(), 0);
@@ -8890,7 +9491,7 @@ mod tests {
         let saved = reopened.remote_task(&task).unwrap().unwrap();
         assert_eq!(saved.state, "failed");
         assert_eq!(saved.terminal_outcome.as_deref(), Some("stopped"));
-        assert_eq!(reopened.thread(child).unwrap().unwrap().status, "done");
+        assert_eq!(reopened.thread(child).unwrap().unwrap().status, "stopped");
         assert_eq!(reopened.turn_outcomes(child).unwrap()[0].result, "stopped");
         let messages = reopened.messages(child, 0, 20).unwrap();
         assert!(messages

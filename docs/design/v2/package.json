@@ -1,0 +1,8 @@
+{
+  "name": "nova-v2-design",
+  "private": true,
+  "description": "Playwright for the round-18 shot scripts. npm install in this directory; never install Playwright globally.",
+  "devDependencies": {
+    "playwright": "^1.65.0"
+  }
+}

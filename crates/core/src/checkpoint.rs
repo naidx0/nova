@@ -185,6 +185,11 @@ pub fn take(dir: &Path, key: &str, label: &str) -> Result<Option<Checkpoint>, St
     else {
         return Ok(None);
     };
+    // The checkpoints already kept are listed while the new one is built: one git less on the turn's way to its prompt.
+    let listed = {
+        let (dir, key) = (dir.to_path_buf(), key.to_string());
+        std::thread::spawn(move || refs(&dir, &key))
+    };
     let _ = std::fs::remove_file(&index);
     // Seeded from the checkout's own index, git's stat cache says which files changed, so `add -A` hashes only those
     // (290 ms to 50 ms a turn on a 3.9k-file repo); with no index of its own, HEAD's tree is the start. The tree is the
@@ -229,7 +234,9 @@ pub fn take(dir: &Path, key: &str, label: &str) -> Result<Option<Checkpoint>, St
         args.extend(["-p", h.as_str()]);
     }
     let commit = run(dir, &args, None)?;
-    let before = refs(dir, key)?;
+    let before = listed
+        .join()
+        .map_err(|_| "listing the checkpoints failed".to_string())??;
     // Two checkpoints in one millisecond keep their order: the later one takes the next id.
     let mut at = now_ms();
     if let Some(last) = before.first() {

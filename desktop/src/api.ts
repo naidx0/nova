@@ -1,0 +1,1275 @@
+import { useEffect, useState } from "react";
+export type Data = Record<string, any>;
+export type Thread = {
+  id: string;
+  title: string;
+  workspace: string;
+  pinned: boolean;
+  settled: boolean;
+  status: string;
+  branch: string;
+  elapsed_secs: number;
+  running_subagents: number;
+};
+export type Model = {
+  id: string;
+  name: string;
+  efforts: string[];
+  recommended?: string;
+  label?: string;
+};
+export type Provider = {
+  id: string;
+  name: string;
+  models: Model[];
+  login?: string[];
+  source?: string;
+  plan: string;
+};
+export type Pilot = {
+  id: string;
+  name: string;
+  role: string;
+  agent: string;
+  model?: string;
+  effort?: string;
+  routine?: Data;
+};
+export type Home = {
+  workbench: { threads: Thread[] };
+  projects: { name: string; path: string }[];
+  pending: Data[];
+  spaces: Data[];
+  channels: Data[];
+  pilots: Pilot[];
+};
+export type Change = { name: string; add: number | null; del: number | null };
+export type TurnArtifact = {
+  id: number;
+  turn_id: number | null;
+  title: string;
+  path: string;
+  kind: string;
+  language?: string;
+};
+export type Panel = {
+  tool: string;
+  name?: string;
+  html?: string;
+  markdown?: string;
+};
+export const initial = {
+  theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+  split: false,
+  wrap: true,
+  words: true,
+  compact: false,
+  stars: [] as string[],
+  // The permission mode kept for each provider, by provider id: every new thread on it starts there.
+  modes: {} as Record<string, string>,
+};
+export type Prefs = typeof initial & {
+  lowPower?: boolean;
+  keybinds?: Record<string, string>;
+};
+export type SetPref = (patch: Partial<Prefs>) => void;
+declare global {
+  interface Window {
+    nova: {
+      call: <T = any>(method: string, params?: Data) => Promise<T>;
+      listen: (fn: (msg: Data) => void) => () => void;
+      folder: (project: boolean) => Promise<string | undefined>;
+      openExternal: (url: string) => Promise<void>;
+      googleSignin: (client: string) => Promise<ConnectResult>;
+      cancelGoogle: () => Promise<void>;
+      preview: (spec: Data | null) => Promise<void>;
+    };
+  }
+}
+export const { call } = window.nova;
+export function useQuery<T = Data>(
+  method: string,
+  params: Data = {},
+  revision = 0,
+) {
+  const [value, set] = useState<{ key: string; revision: number; data?: T; error?: string }>();
+  const key = JSON.stringify([method, params]);
+  useEffect(() => {
+    if (!method) return;
+    let active = true;
+    let serial = 0;
+    function read() {
+      const turn = ++serial;
+      call<T>(method, params).then(
+        (data) => {
+          if (active && turn === serial) set({ key, revision, data });
+        },
+        (err) => {
+          if (active && turn === serial) set({ key, revision, error: reason(err) });
+        },
+      );
+    }
+    read();
+    const area = refreshArea[method];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = area
+      ? onArea(area, () => {
+          if (!timer)
+            timer = setTimeout(() => {
+              timer = undefined;
+              read();
+            }, 100);
+        })
+      : undefined;
+    return () => {
+      off?.();
+      clearTimeout(timer);
+      active = false;
+    };
+  }, [key, revision]);
+  return value?.key === key ? value : { key, revision: -1 };
+}
+export const reason = (err: unknown) => String(err).split("Error: ").at(-1)!;
+export const label = (s: string) =>
+  (({ opencode: "OpenCode", monitor: "Desktop" }) as Record<string, string>)[
+    s
+  ] || s.charAt(0).toUpperCase() + s.slice(1);
+export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces"];
+
+export type ProjectScope = { thread?: string; project?: string };
+export type TerminalSession = {
+  write(data: string): Promise<void>;
+  resize(cols: number, rows: number): Promise<void>;
+  close(): Promise<void>;
+};
+
+export async function openTerminal(
+  scope: ProjectScope & { cols: number; rows: number },
+  onData: (text: string) => void,
+  onExit: () => void,
+): Promise<TerminalSession> {
+  // Listen before opening. A shell can print its first prompt before the RPC resolves.
+  const id = crypto.randomUUID();
+  let closed = false;
+  const off = window.nova.listen(({ topic, payload }) => {
+    if (
+      topic === "offline" ||
+      (topic === "terminal://exit" && payload.id === id)
+    ) {
+      if (closed) return;
+      closed = true;
+      off();
+      onExit();
+    } else if (topic === "terminal://data" && payload.id === id)
+      onData(payload.data);
+  });
+  try {
+    await rpc("terminal.open", { ...scope, id });
+  } catch (error) {
+    off();
+    throw error;
+  }
+  return {
+    write: async (data) => {
+      if (closed) throw Error("Terminal closed");
+      // Keep large pastes under the input bound without cutting surrogate pairs.
+      for (let i = 0; i < data.length;) {
+        let end = Math.min(data.length, i + 65536);
+        if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1])) end--;
+        await rpc("terminal.write", { id, data: data.slice(i, end) });
+        i = end;
+      }
+    },
+    resize: async (cols, rows) => {
+      if (!closed) await rpc("terminal.resize", { id, cols, rows });
+    },
+    close: async () => {
+      if (closed) return;
+      await rpc("terminal.close", { id });
+      closed = true;
+      off();
+    },
+  };
+}
+
+export type QuotaWindow = {
+  id: string;
+  kind: "session" | "weekly" | "monthly" | "other";
+  label: string;
+  used_pct: number;
+  resets_at: number | null;
+  window_mins: number | null;
+  observed_at: number;
+};
+type Plan = {
+  provider: string;
+  account_id: string;
+  account_label: string;
+  plan: string | null;
+  state:
+    | { state: "fresh" }
+    | { state: "as_of"; observed_at: number }
+    | { state: "unknown"; why: unknown };
+};
+export type PlanMeter = Plan & {
+  session: QuotaWindow | null;
+  weekly: QuotaWindow | null;
+};
+export type CostRollup = {
+  since: number;
+  tokens: number;
+  usd: number | null;
+  unpriced_rows: number;
+  unpriced_tokens: number;
+  unpriced_models: string[];
+  providers: Data[];
+};
+export type UsageSnapshot = {
+  summary: {
+    daily: number[];
+    daily_models: Record<string, number>[];
+    d7: CostRollup;
+    d30: CostRollup;
+    d90: CostRollup;
+  };
+  limits: (Plan & { windows: QuotaWindow[] })[];
+  meters: PlanMeter[];
+};
+export type Account = {
+  id: string;
+  provider: string;
+  label: string;
+  plan: string | null;
+};
+export type ProviderStatus = {
+  provider: string;
+  name: string;
+  checkedAt: number;
+} & Data;
+export type PairCode = {
+  code: string;
+  link: string;
+  expires_at: number;
+  qr: boolean[][];
+};
+export type Machine = {
+  key: string;
+  name: string;
+  this: boolean;
+  form: string | null;
+  form_label: string;
+  providers: { id: string; name: string }[];
+  online: boolean;
+  transport: string;
+  running: Data[];
+  queued: number;
+};
+export type MemoryNote = {
+  id: number;
+  scope: string;
+  key: string;
+  body: string;
+  source_agent: string;
+  updated_at: number;
+  pinned: boolean;
+  project?: string;
+};
+export type MemorySnapshot = {
+  notes: MemoryNote[];
+  docs: Data[];
+  by_scope: [string, number][];
+};
+export type AuditRow = {
+  thread_id: number;
+  thread: string;
+  agent: string;
+  label: string;
+  decision: string | null;
+  at: number;
+};
+export type Skill = {
+  scope: string;
+  dir: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+};
+export type ControlItem = {
+  id: string;
+  name: string;
+  kind: string;
+  agent: string;
+  detail: string;
+  enabled: boolean;
+  data: unknown;
+};
+export type Artifact = {
+  id: number;
+  thread_id: number;
+  key: string;
+  title: string;
+  version: number;
+  kind: string;
+  language: string;
+  path?: string;
+};
+export type Connector = {
+  id: string;
+  name: string;
+  providers: Record<string, boolean>;
+  teammates: Record<string, boolean>;
+};
+export type Plugin = Connector & { plugin: { id: string; version?: string } };
+export type Routine = {
+  enabled: boolean;
+  prompt: string;
+  project?: string;
+  every_minutes?: number;
+  on?: string;
+  at?: { time: string; weekdays?: number[] };
+};
+export type TurnChanges = {
+  id: number;
+  files: (Change & { source: "worktree" | "step" })[];
+};
+type Answer = { thread: string; id: string } & (
+  | { decision: "deny" | "allow" | "always" }
+  | { decision: "reply"; answers: Data }
+  | { decision: "decline"; reason: string }
+);
+type ModelPick = { provider: string; model: string; effort: string };
+type Defaults = {
+  default: (Omit<ModelPick, "effort"> & { effort: string | null }) | null;
+  efforts: Record<string, string>;
+};
+type SearchResult = {
+  threads: Thread[];
+  pilots: Pilot[];
+  commands: string[];
+  files: string[];
+  meters: PlanMeter[];
+  defaults: Defaults;
+  hits: { items: Data[]; total: number; indexing: boolean } | null;
+};
+type Pin = { thread_id: number; account_id: string; pinned_at: number };
+export type ChatMember = {
+  id: string;
+  kind: "person" | "agent";
+  name: string;
+  agent: string | null;
+  origin:
+    { how: "added_by"; by: string } | { how: "local_of"; owner: string } | null;
+  account?: string;
+  role?: string;
+  grant?: { scope: "owner" | "chat" } | { scope: "team"; team: string };
+  pilot?: { id: string; role?: string; color?: string };
+};
+export type ChatInvite = {
+  chat_id: string;
+  title: string;
+  member_id: string;
+  name: string;
+  invited_by: string;
+  state: "pending" | "accepted" | "declined" | "cancelled";
+  created_at: number;
+  sent_at: number;
+  sends: number;
+  decided_at: number | null;
+};
+export type PullRequest = {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  state: "open" | "draft";
+  head: string;
+  base: string;
+  additions: number | null;
+  deletions: number | null;
+  checks_total: number;
+  checks_failed: number;
+  checks_pending: number;
+  failing: string[];
+  review: string;
+  mergeable: string;
+  updated_at: string;
+  thread_id: string | null;
+};
+type NoArgs = Record<string, never>;
+export type ConnectMachine = {
+  key: string;
+  name: string;
+  this: boolean;
+  /** 96-bit code, six groups of four. Absent on another computer's pending row: it is read off that computer. */
+  fingerprint?: string;
+  state: "Active" | "Pending" | "Revoked";
+  online: boolean;
+  transport: "Direct P2P" | "Relay" | null;
+  rtt_ms: number | null;
+  os: string | null;
+  providers: string[];
+};
+export type ConnectStatus = {
+  signed_in: boolean;
+  bound: boolean;
+  person: { id: string; email: string; created_at: number } | null;
+  machine: ConnectMachine | null;
+  pending: ConnectMachine[];
+  online_count: number;
+};
+export type ConnectStart =
+  | { provider: "github" | "google" }
+  | { provider: "email"; email: string };
+export type ConnectChallenge =
+  | { provider: "github"; verification_uri: string; user_code: string; interval: number; expires_in: number }
+  | { provider: "email" }
+  | { provider: "google"; client_id: string };
+export type ConnectPoll = { code?: string; credential?: string };
+export type ConnectResult =
+  | { pending: true; interval: number }
+  | { pending: false; status: ConnectStatus };
+
+export interface DesktopRpc {
+  "connect.status": [NoArgs, ConnectStatus];
+  "connect.signin_start": [ConnectStart, ConnectChallenge];
+  "connect.signin_poll": [ConnectPoll, ConnectResult];
+  "connect.machines": [NoArgs, ConnectMachine[]];
+  "connect.admit": [{ key: string; code: string }, ConnectStatus];
+  "connect.revoke": [{ key: string }, ConnectStatus];
+  "connect.port_forward": [{ key: string; port: number }, { url: string }];
+  "connect.handoff": [{ key: string; thread: string }, { thread: string }];
+  agent_commands: [ProjectScope & { provider: string }, { name: string; description: string; hint?: string }[]];
+  archived_threads: [NoArgs, { id: string; title: string }[]];
+  restore_thread: [{ thread: string }, boolean];
+  always_allow: [{ thread: string; id: string }, boolean];
+  uninstall_plugin: [{ id: string }, DesktopRpc["uninstall"][1]];
+  clone_repo: [{ source: string; parent: string }, { path: string; note: string | null }];
+  new_local_project: [{ name: string; parent: string }, { path: string; note: string | null }];
+  skill_text: [Pick<Skill, "dir" | "scope"> & { project?: string }, string];
+  skill_save: [DesktopRpc["skill_text"][0] & { previous: string; text: string }, null];
+  action: [
+    {
+      thread: string;
+      action:
+        | "Pin"
+        | "Unpin"
+        | "Settle"
+        | "Unsettle"
+        | "Archive"
+        | { Rename: string };
+    },
+    null,
+  ];
+  activity: [
+    NoArgs,
+    {
+      status: Data[];
+      threads: Data[];
+      usage: Record<string, Data>;
+      outputs: Record<string, Data[]>;
+    },
+  ];
+  channel: [{ name: string; pilot?: string; project?: string }, string];
+  detail: [
+    { thread: string },
+    {
+      detail: Data;
+      messages: Data[];
+      members: ChatMember[];
+      artifacts: Artifact[];
+      pilot: string | null;
+    },
+  ];
+  device_question_answer: [
+    { chat_id: string; run: string; id: string; allow: boolean },
+    null,
+  ];
+  device_questions: [NoArgs, Data[]];
+  devices_list: [
+    NoArgs,
+    { devices: Data[]; waiting: Data[]; confirm: Data[]; ended: string[] },
+  ];
+  dm: [{ id: string; project?: string }, Data];
+  message: [
+    { thread: string; pilot: string; text: string; project?: string },
+    null,
+  ];
+  post: [{ thread: string; text: string; project?: string }, unknown];
+  processes: [{ thread: string }, Data[]];
+  project: [{ name: string; path: string }, Home["projects"]];
+  provider_code_login: [{ provider: string }, null];
+  provider_code_cancel: [{ provider: string }, null];
+  provider_code_submit: [{ provider: string; code: string }, null];
+  send: [
+    ModelPick & {
+      thread_id?: string;
+      project?: string;
+      machine?: string;
+      worktree?: boolean;
+      permission_mode?: string;
+      text: string;
+    },
+    string,
+  ];
+  stop: [{ thread: string }, null];
+  stopChild: [{ thread: string; id: string }, null];
+  "terminal.open": [
+    ProjectScope & { id: string; rows: number; cols: number },
+    null,
+  ];
+  "terminal.write": [{ id: string; data: string }, null];
+  "terminal.resize": [{ id: string; rows: number; cols: number }, null];
+  "terminal.close": [{ id: string }, null];
+  thread: [{ thread: string }, { row: Data | null }];
+  workspace: [{ id?: string; name: string }, Data];
+  home: [NoArgs, Home];
+  models: [
+    NoArgs,
+    {
+      providers: Provider[];
+      defaults: Defaults;
+      accounts: { provider: string; accounts: Data[] }[];
+    },
+  ];
+  default: [ModelPick, Defaults];
+  account: [{ provider: string; label: string; model: string }, string];
+  "settings.save": [{ patch: Partial<Prefs> }, Partial<Prefs>];
+  settings: [NoArgs, Partial<Prefs>];
+  access: [
+    { thread?: string; model: string },
+    {
+      provider: string;
+      selected: string;
+      default: string;
+      modes: { id: string; label: string; detail: string; kind: string }[];
+    },
+  ];
+  mode: [{ thread: string; model: string; mode: string }, null];
+  answer: [Answer, boolean];
+  usage: [NoArgs, UsageSnapshot];
+  machines: [NoArgs, { machines: Machine[]; online: number }];
+  devices_link: [{ code: string }, Data];
+  accounts_add: [
+    { provider: string; label: string } & (
+      | { kind: "cli" }
+      | { kind: "api_key"; key: string }
+      | { kind: "proxy"; url: string; key?: string }
+    ),
+    Account,
+  ];
+  accounts_connect: [{ provider: string }, null];
+  accounts_connect_own: [{ provider: string }, null];
+  accounts_sign_in_again: [{ account_id: string }, null];
+  accounts_read_plans: [NoArgs, number];
+  accounts_pin: [{ thread: string; account_id: string }, Pin];
+  accounts_pinned: [{ thread: string }, Pin | null];
+  branch: [ProjectScope, string | null];
+  branches: [ProjectScope, string[]];
+  files: [ProjectScope, string[]];
+  changes: [ProjectScope, Change[]];
+  read: [ProjectScope & { name: string }, { before: string; after: string }];
+  turnChanges: [{ thread: string }, TurnChanges[]];
+  search: [ProjectScope & { query: string; commands?: string[] }, SearchResult];
+  memory: [NoArgs, MemorySnapshot];
+  audit: [{ limit?: number }, AuditRow[]];
+  skills: [{ project?: string }, Skill[]];
+  artifacts: [{ thread?: string; before?: number }, Artifact[]];
+  artifact: [{ id: number }, string | null];
+  plugins: [NoArgs, Plugin[]];
+  review: [{ path: string }, Data];
+  install: [{ path: string; secrets?: Data[] }, Connector];
+  uninstall: [
+    { id: string },
+    { removed: boolean; unremoved_secrets: string[] },
+  ];
+  pilot: [
+    {
+      draft: { name: string; agent: string } & Data;
+      id?: string;
+      space?: string;
+    },
+    Pilot,
+  ];
+  "pilot.export": [ProjectScope & { id: string }, Data];
+  "pilot.missing": [{ id: string }, Data[]];
+  routine: [{ id: string; routine: Routine | null }, Pilot];
+  "routine.toggle": [{ id: string; enabled: boolean }, Pilot];
+  routines: [
+    { space?: string },
+    { pilots: Pilot[]; state: Data; approvals: Data[]; runs: Data[] },
+  ];
+  prs: [
+    NoArgs,
+    {
+      folders: number;
+      notes: { folder: string; error: string }[];
+      prs: PullRequest[];
+    },
+  ];
+  tools: [NoArgs, { catalog: Data[]; installed: Connector[] }];
+  connect: [{ id: string; token?: string }, Connector];
+  mcp: [
+    {
+      name: string;
+      kind: string;
+      command?: string;
+      args?: string[];
+      url?: string;
+      secrets?: Data[];
+    },
+    Connector,
+  ];
+  switch: [{ id: string; provider: string; enabled: boolean }, Connector];
+  remove: [{ id: string }, boolean];
+  connector_sign_in: [{ id: string }, null];
+  connector_set_scope: [
+    { id: string; scope: "read" | "draft" | "write" | "send"; on: boolean },
+    Connector,
+  ];
+  account_status: [NoArgs, Data];
+  auto_route: [
+    { prompt: string; role?: string; available: string[] },
+    Data | null,
+  ];
+  cli_versions: [NoArgs, Data[]];
+  gate_hook_helper: [NoArgs, boolean];
+  limits_probe_wait: [NoArgs, [string, string][] | null];
+  control_put: [
+    {
+      item: Partial<ControlItem> & { name: string; kind: string };
+      project?: string;
+    },
+    ControlItem,
+  ];
+  control_delete: [{ id: string; project?: string }, boolean];
+  env_call: [{ key: string; command: string; args: Data }, unknown];
+  browser_use: [{ choice: string }, string];
+  update_download: [{ release: Data }, string];
+  handoff_send: [{ thread_id: number; text: string }, Data];
+  ticket_follow_up: [{ id: number; text: string; project?: string }, number];
+  start_pilot_task: [ProjectScope & { pilot: string; draft: string }, number];
+  pilot_set: [{ id: string; pilot: Data }, Pilot];
+  pilot_pause: [{ id: string; paused: boolean }, Data];
+  send_held: [{ thread_id: number; text: string }, string | null];
+  queue_list: [{ thread_id: number }, Data[]];
+  queue_add: [{ thread_id: number; text: string }, Data];
+  queue_edit: [{ id: number; text: string }, Data];
+  queue_remove: [{ id: number }, boolean];
+  queue_send_unattended: [
+    {
+      thread_id: number;
+      agent: string;
+      mode: string;
+      model?: string;
+      effort?: string;
+      project?: string;
+      teammate?: string;
+    },
+    number,
+  ];
+  thread_stage: [{ thread: number }, Data[]];
+  save_thread_stage: [{ thread: number; rows: Data[] }, null];
+  account_admit: [{ key: string; code: string }, Data];
+  account_revoke: [{ key: string }, Data];
+  account_set_url: [{ url: string }, null];
+  account_signin_finish: [{ email: string; code: string }, Data];
+  account_signin_start: [{ email: string }, null];
+  account_signout: [NoArgs, null];
+  account_url: [NoArgs, unknown];
+  accounts_adopt_login: [{ provider: string }, Data];
+  accounts_login: [{ account_id: string }, null];
+  accounts_remove: [
+    { account_id: string },
+    { removed: boolean; unpinned: number[] },
+  ];
+  accounts_rename: [{ account_id: string; name: string }, Account];
+  accounts_set_default: [
+    { account_id: string },
+    { account_id: string; provider: string; scope: string },
+  ];
+  accounts_submit_code: [{ provider: string; code: string }, null];
+  agent_add_local: [
+    { name: string; command: string; args: Array<string> },
+    string,
+  ];
+  agent_add_registry: [{ id: string }, Data];
+  agent_custom_command: [{ kind: string; command: string }, Data];
+  agent_failover_get: [{ kind: string }, Array<string>];
+  agent_failover_set: [{ kind: string; chain: Array<string> }, Array<string>];
+  agent_registry: [NoArgs, Array<Data>];
+  agent_settings_get: [NoArgs, Data];
+  agent_settings_set: [{ settings: Data }, Data];
+  ask_trend: [{ thread: number }, unknown | null];
+  asks: [NoArgs, Array<Data>];
+  audit_log: [{ limit?: number | null }, Array<AuditRow>];
+  automation_repos: [NoArgs, Array<string>];
+  automation_run_now: [{ id: string; project?: string | null }, Data];
+  automation_scheduler_status: [NoArgs, unknown];
+  board_ask: [{ question: string; snapshot: string }, string];
+  browser_choice_get: [NoArgs, string];
+  browser_choice_set: [{ choice: string }, string];
+  browser_status: [NoArgs, unknown];
+  browser_stop: [{ thread_id: number }, null];
+  chat_add_member: [{ chat_id: string; member: Data }, null];
+  chat_members: [{ chat_id: string }, ChatMember[]];
+  chat_invites: [{ chat_id?: string | null }, ChatInvite[]];
+  chat_add_teammate: [
+    { chat_id: string; teammate_id: string },
+    ChatMember | null,
+  ];
+  chat_create: [{ id: string; title: string }, null];
+  chat_invite_answer: [
+    { chat_id: string; member_id: string; accept: boolean },
+    Data | null,
+  ];
+  chat_invite_cancel: [{ chat_id: string; member_id: string }, boolean];
+  chat_invite_person: [
+    { chat_id: string; member: Data; by?: string | null },
+    Data,
+  ];
+  chat_invite_resend: [{ chat_id: string; member_id: string }, Data | null];
+  chat_rename: [{ chat_id: string; title: string }, boolean];
+  chat_set_role: [
+    { chat_id: string; member_id: string; role?: string | null },
+    boolean,
+  ];
+  chat_set_topic: [{ chat_id: string; topic: string }, boolean];
+  cli_update: [{ name: string }, string | null];
+  compact_chat: [{ thread_id: number }, number];
+  computer_frame: [{ who: string }, Data];
+  computer_pause: [{ paused: boolean }, unknown];
+  computer_state: [NoArgs, unknown];
+  connector_sign_in_cancel: [{ id: string }, boolean];
+  connector_test: [{ id: string }, Data];
+  connectors_import: [
+    { source: string; names: Array<string>; agents: Array<string> },
+    Data,
+  ];
+  connectors_import_scan: [NoArgs, Array<Data>];
+  connectors_strict_set: [{ on: boolean }, boolean];
+  control_list: [{ kind: string; project?: string | null }, Array<ControlItem>];
+  control_run_mate: [{ project: string; item_id: string; by: string }, unknown];
+  control_toggle: [
+    { id: string; enabled: boolean; project?: string | null },
+    boolean,
+  ];
+  custom_presets: [NoArgs, Array<Data>];
+  custom_providers: [NoArgs, Array<Data>];
+  decline_pending: [
+    { thread_id: number; question_id: string; text: string },
+    string | null,
+  ];
+  default_project: [{ workspace: string }, string | null];
+  device_route: [{ thread_id: number }, Data | null];
+  device_run_turn: [{ device: string; thread_id: number }, unknown];
+  devices_account_start: [NoArgs, boolean];
+  devices_account_start_seen: [NoArgs, null];
+  devices_answer: [{ request: string; yes: boolean }, null];
+  devices_confirm: [{ key: string; yes: boolean }, null];
+  devices_from_host: [NoArgs, boolean];
+  devices_host: [NoArgs, string | null];
+  devices_joined: [NoArgs, Array<Data>];
+  devices_joined_seen: [{ key: string }, null];
+  devices_link_again: [NoArgs, boolean];
+  devices_link_over_ssh: [{ host: string }, null];
+  devices_pair: [NoArgs, PairCode];
+  devices_rejoin: [NoArgs, Data | null];
+  devices_remove: [{ key: string }, boolean];
+  devices_rename: [{ key: string; name: string }, null];
+  devices_set_folder: [{ folder: string }, null];
+  devices_set_host: [{ key?: string | null }, null];
+  devices_ssh_hosts: [NoArgs, Array<string>];
+  doc_comment: [
+    {
+      uid: string;
+      from: number;
+      to: number;
+      text: string;
+      reply_to?: string | null;
+    },
+    string,
+  ];
+  doc_comment_resolve: [{ uid: string; id: string; resolved: boolean }, null];
+  doc_comments: [{ uid: string }, Array<Data>];
+  doc_create: [{ chat: string; title: string; text: string }, string];
+  doc_edit: [{ uid: string; at: number; delete: number; insert: string }, null];
+  draft_get: [{ route: string }, string | null];
+  drafts_list: [NoArgs, Array<string>];
+  failover_default_get: [NoArgs, boolean];
+  failover_default_set: [{ enabled: boolean }, boolean];
+  file_preview: [{ path: string; project?: string | null }, Data];
+  first_run: [NoArgs, Data];
+  first_run_set_done: [{ done: boolean }, null];
+  gate_hook_install: [{ confirm: boolean; project?: string | null }, Data];
+  gate_hook_remove: [{ project?: string | null }, Data];
+  gate_hook_status: [{ project?: string | null }, Data];
+  gate_run_now: [
+    { id: string; branch?: string | null; project?: string | null },
+    Data,
+  ];
+  gates_list: [{ project?: string | null }, Array<Data>];
+  github_import_note: [{ repo: Data; folder: string }, null];
+  gmail_import_count: [{ pick: Data }, Data];
+  gmail_import_labels: [NoArgs, Array<string>];
+  gmail_import_run: [{ pick: Data }, Data];
+  gmail_import_source: [NoArgs, Data | null];
+  group_add_teammate: [
+    { thread_id: number; teammate_id: string; by: string },
+    Data | null,
+  ];
+  handoff_messages: [{ thread_id: number }, Array<Data>];
+  handoff_preview: [
+    {
+      thread_id: number;
+      agent: string;
+      model?: string | null;
+      effort?: string | null;
+    },
+    Data,
+  ];
+  history_sources: [NoArgs, Array<Data>];
+  keep_awake: [NoArgs, boolean];
+  keep_awake_set: [{ on: boolean }, null];
+  leave_go: [{ thread_id: number }, null];
+  leave_this: [
+    {
+      text: string;
+      project?: string | null;
+      agent?: string | null;
+      plan_first?: boolean | null;
+    },
+    number,
+  ];
+  members_accept: [
+    {
+      code: string;
+      me: string;
+      name?: string | null;
+      share?: Array<string> | null;
+    },
+    unknown,
+  ];
+  members_accept_relay: [
+    {
+      code: string;
+      me: string;
+      name?: string | null;
+      share?: Array<string> | null;
+    },
+    unknown,
+  ];
+  members_invite: [
+    { project: string; by: string; invitee: string; role?: string | null },
+    Data,
+  ];
+  members_list: [{ project: string }, Array<Data>];
+  members_remove: [{ project: string; by: string; member_id: string }, Data];
+  memory_forget: [{ id: number }, boolean];
+  memory_pin: [{ id: number; pinned: boolean }, boolean];
+  memory_recalled: [{ thread_id: number }, Array<Data>];
+  memory_restore: [{ id: number }, MemoryNote | null];
+  memory_scan_secrets: [{ body: string }, Data];
+  models_refresh: [{ force?: boolean | null }, { providers: Provider[] }];
+  name_thread: [
+    { thread_id: number; prompt: string; reply: string },
+    { title: string | null; topic: string },
+  ];
+  oauth_cancel: [{ state: string }, null];
+  oauth_finish: [{ state: string }, Account];
+  oauth_start: [{ provider: string }, Data];
+  peer_sas_code: [{ peer_key: string }, string];
+  peer_wake_redial: [NoArgs, boolean];
+  pilot_body_describe: [
+    { description: string; repair?: [string, string[]] },
+    string,
+  ];
+  pilot_defaults_get: [NoArgs, Data];
+  pilot_defaults_set: [{ defaults: Data }, Data];
+  pilot_grant_connector: [
+    { pilot_id: string; connector_id: string; scopes: Array<string> },
+    Connector,
+  ];
+  project_clone: [{ source: string; parent: string }, Data];
+  project_create: [{ name: string; parent: string }, Data];
+  project_failover_get: [{ project?: string | null }, boolean];
+  project_failover_order_get: [
+    { project?: string | null },
+    Array<string> | null,
+  ];
+  project_failover_order_set: [
+    { order?: Array<string> | null; project?: string | null },
+    Array<string> | null,
+  ];
+  project_failover_set: [
+    { enabled: boolean; project?: string | null },
+    boolean,
+  ];
+  project_remove: [{ id: string }, Array<Data>];
+  project_set_look: [
+    { id: string; icon?: string | null; color?: string | null },
+    Array<Data>,
+  ];
+  project_set_style: [{ id: string; plain: boolean }, Array<Data>];
+  proof_for_doc: [{ thread_id: number; doc: string }, Data | null];
+  proof_output: [{ thread_id: number; step: string }, Data | null];
+  provider_env: [{ kind: string }, Array<Data>];
+  provider_env_secure: [{ kind: string; name: string }, null];
+  provider_env_set: [
+    { kind: string; name: string; value?: string | null; secret: boolean },
+    null,
+  ];
+  provider_install_cancel: [{ operation_id: string }, null];
+  provider_install_remove: [{ provider: string }, null];
+  provider_install_start: [{ provider: string }, string];
+  provider_launch_args: [{ kind: string }, string];
+  provider_launch_args_set: [{ kind: string; text: string }, Array<string>];
+  provider_program: [{ kind: string }, string | null];
+  provider_program_set: [{ kind: string; path?: string | null }, string | null];
+  provider_status: [NoArgs, Array<ProviderStatus>];
+  provider_status_check_one: [{ kind: string }, ProviderStatus];
+  provider_test_run_kind: [{ kind: string; model?: string | null }, null];
+  queue_send: [
+    { thread_id: number; text: string; verb: "steer" | "queue" | "auto" },
+    Data,
+  ];
+  queue_send_queued: [
+    { thread_id: number; id: number; verb: "steer" | "queue" | "auto" },
+    null,
+  ];
+  recall_memory: [
+    {
+      query: string;
+      project?: string | null;
+      chat?: number | null;
+      thread?: number | null;
+    },
+    Array<MemoryNote>,
+  ];
+  relay_add_contact: [{ card: unknown }, Data];
+  relay_card: [NoArgs, unknown];
+  relay_poll: [NoArgs, number];
+  relay_set_url: [{ url?: string | null }, null];
+  remote_reads_held: [NoArgs, Array<Data>];
+  repo_branches: [{ folder: string }, Array<string>];
+  routine_approval_answer: [{ id: number; allow: boolean }, string];
+  routine_approval_page: [
+    { after_id?: number | null; limit?: number | null },
+    Data,
+  ];
+  routine_approvals: [NoArgs, Array<Data>];
+  routine_run_now: [{ id: string }, null];
+  routine_trigger: [{ event_name: string }, null];
+  routines_seen: [NoArgs, null];
+  routines_set_brake: [{ hours: number }, unknown];
+  routines_set_hold: [{ hours: number }, unknown];
+  routines_state: [NoArgs, unknown];
+  rules_files: [{ project?: string | null }, Array<Data>];
+  rules_save: [{ path: string; text: string; project?: string | null }, Data];
+  run_receipt: [{ thread_id: number }, Data];
+  sandbox_restart: [{ id: string }, Data];
+  sandbox_setup: [{ id: string; allow: boolean }, Data];
+  session_prompt: [{ session_id: number; text: string; who: string }, Data];
+  session_start: [
+    {
+      lead: number;
+      agent: string;
+      prompt: string;
+      device?: string | null;
+      mode: string;
+    },
+    unknown,
+  ];
+  set_thread_namer: [{ agent?: string | null }, null];
+  sheet_create: [
+    { chat: string; title: string; rows: number; cols: number },
+    string,
+  ];
+  sheet_delete: [
+    { uid: string; axis: string; at: number; count: number },
+    null,
+  ];
+  sheet_insert: [
+    { uid: string; axis: string; at: number; count: number },
+    null,
+  ];
+  sheet_read: [{ uid: string }, Array<Array<string>>];
+  sheet_set: [{ uid: string; row: number; col: number; value: string }, null];
+  sidebar_layout_get: [{ workspace?: string | null; person: string }, Data];
+  skill_create: [
+    {
+      name: string;
+      description: string;
+      scope: string;
+      project?: string | null;
+    },
+    Skill,
+  ];
+  skill_remove: [{ scope: string; dir: string; project?: string | null }, null];
+  skill_set_enabled: [
+    { scope: string; dir: string; enabled: boolean; project?: string | null },
+    Skill,
+  ];
+  skills_import: [
+    { source: string; scope: string; dir: string; project?: string | null },
+    Skill,
+  ];
+  skills_import_scan: [{ project?: string | null }, Array<Data>];
+  skills_list: [{ project?: string | null }, Array<Skill>];
+  slash_commands: [NoArgs, { name: string; args: string; summary: string }[]];
+  slash_parse: [{ text: string }, Data | null];
+  slides_comment: [
+    {
+      uid: string;
+      page: number;
+      x: number;
+      y: number;
+      text: string;
+      reply_to?: string | null;
+    },
+    string,
+  ];
+  slides_create: [{ chat: string; title: string; path: string }, string];
+  slides_read: [{ uid: string }, unknown];
+  start_at_login: [NoArgs, boolean];
+  start_at_login_set: [{ on: boolean }, null];
+  stop_agent: [{ thread_id: number; run_id?: string | null }, null];
+  subscription_connect: [{ id: string }, string];
+  subscription_connectors: [NoArgs, Data];
+  subscription_import_status: [{ task: string }, Data];
+  team_invite: [{ role: string }, unknown];
+  team_pack_install: [{ pack_id: string; person: string }, Data];
+  team_packs: [NoArgs, Array<Data>];
+  team_remove: [{ member_key: string }, unknown];
+  team_set_role: [{ member_key: string; role: string }, unknown];
+  team_start: [{ name: string }, unknown];
+  teammate_ask: [
+    { thread_id: number; teammate: string; prompt: string; mode: string },
+    unknown,
+  ];
+  teammate_memory_clear: [{ id: string }, number];
+  teammate_memory_list: [{ id: string }, Array<Data>];
+  teammate_memory_remove: [{ id: string; entry: number }, boolean];
+  teammate_remove: [{ id: string }, boolean];
+  teammates_agents_list: [{ project: string }, Array<Data>];
+  thread_computers: [NoArgs, Data];
+  thread_delete: [{ thread_id: number }, boolean];
+  thread_fork: [{ thread_id: number }, number];
+  thread_handoff: [{ thread_id: number; to: string }, string];
+  thread_namer: [NoArgs, string | null];
+  thread_namers: [NoArgs, Array<string>];
+  thread_pr_watch: [{ thread_id: number; on: boolean }, unknown];
+  thread_pr_watch_state: [{ thread_id: number }, unknown];
+  thread_rename: [{ thread_id: number; title: string }, boolean];
+  thread_sessions: [{ thread_id: number }, Array<Data>];
+  thread_set_archived: [{ thread_id: number; archived: boolean }, boolean];
+  thread_set_color: [{ thread_id: number; color?: string | null }, boolean];
+  thread_set_pinned: [{ thread_id: number; pinned: boolean }, boolean];
+  thread_set_topic: [{ thread_id: number; topic: string }, boolean];
+  thread_set_worktree_base: [{ thread_id: number; base?: string | null }, null];
+  thread_settle: [{ thread_id: number; settled: boolean }, boolean];
+  thread_settle_summary: [{ thread_id: number }, Data | null];
+  thread_switch_now: [{ thread_id: number }, null];
+  tickets_file: [{ thread_id: number; rows: Array<Data> }, Array<Data>];
+  tickets_propose: [{ thread_id: number; pilot?: string | null }, Array<Data>];
+  tool_switches_get: [NoArgs, Data];
+  tool_switches_set: [
+    { browser?: boolean | null; computer?: boolean | null },
+    Data,
+  ];
+  tools_agents: [NoArgs, Array<string>];
+  tools_remove: [{ id: string }, boolean];
+  tools_through: [NoArgs, [string, string][]];
+  tools_through_pick: [{ service: string; agent: string }, null];
+  tools_through_remove: [
+    { service: string; agent: string },
+    { removed: boolean; url?: string },
+  ];
+  update_check: [{ current: string }, Data];
+  usage_by_person: [{ from: number; to: number }, Array<Data>];
+  v2_memory_snapshot: [NoArgs, MemorySnapshot];
+  v2_mesh_threads: [NoArgs, Data];
+  v2_set_model_effort: [
+    { provider: string; model: string; effort: string },
+    null,
+  ];
+  workspace_link_project: [
+    { workspace: string; by: string; project: string },
+    Data,
+  ];
+  workspace_link_repo: [{ workspace: string; by: string; repo: string }, Data];
+  workspace_policy_get: [{ workspace: string; person: string }, Data | null];
+  workspace_policy_set: [{ workspace: string; by: string; policy: Data }, Data];
+  worktree_diff: [{ thread_id: number }, unknown];
+  worktree_discard: [{ thread_id: number; force?: boolean | null }, unknown];
+  worktree_list: [{ project: string }, Array<Data>];
+  worktree_merge: [{ thread_id: number }, unknown];
+  ws_people: [{ workspace: string }, unknown];
+}
+
+export function rpc<K extends keyof DesktopRpc>(
+  method: K,
+  ...args: {} extends DesktopRpc[K][0]
+    ? [params?: DesktopRpc[K][0]]
+    : [params: DesktopRpc[K][0]]
+): Promise<DesktopRpc[K][1]> {
+  return call(method, args[0]);
+}
+
+export const connect = {
+  status: () => rpc("connect.status"),
+  signin_start: (params: ConnectStart) => rpc("connect.signin_start", params),
+  signin_poll: (params: ConnectPoll = {}) => rpc("connect.signin_poll", params),
+  machines: () => rpc("connect.machines"),
+  admit: (key: string, code: string) => rpc("connect.admit", { key, code }),
+  revoke: (key: string) => rpc("connect.revoke", { key }),
+  port_forward: (key: string, port: number) => rpc("connect.port_forward", { key, port }),
+  handoff: (key: string, thread: string) => rpc("connect.handoff", { key, thread }),
+};
+
+export const restore_thread = (thread: string) => rpc("restore_thread", { thread });
+export const always_allow = (thread: string, id: string) => rpc("always_allow", { thread, id });
+export const uninstall_plugin = (id: string) => rpc("uninstall_plugin", { id });
+export const clone_repo = (source: string, parent: string) => rpc("clone_repo", { source, parent });
+export const new_local_project = (name: string, parent: string) => rpc("new_local_project", { name, parent });
+export const branch = (scope: ProjectScope) => rpc("branch", scope);
+export const memory = () => rpc("memory");
+export const skills = (project?: string) => rpc("skills", { project });
+export const artifacts = (thread?: string, before?: number) =>
+  rpc("artifacts", { thread, before });
+export const plugins = () => rpc("plugins");
+export const turnChanges = (thread: string) => rpc("turnChanges", { thread });
+export const search = (
+  query: string,
+  scope: ProjectScope = {},
+  commands: string[] = [],
+) => rpc("search", { query, ...scope, commands });
+
+type Progress = {
+  id: string;
+  progress: {
+    step:
+      | "starting"
+      | "browser"
+      | "code"
+      | "awaiting_code"
+      | "code_sent"
+      | "connected"
+      | "already"
+      | "failed";
+    url?: string;
+    code?: string;
+    reason?: string;
+    name?: string;
+    account_id?: string;
+    plan?: string | null;
+  };
+};
+export interface EventPayload {
+  "connect://status": ConnectStatus;
+  "terminal://data": { id: string; data: string };
+  "terminal://exit": { id: string };
+  "thread://event": { thread_id: number; author?: string; event: Data };
+  "thread://renamed": { thread_id: number; title: string };
+  "chats://members": { chat_id: string };
+  "chats://invites": { chat_id: string };
+  "accounts://connect": Progress;
+  "connectors://sign_in": Progress;
+  "usage://limits": { probed: number };
+  "update://progress": { version: string; done: number; total: number };
+}
+
+export function subscribe<T extends string>(
+  topic: T,
+  fn: (
+    payload: T extends keyof EventPayload ? EventPayload[T] : unknown,
+  ) => void,
+) {
+  return window.nova.listen((msg) => {
+    if (msg.topic === topic) fn(msg.payload);
+  });
+}
+
+function areaOf(topic: string) {
+  if (topic.startsWith("usage://")) return "usage";
+  if (
+    topic.startsWith("account://") ||
+    topic.startsWith("accounts://") ||
+    topic.startsWith("providers://") ||
+    topic.startsWith("oauth://")
+  )
+    return "providers";
+  if (
+    topic.startsWith("cli://") ||
+    topic.startsWith("clis://") ||
+    topic.startsWith("update://")
+  )
+    return "updates";
+  if (topic.startsWith("settings://")) return "settings";
+  if (topic.startsWith("memory://") || topic.startsWith("teammates://memory"))
+    return "memory";
+  if (topic.startsWith("connectors://")) return "tools";
+  if (topic.startsWith("routines://") || topic.startsWith("automation://"))
+    return "routines";
+  if (
+    topic.startsWith("pilots://") ||
+    topic.startsWith("teammates://") ||
+    topic.startsWith("bots://")
+  )
+    return "pilots";
+  if (
+    topic.startsWith("devices://") ||
+    topic.startsWith("peers://") ||
+    topic.startsWith("computer://")
+  )
+    return "devices";
+  if (topic.startsWith("peer://") || topic.startsWith("chats://"))
+    return "chats";
+  if (
+    topic.startsWith("control://") ||
+    topic.startsWith("factory://") ||
+    topic.startsWith("sandboxes://")
+  )
+    return "control";
+  if (topic.startsWith("blobs://") || topic.startsWith("room://"))
+    return "artifacts";
+  if (topic.startsWith("waiting://") || topic.startsWith("notifications://"))
+    return "inbox";
+  if (
+    topic.startsWith("thread://") ||
+    topic.startsWith("threads://") ||
+    topic.startsWith("queue://") ||
+    topic.startsWith("goal://") ||
+    topic.startsWith("leave://")
+  )
+    return "threads";
+  return undefined;
+}
+export type EventArea = NonNullable<ReturnType<typeof areaOf>>;
+export function onArea(
+  area: EventArea,
+  fn: (topic: string, payload: unknown) => void,
+) {
+  return window.nova.listen(({ topic, payload }) => {
+    if (areaOf(topic) === area) fn(topic, payload);
+  });
+}
+const refreshArea: Record<string, EventArea | undefined> = {
+  settings: "settings",
+  memory: "memory",
+  audit: "inbox",
+  chat_members: "chats",
+  chat_invites: "chats",
+  skills: "control",
+  plugins: "tools",
+  tools: "tools",
+  artifacts: "artifacts",
+  routines: "routines",
+  models: "providers",
+  control_list: "control",
+  devices_list: "devices",
+  provider_status: "providers",
+  routine_approvals: "routines",
+  teammate_memory_list: "memory",
+  asks: "inbox",
+};

@@ -38,18 +38,13 @@ fn agents_md_is_small_and_its_file_references_exist() {
     }
 }
 
-/// `native/` is formatted by hand and source-reading tests read its exact text, so a `cargo fmt` there must be a no-op
-/// rather than a rule an agent has to remember.
+/// Only the Rust workspace owns formatting of engine code.
 #[test]
-fn cargo_fmt_never_formats_native() {
-    let config = root().join("native/rustfmt.toml");
-    let text = std::fs::read_to_string(&config).unwrap_or_default();
-    assert!(
-        text.lines()
-            .any(|l| l.replace(' ', "") == "disable_all_formatting=true"),
-        "RULE native-hand-formatted: {} must say `disable_all_formatting = true`",
-        config.display()
-    );
+fn desktop_engine_is_in_the_formatted_workspace() {
+    let manifest = std::fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("\"crates/seq-bridge\""));
+    assert!(!root().join("native/Cargo.toml").exists());
+    assert!(!root().join("crates/seq-bridge/rustfmt.toml").exists());
 }
 
 /// Where a text cites the agent rules file by a rule's number: numbers move when the file changes, so a citation names
@@ -107,7 +102,14 @@ fn agents_md_rules_are_cited_by_name() {
     .replace('F', "AGENTS.md");
     assert_eq!(numbered_citations(&planted).len(), 3, "{planted}");
     let mut files = vec![];
-    for d in ["crates", "native", "docs", "scripts", "tests", ".github"] {
+    for d in [
+        "crates",
+        "desktop/src",
+        "docs",
+        "scripts",
+        "tests",
+        ".github",
+    ] {
         text_files(&root().join(d), &mut files);
     }
     let mut bad = vec![];

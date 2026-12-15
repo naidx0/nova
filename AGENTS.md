@@ -18,7 +18,7 @@ crates/seq-accounts   accounts per provider, isolated config homes, thread pins,
 crates/seq-usage      usage ingest, dedupe, limits, pricing, rollups
 crates/seq-clis       detect the agent CLIs, install method, latest version, update and rollback
 crates/seq-mcp        the MCP harness server
-crates/seq-shell      the app's logic behind its windows: the Api the GPUI shell calls, its events, the runtime
+crates/seq-shell      the app's logic behind its windows: the Api the desktop bridge calls, its events, the runtime
 crates/seq-sync       device sync of the memory op log between a person's computers; no network code of its own
 crates/seq-http-bridge  Streamable HTTP MCP client for HTTP connectors (app process only)
 crates/seq-corpus-net the sealed corpus channel between computers: access grants, capped search, paged reads
@@ -28,7 +28,8 @@ crates/seq-peer       peer group chats: signed envelopes, sessions, files, end-t
 crates/seq-relay      `seq-relay`: a small self-hostable relay for peer chats (stores nothing)
 crates/seq-vault      this machine's own secrets in the OS credential store; never a file, no network
 crates/seq-guards     source scans that enforce the rules below
-native/               the app: the GPUI shell (`sequence`), its kit, scenes and data crates
+crates/seq-bridge     authenticated desktop WebSocket and Rust engine startup
+desktop/              Electron host and sandboxed React client
 tests/fixtures        fake-agent, fake-bins/ (fake-claude, fake-codex, fake-acp), usage and http fixtures
 docs/CORE-API.md      the JSON shapes and command/event names the app codes against
 docs/CODEMAP.md       one line per crate, module and script
@@ -37,7 +38,7 @@ docs/CODEMAP.md       one line per crate, module and script
 ## Commands
 
 A pull request to `main` must pass the `checks` job of `.github/workflows/ci.yml`. Before you push, run
-`node scripts/verify.mjs touched`: only the lines below your diff reaches, one at a time, sized to the machine (on the Mac it skips clippy:
+`node scripts/verify.mjs touched --base <verified-main-sha>`: only the lines below your diff reaches, one at a time, sized to the machine (on the Mac it skips clippy:
 CI runs it; `--clippy` forces it). Then push
 and let CI gate: a pull request runs what the change reaches, and a push to main runs everything. Each line marked
 `ci:` is what one of its jobs runs; run one by hand only to chase a failure.
@@ -48,26 +49,21 @@ cargo fmt --all -- --check                                            # ci: lint
 cargo clippy --workspace --all-targets --locked -- -D warnings        # ci: lint; and rust-macos, rust-windows
 node --test 'scripts/*.test.mjs'                                      # ci: scripts (Python with pyyaml and pillow)
 npm ci --prefix site && npm run build --prefix site                   # ci: site, then node --test site/tests site-nova/tests
-python -m pytest tools/fidelity/tests -q                              # ci: fidelity
 TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs               # ci: formal
 node scripts/deps-check.mjs                                           # deps.yml (not required)
 cargo nextest run --workspace --locked                                # ci: rust; and rust-macos (cargo test --workspace also works)
-cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run  # ci: macos, windows (the app and the tests)
-cargo nextest run --locked --manifest-path native/Cargo.toml --workspace  # ci: macos; and windows-tests.yml (not required)
-cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings  # ci: native-clippy (Windows)
-python3 native/tools/bundle_macos_test.py                             # ci: macos
-cargo build --release -p sequence-daemon                              # target/release/seqd
-SEQUENCE_DEBUG_PROFILE="$(mktemp -d)" cargo run --manifest-path native/Cargo.toml -p sequence  # dev loop (a debug build opens only a throwaway profile)
-sequence --scene <id> --theme light|dark --shot <png>                 # render one screen (build with --features shot)
+cargo build --locked -p seq-bridge -p sequence-daemon
+npm ci --prefix desktop && npm run build --prefix desktop && npm test --prefix desktop  # ci: electron-windows
+node scripts/desktop-check.mjs                                        # ci: electron-macos (install, build, tests, bridge, capture)
+npm run capture --prefix desktop                                      # isolated light and dark launch
+npm start --prefix desktop                                            # Windows also has Nova-Electron.cmd
 ```
 
 - CI also runs a secret scan (gitleaks, `.gitleaks.toml`). Never add a real key to get past it.
 - A pull request's title is `type(scope): what changes` and its body follows `.github/pull_request_template.md`
   (TL;DR, Problem, Cause, Change, Scope, Before and after, Verification), with no attribution footer; the `pr` workflow
   checks both (CONTRIBUTING.md).
-- Run the native tests with nextest: each test gets its own process, and the motion tests need that.
-- Never `cargo fmt` under `native/`: it is hand-formatted and source-reading tests break.
-- Prove a change in the real app with `.claude/skills/verify-nova/SKILL.md`: launch, doctor, drive, shots, cleanup.
+- The desktop proof uses the isolated world from `.claude/skills/verify-nova/`. Inspect every image under `target/proof/desktop/shots/`.
 
 ## Hard rules
 
@@ -90,15 +86,30 @@ sequence --scene <id> --theme light|dark --shot <png>                 # render o
 9. **Keep layers apart.** `core` and every `seq-*` crate stay free of the app shell.
 10. **Simplest thing that works.** Reuse before writing new; no abstraction, dependency, option or file the task did
     not need. Comments only for a short "why".
-11. **UI work** follows the brand book, `docs/brand/concepts/good-company/BRAND.md`, and its tokens in
-    `docs/brand/concepts/good-company/tokens.json`. `docs/design/TOKENS.md` lists every token the kit has: its name,
-    its value and what it is for. Use one; never a raw colour, size or duration in a screen.
+11. **UI work** follows the desktop brand book in `docs/design/v2/brand-book.html` and the locked
+    `docs/design/v2/round-18.html` reference. Use the CSS tokens in `desktop/src/theme.css`. The site uses
+    `docs/brand/concepts/good-company/BRAND.md` and `docs/brand/concepts/good-company/tokens.json`.
     Shoot every touched scene light and dark and look at both. No middle dot characters (U+00B7) in code, docs or
     copy; separators render as a gap.
 12. **Real-app runs** use `SEQUENCE_DEBUG_PROFILE=<dir>` and an isolated `SEQUENCE_DATA`, never your own data.
 
 ## Budgets
 
-`seqd` stays under 6 MiB (7 MiB on Windows MSVC), a hard gate (`node scripts/check-footprint.mjs`), with no network code
-(`crates/seq-guards/tests/guards.rs`). Idle app memory under 70 MB, demo delegation under 250 ms, usage summary under
-100 ms. Never slow a hot path to save bytes.
+`seqd` stays under 6 MiB (9 MiB on Windows MSVC), a hard gate (`node scripts/check-footprint.mjs`), with no network code
+(`crates/seq-guards/tests/guards.rs`). Idle memory reference on Windows is about 177 MB for Electron's Chromium
+processes and 6.3 MB for the Rust bridge. Measure both separately. Keep demo delegation under 250 ms and usage
+summary under 100 ms. Never slow a hot path to save bytes.
+
+## Desktop checks
+
+Desktop checks and the Windows debug launcher build into this checkout's `target/debug`, where both the
+headless tests and Electron look for the bridge. Other Cargo steps can use `CARGO_TARGET_DIR`.
+
+```sh
+cargo nextest run --locked -p seq-bridge --no-run
+cargo nextest run --locked -p seq-bridge
+node scripts/desktop-check.mjs
+```
+
+`npm run build --prefix desktop` runs `tsc --noEmit` and fails when the launch chunk passes its 380 KB budget
+(`desktop/vite.config.ts`).

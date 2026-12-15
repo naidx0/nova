@@ -57,6 +57,7 @@ fn places_sealed(
             run: None,
             chain: vec![],
             attribution: vec![],
+            pilot_envelope: None,
         },
     };
     SignedEnvelope::seal(&id, &p).unwrap()
@@ -264,6 +265,7 @@ fn a_places_frame_with_text_a_bad_path_or_too_many_files_is_refused() {
             run: None,
             chain: vec![],
             attribution: vec![],
+            pilot_envelope: None,
         },
     };
     w.peers[ana]
@@ -301,6 +303,7 @@ fn a_places_frame_with_text_a_bad_path_or_too_many_files_is_refused() {
                 chat: CHAT.into(),
                 root_run: String::new(),
             }],
+            pilot_envelope: None,
         },
     };
     w.peers[ana]
@@ -401,6 +404,7 @@ fn a_places_frame_never_prompts_an_agent() {
         0,
         &[],
         &[],
+        None,
         &mut loops,
         w.now,
     );
@@ -651,6 +655,7 @@ fn a_kind_an_old_peer_does_not_know_fails_closed() {
             run: None,
             chain: vec![],
             attribution: vec![],
+            pilot_envelope: None,
         },
     };
     let e = SignedEnvelope::seal(&id, &p).unwrap();

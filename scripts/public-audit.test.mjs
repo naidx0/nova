@@ -398,7 +398,18 @@ test("--push reads a merge's resolution, refuses a merge of more than two, reads
     assert.ok(p.stderr.includes("Anthropic key in é k.txt, commit"), p.stderr);
     r.git("reset", "-q", "--hard", merge);
     // A name git quotes (a tab in it) is not passed unread.
-    const tab = r.commit("odd\tname.txt", "x\n");
+    // Build the tree directly. Both Windows and Git for Windows reject tabs in working-tree paths.
+    // The content must be new or Git will report a pure rename with no added lines.
+    const added = spawnSync("git", ["-C",r.dir,"hash-object","-w","--stdin"], {
+      encoding:"utf8", windowsHide:true, env:cleanEnv(), input:"new line\n"
+    });
+    assert.equal(added.status,0,added.stderr);
+    const blob = added.stdout.trim();
+    const tree = spawnSync("git", ["-C",r.dir,"mktree","-z"],{
+      encoding:"utf8",windowsHide:true,env:cleanEnv(),input:"100644 blob "+blob+"\todd\tname.txt\0"
+    });
+    assert.equal(tree.status,0,tree.stderr);
+    const tab = r.git("commit-tree",tree.stdout.trim(),"-p",merge,"-m","tab in path");
     p = r.push([["refs/heads/main", tab, "refs/heads/main", merge]]);
     assert.equal(p.status, 1);
     assert.match(p.stderr, /could not read the pushed commits/);

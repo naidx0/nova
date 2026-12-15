@@ -39,6 +39,9 @@ pub const ATTEST_WINDOW_MS: i64 = 10 * 60 * 1000;
 /// v1 attestations (no server-issued nonce) stop counting after this moment: 2026-12-17 00:00 UTC,
 /// thirty days after the nonce plan, so clients already built keep a deprecation window.
 pub const ATTEST_V1_UNTIL_MS: i64 = 1_797_465_600_000;
+/// A first computer that has not admitted itself this long after it last registered gives up its place: the
+/// next computer to register is first, so a first computer lost while pending never locks the account.
+pub const FIRST_CLAIM_MS: i64 = 10 * 60 * 1000;
 
 /// A person in the registry. `id` is `p-<hex>`; it is what machines attest to, so it never changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +77,8 @@ pub struct Machine {
     /// reached or that predates circles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub circle: Option<String>,
+    #[serde(default)]
+    pub relay_hint: u8,
 }
 
 /// What a session token resolves to: the person, and the machine the session proved it sits on (when the
@@ -96,6 +101,12 @@ pub enum AttestPurpose {
     Register,
     #[serde(rename = "bind")]
     Bind,
+    #[serde(rename = "admit")]
+    Admit,
+    #[serde(rename = "relay")]
+    Relay,
+    #[serde(rename = "revoke")]
+    Revoke,
 }
 
 impl AttestPurpose {
@@ -105,6 +116,9 @@ impl AttestPurpose {
             AttestPurpose::SigninGoogle => "signin/google",
             AttestPurpose::Register => "register",
             AttestPurpose::Bind => "bind",
+            AttestPurpose::Admit => "admit",
+            AttestPurpose::Relay => "relay",
+            AttestPurpose::Revoke => "revoke",
         }
     }
 }
@@ -176,7 +190,7 @@ pub fn check_attestation(
         return Err("Give the computer a name of 1 to 64 characters.".into());
     }
     let key = KeyId::from_hex(&a.key).ok_or("the machine key is not a key")?;
-    if (a.at - at_now).abs() > ATTEST_WINDOW_MS {
+    if a.at.abs_diff(at_now) > ATTEST_WINDOW_MS as u64 {
         return Err("the machine's attestation is too old; sign in again".into());
     }
     let sig: [u8; 64] = id::unhex(&a.sig)
@@ -214,11 +228,30 @@ pub fn check_attestation(
         attested_at: a.at,
         added_at: at_now,
         circle: None,
+        relay_hint: 0,
     })
+}
+
+/// For an Admit proof the signed name field commits to the exact request.
+pub fn admission_digest(key: &str, circle: Option<&str>) -> String {
+    id::sha256_hex(&[
+        b"seq-id/admit/v1",
+        key.as_bytes(),
+        b"\0",
+        circle.unwrap_or_default().as_bytes(),
+    ])
+}
+
+/// For a Revoke proof the signed name field commits to the one computer it removes.
+pub fn revocation_digest(key: &str) -> String {
+    id::sha256_hex(&[b"seq-id/revoke/v1", key.as_bytes()])
 }
 
 /// Whoever verifies a sign-in credential (a Google ID token): gives the email it proves, or refuses.
 pub trait Claims {
+    fn client_id(&self) -> Option<&str> {
+        None
+    }
     fn email_of(&self, credential: &str) -> Result<String, String>;
 }
 
@@ -242,7 +275,9 @@ pub trait Store {
     fn session(&self, token_hash: &str) -> Result<Option<Session>, String>;
     fn set_session_machine(&self, token_hash: &str, key: &KeyId) -> Result<(), String>;
     fn delete_sessions(&self, person_id: &str) -> Result<(), String>;
-    fn delete_machine_sessions(&self, person_id: &str, key: &KeyId) -> Result<(), String>;
+    /// Revoke an active key and delete every session bound to it, in one transaction: both happen or neither does.
+    /// False when the key was not active, and then nothing changes.
+    fn revoke_machine(&self, person_id: &str, key: &KeyId) -> Result<bool, String>;
     fn put_machine(&self, m: &Machine) -> Result<(), String>;
     fn machine(&self, person_id: &str, key: &KeyId) -> Result<Option<Machine>, String>;
     fn machines(&self, person_id: &str) -> Result<Vec<Machine>, String>;
@@ -255,6 +290,7 @@ pub trait Store {
     /// The circle the admitting computer hands the machine (the devices it can join); opaque here, the shell
     /// deserializes it. The registry carries bytes, it does not parse them.
     fn set_machine_circle(&self, person_id: &str, key: &KeyId, circle: &str) -> Result<(), String>;
+    fn set_relay(&self, person_id: &str, key: &KeyId, hint: u8) -> Result<(), String>;
     fn put_code(
         &self,
         email: &str,
@@ -483,6 +519,13 @@ impl<S: Store> Registry<S> {
         if now() > s.expires_at {
             return Ok(None);
         }
+        // A session bound to a key that is no longer active is dead, whatever row a failed write left behind.
+        if let Some(key) = &s.machine {
+            match self.store.machine(&s.person_id, key)? {
+                Some(m) if m.state == MachineState::Active => {}
+                _ => return Ok(None),
+            }
+        }
         let Some(p) = self.store.person(&s.person_id)? else {
             return Ok(None);
         };
@@ -490,12 +533,15 @@ impl<S: Store> Registry<S> {
     }
 
     /// Register a machine: its attestation goes in as Pending until an active machine admits it. Re-registering
-    /// a machine that exists refreshes its attestation but keeps its state (a Revoked one stays revoked).
+    /// a pending machine refreshes its attestation. An active or revoked key cannot register again.
     pub fn register_machine(&self, token: &str, att: &Attestation) -> Result<Machine, String> {
         let (person, _) = self
             .session(token)?
             .ok_or("sign in before registering a computer")?;
         let at = now();
+        if att.nonce.is_none() {
+            return Err("registration requires a fresh nonce".into());
+        }
         let mut m = self.checked_attestation(&person.id, att, AttestPurpose::Register, at)?;
         if let Some(stored) = self.store.machine(&person.id, &m.key)? {
             if stored.state != MachineState::Pending {
@@ -511,7 +557,8 @@ impl<S: Store> Registry<S> {
     /// Admit a pending machine. The caller's session must be bound to an already-active machine of the same
     /// person, so a token alone (or a session from the new, still-pending device) admits nothing. The one
     /// exception is the person's first machine: with nothing active yet there is no fleet to protect, so the
-    /// account owner may admit it (that is how the first computer ever joins).
+    /// account owner may admit it (that is how the first computer ever joins). First is the earliest registration
+    /// renewed within [`FIRST_CLAIM_MS`]: a first computer lost before it admitted itself stops holding the place.
     /// `circle` is the signed device circle the admitting computer leaves for the new machine: the account
     /// carries it but does not read it (the device circle stays the trust authority for sync and asks).
     pub fn admit_machine(
@@ -519,23 +566,39 @@ impl<S: Store> Registry<S> {
         token: &str,
         key_hex: &str,
         circle: Option<&str>,
+        proof: Option<&Attestation>,
     ) -> Result<Machine, String> {
         let (person, s) = self
             .session(token)?
             .ok_or("sign in before admitting a computer")?;
-        let acting = s
-            .machine
-            .and_then(|k| self.store.machine(&person.id, &k).ok().flatten());
-        let trusted = matches!(acting, Some(m) if m.state == MachineState::Active)
-            || !self
-                .store
-                .machines(&person.id)?
+        let key = KeyId::from_hex(key_hex).ok_or("the machine key is not a key")?;
+        let proof = proof.ok_or("admission requires a signed challenge")?;
+        if proof.nonce.is_none() || proof.name != admission_digest(key_hex, circle) {
+            return Err("the admission proof does not match this computer".into());
+        }
+        let signer = self
+            .checked_attestation(&person.id, proof, AttestPurpose::Admit, now())?
+            .key;
+        // Only the first computer may sign for itself. A lost bearer, even bound, cannot approve a new key.
+        let at = now();
+        let trusted = if s.machine == Some(signer) {
+            self.store
+                .machine(&person.id, &signer)?
+                .is_some_and(|m| m.state == MachineState::Active)
+        } else {
+            let machines = self.store.machines(&person.id)?;
+            let first = machines
                 .iter()
-                .any(|m| m.state == MachineState::Active);
+                .find(|m| at - m.attested_at <= FIRST_CLAIM_MS);
+            s.machine.is_none()
+                && signer == key
+                && circle.is_none()
+                && first.is_some_and(|first| first.key == key)
+                && machines.iter().all(|m| m.state == MachineState::Pending)
+        };
         if !trusted {
             return Err("admit it from a computer this account already trusts".into());
         }
-        let key = KeyId::from_hex(key_hex).ok_or("the machine key is not a key")?;
         let Some(mut m) = self.store.machine(&person.id, &key)? else {
             return Err("that computer has not registered".into());
         };
@@ -543,12 +606,13 @@ impl<S: Store> Registry<S> {
             return Err("that computer is not waiting".into());
         }
         m.state = MachineState::Active;
-        self.store
-            .set_machine_state(&person.id, &key, MachineState::Active)?;
+
         if let Some(circle) = circle {
             self.store.set_machine_circle(&person.id, &key, circle)?;
             m.circle = Some(circle.into());
         }
+        self.store
+            .set_machine_state(&person.id, &key, MachineState::Active)?;
         Ok(m)
     }
 
@@ -572,6 +636,32 @@ impl<S: Store> Registry<S> {
         }
     }
 
+    /// The index names a relay both computers already trust. Never take a URL or IP from the registry.
+    pub fn publish_relay(&self, t: &str, a: &Attestation) -> Result<(), String> {
+        let (p, s) = self.session(t)?.ok_or("Sign in first")?;
+        let hint = a
+            .name
+            .parse::<u8>()
+            .ok()
+            .filter(|h| *h <= 7)
+            .ok_or("Invalid relay hint")?;
+        if a.nonce.is_none() {
+            return Err("Missing relay nonce".into());
+        }
+        let signer = self
+            .checked_attestation(&p.id, a, AttestPurpose::Relay, now())?
+            .key;
+        if s.machine != Some(signer)
+            || !self
+                .store
+                .machine(&p.id, &signer)?
+                .is_some_and(|m| m.state == MachineState::Active)
+        {
+            return Err("Computer is not active".into());
+        }
+        self.store.set_relay(&p.id, &signer, hint)
+    }
+
     /// The person's machines, in the order they registered.
     pub fn machines(&self, token: &str) -> Result<Vec<Machine>, String> {
         let (person, _) = self
@@ -580,14 +670,30 @@ impl<S: Store> Registry<S> {
         self.store.machines(&person.id)
     }
 
-    /// Un-register one machine (a lost laptop). Needs a session bound to a different active machine.
-    pub fn revoke_machine(&self, token: &str, key_hex: &str) -> Result<(), String> {
+    /// Un-register one machine (a lost laptop). Needs a session bound to a different active machine and that
+    /// machine's fresh signature over the removal, as admission does: a session token alone removes nothing.
+    pub fn revoke_machine(
+        &self,
+        token: &str,
+        key_hex: &str,
+        proof: Option<&Attestation>,
+    ) -> Result<(), String> {
         let (person, s) = self
             .session(token)?
             .ok_or("sign in before removing a computer")?;
         let bound = s
             .machine
             .ok_or("remove it from a computer this account already trusts")?;
+        let proof = proof.ok_or("removal requires a signed challenge")?;
+        if proof.nonce.is_none() || proof.name != revocation_digest(key_hex) {
+            return Err("the removal proof does not match this computer".into());
+        }
+        let signer = self
+            .checked_attestation(&person.id, proof, AttestPurpose::Revoke, now())?
+            .key;
+        if signer != bound {
+            return Err("remove it from a computer this account already trusts".into());
+        }
         match self.store.machine(&person.id, &bound)? {
             Some(m) if m.state == MachineState::Active => {}
             _ => return Err("remove it from a computer this account already trusts".into()),
@@ -596,14 +702,11 @@ impl<S: Store> Registry<S> {
         if key == bound {
             return Err("a computer cannot remove itself".into());
         }
-        match self.store.machine(&person.id, &key)? {
-            Some(m) if m.state == MachineState::Active => {
-                self.store
-                    .set_machine_state(&person.id, &key, MachineState::Revoked)?;
-                // A lost laptop's session must not outlive it: listing, registering and signing out stay closed.
-                self.store.delete_machine_sessions(&person.id, &key)
-            }
-            _ => Err("that computer is not active".into()),
+        // A lost laptop's session must not outlive it: listing, registering and signing out stay closed.
+        if self.store.revoke_machine(&person.id, &key)? {
+            Ok(())
+        } else {
+            Err("that computer is not active".into())
         }
     }
 

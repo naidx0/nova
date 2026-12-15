@@ -63,7 +63,7 @@ def simplicity(wt, ticket_type=None):
         rc, paths = git(wt, "diff", "--name-only", "-z", "--no-renames", "origin/main...HEAD")
         if rc:
             raise RuntimeError("simplicity path diff failed: " + paths.strip())
-        if not any(p.startswith(("native/", "site/", "site-nova/")) for p in paths.split("\0")):
+        if not any(p.startswith(("desktop/", "site/", "site-nova/")) for p in paths.split("\0")):
             reasons.append("no product change")
     if lines > 400:
         reasons.append(f"line budget: {lines} added non-test source lines")
@@ -152,7 +152,7 @@ def failed_test_names(report, text):
     return sorted(names)
 
 
-TEST_STEPS = ("cargo test", "guards", "script tests", "native tests")
+TEST_STEPS = ("cargo test", "guards", "script tests", "desktop tests")
 RED_ROW = re.compile(r"^\| (.+?) \| (.+?) \| (\d+) \| (new red|already red on base)", re.M)
 
 

@@ -79,6 +79,7 @@ fn chat_bytes(
             run: None,
             chain: vec![],
             attribution: vec![],
+            pilot_envelope: None,
         },
     };
     SignedEnvelope::seal(&id, &p).unwrap().to_bytes()

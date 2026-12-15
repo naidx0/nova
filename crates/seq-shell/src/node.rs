@@ -401,13 +401,17 @@ mod main_loop {
     }
 
     /// The transport each start of the node gets: the person's settings with `--relays` over them, then `tune`.
-    fn net_factory(relays: Option<RelaysSetting>, tune: fn(&mut IrohOptions)) -> NetFactory {
+    fn net_factory(
+        relays: Option<RelaysSetting>,
+        outbox: PathBuf,
+        tune: fn(&mut IrohOptions),
+    ) -> NetFactory {
         Box::new(move |id, s| {
             let mut s = s.clone();
             if let Some(r) = &relays {
                 s.relays = r.clone();
             }
-            let net = crate::peers::iroh_net::IrohNet::start_tuned(id, &s, tune)?;
+            let net = crate::peers::iroh_net::IrohNet::start_tuned(id, &s, &outbox, tune)?;
             Ok(Box::new(net) as Box<dyn crate::peers::net::Net>)
         })
     }
@@ -459,8 +463,8 @@ mod main_loop {
             let at = super::host_mailbox(&addr)?;
             println!("Hosting a mailbox for friends on http://{at}");
         }
-        let factory = net_factory(relays, tune);
         let dir = data.join("node").join("peers");
+        let factory = net_factory(relays, dir.join("outbox"), tune);
         // The OS credential store when this computer has one; a key file only this user can read when it does not.
         let user = crate::Api::user_name();
         let os = crate::peers::vault::OsVault;

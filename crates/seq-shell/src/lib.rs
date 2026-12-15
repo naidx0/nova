@@ -70,6 +70,8 @@ pub mod settlement;
 pub mod sheets;
 pub mod sidebar;
 pub mod slides;
+pub mod stage;
+pub mod store_actor;
 pub mod subscription;
 pub mod team;
 pub mod teammates;
@@ -80,11 +82,16 @@ pub mod trace;
 pub mod turn;
 pub mod update;
 pub mod usage_people;
+pub mod v2_bridge;
 pub mod workspaces;
 
 /// Whether this build trusts a run's own relay root (seq-peer's `local-relay-ca`, debug builds only).
 pub use seq_peer::LOCAL_RELAY_CA;
 pub use turn::*;
+pub use v2_bridge::{
+    V2PrSummary, V2ProcessRow, V2PromptRequest, V2RelayStatus, V2RelayTrace, V2SubagentRow,
+    V2ThreadAction, V2ThreadDetail, V2ThreadRow, V2ThreadStatus, V2WorkbenchSnapshot,
+};
 
 pub type R<T> = Result<T, String>;
 pub fn e<E: std::fmt::Display>(x: E) -> String {
@@ -154,45 +161,6 @@ pub struct Api {
     pub events: Arc<dyn Events>,
     /// The run engine, set once the shell has started it.
     pub live: std::sync::OnceLock<Arc<live::Live>>,
-}
-
-/// The UI's read-only connection per writer store (ticket 1055), keyed by the writer's `Arc`. A registry, not an
-/// [`Api`] field, so the many `Api { .. }` literals stay as they are; a dead writer's entry is dropped on the next look.
-type UiReaders = Vec<(std::sync::Weak<Mutex<Store>>, Arc<Mutex<Store>>)>;
-static UI_READERS: std::sync::LazyLock<Mutex<UiReaders>> = std::sync::LazyLock::new(Mutex::default);
-
-impl Api {
-    /// The store the UI's reads take: a read-only WAL connection to the writer's file, so an agent holding the
-    /// writer does not stall them. It opens on the first read (at `trace_db_path`, else taking the writer once for its path) and sees every
-    /// committed write, so a send is read back at once. A store with no file, or a reader that will not open, reads
-    /// through the writer as before. Only plain SELECTs go through it: the connection refuses writes.
-    pub fn ui_store(&self) -> Arc<Mutex<Store>> {
-        let mine = Arc::as_ptr(&self.store);
-        let known = |all: &mut UiReaders| {
-            all.retain(|(w, _)| w.strong_count() > 0);
-            all.iter()
-                .find(|(w, _)| w.as_ptr() == mine)
-                .map(|(_, r)| r.clone())
-        };
-        if let Some(r) = known(&mut UI_READERS.lock().unwrap()) {
-            return r;
-        }
-        // The path the store opened at, kept on the Api: the first read does not take the writer for it (1056).
-        let path = match &self.trace_db_path {
-            Some(p) => Some(p.to_string_lossy().into_owned()),
-            None => self.store.lock().unwrap().db_path(),
-        };
-        let Some(reader) = path.and_then(|p| Store::open_read_only(p).ok()) else {
-            return self.store.clone();
-        };
-        let mut all = UI_READERS.lock().unwrap();
-        if let Some(r) = known(&mut all) {
-            return r;
-        }
-        let reader = Arc::new(Mutex::new(reader));
-        all.push((Arc::downgrade(&self.store), reader.clone()));
-        reader
-    }
 }
 
 /// The tokio runtime this crate's work runs on. The Tauri shell hands it to `tauri::async_runtime::set`, so the app

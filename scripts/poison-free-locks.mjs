@@ -1,4 +1,4 @@
-// Locks a panic cannot poison: every crate under crates/ or native/ that depends on sequence-core takes `Mutex`,
+// Locks a panic cannot poison: every crate under crates/ that depends on sequence-core takes `Mutex`,
 // `RwLock` and `Condvar` from `sequence_core::sync` (`crate::sync` inside core's own src) instead of `std::sync`. This rewrites the
 // imports and paths in place; crates/seq-guards/tests/poison_free_locks.rs then holds the tree to it. The API is std's,
 // so no call changes.
@@ -16,11 +16,11 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const EXEMPT = new Set(["crates/core/src/sync.rs"]);
 const LOCK = /^(Mutex|RwLock|Condvar)(\s+as\s+\w+)?$/;
 
-/** Crates under crates/ and native/ (repo-relative) whose Cargo.toml names sequence-core as its own package or under
+/** Crates under crates/ (repo-relative) whose Cargo.toml names sequence-core as its own package or under
  * a `dependencies` table (`[dependencies]`, `[target.'..'.dependencies]`), not `[dev-dependencies]`: only those can
  * name it in src. */
 export function subjectCrates(root = ROOT) {
-  return ["crates", "native"]
+  return ["crates"]
     .flatMap((d) => (fs.existsSync(path.join(root, d)) ? fs.readdirSync(path.join(root, d)).map((c) => `${d}/${c}`) : []))
     .filter((c) => {
       const toml = path.join(root, c, "Cargo.toml");

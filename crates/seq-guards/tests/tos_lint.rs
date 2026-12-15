@@ -59,13 +59,45 @@ fn failover_never_touches_accounts_or_files() {
             assert!(!s.contains(bad), "{f} mentions {bad}");
         }
     }
-    // The app side only reads: thread pins and account status, never switch or add.
-    let live = std::fs::read_to_string(root.join("crates/seq-shell/src/live.rs")).unwrap();
-    for bad in ["switch_thread", "pin_thread", ".add(", "login("] {
-        assert!(
-            !live.split("#[cfg(test)]").next().unwrap().contains(bad),
-            "live.rs mentions {bad}"
-        );
+    // The app side only reads: thread pins and account status, never switch or add. The live engine is live.rs and
+    // its modules under live/, its tests left out (the files a `#[cfg(test)] mod` declares, and test items).
+    let mut live = vec![root.join("crates/seq-shell/src/live.rs")];
+    rust_files(&root.join("crates/seq-shell/src/live"), &mut live);
+    let src: std::collections::BTreeMap<String, String> = live
+        .iter()
+        .map(|p| {
+            let rel = p
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            (rel, std::fs::read_to_string(p).unwrap())
+        })
+        .collect();
+    let test = crate::guards::test_only_files(&src);
+    assert!(
+        test.contains("crates/seq-shell/src/live/tests.rs"),
+        "live's tests are not told apart"
+    );
+    let product: Vec<(&String, String)> = src
+        .iter()
+        .filter(|(p, _)| !test.contains(*p))
+        .map(|(p, t)| {
+            (
+                p,
+                crate::guards::cut_test_items(&crate::guards::test_cfgs_as_one(t)).0,
+            )
+        })
+        .collect();
+    assert!(
+        product.len() > 5 && product.iter().any(|(p, _)| p.ends_with("live/failover.rs")),
+        "the live engine's modules are not being read: {:?}",
+        product.iter().map(|(p, _)| p).collect::<Vec<_>>()
+    );
+    for (f, code) in &product {
+        for bad in ["switch_thread", "pin_thread", ".add(", "login("] {
+            assert!(!code.contains(bad), "{f} mentions {bad}");
+        }
     }
 }
 
@@ -76,7 +108,7 @@ fn failover_never_touches_accounts_or_files() {
 fn gh_is_never_asked_for_its_token() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = vec![];
-    for dir in ["crates", "native", "app"] {
+    for dir in ["crates", "app"] {
         rust_files(&root.join(dir), &mut files);
     }
     let mut hits = vec![];
@@ -124,7 +156,7 @@ fn the_antigravity_sign_in_is_read_only_in_its_limits_module() {
     const EXCEPTION: &str = "crates/seq-shell/src/antigravity_limits.rs";
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = vec![];
-    for dir in ["crates", "native", "app"] {
+    for dir in ["crates", "app"] {
         rust_files(&root.join(dir), &mut files);
     }
     let reads = [

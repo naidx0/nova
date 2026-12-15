@@ -1,0 +1,5 @@
+{
+  "base": "html,body{margin:0}",
+  "note": ".nova-preview-note{font:14px/1.5 system-ui,sans-serif;max-width:420px;margin:15vh auto;padding:0 24px;color:#6e6e6e}.nova-preview-note b{display:block;color:#141414;font-weight:600;margin-bottom:6px}",
+  "stage": ".nova-stage{min-height:100vh;display:grid;place-items:center;background:#f3f3f3}.nova-fit{max-width:92vw;max-height:92vh}"
+}

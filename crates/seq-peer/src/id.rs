@@ -41,6 +41,26 @@ pub fn sha256_hex(parts: &[&[u8]]) -> String {
     hex(&h.finalize())
 }
 
+/// Deterministic, order-independent 6-digit Short Authentication String (`"NNN NNN"`)
+/// derived from two machine keys so both sides display the exact same verification code
+/// during AirDrop-style LAN pairing.
+pub fn sas_code_for_keys(a: &KeyId, b: &KeyId) -> String {
+    let (lo, hi) = if a.0 <= b.0 {
+        (&a.0, &b.0)
+    } else {
+        (&b.0, &a.0)
+    };
+    let digest = Sha256::new()
+        .chain_update(b"seq-peer/v1/sas\n")
+        .chain_update(lo)
+        .chain_update(hi)
+        .finalize();
+    let n = u64::from_be_bytes([
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+    ]) % 1_000_000;
+    format!("{:03} {:03}", n / 1_000, n % 1_000)
+}
+
 /// An ed25519 public key: who signed an envelope. Serialized as 64 lowercase hex characters.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct KeyId(pub [u8; 32]);
@@ -68,6 +88,17 @@ impl KeyId {
             .map(|c| std::str::from_utf8(c).unwrap_or_default())
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    /// Whether `typed` is this key's [`fingerprint`](Self::fingerprint) as a person copied it from another screen:
+    /// case, spaces and dashes do not count, every one of its 24 characters does.
+    pub fn matches_fingerprint(&self, typed: &str) -> bool {
+        let typed = typed
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .collect::<String>()
+            .to_ascii_lowercase();
+        typed == self.fingerprint().replace(' ', "")
     }
 
     /// First 8 hex characters, for labels only (never for decisions).
@@ -254,6 +285,25 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_fingerprint_matches_whatever_its_case_and_spacing_but_only_whole() {
+        let k = Identity::from_seed(&[1; 32]).key();
+        let fp = k.fingerprint();
+        for typed in [
+            fp.clone(),
+            fp.to_uppercase(),
+            fp.replace(' ', ""),
+            format!("  {}  ", fp.replace(' ', "-")),
+        ] {
+            assert!(k.matches_fingerprint(&typed), "{typed}");
+        }
+        let other = Identity::from_seed(&[2; 32]).key();
+        assert!(!other.matches_fingerprint(&fp));
+        for typed in [&fp[..fp.len() - 1], "", &format!("{fp}0")] {
+            assert!(!k.matches_fingerprint(typed), "{typed}");
+        }
+    }
+
+    #[test]
     fn generated_keys_differ_and_debug_hides_the_secret() {
         let a = Identity::generate().unwrap();
         let b = Identity::generate().unwrap();
@@ -293,5 +343,38 @@ mod tests {
         let a = machine_identity(&v).unwrap();
         assert_eq!(machine_identity(&v).unwrap().key(), a.key());
         assert_eq!(v.0.borrow().keys().collect::<Vec<_>>(), [MACHINE_KEY_LABEL]);
+    }
+
+    #[test]
+    fn sas_code_is_order_independent_formatted_and_spread() {
+        let a = Identity::from_seed(&[1; 32]).key();
+        let b = Identity::from_seed(&[2; 32]).key();
+        let ab = sas_code_for_keys(&a, &b);
+        let ba = sas_code_for_keys(&b, &a);
+        assert_eq!(ab, ba, "both machines must see the exact same 6 digits");
+        let check_format = |s: &str| {
+            let bytes = s.as_bytes();
+            assert_eq!(bytes.len(), 7, "expected 'NNN NNN', got {s:?}");
+            assert_eq!(bytes[3], b' ', "expected space separator, got {s:?}");
+            assert!(bytes[0..3].iter().all(u8::is_ascii_digit), "{s:?}");
+            assert!(bytes[4..7].iter().all(u8::is_ascii_digit), "{s:?}");
+        };
+        check_format(&ab);
+        assert_eq!(ab, sas_code_for_keys(&a, &b), "deterministic");
+
+        let mut seen = std::collections::HashSet::new();
+        for i in 0u8..100 {
+            let k1 = Identity::from_seed(&[i; 32]).key();
+            let k2 = Identity::from_seed(&[i.wrapping_add(101); 32]).key();
+            let code = sas_code_for_keys(&k1, &k2);
+            check_format(&code);
+            assert_eq!(code, sas_code_for_keys(&k2, &k1));
+            seen.insert(code);
+        }
+        assert!(
+            seen.len() >= 95,
+            "expected good collision spread across 100 pairs, got {} unique codes",
+            seen.len()
+        );
     }
 }

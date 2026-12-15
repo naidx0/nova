@@ -1,0 +1,4646 @@
+import { Admit, ConnectContext } from "./connect";
+import { createPortal } from "react-dom";
+import { useContext, useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  Hash,
+  GitBranch,
+  MessageSquare,
+  Pin,
+  Ring,
+  BotIcon,
+  Keyboard,
+  Search,
+  Artifact,
+  Code2,
+  RefreshCw,
+  Check,
+  ChevronRight,
+  ChevronDown,
+  Computer,
+  Copy,
+  GitHub,
+  Ellipsis,
+  GitPullRequest,
+  PenLine,
+  Plug,
+  Plus,
+  Settings2,
+  X,
+  Package,
+  Shield,
+  Palette,
+  Clock,
+  Reset,
+} from "./icons";
+import {
+  call,
+  connect,
+  type ConnectChallenge,
+  type ConnectMachine,
+  type ConnectStart,
+  type ConnectStatus,
+  reason,
+  uninstall_plugin,
+  type Skill,
+  label,
+  useQuery,
+  type Home,
+  type ChatMember,
+  type ChatInvite,
+  rpc,
+  type Data,
+  type Prefs,
+  type SetPref,
+  type Model,
+  type Pilot,
+  type Provider,
+} from "./api";
+import { shortCount } from "./message";
+import {
+  Bot,
+  ChannelTile,
+  center,
+  customize,
+  pages,
+  ModelEffort,
+  PilotLook,
+  profilePatch,
+  modelOf,
+  modelLabel,
+  effortName,
+  handleOf,
+  rank,
+  roles,
+  SEARCH_FROM,
+  syncPilots,
+  useScore,
+} from "./roster";
+
+import { ServiceLogo } from "./connectors_logos";
+import { SelectPill } from "./select_pill";
+import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes } from "./menu";
+import { asTokens, asUsd, Figure, PlanWindow, Waffle, windowsOf, type Format } from "./quota";
+import "./pages_v2.css";
+import previewFrame from "./preview_frame.json";
+function modelName(id: string) {
+  return id
+    .replace(/ \(default\)$/i, "")
+    .replace(/^claude-/i, "")
+    .replace(/-\d{8}$/, "")
+    .replace(/^(opus|sonnet|haiku)-(\d+)-(\d+)/i, "$1 $2.$3")
+    .replace(/^gpt-(\d+(?:\.\d+)?)/i, "GPT $1")
+    .replace(/[-_]/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function Segments({
+  name,
+  options,
+  value,
+  onChange,
+}: {
+  name: string;
+  options: string[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div
+      className="seg flex-wrap rounded-(--pill) bg-[var(--s1)] p-1 gap-1!"
+      role="group"
+      aria-label={name}
+    >
+      {options.map((o) => (
+        <button
+          type="button"
+          key={o}
+          aria-pressed={o === value}
+          onClick={() => onChange(o)}
+        >
+          {o}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Control({
+  home,
+  machines,
+  go,
+  menuOn,
+  moreFor,
+}: Pick<PageProps, "home" | "machines" | "go"> & {
+  menuOn: (target: Target) => { onContextMenu: React.MouseEventHandler };
+  moreFor: (target: Target, name: string) => React.ReactNode;
+}) {
+  const [filter, set] = useState("All");
+  const threads = home.workbench.threads;
+  const pending = new Set(home.pending.map((q) => String(q.item.thread_id)));
+  const state = (t: Data) =>
+    pending.has(t.id) || t.status === "NeedsYou"
+      ? "Needs you"
+      : t.status === "Working"
+        ? "Running"
+        : t.status;
+  const choices = ["Needs you", "Running", "Failed"];
+  const channels = new Map(home.channels.map(c => [c.id.slice(1), c]));
+  const matches = (t: Data) => filter === "All" || state(t) === filter;
+  const filtered = threads.filter(t => !channels.has(t.id) && matches(t));
+  const byId = new Map(threads.map(t => [t.id, t]));
+  const visible = [...channels].filter(([id]) => matches(byId.get(id) || {}));
+  const tone = (name: string) =>
+    name === "Failed"
+      ? "red"
+      : name === "Needs you"
+        ? "text-(color:--plan)"
+        : name === "Done"
+          ? "green"
+          : "";
+  return (
+    <>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+        {[...choices, "Machines online"].map((name, i) => {
+          const count =
+            i === 3
+              ? machines.filter((m) => m.online).length
+              : i === 0
+                ? new Set([
+                    ...pending,
+                    ...threads
+                      .filter((t) => state(t) === name)
+                      .map((t) => t.id),
+                  ]).size
+                : threads.filter((t) => state(t) === name).length;
+          return (
+            <button
+              key={name}
+              className="flex-col items-start! gap-1! p-4! rounded-(--r-card)! bg-[var(--card18)] border border-[var(--line)]"
+              onClick={() => (i === 3 ? go("Machines") : set(name))}
+            >
+              <strong
+                className={
+                  "text-2xl font-semibold tracking-tight " +
+                  (count ? tone(name) : "")
+                }
+              >
+                {count}
+                {i === 3 && (
+                  <small className="muted text-sm"> of {machines.length}</small>
+                )}
+              </strong>
+              {name}
+            </button>
+          );
+        })}
+      </div>
+      <div className="line">
+        <h2>Needs you</h2>
+        <Badge>
+          {home.pending.length}{" "}
+          {home.pending.length === 1 ? "request" : "requests"}
+        </Badge>
+      </div>
+      <section className="group">
+        {!home.pending.length && (
+          <div className="line">
+            <span className="muted">
+              <Check className="green" />
+              Nothing waiting for you.
+            </span>
+          </div>
+        )}
+        {home.pending.map(({ item: q }) => (
+          <button
+            key={q.id}
+            className="wide text-left"
+            disabled={!q.thread_id}
+            onClick={() => go("Thread", String(q.thread_id))}
+          >
+            <Shield className="text-(color:--plan)" />
+            <span className="min-w-0 grow">
+              <b className="block truncate">{q.label || q.tool}</b>
+              <small className="block truncate muted">
+                {threads.find((t) => t.id === String(q.thread_id))?.title}
+              </small>
+            </span>
+            Review <ChevronRight />
+          </button>
+        ))}
+      </section>
+      <div className="line flex-wrap mt-5">
+        <h2>Threads</h2>
+        <Segments
+          name="Thread status"
+          options={["All", ...choices, "Done"]}
+          value={filter}
+          onChange={set}
+        />
+      </div>
+      {!filtered.length && <p>No threads in this view.</p>}
+      {filtered.map((t: Data) => (
+        <button
+          key={t.id}
+          className="wide text-left controlThread"
+          onClick={() => go("Thread", t.id)}
+        >
+          {state(t) === "Running" ? <Ring /> : <Code2 />}
+          <span className="min-w-0 grow">
+            <b className="block truncate text-(color:--t1)">{t.title}</b>
+            <small className="block muted truncate">
+              {[t.workspace, t.machine_name || t.machine_transport, t.branch].filter(Boolean).join(" / ")}
+            </small>
+          </span>
+          {!!(t.diff_add || t.diff_del) && (
+            <span className="text-xs">
+              <span className="green">+{t.diff_add}</span>{" "}
+              <span className="red">−{t.diff_del}</span>
+            </span>
+          )}
+          <Stamp at={t.last_at_ms} />
+          <span className={tone(state(t))}>{state(t)}</span>
+          <ChevronRight />
+        </button>
+      ))}
+      {!!visible.length && <h2 className="channelHeading">Channels</h2>}
+      {visible.map(([id, c]) => {
+        const t = byId.get(id) as Data | undefined;
+        const ref = { channel: c.id };
+        return <div className="chRow" key={id} {...menuOn(ref)}>
+          <button className="chOpen" onClick={() => go("Thread", id)}>
+            <ChannelTile />
+            <span className="min-w-0 grow">
+              <b className="block truncate">#{c.title}</b>
+              <small className="block truncate">{c.topic}</small>
+            </span>
+            <Stamp at={t?.last_at_ms || c.last_at_ms} />
+            {t && <span className={tone(state(t))}>{state(t)}</span>}
+          </button>
+          {moreFor(ref, `#${c.title}`)}
+        </div>;
+      })}
+    </>
+  );
+}
+
+const DAY = 86400000;
+export const usageRanges = [
+  { days: 1, label: "24h", long: "the past 24 hours" },
+  { days: 7, label: "7d", long: "the past 7 days" },
+  { days: 30, label: "30d", long: "the past 30 days" },
+  { days: 90, label: "90d", long: "the past 90 days" },
+];
+// Tokens, and the plan limits they run against. Cost has no tab of its own: an
+// estimate rides with the tokens wherever a model is priced, and an unpriced
+// one says so, never $0.
+export const usageTabs = ["Tokens", "Limits"] as const;
+export type UsageTab = (typeof usageTabs)[number];
+const money = (n: number) =>
+  n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+const percent = (n: number) => (100 * n).toFixed(1) + "%";
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+// What the Usage page shows for one range, from the engine's 90 rolling days.
+// Only what the engine reports: a figure it does not send stays unknown (the
+// page draws a dash), and an unpriced model is never $0.
+export function usageModel(summary: Data, days: number) {
+  const buckets: Record<string, number>[] = (summary.daily_models || []).slice(-days);
+  const roll: Data | undefined = days > 1 ? summary["d" + days] : undefined;
+  const sums = new Map<string, number>();
+  for (const day of buckets)
+    for (const [id, n] of Object.entries(day)) sums.set(id, (sums.get(id) || 0) + n);
+  const ranked = [...sums].sort((a, b) => b[1] - a[1]);
+  const all = ranked.reduce((s, [, n]) => s + n, 0);
+  const priced: Data[] = Array.isArray(roll?.models) ? roll!.models : [];
+  const models = ranked.map(([id, tokens]) => ({
+    id,
+    tokens,
+    share: all ? tokens / all : 0,
+    usd: num(priced.find((m) => m.model === id)?.usd),
+  }));
+  const top = ranked.slice(0, 3).map(([id]) => id);
+  const since = roll?.since ?? Date.now() - days * DAY;
+  const series = buckets.map((day, i) => {
+    const total = Object.values(day).reduce((a, b) => a + b, 0);
+    const values = top.map((k) => day[k] || 0);
+    values.push(total - values.reduce((a, b) => a + b, 0));
+    return { total, values, models: day, date: new Date(since + (i + 1) * DAY) };
+  });
+  const tokens = roll ? roll.tokens : series.at(-1)?.total || 0;
+  const usd: number | null = roll ? num(roll.usd) ?? null : null;
+  const providers = roll
+    ? (roll.providers as Data[]).map((p) => ({
+        id: String(p.provider),
+        tokens: p.tokens as number,
+        usd: num(p.usd) ?? null,
+        tokenShare: p.tokens / Math.max(1, roll.tokens),
+        costShare: usd && num(p.usd) !== undefined ? p.usd / usd : null,
+      }))
+    : null;
+  const totals = {
+    processed: tokens,
+    cached: num(roll?.cache_read),
+    uncached: num(roll?.input),
+    output: num(roll?.output),
+    savings: num(roll?.cache_savings_usd),
+  };
+  return {
+    days,
+    tokens,
+    usd,
+    unpricedTokens: num(roll?.unpriced_tokens) || 0,
+    providers,
+    models,
+    top,
+    series,
+    peak: Math.max(0, ...series.map((d) => d.total)),
+    totals,
+  };
+}
+type UsageView = ReturnType<typeof usageModel>;
+
+// The 24 hours as a hundred cells, each one percent of the day's tokens,
+// painted by model in the colours the breakdown uses.
+function ShareGrid({ view }: { view: UsageView }) {
+  const day = view.series.at(-1);
+  const cells: number[] = [];
+  if (day?.total)
+    day.values.forEach((n, i) => {
+      const count = Math.round((100 * n) / day.total);
+      for (let k = 0; k < count && cells.length < 100; k++) cells.push(i);
+    });
+  return (
+    <div
+      className="shareGrid"
+      role="img"
+      aria-label={day?.total ? shortCount(day.total) + " tokens in the past 24 hours" : "No tokens in the past 24 hours"}
+    >
+      {Array.from({ length: 100 }, (_, i) => (
+        <i key={i} className={i < cells.length ? "paint" + cells[i] : ""} />
+      ))}
+    </div>
+  );
+}
+
+function Daily({ view }: { view: UsageView }) {
+  return (
+    <section className="daily">
+      <div className="line">
+        <b>{view.days === 1 ? "Tokens by model, past 24 hours" : "Daily tokens"}</b>
+        <span className="today">{shortCount(view.series.at(-1)?.total || 0)} today</span>
+      </div>
+      <div className="legend">
+        {[...view.top, ...(view.models.length > 3 ? ["Other models"] : [])].map((m, i) => (
+          <span key={m}>
+            <i className={"paint" + i} />
+            {modelName(m)}
+          </span>
+        ))}
+      </div>
+      {view.days === 1 ? (
+        <ShareGrid view={view} />
+      ) : (
+        <Waffle key={view.days} days={view.series} models={view.top} peak={view.peak} />
+      )}
+    </section>
+  );
+}
+
+function UsageTop({ view }: { view: UsageView }) {
+  const range = usageRanges.find((r) => r.days === view.days)!;
+  return (
+    <div className="usageTop">
+      <div className="usageHero">
+        <strong>
+          <Figure value={view.tokens} format={asTokens} />
+        </strong>
+        <small>Processed tokens</small>
+        <p className={view.usd === null ? "usageCost muted" : "usageCost"}>
+          {view.days > 1 && (view.usd === null ? (
+            "Unpriced"
+          ) : (
+            <>
+              <b>
+                <Figure value={view.usd} format={asUsd} />
+              </b>
+              API estimate
+              {view.unpricedTokens ? ", " + shortCount(view.unpricedTokens) + " tokens unpriced" : ""}
+            </>
+          ))}
+        </p>
+        {view.providers && (
+          <div className="shares">
+            {view.providers.map((p) => (
+              <div key={p.id} className="share">
+                <span className="shareName">
+                  <b>{label(p.id)}</b>
+                  <small>
+                    {percent(p.tokenShare) + " / " + (p.usd === null ? "unpriced" : money(p.usd))}
+                  </small>
+                </span>
+                <b className="shareValue">
+                  <Figure value={p.tokens} format={asTokens} />
+                </b>
+                <span className="shareBar">
+                  <i style={{ width: 100 * p.tokenShare + "%" }} />
+                </span>
+              </div>
+            ))}
+            {!view.providers.length && <p>No usage in {range.long}.</p>}
+          </div>
+        )}
+      </div>
+      <Daily view={view} />
+    </div>
+  );
+}
+
+function UsageTotals({ view }: { view: UsageView }) {
+  const t = view.totals;
+  if ([t.cached, t.uncached, t.output, t.savings].every(value => value === undefined)) return null;
+  const cells: [string, number | undefined, Format][] = [
+    ["Processed tokens", t.processed, asTokens],
+    ["Cached input", t.cached, asTokens],
+    ["Uncached input", t.uncached, asTokens],
+    ["Output", t.output, asTokens],
+    ["Cache savings", t.savings, asUsd],
+  ];
+  return (
+    <>
+      <h3>Totals</h3>
+      <div className="totals">
+        {cells.map(([name, value, format]) => (
+          <div key={name}>
+            <span>{name}</span>
+            {value === undefined ? (
+              <b className="muted" title="Not reported yet">—</b>
+            ) : (
+              <b>
+                <Figure value={value} format={format} />
+              </b>
+            )}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Breakdown({ view }: { view: UsageView }) {
+  const [by, pick] = useState("Model");
+  const cost = view.models.some((m) => m.usd !== undefined);
+  const lead = view.models[0]?.tokens || 1;
+  const days = [...view.series].reverse();
+  return (
+    <>
+      <div className="line mt-6">
+        <h3 className="m-0!">Breakdown</h3>
+        <Segments name="Breakdown by" options={["Model", "Day"]} value={by} onChange={pick} />
+      </div>
+      <table className="breakdown">
+        <thead>
+          <tr>
+            <th className="rank">#</th>
+            <th>{by}</th>
+            {by === "Day" && <th>Top model</th>}
+            {cost && by === "Model" && <th className="num">Cost</th>}
+            <th className="num">Share</th>
+            <th className="num">Tokens</th>
+          </tr>
+        </thead>
+        <tbody>
+          {by === "Model"
+            ? view.models.map((m, i) => (
+                <tr key={m.id}>
+                  <td className="rank">{i + 1}</td>
+                  <td>
+                    <span className="modelCell" title={m.id}>
+                      {modelName(m.id)}
+                      <i
+                        className={"paint" + Math.min(3, i)}
+                        style={{ width: Math.max(2, (100 * m.tokens) / lead) + "%" }}
+                      />
+                    </span>
+                  </td>
+                  {cost && (
+                    <td className={m.usd === undefined ? "num muted" : "num"}>
+                      {m.usd === undefined ? "Unpriced" : money(m.usd)}
+                    </td>
+                  )}
+                  <td className="num muted">{percent(m.share)}</td>
+                  <td className="num">{shortCount(m.tokens)}</td>
+                </tr>
+              ))
+            : days.map((d, i) => {
+                const top = Object.entries(d.models).sort((a, b) => b[1] - a[1])[0];
+                return (
+                  <tr key={d.date.valueOf()}>
+                    <td className="rank">{i + 1}</td>
+                    <td>
+                      {i === 0
+                        ? "Today"
+                        : d.date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
+                    </td>
+                    <td className="muted">{top ? modelName(top[0]) : "None"}</td>
+                    <td className="num muted">{percent(d.total / Math.max(1, view.tokens))}</td>
+                    <td className="num">{shortCount(d.total)}</td>
+                  </tr>
+                );
+              })}
+        </tbody>
+      </table>
+      {!view.models.length && <p className="mt-3">No model usage in this range.</p>}
+    </>
+  );
+}
+
+export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh?: () => void }) {
+  const [adding, add] = useState(false);
+  const models = useQuery(adding ? "models" : "");
+  const account = (
+    <div className="limitActions">
+      <button className="primary" aria-expanded={adding} onClick={() => add(!adding)}>
+        <Plus />{adding ? "Close" : "Add account"}
+      </button>
+      {adding && (models.data ? (
+        <ProviderSettings providers={models.data.providers} accounts={models.data.accounts}
+          startAdding refresh={refresh} />
+      ) : <p>{models.error || "Loading providers…"}</p>)}
+    </div>
+  );
+  const now = Date.now();
+  const [all, expand] = useState("");
+  if (!limits.length)
+    return (
+      <section className="group limitEmpty">
+        <div className="line">
+          <span>
+            <Activity />
+            No plan limits reported
+          </span>
+        </div>
+        {account}
+      </section>
+    );
+  return (
+    <>
+      {account}
+      <div className="limitGrid">
+        {limits.map((a) => {
+          const key = a.provider + "/" + a.account_id;
+          const windows = windowsOf(a).sort((x, y) => y.used_pct - x.used_pct);
+          const raw = (a.windows || [a.session, a.weekly].filter(Boolean)) as Data[];
+          const shown = all === key ? windows : windows.slice(0, 4);
+          return (
+            <section className="limitCard" key={key}>
+              <div className="limitHead">
+                <b className="truncate">{label(a.provider)}</b>
+                <span className="muted truncate">{a.account_label}</span>
+                {a.plan && <Badge>{a.plan}</Badge>}
+              </div>
+              {shown.map((w) => (
+                <PlanWindow key={w.id || w.label} w={w} now={now} />
+              ))}
+              {windows.length > 4 && (
+                <button className="more" aria-expanded={all === key} onClick={() => expand(all === key ? "" : key)}>
+                  {all === key ? "Show fewer" : "Show " + (windows.length - 4) + " more"}
+                  <ChevronDown />
+                </button>
+              )}
+              {!windows.length && (
+                <p className="limitMuted">
+                  {a.state?.state === "unknown"
+                    ? label(a.provider) + " did not report plan limits."
+                    : raw.length
+                      ? "Reset since the last reading. The next one shows here."
+                      : label(a.provider) + " reports no plan limits for this account."}
+                </p>
+              )}
+              {a.state?.observed_at && (
+                <small className="limitStamp">
+                  As of <Stamp at={a.state.observed_at} />
+                </small>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }) {
+  const [days, pick] = useState(7);
+  const [chosen, show] = useState<UsageTab>();
+  if (!usage) return null;
+  const limits: Data[] = usage.limits || [];
+  // Limits first when a plan reports any: "will I be cut off" comes first.
+  const tab = chosen ?? (limits.some((a) => windowsOf(a).length) ? "Limits" : "Tokens");
+  const view = usageModel(usage.summary, days);
+  return (
+    <div className="usage">
+      <div className="usageBar">
+        <h2>Usage</h2>
+        <div className="usageControls">
+          {tab !== "Limits" && (
+            <div className="segs" role="group" aria-label="Range">
+              {usageRanges.map((r) => (
+                <button key={r.days} type="button" aria-pressed={r.days === days} onClick={() => pick(r.days)}>
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="segs" role="group" aria-label="Usage view">
+            {usageTabs.map((t) => (
+              <button key={t} type="button" aria-pressed={t === tab} onClick={() => show(t)}>
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {tab === "Limits" ? (
+        <Limits limits={limits} refresh={refresh} />
+      ) : (
+        <>
+          <UsageTop view={view} />
+          <UsageTotals view={view} />
+          <Breakdown key={days} view={view} />
+        </>
+      )}
+    </div>
+  );
+}
+type PageProps = {
+  home: Home;
+  providers: Provider[];
+  spaceId?: string;
+  selectSpace: (id: string) => void;
+  go: (page: string, id?: string) => void;
+  rev: number;
+  refresh: () => void;
+  project?: string;
+  model: string;
+  provider: string;
+  usage?: Data;
+  machines: Data[];
+  page: string;
+  pilot?: Pilot;
+  channel?: Data;
+  compact?: boolean;
+  visible?: boolean;
+  activity?: Data;
+  edit: string;
+  form: (s: string) => void;
+  messagePilot: (id: string) => Promise<void>;
+  open: (p: import("./api").Panel) => void;
+};
+function Stamp({ at }: { at?: number | string }) {
+  if (!at) return null;
+  const d = new Date(at);
+  if (!Number.isFinite(d.valueOf())) return null;
+  return (
+    <time
+      className="muted shrink-0 text-xs"
+      dateTime={d.toISOString()}
+      title={d.toLocaleString()}
+    >
+      {d.toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })}
+    </time>
+  );
+}
+
+function Badge({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-(--r-sm) bg-[var(--s1)] px-2 py-1 text-xs font-medium">
+      {children}
+    </span>
+  );
+}
+
+function Filter({
+  value,
+  set,
+  placeholder,
+}: {
+  value: string;
+  set: (s: string) => void;
+  placeholder: string;
+}) {
+  return (
+    <input
+      type="search"
+      className="min-w-0 grow"
+      placeholder={placeholder}
+      aria-label={placeholder}
+      value={value}
+      onChange={(e) => set(e.target.value)}
+    />
+  );
+}
+
+const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i;
+export function artifactType(a: Data) {
+  const kind = String(a.language || a.kind || "file").toLowerCase();
+  const name = String(a.path || a.key || a.title || "");
+  if (kind === "html" || kind === "htm" || a.kind === "html" || /\.html?$/i.test(name)) return "HTML";
+  if (kind === "svg" || /\.svg$/i.test(name)) return "SVG";
+  if (kind === "image" || IMAGE.test(name)) return "Image";
+  if (["diff", "patch"].includes(kind) || /\.(patch|diff)$/i.test(a.title))
+    return "Diff";
+  if (kind === "page" || a.kind === "report") return "Report";
+  if (kind === "md" || kind === "markdown") return "Markdown";
+  return kind.length < 5 ? kind.toUpperCase() : label(kind);
+}
+
+// The page an HTML artifact opens as, so the preview pane never shows a blank
+// or bordered frame: a fragment becomes a whole document, the browser's 8px
+// body margin goes (the page's own CSS still wins, it comes later), and a page
+// that only draws itself from its project's scripts says so instead of staying
+// blank, since a preview has no folder to load them from.
+export function framedHtml(html: string) {
+  const base = "<style>" + previewFrame.base + "</style>";
+  let doc = /<head[^>]*>/i.test(html)
+    ? html.replace(/<head[^>]*>/i, (m) => m + base)
+    : /<html[^>]*>/i.test(html)
+      ? html.replace(/<html[^>]*>/i, (m) => m + "<head>" + base + "</head>")
+      : '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+        base + "</head><body>" + html + "</body></html>";
+  const body = (doc.match(/<body[^>]*>([\s\S]*?)(?:<\/body>|$)/i)?.[1] ?? doc)
+    .replace(/<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<[^>]+>/g, "")
+    .trim();
+  const local = [...doc.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']?(?!https?:|data:|blob:)([^"'\s>]+)/gi)].map((m) => m[1]);
+  if (!body && local.length) {
+    const note =
+      "<style>" + previewFrame.note + "</style>" +
+      '<div class="nova-preview-note">' +
+      "<b>This page builds itself from its project</b>" +
+      "It loads " + local[0].replace(/[<>&"]/g, "") + (local.length > 1 ? " and " + (local.length - 1) + " more" : "") +
+      " from its folder, which a preview cannot reach. Run the project and open its address in Browser.</div>";
+    doc = /<\/body>/i.test(doc) ? doc.replace(/<\/body>/i, note + "</body>") : doc + note;
+  }
+  return doc;
+}
+
+// What the preview pane gets for an artifact's content: a page to draw, or
+// Markdown for everything that is text. Content that is HTML or SVG renders
+// live whatever its stored kind says.
+export function previewOf(a: Data, content: string): { html: string } | { markdown: string } {
+  const head = content.trimStart().slice(0, 200).toLowerCase();
+  const type =
+    head.startsWith("<!doctype html") || head.startsWith("<html") ? "HTML"
+      : head.startsWith("<svg") || (head.startsWith("<?xml") && head.includes("<svg")) ? "SVG"
+        : head.startsWith("data:image/") ? "Image"
+          : artifactType(a);
+  if (type === "HTML") return { html: framedHtml(content) };
+  const title = String(a.title || a.key || "").replace(/[<>&"]/g, "");
+  const stage = (inner: string) =>
+    framedHtml(
+      '<style>' + previewFrame.stage + '</style><div class="nova-stage">' + inner + "</div>",
+    ).replace("<head>", "<head><title>" + title + "</title>");
+  if (type === "SVG" && head.includes("<svg"))
+    return { html: stage('<div class="nova-fit">' + content.replace(/<\?xml[^>]*>/i, "") + "</div>") };
+  if (type === "Image" && /^data:image\/[\w.+-]+;base64,[\w+/=\s]+$/i.test(content.trim()))
+    return { html: stage('<img alt="' + title + '" class="nova-fit" src="' + content.trim() + '">') };
+  if (type === "Image") return { markdown: "**" + title + "**\n\n" + codeBlock(content.slice(0, 2000), "") };
+  return {
+    markdown:
+      type === "Markdown"
+        ? content
+        : type === "Report"
+          ? reportText(content)
+          : codeBlock(content, type === "Diff" ? "diff" : a.language || ""),
+  };
+}
+
+function codeBlock(content: string, language: string) {
+  const length = Array.from(content.matchAll(/~+/g)).reduce(
+    (max, m) => Math.max(max, m[0].length + 1),
+    3,
+  );
+  const fence = "~".repeat(length);
+  return (
+    fence +
+    language.replace(/[^a-z0-9+-]/gi, "") +
+    "\n" +
+    content +
+    "\n" +
+    fence
+  );
+}
+
+function reportText(content: string) {
+  try {
+    const report = JSON.parse(content);
+    const blocks = report.blocks.map(({ kind, data }: Data) => {
+      if (typeof data?.text === "string")
+        return kind === "heading" ? data.text + "\n---" : data.text;
+      if (kind === "stats" && Array.isArray(data.items))
+        return data.items
+          .map((i: Data) => "- **" + i.k + "** " + i.v)
+          .join("\n");
+      return codeBlock(JSON.stringify(data, null, 2), "json");
+    });
+    return [report.title && report.title + "\n===", ...blocks]
+      .filter(Boolean)
+      .join("\n\n");
+  } catch {
+    return codeBlock(content, "json");
+  }
+}
+
+function ArtifactThumbnail({ item }: { item: Data }) {
+  const kind = artifactType(item);
+  const peek: string = item.peek || "";
+  if (kind === "SVG" || kind === "Image")
+    return (
+      <span className="artThumb">
+        <Artifact />
+        {kind === "SVG" ? "Vector image" : "Image"}
+      </span>
+    );
+  if (kind === "HTML" || kind === "Markdown" || kind === "Report") {
+    // The library has a bounded prefix. Never mount a document or load its resources here.
+    const text = kind === "HTML"
+      ? peek
+          .replace(/<(script|style|head)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, "")
+          .replace(/<\/(?:h\d|p|div|li|tr)>|<br\s*\/?>/gi, "\n")
+          .replace(/<[^>]*(?:>|$)/g, " ")
+      : kind === "Report"
+        ? Array.from(peek.matchAll(/"(?:title|text)"\s*:\s*"([^"]+)"/g), (m) => m[1]).join("\n")
+        : peek.replace(/^#+\s*/gm, "").replace(/\*\*/g, "");
+    const [heading, ...lines] = text.split("\n").map((s) => s.trim()).filter(Boolean);
+    return (
+      <span className="block min-h-28 rounded-(--r-sm) bg-[var(--bg)] p-3">
+        <b className="block truncate text-(color:--t1)">{heading || item.title}</b>
+        <span className="block whitespace-pre-line mt-1 text-xs leading-relaxed">
+          {lines.join("\n") || item.by}
+        </span>
+      </span>
+    );
+  }
+  return (
+    <code className="block leading-relaxed whitespace-pre-wrap break-all">
+      {(peek || item.title).split("\n").slice(0, 9).map((line: string, i: number) => (
+        <span className="flex gap-3" key={i}>
+          <span className="muted select-none">{i + 1}</span>
+          <span className={line.startsWith("+") ? "green" : line.startsWith("-") ? "red" : ""}>
+            {line}
+          </span>
+        </span>
+      ))}
+    </code>
+  );
+}
+
+function Artifacts({
+  items,
+  open,
+  go,
+}: {
+  items: Data[];
+  open: PageProps["open"];
+  go: PageProps["go"];
+}) {
+  const [query, search] = useState("");
+  const [kind, filter] = useState("All types");
+  const [missing, mark] = useState<number>();
+  const rows = items.filter(
+    (a) =>
+      (kind === "All types" || artifactType(a) === kind) &&
+      [a.title, a.thread_title, a.by, a.key]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+  async function preview(a: Data) {
+    mark(undefined);
+    const content = await call("artifact", { id: a.id }).catch(() => null);
+    if (content == null || !String(content).trim()) {
+      mark(a.id);
+      return;
+    }
+    const shown = previewOf(a, String(content));
+    if ("html" in shown) open({ tool: "Browser", html: shown.html });
+    else open({ tool: "Preview", markdown: shown.markdown });
+  }
+  return (
+    <>
+      <div className="line">
+        <h1>Artifacts</h1>
+        <span className="muted">
+          {rows.length} of {items.length}
+        </span>
+      </div>
+      <div className="line mb-4">
+        <Filter
+          value={query}
+          set={search}
+          placeholder="Search titles, authors and threads"
+        />
+        <SelectPill
+          label="Artifact type"
+          options={["All types", ...new Set(items.map(artifactType))]}
+          value={kind}
+          onChange={filter}
+        />
+      </div>
+      {!rows.length && (
+        <section className="group">
+          <div className="line">
+            <span>
+              <Artifact />
+              {items.length ? "No matching artifacts" : "No artifacts yet"}
+            </span>
+          </div>
+          <p>
+            {items.length
+              ? "Try a different title or type."
+              : "Files, reports and previews from your threads appear here."}
+          </p>
+        </section>
+      )}
+      <div
+        className="grid gap-3"
+        style={{
+          gridTemplateColumns: "repeat(auto-fill,minmax(min(100%, 17rem),1fr))",
+        }}
+      >
+        {rows.map((a) => (
+          <section
+            key={a.id}
+            className="min-w-0 rounded-(--r-card) border border-[var(--line)] overflow-hidden bg-[var(--card18)] hover:border-[var(--line2)]"
+          >
+            <button
+              className="w-full flex-col items-stretch! gap-0! text-left p-0! rounded-none!"
+              onClick={() => preview(a)}
+              aria-label={"Preview " + (a.title || a.key)}
+            >
+              <span
+                aria-hidden
+                className="block h-24 overflow-hidden bg-[var(--s1)] px-4 pt-3 font-normal"
+                style={{ maskImage: "linear-gradient(currentColor 45%, transparent)" }}
+              >
+                <span className="block origin-top-left scale-75 w-4/3">
+                  <ArtifactThumbnail item={a} />
+                </span>
+              </span>
+              <span className="flex items-center gap-2 px-4 py-1">
+                <b className="truncate text-(color:--t1)" title={a.title || a.key}>
+                  {a.title || a.key}
+                </b>
+                <span className="ml-auto" />
+                <Badge>{artifactType(a)}</Badge>
+              </span>
+            </button>
+            {missing === a.id && <p role="status" className="px-4 text-xs">Preview unavailable</p>}
+            <div className="flex items-center gap-2 pl-2 pr-4 pb-3 text-xs">
+              <button
+                className="min-w-0 font-normal! text-(color:--quiet)!"
+                title={a.thread_title || "Source thread"}
+                onClick={() => go("Thread", String(a.thread_id))}
+              >
+                <MessageSquare />
+                <span className="truncate">{a.thread_title || "Source thread"}</span>
+              </button>
+              <span className="muted ml-auto">v{a.version}</span>
+              <Stamp at={a.at} />
+            </div>
+          </section>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function History({
+  memory,
+  audit,
+  go,
+}: {
+  memory: Data;
+  audit: Data[];
+  go: PageProps["go"];
+}) {
+  const [query, search] = useState("");
+  const [kind, filter] = useState("All");
+  const matches = (...parts: string[]) =>
+    parts.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const notes = memory.notes.filter((n: Data) =>
+    matches(n.key, n.body, n.scope, n.source_agent, n.kind),
+  );
+  const docs = memory.docs.filter((d: Data) =>
+    matches(d.title, d.who, d.preview, d.kind),
+  );
+  const approvals = audit.filter((a) =>
+    matches(a.label, a.thread, a.agent, a.decision || "Pending"),
+  );
+  const groups = ["Notes", "Documents", "Approvals"];
+  return (
+    <>
+      <div className="heroes">
+        {groups.map((name, i) => (
+          <div key={name}>
+            {name}
+            <strong>{[notes, docs, approvals][i].length}</strong>
+          </div>
+        ))}
+      </div>
+      <div className="line mb-3 flex-wrap">
+        <Filter
+          value={query}
+          set={search}
+          placeholder="Search notes, documents and approvals"
+        />
+        <Segments
+          name="History type"
+          value={kind}
+          options={["All", ...groups]}
+          onChange={filter}
+        />
+      </div>
+      {groups.map((title, i) => {
+        if (kind !== "All" && kind !== title) return null;
+        const count = [notes, docs, approvals][i].length;
+        return (
+          <section key={title} className="group">
+            <div className="line">
+              <b>{title}</b>
+              <span className="muted">{count}</span>
+            </div>
+            {!count && (
+              <p>
+                {query
+                  ? "No matching " + title.toLowerCase() + "."
+                  : [
+                      "Notes saved by your Pilots appear here.",
+                      "Published documents appear here.",
+                      "Requests and your decisions appear here.",
+                    ][i]}
+              </p>
+            )}
+            {i === 0 &&
+              notes.map((n: Data) => (
+                <details key={n.id} className="border-t border-[var(--line)]">
+                  <summary className="flex items-center gap-3">
+                    <Badge>
+                      {n.pinned && <Pin />}
+                      {label(n.kind || n.scope.split(":")[0])}
+                    </Badge>
+                    <span className="truncate grow">{n.key}</span>
+                    <span className="muted text-xs">
+                      {label(n.source_agent)}
+                    </span>
+                    <Stamp at={n.updated_at} />
+                    <ChevronRight />
+                  </summary>
+                  <p className="mt-2 whitespace-pre-wrap break-words">
+                    {n.body}
+                  </p>
+                </details>
+              ))}
+            {i === 1 &&
+              docs.map((d: Data) => (
+                <button
+                  key={d.id}
+                  className="wide"
+                  disabled={!d.thread_id}
+                  onClick={() => go("Thread", String(d.thread_id))}
+                >
+                  <Badge>{artifactType(d)}</Badge>
+                  <span className="grow min-w-0">
+                    <span className="block truncate">{d.title}</span>
+                    <small className="muted block truncate">
+                      {d.who} {d.preview}
+                    </small>
+                  </span>
+                  <Stamp at={d.edited_at} />
+                </button>
+              ))}
+            {i === 2 &&
+              approvals.map((a, j) => (
+                <button
+                  className="wide"
+                  key={a.thread_id + "-" + j}
+                  onClick={() => go("Thread", String(a.thread_id))}
+                >
+                  <Badge>
+                    <span
+                      className={
+                        !a.decision
+                          ? "NeedsYou"
+                          : a.decision === "deny"
+                            ? "red"
+                            : "green"
+                      }
+                    >
+                      {label((a.decision || "Pending").replaceAll("_", " "))}
+                    </span>
+                  </Badge>
+                  <span className="min-w-0 grow">
+                    <span className="block truncate">{a.label}</span>
+                    <small className="block muted truncate">
+                      {a.thread} / {label(a.agent)}
+                    </small>
+                  </span>
+                  <Stamp at={a.at} />
+                  <ChevronRight />
+                </button>
+              ))}
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+type Grant = { id: string; name: string; on: boolean; flip: () => void };
+// Who may use a connector, one step at a time: a summary line, then Agents
+// open first and Pilots folded under their own heading.
+export function WhoHasAccess({
+  name,
+  open,
+  toggle,
+  agents,
+  pilots,
+  error,
+  ready,
+}: {
+  name: string;
+  open: boolean;
+  toggle: () => void;
+  agents: Grant[];
+  pilots: Grant[];
+  error?: string;
+  ready: boolean;
+}) {
+  const [folded, fold] = useState<Record<string, boolean>>({ Pilots: true });
+  const count = (rows: Grant[]) => rows.filter((r) => r.on).length + " of " + rows.length;
+  const groups: [string, Grant[]][] = [["Agents", agents], ...(pilots.length ? [["Pilots", pilots] as [string, Grant[]]] : [])];
+  return (
+    <div className="access">
+      <button type="button" className="accessSummary" aria-expanded={open} onClick={toggle}>
+        <span>Who has access</span>
+        <span className="muted truncate">
+          {agents.length ? count(agents) + " agents" : "Agents"}
+          {pilots.length ? ", " + count(pilots) + " Pilots" : ""}
+        </span>
+        <ChevronDown className="ml-auto" />
+      </button>
+      {open && (
+        <div className="accessBody">
+          {error && <p role="alert">{error}</p>}
+          {groups.map(([title, rows]) => {
+            const shut = !!folded[title];
+            return (
+              <div key={title} className="accessGroup">
+                <button
+                  type="button"
+                  className="accessHead"
+                  aria-expanded={!shut}
+                  onClick={() => fold({ ...folded, [title]: !shut })}
+                >
+                  <ChevronRight />
+                  <b>{title}</b>
+                  <span className="muted">{count(rows)}</span>
+                </button>
+                {!shut && (
+                  <div className="accessRows">
+                    {rows.map((r) => (
+                      <div className="line" key={r.id}>
+                        <span className="truncate">
+                          {title === "Pilots" && <Bot id={r.id} size={20} />}
+                          {r.name}
+                        </span>
+                        <Toggle name={name + " for " + r.name} checked={r.on} change={r.flip} />
+                      </div>
+                    ))}
+                    {!rows.length && !error && <p>{ready ? "No agents installed" : "Loading agents"}</p>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Connectors({
+  tools,
+  pilots,
+  refresh,
+}: {
+  tools: Data;
+  pilots: Pilot[];
+  refresh: () => void;
+}) {
+  const [row, select] = useState<Data>();
+  const [busy, working] = useState(false);
+  const [error, report] = useState("");
+  const [transport, change] = useState("HTTP");
+  const [agent, pick] = useState("");
+  const [signing, sign] = useState("");
+  const credential = useRef<HTMLInputElement>(null);
+  const known = row?.known;
+  const via = ["gmail", "drive", "calendar", "slack"].includes(known?.id);
+  const agents = useQuery<string[]>(via ? "tools_agents" : "");
+  const installed: Data[] = tools.installed.filter((c: Data) => !c.plugin);
+  const catalog: Data[] = tools.catalog;
+  const models = useQuery<{ providers: Provider[] }>(
+    installed.length ? "models" : "",
+  );
+  const [expanded, expand] = useState("");
+  const installedIds = new Set(installed.map((c) => c.id));
+  const services = catalog.filter(
+    (c) => !installedIds.has(c.connector) && c.state !== "connected",
+  );
+  const external = catalog.filter(
+    (c) => !installedIds.has(c.connector) && c.state === "connected",
+  );
+  const providers = agents.data || [];
+  const current = agent || providers[0];
+  function setup(item?: Data) {
+    if (busy) return;
+    select(item);
+    change(item?.name ? "HTTP" : "Command");
+    pick("");
+    report("");
+  }
+  useEffect(() => {
+    if (!row) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) select(undefined);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [row, busy]);
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const data = Object.fromEntries(new FormData(e.currentTarget));
+    working(true);
+    report("");
+    try {
+      if (!known) {
+        let args: unknown = [];
+        try {
+          args = JSON.parse(String(data.args || "[]"));
+        } catch {
+          args = null;
+        }
+        if (!Array.isArray(args) || !args.every((x) => typeof x === "string")) {
+          report("Enter arguments as a JSON array of strings.");
+          return;
+        }
+        await call("mcp", {
+          name: data.name,
+          kind: transport === "HTTP" ? "http" : "stdio",
+          url: data.url,
+          command: data.command,
+          args,
+          secrets: [],
+        });
+      } else if (via) {
+        await call("tools_through_pick", { service: known.id, agent: current });
+      } else if (row?.connector && known.auth !== "token" && !credential.current?.value) {
+        sign(row.connector);
+        await rpc("connector_sign_in", { id: row.connector });
+      } else {
+        const c = await call("connect", {
+          id: known.id,
+          token: credential.current?.value || undefined,
+        });
+        if (known.auth !== "token") {
+          sign(c.id);
+          await call("connector_sign_in", { id: c.id });
+        }
+      }
+      select(undefined);
+    } catch {
+      report(
+        !known
+          ? "Couldn’t add this server. Check the name and server details."
+          : via
+            ? "Couldn’t save this provider."
+            : "Connection failed. Check your sign-in and try again.",
+      );
+    } finally {
+      sign("");
+      if (credential.current) credential.current.value = "";
+      working(false);
+      refresh();
+    }
+  }
+  return (
+    <>
+      <div className="line">
+        <h1>Connectors</h1>
+        <button className="pill" onClick={() => setup({})}>
+          <Plus />
+          Set up MCP
+        </button>
+      </div>
+      {(installed.length > 0 || external.length > 0) && <h3>Installed</h3>}
+      {installed.map((c) => {
+        const entry = catalog.find((row) => row.connector === c.id);
+        const enabled = (id: string) =>
+          c.providers[id] ?? c.all_agents ?? false;
+        const access = (id: string, on: boolean) =>
+          rpc("switch", { id: c.id, provider: id, enabled: !on }).then(refresh);
+        const open = expanded === c.id;
+        return (
+          <section key={c.id} className="group">
+            <div className="line flex-wrap">
+              <span className="grow">
+                <ServiceLogo name={entry?.known.logo || c.name} />
+                <span>
+                  <b>{c.name}</b>
+                  <p>
+                    {c.kind === "http" ? "HTTP" : "Local command"}
+                    {c.tool_count != null && " / " + c.tool_count + " tools"}
+                    {entry?.why && " / " + entry.why}
+                  </p>
+                </span>
+              </span>
+              {entry && entry.state !== "connected" ? (
+                <button onClick={() => setup(entry)}>
+                  {entry.state === "broken" ? "Reconnect" : "Sign in"}
+                </button>
+              ) : (
+                !entry &&
+                c.kind === "http" && (
+                  <button
+                    onClick={() =>
+                      rpc("connector_sign_in", { id: c.id }).then(refresh)
+                    }
+                  >
+                    Sign in
+                  </button>
+                )
+              )}
+              <button onClick={() => rpc("remove", { id: c.id }).then(refresh)}>
+                Remove
+              </button>
+            </div>
+            <WhoHasAccess
+              name={c.name}
+              open={open}
+              toggle={() => expand(open ? "" : c.id)}
+              agents={(models.data?.providers || []).map((p) => ({
+                id: p.id,
+                name: p.name,
+                on: enabled(p.id),
+                flip: () => access(p.id, enabled(p.id)),
+              }))}
+              pilots={pilots.map((p) => {
+                const on = c.teammates[p.id] ?? enabled(p.agent);
+                return { id: p.id, name: p.name, on, flip: () => access("teammate:" + p.id, on) };
+              })}
+              error={models.error}
+              ready={!!models.data}
+            />
+          </section>
+        );
+      })}
+      {external.map((c) => (
+        <div key={c.known.id} className="line toolRow">
+          <span>
+            <ServiceLogo name={c.known.logo || c.known.id} />
+            {c.known.name}
+          </span>
+          <Badge>
+            <Check />
+            {c.brought_by ? "Via " + label(c.brought_by) : "Connected"}
+          </Badge>
+        </div>
+      ))}
+      <h3>Services</h3>
+      {services.map((c) => (
+        <div key={c.known.id} className="line toolRow">
+          <span>
+            <ServiceLogo name={c.known.logo || c.known.id} />
+            <span>
+              <b>{c.known.name}</b>
+              <p>{c.known.does}</p>
+            </span>
+          </span>
+          <button
+            className="pill justify-center min-w-24"
+            onClick={() => setup(c)}
+          >
+            {c.state === "needs_sign_in"
+              ? "Sign in"
+              : c.state === "broken"
+                ? "Reconnect"
+                : "Connect"}
+          </button>
+        </div>
+      ))}
+      {["Figma", "Sentry"]
+        .filter(
+          (name) =>
+            ![...installed, ...catalog.map((c) => c.known)].some(
+              (c) => c.name.toLowerCase() === name.toLowerCase(),
+            ),
+        )
+        .map((name) => (
+          <div className="line toolRow" key={name}>
+            <span>
+              <ServiceLogo name={name} />
+              <span>
+                <b>{name}</b>
+                <p>
+                  {name === "Figma"
+                    ? "Use frames and components as design context."
+                    : "Investigate issues and stack traces."}
+                </p>
+              </span>
+            </span>
+            <button
+              className="pill justify-center min-w-24"
+              onClick={() => setup({ name })}
+            >
+              Set up MCP
+            </button>
+          </div>
+        ))}
+      {row && (
+        <div
+          className="mask"
+          style={{ justifyItems: "end" }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setup();
+          }}
+        >
+          <form
+            className="dialog enter h-full! max-h-full! rounded-none!"
+            onSubmit={submit}
+            aria-label="Connector setup"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="line">
+              <span>
+                <ServiceLogo name={known?.logo || row.name || ""} />
+                <h2>{known ? "Connect " + known.name : "Set up MCP"}</h2>
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                title="Close setup"
+                onClick={() => setup()}
+              >
+                <X />
+              </button>
+            </div>
+            <p className="mt-4">
+              {known?.does ||
+                "Add a server, then choose which providers can use its tools."}
+            </p>
+            {!known ? (
+              <>
+                <label>
+                  Name
+                  <input
+                    name="name"
+                    autoFocus
+                    required
+                    defaultValue={row.name}
+                  />
+                </label>
+                <div className="line">
+                  Transport
+                  <SelectPill
+                    label="Transport"
+                    options={["Command", "HTTP"]}
+                    value={transport}
+                    onChange={change}
+                  />
+                </div>
+                {transport === "HTTP" ? (
+                  <label>
+                    Server URL
+                    <input
+                      name="url"
+                      type="url"
+                      required
+                      placeholder="https://"
+                    />
+                  </label>
+                ) : (
+                  <>
+                    <label>
+                      Command
+                      <input name="command" required />
+                    </label>
+                    <label>
+                      Arguments (JSON array)
+                      <input name="args" placeholder="[]" />
+                    </label>
+                  </>
+                )}
+              </>
+            ) : via ? (
+              <>
+                <p className="my-3">
+                  Connect {known.name} in your provider’s settings, then choose
+                  which provider Nova should try first.
+                </p>
+                <div className="line">
+                  Provider
+                  <SelectPill
+                    label="Provider"
+                    value={current || ""}
+                    options={providers.map((value) => ({
+                      value,
+                      label: label(value),
+                    }))}
+                    onChange={pick}
+                  />
+                </div>
+                {agents.data && !providers.length && (
+                  <p>Install a supported agent to use this service.</p>
+                )}
+                {agents.error && <p>Couldn’t load providers.</p>}
+              </>
+            ) : known.auth === "token" ? (
+              <>
+                <label>
+                  Access token
+                  <input
+                    type="password"
+                    ref={credential}
+                    autoComplete="off"
+                    autoFocus
+                    required={known.id !== "github"}
+                  />
+                </label>
+                <p>
+                  {known.id === "github"
+                    ? "Leave blank to use your existing GitHub sign-in. "
+                    : ""}
+                  Nova stores access tokens in the OS credential store.
+                </p>
+              </>
+            ) : (
+              <p className="my-3">
+                Continue in your browser to authorize {known.name}.
+              </p>
+            )}
+            {error && (
+              <p className="red" role="status">
+                {error}
+              </p>
+            )}
+            <div className="flex items-center gap-3 mt-6">
+              <button className="primary" disabled={busy || (via && !current)}>
+                {busy
+                  ? "Working…"
+                  : via
+                    ? "Save provider"
+                    : known
+                      ? "Connect"
+                      : "Add server"}
+              </button>
+              {signing && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    call("connector_sign_in_cancel", { id: signing })
+                  }
+                >
+                  Cancel sign-in
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}
+
+function MessageButton() {
+  return (
+    <button
+      className="primary"
+      onClick={() =>
+        document
+          .querySelector<HTMLTextAreaElement>(".composer textarea")
+          ?.focus()
+      }
+    >
+      <MessageSquare /> Message
+    </button>
+  );
+}
+
+function ChannelDetails({
+  channel,
+  project,
+  edit,
+  home,
+  refresh,
+  rev,
+  form,
+  more,
+  onContextMenu,
+}: PageProps & { onContextMenu: React.MouseEventHandler; channel: Data; more?: React.ReactNode }) {
+  const chat_id: string = channel.id;
+  const members = useQuery<ChatMember[]>("chat_members", { chat_id }, rev);
+  const invites = useQuery<ChatInvite[]>("chat_invites", { chat_id }, rev);
+  const roster = members.data || [];
+  const available = home.pilots.filter(
+    (p) => !roster.some((m) => m.id === "mate:" + p.id || m.pilot?.id === p.id),
+  );
+  const [assigned, assign] = useState("");
+  const [running, run] = useState("");
+  const [error, fail] = useState("");
+  const target = home.pilots.find((p) => p.id === assigned) ||
+    home.pilots.find((p) => !available.includes(p)) || home.pilots[0];
+  const roles = [
+    "lead",
+    "coding",
+    "review",
+    "research",
+    "watch",
+    "design",
+    "image",
+  ].map((value) => ({ value, label: label(value) }));
+  return (
+    <>
+      <div className="profile" onContextMenu={onContextMenu}>
+        <ChannelTile />
+        <div className="min-w-0 grow">
+          <h1 className="break-words">{channel.title}</h1>
+          <p>Channel / {channel.topic || "General"}</p>
+        </div>
+        <div className="actions">
+          <MessageButton />
+          <button className="pill" onClick={() => form("Rename channel")}>
+            Rename
+          </button>
+        </div>
+        {more}
+      </div>
+      {target && (
+        <button
+          className="pill mb-3"
+          disabled={!!running}
+          onClick={() => form("Delegate task")}
+        >
+          {running ? <Ring /> : <BotIcon />}
+          {running ? running + " is working" : "Delegate task"}
+        </button>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {edit === "Delegate task" && target && (
+        <ActionDialog
+          title="Delegate task"
+          confirm="Delegate"
+          close={() => form("")}
+          submit={async ({ task }) => {
+            if (!task.trim()) throw Error("Enter a task.");
+            fail("");
+            run(target.name);
+            // Close the dialog on dispatch so the channel can show the live reply.
+            void rpc("post", {
+              thread: chat_id.slice(1),
+              project,
+              text: "@" + target.name + " " + task.trim(),
+            })
+              .catch((err) => fail(reason(err)))
+              .finally(() => {
+                run("");
+                refresh();
+              });
+          }}
+        >
+          <label>
+            Pilot
+            <SelectPill
+              label="Pilot"
+              options={home.pilots.map((p) => ({ value: p.id, label: p.name }))}
+              value={target.id}
+              onChange={assign}
+            />
+          </label>
+          <label>
+            Task for #{channel.title}
+            <textarea autoFocus name="task" required />
+          </label>
+          {available.includes(target) && <p>{target.name} will join this channel.</p>}
+        </ActionDialog>
+      )}
+      <div className="line">
+        <b>Members ({roster.length})</b>
+        <button className="pill" onClick={() => form("Invite person")}>
+          <Plus />
+          Invite
+        </button>
+      </div>
+      {members.error && <p>Couldn’t load channel members.</p>}
+      {roster.map((m) => (
+        <div key={m.id} className="line border-b border-[var(--line)] py-2">
+          <span className="min-w-0">
+            {m.kind === "agent" ? (
+              <Bot id={m.pilot?.id || m.id.replace(/^mate:/, "")} />
+            ) : (
+              <MessageSquare />
+            )}
+            <span className="truncate">
+              {m.name}
+              {m.agent && (
+                <small className="block muted">{label(m.agent)}</small>
+              )}
+            </span>
+          </span>
+          {m.kind === "agent" && (
+            <SelectPill
+              label={m.name + " role"}
+              value={m.role || ""}
+              options={[{ value: "", label: "Auto" }, ...roles]}
+              onChange={(role) =>
+                rpc("chat_set_role", {
+                  chat_id,
+                  member_id: m.id,
+                  role: role || null,
+                }).then(refresh)
+              }
+            />
+          )}
+        </div>
+      ))}
+      {invites.data?.map((i) => (
+        <div key={i.member_id} className="line">
+          <span>
+            {i.name}
+            <small className="muted">Invited</small>
+          </span>
+          <button
+            onClick={() =>
+              rpc("chat_invite_cancel", {
+                chat_id,
+                member_id: i.member_id,
+              }).then(refresh)
+            }
+          >
+            Cancel
+          </button>
+        </div>
+      ))}
+      <h3>Add Pilots</h3>
+      {members.data &&
+        available.map((p) => (
+          <button
+            className="wide pilotLink"
+            key={p.id}
+            onClick={async () => {
+              await rpc("chat_add_teammate", { chat_id, teammate_id: p.id });
+              refresh();
+            }}
+          >
+            <Bot id={p.id} />
+            <span className="min-w-0 truncate">
+              {p.name}
+              <small className="truncate">{p.role || label(p.agent)}</small>
+            </span>
+            <Plus className="ml-auto" />
+          </button>
+        ))}
+      {members.data && !available.length && (
+        <p>
+          {home.pilots.length
+            ? "All workspace Pilots are here."
+            : "No workspace Pilots yet."}
+        </p>
+      )}
+      <button className="pill mt-4" onClick={() => form("Create Pilot")}>
+        <Plus />
+        Create Pilot
+      </button>
+    </>
+  );
+}
+
+function PilotState({ state = "idle" }: { state?: string }) {
+  const running = [
+    "thinking",
+    "working",
+    "reading",
+    "writing",
+    "searching",
+    "handing_off",
+  ].includes(state);
+  return (
+    <span
+      className={
+        "inline-flex items-center gap-2 text-xs " +
+        (state === "waiting"
+          ? "NeedsYou"
+          : state === "error"
+            ? "red"
+            : running || state === "paused"
+              ? "muted"
+              : "green")
+      }
+    >
+      {running ? (
+        <Ring />
+      ) : (
+        <i className="dot" style={{ background: "currentColor" }} />
+      )}
+      {running ? "Working" : state === "waiting" ? "Needs you" : label(state)}
+    </span>
+  );
+}
+
+function StarterTeam({
+  refresh,
+  go,
+  home,
+}: Pick<PageProps, "refresh" | "go" | "home">) {
+  const packs = useQuery<Data[]>("team_packs");
+  const [busy, setBusy] = useState("");
+  const [report, setReport] = useState<Data>();
+  const [error, fail] = useState("");
+  async function install(pack_id: string) {
+    setBusy(pack_id);
+    fail("");
+    try {
+      setReport(await rpc("team_pack_install", { pack_id, person: "me" }));
+      refresh();
+    } catch (err) {
+      fail(reason(err));
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <>
+      <div className="line mt-6">
+        <h2>Starter Team</h2>
+        <span className="muted">Pilot packs</span>
+      </div>
+      {(error || packs.error) && <p role="alert">{error || packs.error}</p>}
+      <div className="grid lg:grid-cols-2 gap-3 mt-2">
+        {packs.data?.map((pack) => {
+          const installed = pack.team_file.pilots.every((p: Data) =>
+            home.pilots.some((a) => a.name === p.name),
+          );
+          return (
+            <section key={pack.id} className="group my-0! flex flex-col">
+              <div className="line">
+                <span>
+                  <Package />
+                  {pack.name}
+                </span>
+                <button
+                  className="pill shrink-0"
+                  disabled={!!busy || installed}
+                  onClick={() => install(pack.id)}
+                >
+                  {busy === pack.id
+                    ? "Adding…"
+                    : installed
+                      ? "Added"
+                      : "Add pack"}
+                </button>
+              </div>
+              <p>{pack.description}</p>
+              <div className="flex flex-wrap gap-2 mt-3">
+                {pack.team_file.pilots.map((p: Data) => (
+                  <span
+                    key={p.name}
+                    className="flex items-center gap-1 text-xs"
+                    title={p.role}
+                  >
+                    <Bot id={p.name.toLowerCase()} />
+                    {p.name}
+                  </span>
+                ))}
+              </div>
+              <small className="muted mt-3">Routines start paused</small>
+            </section>
+          );
+        })}
+      </div>
+      {report && (
+        <div className="line" role="status">
+          {report.imported_pilots.length} Pilots added
+          {Object.keys(report.missing_connectors).length > 0 && (
+            <button className="pill" onClick={() => go("Connectors")}>
+              Set up missing connectors <ChevronRight />
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function PilotSettings({ pilot, providers, refresh }: {
+  pilot: Pilot;
+  providers: Provider[];
+  refresh: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, fail] = useState("");
+  return (
+    <div className="min-w-0 flex flex-col items-end">
+      <ModelEffort
+        provider={providers.find((p) => p.id === pilot.agent)}
+        model={pilot.model}
+        effort={pilot.effort}
+        disabled={saving}
+        change={async (choice) => {
+          setSaving(true);
+          fail("");
+          try {
+            await rpc("pilot", { id: pilot.id, draft: { ...pilot, ...choice } });
+            refresh();
+          } catch (err) {
+            fail(reason(err));
+          } finally {
+            setSaving(false);
+          }
+        }}
+      />
+      {error && <small role="alert">{error}</small>}
+    </div>
+  );
+}
+
+const accessOptions = [
+  { value: "", label: "Default" },
+  { value: "read_only", label: "Read-only" },
+  { value: "ask_first", label: "Supervised" },
+  { value: "act_then_tell", label: "Act then tell" },
+  { value: "full_autonomy", label: "Full autonomy" },
+];
+
+// Make or change a Pilot on one sheet with a live card beside it. A new Pilot
+// takes three short steps (a name, a job, a model); editing shows all three.
+function PilotSheet({
+  pilot,
+  providers,
+  provider,
+  model,
+  space,
+  page,
+  refresh,
+  form,
+  messagePilot,
+}: Pick<PageProps, "providers" | "provider" | "model" | "page" | "refresh" | "form" | "messagePilot"> & {
+  pilot?: Pilot;
+  space?: Data;
+}) {
+  const editing = !!pilot;
+  const [permission, allow] = useState<string>((pilot as Data)?.permission || "");
+  const [mark, customizeMark] = useState<Data | undefined>((pilot as Data)?.mark);
+  const [step, next] = useState(0);
+  const [name, setName] = useState(pilot?.name || "");
+  const [role, setRole] = useState(pilot?.role || "");
+  const [agent, setAgent] = useState(pilot?.agent || provider || providers[0]?.id || "");
+  const seat = providers.find((p) => p.id === agent);
+  const [choice, choose] = useState<{ model?: string; effort?: string }>(
+    pilot ? { model: pilot.model, effort: pilot.effort } : { model: agent === provider ? model : undefined },
+  );
+  const [busy, working] = useState(false);
+  const [error, fail] = useState("");
+  const handle = pilot?.id || handleOf(name);
+  const steps = ["Name", "Job", "Model"];
+  const last = editing || step === steps.length - 1;
+  const ready = [!!name.trim(), true, !!seat][editing ? 0 : step] && (!editing || !!seat);
+  const current = modelOf(seat, choice.model);
+  const levels = current?.efforts || [];
+  const level = choice.effort && levels.includes(choice.effort) ? choice.effort : current?.recommended;
+  const shows = (i: number) => editing || step === i;
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy || !ready) return;
+    if (!last) {
+      next(step + 1);
+      return;
+    }
+    working(true);
+    fail("");
+    try {
+      const saved = await rpc("pilot", {
+        id: pilot?.id,
+        space: pilot ? undefined : space?.id,
+        draft: { ...(pilot || {}), agent, model: choice.model, effort: choice.effort, name: name.trim(), role: role.trim() },
+      });
+      if (pilot) {
+        const patch = profilePatch(pilot, permission, mark);
+        if (Object.keys(patch).length) await rpc("pilot_set", { id: pilot.id, pilot: patch });
+      }
+      form("");
+      refresh();
+      if (!editing && page !== "Routines") await messagePilot(saved.id);
+    } catch (err) {
+      fail(reason(err));
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <div
+      className="mask"
+      onMouseDown={(e) => {
+        if (!busy && e.target === e.currentTarget) form("");
+      }}
+    >
+      <form
+        className="dialog enter pilotSheet"
+        role="dialog"
+        aria-label={editing ? "Edit Pilot" : "New Pilot"}
+        aria-modal="true"
+        onSubmit={submit}
+      >
+        <div className="sheetMain">
+          <div className="line">
+            <h2>{editing ? "Edit " + pilot!.name : "New Pilot"}</h2>
+            <button type="button" title="Close" disabled={busy} onClick={() => form("")}>
+              <X />
+            </button>
+          </div>
+          {!editing && (
+            <ol className="stepper" aria-label={"Step " + (step + 1) + " of 3"}>
+              {steps.map((t, i) => (
+                <li key={t} aria-current={i === step ? "step" : undefined} data-done={i < step || undefined}>
+                  {t}
+                </li>
+              ))}
+            </ol>
+          )}
+          {shows(0) && (
+            <fieldset className="sheetStep">
+              <legend>Name it</legend>
+              <input
+                autoFocus
+                required
+                maxLength={32}
+                aria-label="Pilot name"
+                placeholder="Scout"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+              <small className="muted">
+                {handle
+                  ? "People call it @" + handle + " in any channel."
+                  : "One word reads best: people call a Pilot by its first word."}
+              </small>
+            </fieldset>
+          )}
+          {shows(1) && (
+            <fieldset className="sheetStep">
+              <legend>Give it a job</legend>
+              <div className="chips" role="group" aria-label="Role presets">
+                {roles.map((r) => (
+                  <button
+                    type="button"
+                    key={r.name}
+                    aria-pressed={role === r.role}
+                    title={r.role}
+                    onClick={() => {
+                      setRole(r.role);
+                      if (!name.trim()) setName(r.name);
+                    }}
+                  >
+                    {r.name}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                autoFocus={!editing}
+                rows={2}
+                maxLength={48}
+                aria-label="Role"
+                placeholder="Reviews diffs and flags real bugs to fix"
+                value={role}
+                onChange={(e) => setRole(e.target.value.replace(/\n/g, " "))}
+              />
+              <small className="muted roleCount">{role.length} of 48</small>
+            </fieldset>
+          )}
+          {shows(2) && (
+            <fieldset className="sheetStep">
+              <legend>Pick its model</legend>
+              <div className="flex items-center gap-2 flex-wrap">
+                <SelectPill
+                  label="Runs on"
+                  value={agent}
+                  options={providers.map((p) => ({ value: p.id, label: p.name }))}
+                  onChange={(id) => {
+                    setAgent(id);
+                    choose({});
+                  }}
+                />
+                <ModelEffort provider={seat} model={choice.model} effort={choice.effort} change={choose} disabled={busy} />
+              </div>
+              {pilot && <>
+                <label className="pilotAccess">Pilot access
+                  <SelectPill label="Pilot access" value={permission} onChange={allow}
+                    options={accessOptions.filter(o => o.value || !(pilot as Data).permission)} />
+                </label>
+                {permission === "full_autonomy" && permission !== (pilot as Data).permission &&
+                  <small>Runs without asking and removes tool limits.</small>}
+                <PilotLook id={pilot.id} mark={mark} change={customizeMark} />
+              </>}
+            </fieldset>
+          )}
+          {error && (
+            <p role="alert" className="red">
+              {error}
+            </p>
+          )}
+          <div className="dialogFoot">
+            <button type="button" disabled={busy} onClick={() => (step && !editing ? next(step - 1) : form(""))}>
+              {step && !editing ? "Back" : "Cancel"}
+            </button>
+            <button className="primary" disabled={busy || !ready}>
+              {busy ? "Saving…" : !last ? "Continue" : editing ? "Save" : "Create Pilot"}
+            </button>
+          </div>
+        </div>
+        <aside className="pilotPreview" aria-label="Preview">
+          <Bot id={handle || "pilot"} mark={mark} state="idle" size={88} />
+          <b className="truncate">{name.trim() || "New Pilot"}</b>
+          <span>{role.trim() || "Its job shows here"}</span>
+          <dl>
+            <dt>Runs on</dt>
+            <dd>{seat?.name || "Pick a provider"}</dd>
+            <dt>Model</dt>
+            <dd>{modelLabel(current) || "Default"}</dd>
+            <dt>Effort</dt>
+            <dd>{level ? effortName(levels, level) : "Default"}</dd>
+          </dl>
+        </aside>
+      </form>
+    </div>
+  );
+}
+
+// Rename, clear or delete a Pilot, and rename or retopic a channel: one short
+// question each, for the right-click and "..." menus.
+function RosterDialog({
+  edit,
+  pilot,
+  channel,
+  close,
+  refresh,
+  go,
+  open,
+}: {
+  edit: string;
+  pilot?: Pilot;
+  channel?: Data;
+  close: () => void;
+  refresh: () => void;
+  go: PageProps["go"];
+  open?: string;
+}) {
+  if (pilot && edit === "Rename Pilot")
+    return (
+      <ActionDialog
+        title="Rename Pilot"
+        confirm="Rename"
+        close={close}
+        submit={async ({ name }) => {
+          if (!String(name).trim()) throw Error("Enter a name.");
+          await rpc("pilot", { id: pilot.id, draft: { ...pilot, name: String(name).trim() } });
+          refresh();
+        }}
+      >
+        <label>
+          Name
+          <input name="name" autoFocus required maxLength={32} defaultValue={pilot.name} />
+        </label>
+        <small className="muted">It keeps its handle, @{pilot.id}.</small>
+      </ActionDialog>
+    );
+  if (pilot && edit === "Reset Pilot")
+    return (
+      <ActionDialog
+        title="Clear memory"
+        confirm="Clear memory"
+        tone="danger"
+        close={close}
+        submit={async () => {
+          await rpc("teammate_memory_clear", { id: pilot.id });
+          refresh();
+        }}
+      >
+        <p>{pilot.name} forgets what it has learned and starts fresh. Its name, job, model and routine stay.</p>
+      </ActionDialog>
+    );
+  if (pilot && edit === "Delete Pilot")
+    return (
+      <ActionDialog
+        title="Delete Pilot"
+        confirm="Delete Pilot"
+        tone="danger"
+        close={close}
+        submit={async () => {
+          if (!(await rpc("teammate_remove", { id: pilot.id }))) throw Error(pilot.name + " is already gone.");
+          if (open === pilot.id) go("Activity");
+          refresh();
+        }}
+      >
+        <p>Delete {pilot.name}? Its memory and routine go with it. Threads it worked in stay.</p>
+      </ActionDialog>
+    );
+  if (channel && (edit === "Rename channel" || edit === "Edit channel")) {
+    const topic = edit === "Edit channel";
+    return (
+      <ActionDialog
+        title={topic ? "Edit topic" : "Rename channel"}
+        confirm="Save"
+        close={close}
+        submit={async ({ value }) => {
+          const text = String(value).trim();
+          if (topic) await rpc("chat_set_topic", { chat_id: channel.id, topic: text });
+          else {
+            if (!text) throw Error("Enter a name.");
+            await rpc("chat_rename", { chat_id: channel.id, title: text });
+          }
+          refresh();
+        }}
+      >
+        <label>
+          {topic ? "What #" + channel.title + " is for" : "Channel name"}
+          <input name="value" autoFocus required={!topic} defaultValue={topic ? channel.topic : channel.title} />
+        </label>
+      </ActionDialog>
+    );
+  }
+  return null;
+}
+
+function WorkspaceFlow({
+  edit,
+  form,
+  home,
+  channel,
+  pilot,
+  space,
+  project,
+  go,
+  refresh,
+  selectSpace,
+}: PageProps & { space?: Data }) {
+  const [step, next] = useState(0);
+  const [name, setName] = useState<string>(edit === "Rename workspace" ? space?.name || "" : "");
+  const [member, setMember] = useState("");
+  const [selected, pick] = useState(pilot?.id || "");
+  const [chat, choose] = useState(channel?.id || home.channels[0]?.id || "");
+  const [busy, working] = useState(false);
+  const [error, fail] = useState("");
+  const invite = edit === "Invite person";
+  const newChannel = edit === "New channel";
+  const newWorkspace = edit === "New workspace";
+  const choices = [
+    ["New Pilot", "Set up a private assistant", BotIcon],
+    ["New channel", "Bring people and Pilots together", Hash],
+    ["New workspace", "Create a named workspace", Plus],
+    ["Invite person", "Invite someone to a channel", MessageSquare],
+  ] as const;
+  const fields = [
+    ...(invite
+      ? [
+          <label key="channel">
+            Choose a channel
+            <SelectPill
+              label="Channel"
+              options={home.channels.map((c) => ({
+                value: c.id,
+                label: c.title,
+              }))}
+              value={chat}
+              onChange={choose}
+            />
+          </label>,
+        ]
+      : []),
+    <label key="name">
+      {invite ? "Their name" : newChannel ? "Channel name" : "Workspace name"}
+      <input
+        autoFocus
+        required
+        pattern=".*\S.*"
+        value={name || ""}
+        onChange={(e) => setName(e.target.value)}
+      />
+    </label>,
+    ...(newChannel && home.pilots.length
+      ? [
+          <label key="pilot">
+            Add a Pilot
+            <SelectPill
+              label="Pilot"
+              value={selected}
+              onChange={pick}
+              options={[
+                { value: "", label: "No Pilot" },
+                ...home.pilots.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+            />
+          </label>,
+        ]
+      : []),
+    ...(invite
+      ? [
+          <label key="member">
+            Member ID
+            <input
+              autoFocus
+              required
+              pattern=".*\S.*"
+              value={member}
+              onChange={(e) => setMember(e.target.value)}
+            />
+          </label>,
+        ]
+      : []),
+    ...(newWorkspace || newChannel || invite
+      ? [
+          <section key="review" className="group my-4! p-4!">
+            <b className="break-words">{name}</b>
+            <p className="break-words">
+              {invite
+                ? member +
+                  " / #" +
+                  home.channels.find((c) => c.id === chat)?.title
+                : newWorkspace
+                  ? "You’ll own this workspace."
+                  : home.pilots.find((p) => p.id === selected)?.name ||
+                    "No Pilot"}
+            </p>
+          </section>,
+        ]
+      : []),
+  ];
+  const last = step === fields.length - 1;
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    if (!last) {
+      next(step + 1);
+      return;
+    }
+    working(true);
+    fail("");
+    try {
+      if (newChannel) {
+        const tid = await rpc("channel", {
+          name: name.trim(),
+          project,
+          pilot: selected || undefined,
+        });
+        go("Thread", tid);
+      } else if (invite) {
+        await rpc("chat_invite_person", {
+          chat_id: chat,
+          member: { name: name.trim(), id: member.trim(), kind: "person" },
+        });
+      } else {
+        const saved = await rpc("workspace", {
+          id: newWorkspace ? undefined : space?.id,
+          name: name.trim(),
+        });
+        selectSpace(saved.id);
+        if (newWorkspace) go("Activity");
+      }
+      refresh();
+      form("");
+    } catch (err) {
+      fail(reason(err));
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <div
+      className="mask"
+      onMouseDown={(e) => {
+        if (!busy && e.target === e.currentTarget) form("");
+      }}
+    >
+      <form
+        className="dialog enter"
+        role="dialog"
+        aria-label={edit}
+        aria-modal="true"
+        onSubmit={submit}
+      >
+        <div className="line mb-4">
+          <h2>{edit === "New" ? "New in Workspace" : edit}</h2>
+          <button
+            type="button"
+            title="Close"
+            disabled={busy}
+            onClick={() => form("")}
+          >
+            <X />
+          </button>
+        </div>
+        {edit === "New" ? (
+          choices.map(([key, detail, Icon]) => (
+            <button
+              type="button"
+              key={key}
+              className="wide py-3! text-left"
+              onClick={() => form(key)}
+            >
+              <Icon />
+              <span className="grow">
+                <b>{key.replace(/ (\w)/, (m) => m.toUpperCase())}</b>
+                <small className="block muted">{detail}</small>
+              </span>
+              <ChevronRight />
+            </button>
+          ))
+        ) : invite && !home.channels.length ? (
+          <>
+            <p>Create a channel to invite someone.</p>
+            <button
+              type="button"
+              className="primary mt-4"
+              onClick={() => form("New channel")}
+            >
+              New channel
+            </button>
+          </>
+        ) : (
+          <>
+            {fields.length > 1 && (
+              <small className="muted">
+                Step {step + 1} of {fields.length}
+              </small>
+            )}
+            {fields[step]}
+            {error && (
+              <p role="alert" className="red">
+                {error}
+              </p>
+            )}
+            <div className="dialogFoot">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => (step ? next(step - 1) : form(""))}
+              >
+                {step ? "Back" : "Cancel"}
+              </button>
+              <button className="primary" disabled={busy}>
+                {busy
+                  ? "Saving…"
+                  : !last
+                    ? "Continue"
+                    : invite
+                      ? "Invite"
+                      : newChannel || newWorkspace
+                        ? "Create"
+                        : "Save"}
+              </button>
+            </div>
+          </>
+        )}
+      </form>
+    </div>
+  );
+}
+
+function ActionDialog({
+  title,
+  children,
+  close,
+  confirm,
+  submit,
+  disabled,
+  tone,
+  className = "",
+}: {
+  title: string;
+  children: React.ReactNode;
+  close: () => void;
+  confirm: string;
+  submit: (data: Data) => Promise<void>;
+  disabled?: boolean;
+  tone?: "danger";
+  className?: string;
+}) {
+  const [busy, working] = useState(false);
+  const [error, fail] = useState("");
+  return (
+    <div
+      className="mask"
+      onMouseDown={(e) => {
+        if (!busy && e.target === e.currentTarget) close();
+      }}
+    >
+      <form
+        className={"dialog enter " + className}
+        role="dialog"
+        aria-label={title}
+        aria-modal="true"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy || disabled) return;
+          working(true);
+          fail("");
+          try {
+            await submit(Object.fromEntries(new FormData(e.currentTarget)));
+            close();
+          } catch (err) {
+            fail(reason(err));
+          } finally {
+            working(false);
+          }
+        }}
+      >
+        <div className="line mb-4">
+          <h2>{title}</h2>
+          <button type="button" disabled={busy} onClick={close} title="Close">
+            <X />
+          </button>
+        </div>
+        {children}
+        {error && (
+          <p role="alert" className="red">
+            {error}
+          </p>
+        )}
+        <div className="dialogFoot">
+          <button type="button" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button className={"primary" + (tone ? " " + tone : "")} disabled={busy || disabled}>
+            {busy ? "Saving…" : confirm}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function Skills({
+  items,
+  project,
+  refresh,
+  edit,
+  form,
+}: Pick<PageProps, "project" | "refresh" | "edit" | "form"> & {
+  items: Skill[];
+}) {
+  const [filter, set] = useState("All");
+  const [query, search] = useState("");
+  const [skill, select] = useState<Skill>();
+  const [scope, pick] = useState(project ? "project" : "user");
+  const spec = { scope: skill?.scope || "", dir: skill?.dir || "", project };
+  const content = useQuery<string>(
+    edit === "Edit skill" ? "skill_text" : "",
+    spec,
+  );
+  const shown = items.filter(
+    (a) =>
+      (filter === "All" ||
+        (filter === "Built in"
+          ? a.scope === "sequence"
+          : a.scope !== "sequence" && a.enabled === (filter === "Enabled"))) &&
+      (a.name + " " + a.description)
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+  function show(action: string, a?: Skill) {
+    select(a);
+    form(action);
+  }
+  return (
+    <>
+      <div className="line">
+        <h2>Skills</h2>
+        <button className="primary" onClick={() => show("New skill")}>
+          <Plus />
+          New skill
+        </button>
+      </div>
+      <div className="line flex-wrap">
+        <Filter value={query} set={search} placeholder="Search skills" />
+        <Segments
+          name="Skills"
+          options={["All", "Enabled", "Disabled", "Built in"]}
+          value={filter}
+          onChange={set}
+        />
+      </div>
+      {!shown.length && <p>No matching skills.</p>}
+      {shown.map((a) => (
+        <div key={a.scope + "/" + a.dir} className="line toolRow min-h-13!">
+          <span className="min-w-0">
+            <Code2 />
+            <span className="min-w-0">
+              <span className="flex items-center gap-2">
+                <b className="truncate font-medium!" title={a.name}>{a.name}</b>
+                <small className="muted">
+                  {a.scope === "sequence"
+                    ? "Built in"
+                    : a.scope === "user"
+                      ? "Personal"
+                      : "Project"}
+                </small>
+              </span>
+              <p className="truncate" title={a.description}>{a.description}</p>
+            </span>
+          </span>
+          {a.scope !== "sequence" && (
+            <div className="flex gap-2 items-center shrink-0">
+              <button onClick={() => show("Edit skill", a)}>Edit</button>
+              <button onClick={() => show("Remove skill", a)}>Remove</button>
+              <Toggle
+                name={a.name}
+                checked={a.enabled}
+                change={() =>
+                  rpc("skill_set_enabled", {
+                    scope: a.scope,
+                    dir: a.dir,
+                    project,
+                    enabled: !a.enabled,
+                  }).then(refresh)
+                }
+              />
+            </div>
+          )}
+        </div>
+      ))}
+      {edit && (
+        <ActionDialog
+          key={edit}
+          title={edit}
+          close={() => form("")}
+          disabled={edit === "Edit skill" && content.data === undefined}
+          confirm={
+            edit === "Remove skill"
+              ? "Remove"
+              : edit === "New skill"
+                ? "Create"
+                : "Save"
+          }
+          submit={async (data) => {
+            if (edit === "New skill")
+              await rpc("skill_create", {
+                name: data.name,
+                description: data.description,
+                scope,
+                project,
+              });
+            else if (edit === "Remove skill") await rpc("skill_remove", spec);
+            else
+              await rpc("skill_save", {
+                ...spec,
+                previous: content.data!,
+                text: data.text,
+              });
+            refresh();
+          }}
+        >
+          {edit === "New skill" ? (
+            <>
+              <label>
+                Name
+                <input autoFocus name="name" required />
+              </label>
+              <label>
+                When should agents use it?
+                <textarea name="description" required />
+              </label>
+              <label>
+                Location
+                <SelectPill
+                  label="Location"
+                  value={scope}
+                  onChange={pick}
+                  options={[
+                    ...(project
+                      ? [{ value: "project", label: "Project" }]
+                      : []),
+                    { value: "user", label: "Personal" },
+                  ]}
+                />
+              </label>
+            </>
+          ) : edit === "Remove skill" ? (
+            <p>Delete {skill?.name} and all files in its skill folder?</p>
+          ) : content.error ? (
+            <p role="alert">{content.error}</p>
+          ) : content.data === undefined ? (
+            <p>Loading…</p>
+          ) : (
+            <label>
+              {skill?.name} / SKILL.md
+              <textarea
+                autoFocus
+                className="min-h-64 font-mono!"
+                name="text"
+                required
+                defaultValue={content.data}
+              />
+            </label>
+          )}
+        </ActionDialog>
+      )}
+    </>
+  );
+}
+
+const EVENTS: [string, string][] = [
+  ["thread_done", "A thread finishes"],
+  ["pr_opened", "A pull request opens"],
+  ["ci_failed", "CI fails"],
+  ["app_start", "Nova starts"],
+  ["error_spike", "Errors spike"],
+  ["new_email", "New email arrives"],
+];
+const EVERY: [number, string][] = [
+  [15, "15 min"],
+  [60, "Hourly"],
+  [240, "Every 4 hours"],
+];
+type When = "every" | "at" | "on";
+// The routine a dialog saves: one clock (an interval or a time of day), or an
+// event; the store refuses both clocks at once and anything under 5 minutes.
+export function routineOf(
+  when: When,
+  fields: { minutes: number; time: string; weekdays: boolean; event: string },
+): { every_minutes?: number; at?: { time: string; weekdays: number[] }; on?: string } {
+  if (when === "at") return { at: { time: fields.time, weekdays: fields.weekdays ? [1, 2, 3, 4, 5] : [] } };
+  if (when === "on") return { on: fields.event };
+  return { every_minutes: Math.max(5, Math.round(fields.minutes) || 60) };
+}
+
+function RoutineDialog({
+  edit,
+  home,
+  project,
+  refresh,
+  form,
+  pilot,
+}: Pick<
+  PageProps,
+  "edit" | "home" | "project" | "refresh" | "form" | "pilot"
+>) {
+  const adding = edit === "Add routine",
+    remove = edit === "Remove routine";
+  const available = home.pilots.filter((p) => !p.routine);
+  const [id, pick] = useState(pilot?.id || available[0]?.id || "");
+  const existing = adding ? undefined : pilot?.routine;
+  const [when, schedule] = useState<When>(existing?.at ? "at" : existing?.on && !existing?.every_minutes ? "on" : "every");
+  const [minutes, setMinutes] = useState<number>(existing?.every_minutes || 60);
+  const [time, setTime] = useState<string>(existing?.at?.time || "09:00");
+  const [weekdays, setWeekdays] = useState<boolean>(existing?.at?.weekdays?.length === 5);
+  const [event, setEvent] = useState<string>(existing?.on || "thread_done");
+  const custom = !EVERY.some(([m]) => m === minutes);
+  const owner = home.pilots.find((p) => p.id === id);
+  if (remove)
+    return (
+      <ActionDialog
+        title="Remove routine"
+        close={() => form("")}
+        confirm="Remove"
+        tone="danger"
+        submit={async () => {
+          await rpc("routine", { id, routine: null });
+          refresh();
+        }}
+      >
+        <p>{pilot?.name} stops running “{pilot?.routine?.prompt}”. Its threads stay.</p>
+      </ActionDialog>
+    );
+  return (
+    <ActionDialog
+      title={adding ? "Add a routine" : "Edit routine"}
+      close={() => form("")}
+      confirm={adding ? "Create routine" : "Save"}
+      className="routineSheet"
+      disabled={!id || (adding && !available.some((p) => p.id === id))}
+      submit={async (data) => {
+        const prompt = String(data.prompt || "").trim();
+        if (!prompt) throw Error("Say what it should do each time.");
+        await rpc("routine", {
+          id,
+          routine: {
+            ...(existing ? { ...existing, every_minutes: undefined, at: undefined, on: undefined } : { project }),
+            enabled: existing?.enabled ?? true,
+            prompt,
+            ...routineOf(when, { minutes, time, weekdays, event }),
+          },
+        });
+        refresh();
+      }}
+    >
+      <fieldset className="sheetStep">
+        <legend>Who runs it</legend>
+        {adding ? (
+          <div className="pickRow" role="radiogroup" aria-label="Pilot">
+            {available.map((p) => (
+              <button
+                type="button"
+                key={p.id}
+                role="radio"
+                aria-checked={p.id === id}
+                onClick={() => pick(p.id)}
+              >
+                <Bot id={p.id} size={20} />
+                {p.name}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="pickedPilot">
+            {owner && <Bot id={owner.id} size={20} />}
+            {pilot?.name}
+            <span className="muted">{existing?.enabled ? "Running" : "Paused"}</span>
+          </p>
+        )}
+      </fieldset>
+      <fieldset className="sheetStep">
+        <legend>What it does each time</legend>
+        <textarea
+          autoFocus
+          required
+          name="prompt"
+          maxLength={4000}
+          aria-label="Instructions"
+          placeholder="Check open pull requests and summarise what needs review"
+          defaultValue={existing?.prompt}
+        />
+      </fieldset>
+      <fieldset className="sheetStep">
+        <legend>When it runs</legend>
+        <div className="segs" role="group" aria-label="Trigger">
+          {([["every", "On a schedule"], ["at", "At a time"], ["on", "On an event"]] as const).map(([k, name]) => (
+            <button key={k} type="button" aria-pressed={when === k} onClick={() => schedule(k)}>
+              {name}
+            </button>
+          ))}
+        </div>
+        {when === "every" && (
+          <div className="chips" role="group" aria-label="Interval">
+            {EVERY.map(([m, name]) => (
+              <button key={m} type="button" aria-pressed={minutes === m} onClick={() => setMinutes(m)}>
+                {name}
+              </button>
+            ))}
+            <label className="chipInput" data-on={custom || undefined}>
+              Every
+              <input
+                type="number"
+                min={5}
+                step={5}
+                aria-label="Minutes between runs"
+                value={minutes}
+                onChange={(e) => setMinutes(Number(e.target.value))}
+              />
+              min
+            </label>
+          </div>
+        )}
+        {when === "at" && (
+          <div className="chips">
+            <input type="time" aria-label="Time of day" required value={time} onChange={(e) => setTime(e.target.value)} />
+            <button type="button" aria-pressed={!weekdays} onClick={() => setWeekdays(false)}>Every day</button>
+            <button type="button" aria-pressed={weekdays} onClick={() => setWeekdays(true)}>Weekdays</button>
+          </div>
+        )}
+        {when === "on" && (
+          <div className="chips" role="radiogroup" aria-label="Event">
+            {EVENTS.map(([k, name]) => (
+              <button key={k} type="button" role="radio" aria-checked={event === k} onClick={() => setEvent(k)}>
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
+        <small className="muted">
+          {when === "every"
+            ? "Runs every " + (minutes === 60 ? "hour" : minutes % 60 === 0 ? minutes / 60 + " hours" : minutes + " minutes") + "."
+            : when === "at"
+              ? "Runs at " + time + (weekdays ? " on weekdays" : " every day") + ", your local time."
+              : "Runs when " + EVENTS.find(([k]) => k === event)?.[1].toLowerCase() + ", at most every 5 minutes."}
+        </small>
+      </fieldset>
+    </ActionDialog>
+  );
+}
+
+type Target = { pilot?: string; channel?: string };
+// What a Pilot's or a channel's menu offers, right-click and "..." alike.
+function RosterItems({ target, home, act }: { target: Target; home: Home; act: (action: string, ref: Target) => void }) {
+  const p = home.pilots.find((x) => x.id === target.pilot);
+  const c = home.channels.find((x) => x.id === target.channel);
+  if (p)
+    return (
+      <>
+        <div className="menu-h">{p.name}</div>
+        <Item icon={MessageSquare} label="Message" onClick={() => act("Message", target)} />
+        <Item icon={PenLine} label="Rename" onClick={() => act("Rename Pilot", target)} />
+        <Item icon={Settings2} label="Edit" hint="Job, model and effort" onClick={() => act("Edit Pilot", target)} />
+        <Item icon={Clock} label={p.routine ? "Edit routine" : "Add routine"} onClick={() => act(p.routine ? "Edit routine" : "Add routine", target)} />
+        <Item icon={Plug} label="Connectors" hint="What it may use" onClick={() => act("Connectors", target)} />
+        <i className="menu-sep" />
+        <Item icon={Reset} label="Clear memory" hint="Starts fresh, keeps the Pilot" onClick={() => act("Reset Pilot", target)} />
+        <Item icon={X} label="Delete Pilot" tone="danger" onClick={() => act("Delete Pilot", target)} />
+      </>
+    );
+  if (c)
+    return (
+      <>
+        <div className="menu-h">#{c.title}</div>
+        <Item icon={Hash} label="Open" onClick={() => act("Open", target)} />
+        <Item icon={PenLine} label="Rename" onClick={() => act("Rename channel", target)} />
+        <Item icon={Settings2} label="Edit topic" onClick={() => act("Edit channel", target)} />
+      </>
+    );
+  return <div className="menu-h">Gone</div>;
+}
+
+export function Station(props: PageProps) {
+  const {
+    page,
+    home,
+    rev,
+    go,
+    project,
+    refresh,
+    provider,
+    model,
+    usage,
+    machines,
+  } = props;
+  const { compact, visible, edit, form, messagePilot, activity, open } = props;
+  const { spaceId, selectSpace } = props;
+  const { channel } = props;
+  // Every mark of a Pilot, in any list, moves while it works.
+  useEffect(() => syncPilots(activity?.status), [activity]);
+  // One right-click and "..." menu for every Pilot and channel row, and the
+  // row its dialog acts on.
+  const menus = useFloating<Target>();
+  const [target, aim] = useState<Target>({});
+  // A long roster gets a search field, ranked by cmdk's command score.
+  const [who, findPilot] = useState("");
+  const searchable = home.pilots.length >= SEARCH_FROM;
+  useScore(searchable);
+  const pilots = rank(home.pilots, searchable ? who : "", (p) => [p.name, p.id, p.role || "", label(p.agent)]);
+  useEffect(() => {
+    menus.close();
+    if (!edit) aim({});
+  }, [edit, channel?.id, props.pilot?.id]);
+  const aimed = {
+    pilot: home.pilots.find((p) => p.id === target.pilot),
+    channel: home.channels.find((c) => c.id === target.channel),
+  };
+  function act(action: string, ref: Target) {
+    menus.close();
+    if (action === "Message") return void messagePilot(ref.pilot!);
+    if (action === "Open") return go("Thread", ref.channel!.slice(1));
+    if (action === "Connectors") return go("Connectors");
+    aim(ref);
+    if (action.endsWith("routine")) setRoutineId(ref.pilot || "");
+    form(action);
+  }
+  const menuOn = (ref: Target) => ({
+    onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      menus.show(ref, pointOf(e));
+    },
+  });
+  const moreFor = (ref: Target, name: string) => (
+    <button
+      type="button"
+      className="rowMore"
+      title={name + " options"}
+      aria-label={name + " options"}
+      aria-haspopup="menu"
+      aria-expanded={!!menus.open && menus.open.item.pilot === ref.pilot && menus.open.item.channel === ref.channel}
+      data-trigger
+      onClick={(e) =>
+        menus.open?.item.pilot === ref.pilot && menus.open?.item.channel === ref.channel
+          ? menus.close()
+          : menus.show(ref, under(e.currentTarget))
+      }
+    >
+      <Ellipsis />
+    </button>
+  );
+  const [routineId, setRoutineId] = useState("");
+  const [routineFilter, setRoutineFilter] = useState("All");
+  const [pluginNote, setPluginNote] = useState("");
+  const [review, inspect] = useState<Data>();
+  const pilot = props.pilot || home.pilots[0];
+  const memory = useQuery(page === "Memory & Audit" ? "memory" : "", {}, rev);
+  const audit = useQuery<Data[]>(
+    page === "Memory & Audit" ? "audit" : "",
+    {},
+    rev,
+  );
+  const skills = useQuery<Skill[]>(
+    page === "Skills" ? "skills" : "",
+    { project },
+    rev,
+  );
+  const artifacts = useQuery<Data[]>(
+    page === "Artifacts" ? "artifacts" : "",
+    {},
+    rev,
+  );
+  const plugins = useQuery<Data[]>(
+    page === "Plugins" ? "plugins" : "",
+    {},
+    rev,
+  );
+  const tools = useQuery(page === "Connectors" ? "tools" : "", {}, rev);
+  const prs = useQuery(page === "PRs" ? "prs" : "", {}, rev);
+  const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
+  const outputs: Data[] = activity?.outputs[pilot?.id] || [];
+  const stats = activity?.usage[pilot?.id] || { tokens: 0, runs: 0 };
+  const status = activity?.status.find((r: Data) => r.id === pilot?.id);
+  const activeThreads: Data[] = (activity?.threads || [])
+    .filter(([id]: [string, Data]) => id === pilot?.id)
+    .map(([, t]: [string, Data]) => ({ ...t, thread_id: t.id }));
+  if (
+    status?.thread_id &&
+    !activeThreads.some((t) => t.thread_id === status.thread_id)
+  )
+    activeThreads.unshift(status);
+  function active(r: Data) {
+    return (
+      <button
+        className="wide"
+        key={r.id || r.thread_id + "-" + r.title}
+        disabled={!r.thread_id}
+        onClick={() => go("Thread", String(r.thread_id))}
+      >
+        <Activity />
+        <span className="min-w-0 truncate">
+          {r.title || r.note || r.task || label(r.status || "Working")}
+        </span>
+        {r.status && <small className="muted ml-auto">{label(r.status)}</small>}
+        <ChevronRight className="ml-auto" />
+      </button>
+    );
+  }
+  function editRoutine(action: string, p?: Pilot) {
+    setRoutineId(p?.id || "");
+    form(action);
+  }
+  const routine = (p: Pilot) =>
+    p.routine && (
+      <div key={p.id} className="line toolRow py-3">
+        <span className="min-w-0 grow">
+          {!compact && <Bot id={p.id} />}
+          <span className="min-w-0">
+            {!compact && <b>{p.name}</b>}
+            <p className="break-words">{p.routine.prompt}</p>
+            <small className="muted">
+              {[
+                p.routine.every_minutes &&
+                  "Every " + p.routine.every_minutes + " min",
+                p.routine.at?.time,
+                p.routine.on?.replaceAll("_", " "),
+                !p.routine.enabled && "Paused",
+              ]
+                .filter(Boolean)
+                .join(" / ")}
+            </small>
+          </span>
+        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <button onClick={() => editRoutine("Edit routine", p)}>Edit</button>
+          <button onClick={() => editRoutine("Remove routine", p)}>
+            Remove
+          </button>
+          <Toggle
+            name={p.name + " routine"}
+            checked={p.routine.enabled}
+            change={() =>
+              rpc("routine.toggle", {
+                id: p.id,
+                enabled: !p.routine!.enabled,
+              }).then(refresh)
+            }
+          />
+        </div>
+      </div>
+    );
+  const routines = home.pilots.filter(
+    (p) =>
+      p.routine &&
+      (routineFilter === "All" ||
+        p.routine.enabled === (routineFilter === "Enabled")),
+  );
+  return (
+    <>
+      {(!compact || visible) && (
+        <div
+          className={compact ? "scroll inspector" : "scroll"}
+          style={compact ? { flexBasis: "clamp(16rem,36%,24rem)" } : undefined}
+        >
+          <div className="station enter">
+            {(center.includes(page) || customize.includes(page)) && (
+              <div className="stationHead">
+                <h1>
+                  {center.includes(page) ? "Command Center" : "Customize"}
+                </h1>
+                <div className="tabs">
+                  {(center.includes(page) ? center : customize).map((t) => (
+                    <button
+                      key={t}
+                      aria-pressed={t === page}
+                      onClick={() => go(t)}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {tools.error ||
+              (prs.error &&
+                "Couldn’t load pull requests. Check your GitHub CLI connection.") ||
+              memory.error ||
+              audit.error ||
+              skills.error ||
+              artifacts.error ||
+              plugins.error}
+            {page === "Control" && (
+              <Control home={home} machines={machines} go={go} menuOn={menuOn} moreFor={moreFor} />
+            )}
+            {page === "Artifacts" && artifacts.data && (
+              <Artifacts items={artifacts.data} go={go} open={open} />
+            )}
+            {page === "Memory & Audit" && memory.data && audit.data && (
+              <History memory={memory.data} audit={audit.data} go={go} />
+            )}
+            {page === "Skills" && skills.data && (
+              <Skills {...props} items={skills.data} />
+            )}
+            {page === "Usage" && <Usage usage={usage} refresh={refresh} />}
+            {!compact && ["Activity", "Pilots"].includes(page) && (
+              <div className="roster">
+                <div className="rosterHead">
+                  {home.spaces.length > 1 ? (
+                    <SelectPill
+                      label="Workspace"
+                      value={space.id}
+                      options={home.spaces.map((s) => ({
+                        value: s.id,
+                        label: s.name,
+                      }))}
+                      onChange={selectSpace}
+                    />
+                  ) : (
+                    <h1>{space?.name || "Workspace"}</h1>
+                  )}
+                  <span className="grow" />
+                  <button onClick={() => form("Rename workspace")}>
+                    <PenLine />
+                    Rename
+                  </button>
+                  <button className="primary" onClick={() => form("New")}>
+                    <Plus />
+                    New
+                  </button>
+                </div>
+                <section className="rosterGroup">
+                  <div className="grpH">
+                    <b>Pilots</b>
+                    <span className="grpN">{home.pilots.length}</span>
+                    {searchable && <Filter value={who} set={findPilot} placeholder="Search Pilots" />}
+                    <button className="grpAdd" onClick={() => form("Create Pilot")}>
+                      <Plus />
+                      New Pilot
+                    </button>
+                  </div>
+                  {!home.pilots.length && (
+                    <p className="rosterEmpty">A Pilot is an agent with a mark, a job and a model. Make one to start a private conversation.</p>
+                  )}
+                  {searchable && who.trim() && !pilots.length && (
+                    <p className="rosterEmpty">No Pilot matches “{who.trim()}”.</p>
+                  )}
+                  <div className="pilotGrid">
+                    {pilots.map((p) => {
+                      const info = activity?.status.find((s: Data) => s.id === p.id);
+                      const runs = activity?.usage[p.id]?.runs || 0;
+                      return (
+                        <div className="pilotTile" key={p.id} {...menuOn({ pilot: p.id })}>
+                          <button className="pilotOpen" onClick={() => messagePilot(p.id)}>
+                            <Bot id={p.id} size={40} />
+                            <span className="min-w-0 grow">
+                              <b className="block truncate">{p.name}</b>
+                              <small className="block truncate">{info?.task || p.role || label(p.agent)}</small>
+                            </span>
+                          </button>
+                          {moreFor({ pilot: p.id }, p.name)}
+                          <div className="pilotMeta">
+                            <PilotState state={info?.state} />
+                            <span className="truncate">
+                              {p.model && p.model !== "default" ? modelName(p.model) : label(p.agent)}
+                              {p.effort ? " / " + label(p.effort) : ""}
+                            </span>
+                            <span className="ml-auto shrink-0">{runs === 1 ? "1 run" : runs + " runs"} this week</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+                <section className="rosterGroup">
+                  <div className="grpH">
+                    <b>Channels</b>
+                    <span className="grpN">{home.channels.length}</span>
+                    <button className="grpAdd" onClick={() => form("New channel")}>
+                      <Plus />
+                      New channel
+                    </button>
+                  </div>
+                  {!home.channels.length && (
+                    <p className="rosterEmpty">A channel brings people and Pilots together around one topic.</p>
+                  )}
+                  {home.channels.map((c) => (
+                    <div className="chRow" key={c.id} {...menuOn({ channel: c.id })}>
+                      <button className="chOpen" onClick={() => go("Thread", c.id.slice(1))}>
+                        <ChannelTile />
+                        <span className="min-w-0 grow">
+                          <b className="block truncate">{c.title}</b>
+                          <small className="block truncate">{c.topic ? label(c.topic) : "General"}</small>
+                        </span>
+                      </button>
+                      {moreFor({ channel: c.id }, `#${c.title}`)}
+                    </div>
+                  ))}
+                </section>
+                <StarterTeam refresh={refresh} go={go} home={home} />
+              </div>
+            )}
+            {compact && channel && (
+              <ChannelDetails
+                {...props}
+                channel={channel}
+                key={channel.id}
+                {...menuOn({ channel: channel.id })}
+                more={moreFor({ channel: channel.id }, `#${channel.title}`)}
+              />
+            )}
+            {compact && !channel && props.pilot && (
+              <>
+                <div className="profile" {...menuOn({ pilot: pilot.id })}>
+                  <Bot id={pilot.id} size={40} />
+                  <div className="min-w-0 flex-1">
+                    <h1 className="break-words">{pilot.name}</h1>
+                    <p className="break-words">{pilot.role}</p>
+                  </div>
+                  <div className="actions">
+                    <MessageButton />
+                    <button className="pill" onClick={() => act("Edit Pilot", { pilot: pilot.id })}>
+                      Edit
+                    </button>
+                  </div>
+                  {moreFor({ pilot: pilot.id }, pilot.name)}
+                </div>
+                <div className="metrics" style={{ gridTemplateColumns: "auto minmax(0,1fr)" }}>
+                  <PilotState state={status?.state} />
+                  <PilotSettings
+                    key={pilot.id}
+                    pilot={pilot}
+                    providers={props.providers}
+                    refresh={refresh}
+                  />
+                  <span>
+                    This week <b>{stats.runs === 1 ? "1 run" : stats.runs + " runs"}</b>
+                  </span>
+                  <span>{!!stats.last && <>Last active <Stamp at={stats.last} /></>}</span>
+                </div>
+                {(pilot as Data).permission && (
+                  <p>
+                    Pilot access /{" "}
+                    {accessOptions.find(o => o.value === (pilot as Data).permission)?.label || (pilot as Data).permission}
+                  </p>
+                )}
+                <h3>Active threads ({activeThreads.length})</h3>
+                {activeThreads.length ? (
+                  activeThreads.map(active)
+                ) : (
+                  <p>Nothing running right now.</p>
+                )}
+                <h3>Recent outputs ({outputs.length})</h3>
+                {outputs.length ? outputs.map(active) : <p>No outputs yet.</p>}
+                <h3>Routines</h3>
+                {pilot.routine ? (
+                  routine(pilot)
+                ) : (
+                  <button
+                    className="pill"
+                    onClick={() => editRoutine("Add routine", pilot)}
+                  >
+                    <Plus />
+                    Add routine
+                  </button>
+                )}
+              </>
+            )}
+            {page === "Routines" && (
+              <>
+                <div className="line">
+                  <h2>Routines</h2>
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      home.pilots.some((p) => !p.routine)
+                        ? editRoutine("Add routine")
+                        : form("Create Pilot")
+                    }
+                  >
+                    <Plus />
+                    {home.pilots.some((p) => !p.routine)
+                      ? "Add routine"
+                      : "Create Pilot"}
+                  </button>
+                </div>
+                <div className="flex">
+                  <Segments
+                    name="Routines"
+                    value={routineFilter}
+                    onChange={setRoutineFilter}
+                    options={["All", "Enabled", "Paused"]}
+                  />
+                </div>
+                {!routines.length && (
+                  <p className="mt-4">No routines in this view.</p>
+                )}
+                {routines.map(routine)}
+              </>
+            )}
+            {page === "Machines" && (
+              <>
+                <div className="line">
+                  <h1>Machines</h1>
+                  <span className="muted">
+                    {machines.filter((m) => m.online).length} of{" "}
+                    {machines.length} online
+                  </span>
+                </div>
+                <div className="heroes">
+                  <div>
+                    Online
+                    <strong>
+                      {machines.filter((m) => m.online).length} /{" "}
+                      {machines.length}
+                    </strong>
+                  </div>
+                  <div>
+                    Active threads
+                    <strong>
+                      {machines.reduce((n, m) => n + m.running.length, 0)}
+                    </strong>
+                  </div>
+                  <div>
+                    Queued
+                    <strong>
+                      {machines.reduce((n, m) => n + m.queued, 0)}
+                    </strong>
+                  </div>
+                </div>
+                <ConnectPanel machines={machines} active={active} />
+              </>
+            )}
+            {page === "PRs" && (
+              <>
+                <div className="line">
+                  <h1>Pull requests</h1>
+                  <button onClick={refresh}>
+                    <RefreshCw />
+                    Refresh
+                  </button>
+                </div>
+                {prs.data?.prs.map((r: Data) => {
+                  const url =
+                    typeof r.url === "string" && /^https:\/\//i.test(r.url)
+                      ? r.url
+                      : undefined;
+                  const panel = { tool: "Browser", url };
+                  return (
+                    <section className="group flex items-center gap-3" key={r.url}>
+                      <GitPullRequest className={r.state === "open" ? "green" : "muted"} />
+                      <div className="min-w-0 grow">
+                        <div className="flex items-center gap-2 text-xs muted">
+                          <span className="truncate">{r.repo}</span>
+                          <span>#{r.number}</span>
+                          <Badge>
+                            <span className={r.state === "open" ? "green" : "muted"}>
+                              {label(r.state)}
+                            </span>
+                          </Badge>
+                          {r.additions != null && <span className="green">+{r.additions}</span>}
+                          {r.deletions != null && <span className="red">−{r.deletions}</span>}
+                        </div>
+                        <b className="block truncate my-1" title={r.title}>{r.title}</b>
+                        <div className="flex items-center gap-2 text-xs muted">
+                          <GitBranch />
+                          <code className="truncate" title={r.head + " → " + r.base}>
+                            {r.head} → {r.base}
+                          </code>
+                          {!!r.checks_total && (
+                            <span className={r.checks_failed ? "red shrink-0" : "shrink-0"}>
+                              {r.checks_failed
+                                ? r.checks_failed + " failed"
+                                : r.checks_pending
+                                  ? r.checks_pending + " pending"
+                                  : "Checks passed"}
+                            </span>
+                          )}
+                          <Stamp at={r.updated_at} />
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end">
+                        {url && (
+                          <button className="pill" onClick={() => open(panel)}>
+                            Open PR <ChevronRight />
+                          </button>
+                        )}
+                        {r.thread_id && (
+                          <button className="text-xs" onClick={() => go("Thread", r.thread_id)}>
+                            Review thread
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })}
+                {prs.data && !prs.data.prs.length && (
+                  <section className="group">
+                    <div className="line">
+                      <span>
+                        <GitPullRequest />
+                        {!prs.data.folders
+                          ? "No projects yet"
+                          : prs.data.notes.length === prs.data.folders
+                            ? "No repositories available"
+                            : "No open pull requests"}
+                      </span>
+                    </div>
+                    {!prs.data.folders && (
+                      <p>
+                        Add a project with a GitHub remote to see its pull
+                        requests.
+                      </p>
+                    )}
+                  </section>
+                )}
+                {!!prs.data?.notes.length && (
+                  <details>
+                    <summary className="muted">
+                      {prs.data.notes.length}{" "}
+                      {prs.data.notes.length === 1 ? "folder" : "folders"}{" "}
+                      skipped
+                    </summary>
+                    {prs.data.notes.map((r: Data) => (
+                      <div key={r.folder} className="line text-xs">
+                        <span className="truncate">
+                          {r.folder.split(/[\\/]/).filter(Boolean).at(-1)}
+                        </span>
+                        <span className="muted">
+                          {/not a git|not a repo|no .*remote/i.test(r.error)
+                            ? "No GitHub repository"
+                            : /not installed|not found/i.test(r.error)
+                              ? "GitHub CLI unavailable"
+                              : /sign|auth/i.test(r.error)
+                                ? "Sign in to GitHub CLI"
+                                : "Couldn’t load pull requests"}
+                        </span>
+                      </div>
+                    ))}
+                  </details>
+                )}
+              </>
+            )}
+            {page === "Connectors" && tools.data && (
+              <Connectors
+                tools={tools.data}
+                pilots={home.pilots}
+                refresh={refresh}
+              />
+            )}
+            {page === "Plugins" && (
+              <>
+                <div className="line">
+                  <h2>{page}</h2>
+                  <button
+                    className="pill"
+                    onClick={async () => {
+                      const path = await window.nova.folder(false);
+                      if (path) {
+                        inspect({
+                          path,
+                          ...(await call("review", { path })),
+                        });
+                        form("Review plugin");
+                      }
+                    }}
+                  >
+                    <Package />
+                    Review local plugin
+                  </button>
+                </div>
+                {pluginNote && <p role="status">{pluginNote}</p>}
+                {plugins.data?.length === 0 && <p>No plugins installed.</p>}
+                {plugins.data?.map((p) => (
+                  <div key={p.id} className="line toolRow min-h-13!">
+                    <span className="min-w-0 grow">
+                      <Package />
+                      <span className="min-w-0">
+                        <b className="block truncate font-medium!">{p.name || p.id}</b>
+                        <p className="truncate" title={p.description}>
+                          {p.description || [label(p.plugin.kind || "tool"), p.plugin.version].filter(Boolean).join(" / ")}
+                        </p>
+                      </span>
+                    </span>
+                    <button
+                      className="shrink-0"
+                      onClick={() => {
+                        inspect(p);
+                        form("Uninstall plugin");
+                      }}
+                    >
+                      Uninstall
+                    </button>
+                    {provider && (
+                      <span className="shrink-0 muted text-xs">
+                        {label(provider)}
+                        <Toggle
+                          name={(p.name || p.id) + " for " + label(provider)}
+                          checked={p.providers[provider] ?? p.all_agents ?? false}
+                          change={() =>
+                            rpc("switch", {
+                              id: p.id,
+                              provider,
+                              enabled: !(p.providers[provider] ?? p.all_agents),
+                            }).then(refresh)
+                          }
+                        />
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {menus.open && (
+        <Menu label="Options" at={menus.open.at} close={menus.close}>
+          <RosterItems target={menus.open.item} home={home} act={act} />
+        </Menu>
+      )}
+      {edit &&
+        edit !== "Delegate task" &&
+        page !== "Skills" &&
+        (edit.endsWith("routine") ? (
+          <RoutineDialog
+            {...props}
+            key={edit}
+            pilot={home.pilots.find((p) => p.id === routineId)}
+          />
+        ) : edit.endsWith("plugin") && review ? (
+          <ActionDialog
+            title={edit}
+            close={() => form("")}
+            confirm={edit === "Review plugin" ? "Install" : "Uninstall"}
+            submit={async () => {
+              setPluginNote("");
+              if (edit === "Review plugin")
+                await rpc("install", { path: review.path });
+              else {
+                const result = await uninstall_plugin(review.plugin.id);
+                if (!result.removed) throw Error("Plugin was not removed.");
+                if (result.unremoved_secrets.length)
+                  setPluginNote(
+                    "Plugin removed. Some credentials could not be cleared.",
+                  );
+              }
+              refresh();
+            }}
+          >
+            {edit === "Review plugin" ? (
+              <pre>{JSON.stringify(review, null, 2)}</pre>
+            ) : (
+              <p>
+                Uninstall {review.name || review.id} and remove its access for
+                all agents and Pilots?
+              </p>
+            )}
+          </ActionDialog>
+        ) : ["Create Pilot", "New Pilot", "Edit Pilot"].includes(edit) ? (
+          (edit !== "Edit Pilot" || aimed.pilot || props.pilot) && (
+            <PilotSheet
+              key={edit + (aimed.pilot?.id || "")}
+              {...props}
+              space={space}
+              pilot={edit === "Edit Pilot" ? aimed.pilot || props.pilot : undefined}
+            />
+          )
+        ) : ["Rename Pilot", "Reset Pilot", "Delete Pilot", "Rename channel", "Edit channel"].includes(edit) ? (
+          <RosterDialog
+            key={edit}
+            edit={edit}
+            pilot={aimed.pilot || props.pilot}
+            channel={aimed.channel || channel}
+            close={() => form("")}
+            refresh={refresh}
+            go={go}
+            open={props.pilot?.id}
+          />
+        ) : (
+          <WorkspaceFlow
+            key={edit}
+            {...props}
+            space={space}
+          />
+        ))}
+    </>
+  );
+}
+function Toggle({
+  checked,
+  change,
+  name,
+}: {
+  checked: boolean;
+  change: () => void;
+  name: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="shrink-0 w-9! p-0.5!"
+      aria-label={name}
+      aria-checked={checked}
+      onClick={change}
+    >
+      <i className="size-4!" style={{ transform: checked ? "translateX(100%)" : undefined }} />
+    </button>
+  );
+}
+function Row({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="line">
+      <div className="min-w-0 grow break-words">
+        {title}
+        {note && <p>{note}</p>}
+      </div>
+      <div className="flex shrink-0 justify-end max-w-1/2 [&>span]:flex [&>span]:items-center [&>span]:gap-2 [&>code]:text-(length:--f11)! [&>code]:text-(color:--t2)">
+        {children}
+      </div>
+    </div>
+  );
+}
+const sections = {
+  General: Settings2,
+  Appearance: Palette,
+  Providers: Plug,
+  "Computers & Mesh": Computer,
+  Approvals: Shield,
+  Pilots: BotIcon,
+  Keybinds: Keyboard,
+};
+function ProviderSettings({
+  startAdding = false,
+  providers,
+  accounts,
+  refresh,
+}: {
+  providers: Provider[];
+  accounts: Data[];
+  startAdding?: boolean;
+  refresh: () => void;
+}) {
+  const [adding, add] = useState(startAdding);
+  const [selected, pick] = useState("");
+  const [probe, checked] = useState<Data>();
+  const [progress, update] = useState<Data>();
+  const [busy, working] = useState("");
+  const [notice, show] = useState("");
+  const [error, fail] = useState("");
+  const login = useRef("");
+  const active = providers.find((p) => p.id === selected);
+  const canSignIn = !!active?.login?.length;
+  const saved = accounts.flatMap((group) => group.accounts);
+  const accountCount = saved.filter((a) => a.sign_in === "signed_in" && a.connected_as === "cli_sign_in").length;
+  const clear = () => {
+    add(false);
+    pick("");
+    update(undefined);
+    checked(undefined);
+    login.current = "";
+    fail("");
+  };
+  async function run(label: string, action: () => Promise<void>) {
+    working(label);
+    fail("");
+    show("");
+    try {
+      await action();
+    } catch (err) {
+      fail(reason(err));
+    } finally {
+      working("");
+    }
+  }
+  function connected() {
+    clear();
+    show("Account connected");
+    refresh();
+  }
+  useEffect(
+    () =>
+      window.nova.listen(({ topic, payload }) => {
+        if (
+          topic !== "accounts://connect" ||
+          !login.current ||
+          payload.id !== login.current
+        )
+          return;
+        const step = payload.progress;
+        if (step.step === "connected") connected();
+        else if (step.step === "failed") {
+          fail(step.reason || "Sign-in failed.");
+          login.current = "";
+          update(undefined);
+        } else update(step);
+      }),
+    [refresh],
+  );
+  function connect(provider: string, account_id?: string, own = false) {
+    pick(provider);
+    add(true);
+    login.current = account_id || provider;
+    run("Starting sign-in", async () => {
+      update(undefined);
+      if (account_id) await rpc("accounts_sign_in_again", { account_id });
+      else if (own) await rpc("accounts_connect_own", { provider });
+      else await rpc("accounts_connect", { provider });
+    });
+  }
+  function check(kind: string) {
+    pick(kind);
+    checked(undefined);
+    update(undefined);
+    run("Checking provider", async () => {
+      checked(await rpc("provider_status_check_one", { kind }));
+      refresh();
+    });
+  }
+  const models = (p: Provider) => (
+    <details className="py-3">
+      <summary className="cursor-pointer muted">
+        {p.models.length} models /{" "}
+        {p.source === "cli" ? "From CLI" : "Built in"}
+      </summary>
+      <div className="flex flex-wrap gap-2 mt-3">
+        {p.models.map((m) => (
+          <Badge key={m.id}>{m.label || m.name}</Badge>
+        ))}
+      </div>
+    </details>
+  );
+  return (
+    <>
+      <div className="line my-4 flex-wrap">
+        <b className="grow">{accountCount} signed in</b>
+        <button
+          disabled={!!busy || adding}
+          onClick={() =>
+            run("Refreshing", async () => {
+              const result = await rpc("models_refresh", { force: true });
+              refresh();
+              const live = result.providers.filter(
+                (p) => p.source === "cli",
+              );
+              show(
+                live.length
+                  ? live.reduce((n, p) => n + p.models.length, 0) +
+                      " models from " +
+                      live.length +
+                      (live.length === 1 ? " CLI" : " CLIs")
+                  : "No CLI models reported. Showing built-in models.",
+              );
+            })
+          }
+        >
+          <RefreshCw />
+          {busy === "Refreshing" ? "Refreshing…" : "Refresh models"}
+        </button>
+        {!adding && (
+          <button
+            className="primary"
+            disabled={!!busy}
+            onClick={() => {
+              add(true);
+              show("");
+              fail("");
+            }}
+          >
+            <Plus />
+            Add provider
+          </button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="red mb-3">
+          {error}
+        </p>
+      )}
+      {(notice || busy) && (
+        <p role="status" className="mb-3">
+          {busy ? busy + "…" : notice}
+        </p>
+      )}
+      {adding ? (
+        <section className="group pb-4!">
+          <div className="line">
+            <b>{active ? active.name : "Choose a provider"}</b>
+            <button disabled={!!busy} onClick={clear}>
+              Close
+            </button>
+          </div>
+          {!active ? (
+            providers.map((p) => (
+              <button
+                className="wide py-3!"
+                key={p.id}
+                onClick={() => check(p.id)}
+              >
+                <Plug />
+                {p.name}
+                <ChevronRight className="ml-auto" />
+              </button>
+            ))
+          ) : progress ? (
+            <>
+              {progress.step === "already" ? (
+                <>
+                  <p>Use the CLI account signed in as {progress.name}?</p>
+                  <div className="line mt-4">
+                    <button
+                      disabled={!!busy}
+                      onClick={() => connect(selected, undefined, true)}
+                    >
+                      Sign in as someone else
+                    </button>
+                    <button
+                      disabled={!!busy}
+                      className="primary"
+                      onClick={() =>
+                        run("Connecting", async () => {
+                          await rpc("accounts_adopt_login", {
+                            provider: selected,
+                          });
+                          connected();
+                        })
+                      }
+                    >
+                      Add this account
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p role="status">
+                    {progress.step === "starting"
+                      ? "Starting sign-in…"
+                      : progress.step === "code_sent"
+                        ? "Checking code…"
+                        : "Complete sign-in in your browser."}
+                  </p>
+                  {progress.url && (
+                    <input
+                      className="w-full my-2"
+                      aria-label="Sign-in link"
+                      readOnly
+                      value={progress.url}
+                      onFocus={(e) => e.target.select()}
+                    />
+                  )}
+                  {progress.code && <code>{progress.code}</code>}
+                  {progress.step === "awaiting_code" && (
+                    <form
+                      className="line"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const input = e.currentTarget.elements.namedItem(
+                          "code",
+                        ) as HTMLInputElement;
+                        const code = input.value.trim();
+                        input.value = "";
+                        run("Submitting", async () => {
+                          await rpc("accounts_submit_code", {
+                            provider: selected,
+                            code,
+                          });
+                        });
+                      }}
+                    >
+                      <input
+                        required
+                        autoComplete="off"
+                        name="code"
+                        aria-label="Sign-in code"
+                      />
+                      <button className="primary" disabled={!!busy}>
+                        Submit code
+                      </button>
+                    </form>
+                  )}
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              {probe && (
+                <>
+                  <p>
+                    {[probe.version, probe.auth?.email, probe.auth?.label]
+                      .filter(Boolean)
+                      .join(" / ")}
+                  </p>
+                  {probe.message && <p>{probe.message}</p>}
+                  {probe.installed && models(active)}
+                  {probe.installed && !canSignIn && probe.auth?.status !== "authenticated" && (
+                    <p>Sign in with {active.name} on this computer, then check again.</p>
+                  )}
+                </>
+              )}
+              <div className="line mt-4">
+                <button
+                  disabled={!!busy}
+                  onClick={() => {
+                    pick("");
+                    checked(undefined);
+                    fail("");
+                  }}
+                >
+                  Back
+                </button>
+                <button disabled={!!busy} onClick={() => check(selected)}>
+                  Check again
+                </button>
+                {probe?.installed && (canSignIn || probe.auth?.status === "authenticated") && (
+                  <button
+                    className="primary"
+                    disabled={!!busy}
+                    onClick={() => canSignIn ? connect(selected) : run("Connecting", async () => {
+                      await rpc("account", {
+                        provider: selected,
+                        label: probe.auth?.email || active.name,
+                        model: active.models[0]?.id || "",
+                      });
+                      connected();
+                    })}
+                  >
+                    {probe.auth?.status === "authenticated"
+                      ? "Use CLI account"
+                      : "Sign in"}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+      ) : (
+        <>
+          {!saved.length && <p>No accounts added yet.</p>}
+          {accounts
+            .filter((g) => g.accounts.length)
+            .map((g) => {
+              const provider = providers.find((p) => p.id === g.provider);
+              return (
+                <section key={g.provider} className="group mb-3">
+                  <div className="line">
+                    <span>
+                      <Plug />
+                      {provider?.name || label(g.provider)}
+                    </span>
+                    <Badge>
+                      {g.accounts.length}{" "}
+                      {g.accounts.length === 1 ? "account" : "accounts"}
+                    </Badge>
+                  </div>
+                  {g.accounts.map((a: Data) => {
+                    const ready = a.sign_in === "signed_in";
+                    return (
+                      <div className="line flex-wrap" key={a.id}>
+                        <div className="grow min-w-0">
+                          <b className="break-words">{a.identity || a.name}</b>
+                          <p>
+                            {[
+                              a.identity && a.name !== a.identity && a.name,
+                              a.plan,
+                              a.is_default && "Default",
+                            ]
+                              .filter(Boolean)
+                              .join(" / ")}
+                          </p>
+                        </div>
+                        <span className={ready ? "green" : "muted"}>
+                          {ready
+                            ? a.connected_as === "cli_sign_in"
+                              ? "Signed in"
+                              : "Ready"
+                            : a.sign_in === "expired"
+                              ? "Expired"
+                              : "Signed out"}
+                        </span>
+                        {!ready && (
+                          <button
+                            disabled={!!busy}
+                            className="pill"
+                            onClick={() => connect(g.provider, a.id)}
+                          >
+                            Sign in again
+                          </button>
+                        )}
+                        {ready && !a.is_default && (
+                          <button
+                            className="pill"
+                            disabled={!!busy}
+                            onClick={() =>
+                              run("Saving", async () => {
+                                await rpc("accounts_set_default", {
+                                  account_id: a.id,
+                                });
+                                refresh();
+                              })
+                            }
+                          >
+                            Set default
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {provider && models(provider)}
+                </section>
+              );
+            })}
+        </>
+      )}
+    </>
+  );
+}
+
+export function Settings({
+  prefs,
+  save,
+  close,
+  thread,
+  model,
+  providers,
+  accounts,
+  refresh,
+  home,
+  machines,
+}: {
+  prefs: Prefs;
+  save: SetPref;
+  close: () => void;
+  thread?: string;
+  model: string;
+  providers: Provider[];
+  accounts: Data[];
+  refresh: () => void;
+  home: Home;
+  machines: Data[];
+}) {
+  const [tab, set] = useState("Appearance");
+  const [filter, find] = useState("");
+  const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
+    thread,
+    model,
+  });
+  const [selected, choose] = useState("");
+  const current = modes.data?.modes.find((m) => m.id === selected) || currentMode(modes.data, prefs.modes, thread);
+  const [pair, show] = useState<Data>();
+  const [saving, busy] = useState(false);
+  const motion = !!prefs.lowPower;
+  const diff = [
+    ["wrap", "Wrap long lines", "Keep long lines in view"],
+    ["words", "Mark changed words", "Highlight edits within a line"],
+    ["compact", "Compact rows", "Fit more lines on screen"],
+  ] as const;
+  return (
+    <div
+      className="mask"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div
+        className="sheet enter"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+      >
+        <nav>
+          <h2>Settings</h2>
+          <label className="settingsSearch">
+            <Search />
+            <input
+              placeholder="Search settings"
+              value={filter}
+              onChange={(e) => find(e.target.value)}
+            />
+          </label>
+          {Object.entries(sections)
+            .filter(([name]) =>
+              name.toLowerCase().includes(filter.trim().toLowerCase()),
+            )
+            .map(([name, Icon]) => (
+              <button
+                key={name}
+                className="wide"
+                aria-pressed={tab === name}
+                onClick={() => set(name)}
+              >
+                <Icon />
+                {name}
+              </button>
+            ))}
+        </nav>
+        <button className="close" title="Close settings" onClick={close}>
+          <X />
+        </button>
+        <div className="scroll [&>.group+h3]:mt-6!" key={tab}>
+          <h2>{tab}</h2>
+          {tab === "General" && (
+            <>
+              <h3>Workspace</h3>
+              <section className="group">
+                <Row
+                  title={home.spaces[0]?.name || "Personal"}
+                  note="Current workspace"
+                >
+                  <code>
+                    {home.projects.length}{" "}
+                    {home.projects.length === 1 ? "project" : "projects"}
+                  </code>
+                </Row>
+                <Row
+                  title="Favorite models"
+                  note="Star a model in the picker to keep it at the top"
+                >
+                  <button
+                    className="pill"
+                    disabled={!prefs.stars.length}
+                    onClick={() => save({ stars: [] })}
+                  >
+                    Clear favorites ({prefs.stars.length})
+                  </button>
+                </Row>
+              </section>
+            </>
+          )}
+          {tab === "Appearance" && (
+            <>
+              <h3>Look</h3>
+              <section className="group">
+                <Row
+                  title="Theme"
+                  note="Follows the system unless you pick one"
+                >
+                  <SelectPill
+                    label="Theme"
+                    options={["system", "light", "dark"].map((value) => ({
+                      value,
+                      label: label(value),
+                    }))}
+                    value={prefs.theme}
+                    onChange={(theme) => save({ theme })}
+                  />
+                </Row>
+              </section>
+              <h3>Motion</h3>
+              <section className="group">
+                <Row
+                  title="Low power motion"
+                  note="Limit animations to 20 frames a second to save power"
+                >
+                  <Toggle
+                    name="Low power motion"
+                    checked={motion}
+                    change={() => save({ lowPower: !motion })}
+                  />
+                </Row>
+              </section>
+              <h3>Diffs</h3>
+              <section className="group">
+                <Row
+                  title="Layout"
+                  note="Read edits in one column or side by side"
+                >
+                  <SelectPill
+                    label="Layout"
+                    options={["Unified", "Split"]}
+                    value={prefs.split ? "Split" : "Unified"}
+                    onChange={(value) => save({ split: value === "Split" })}
+                  />
+                </Row>
+                {diff.map(([k, name, note]) => (
+                  <Row key={k} title={name} note={note}>
+                    <Toggle
+                      name={name}
+                      checked={prefs[k]}
+                      change={() => save({ [k]: !prefs[k] })}
+                    />
+                  </Row>
+                ))}
+              </section>
+            </>
+          )}
+          {tab === "Approvals" && (
+            <>
+              <h3>{thread ? "Current thread" : "New threads"}</h3>
+              <section className="group">
+                <Row
+                  title="Thread access"
+                  note="Choose how the agent can work on the next turn"
+                >
+                  <SelectPill
+                    label="Thread access"
+                    options={(modes.data?.modes || []).map((m) => ({
+                      value: m.id,
+                      label: m.label,
+                    }))}
+                    disabled={!modes.data || saving}
+                    value={current?.id || ""}
+                    onChange={async (mode) => {
+                      busy(true);
+                      try {
+                        if (modes.data) save({ modes: { ...prefs.modes, [modes.data.provider]: mode } });
+                        if (thread) await call("mode", { thread, model, mode });
+                        choose(mode);
+                      } finally {
+                        busy(false);
+                      }
+                    }}
+                  />
+                </Row>
+                {modes.error && <p>{modes.error}</p>}
+                {current && (
+                  <Row
+                    title="Sending"
+                    note={current.kind === "full"
+                      ? "Full access allows email, posts and messages without asking"
+                      : current.detail}
+                  >
+                    <code>{current.kind === "full" ? "Never asks" : current.label}</code>
+                  </Row>
+                )}
+              </section>
+              <h3>When Nova asks</h3>
+              <section className="group">
+                <Row
+                  title="A friend’s run"
+                  note="A friend needs your permission to run work here"
+                >
+                  <code>Asks you</code>
+                </Row>
+                <Row
+                  title="Decisions"
+                  note="Nova pauses for agent questions, leaving plan mode and Ask person steps"
+                >
+                  <code>Pauses</code>
+                </Row>
+                <Row
+                  title="If you’re unreachable"
+                  note="A request that needs approval is denied"
+                >
+                  <code>Denied</code>
+                </Row>
+              </section>
+            </>
+          )}
+          {tab === "Providers" && (
+            <ProviderSettings
+              providers={providers}
+              accounts={accounts}
+              refresh={refresh}
+            />
+          )}
+          {tab === "Computers & Mesh" && (
+            <>
+              <div className="line">
+                <h3>Computers</h3>
+                <button
+                  className="pill"
+                  onClick={() => call("devices_pair").then(show)}
+                >
+                  <Plus />
+                  Link computer
+                </button>
+              </div>
+              {pair && (
+                <p>
+                  Pairing code <code>{pair.code}</code>
+                </p>
+              )}
+              <ConnectPanel machines={machines} />
+            </>
+          )}
+          {tab === "Pilots" && (
+            <>
+              <h3>Workspace Pilots</h3>
+              {!home.pilots.length && <p>Create a Pilot in Workspace.</p>}
+              <section className="group">
+                {home.pilots.map((p) => (
+                  <Row key={p.id} title={p.name} note={p.role}>
+                    <span>
+                      <Bot id={p.id} />
+                      {label(p.agent)}
+                    </span>
+                  </Row>
+                ))}
+              </section>
+            </>
+          )}
+          {tab === "Keybinds" && (
+            <>
+              <h3>Keyboard shortcuts</h3>
+              <section className="group">
+                {[
+                  ["Looking Glass", "Ctrl / Cmd + K"],
+                  ["Send", "Enter"],
+                  ["New line", "Shift + Enter"],
+                  ["Dismiss", "Esc"],
+                ].map(([name, key]) => (
+                  <Row key={key} title={name}>
+                    <kbd>{key}</kbd>
+                  </Row>
+                ))}
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CopyValue({ value, name }: { value: string; name: string }) {
+  const [copied, mark] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => mark(false), 1800);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return <button className="connectCopy" title={"Copy " + name} onClick={async () => {
+    await navigator.clipboard.writeText(value);
+    mark(true);
+  }}><code>{value}</code>{copied ? <Check /> : <Copy />}</button>;
+}
+
+export function Headless() {
+  return <div className="connectHeadless">
+    <span><b>Headless server</b><p>Run on a VPS to link it to your account.</p></span>
+    <CopyValue value="seq-bridge connect" name="command" />
+  </div>;
+}
+
+type Device = Extract<ConnectChallenge, { provider: "github" }>;
+export function DeviceCode({ challenge }: { challenge: Device }) {
+  return <>
+    <p>Enter this code on GitHub. Nova will check automatically.</p>
+    <div className="connectActions">
+      <CopyValue name="code" value={challenge.user_code} />
+      <button className="connectUrl" onClick={() => window.nova.openExternal(challenge.verification_uri)}>
+        {challenge.verification_uri}
+      </button>
+    </div>
+  </>;
+}
+
+export function SignIn() {
+  const link = useContext(ConnectContext);
+  const [saved, savedServer] = useState(0);
+  const server = useQuery("account_url", {}, saved);
+  const [challenge, set] = useState<ConnectChallenge>();
+  const [email, enter] = useState(false);
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState("");
+  const generation = useRef(0);
+  useEffect(() => () => { generation.current++; }, []);
+  function cancel() {
+    generation.current++;
+    set(undefined);
+    wait(false);
+    enter(false);
+    fail("");
+  }
+  useEffect(() => {
+    if (!challenge) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    function stop(e: unknown) {
+      if (!active) return;
+      cancel();
+      fail(reason(e));
+    }
+    if (challenge.provider === "google") {
+      window.nova.googleSignin(challenge.client_id).then((result) => {
+        if (active && !result.pending) link?.changed(result.status);
+      }, stop);
+      return () => { active = false; void window.nova.cancelGoogle(); };
+    }
+    if (challenge.provider !== "github") return;
+    const expires = Date.now() + challenge.expires_in * 1000;
+    function schedule(seconds: number) {
+      timer = setTimeout(async () => {
+        if (Date.now() >= expires) return stop("Code expired. Sign in again.");
+        try {
+          const result = await connect.signin_poll();
+          if (!active) return;
+          if (result.pending) schedule(result.interval);
+          else link?.changed(result.status);
+        } catch (e) { stop(e); }
+      }, Math.min(seconds * 1000, expires - Date.now()));
+    }
+    schedule(challenge.interval);
+    return () => { active = false; clearTimeout(timer); };
+  }, [challenge, link?.changed]);
+
+  async function submit(start?: ConnectStart, code?: string) {
+    if (busy) return;
+    const id = ++generation.current;
+    wait(true);
+    fail("");
+    try {
+      if (start) {
+        const next = await connect.signin_start(start);
+        if (id === generation.current) set(next);
+      } else {
+        const result = await connect.signin_poll({ code });
+        if (!result.pending) link?.changed(result.status);
+      }
+    } catch (e) {
+      if (id === generation.current) fail(reason(e));
+    } finally {
+      if (id === generation.current) wait(false);
+    }
+  }
+  return <section className="connectSign">
+    <b>Nova Connect</b>
+    {challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
+      : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
+      : email ? <form className="connectActions" key={challenge ? "code" : "email"}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const value = String(new FormData(e.currentTarget).get("value")).trim();
+          if (challenge) void submit(undefined, value);
+          else void submit({ provider: "email", email: value });
+        }}>
+        <input autoFocus required name="value" type={challenge ? "text" : "email"}
+          autoComplete={challenge ? "one-time-code" : "email"}
+          placeholder={challenge ? "Code from email" : "Email address"} />
+        <button disabled={busy} className="primary">{challenge ? "Verify code" : "Send code"}</button>
+      </form> : <>
+        <p>Sign in on each computer to share threads and open remote previews.</p>
+        <div className="connectActions">
+          <button className="primary" disabled={busy} onClick={() => submit({ provider: "github" })}>
+            <GitHub />Sign in with GitHub
+          </button>
+          <button className="pill" disabled={busy} onClick={() => submit({ provider: "google" })}>Google</button>
+          <button className="pill" disabled={busy} onClick={() => enter(true)}>Email</button>
+        </div>
+      </>}
+    {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
+    {error && <span className="red" role="status">{error}</span>}
+    {!challenge && server.data && <details className="connectServer">
+      <summary>Account server{server.data.url ? " / " + server.data.url : ""}</summary>
+      {server.data.from !== "env" && <form className="connectActions" onSubmit={async (e) => {
+        e.preventDefault();
+        const url = String(new FormData(e.currentTarget).get("server")).trim();
+        try {
+          await rpc("account_set_url", { url });
+          savedServer((n) => n + 1);
+          await link?.refreshStatus();
+          fail("");
+        } catch (e) { fail(reason(e)); }
+      }}>
+        <input type="url" required name="server" placeholder="Account server URL" defaultValue={server.data.url || ""} />
+        <button className="pill">Save</button>
+      </form>}
+    </details>}
+  </section>;
+}
+
+export function MachineIdentity({ machine: m }: { machine: ConnectMachine }) {
+  return <div className="connectIdentity">
+    <span className={"connectState " + m.state}>{m.state}</span>
+    {m.fingerprint && <span>{m.this && m.state === "Pending" ? "Verification code" : "Fingerprint"} <code>{m.fingerprint}</code></span>}
+    {m.state === "Pending" && <span>{m.this ? "Type this code on a computer this account already trusts"
+      : "Type the code " + m.name + " shows"}</span>}
+  </div>;
+}
+
+export function RevokeDialog({ machine, changed, close }: {
+  machine: ConnectMachine; changed: (s: ConnectStatus) => void; close: () => void;
+}) {
+  return <ActionDialog title={"Revoke access for " + machine.name + "?"} tone="danger"
+    confirm="Revoke access" close={close} submit={async () => changed(await connect.revoke(machine.key))}>
+    <p>This computer will lose access to shared threads and remote previews.</p>
+    <code>{machine.fingerprint}</code>
+  </ActionDialog>;
+}
+
+function ConnectPanel({ machines, active }: {
+  machines: Data[]; active?: (run: Data) => React.ReactNode;
+}) {
+  const link = useContext(ConnectContext)!;
+  const [filter, select] = useState("All");
+  const [revoking, confirm] = useState<ConnectMachine>();
+  const visible = machines.filter((m) => filter === "All" || m.online === (filter === "Online"));
+  return <div className="connectPanel">
+    {link.error && <div className="connectActions red">{link.error}
+      <button className="pill" onClick={link.refreshStatus}>Retry</button>
+    </div>}
+    {link.status?.signed_in ? <div className="connectActions">
+      <b>Nova Connect</b><span className="muted">{link.status.person?.email}</span>
+      {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
+        ? "Access revoked" : "Waiting for admission"}</span>}
+    </div> : link.status ? <SignIn /> : !link.error && <p>Checking computers…</p>}
+    {active && <div className="flex">
+      <Segments name="Connection" options={["All", "Online", "Offline"]} value={filter} onChange={select} />
+    </div>}
+    {!visible.length && <p>No matching computers.</p>}
+    {visible.map((m) => {
+      const peer: ConnectMachine | undefined = m.connection;
+      const os = peer?.os || m.capabilities?.os;
+      const ram = m.capabilities?.ram_free_mb;
+      return <section className="connectCard" key={m.key}>
+        <div className="connectActions">
+          <span className="connectIcon"><Computer /></span>
+          <div className="min-w-0 grow">
+            <b className="block truncate" title={m.name}>{m.name}</b>
+            <p>{[m.this ? "This computer" : m.form_label, os === "macos" ? "macOS" : os && label(os), m.capabilities?.arch]
+              .filter(Boolean).join(" / ")}</p>
+          </div>
+          {(peer?.transport || m.transport) && !m.this && <Badge>{peer?.transport || label(m.transport)}</Badge>}
+          {peer?.rtt_ms != null && <code>{peer.rtt_ms} ms</code>}
+          <span className={m.online ? "machineState green" : "machineState muted"}>{m.online ? "Online" : "Offline"}</span>
+        </div>
+        {peer && <div className="connectActions">
+          <MachineIdentity machine={peer} />
+          {link.status?.bound && !peer.this && (peer.state === "Active"
+            ? <button className="pill" onClick={() => confirm(peer)}>Revoke</button>
+            : <Admit machine={peer} busy={link.busy} update={link.update} />)}
+        </div>}
+        <div className="connectActions connectProviders">
+          <span>Provider CLIs</span>
+          {m.providers?.length ? m.providers.map((v: Data) => <Badge key={v.id}>{label(v.name || v.id)}</Badge>)
+            : <span className="muted">{m.capabilities ? "None installed" : "Unavailable"}</span>}
+        </div>
+        {active && <>
+          <div className="connectStats">
+            <span>Active runs <b>{m.running.length}</b></span>
+            <span>Queued <b>{m.queued}</b></span>
+            {m.online && ram > 0 && <span>Free RAM <b>{(ram / 1024).toFixed(1)} GB</b></span>}
+            {!m.this && !!m.seen_at && <span className="ml-auto">Last seen <Stamp at={m.seen_at} /></span>}
+          </div>
+          {m.running.map(active)}
+        </>}
+      </section>;
+    })}
+    <Headless />
+    {revoking && link.status?.bound && createPortal(<RevokeDialog machine={revoking} changed={link.changed}
+      close={() => confirm(undefined)} />, document.body)}
+  </div>;
+}

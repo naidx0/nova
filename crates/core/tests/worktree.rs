@@ -1430,7 +1430,7 @@ fn pr_status_reads_the_pr_gh_reports() {
     let t = Tmp::new("pr-status");
     let work = repo(&t);
     let wt = worktree::create(&data(&t), &work, "81", None).unwrap();
-    let json = r#"{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","createdAt":"2026-11-17T10:00:00Z","headRefName":"seq/81","baseRefName":"main","reviewDecision":"APPROVED","body":"Does the thing.","latestReviews":[{"author":{"login":"priya"},"state":"CHANGES_REQUESTED","body":"Check the empty email."},{"author":{"login":"sam"},"state":"APPROVED","body":""}],"statusCheckRollup":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/runs/1"},{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"CheckRun","name":"test","status":"IN_PROGRESS","conclusion":null},{"__typename":"StatusContext","context":"ci/circle","state":"SUCCESS","targetUrl":"https://example.test/circle/2"},{"__typename":"StatusContext","context":"cla","state":"PENDING"}]}"#;
+    let json = r#"{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","createdAt":"2026-11-17T10:00:00Z","headRefOid":"0123456789abcdef0123456789abcdef01234567","headRefName":"seq/81","baseRefName":"main","reviewDecision":"APPROVED","body":"Does the thing.","latestReviews":[{"author":{"login":"priya"},"state":"CHANGES_REQUESTED","body":"Check the empty email."},{"author":{"login":"sam"},"state":"APPROVED","body":""}],"statusCheckRollup":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/runs/1"},{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"CheckRun","name":"test","status":"IN_PROGRESS","conclusion":null},{"__typename":"StatusContext","context":"ci/circle","state":"SUCCESS","targetUrl":"https://example.test/circle/2"},{"__typename":"StatusContext","context":"cla","state":"PENDING"}]}"#;
     let (bin, log) = fake_gh_pr(&t, 0, Some(json));
 
     let st = worktree::pr_status(
@@ -1443,6 +1443,10 @@ fn pr_status_reads_the_pr_gh_reports() {
     assert_eq!(st.state, "open");
     assert_eq!(st.number, 9);
     assert_eq!(st.title, "Add the form");
+    assert_eq!(
+        serde_json::to_value(&st).unwrap()["head_sha"],
+        "0123456789abcdef0123456789abcdef01234567"
+    );
     assert_eq!((st.base.as_str(), st.head.as_str()), ("main", "seq/81"));
     assert_eq!(
         st.checks,
@@ -1512,6 +1516,36 @@ fn pr_status_reads_the_pr_gh_reports() {
         "{argv}"
     );
     worktree::discard(&wt, true).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn hosted_merge_checks_the_reviewed_target_and_leaves_local_git_alone() {
+    let t = Tmp::new("hosted-merge");
+    let work = repo(&t);
+    let before = out(&work, &["rev-parse", "HEAD"]);
+    let url = "https://example.test/o/r/pull/9";
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let view = serde_json::json!({
+        "number":9, "url":url, "state":"OPEN", "baseRefName":"main", "headRefOid":sha
+    });
+    let (bin, log) = fake_gh_pr(&t, 0, Some(&view.to_string()));
+    let path = path_with(&bin);
+    for (target, head, base) in [
+        (url, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "main"),
+        (url, sha, "other"),
+        ("https://example.test/o/r/pull/10", sha, "main"),
+    ] {
+        assert!(worktree::pr_merge(&work, target, head, base, &path, &[]).is_err());
+    }
+    worktree::pr_merge(&work, url, sha, "main", &path, &[]).unwrap();
+    let argv = std::fs::read_to_string(log).unwrap();
+    let merges: Vec<_> = argv.lines().filter(|l| l.starts_with("pr merge")).collect();
+    assert_eq!(
+        merges,
+        [format!("pr merge {url} --merge --match-head-commit {sha}")]
+    );
+    assert_eq!(out(&work, &["rev-parse", "HEAD"]), before);
 }
 
 /// `pr_ready` runs `gh pr ready <url>` once gh is signed in, and says so in plain words when gh is signed out.

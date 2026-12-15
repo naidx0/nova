@@ -15,7 +15,7 @@ import { appVersion, summary, MAC, WIN, archive, bundleRange, windowsSteps, rele
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "release.mjs");
-const version = appVersion(readFileSync(path.join(ROOT, "native", "Cargo.toml"), "utf8"));
+const version = appVersion(readFileSync(path.join(ROOT, "Cargo.toml"), "utf8"));
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 
 test("the release takes the app's own version and the notes' opening paragraph", () => {
@@ -204,7 +204,7 @@ test("the PC gets only the commits it lacks, counted from the ones it already ha
 
 test("the PC builds the app without sccache, so cargo can pass rustc's 38k-char line through a file", () => {
   const steps = windowsSteps("0123456789abcdef0123456789abcdef01234567", "C:/dev/wt-up").join("\n");
-  const app = steps.split("\n").find((l) => l.includes("--manifest-path native/Cargo.toml -p sequence"));
+  const app = steps.split("\n").find((l) => l.includes("-p seq-bridge"));
   assert.ok(app, "the app build step");
   assert.match(app, /\$env:VERIFY_NO_SCCACHE='1'/, "sccache spawns rustc itself and fails with os error 206 on Windows");
   assert.match(steps, /\$env:NOVA_BUILD_COMMIT='0123456789ab'/, "the build names its commit");

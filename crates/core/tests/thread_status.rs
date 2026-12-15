@@ -45,12 +45,14 @@ fn thread_status_round_trips_and_identifies_working_states() {
         (ThreadStatus::Waiting, "waiting", true),
         (ThreadStatus::Done, "done", false),
         (ThreadStatus::Failed, "failed", false),
+        // Changed contract (lane G): a side thread the person stopped keeps its own word, so "stopped" now parses.
+        (ThreadStatus::Stopped, "stopped", false),
     ] {
         assert_eq!(status.as_str(), text);
         assert_eq!(ThreadStatus::parse(text), Some(status));
         assert_eq!(status.is_working(), working);
     }
-    for text in ["", "unknown", "stopped", "Idle", " RUNNING "] {
+    for text in ["", "unknown", "Stopped", "Idle", " RUNNING "] {
         assert_eq!(ThreadStatus::parse(text), None);
     }
 }
@@ -59,7 +61,7 @@ fn thread_status_round_trips_and_identifies_working_states() {
 fn thread_status_transition_table() {
     use sequence_core::store::{status_move, ThreadStatus::*};
 
-    let states = [Idle, Queued, Running, Waiting, Done, Failed];
+    let states = [Idle, Queued, Running, Waiting, Done, Failed, Stopped];
     let allowed = [
         (Idle, Queued),
         (Done, Queued),
@@ -84,6 +86,16 @@ fn thread_status_transition_table() {
         (Running, Failed),
         (Waiting, Failed),
         (Done, Failed),
+        // A stop lands on a run that is working, or just after its exit wrote `done`; a stopped thread runs again.
+        (Idle, Stopped),
+        (Queued, Stopped),
+        (Running, Stopped),
+        (Waiting, Stopped),
+        (Done, Stopped),
+        (Stopped, Queued),
+        (Stopped, Running),
+        (Stopped, Done),
+        (Stopped, Failed),
     ];
     for from in states {
         for to in states {
@@ -121,5 +133,23 @@ fn the_table_covers_the_moves_live_flows_actually_make() {
         (Done, Failed),
     ] {
         assert!(status_move(from, to), "{from:?} -> {to:?}");
+    }
+}
+
+/// A run that finished or that someone stopped is not tried again by a retry policy (`seqd run`'s retries); a failed one
+/// is, and a working one is not over (lane K2: a stopped run reads `stopped` now, no longer `done`).
+#[test]
+fn a_stopped_or_finished_run_is_not_retried() {
+    use sequence_core::store::ThreadStatus::*;
+    for (st, ends) in [
+        (Done, true),
+        (Stopped, true),
+        (Failed, false),
+        (Idle, false),
+        (Queued, false),
+        (Running, false),
+        (Waiting, false),
+    ] {
+        assert_eq!(st.ends_retries(), ends, "{st:?}");
     }
 }

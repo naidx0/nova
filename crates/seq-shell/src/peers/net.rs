@@ -97,6 +97,11 @@ pub trait Net: Send {
     }
     /// Timers (the in-memory network redials kept machines here; iroh does it on its own thread).
     fn tick(&self) {}
+    /// Reset dial backoffs and immediately probe degraded/kept peers after OS sleep/wake or network change.
+    /// Returns `true` when the transport supports wake-redial and triggered a probe.
+    fn wake_redial(&self) -> bool {
+        false
+    }
     /// The home router's port mapping (`PeersSettings::port_mapping`): `{ external, last_error }`, or `null` when
     /// there is none.
     fn mapping(&self) -> serde_json::Value {

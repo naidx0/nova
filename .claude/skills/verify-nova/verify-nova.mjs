@@ -157,7 +157,7 @@ export const STEP_CLASS = {
   key: "change", send: "change", click: "change", rightclick: "change", hover: "change", press: "change", release: "change",
   theme: "change", chrome: "change", size: "change", window: "change", scroll: "change", relays: "change", github: "change",
   folder: "change", typefile: "change", waitfile: "none",
-  wait: "wait", shot: "shot", clock: "clock", pick: "none", note: "none", quit: "none",
+  wait: "wait", shot: "shot", clock: "clock", pick: "none", note: "none", quit: "none", workbench: "none",
 };
 /** The step words of the driver's `parse` (its top-level match arms). */
 export const driverSteps = (src) => [...src.matchAll(/^ {12}"([a-z]+)" =>/gm)].map((m) => m[1]);
@@ -230,6 +230,34 @@ function python() {
   return PY;
 }
 
+/** The fake gh's open pull request in the fixture repository (`gh pr list --json ...`, as the PRs station asks). */
+const FIXTURE_PRS = [{ number: 12, title: "Keep the header in place on scroll", url: "https://github.com/example/atlas/pull/12", state: "OPEN", isDraft: false,
+  mergeable: "MERGEABLE", updatedAt: "2026-12-10T09:00:00Z", author: { login: "ana" }, headRefName: "header-scroll", baseRefName: "main",
+  reviewDecision: "REVIEW_REQUIRED", statusCheckRollup: [{ name: "build", status: "COMPLETED", conclusion: "SUCCESS" }, { name: "tests", status: "IN_PROGRESS", conclusion: "" }] }];
+
+/** `notes/` and `drafts/` (plain folders), `atlas.git` (a bare repository with one commit carrying the fake gh's
+ *  `.fake-gh/` rows) and `code/` (where a clone lands) under `f`. Returns git's folder, for the app's PATH. */
+export function makeFixture(f) {
+  for (const d of ["notes", "drafts", "code", "src/.fake-gh"]) fs.mkdirSync(path.join(f, d), { recursive: true });
+  fs.writeFileSync(path.join(f, "notes", "ideas.md"), "# Ideas\n");
+  fs.writeFileSync(path.join(f, "drafts", "launch.md"), "# Launch\n");
+  const src = path.join(f, "src");
+  fs.writeFileSync(path.join(src, "README.md"), "# atlas\n");
+  fs.writeFileSync(path.join(src, ".fake-gh", "auth"), "ok\n");
+  fs.writeFileSync(path.join(src, ".fake-gh", "pr-list.json"), JSON.stringify(FIXTURE_PRS));
+  // Nothing from the caller's git config (hooks, signing, templates) reaches the fixture.
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: WIN ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const g = (args) => { const r = sh("git", args, { env }); if (r.status !== 0) die(`fixture: git ${args.join(" ")}: ${r.stderr}`); return r.stdout; };
+  const id = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
+  g(["-C", src, "-c", "init.defaultBranch=main", "init", "-q"]);
+  g(["-C", src, "add", "-A"]);
+  g(["-C", src, ...id, "commit", "-q", "-m", "Start atlas"]);
+  g(["clone", "-q", "--bare", src, path.join(f, "atlas.git")]);
+  fs.rmSync(src, { recursive: true, force: true });
+  const where = sh(WIN ? "where" : "/bin/sh", WIN ? ["git"] : ["-c", "command -v git"]).stdout.split(/\r?\n/)[0].trim();
+  return where ? path.dirname(where) : null;
+}
+
 /** A throwaway world for one run: the layout tests/fixtures' shot recipe uses, and the environment the app gets. */
 export function makeWorld(run, o, script) {
   const { world, evidence } = run;
@@ -259,9 +287,23 @@ export function makeWorld(run, o, script) {
     if (!exists(o.seed)) die(`no seed folder ${o.seed}`, 2);
     for (const to of [path.join(world, "home", "Documents", "Agent Work"), path.join(world, "code")]) fs.cpSync(o.seed, to, { recursive: true });
   }
-  fs.copyFileSync(script, path.join(evidence, "script.txt"));
+  // $FIXTURE in a script: the workspace journeys' folders and bare repository, made in the run's temp (no network),
+  // with git and the fake gh on the app's PATH. The driver reads the filled path.
+  const text = fs.readFileSync(script, "utf8");
+  let git = null;
+  if (text.includes("$FIXTURE")) {
+    const f = path.join(world, "tmp", "fixture");
+    git = makeFixture(f);
+    // The fake gh is a POSIX shell script: Windows runs have no gh, and the PRs station says so.
+    if (!WIN) link("gh", path.join(FAKES, "fake-gh"));
+    // A local clone ends before the next frame: the real git, with `clone` held for FAKE_GIT_CLONE_S (3) seconds
+    // first, so the Clone sheet's Cloning step is drawn and can be shot.
+    if (!WIN && git) fs.writeFileSync(path.join(world, "bin", "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = clone ] && sleep "\${FAKE_GIT_CLONE_S:-3}" && break; done\nexec "${path.join(git, "git")}" "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(evidence, "script.txt"), text.replaceAll("$FIXTURE", f));
+  } else fs.copyFileSync(script, path.join(evidence, "script.txt"));
   const home = path.join(world, "home");
   const system = WIN ? [path.join(process.env.SystemRoot ?? "C:\\Windows", "System32"), process.env.SystemRoot ?? "C:\\Windows"] : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+  if (git && !system.includes(git)) system.push(git);
   // Only what the app needs: nothing from the caller's environment can point it at a real home, account or token.
   const env = {
     HOME: home, USERPROFILE: home,
@@ -416,7 +458,7 @@ function collect(run) {
   const db = path.join(run.world, "app", "sequence.db");
   if (py && exists(db)) {
     // Read-only: the store the run wrote, as rows (side effects of what the script did).
-    const code = "import json,sqlite3,sys\nc=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)\nq=lambda s:[list(r) for r in c.execute(s)]\nprint(json.dumps({'threads':q('select id,title,agent,status,parent_id,kind,project from threads order by id'),'messages':q('select thread_id,role,kind,substr(body,1,300) from messages order by id'),'settings':q(\"select key,value from app_kv where key like 'settings.%'\")},indent=1,ensure_ascii=False))";
+    const code = "import json,sqlite3,sys\nc=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)\nq=lambda s:[list(r) for r in c.execute(s)]\nprint(json.dumps({'threads':q('select id,title,agent,status,parent_id,kind,project,worktree,worktree_repo from threads order by id'),'messages':q('select thread_id,role,kind,substr(body,1,300) from messages order by id'),'settings':q(\"select key,value from app_kv where key like 'settings.%'\")},indent=1,ensure_ascii=False))";
     const r = sh(py, ["-I", "-c", code, db]);
     fs.writeFileSync(path.join(run.evidence, "store.json"), r.status === 0 ? r.stdout : JSON.stringify({ error: r.stderr.trim() }) + "\n");
   }

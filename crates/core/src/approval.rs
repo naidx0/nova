@@ -191,6 +191,18 @@ struct Answer {
     decision: Decision,
     timed_out: bool,
     interrupted: bool,
+    vendor_input: Option<String>,
+}
+
+impl Answer {
+    fn denied(timed_out: bool) -> Self {
+        Self {
+            decision: Decision::Deny,
+            timed_out,
+            interrupted: false,
+            vendor_input: None,
+        }
+    }
 }
 
 impl Drop for AskCleanup<'_> {
@@ -926,12 +938,7 @@ impl ApprovalHub {
             if let QuestionPhase::Waiting(sender) =
                 std::mem::replace(&mut q.phase, QuestionPhase::Interrupted)
             {
-                let no = Answer {
-                    decision: Decision::Deny,
-                    timed_out: false,
-                    interrupted: false,
-                };
-                let _ = sender.send(no);
+                let _ = sender.send(Answer::denied(false));
             }
         }
     }
@@ -959,11 +966,7 @@ impl ApprovalHub {
             }) = questions.remove(&id)
             {
                 let expired = deadline.is_some_and(|at| tokio::time::Instant::now() >= at);
-                let _ = sender.send(Answer {
-                    decision: Decision::Deny,
-                    timed_out: expired,
-                    interrupted: false,
-                });
+                let _ = sender.send(Answer::denied(expired));
             }
         }
         drop(questions);
@@ -1011,6 +1014,60 @@ impl ApprovalHub {
                 e.1.push(w.clone());
             }
         }
+    }
+    /// The Pilot the run runs as, (id, name) (`pilots::apply`): its connector calls are judged by its profile too
+    /// ([`pilot_ask`](Self::pilot_ask)). A child keeps its lead's until it is set up as a Pilot of its own.
+    pub fn set_run_pilot_id(&self, run_id: &str, id: &str, name: &str) {
+        self.states
+            .lock()
+            .unwrap()
+            .entry(run_id.into())
+            .or_default()
+            .pilot_id = Some((id.into(), name.into()));
+    }
+    /// The id of the Pilot `run_id` runs as ([`set_run_pilot_id`](Self::set_run_pilot_id)).
+    pub fn run_pilot_id(&self, run_id: &str) -> Option<String> {
+        let states = self.states.lock().unwrap();
+        states
+            .get(run_id)?
+            .pilot_id
+            .as_ref()
+            .map(|(id, _)| id.clone())
+    }
+    /// A Pilot's call its profile says asks the owner every time (`connectors::pilot_tool_requires_approval`: a send,
+    /// a merge it asks before, a tool it declared always asks): one card whose yes covers this call only
+    /// ([`ONCE_WORD`]), in every mode but full autonomy (a run on its own, or Skip: B15, judged as any call). A read
+    /// only run refuses it as any write; a run nobody is at is refused, never run unasked.
+    pub async fn pilot_ask(
+        &self,
+        run_id: &str,
+        tool: &str,
+        input: Value,
+    ) -> (Decision, Option<String>) {
+        if !self.has_policy(run_id) {
+            return (Decision::Deny, Some(Refusal::Unseated.message()));
+        }
+        if let Some(why) = self.only_reads(run_id, tool, &input) {
+            return (Decision::Deny, Some(why.into()));
+        }
+        let p = self.policy_of(run_id);
+        if self.run_on_its_own(run_id) || effective_mode(p.mode, p.ceiling) == Mode::Skip {
+            return self.request_why(run_id, tool, input).await;
+        }
+        if p.seat == Seat::Unattended {
+            let why = Refusal::ModeForbids(Forbidden::NobodyAtRun).message();
+            return (Decision::Deny, Some(why));
+        }
+        let label = label_for(tool, &input);
+        let (d, unanswered) = self
+            .ask_kept(run_id, tool, input, label.clone(), Some(ONCE_WORD))
+            .await;
+        let d = if d == Decision::AllowAlways {
+            Decision::Allow
+        } else {
+            d
+        };
+        (d, self.refused_why(run_id, &label, d, unanswered, false))
     }
     /// The run is not a coding thread (`groupchat::routes_code`): it reads, and the change goes to a coding thread
     /// through `delegate`. The provider enforces it, not the hub: Claude without its shell and edit tools, Codex in its
@@ -1309,15 +1366,14 @@ impl ApprovalHub {
         }
         let label = label_for(tool, &input);
         let once = if question { ONCE_ASK } else { ONCE_REMOTE };
-        let (d, unanswered) = self
-            .ask_kept(run_id, tool, input, label.clone(), Some(once))
+        let answer = self
+            .ask_with(run_id, tool, input, label.clone(), Some(once))
             .await;
-        let d = if d == Decision::AllowAlways {
-            Decision::Allow
-        } else {
-            d
-        };
-        (d, self.refused_why(run_id, &label, d, unanswered, false))
+        let d = answer.decision;
+        let why = answer
+            .vendor_input
+            .or_else(|| self.refused_why(run_id, &label, d, answer.timed_out, answer.interrupted));
+        (d, why)
     }
 
     /// The [`Refusal`] message for a denied call, by who could not or did not answer: a take-over
@@ -1372,11 +1428,11 @@ impl ApprovalHub {
         label: String,
         once: Option<&'static str>,
     ) -> (Decision, bool) {
-        let (_, d, unanswered, _) = self.ask_with(run_id, tool, input, label, once).await;
-        (d, unanswered)
+        let answer = self.ask_with(run_id, tool, input, label, once).await;
+        (answer.decision, answer.timed_out)
     }
 
-    /// [`ask`](Self::ask), also returning the question's id.
+    /// [`ask`](Self::ask), also returning the vendor form's answers.
     async fn ask_with(
         &self,
         run_id: &str,
@@ -1384,7 +1440,7 @@ impl ApprovalHub {
         input: Value,
         label: String,
         once: Option<&'static str>,
-    ) -> (String, Decision, bool, bool) {
+    ) -> Answer {
         let id = format!("ap{}", self.seq.fetch_add(1, Ordering::Relaxed));
         let control = is_computer_tool(tool);
         let seat = self.policy_of(run_id).seat;
@@ -1394,7 +1450,7 @@ impl ApprovalHub {
             // A run that never ends its card would otherwise keep these for ever.
             let over = kept.len().saturating_sub(DECLINED_KEPT);
             kept.drain(..over);
-            return (id, Decision::Deny, true, false);
+            return Answer::denied(true);
         }
         let hold = match seat {
             Seat::Held(ms) | Seat::Device(ms) => Some(ms.get()),
@@ -1425,10 +1481,8 @@ impl ApprovalHub {
             hub: self,
             id: id.clone(),
         };
-        let (d, unanswered, interrupted) = self
-            .ask_wait(req, once.is_some(), hold, deadline, deadline_ms, rx)
-            .await;
-        (id, d, unanswered, interrupted)
+        self.ask_wait(req, once.is_some(), hold, deadline, deadline_ms, rx)
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1440,7 +1494,7 @@ impl ApprovalHub {
         deadline: Option<tokio::time::Instant>,
         deadline_ms: Option<i64>,
         mut rx: oneshot::Receiver<Answer>,
-    ) -> (Decision, bool, bool) {
+    ) -> Answer {
         let id = req.id.clone();
         let run_id = &req.run_id;
         if let Some(deadline_ms) = deadline_ms {
@@ -1459,7 +1513,7 @@ impl ApprovalHub {
             input: req.input.clone(),
         };
         let already_expired = deadline.is_some_and(|at| tokio::time::Instant::now() >= at);
-        let (got, timed_out, interrupted) = if already_expired {
+        let mut answer = if already_expired {
             self.expire_pending(&id, &mut rx)
         } else {
             let awaiting_answer = async {
@@ -1482,7 +1536,7 @@ impl ApprovalHub {
                         .unwrap()
                         .remove(&id[2..].parse::<u64>().unwrap());
                     // Nobody could be asked: unanswered, like a hold that ran out (no hold here, so no held event).
-                    return (Decision::Deny, true, false);
+                    return Answer::denied(true);
                 }
                 let delivery = async {
                     for s in full {
@@ -1496,10 +1550,7 @@ impl ApprovalHub {
                 let sink_delivered = tokio::select! {
                     biased;
                     answer = &mut rx => {
-                        return match answer {
-                            Ok(answer) => (answer.decision, answer.timed_out, answer.interrupted),
-                            Err(_) => (Decision::Deny, false, false),
-                        };
+                        return answer.unwrap_or_else(|_| Answer::denied(false));
                     }
                     ok = &mut delivery => ok,
                 };
@@ -1508,10 +1559,7 @@ impl ApprovalHub {
                     // Every attached sink was closed too: fail closed instead of waiting forever.
                     return self.expire_pending(&id, &mut rx);
                 }
-                match (&mut rx).await {
-                    Ok(answer) => (answer.decision, answer.timed_out, answer.interrupted),
-                    Err(_) => (Decision::Deny, false, false),
-                }
+                (&mut rx).await.unwrap_or_else(|_| Answer::denied(false))
             };
             match deadline {
                 Some(deadline) => match tokio::time::timeout_at(deadline, awaiting_answer).await {
@@ -1525,15 +1573,15 @@ impl ApprovalHub {
                 None => awaiting_answer.await,
             }
         };
-        let d = match got {
-            Decision::AllowAlways if once || hold.is_some() => Decision::Allow,
-            d => d,
-        };
+        if answer.decision == Decision::AllowAlways && (once || hold.is_some()) {
+            answer.decision = Decision::Allow;
+        }
+        let d = answer.decision;
         if hold.is_some() {
             self.held_event(HeldEvent::Resolved {
                 id: id.clone(),
                 decision: d,
-                timed_out,
+                timed_out: answer.timed_out,
             });
             // The held row is now durably resolved. Clear the live-request indexes before
             // awaiting chat delivery, which may remain blocked until the consumer reconnects.
@@ -1550,27 +1598,39 @@ impl ApprovalHub {
                 })
                 .await;
         }
-        (d, timed_out, interrupted)
+        answer
     }
 
     /// Resolve the expiry boundary under the same lock as `respond`: an answer claimed before
     /// the deadline must be visible in the receiver before expiry can remove the pending entry.
-    fn expire_pending(
-        &self,
-        id: &str,
-        rx: &mut oneshot::Receiver<Answer>,
-    ) -> (Decision, bool, bool) {
+    fn expire_pending(&self, id: &str, rx: &mut oneshot::Receiver<Answer>) -> Answer {
         let mut questions = self.questions.lock().unwrap();
         let received = rx.try_recv();
         questions.remove(&id[2..].parse::<u64>().unwrap());
-        match received {
-            Ok(answer) => (answer.decision, answer.timed_out, answer.interrupted),
-            Err(_) => (Decision::Deny, true, false),
-        }
+        received.unwrap_or_else(|_| Answer::denied(true))
     }
 
     /// Answer a pending question. Returns false if it was unknown or already answered.
     pub fn respond(&self, id: &str, d: Decision) -> bool {
+        self.respond_with(id, d, None)
+    }
+
+    /// Return a form through the exact request's channel, even if another run asked identical questions.
+    pub fn answer_vendor(&self, thread: i64, id: &str, answers: &Value) -> bool {
+        let Some(q) = self
+            .pending_requests()
+            .into_iter()
+            .find(|r| r.id == id && crate::runs::thread_id_from_run_id(&r.run_id) == Some(thread))
+        else {
+            return false;
+        };
+        let Some(input) = crate::asks::vendor_answer(&q.tool, &q.input, answers) else {
+            return false;
+        };
+        self.respond_with(id, Decision::Allow, Some(input.to_string()))
+    }
+
+    fn respond_with(&self, id: &str, d: Decision, vendor_input: Option<String>) -> bool {
         let Ok(key) = id.strip_prefix("ap").unwrap_or("").parse::<u64>() else {
             return false;
         };
@@ -1593,6 +1653,7 @@ impl ApprovalHub {
                 decision: if expired { Decision::Deny } else { d },
                 timed_out: expired,
                 interrupted: false,
+                vendor_input: if expired { None } else { vendor_input },
             })
             .is_ok();
         sent && !expired
@@ -1630,9 +1691,8 @@ impl ApprovalHub {
                 .is_some_and(|deadline| tokio::time::Instant::now() >= deadline);
             if sender
                 .send(Answer {
-                    decision: Decision::Deny,
-                    timed_out: expired,
                     interrupted: !expired,
+                    ..Answer::denied(expired)
                 })
                 .is_ok()
                 && !expired
@@ -3806,6 +3866,67 @@ mod tests {
         assert!(!asks_first(&hub, &mut asks, "connector", &read).await);
         let send = gmail("send_email", Some("send"), false);
         assert!(!asks_first(&hub, &mut asks, "connector", &send).await);
+    }
+
+    /// Item 9 (pilot-system-v2 blueprint 4): a Pilot's connector call its profile says asks every time
+    /// (`connectors::pilot_tool_requires_approval`) reaches the owner as one card, once, outside full autonomy; a run
+    /// nobody is at is refused, never run unasked; full autonomy (on its own, or Skip) keeps B15 and runs it.
+    #[tokio::test]
+    async fn a_pilots_must_ask_call_asks_once_outside_full_autonomy() {
+        let send = gmail("send_email", Some("send"), false);
+        // Attended Auto Pilot run: one card, "Always allow" covers this call only, the no is the person's.
+        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+        hub.set_run_mode("p", Mode::Auto);
+        hub.set_run_pilot_id("p", "inbox", "Inbox");
+        assert_eq!(hub.run_pilot_id("p").as_deref(), Some("inbox"));
+        let (h, i) = (hub.clone(), send.clone());
+        let call = tokio::spawn(async move { h.pilot_ask("p", "connector", i).await });
+        let q = asks.recv().await.expect("the owner is asked");
+        assert_eq!(hub.always_terms(&q.id).unwrap().once, Some(ONCE_WORD));
+        assert!(hub.respond(&q.id, Decision::AllowAlways));
+        assert_eq!(
+            call.await.unwrap().0,
+            Decision::Allow,
+            "a yes covers this call only"
+        );
+        let (h, i) = (hub.clone(), send.clone());
+        let call = tokio::spawn(async move { h.pilot_ask("p", "connector", i).await });
+        let q = asks.recv().await.expect("asked again: no rule was kept");
+        assert!(hub.respond(&q.id, Decision::Deny));
+        let (d, why) = call.await.unwrap();
+        assert_eq!(d, Decision::Deny);
+        assert!(why.unwrap().contains("did not allow"));
+        // Unattended: refused with the reason, nobody asked.
+        hub.set_run_unattended("u");
+        let (d, why) = hub.pilot_ask("u", "connector", send.clone()).await;
+        assert_eq!(d, Decision::Deny);
+        assert_eq!(
+            why,
+            Some(Refusal::ModeForbids(Forbidden::NobodyAtRun).message())
+        );
+        assert!(asks.try_recv().is_err(), "nobody was asked");
+        // A run never seated is refused.
+        assert_eq!(
+            hub.pilot_ask("x", "connector", send.clone()).await.0,
+            Decision::Deny
+        );
+        // A read only Pilot never sends, even with a yes waiting.
+        hub.set_run_mode("ro", Mode::Ask);
+        hub.set_run_pilot("ro", true, &[]);
+        let (d, why) = hub.pilot_ask("ro", "connector", send.clone()).await;
+        assert_eq!((d, why.as_deref()), (Decision::Deny, Some(READ_ONLY_PILOT)));
+        // Full autonomy keeps B15: on its own, and a Skip run, run it unasked.
+        hub.set_run_mode("own", Mode::Auto);
+        hub.set_run_on_its_own("own");
+        hub.set_run_mode("skip", Mode::Skip);
+        for run in ["own", "skip"] {
+            assert_eq!(
+                hub.pilot_ask(run, "connector", send.clone()).await.0,
+                Decision::Allow,
+                "{run}"
+            );
+        }
+        assert!(asks.try_recv().is_err(), "full autonomy asked nothing");
     }
 
     /// A receipt says whose run it was: a friend's prompt is a friend's run; the person's own, their paired computer's

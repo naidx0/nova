@@ -18,7 +18,9 @@ const BACKLOG: i64 = 7_000;
 fn seeded(n: i64, bound: bool) -> (tempfile::TempDir, Store, i64, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("backlog.db");
-    let s = Store::open(&path).unwrap();
+    let mut s = Store::open(&path).unwrap();
+    // A fresh store no longer backfills threads into the log on its own; this backlog is the thread rows a sweep logs.
+    s.set_auto_thread_backfill(true);
     let a = s.create_thread("Backlog", "claude", None).unwrap();
     let dm = s.create_thread("Rook", "claude", None).unwrap();
     let imported = s.create_thread("Past session", "claude", None).unwrap();

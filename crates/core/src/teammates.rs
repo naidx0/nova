@@ -40,8 +40,11 @@ impl<'de> Deserialize<'de> for Head {
     }
 }
 
-/// What wakes a teammate on its own: every `every_minutes`, and/or an event (`on`): "app_start" (the app opened) or
-/// "thread_done" (a side thread in this app finished, other than a routine's own). The prompt is what it is asked each time.
+/// What wakes a teammate on its own: every `every_minutes`, and/or an event (`on`, one of [`ROUTINE_EVENTS`]): "app_start"
+/// (the app opened), "thread_done" (a side thread in this app finished, other than a routine's own), "pr_opened" (a
+/// thread's Ship opened a pull request), "ci_failed" (a thread's pull request's checks went from none failing to some),
+/// "error_spike" or "new_email" (told by a connector or the app through `Api::routine_trigger`). The prompt is what it
+/// is asked each time.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Routine {
     #[serde(default)]
@@ -117,8 +120,16 @@ pub struct At {
     pub since: Option<i64>,
 }
 
-/// The events a routine can wake on.
-pub const ROUTINE_EVENTS: [&str; 2] = ["app_start", "thread_done"];
+/// The events a routine can wake on (the blueprint's triggers): a closed set, so a word outside it is refused when set
+/// and never fires when a newer build stored it.
+pub const ROUTINE_EVENTS: [&str; 6] = [
+    "app_start",
+    "thread_done",
+    "pr_opened",
+    "ci_failed",
+    "error_spike",
+    "new_email",
+];
 /// Shortest interval, and the least time between two event wakes of one teammate (so a burst of finished threads is one run).
 pub const MIN_EVERY_MINUTES: u32 = 5;
 
@@ -166,6 +177,9 @@ pub struct Teammate {
     pub tools: Option<Vec<String>>,
     #[serde(default)]
     pub created_at: i64,
+    /// Portable UUIDv7 identity preserved across linked machines so pilot memory and attribution never split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pilot_uid: Option<String>,
     /// The Pilots redesign's fields (mark, permission, ask_before, sandbox, spend cap, skills, paused, voice,
     /// instructions, done_when, rules, memory, review), all optional.
     /// Declared before `extra` so serde hands them their keys first.
@@ -175,6 +189,17 @@ pub struct Teammate {
     /// Fields a newer build wrote: kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Ensures `t.pilot_uid` holds a valid UUIDv7 identifier, minting one if missing or malformed.
+pub fn ensure_pilot_uid(t: &mut Teammate) -> &str {
+    if t.pilot_uid
+        .as_deref()
+        .is_some_and(crate::ids::is_valid_uuid_v7)
+    {
+        return t.pilot_uid.as_deref().unwrap_or("");
+    }
+    t.pilot_uid.insert(crate::ids::PilotId::new().0).as_str()
 }
 
 /// A linked computer: its machine key (64 lowercase hex characters, the peer network's only spelling) and its name.
@@ -375,6 +400,9 @@ pub fn validate(
             .clone()
             .or_else(|| editing.and_then(|t| t.tools.clone())),
         created_at: editing.map_or_else(now, |t| t.created_at),
+        pilot_uid: editing
+            .and_then(|t| t.pilot_uid.clone())
+            .or_else(|| Some(crate::ids::PilotId::new().0)),
         pilot: editing.map(|t| t.pilot.clone()).unwrap_or_default(),
         extra: editing.map(|t| t.extra.clone()).unwrap_or_default(),
     })
@@ -834,6 +862,21 @@ pub fn marker(t: &Teammate) -> String {
     serde_json::json!({ "type": "teammate", "id": t.id, "name": t.name, "color": t.color, "head": t.head }).to_string()
 }
 
+// A local integer is meaningful only beside its original binding. A copied task can
+// show a terminal receipt, never an inferred success or a locally stoppable run.
+pub(crate) const PILOT_TASKS: &str = "
+    SELECT c.id AS card,c.thread_id AS dm,t.id,t.title,t.updated_at,
+        CASE WHEN k.value=CAST(t.id AS TEXT) AND owner.id IS NULL THEN t.status
+             ELSE COALESCE((SELECT body FROM messages WHERE thread_id=t.id
+                 AND kind='pilot_task_status' AND body IN ('done','failed','stopped')
+                 ORDER BY id LIMIT 1),'linked') END AS status
+    FROM (SELECT id,thread_id,CASE WHEN json_valid(body) THEN json_extract(body,'$.thread_uid') END AS task_uid
+          FROM messages WHERE kind='pilot_task') c
+    LEFT JOIN app_kv k ON k.key='pilot_task.card.' || c.id
+    LEFT JOIN sync_uids u ON u.kind='thread' AND u.uid=c.task_uid
+    JOIN threads t ON t.id=CASE WHEN c.task_uid IS NULL THEN k.value ELSE u.local END
+    LEFT JOIN sync_thread_owner owner ON owner.id=t.id";
+
 impl Store {
     /// Stored profiles with an empty, legacy tools list load as unlimited; expose the ambiguity as a repairable problem.
     pub fn teammate_problems(&self) -> Result<Vec<String>> {
@@ -926,6 +969,147 @@ impl Store {
             .as_str()?
             .to_string();
         self.teammate(&id).ok().flatten()
+    }
+
+    /// The card travels with a portable thread id. Only the creator keeps the local Stop binding.
+    pub fn create_pilot_task(
+        &self,
+        dm: i64,
+        (pilot, pick): (&Teammate, &crate::providers::DelegateRun),
+        title: &str,
+        draft: &str,
+        folder: &str,
+        runs: &crate::runs::RunRegistry,
+    ) -> Result<(i64, String), crate::chatapi::ApiError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let task = self.create_thread_as(title, &pilot.agent, None, "chat", Some(folder))?;
+        crate::store::set_thread_status_tx(&tx, task, ThreadStatus::Queued, now())?;
+        self.add_message(task, "agent", "teammate", &marker(pilot))?;
+        if let Some(model) = pick.model.as_deref() {
+            self.turn_switch_model(task, &pilot.agent, model, pick.effort.as_deref())?;
+        }
+        let mode = pilot
+            .pilot
+            .permission
+            .map(|p| p.mode())
+            .or(pilot.approval)
+            .unwrap_or(Mode::Ask);
+        self.set_next_mode(task, mode)?;
+        if !draft.is_empty() {
+            self.add_message(dm, "user", "text", draft)?;
+        }
+        let uid = self
+            .sync_uid("thread", &task.to_string())
+            .map_err(crate::chatapi::ApiError::invalid)?;
+        let card = self.add_message_by(
+            dm,
+            "agent",
+            "pilot_task",
+            &serde_json::json!({"title": title, "thread_uid": uid}).to_string(),
+            Some(&crate::groupchat::mate_member_id(&pilot.id)),
+        )?;
+        self.set_kv(&format!("pilot_task.card.{card}"), &task.to_string())?;
+        let run = runs.run_id(task, &pilot.agent);
+        self.set_kv(
+            &format!("pilot_task.pending.{task}"),
+            &format!("{dm}:{run}"),
+        )?;
+        tx.commit()?;
+        Ok((task, run))
+    }
+
+    pub fn pilot_task_card(&self, message: i64) -> Result<Option<crate::store::Thread>> {
+        let sql = format!("SELECT id,status FROM ({PILOT_TASKS}) WHERE card=?1");
+        let link = self
+            .conn
+            .prepare_cached(&sql)?
+            .query_row([message], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((id, status)) = link else {
+            return Ok(None);
+        };
+        let mut task = self.thread(id)?;
+        if let Some(t) = task.as_mut() {
+            t.status = status;
+        }
+        Ok(task)
+    }
+
+    /// Consume the local return and write its message together. After a crash only the
+    /// settlement of this exact run is evidence of completion, never the thread's last text.
+    pub fn finish_pilot_task(&self, task: i64) -> Result<Option<i64>> {
+        use crate::settle::RunStatus;
+        let tx = self.conn.unchecked_transaction()?;
+        let key = format!("pilot_task.pending.{task}");
+        let Some(binding) = self.kv(&key)? else {
+            return Ok(None);
+        };
+        let (dm, run) = binding
+            .split_once(':')
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        let dm = dm
+            .parse::<i64>()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let Some(thread) = self.thread(task)? else {
+            self.delete_kv(&key)?;
+            tx.commit()?;
+            return Ok(None);
+        };
+        let Some(pilot) = self
+            .dm_teammate(dm)?
+            .filter(|who| self.thread_teammate(task).is_some_and(|t| t.id == *who))
+        else {
+            self.delete_kv(&key)?;
+            tx.commit()?;
+            return Ok(None);
+        };
+        let summary = self
+            .settle_summary(task, run)
+            .ok()
+            .flatten()
+            .map(|s| s.summary);
+        let (state, report) = match summary.as_ref().map(|s| s.run_status) {
+            Some(RunStatus::Finished) => {
+                let text = summary
+                    .as_ref()
+                    .and_then(|s| s.run_output.as_ref())
+                    .map(|o| o.text.trim())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("No written answer. Open the thread for details.");
+                (ThreadStatus::Done, crate::team::task_excerpt(text, 600))
+            }
+            Some(RunStatus::Stopped) => (ThreadStatus::Stopped, "I stopped this task.".into()),
+            Some(RunStatus::Failed) => (
+                ThreadStatus::Failed,
+                "This task failed. Open the thread for details.".into(),
+            ),
+            _ => (
+                ThreadStatus::Failed,
+                "This task failed before I could confirm a result.".into(),
+            ),
+        };
+        let line = format!("{}\n{report}", thread.title);
+        crate::store::set_thread_status_tx(&tx, task, state, now())?;
+        self.add_message(task, "agent", "pilot_task_status", state.as_str())?;
+        self.delete_kv(&key)?;
+        self.add_message_by(
+            dm,
+            "agent",
+            "text",
+            &line,
+            Some(&crate::groupchat::mate_member_id(&pilot)),
+        )?;
+        tx.commit()?;
+        Ok(Some(dm))
+    }
+
+    pub fn recover_pilot_tasks(&self) -> Result<()> {
+        let tasks = self.conn.prepare("SELECT CAST(substr(key,length('pilot_task.pending.')+1) AS INTEGER) FROM app_kv WHERE key GLOB 'pilot_task.pending.*'")?
+            .query_map([], |r| r.get::<_,i64>(0))?.collect::<Result<Vec<_>>>()?;
+        for task in tasks {
+            self.finish_pilot_task(task)?;
+        }
+        Ok(())
     }
 
     /// Store a Pilot and log it for the person's other computers ([`crate::memlayers::oplog::pilot_logged`]).
@@ -1813,8 +1997,9 @@ mod tests {
         t.pilot.instructions = Some("Read the diff cold.".into());
         let block = profile(&t, None);
         assert_eq!(block, crate::pilots::profile_block(&t, &[]));
+        // Changed contract (item 6): the instructions are section 3 of the 8-section template, no "Instructions:" label.
         assert!(
-            block.contains("Instructions: Read the diff cold."),
+            block.contains("## 3. Instructions & Workspace Rules\nRead the diff cold.\n"),
             "{block}"
         );
         let group = crate::groupchat::turn_prompt(&t, &[], &[], None);
@@ -1862,6 +2047,49 @@ mod tests {
         assert!(!fires_on(&e, "thread_done", None, 0));
         assert!(!fires_on(&e, "app_start", Some(0), 60_000));
         assert!(!due(&e, None, 0));
+    }
+
+    /// Item 11 (blueprint 1): a routine wakes on a PR opened, CI failed, an error spike or a new email besides the app
+    /// starting and a thread finishing; any other word is refused when it is set, and a stored one this build does not
+    /// know never fires (fail closed).
+    #[test]
+    fn a_routine_wakes_on_the_spec_triggers_and_nothing_else() {
+        for ev in [
+            "app_start",
+            "thread_done",
+            "pr_opened",
+            "ci_failed",
+            "error_spike",
+            "new_email",
+        ] {
+            let r = check_routine(&Routine {
+                on: Some(ev.into()),
+                prompt: "Look.".into(),
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap_or_else(|e| panic!("{ev}: {e}"));
+            assert!(fires_on(&r, ev, None, 0), "{ev}");
+            assert!(ROUTINE_EVENTS.contains(&ev));
+        }
+        for bad in ["pr_merged", "webhook", "PR_OPENED", "cron"] {
+            let e = check_routine(&Routine {
+                on: Some(bad.into()),
+                prompt: "Look.".into(),
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap_err();
+            assert_eq!(e, format!("A routine cannot wake on {bad}."));
+        }
+        // A row a newer build wrote with a word this build does not know: never fires.
+        let stored: Routine = serde_json::from_value(
+            serde_json::json!({ "on": "deploy_done", "prompt": "x", "enabled": true }),
+        )
+        .unwrap();
+        for ev in ROUTINE_EVENTS {
+            assert!(!fires_on(&stored, ev, None, 0), "{ev}");
+        }
     }
 
     /// A never-run interval is owed from when the schedule was saved, not before it existed (a new Pilot had
@@ -2335,6 +2563,24 @@ mod tests {
         // An ordinary teammate writes no device field, so an older build reads it unchanged.
         let plain = validate(&draft("Miso"), None, &[]).unwrap();
         assert!(!crate::json_to_string(&plain).unwrap().contains("device"));
+    }
+
+    #[test]
+    fn pilot_uid_is_minted_by_validate_and_preserved_on_edit() {
+        let mut t = validate(&draft("NovaScout"), None, &[]).unwrap();
+        let uid = t
+            .pilot_uid
+            .clone()
+            .expect("validate mints pilot_uid for new pilot");
+        assert!(crate::ids::is_valid_uuid_v7(&uid));
+
+        let edited = validate(&draft("NovaScout v2"), Some(&t), std::slice::from_ref(&t)).unwrap();
+        assert_eq!(edited.pilot_uid.as_deref(), Some(uid.as_str()));
+
+        t.pilot_uid = Some("not-a-uuid".into());
+        let repaired = ensure_pilot_uid(&mut t).to_string();
+        assert!(crate::ids::is_valid_uuid_v7(&repaired));
+        assert_ne!(repaired, "not-a-uuid");
     }
 
     #[test]

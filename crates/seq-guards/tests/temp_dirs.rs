@@ -2,8 +2,10 @@
 //! `tempfile::TempDir`, `nova_data::testing::TestDir`, or an explicit `remove_dir_all` in the same
 //! test — or %TEMP% fills with seq-*/nova-* leftovers (246k dirs, ~128 GB on the owner's machine).
 //! Test code is: any file under a `tests/` folder or named `tests.rs`/`*_tests.rs`, and everything
-//! after the first `#[cfg(test)]` of a file. Pairs in ALLOWED are sites that predate the guard;
-//! the list may only shrink — an entry that no longer matches a live site fails too.
+//! after the first `#[cfg(test)]` or `pub mod testing` (test-support helpers built into a lib) of a
+//! file. A `remove_dir_all` guards the dir only when it names the dir's own binding. Pairs in
+//! ALLOWED are sites that predate the guard; the list may only shrink — an entry that no longer
+//! matches a live site fails too.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -65,48 +67,6 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/seq-shell/tests/peers_two_machines.rs",
         "seq-peers-e2e-{tag}-{}-{}",
     ),
-    ("native/scenes/src/real.rs", "sidebar-site-{}"),
-    (
-        "native/scenes/src/real.rs",
-        "sidebar-a-project-folder-with-a-rather-long-name-{}",
-    ),
-    ("native/scenes/src/chat/peer.rs", "peer-view-host-{}"),
-    ("native/scenes/src/chat/peer.rs", "peer-view-member-{}"),
-    ("native/scenes/src/chat/peer.rs", "peer-view-file-{}"),
-    ("native/scenes/src/chat/peer.rs", "peer-view-share-{}"),
-    ("native/scenes/src/chat/peer.rs", "peer-view-held-{}"),
-    ("native/scenes/src/chat/turn.rs", "chat-turn-project-{}"),
-    ("native/scenes/src/chat/turn.rs", "chat-reply-project-{}"),
-    ("native/scenes/src/chat/turn.rs", "chat-seqd-{}"),
-    (
-        "native/scenes/src/pages/foundations/interaction_tests.rs",
-        "workspace-projects-{}",
-    ),
-    (
-        "native/scenes/src/pages/foundations/interaction_tests.rs",
-        "workspace-card-{}",
-    ),
-    (
-        "native/scenes/src/pages/foundations/interaction_tests.rs",
-        "workspace-new-folder-{}",
-    ),
-    (
-        "native/scenes/src/pages/foundations/sidebar_tests.rs",
-        "sidebar-menu-proj-{}",
-    ),
-    (
-        "native/scenes/src/pages/settings/setup.rs",
-        "nova-setup-{tag}-{}-{}",
-    ),
-    (
-        "native/scenes/src/pages/surfaces/real_tests.rs",
-        "surfaces-plain-{}",
-    ),
-    (
-        "native/scenes/src/pages/surfaces/real_tests.rs",
-        "term-pane-{}",
-    ),
-    ("native/scenes/tests/agent_page.rs", "{tag}-project-{}"),
 ];
 
 /// Names that end in a file extension are files (`.db`, `.sock`, `.log`), not dirs.
@@ -142,7 +102,10 @@ fn test_part<'a>(rel: &str, s: &'a str) -> Option<&'a str> {
     {
         return Some(s);
     }
-    let at = s.find("#[cfg(test)]")?;
+    let at = ["#[cfg(test)]", "pub mod testing"]
+        .iter()
+        .filter_map(|m| s.find(m))
+        .min()?;
     Some(&s[at..])
 }
 
@@ -161,6 +124,14 @@ fn is_item_start(l: &str) -> bool {
         || t.starts_with("pub fn")
         || t.starts_with("fn ")
         || t.starts_with("async fn ")
+}
+
+/// The name a `let` on this line binds (`let dir = ..` or `let mut dir = ..`), if it binds one.
+fn binding(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix("let ")?;
+    let rest = rest.strip_prefix("mut ").unwrap_or(rest);
+    let name = &rest[..rest.find(|c| !is_word(c)).unwrap_or(rest.len())];
+    (!name.is_empty()).then_some(name)
 }
 
 /// (1-based line, dir-name prefix) for each `<temp>/<prefix><unique>` `src` builds with no guard
@@ -184,12 +155,15 @@ fn violations(src: &str) -> Vec<(usize, String)> {
         }
         let start = i.saturating_sub(3);
         let end = (i + 80).min(lines.len());
+        let bound = binding(l);
         let mut guarded = false;
         for (j, l) in lines.iter().enumerate().take(end).skip(start) {
             if j > i + 2 && is_item_start(l) {
                 break;
             }
-            if GUARD.iter().any(|g| l.contains(g)) {
+            // `remove_dir_all(&tmp)` of a dir inside it leaves `dir` itself behind (nova-test-store-*).
+            let other_dir = l.contains("remove_dir_all") && bound.is_some_and(|b| !has_word(l, b));
+            if !other_dir && GUARD.iter().any(|g| l.contains(g)) {
                 guarded = true;
                 break;
             }
@@ -222,9 +196,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn temp_root_dirs_in_tests_are_guarded() {
     let root = root();
     let mut files = vec![];
-    for d in ["crates", "native"] {
-        rust_files(&root.join(d), &mut files);
-    }
+    rust_files(&root.join("crates"), &mut files);
     let mut found = BTreeSet::new();
     let mut bad = vec![];
     for f in files {
@@ -280,6 +252,14 @@ fn the_scan_flags_an_unguarded_dir_and_passes_guarded_ones() {
     assert!(violations(file).is_empty(), "{file}");
     let fixed = "fn t() {\n    let dir = std::env::temp_dir().join(\"seq-x\");\n}\n";
     assert!(violations(fixed).is_empty(), "{fixed}");
+    // Positive control: a test-support helper (nova-data's `store_template`) whose only
+    // `remove_dir_all` is of a dir inside the one it made under the temp root.
+    let other = "pub mod testing {\n    pub fn store_template() {\n        let dir = std::env::temp_dir().join(format!(\"nova-test-store-{:016x}\", h));\n        let tmp = dir.join(format!(\"build-{}\", std::process::id()));\n        let _ = std::fs::remove_dir_all(&tmp);\n    }\n}\n";
+    let other = test_part("native/data/src/lib.rs", other).expect("test-support code is scanned");
+    assert_eq!(violations(other).len(), 1, "{other}");
+    // Negative control: the same helper removing its own dir.
+    let own = other.replace("remove_dir_all(&tmp)", "remove_dir_all(&dir)");
+    assert!(violations(&own).is_empty(), "{own}");
     // Non-test code is out of scope: the caller only scans test_part() output.
     let prod = "fn helper() {\n    let dir = std::env::temp_dir().join(format!(\"seq-x-{}\", std::process::id()));\n}\n";
     assert_eq!(violations(prod).len(), 1);
@@ -390,9 +370,7 @@ fn clock_only_names(src: &str) -> Vec<String> {
 fn temp_names_from_the_process_id_and_a_clock_alone_are_flagged() {
     let root = root();
     let mut files = vec![];
-    for d in ["crates", "native"] {
-        rust_files(&root.join(d), &mut files);
-    }
+    rust_files(&root.join("crates"), &mut files);
     let mut found = BTreeSet::new();
     for f in files {
         let rel = f

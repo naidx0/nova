@@ -45,12 +45,13 @@ path = "tests/two_computers.rs"
 
 [features]
 default = []
-# Peer chats over the internet (seq-peer's iroh transport); the app's `peers` feature turns it on.
-peers = ["seq-peer/iroh"]
+# Peer chats over the internet (seq-peer's iroh transport + LAN mDNS); the app's `peers` feature turns it on.
+peers = ["seq-peer/iroh", "seq-peer/iroh-mdns"]
 # `seq-node` for Linux as one static binary (libdbus compiled in): `--features peers,static-node`.
 static-node = ["seq-vault/vendored-dbus"]
-# Test helpers other crates' tests use (`Machine::redeem_blocking`, 841); never on in the app.
-testing = []
+# Test helpers other crates' tests use (`Machine::redeem_blocking`, 841; `StoreActor::count_steps`); never on in
+# the app.
+testing = ["sequence-core/testing"]
 # Debug builds only: a run may name a relay root to trust, for a relay on this machine (seq-peer's `local-relay-ca`;
 # crates/seq-guards/tests/local_relay_ca.rs keeps it out of every shipped build).
 local-relay-ca = ["peers", "seq-peer/local-relay-ca"]

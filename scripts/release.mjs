@@ -39,11 +39,11 @@ export const MAC = "aarch64-apple-darwin";
 export const WIN = "x86_64-pc-windows-msvc";
 export const archive = (triple) => `Nova-${triple}.zip`;
 
-/** The app's version: the native workspace's, which the bundle and `sequence --version` carry. */
+/** The app version follows the root workspace. */
 export function appVersion(cargoToml) {
   const ws = cargoToml.slice(cargoToml.indexOf("[workspace.package]"));
   const m = ws.match(/^version\s*=\s*"([^"]+)"/m);
-  if (!m) throw new Error("native/Cargo.toml has no [workspace.package] version");
+  if (!m) throw new Error("Cargo.toml has no [workspace.package] version");
   return m[1];
 }
 
@@ -185,10 +185,13 @@ export function windowsSteps(sha, wt) {
     `Set-Location '${wt}'`,
     `$env:NOVA_BUILD_COMMIT='${sha.slice(0, 12)}'`,
     "node scripts/verify.mjs slot -- cargo build --locked --release -p sequence-daemon; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
-    "$env:VERIFY_NO_SCCACHE='1'; node scripts/verify.mjs slot -- cargo build --locked --release --manifest-path native/Cargo.toml -p sequence; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+    "$env:VERIFY_NO_SCCACHE='1'; node scripts/verify.mjs slot -- cargo build --locked --release -p seq-bridge; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
     `Remove-Item -Recurse -Force '${out}' -ErrorAction SilentlyContinue; New-Item -ItemType Directory '${out}' | Out-Null`,
-    "node scripts/test-switch-check.mjs target/release/seqd.exe native/target/release/sequence.exe; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
-    `Compress-Archive -Path target/release/seqd.exe, native/target/release/sequence.exe -DestinationPath '${out}/${archive(WIN)}'`,
+    "node scripts/test-switch-check.mjs target/release/seqd.exe target/release/seq-bridge.exe; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+    "npm ci --prefix desktop; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+    "npm run build --prefix desktop; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+    `node desktop/package.mjs '${out}/app' target/release/seq-bridge.exe target/release/seqd.exe; if ($LASTEXITCODE) { exit $LASTEXITCODE }`,
+    `Compress-Archive -Path '${out}/app/*' -DestinationPath '${out}/${archive(WIN)}'`,
   ];
 }
 
@@ -222,8 +225,8 @@ function buildWindows(dest) {
 /** `opts.keychain` and `opts.keys` are what a test hands in: a stand-in keychain tool and the keys its app would hold. */
 export function main(argv, opts = {}) {
   const o = parse(argv);
-  const declared = appVersion(readFileSync(path.join(ROOT, "native/Cargo.toml"), "utf8"));
-  if (declared !== o.version) throw new Error(`the app is ${declared} (native/Cargo.toml); bump it to ${o.version} first`);
+  const declared = appVersion(readFileSync(path.join(ROOT, "Cargo.toml"), "utf8"));
+  if (declared !== o.version) throw new Error(`the app is ${declared} (Cargo.toml); bump it to ${o.version} first`);
   const notesFile = path.join(ROOT, "docs/release-notes", `v${o.version}.md`);
   if (!existsSync(notesFile)) throw new Error(`write ${path.relative(ROOT, notesFile)} first`);
   if (!o.macDir && git("status", "--porcelain", "--untracked-files=no")) throw new Error("commit first: a release is built from a commit");

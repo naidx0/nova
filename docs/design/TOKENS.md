@@ -50,27 +50,27 @@ drawn over whatever is under it.
 <!-- check: theme -->
 | Role | Light | Dark | What it's for |
 |---|---|---|---|
-| `bg` | `#ffffff` | `#121212` | The page: the ground of every pane. |
-| `sidebar` | `#fafafa` | `#0e0e0e` | The sidebar, one step under the page. |
-| `card` | `#ffffff` | `#121212` | The ground inside a group of rows. A group has no fill, so this is the page colour. |
+| `bg` | `#ffffff` | `#141414` | The page: the ground of every pane. |
+| `sidebar` | `#f7f7f7` | `#0e0e0e` | The sidebar, one step under the page. |
+| `card` | `#ffffff` | `#141414` | The ground inside a group of rows. A group has no fill, so this is the page colour. |
 | `raised` | `#ffffff` | `#1f1f1f` | What floats over the page: a menu, a popover, a toast. |
-| `bubble` | `#f5f5f5` | `#1f1f1f` | A message bubble. No screen draws with it today; the thread has its own bubble ink (`dm_ink`). |
-| `composer` | `#f5f5f5` | `#242424` | The grey of the pills and shelf buttons on the chat box. |
-| `composer_box` | `#ffffff` | `#121212` | The chat box's own fill. |
-| `fill` | `#f5f5f5` | `#1f1f1f` | The one grey: a grey card, a chip, a quiet button. |
-| `fill_tray` | `#f5f5f5` | `#121212` | A shelf on the chat box: a notice, the goal and queue tray. |
-| `selected` | `#ececec` | `#262626` | A selected row, a picked tile, selected text. |
-| `selected_dm` | `#ececec` | `#262626` | The selected row in the sidebar. |
-| `hover` | `#f5f5f5` | `#1f1f1f` | A row or a control under the pointer. |
-| `hover_raised` | `#f5f5f5` | `#292929` | A row under the pointer on a raised surface (a menu, a popover). |
-| `sidebar_hover` | `#f0f0f0` | `#1f1f1f` | A sidebar row under the pointer. |
-| `input_bg` | `#ffffff` | `#121212` | A text field's ground. |
-| `secondary_bg` | `#ffffff` | `#121212` | The outline button's ground. |
-| `segmented_track` | `#f5f5f5` | `#1f1f1f` | A segmented control's track. No screen draws with it today. |
-| `segmented_track_card` | `#f5f5f5` | `#1f1f1f` | The same track inside a card. No screen draws with it today. |
-| `segment_selected` | `#ffffff` | `#121212` | The chosen segment. No screen draws with it today. |
+| `bubble` | `#f3f3f3` | `#1f1f1f` | A message bubble. No screen draws with it today; the thread has its own bubble ink (`dm_ink`). |
+| `composer` | `#f3f3f3` | `#242424` | The grey of the pills and shelf buttons on the chat box. |
+| `composer_box` | `#ffffff` | `#141414` | The chat box's own fill. |
+| `fill` | `#f3f3f3` | `#1f1f1f` | The one grey: a grey card, a chip, a quiet button. |
+| `fill_tray` | `#f3f3f3` | `#141414` | A shelf on the chat box: a notice, the goal and queue tray. |
+| `selected` | `#eaeaea` | `#262626` | A selected row, a picked tile, selected text. |
+| `selected_dm` | `#eaeaea` | `#262626` | The selected row in the sidebar. |
+| `hover` | `#f3f3f3` | `#1f1f1f` | A row or a control under the pointer. |
+| `hover_raised` | `#f3f3f3` | `#292929` | A row under the pointer on a raised surface (a menu, a popover). |
+| `sidebar_hover` | `#ededed` | `#1f1f1f` | A sidebar row under the pointer. |
+| `input_bg` | `#ffffff` | `#141414` | A text field's ground. |
+| `secondary_bg` | `#ffffff` | `#141414` | The outline button's ground. |
+| `segmented_track` | `#f3f3f3` | `#1f1f1f` | A segmented control's track. No screen draws with it today. |
+| `segmented_track_card` | `#f3f3f3` | `#1f1f1f` | The same track inside a card. No screen draws with it today. |
+| `segment_selected` | `#ffffff` | `#141414` | The chosen segment. No screen draws with it today. |
 | `segment_border` | `#141414 at 14%` | `#ffffff at 12%` | The chosen segment's hairline. No screen draws with it today. |
-| `pill` | `#ececec` | `#292929` | A grey pill: a pill tag, the chosen segment, a key hint. |
+| `pill` | `#eaeaea` | `#292929` | A grey pill: a pill tag, the chosen segment, a key hint. |
 | `logo_tile` | `#141414` | `#292929` | A tile behind a logo. No screen draws with it today; logos float with no tile. |
 
 ### Lines
@@ -79,8 +79,8 @@ drawn over whatever is under it.
 | Role | Light | Dark | What it's for |
 |---|---|---|---|
 | `hairline` | `#141414 at 6%` | `#ffffff at 7%` | The divider between rows and between panes. |
-| `border_card` | `#dcdcdc` | `#303030` | The one hairline around a group of rows. |
-| `border_control` | `#dcdcdc` | `#303030` | The edge of a control: a select, a chip, an outline button. |
+| `border_card` | `#dcdcdc` | `#323232` | The one hairline around a group of rows. |
+| `border_control` | `#dcdcdc` | `#323232` | The edge of a control: a select, a chip, an outline button. |
 | `border_popover` | `#141414 at 16%` | `#333333` | The edge of a menu or a popover. |
 | `border_input` | `#141414 at 18%` | `#3a3a3a` | A text field's edge. |
 | `border_secondary` | `#141414 at 15%` | `#333333` | The outline button's edge. |
@@ -96,10 +96,10 @@ drawn over whatever is under it.
 |---|---|---|---|
 | `text1` | `#141414` | `#f5f5f5` | Text: what is read or named. |
 | `text2` | `#525252` | `#b0b0b0` | Second text: what sits under it (a state, a description). |
-| `text3` | `#6b6b6b` | `#8a8a8a` | Third text: meta (a time, a count, a placeholder). |
-| `on_primary` | `#ffffff` | `#121212` | Words on a filled button. |
+| `text3` | `#6e6e6e` | `#878787` | Third text: meta (a time, a count, a placeholder). |
+| `on_primary` | `#ffffff` | `#141414` | Words on a filled button. |
 | `send` | `#141414` | `#f5f5f5` | The send button's fill. |
-| `send_glyph` | `#ffffff` | `#121212` | The arrow on the send button. |
+| `send_glyph` | `#ffffff` | `#141414` | The arrow on the send button. |
 
 ### Accent and status
 
@@ -111,12 +111,41 @@ drawn over whatever is under it.
 | `ok` | `#14753f` | `#3fc27a` | Done: a drawn check, an added diff line. |
 | `ok_dot` | `#14753f` | `#3fc27a` | The dot of a live or connected state. |
 | `warn` | `#a8560c` | `#f0a65a` | A warning that is not a fault: nearly full, sign-in about to expire. |
-| `bad` | `#c62d24` | `#ff6b5e` | Trouble: a failed state's glyph, a removed diff line. |
-| `bad_text` | `#c62d24` | `#ff6b5e` | The few words that name a fault ("Sign-in expired"). |
+| `bad` | `#c4311f` | `#ff6b57` | Trouble: a failed state's glyph, a removed diff line. |
+| `bad_text` | `#c4311f` | `#ff6b57` | The few words that name a fault ("Sign-in expired"). |
 | `merged` | `#0b63bd` | `#7cc4ff` | A merged pull request. |
-| `record` | `#c62d24` | `#ff6b5e` | Recording in progress. |
+| `plan` | `#6e56cf` | `#a594ff` | Plan ready and thinking: the plan permission dot, a plan-ready thread, the top of the effort slider. |
+| `record` | `#c4311f` | `#ff6b57` | Recording in progress. |
 | `scrim` | `#000000 at 40%` | `#000000 at 50%` | The dim behind a dialog. |
 | `scrim_deep` | `#ebebeb at 82%` | `#000000 at 72%` | The backdrop behind a window-sized sheet (Settings): a pale wash in light, a dim in dark. |
+| `scrim_sheet` | `#141414 at 22%` | `#000000 at 42%` | The dim behind the Settings sheet (Round 18): lighter than a dialog's, so the workbench still reads under it. |
+| `composer_card` | `#ffffff` | `#181818` | The v2 chat box's own ground (Round 18): white in light, a step over the page in dark. |
+| `caution` | `#c2410c` | `#fb923c` | Ahead of the pace or held back (Round 18 `--warn`): a v2 meter's fill and the word beside a held memory. |
+| `line` | `#000000 at 7%` | `#ffffff at 7%` | The v2 hairline (Round 18 `--line`): between rows and panes. |
+| `line2` | `#000000 at 13%` | `#ffffff at 13%` | The stronger hairline (Round 18 `--line2`): a setup pill's hover ring, a chosen tab's ring. |
+| `line_focus` | `#000000 at 26%` | `#ffffff at 22%` | The v2 chat box's line while the caret is in it (Round 18 `.cz-w .cz.c17:focus-within`). |
+| `box_line` | `#000000 at 12%` | `#ffffff at 10%` | Every v2 box's outline at rest: the chat box (Round 18 `.cz-w .cz.c17`), cards, chips and fields, so no box reads softer than another. A step quieter than `line2`; dividers keep `line`. |
+| `fill_strong` | `#dfdfdf` | `#303030` | The third grey (Round 18 `--s3`): an off slot in a meter, a quiet button pressed on a grey card. |
+| `card_fill` | `#f9f9f9` | `#1a1a1a` | A filled v2 card on the page (Round 18 `--card18`): a headline figure, a computer, a connector. |
+| `row_selected` | `#ececec` | `#242424` | The open file of a v2 pull request (Round 18 `--sel`). Third text is not written on it. |
+| `row_hover` | `#f3f3f3` | `#1b1b1b` | A v2 row under the pointer (Round 18 `--hov`). |
+| `row_live` | `#141414 at 3%` | `#f5f5f5 at 3.5%` | Round 18's `--live` wash. No screen draws it: a working row computes a clear ground. |
+| `on_plan` | `#ffffff` | `#0e0e0e` | Text and glyphs on the plan fill (Round 18 `--onsky`): the rail's count, a call to act. |
+| `plan_wash` | `#6e56cf at 10%` | `#a594ff at 15%` | The wash behind a plan-ready chip (Round 18 `--planw`). |
+| `needs_wash` | `#6e56cf at 9%` | `#a594ff at 13%` | The wash behind a needs-you chip and a shelf a row is dragged over (Round 18 `--skyw`). |
+| `diff_add` | `#13753c` | `#1fb85c` | Lines added, as text, and a word that says it went well in v2 (Round 18 `--ok18`). |
+| `mark_add` | `#1fb85c` | `#1fb85c` | An added or online mark that is a fill: a dot, a bar (Round 18 `--add`). Never text in light. |
+| `mark_del` | `#f2452e` | `#f2452e` | A removed mark that is a fill (Round 18 `--del`). Never text. |
+| `status_ok` | `#16794a` | `#4ade80` | A v2 thread's Done word (Round 18 `--ok`). |
+| `status_ok_wash` | `#16794a at 10%` | `#4ade80 at 13%` | The wash behind a done chip (Round 18 `--okw`). |
+| `status_bad` | `#c4291a` | `#ff7a66` | A v2 thread's Failed word, a destructive label (Round 18 `--bad`). |
+| `status_bad_wash` | `#c4291a at 9%` | `#ff7a66 at 13%` | The wash behind a failed chip (Round 18 `--badw`). |
+| `usage_0` | `#c2603f` | `#d97757` | The first series of a usage bar (Round 18 `--u0`). |
+| `usage_1` | `#6e6e6e` | `#8e8e93` | The second series (Round 18 `--u1`). |
+| `usage_2` | `#27408f` | `#6f86d9` | The third series (Round 18 `--u2`). |
+| `effort_thumb` | `#ffffff` | `#f5f5f5` | The v2 effort slider's thumb (Round 18 `--thumb18`). |
+| `float_shadow` | `#000000 at 12%` | `#000000 at 50%` | The drop under what floats over the v2 workbench (Round 18 `--shadow`). |
+| `float_ring` | `#000000 at 8%` | `#ffffff at 8%` | The 1 px ring around it: a sheet's border. |
 
 ### Controls
 
@@ -124,11 +153,11 @@ drawn over whatever is under it.
 | Role | Light | Dark | What it's for |
 |---|---|---|---|
 | `toggle_on` | `#141414` | `#f5f5f5` | A switch's track when on. |
-| `toggle_on_knob` | `#ffffff` | `#121212` | Its knob when on. |
+| `toggle_on_knob` | `#ffffff` | `#141414` | Its knob when on. |
 | `toggle_off` | `#141414 at 19%` | `#f5f5f5 at 15%` | A switch's track when off. |
 | `toggle_off_knob` | `#ffffff` | `#f5f5f5` | Its knob when off. |
 | `avatar_ring` | `#000000 at 0%` | `#ffffff at 16%` | A hairline ring around a near-black face, so it does not sink into the dark ground. Clear in light. |
-| `slider_rest` | `#ececec` | `#363636` | A slider's track. |
+| `slider_rest` | `#eaeaea` | `#363636` | A slider's track. |
 | `slider_thumb` | `#ffffff` | `#2e2e2e` | A slider's thumb. |
 | `slider_thumb_border` | `#8a8a8a` | `#6b6b6b` | The thumb's edge. |
 
@@ -155,14 +184,15 @@ would change with it.
 <!-- check: theme-same -->
 | Light | Dark | Roles |
 |---|---|---|
-| `#ffffff` | `#121212` | `bg`, `card`, `composer_box`, `input_bg`, `secondary_bg`, `segment_selected`, `on_primary`, `send_glyph`, `toggle_on_knob` |
-| `#f5f5f5` | `#1f1f1f` | `bubble`, `fill`, `hover`, `segmented_track`, `segmented_track_card` |
-| `#ececec` | `#262626` | `selected`, `selected_dm` |
-| `#dcdcdc` | `#303030` | `border_card`, `border_control` |
+| `#ffffff` | `#141414` | `bg`, `card`, `composer_box`, `input_bg`, `secondary_bg`, `segment_selected`, `on_primary`, `send_glyph`, `toggle_on_knob` |
+| `#f3f3f3` | `#1f1f1f` | `bubble`, `fill`, `hover`, `segmented_track`, `segmented_track_card` |
+| `#eaeaea` | `#262626` | `selected`, `selected_dm` |
+| `#dcdcdc` | `#323232` | `border_card`, `border_control` |
 | `#141414` | `#f5f5f5` | `border_strong`, `text1`, `send`, `toggle_on` |
 | `#0b63bd` | `#7cc4ff` | `primary`, `merged`, `tag_skill` |
 | `#14753f` | `#3fc27a` | `ok`, `ok_dot` |
-| `#c62d24` | `#ff6b5e` | `bad`, `bad_text`, `record` |
+| `#c4311f` | `#ff6b57` | `bad`, `bad_text`, `record` |
+| `#ffffff` | `#f5f5f5` | `effort_thumb`, `toggle_off_knob` |
 
 ### Colour set beside the theme
 
@@ -346,6 +376,17 @@ rounds any height fully.
 | `WINDOW_MAC` | 14 | The window's corners on macOS. |
 | `WINDOW_WIN` | 8 | The window's corners on Windows. |
 
+Round 18's three small corners and its composer's, for the v2 workbench only. `native/kit/src/units.rs`, `radius18`. The brand book's
+corners start at 10, so these sit beside `radius` and the V1 screens do not take them.
+
+<!-- check: mod native/kit/src/units.rs radius18 -->
+| Name | px | What it's for |
+|---|---|---|
+| `CONTROL` | 8 | A square v2 control or a tab strip (Round 18 `--r-ctl`). |
+| `SMALL` | 6 | A v2 name chip, a reply, a handoff strip (Round 18 `--r-sm`). |
+| `TINY` | 4 | An inline code run, a pull-request chip (Round 18 `--r-xs`). |
+| `COMPOSER` | 18 | The live composer's box, as Chromium computes it on `.cz.c17.c18`. |
+
 ## 5. Row heights
 
 A list of things you connect, install or pick draws the kit's one list row. Other lists still name a height of their
@@ -453,6 +494,7 @@ Four speeds: press (80 to 100 ms), fast (120 to 150), base (160 to 200) and slow
 <!-- check: mod native/kit/src/motion.rs ease -->
 | Name | ms | Curve | What it's for |
 |---|---|---|---|
+| `INSTANT` | 0 | Linear | A frequent action that lands at once: a context menu, a row moved by the keyboard, a tab switch. |
 | `HOVER` | 120 | EaseOut | A hover wash arriving and leaving. |
 | `HIGHLIGHT` | 120 | EaseOut | The keyboard highlight leaving a row in a menu. |
 | `RING` | 120 | EaseOut | The focus ring fading in. |
@@ -461,7 +503,7 @@ Four speeds: press (80 to 100 ms), fast (120 to 150), base (160 to 200) and slow
 | `PAGE` | 160 | Soft | A route change: the page fades and rises into place. |
 | `SELECT` | 120 | Quart | A selection gliding to its new row or segment. |
 | `POP_IN` | 120 | Soft | A small card coming in from its anchor (the @ card). |
-| `POP_OUT` | 80 | In | The same card leaving. |
+| `POP_OUT` | 80 | EaseOut | The same card leaving: ease-out, so it moves on the first frame. |
 | `MENU_IN` | 160 | EaseOut | A menu or a popover growing from its anchor. |
 | `MENU_OUT` | 100 | In | A menu or a popover leaving. |
 | `TURN_BACK` | 100 | EaseOut | A surface closed while it still comes in. |

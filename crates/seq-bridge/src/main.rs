@@ -1,0 +1,339 @@
+//! One authenticated WebSocket for the Electron parent. Losing either pipe ends the engine.
+mod boot;
+mod connect;
+mod engine;
+mod files;
+mod rpc;
+mod terminal;
+pub mod usage_watch;
+mod views;
+use futures_util::{SinkExt, StreamExt};
+use seq_shell::{e, R};
+use serde_json::{json, Value};
+use std::time::Duration;
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    net::TcpListener,
+};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::{
+        handshake::server::{ErrorResponse, Request, Response},
+        Message,
+    },
+};
+
+fn allowed(value: Option<&str>, origin: bool, expected: &str) -> bool {
+    !origin && !expected.is_empty() && value == Some(expected)
+}
+
+// A shipped build never has seq-vault's test switch, which keeps secrets in a throwaway store (CONTRIBUTING.md).
+#[cfg(not(debug_assertions))]
+const _: () = assert!(
+    !seq_vault::TEST_SWITCH,
+    "a release build linked seq-vault's test switch (`testing`, a dev-dependency feature)"
+);
+// Nor trusts a run's own relay root (seq-peer's `local-relay-ca`, debug builds only).
+#[cfg(not(debug_assertions))]
+const _: () = assert!(
+    !seq_shell::LOCAL_RELAY_CA,
+    "a release build linked seq-peer's `local-relay-ca`"
+);
+
+fn main() {
+    let result = match std::env::args().nth(1).as_deref() {
+        Some("connect") => connect::headless(),
+        _ => seq_shell::rt::block_on(run()),
+    };
+    if let Err(why) = result {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
+}
+/// The calls that unblock others: stopping a turn, answering a question, cancelling a sign-in. They have permits of
+/// their own, so slow calls holding every shared permit never keep a stop or a deny waiting.
+const CONTROL: &[&str] = &[
+    "stop",
+    "stopChild",
+    "answer",
+    "device_question_answer",
+    "provider_code_cancel",
+];
+/// The JSON-RPC error code of a call refused because the engine is full; nothing ran, so it may be sent again.
+const BUSY: i64 = -32001;
+
+/// Bounded admission for calls. It never waits: the socket loop that asks keeps reading replies, events, stops and
+/// the parent's EOF however many calls are slow.
+struct Admission {
+    calls: std::sync::Arc<tokio::sync::Semaphore>,
+    control: std::sync::Arc<tokio::sync::Semaphore>,
+}
+impl Admission {
+    fn new() -> Self {
+        Admission {
+            calls: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+            control: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
+        }
+    }
+    /// A permit for `method` now, or the busy reply for call `id`.
+    fn admit(&self, id: u64, method: &str) -> Result<tokio::sync::OwnedSemaphorePermit, Value> {
+        let calls = || self.calls.clone().try_acquire_owned();
+        let permit = if CONTROL.contains(&method) {
+            self.control
+                .clone()
+                .try_acquire_owned()
+                .or_else(|_| calls())
+        } else {
+            calls()
+        };
+        permit.map_err(|_| {
+            json!({"jsonrpc":"2.0","id":id,"error":{"code":BUSY,"message":"Nova is busy. Try again in a moment."}})
+        })
+    }
+}
+fn response(id: u64, result: R<Value>) -> Value {
+    match result {
+        Ok(v) => json!({"jsonrpc":"2.0","id":id,"result":v}),
+        Err(msg) => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":msg}}),
+    }
+}
+/// A text frame's request: its id, method and params. A frame that is none gets a JSON-RPC error to send back, with its
+/// id when it has a number for one (else null, which the parent drops), and the engine reads on.
+fn request(text: &str) -> Result<(u64, String, Value), Value> {
+    let fail = |id: Value, code: i64, message: &str| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}});
+    let mut req: Value =
+        serde_json::from_str(text).map_err(|_| fail(Value::Null, -32700, "Parse error"))?;
+    let id = req["id"]
+        .as_u64()
+        .ok_or_else(|| fail(Value::Null, -32600, "Invalid id"))?;
+    let method = req["method"]
+        .as_str()
+        .ok_or_else(|| fail(json!(id), -32600, "Missing method"))?
+        .to_owned();
+    Ok((id, method, req["params"].take()))
+}
+async fn run() -> R<()> {
+    let mut parent = BufReader::new(tokio::io::stdin()).lines();
+    let key = parent
+        .next_line()
+        .await
+        .map_err(e)?
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("Missing launcher")?;
+    let bearer = format!("Bearer {key}");
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .map_err(e)?;
+    println!("{}", listener.local_addr().map_err(e)?.port());
+    let connect = async {
+        loop {
+            let (tcp, _) = listener.accept().await.map_err(e)?;
+            tcp.set_nodelay(true).map_err(e)?;
+            #[allow(clippy::result_large_err)]
+            let auth = |req: &Request, res: Response| -> Result<Response, ErrorResponse> {
+                let h = req.headers();
+                if req.uri().path() == "/"
+                    && allowed(
+                        h.get("authorization").and_then(|v| v.to_str().ok()),
+                        h.contains_key("origin"),
+                        &bearer,
+                    )
+                {
+                    Ok(res)
+                } else {
+                    let mut r = ErrorResponse::new(None);
+                    *r.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN;
+                    Err(r)
+                }
+            };
+            if let Ok(Ok(ws)) =
+                tokio::time::timeout(Duration::from_secs(2), accept_hdr_async(tcp, auth)).await
+            {
+                return Ok::<_, String>(ws);
+            }
+        }
+    };
+    let ws = tokio::time::timeout(Duration::from_secs(15), connect)
+        .await
+        .map_err(e)??;
+    drop(listener);
+    let app = tokio::task::spawn_blocking(|| {
+        let paths = boot::Paths::app()?;
+        let real = paths.guard_id.is_some();
+        let b = boot::boot_with(
+            paths,
+            None,
+            boot::app_peers(),
+            real && seq_shell::account::signed_in(),
+        )
+        .map_err(e)?;
+        boot::start_services(&b, real);
+        Ok::<_, String>(b)
+    })
+    .await
+    .map_err(e)??;
+    let (mut send, mut receive) = ws.split();
+    // Drop the receiver first so a blocked PTY reader can always finish.
+    let (tx, receiver) = tokio::sync::mpsc::channel::<Value>(128);
+    let terminals = terminal::Terminals::start(app.api.clone(), tx.clone())?;
+    let mut rx = receiver;
+    let login = rpc::CodeLogin::default();
+    let connect = connect::Client::default();
+    connect::monitor(&app.api);
+    let admission = Admission::new();
+    loop {
+        // In this order: a call's reply waits for the events it emitted, so a turn's events land before its answer.
+        let out = tokio::select! {
+            biased;
+            _=parent.next_line()=>break,
+            Ok((topic,payload))=app.events.recv()=>json!({"jsonrpc":"2.0","method":"event","params":{"topic":topic,"payload":payload}}),
+            Some(reply)=rx.recv()=>reply,
+            packet=receive.next()=>{
+                let Some(Ok(frame))=packet else{break};
+                if frame.is_close(){break}
+                if !frame.is_text(){continue}
+                let (id,method,params)=match request(frame.to_text().unwrap_or_default()) {
+                    Ok(req)=>req,
+                    Err(reply)=>{
+                        send.send(Message::Text(reply.to_string().into())).await.map_err(e)?;
+                        continue;
+                    }
+                };
+                if method.starts_with("terminal.") {
+                    if let Err(msg)=terminals.submit(id,method,params) {
+                        send.send(Message::Text(response(id,Err(msg)).to_string().into())).await.map_err(e)?;
+                    }
+                    continue;
+                }
+                let login=login.clone();
+                let connect=connect.clone();
+                let tx=tx.clone();
+                let api=app.api.clone();
+                let permit=match admission.admit(id,&method) {
+                    Ok(permit)=>permit,
+                    Err(busy)=>{
+                        send.send(Message::Text(busy.to_string().into())).await.map_err(e)?;
+                        continue;
+                    }
+                };
+                tokio::spawn(async move{
+                    let result=tokio::task::spawn_blocking(move||rpc::dispatch(&api,login,connect,&method,params)).await.unwrap_or_else(|_|Err("Command failed".into()));
+                    drop(permit);
+                    let _=tx.send(response(id,result)).await;
+                });
+                continue
+            }
+        };
+        send.send(Message::Text(out.to_string().into()))
+            .await
+            .map_err(e)?;
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ipc_requires_credential_and_no_web_origin() {
+        let nonce = getrandom::u64().unwrap().to_string();
+        assert!(super::allowed(Some(&nonce), false, &nonce));
+        assert!(!super::allowed(None, false, &nonce));
+        assert!(!super::allowed(Some(""), false, &nonce));
+        assert!(!super::allowed(Some(&nonce), true, &nonce));
+    }
+    /// A frame that is no request is answered, with its id when it has one; the engine reads on.
+    #[test]
+    fn a_frame_that_is_no_request_gets_an_error_back() {
+        use serde_json::json;
+        let error = |text: &str| super::request(text).unwrap_err();
+        for (text, id, code) in [
+            ("not json", json!(null), -32700),
+            (r#"{"method":"home"}"#, json!(null), -32600),
+            (r#"{"id":-1,"method":"home"}"#, json!(null), -32600),
+            (r#"{"id":7}"#, json!(7), -32600),
+        ] {
+            let reply = error(text);
+            assert_eq!(
+                (&reply["id"], &reply["error"]["code"]),
+                (&id, &json!(code)),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            super::request(r#"{"id":3,"method":"home","params":{"a":1}}"#).unwrap(),
+            (3, "home".to_owned(), json!({"a":1}))
+        );
+    }
+    /// Slow calls holding every shared permit get a stop, a deny and the rest of the control calls through; another
+    /// call is answered busy at once, never queued in front of the loop. A freed permit admits calls again.
+    #[test]
+    fn a_full_engine_answers_busy_and_still_admits_control_calls() {
+        use serde_json::json;
+        let a = super::Admission::new();
+        let mut slow: Vec<_> = (0..16).map(|n| a.admit(n, "send").unwrap()).collect();
+        let busy = a.admit(17, "send").unwrap_err();
+        assert_eq!(
+            (&busy["id"], &busy["error"]["code"]),
+            (&json!(17), &json!(super::BUSY))
+        );
+        let control: Vec<_> = super::CONTROL
+            .iter()
+            .cycle()
+            .take(8)
+            .map(|m| a.admit(1, m).expect(m))
+            .collect();
+        assert!(
+            a.admit(18, "stop").is_err(),
+            "control permits are bounded too"
+        );
+        drop(control);
+        assert!(a.admit(19, "answer").is_ok());
+        slow.pop();
+        assert!(a.admit(20, "send").is_ok());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn headless_connect_waits_for_an_admitted_bound_identity() {
+    let mut replies = std::collections::VecDeque::from([
+        ("connect.status", json!({"signed_in":false})),
+        (
+            "connect.signin_start",
+            json!({"verification_uri":"https://github.com/login/device","user_code":"ABCD-EFGH","interval":5}),
+        ),
+        ("connect.signin_poll", json!({"pending":true,"interval":10})),
+        (
+            "connect.signin_poll",
+            json!({"pending":false,"status":{"signed_in":true,"bound":false,"machine":{"state":"Pending","fingerprint":"3f2a 9c01 77de 0b4e 51aa c2f0"}}}),
+        ),
+        (
+            "connect.status",
+            json!({"signed_in":true,"bound":true,"machine":{"state":"Active","fingerprint":"3f2a 9c01 77de 0b4e 51aa c2f0"}}),
+        ),
+    ]);
+    let mut out = Vec::new();
+    let mut waits = Vec::new();
+    connect::enroll(
+        |method, _| {
+            let (want, response) = replies.pop_front().unwrap();
+            assert_eq!(method, want);
+            Ok(response)
+        },
+        |n| waits.push(n),
+        &mut out,
+    )
+    .unwrap();
+    assert!(replies.is_empty());
+    assert_eq!(waits, [5, 10, 2]);
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.contains("https://github.com/login/device")
+            && text.contains("ABCD-EFGH")
+            && text.contains("Verification code: 3f2a 9c01 77de 0b4e 51aa c2f0\n")
+            && text.contains("type this code on a computer this account already trusts"),
+        "{text}"
+    );
+    for state in ["Revoked", "Active"] {
+        assert!(connect::enroll(|_,_|Ok(json!({"signed_in":true,"bound":false,"machine":{"state":state,"fingerprint":"3f2a 9c01 77de 0b4e 51aa c2f0"}})),|_|panic!(),&mut Vec::new()).is_err());
+    }
+}

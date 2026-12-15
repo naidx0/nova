@@ -14,7 +14,8 @@ use agent_client_protocol::schema::v1::{
     PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionConfigOption, SessionConfigOptionCategory,
     SessionConfigOptionValue, SessionConfigSelectOption, SessionConfigSelectOptions, SessionId,
-    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, TextContent, ToolCallStatus,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest,
+    TextContent, ToolCallStatus,
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo};
@@ -30,6 +31,16 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 /// How long an agent's stderr may take to close before its tail is read anyway: an agent that died closes it at once.
 const TAIL_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How long steer waits for a cancelled prompt to settle before prompting again. Override with
+/// `SEQ_ACP_CANCEL_DRAIN_MS` (milliseconds) so a regression can force the timeout path quickly.
+fn cancel_drain_wait() -> std::time::Duration {
+    std::env::var("SEQ_ACP_CANCEL_DRAIN_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map(std::time::Duration::from_millis)
+        .unwrap_or(std::time::Duration::from_secs(10))
+}
 
 /// Answers a permission or elicitation ask: `Some((decision, message))` is a normal reply (with optional deny
 /// reason in `_meta`, #1243); `None` cancels it when the turn is cancelled or steered (ACP `Cancelled`).
@@ -281,16 +292,76 @@ fn resolve_asks(
     out
 }
 
-/// Set the asks in `wanted` over the wire: each kind's select must list the value, else the ask is
-/// skipped rather than guessed. Returns the session's model name: the applied one, or the agent's
-/// own current model when no model was asked for.
+/// The current SDK drops the older session model list. Keep just that extension alongside its typed answer.
+async fn open_session<R: agent_client_protocol::JsonRpcRequest>(
+    conn: &ConnectionTo<Agent>,
+    request: R,
+) -> std::result::Result<(R::Response, serde_json::Value), agent_client_protocol::Error> {
+    use agent_client_protocol::JsonRpcResponse;
+    let mut answer = conn
+        .send_request(request.to_untyped_message()?)
+        .block_task()
+        .await?;
+    let models = answer
+        .get_mut("models")
+        .map(serde_json::Value::take)
+        .unwrap_or_default();
+    Ok((R::Response::from_value(request.method(), answer)?, models))
+}
+
+async fn legacy_model(
+    conn: &ConnectionTo<Agent>,
+    session: &SessionId,
+    models: &serde_json::Value,
+    wanted: &[(String, String)],
+) -> Result<String> {
+    let current = models["currentModelId"].as_str();
+    let requested = wanted
+        .iter()
+        .find(|(k, _)| k == "model")
+        .map(|(_, v)| v.as_str());
+    let Some(id) = requested.or(current) else {
+        return Ok(String::new());
+    };
+    let Some(model) = crate::models::parse_acp_models(models)
+        .into_iter()
+        .find(|m| m.id == id)
+    else {
+        if requested.is_some() {
+            return Err(Error::Protocol(
+                "The agent no longer offers the selected model.".into(),
+            ));
+        }
+        return Ok(String::new());
+    };
+    if current != Some(id) {
+        let req = agent_client_protocol::UntypedMessage::new(
+            "session/set_model",
+            serde_json::json!({"sessionId": session, "modelId": id}),
+        )
+        .map_err(|e| Error::Protocol(e.to_string()))?;
+        conn.send_request(req)
+            .block_task()
+            .await
+            .map_err(|_| Error::Protocol("The agent refused the selected model.".into()))?;
+    }
+    Ok(model.name)
+}
+
+/// A listed model must be confirmed before sending. Effort is optional on agents with limited levels.
 async fn apply_options(
     conn: &ConnectionTo<Agent>,
     session: &SessionId,
     options: &[SessionConfigOption],
+    models: &serde_json::Value,
     wanted: &[(String, String)],
-) -> String {
-    let mut model = String::new();
+) -> Result<String> {
+    let mut model =
+        if models["availableModels"].is_array() && config_for(options, "model").is_none() {
+            legacy_model(conn, session, models, wanted).await?
+        } else {
+            String::new()
+        };
     for (kind, value) in &resolve_asks(options, wanted) {
         let Some(o) = config_for(options, kind) else {
             continue;
@@ -298,13 +369,22 @@ async fn apply_options(
         let hit = select_options(o)
             .into_iter()
             .find(|s| s.value.to_string() == *value || s.name.eq_ignore_ascii_case(value));
-        let Some(hit) = hit else { continue };
+        let Some(hit) = hit else {
+            if kind == "model" {
+                return Err(Error::Protocol(
+                    "The agent no longer offers the selected model.".into(),
+                ));
+            }
+            continue;
+        };
         let req = SetSessionConfigOptionRequest::new(
             session.clone(),
             o.id.clone(),
             SessionConfigOptionValue::value_id(hit.value.clone()),
         );
-        if conn.send_request(req).block_task().await.is_ok() && kind == "model" {
+        let answer = conn.send_request(req).block_task().await;
+        if kind == "model" {
+            answer.map_err(|_| Error::Protocol("The agent refused the selected model.".into()))?;
             model = hit.name.clone();
         }
     }
@@ -322,7 +402,7 @@ async fn apply_options(
             })
             .unwrap_or_default();
     }
-    model
+    Ok(model)
 }
 
 /// A prompt in flight: it settles into `rx` when the agent answers, and its end is not announced when `quiet` was set (a
@@ -758,7 +838,7 @@ pub struct Mapper {
     /// A call's file changes (its `diff` content) until it ends: a later update with a status alone settles them.
     diffs: HashMap<String, Vec<FileEdit>>,
     /// A call's output so far (the text of its `content`) until it ends.
-    outputs: HashMap<String, String>,
+    outputs: HashMap<String, ToolOutput>,
     /// The calls that are commands: of kind `execute`, or showing a terminal.
     commands: std::collections::HashSet<String>,
     /// The session's modes by id, with the name its answer listed them by.
@@ -769,6 +849,26 @@ pub struct Mapper {
     tools: HashMap<String, sequence_core::StepTool>,
     /// The session the calls in `tools` belong to: call ids are a session's own.
     session: String,
+}
+
+// ACP status-only updates refer to the previous content. Keep its bounded display and proof,
+// so repeating a status neither retains the entire command log nor hashes and redacts it again.
+struct ToolOutput {
+    hash: String,
+    bytes: u64,
+    preview: String,
+    error: String,
+}
+
+impl ToolOutput {
+    fn new(text: &str) -> Self {
+        Self {
+            hash: sequence_core::proof::sha256_hex(text.as_bytes()),
+            bytes: text.len() as u64,
+            preview: sequence_core::proof::keep_output(text),
+            error: sequence_core::event::first_error_line(text),
+        }
+    }
 }
 
 /// One file a call changed, as its edit step says it.
@@ -839,12 +939,16 @@ impl Mapper {
     /// name only from the server the call named at its start.
     fn recall(
         &self,
+        session: &str,
         id: &str,
     ) -> (
         Option<String>,
         Option<serde_json::Value>,
         Option<sequence_core::StepTool>,
     ) {
+        if session != self.session {
+            return (None, None, None);
+        }
         (
             self.titles.get(id).filter(|t| !t.is_empty()).cloned(),
             self.inputs.get(id).cloned(),
@@ -867,12 +971,28 @@ impl Mapper {
             SessionUpdate::ToolCall(_) | SessionUpdate::ToolCallUpdate(_) => {
                 if self.session != session {
                     self.session = session.to_string();
+                    self.calls.clear();
+                    self.titles.clear();
+                    self.inputs.clear();
+                    self.commands.clear();
+                    self.diffs.clear();
+                    self.outputs.clear();
                     self.tools.clear();
                 }
                 self.tool_events(u)
             }
             _ => self.map(u).into_iter().collect(),
         }
+    }
+
+    fn forget_call(&mut self, id: &str) {
+        self.calls.remove(id);
+        self.titles.remove(id);
+        self.inputs.remove(id);
+        self.commands.remove(id);
+        self.diffs.remove(id);
+        self.outputs.remove(id);
+        self.tools.remove(id);
     }
 
     fn tool_events(&mut self, u: &SessionUpdate) -> Vec<AgentEvent> {
@@ -892,6 +1012,9 @@ impl Mapper {
             ),
             _ => return vec![],
         };
+        if matches!(u, SessionUpdate::ToolCall(_)) {
+            self.forget_call(&id);
+        }
         if kind == Some(ToolKind::Execute) {
             self.commands.insert(id.clone());
         }
@@ -912,11 +1035,15 @@ impl Mapper {
                     _ => {}
                 }
             }
-            if !edits.is_empty() {
+            if edits.is_empty() {
+                self.diffs.remove(&id);
+            } else {
                 self.diffs.insert(id.clone(), edits);
             }
-            if !text.is_empty() {
-                self.outputs.insert(id.clone(), text);
+            if text.is_empty() {
+                self.outputs.remove(&id);
+            } else {
+                self.outputs.insert(id.clone(), ToolOutput::new(&text));
             }
         }
         let ev = self.map(u);
@@ -972,21 +1099,19 @@ impl Mapper {
                 if *kind == sequence_core::StepKind::Tool && self.commands.contains(&id) {
                     *kind = sequence_core::StepKind::Term;
                 }
-                if let Some(text) = self.outputs.get(&id) {
-                    *output_hash = Some(sequence_core::proof::sha256_hex(text.as_bytes()));
-                    *output = Some(sequence_core::proof::keep_output(text));
-                    *output_bytes = Some(text.len() as u64);
+                if let Some(saved) = self.outputs.get(&id) {
+                    *output_hash = Some(saved.hash.clone());
+                    *output = Some(saved.preview.clone());
+                    *output_bytes = Some(saved.bytes);
                     if *status == sequence_core::StepStatus::Failed {
-                        *detail = Some(sequence_core::event::first_error_line(text));
+                        *detail = Some(saved.error.clone());
                     }
                 }
             }
             vec![ev]
         };
         if ended {
-            self.diffs.remove(&id);
-            self.outputs.remove(&id);
-            self.tools.remove(&id);
+            self.forget_call(&id);
         }
         out
     }
@@ -1504,6 +1629,9 @@ impl AcpSession {
         // `session/set_config_option` once its session/new answer names its options.
         let wanted = wanted_options(&spec.args);
         spec.args.retain(|a| !a.starts_with(ACP_MARK));
+        // The person's pick of the agent's own modes (`modes::apply`), set by `session/set_mode` once its answer lists it.
+        let want_mode = spec.permission_mode.clone().filter(|_| !spec.asks);
+        let mode_provider = spec.account.provider.clone();
         let who = spec
             .program
             .file_stem()
@@ -1548,6 +1676,11 @@ impl AcpSession {
         let ptail = tail.clone();
         let counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let (ecounter, eanswers, eatx) = (counter.clone(), answers.clone(), tx.clone());
+        // Set for the whole cancel-drain (and past a drain timeout until the cancelled prompt
+        // settles): late asks from that turn are Cancelled with no Approval event. ACP agents are
+        // sequential, so the steered prompt cannot ask until the cancelled one returns.
+        let mute_asks = Arc::new(AtomicBool::new(false));
+        let (pmute, emute, cmute) = (mute_asks.clone(), mute_asks.clone(), mute_asks);
         let mapper = Arc::new(Mutex::new(Mapper::with_servers(
             spec.mcp_servers
                 .iter()
@@ -1584,6 +1717,12 @@ impl AcpSession {
                 )
                 .on_receive_request(
                     async move |req: RequestPermissionRequest, responder, _cx| {
+                        if pmute.load(Ordering::SeqCst) {
+                            let _ = responder.respond(RequestPermissionResponse::new(
+                                RequestPermissionOutcome::Cancelled,
+                            ));
+                            return Ok(());
+                        }
                         let n = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let id = format!("acp-perm-{n}");
                         let label = req
@@ -1598,10 +1737,11 @@ impl AcpSession {
                             .kind
                             .map(|k| format!("{k:?}").to_lowercase())
                             .unwrap_or_default();
-                        let (known_title, known_input, bound) = permission_mapper
-                            .lock()
-                            .unwrap()
-                            .recall(&req.tool_call.tool_call_id.to_string());
+                        let (known_title, known_input, bound) =
+                            permission_mapper.lock().unwrap().recall(
+                                &req.session_id.to_string(),
+                                &req.tool_call.tool_call_id.to_string(),
+                            );
                         let fields = req.tool_call.fields;
                         let mut input = fields
                             .raw_input
@@ -1684,6 +1824,10 @@ impl AcpSession {
                                 let _ = responder.respond(r);
                             }
                         };
+                        if emute.load(Ordering::SeqCst) {
+                            respond(serde_json::json!({"action": "decline"}));
+                            return Ok(());
+                        }
                         let Some(fields) = elicited(&params) else {
                             respond(serde_json::json!({"action": "decline"}));
                             return Ok(());
@@ -1742,38 +1886,38 @@ impl AcpSession {
                                     )));
                                     return Ok(());
                                 }
-                                Some(id) => conn
-                                    .send_request(
-                                        LoadSessionRequest::new(id.clone(), cwd.clone())
-                                            .mcp_servers(mcp),
+                                Some(id) => open_session(
+                                    &conn,
+                                    LoadSessionRequest::new(id.clone(), cwd.clone())
+                                        .mcp_servers(mcp),
+                                )
+                                .await
+                                .map(|(r, models)| {
+                                    (
+                                        SessionId::new(id),
+                                        r.config_options.unwrap_or_default(),
+                                        r.modes,
+                                        models,
                                     )
-                                    .block_task()
-                                    .await
-                                    .map(|r| {
-                                        (
-                                            SessionId::new(id),
-                                            r.config_options.unwrap_or_default(),
-                                            r.modes,
-                                        )
-                                    }),
-                                None => conn
-                                    .send_request(
-                                        NewSessionRequest::new(cwd.clone()).mcp_servers(mcp),
+                                }),
+                                None => open_session(
+                                    &conn,
+                                    NewSessionRequest::new(cwd.clone()).mcp_servers(mcp),
+                                )
+                                .await
+                                .map(|(s, models)| {
+                                    (
+                                        s.session_id,
+                                        s.config_options.unwrap_or_default(),
+                                        s.modes,
+                                        models,
                                     )
-                                    .block_task()
-                                    .await
-                                    .map(|s| {
-                                        (
-                                            s.session_id,
-                                            s.config_options.unwrap_or_default(),
-                                            s.modes,
-                                        )
-                                    }),
+                                }),
                             }
                         }
                         Err(e) => Err(e),
                     };
-                    let (mut session, options, modes) = match new {
+                    let (mut session, options, modes, models) = match new {
                         Ok(s) => {
                             note_auth(&auth_program, &auth_account, false);
                             s
@@ -1794,7 +1938,14 @@ impl AcpSession {
                         }
                     };
                     *csid.lock().unwrap() = Some(session.to_string());
-                    let model = apply_options(&conn, &session, &options, &wanted).await;
+                    let model =
+                        match apply_options(&conn, &session, &options, &models, &wanted).await {
+                            Ok(name) => name,
+                            Err(e) => {
+                                let _ = ready_tx.send(Err(e));
+                                return Ok(());
+                            }
+                        };
                     let _ = tx
                         .send(AgentEvent::Session {
                             session_id: session.to_string(),
@@ -1802,7 +1953,26 @@ impl AcpSession {
                         })
                         .await;
                     if let Some(m) = modes {
-                        let ev = start_mapper.lock().unwrap().start_mode(&m);
+                        let listed: Vec<_> = m
+                            .available_modes
+                            .iter()
+                            .map(|x| (x.id.to_string(), x.name.clone(), x.description.clone()))
+                            .collect();
+                        crate::modes::remember_advertised(
+                            &mode_provider,
+                            &listed,
+                            &m.current_mode_id.to_string(),
+                        );
+                        let mut ev = start_mapper.lock().unwrap().start_mode(&m);
+                        if let Some(id) = want_mode
+                            .as_deref()
+                            .filter(|w| listed.iter().any(|(id, _, _)| id == w))
+                        {
+                            let req = SetSessionModeRequest::new(session.clone(), id.to_string());
+                            if conn.send_request(req).block_task().await.is_ok() {
+                                ev = start_mapper.lock().unwrap().mode(id.to_string());
+                            }
+                        }
                         let _ = tx.send(ev).await;
                     }
                     let _ = ready_tx.send(Ok(()));
@@ -1822,17 +1992,28 @@ impl AcpSession {
                             Cmd::Steer(text) => {
                                 // Silence the cancelled turn before unblocking its pending asks so its end never
                                 // races into the steered turn, wait (a bounded while) for it to settle, then prompt.
+                                // Mute asks for the whole drain; if the wait times out, keep muting until the
+                                // orphaned prompt settles so a late permission cannot surface on the new turn.
                                 if let Some(old) = inflight.take() {
                                     old.quiet.store(true, Ordering::SeqCst);
+                                    cmute.store(true, Ordering::SeqCst);
                                     cancel_pending(&canswers, &tx).await;
                                     let _ = conn.send_notification(CancelNotification::new(
                                         session.clone(),
                                     ));
-                                    let _ = tokio::time::timeout(
-                                        std::time::Duration::from_secs(10),
-                                        old.rx,
-                                    )
-                                    .await;
+                                    let mut settled = old.rx;
+                                    match tokio::time::timeout(cancel_drain_wait(), &mut settled)
+                                        .await
+                                    {
+                                        Ok(_) => cmute.store(false, Ordering::SeqCst),
+                                        Err(_) => {
+                                            let mute = cmute.clone();
+                                            tokio::spawn(async move {
+                                                let _ = settled.await;
+                                                mute.store(false, Ordering::SeqCst);
+                                            });
+                                        }
+                                    }
                                 } else {
                                     cancel_pending(&canswers, &tx).await;
                                 }
@@ -2929,6 +3110,74 @@ mod tests {
     /// Dropped before: a command's output (the text of its call's content) is kept on its step as Codex's is, its hash
     /// for the proof record, and a failed one says why. A call of kind `execute`, or one showing a terminal, is a
     /// command. A terminal is the client's, and Nova offers none, so no output is made up for it.
+    #[test]
+    fn acp_call_reuse_never_inherits_input_or_output() {
+        let mut m = Mapper::default();
+        let start = up(
+            json!({"sessionUpdate":"tool_call","toolCallId":"x","title":"Run","kind":"execute","rawInput":{"command":"echo hello"},"content":[{"type":"content","content":{"type":"text","text":"hello"}}]}),
+        );
+        let next = up(
+            json!({"sessionUpdate":"tool_call","toolCallId":"x","title":"Lookup","status":"pending"}),
+        );
+        let done =
+            up(json!({"sessionUpdate":"tool_call_update","toolCallId":"x","status":"completed"}));
+        m.events("a", &start);
+        assert!(m.recall("a", "x").1.is_some());
+        assert_eq!(m.recall("b", "x"), (None, None, None));
+        for session in ["a", "b"] {
+            let rows = m.events(session, &next);
+            assert_eq!(m.recall(session, "x").1, None);
+            assert!(matches!(
+                rows.as_slice(),
+                [AgentEvent::Step { output: None, .. }]
+            ));
+            assert!(!m.commands.contains("x"));
+            m.events(session, &start);
+        }
+        m.events("b", &done);
+        assert_eq!(m.recall("b", "x"), (None, None, None));
+        assert!(m.calls.is_empty() && m.commands.is_empty());
+        m.events("a", &start);
+        let rows = m.events("c", &done);
+        assert!(matches!(
+            rows.as_slice(),
+            [AgentEvent::Step { output: None, .. }]
+        ));
+    }
+
+    #[test]
+    fn acp_status_burst_preserves_proof_and_replacement_clears_it() {
+        let mut m = Mapper::default();
+        let text = "x".repeat(128 * 1024);
+        let hash = sequence_core::proof::sha256_hex(text.as_bytes());
+        let start = up(
+            json!({"sessionUpdate":"tool_call","toolCallId":"x","title":"Lookup","content":[{"type":"content","content":{"type":"text","text":text}}]}),
+        );
+        m.events("a", &start);
+        let tick =
+            up(json!({"sessionUpdate":"tool_call_update","toolCallId":"x","status":"in_progress"}));
+        let start = std::time::Instant::now();
+        for _ in 0..64 {
+            let events = m.events("a", &tick);
+            assert!(
+                matches!(events.as_slice(), [AgentEvent::Step {output:Some(out),output_hash:Some(h),output_bytes:Some(131072),..}] if h == &hash && out.len() <= sequence_core::proof::OUTPUT_MAX)
+            );
+        }
+        eprintln!("ACP 64 status updates for 128 KiB in {:?}", start.elapsed());
+        let empty = up(
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"x","content":[],"status":"completed"}),
+        );
+        assert!(matches!(
+            m.events("a", &empty).as_slice(),
+            [AgentEvent::Step {
+                output: None,
+                output_hash: None,
+                output_bytes: None,
+                ..
+            }]
+        ));
+    }
+
     #[test]
     fn a_commands_output_is_kept_on_its_step() {
         let mut m = Mapper::default();

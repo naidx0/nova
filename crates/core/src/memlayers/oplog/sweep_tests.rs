@@ -88,3 +88,33 @@ fn a_backlog_sweep_costs_a_fixed_number_of_steps_a_row() {
 /// Steps a row the backlog sweep may take: between the batched sweep's 218 and the per-row sweep's 303 it replaced (the
 /// test above, run on each).
 const CEILING: u64 = 260;
+
+/// Reading the vector would itself flush the reply and hide a missed wake on an idle link.
+#[test]
+fn a_finished_run_offers_its_reply_without_a_second_prompt() {
+    use crate::AgentEvent;
+    let mut s = Store::memory_db().unwrap();
+    let t = s.create_thread("Scout", "claude", None).unwrap();
+    let device = s.mem_device().unwrap();
+    s.add_run_message("r", t, "user", "text", "plan").unwrap();
+    let after = s.mem_vector().unwrap()[&device];
+    let heard = std::sync::Arc::new(AtomicUsize::new(0));
+    let h = heard.clone();
+    s.on_mem_ops(move || {
+        h.fetch_add(1, SeqCst);
+    })
+    .unwrap();
+    s.add_run_text_events("r", t, &["ship ".into(), "first".into()])
+        .unwrap();
+    assert_eq!(heard.load(SeqCst), 0, "no partial reply");
+    let done = AgentEvent::Done {
+        summary: "ok".into(),
+    };
+    s.record_run_event_id("r", t, "claude", "d0", &done)
+        .unwrap();
+    assert_eq!(heard.load(SeqCst), 1, "the reply woke the link");
+    let ops = s.mem_ops_since(&device, after).unwrap();
+    assert_eq!(ops.len(), 2, "one complete reply and its end");
+    assert!(ops[0].body.contains("ship first"));
+    assert!(ops[1].body.contains("done"));
+}

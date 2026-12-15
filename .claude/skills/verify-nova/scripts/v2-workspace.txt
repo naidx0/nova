@@ -1,0 +1,151 @@
+# v2-workspace: the workspace journeys in the live workbench (NovaV2), on a fresh profile with the fake CLIs, in order:
+# 1. a new thread from the cockpit with no project (the default folder); 2. a plain folder opened through Open a
+# folder; 3. a second folder, both side by side in the sidebar by project; 4. a repository cloned from a local bare
+# repository with the Clone sheet, its progress to the end, then a thread in the clone on its current branch; 5. a new
+# thread in a worktree of the clone; 6. Command Center's Control, Fleet (Machines) and Usage. The fake gh answers the
+# PRs snapshot, but Command Center has no GitHub and PRs tab yet (the engineering spec's Phase 4 gap), so none is shot.
+# $FIXTURE is made by the helper in the run's temp: notes/ and drafts/ (plain folders), atlas.git (a bare repository
+# whose commit carries the fake gh's rows) and code/ (where the clone lands). No network. The helper's git holds a
+# clone for 3 s, so the sheet's Cloning step is drawn. Each `wait v2-section-<n>` names a section that is new.
+workbench
+connect claude
+theme light
+wait v2-new
+wait 800
+shot 01-cockpit-light
+theme dark
+wait 600
+shot 01-cockpit-dark
+theme light
+# 1. No project: the thread works in the person's default folder.
+click v2-input
+type Say hello from the default folder
+click v2-go
+wait v2-reading
+wait 6000
+shot 01-thread-default-light
+theme dark
+wait 600
+shot 01-thread-default-dark
+theme light
+# 2. Open a folder.
+click v2-new-thread
+wait v2-new
+click v2-setup-project
+wait v2-project-menu
+wait 600
+shot 02-project-menu-light
+theme dark
+wait 600
+shot 02-project-menu-dark
+theme light
+pick folder $FIXTURE/notes
+click v2-project-open
+wait v2-section-1
+wait 800
+shot 02-notes-linked-light
+theme dark
+wait 600
+shot 02-notes-linked-dark
+theme light
+# 3. A second project: both side by side, grouped by project.
+click v2-setup-project
+wait v2-project-menu
+pick folder $FIXTURE/drafts
+click v2-project-open
+wait v2-section-2
+wait 800
+shot 03-two-projects-light
+theme dark
+wait 600
+shot 03-two-projects-dark
+theme light
+# 4. Clone a repository from the local bare repository into code/.
+click v2-setup-project
+wait v2-project-menu
+click v2-project-clone
+wait v2-clone
+wait 600
+shot 04-clone-card-light
+theme dark
+wait 600
+shot 04-clone-card-dark
+theme light
+pick folder $FIXTURE/code
+click v2-clone-change
+click v2-clone-source
+type $FIXTURE/atlas.git
+wait 600
+shot 04-clone-typed-light
+click v2-clone-go
+wait v2-clone-working
+wait 600
+shot 04-clone-working-light
+theme dark
+wait 500
+shot 04-clone-working-dark
+theme light
+wait v2-section-3
+wait 1500
+shot 04-cloned-light
+theme dark
+wait 600
+shot 04-cloned-dark
+theme light
+# A thread in the clone, on its current branch.
+click v2-setup-worktree
+wait 600
+shot 04-current-branch-light
+click v2-input
+type Say hello from the clone
+click v2-go
+wait v2-reading
+wait 6000
+shot 04-thread-in-clone-light
+theme dark
+wait 600
+shot 04-thread-in-clone-dark
+theme light
+# 5. A new thread in a worktree of the clone.
+click v2-new-thread
+wait v2-new
+click v2-setup-worktree
+wait 600
+shot 05-new-worktree-light
+theme dark
+wait 600
+shot 05-new-worktree-dark
+theme light
+click v2-input
+type Say hello from the worktree
+click v2-go
+wait v2-reading
+wait 6000
+shot 05-thread-in-worktree-light
+theme dark
+wait 600
+shot 05-thread-in-worktree-dark
+theme light
+# 6. Command Center: Control, Machines (the fleet) and Usage (the fake Claude's transcript lines).
+click rail-command-center
+wait cc-tab-control
+wait 3000
+shot 06-cc-control-light
+theme dark
+wait 600
+shot 06-cc-control-dark
+theme light
+click cc-tab-machines
+wait 1500
+shot 06-cc-fleet-light
+theme dark
+wait 600
+shot 06-cc-fleet-dark
+theme light
+click cc-tab-usage
+wait 1500
+shot 06-cc-usage-light
+theme dark
+wait 600
+shot 06-cc-usage-dark
+quit

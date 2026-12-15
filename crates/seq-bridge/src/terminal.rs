@@ -1,0 +1,430 @@
+//! One owner per socket serializes PTY operations. A blocked paste never holds up resize or close.
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use seq_shell::{e, Api, R};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    sync::{mpsc, Arc},
+    thread,
+    time::Duration,
+};
+use tokio::sync::mpsc::Sender;
+
+struct Session {
+    child: Box<dyn Child + Send + Sync>,
+    master: Box<dyn MasterPty + Send>,
+    input: mpsc::SyncSender<String>,
+    /// Closed last: whatever the shell started and the pseudoconsole closing did not end, detached or not, ends here.
+    #[cfg(windows)]
+    _job: job::Job,
+}
+
+/// Windows: the shell and everything it starts in a job that ends them all when its handle closes, when the terminal
+/// closes or the bridge exits, however it exits.
+#[cfg(windows)]
+mod job {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    pub struct Job(HANDLE);
+
+    // The handle is only passed to the job functions, which any thread may call.
+    unsafe impl Send for Job {}
+
+    impl Job {
+        /// A kill-on-close job holding `process`. The shell is put in it as it starts, before it reads a keystroke,
+        /// so everything it starts is inside.
+        pub fn holding(process: std::os::windows::io::RawHandle) -> windows::core::Result<Job> {
+            let job = Job(unsafe { CreateJobObjectW(None, None)? });
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            unsafe {
+                SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as _,
+                    std::mem::size_of_val(&info) as u32,
+                )?;
+                AssignProcessToJobObject(job.0, HANDLE(process))?;
+            }
+            Ok(job)
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn size(p: &Value) -> R<PtySize> {
+    let dim = |name: &str| {
+        p[name]
+            .as_u64()
+            .filter(|n| (1..=1000).contains(n))
+            .map(|n| n as u16)
+            .ok_or("Invalid terminal size")
+    };
+    Ok(PtySize {
+        rows: dim("rows")?,
+        cols: dim("cols")?,
+        ..Default::default()
+    })
+}
+
+fn stream(mut reader: impl Read, id: &str, tx: Sender<Value>) {
+    let event = |topic: &str, data: &str| {
+        tx.blocking_send(json!({
+        "jsonrpc":"2.0","method":"event","params":{"topic":topic,"payload":{"id":id,"data":data}}
+    })).is_ok()
+    };
+    let mut buf = [0; 16384];
+    let mut carry = 0;
+    loop {
+        let n = match reader.read(&mut buf[carry..]) {
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Ok(n) => n,
+            Err(_) => 0,
+        };
+        let end = carry + n;
+        // An incomplete UTF-8 sequence can span consecutive PTY reads.
+        let mut used = end;
+        if n > 0 {
+            let mut at = end.saturating_sub(4);
+            while at < end && buf[at] & 0xc0 == 0x80 {
+                at += 1;
+            }
+            if let Err(err) = std::str::from_utf8(&buf[at..end]) {
+                if err.error_len().is_none() {
+                    used = at + err.valid_up_to();
+                }
+            }
+        }
+        if used > 0 && !event("terminal://data", &String::from_utf8_lossy(&buf[..used])) {
+            return;
+        }
+        if n == 0 {
+            break;
+        }
+        buf.copy_within(used..end, 0);
+        carry = end - used;
+    }
+    event("terminal://exit", "");
+}
+
+fn open(api: &Api, p: &Value, id: String, tx: Sender<Value>) -> R<Session> {
+    let root = crate::files::folder(api, p)?;
+    if !root.is_absolute() || !root.is_dir() {
+        return Err("Project folder unavailable".into());
+    }
+    spawn(&root, size(p)?, id, tx)
+}
+
+/// The person's shell in `root` under a pseudoterminal of `size`, its output streamed as `id`'s events.
+fn spawn(root: &std::path::Path, size: PtySize, id: String, tx: Sender<Value>) -> R<Session> {
+    let pair = native_pty_system().openpty(size).map_err(e)?;
+    let reader = pair.master.try_clone_reader().map_err(e)?;
+    let mut writer = pair.master.take_writer().map_err(e)?;
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c =
+            CommandBuilder::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()));
+        c.arg("/d");
+        c
+    };
+    #[cfg(unix)]
+    let mut cmd =
+        CommandBuilder::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
+    cmd.cwd(root);
+    cmd.env("TERM", "xterm-256color");
+    let child = pair.slave.spawn_command(cmd).map_err(e)?;
+    #[cfg(windows)]
+    let (child, job) = {
+        let mut child = child;
+        match child.as_raw_handle().map(job::Job::holding) {
+            Some(Ok(job)) => (child, job),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Terminal could not be contained".into());
+            }
+        }
+    };
+    drop(pair.slave);
+    let (input, rx) = mpsc::sync_channel::<String>(32);
+    let session = Session {
+        child,
+        master: pair.master,
+        input,
+        #[cfg(windows)]
+        _job: job,
+    };
+    thread::Builder::new()
+        .spawn(move || stream(reader, &id, tx))
+        .map_err(e)?;
+    thread::Builder::new()
+        .spawn(move || {
+            for data in rx {
+                if writer
+                    .write_all(data.as_bytes())
+                    .and_then(|_| writer.flush())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .map_err(e)?;
+    Ok(session)
+}
+
+fn dispatch(
+    sessions: &mut HashMap<String, Session>,
+    api: &Api,
+    method: &str,
+    p: &Value,
+    tx: &Sender<Value>,
+) -> R<Value> {
+    let id = p["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 80)
+        .ok_or("Invalid terminal id")?;
+    match method {
+        "terminal.open" => {
+            if sessions.contains_key(id) {
+                return Err("Terminal already open".into());
+            }
+            if sessions.len() >= 16 {
+                return Err("Too many terminals".into());
+            }
+            sessions.insert(id.into(), open(api, p, id.into(), tx.clone())?);
+        }
+        "terminal.close" => {
+            sessions.remove(id);
+        }
+        "terminal.resize" => sessions
+            .get(id)
+            .ok_or("Terminal closed")?
+            .master
+            .resize(size(p)?)
+            .map_err(e)?,
+        "terminal.write" => {
+            let data = p["data"]
+                .as_str()
+                .filter(|d| d.len() <= 262144)
+                .ok_or("Invalid terminal input")?;
+            sessions
+                .get(id)
+                .ok_or("Terminal closed")?
+                .input
+                .try_send(data.into())
+                .map_err(|_| "Terminal busy or closed")?;
+        }
+        _ => return Err("Unknown terminal method".into()),
+    }
+    Ok(Value::Null)
+}
+
+pub struct Terminals {
+    requests: Option<mpsc::SyncSender<(u64, String, Value)>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Terminals {
+    pub fn start(api: Arc<Api>, tx: Sender<Value>) -> R<Self> {
+        let (requests, rx) = mpsc::sync_channel::<(u64, String, Value)>(64);
+        let worker = thread::Builder::new()
+            .spawn(move || {
+                let mut sessions = HashMap::<String, Session>::new();
+                while !tx.is_closed() {
+                    let request = if sessions.is_empty() {
+                        match rx.recv() {
+                            Ok(r) => Some(r),
+                            Err(_) => break,
+                        }
+                    } else {
+                        match rx.recv_timeout(Duration::from_millis(100)) {
+                            Ok(r) => Some(r),
+                            Err(mpsc::RecvTimeoutError::Timeout) => None,
+                            Err(_) => break,
+                        }
+                    };
+                    sessions.retain(|_, s| matches!(s.child.try_wait(), Ok(None)));
+                    if let Some((id, method, p)) = request {
+                        let result = dispatch(&mut sessions, &api, &method, &p, &tx);
+                        if tx.blocking_send(crate::response(id, result)).is_err() {
+                            break;
+                        }
+                    }
+                }
+            })
+            .map_err(e)?;
+        Ok(Self {
+            requests: Some(requests),
+            worker: Some(worker),
+        })
+    }
+    pub fn submit(&self, id: u64, method: String, params: Value) -> R<()> {
+        self.requests
+            .as_ref()
+            .ok_or("Terminal closed")?
+            .try_send((id, method, params))
+            .map_err(|_| "Terminal busy or closed".into())
+    }
+}
+
+impl Drop for Terminals {
+    fn drop(&mut self) {
+        self.requests.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Real processes: a terminal's shell starts a command that starts a detached grandchild (no console, like a dev server
+/// that daemonizes), then the terminal closes. Nothing it started may outlive it.
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+    use std::path::PathBuf;
+    use std::time::Instant;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    };
+
+    const DIR_VAR: &str = "SEQ_BRIDGE_PTY_DIR";
+    const ROLE_VAR: &str = "SEQ_BRIDGE_PTY_ROLE";
+    const SLEEPER: &str = "terminal::tests::sleeper";
+    const DETACHED_PROCESS: u32 = 0x8;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    /// Not a test of its own: the processes the real test starts from its terminal. Without the variables it does
+    /// nothing.
+    #[test]
+    fn sleeper() {
+        let (Some(dir), Ok(role)) = (std::env::var_os(DIR_VAR), std::env::var(ROLE_VAR)) else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        if role == "fg" {
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.args([SLEEPER, "--exact", "--nocapture"])
+                .env(ROLE_VAR, "detached")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
+            // Never waited for: this is the orphan under test, and Windows keeps no zombies.
+            #[allow(clippy::zombie_processes)]
+            let _detached = cmd.spawn().unwrap();
+        }
+        let tmp = dir.join(format!("{role}.tmp"));
+        std::fs::write(&tmp, std::process::id().to_string()).unwrap();
+        std::fs::rename(&tmp, dir.join(format!("{role}.pid"))).unwrap();
+        // wait: it must outlive the teardown under test; 60 s bounds a leak if every cleanup fails.
+        thread::sleep(Duration::from_secs(60));
+    }
+
+    /// The processes the test started, ended on drop whatever the test's outcome.
+    struct Held(Vec<(&'static str, HANDLE)>);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            for (_, h) in self.0.drain(..) {
+                unsafe {
+                    let _ = TerminateProcess(h, 1);
+                    let _ = CloseHandle(h);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn closing_a_terminal_ends_its_detached_grandchild() {
+        let dir = std::env::temp_dir().join(format!("seq-bridge-pty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
+        let size = PtySize {
+            rows: 25,
+            cols: 80,
+            ..Default::default()
+        };
+        let session = spawn(&dir, size, "t".into(), tx).unwrap();
+        // The pseudoconsole inherits the cursor: it asks where it is (ESC[6n) and waits, as the app's terminal answers.
+        let answer = session.input.clone();
+        thread::spawn(move || {
+            while let Some(v) = rx.blocking_recv() {
+                if v["params"]["payload"]["data"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("\x1b[6n"))
+                {
+                    let _ = answer.try_send("\x1b[1;1R".into());
+                }
+            }
+        });
+        let exe = std::env::current_exe().unwrap();
+        let line = format!(
+            "set \"{DIR_VAR}={}\"&set \"{ROLE_VAR}=fg\"&\"{}\" {SLEEPER} --exact --nocapture\r",
+            dir.display(),
+            exe.display()
+        );
+        session.input.send(line).unwrap();
+
+        let mut held = Held(vec![]);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        for role in ["fg", "detached"] {
+            let pid = loop {
+                if let Ok(text) = std::fs::read_to_string(dir.join(format!("{role}.pid"))) {
+                    break text.trim().parse::<u32>().unwrap();
+                }
+                assert!(Instant::now() < deadline, "{role} never started");
+                thread::sleep(Duration::from_millis(50));
+            };
+            let access =
+                PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+            let h = unsafe { OpenProcess(access, false, pid) }.unwrap_or_else(|err| {
+                panic!("{role} ({pid}) ended before the terminal closed: {err}")
+            });
+            held.0.push((role, h));
+        }
+
+        drop(session);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let left: Vec<&str> = held
+            .0
+            .iter()
+            .filter(|(_, h)| {
+                let ms = deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis() as u32;
+                unsafe { WaitForSingleObject(*h, ms) != WAIT_OBJECT_0 }
+            })
+            .map(|(role, _)| *role)
+            .collect();
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(left.is_empty(), "outlived their terminal: {left:?}");
+    }
+}

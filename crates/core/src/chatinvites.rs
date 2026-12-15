@@ -167,9 +167,16 @@ impl Store {
             .chat_invite(chat_id, &person.id)?
             .filter(|i| i.state == InviteState::Pending)
         {
-            return self
-                .resend_chat_invite(&open.chat_id, &open.member_id)
-                .map(|i| i.unwrap_or(open));
+            let again = self
+                .resend_chat_invite(&open.chat_id, &open.member_id)?
+                .unwrap_or(open);
+            self.log_chat_invite(
+                &again.chat_id,
+                &again.member_id,
+                &again.name,
+                &again.invited_by,
+            )?;
+            return Ok(again);
         }
         let at = now();
         self.conn.execute(
@@ -179,8 +186,16 @@ impl Store {
                state='pending', created_at=excluded.created_at, sent_at=excluded.sent_at, sends=1, decided_at=NULL",
             params![chat_id, person.id, person.name, by, at],
         )?;
-        self.chat_invite(chat_id, &person.id)?
-            .ok_or_else(|| InviteError::NoSuchInvite(person.id.clone()))
+        let invite = self
+            .chat_invite(chat_id, &person.id)?
+            .ok_or_else(|| InviteError::NoSuchInvite(person.id.clone()))?;
+        self.log_chat_invite(
+            &invite.chat_id,
+            &invite.member_id,
+            &invite.name,
+            &invite.invited_by,
+        )?;
+        Ok(invite)
     }
 
     /// Pending invites, oldest first: of one chat, or of every chat (`None`, the invites page).
@@ -249,6 +264,7 @@ impl Store {
             }
             let m = ChatMember::person(&inv.member_id, &inv.name);
             self.add_chat_member(chat_id, &m)?;
+            self.promote_chat_invite(chat_id, &inv.member_id)?;
             Ok(Some(m))
         })();
         let member = done?;

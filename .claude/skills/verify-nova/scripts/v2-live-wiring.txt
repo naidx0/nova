@@ -1,0 +1,90 @@
+# v2-live-wiring: the live workbench (NovaV2) on a fresh profile, driven through the store with the fake Claude.
+# An empty profile's empty states, a prompt sent from the cockpit, a pinned thread, a run that delegates ("two
+# threads": two side threads through Nova's harness) with its agents and Running, stopped with them; then a long run, Command Center while it runs, and Stop; last a long prompt, folded and opened.
+# Run: node .claude/skills/verify-nova/verify-nova.mjs run .claude/skills/verify-nova/scripts/v2-live-wiring.txt --run v2-live
+workbench
+connect claude
+theme light
+wait v2-new
+wait 800
+shot 01-empty-light
+theme dark
+wait 600
+shot 01-empty-dark
+theme light
+click v2-input
+type Say hello to the rail
+wait 600
+shot 02-typed-light
+click v2-go
+wait v2-reading
+wait 6000
+shot 03-answered-light
+theme dark
+wait 600
+shot 03-answered-dark
+theme light
+hover v2-row-1
+click v2-row-pin-1
+wait 1500
+shot 04-pinned-light
+click v2-new-thread
+wait v2-new
+click v2-input
+type split the launch review into two threads
+click v2-go
+wait v2-stop
+wait v2-subagents
+wait 800
+shot 05-working-light
+theme dark
+wait 600
+shot 05-working-dark
+theme light
+click v2-go
+wait v2-send
+wait 1500
+shot 06-agents-stopped-light
+click v2-new-thread
+wait v2-new
+click v2-input
+type SLOWSTEP 40 Read the launch docs and list what is missing.
+click v2-go
+wait v2-stop
+wait 2500
+shot 07-running-light
+click rail-command-center
+wait v2-space-rail-command-center
+wait 1500
+shot 08-command-center-light
+theme dark
+wait 600
+shot 08-command-center-dark
+theme light
+click rail-threads
+wait v2-stop
+wait 600
+click v2-go
+wait v2-send
+wait 1500
+shot 09-stopped-light
+theme dark
+wait 600
+shot 09-stopped-dark
+theme light
+click v2-new-thread
+wait v2-new
+click v2-input
+type Step 1: check that the rail keeps its width when the sidebar is dragged, and note what moved. Step 2: check that the rail keeps its width when the sidebar is dragged, and note what moved. Step 3: check that the rail keeps its width when the sidebar is dragged, and note what moved. Step 4: check that the rail keeps its width when the sidebar is dragged, and note what moved. Step 5: check that the rail keeps its width when the sidebar is dragged, and note what moved. Step 6: check that the rail keeps its width when the sidebar is dragged, and note what moved. Step 7: check that the rail keeps its width when the sidebar is dragged, and note what moved. Step 8: check that the rail keeps its width when the sidebar is dragged, and note what moved.
+click v2-go
+wait v2-reading
+wait 4000
+shot 10-long-message-light
+theme dark
+wait 600
+shot 10-long-message-dark
+theme light
+click v2-turn-fold-0
+wait 600
+shot 11-long-message-open-light
+quit

@@ -768,6 +768,32 @@ pub async fn start_turn_inner(
     who: Option<&str>,
     origin: Option<sequence_core::approval::Origin>,
 ) -> R<()> {
+    start_bound_turn(
+        app,
+        t,
+        emit,
+        on_end,
+        supplied_run_id,
+        who,
+        origin,
+        None,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn start_bound_turn(
+    app: &Api,
+    t: Turn,
+    emit: Emit,
+    on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
+    supplied_run_id: Option<String>,
+    who: Option<&str>,
+    origin: Option<sequence_core::approval::Origin>,
+    remote: Option<&crate::peers::machine::RunRequest>,
+    picked: Option<dm::Picked>,
+) -> R<()> {
     let Turn {
         thread_id,
         prompt,
@@ -830,7 +856,10 @@ pub async fn start_turn_inner(
         match app.run_route(thread_id) {
             // A linked computer takes what it is sent as the person's own (the Device seat, full auto), and an older one
             // cannot be told otherwise: a friend's prompt never goes there.
-            crate::peers::devices::RunRoute::Device(_) if peer && !device => {
+            crate::peers::devices::RunRoute::Machine(_)
+            | crate::peers::devices::RunRoute::Device(_)
+                if peer && !device =>
+            {
                 let _ = (app.store.lock().unwrap_or_else(|e| e.into_inner())).add_message(
                     thread_id,
                     "agent",
@@ -839,6 +868,26 @@ pub async fn start_turn_inner(
                 );
                 return Err(FRIEND_STAYS_HERE.into());
             }
+            crate::peers::devices::RunRoute::Machine(d) => {
+                let live = app
+                    .live
+                    .get()
+                    .ok_or("Peer chats are not running on this computer.")?;
+                let pick = crate::peers::devices::DevicePick {
+                    provider: agent,
+                    model,
+                    effort,
+                };
+                crate::peers::commands::ask_machine(
+                    live,
+                    thread_id,
+                    &d,
+                    &dm::with_picks(&prompt, picked.as_ref()),
+                    mode,
+                    pick,
+                )?;
+                return Ok(());
+            }
             crate::peers::devices::RunRoute::Device(t) => {
                 let live = app
                     .live
@@ -846,7 +895,13 @@ pub async fn start_turn_inner(
                     .cloned()
                     .ok_or("Peer chats are not running on this computer.")?;
                 let mode = crate::live::setup_mode(mode, t.approval);
-                crate::peers::commands::ask_device(&live, thread_id, &t, &prompt, mode)?;
+                crate::peers::commands::ask_device(
+                    &live,
+                    thread_id,
+                    &t,
+                    &dm::with_picks(&prompt, picked.as_ref()),
+                    mode,
+                )?;
                 return Ok(());
             }
             crate::peers::devices::RunRoute::Unlinked => {
@@ -871,6 +926,29 @@ pub async fn start_turn_inner(
     // A teammate's direct message (UI wave 2 slice 10): every turn there is that teammate's own and read-only (judged in Ask,
     // and its harness lists only `workspace`), whatever the composer sent.
     let dm_mate = dm::teammate_of(&app.store.lock().unwrap(), thread_id);
+    if picked.is_some() && (dm_mate.is_none() || dm_mate != teammate) {
+        // The one other destination for a snapshot is the first run bound to this Pilot's DM.
+        let s = app.store.lock().map_err(e)?;
+        let bound = teammate
+            .as_ref()
+            .zip(supplied_run_id.as_ref())
+            .is_some_and(|(id, run)| {
+                let Some(dm) = dm::dm_thread(&s, id) else {
+                    return false;
+                };
+                dm_mate.is_none()
+                    && dm::teammate_of(&s, dm).as_ref() == Some(id)
+                    && s.thread_teammate(thread_id)
+                        .is_some_and(|mate| mate.id == *id)
+                    && s.kv(&format!("pilot_task.pending.{thread_id}"))
+                        .ok()
+                        .flatten()
+                        == Some(format!("{dm}:{run}"))
+            });
+        if !bound {
+            return Err("Choose the Pilot's own conversation.".into());
+        }
+    }
     let (teammate, mode) = match &dm_mate {
         Some(m) => (Some(m.clone()), Mode::Ask),
         None => (teammate, mode),
@@ -984,6 +1062,16 @@ pub async fn start_turn_inner(
         );
     }
     let run_id = supplied_run_id.unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
+    let bind_stop = |id: &str| {
+        if let Some(req) = remote {
+            if let Some(peers) = app.live.get().and_then(|lv| lv.peers.get()) {
+                let _ = peers.with_quiet(|m| {
+                    m.bind_device_stop(req, app.runs.clone(), id);
+                    Ok(())
+                });
+            }
+        }
+    };
     // A thread shared as a chat streams the owner's own turn to its members (share-thread S2); a peer's run streams
     // through `start_run` already.
     let emit = if peer {
@@ -1061,16 +1149,17 @@ pub async fn start_turn_inner(
         _ => on_end,
     };
     // The folder's files as they stand before this turn touches them, so the person can put them back (`checkpoint`).
-    // A folder outside git has none; a slow or failed snapshot never holds the turn.
-    if !peer {
-        if let Some(dir) = work.clone().filter(|p| !p.is_empty()) {
-            let (key, label) = (thread_id.to_string(), prompt.clone());
-            let job = crate::rt::spawn_blocking(move || {
+    // Its git commands run while the turn gets ready and the CLI starts; the prompt waits for it, since only the
+    // prompt sets the agent to work. A folder outside git has none; a slow or failed snapshot never holds the turn.
+    let checkpoint = work.clone().filter(|p| !peer && !p.is_empty()).map(|dir| {
+        let (key, label) = (thread_id.to_string(), prompt.clone());
+        tokio::time::timeout(
+            live::CHECKPOINT_WAIT,
+            crate::rt::spawn_blocking(move || {
                 sequence_core::checkpoint::take(std::path::Path::new(&dir), &key, &label)
-            });
-            let _ = tokio::time::timeout(live::CHECKPOINT_WAIT, job).await;
-        }
-    }
+            }),
+        )
+    });
     // The run's (canonical) project folder: in Auto an edit runs without a question only inside it, and a peer reads
     // without a question only there. Anything else it asks the owner about.
     if let Some(dir) = work.as_deref().filter(|p| !p.is_empty()) {
@@ -1214,8 +1303,15 @@ pub async fn start_turn_inner(
                 .replace('\\', "/")
         });
         let prompt_id = match &mate {
-            Some(t) => teammates::record_direct_turn_by(&s, thread_id, t, &prompt, &run_id, who)
-                .map_err(e)?,
+            Some(t) => teammates::record_direct_turn_by(
+                &s,
+                thread_id,
+                t,
+                picked.as_ref().map_or(&prompt, |p| &p.display),
+                &run_id,
+                who,
+            )
+            .map_err(e)?,
             None => match who
                 .filter(|_| peer)
                 .and_then(|w| crate::peers::commands::take_kept_line(&s, thread_id, w))
@@ -1286,7 +1382,7 @@ pub async fn start_turn_inner(
     // A fresh session (and every run that is not live) reads the compacted history, the whole memory block, then the
     // request. After a full context window or a model switch it continues from the run log instead.
     let (fresh_memory, fresh_cursor) = recall.block(None);
-    let fresh_prompt = if let Some((from, why)) = &cont {
+    let mut fresh_prompt = if let Some((from, why)) = &cont {
         sequence_core::context::pack_continue_at(
             &mem,
             &hist,
@@ -1304,6 +1400,10 @@ pub async fn start_turn_inner(
         let request = format!("{}{request}", open.unwrap_or_default());
         sequence_core::context::pack_turn(&history, &fresh_memory, &request)
     };
+    // Keep the snapshot outside the history budget, including on a model switch.
+    if let Some(p) = &picked {
+        fresh_prompt.push_str(&p.block);
+    }
     let settlement_project = if peer { None } else { work.clone() };
     let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
     // Real CLIs (Claude, Codex, and the ACP agents Sequence can start): provider sessions + harness MCP.
@@ -1326,6 +1426,7 @@ pub async fn start_turn_inner(
             // Registered before the CLI opens, so a Stop reaches a turn still queued for the machine-wide slot.
             let (ktx, mut krx) = oneshot::channel();
             app.runs.register(&run_id, thread_id, ktx);
+            bind_stop(&run_id);
             let opened = match lv
                 .open_chat_stoppable(
                     &agent,
@@ -1415,6 +1516,9 @@ pub async fn start_turn_inner(
                     return Err(failure);
                 }
             };
+            if let Some(taken) = checkpoint {
+                let _ = taken.await;
+            }
             let run_guard = lv.run_guard(&run_id);
             // A resumed or warm session already holds the conversation.
             let resumed = opened.resumed || opened.warm;
@@ -1442,7 +1546,7 @@ pub async fn start_turn_inner(
             let lv2 = lv.clone();
             // The handoff packs memory and history around the RAW request; the packed prompt
             // (which already carries both) is only what the first agent receives.
-            let user = prompt.clone();
+            let user = dm::with_picks(&prompt, picked.as_ref()).into_owned();
             // A live turn's role brief for this chat: the first turn of a session of an agent that cannot
             // read the `seq` server's MCP instructions also gets the tools note (polish 1.2).
             // A lead also reads who its AI teammates are and when to hand them work (wave 28).
@@ -1552,7 +1656,11 @@ pub async fn start_turn_inner(
             } else if resumed {
                 let (memory, cursor) = recall.block(since.as_ref());
                 (
-                    sequence_core::context::pack_turn("", &memory, &request),
+                    sequence_core::context::pack_turn(
+                        "",
+                        &memory,
+                        &dm::with_picks(&request, picked.as_ref()),
+                    ),
                     cursor,
                 )
             } else {
@@ -1771,9 +1879,13 @@ pub async fn start_turn_inner(
     let slot = sequence_core::agent_slots::global()
         .acquire(thread_id, 0)
         .await;
+    if let Some(taken) = checkpoint {
+        let _ = taken.await;
+    }
     let mut h = AgentRun::spawn(&spec).map_err(e)?;
     if let Some(k) = h.take_kill() {
         app.runs.register(&run_id, thread_id, k);
+        bind_stop(&run_id);
     }
     let store = app.store.clone();
     let runs = app.runs.clone();

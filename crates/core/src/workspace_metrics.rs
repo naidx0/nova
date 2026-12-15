@@ -716,6 +716,29 @@ mod tests {
         );
     }
 
+    /// A run the person stopped is a run with its spend and tokens counted, but neither completed nor failed (lane K2:
+    /// it is stored `stopped`, no longer `done`).
+    #[test]
+    fn a_stopped_run_counts_its_spend_but_not_as_completed() {
+        let (s, ws) = fixture();
+        let before = s.workspace_metrics(&ws, "ana", WINDOW).unwrap();
+        let solo = s
+            .threads()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.title == "ana solo")
+            .unwrap()
+            .id;
+        s.set_status(solo, "stopped").unwrap();
+        let m = s.workspace_metrics(&ws, "ana", WINDOW).unwrap();
+        let (was, ana) = (row(&before.members, "ana"), row(&m.members, "ana"));
+        assert_eq!((ana.runs, ana.completed, ana.failed), (2, 1, 0));
+        assert_eq!(
+            (ana.spend_micro_usd, ana.tokens),
+            (was.spend_micro_usd, was.tokens)
+        );
+    }
+
     #[test]
     fn approvals_held_and_refusals_are_counted() {
         let (s, ws) = fixture();

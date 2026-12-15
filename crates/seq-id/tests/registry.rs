@@ -136,14 +136,20 @@ fn active_machine(
     let (_, t) = r
         .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
-    let a = att(person_id, who, name, seq_id::now());
+    let a = att_v2(r, person_id, who, name, AttestPurpose::Register);
     r.register_machine(&t, &a).unwrap();
-    r.admit_machine(&t, &who.key().to_hex(), None).unwrap();
+    approve(r, person_id, &t, who, who).unwrap();
     let (_, bound) = r
         .sign_in(
             &FakeClaims("ana@example.com"),
             "good-token",
-            Some(&att(person_id, who, name, seq_id::now())),
+            Some(&att_v2(
+                r,
+                person_id,
+                who,
+                name,
+                AttestPurpose::SigninGoogle,
+            )),
         )
         .unwrap();
     bound
@@ -159,27 +165,31 @@ fn the_first_machine_self_admits_and_the_next_needs_a_trusted_device() {
     let laptop = Identity::generate().unwrap();
 
     // First computer: registered pending, and the account owner may admit it (nothing active yet).
-    let a1 = att(&p.id, &macbook, "MacBook Pro", seq_id::now());
+    let a1 = att_v2(&r, &p.id, &macbook, "MacBook Pro", AttestPurpose::Register);
     let m = r.register_machine(&t, &a1).unwrap();
     assert_eq!(m.state, MachineState::Pending);
-    r.admit_machine(&t, &macbook.key().to_hex(), None).unwrap();
+    approve(&r, &p.id, &t, &macbook, &macbook).unwrap();
 
     // Second computer: pending too, but now an unbound session admits nothing.
-    let a2 = att(&p.id, &laptop, "studio-pc", seq_id::now());
+    let a2 = att_v2(&r, &p.id, &laptop, "studio-pc", AttestPurpose::Register);
     r.register_machine(&t, &a2).unwrap();
-    assert!(r.admit_machine(&t, &laptop.key().to_hex(), None).is_err());
+    assert!(approve(&r, &p.id, &t, &macbook, &laptop).is_err());
     // A session bound to the first machine admits it.
     let bound = r
         .sign_in(
             &FakeClaims("ana@example.com"),
             "good-token",
-            Some(&att(&p.id, &macbook, "MacBook Pro", seq_id::now())),
+            Some(&att_v2(
+                &r,
+                &p.id,
+                &macbook,
+                "MacBook Pro",
+                AttestPurpose::SigninGoogle,
+            )),
         )
         .unwrap()
         .1;
-    let admitted = r
-        .admit_machine(&bound, &laptop.key().to_hex(), None)
-        .unwrap();
+    let admitted = approve(&r, &p.id, &bound, &macbook, &laptop).unwrap();
     assert_eq!(admitted.state, MachineState::Active);
     assert_eq!(r.machines(&bound).unwrap().len(), 2);
 }
@@ -295,15 +305,18 @@ fn revoke_and_sign_out_everywhere_need_a_trusted_device() {
     let m1 = Identity::generate().unwrap();
     let m2 = Identity::generate().unwrap();
     let bound = active_machine(&r, &p.id, &m1, "MacBook Pro");
-    r.register_machine(&bound, &att(&p.id, &m2, "studio-pc", seq_id::now()))
-        .unwrap();
-    r.admit_machine(&bound, &m2.key().to_hex(), None).unwrap();
+    r.register_machine(
+        &bound,
+        &att_v2(&r, &p.id, &m2, "studio-pc", AttestPurpose::Register),
+    )
+    .unwrap();
+    approve(&r, &p.id, &bound, &m1, &m2).unwrap();
 
     // An unbound session cannot revoke or sign out the machines.
-    assert!(r.revoke_machine(&t, &m2.key().to_hex()).is_err());
+    assert!(remove(&r, &p.id, &t, &m1, &m2).is_err());
     // A trusted one can; a computer cannot remove itself.
-    assert!(r.revoke_machine(&bound, &m1.key().to_hex()).is_err());
-    r.revoke_machine(&bound, &m2.key().to_hex()).unwrap();
+    assert!(remove(&r, &p.id, &bound, &m1, &m1).is_err());
+    remove(&r, &p.id, &bound, &m1, &m2).unwrap();
     // Both machines are added in the same millisecond, so the list's order is their (random) keys: read each by key.
     let want = BTreeMap::from([
         (m1.key().to_hex(), MachineState::Active),
@@ -385,15 +398,24 @@ fn sign_out_everywhere_ends_sessions_but_keeps_the_trusted_computers() {
         .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let thief = Identity::generate().unwrap();
-    r.register_machine(&t, &att(&p.id, &thief, "thief", seq_id::now()))
-        .unwrap();
-    assert!(r.admit_machine(&t, &thief.key().to_hex(), None).is_err());
+    r.register_machine(
+        &t,
+        &att_v2(&r, &p.id, &thief, "thief", AttestPurpose::Register),
+    )
+    .unwrap();
+    assert!(approve(&r, &p.id, &t, &thief, &thief).is_err());
     // The owner's computer signs in again bound to itself and can admit as before.
     let (_, again) = r
         .sign_in(
             &FakeClaims("ana@example.com"),
             "good-token",
-            Some(&att(&p.id, &m1, "MacBook Pro", seq_id::now())),
+            Some(&att_v2(
+                &r,
+                &p.id,
+                &m1,
+                "MacBook Pro",
+                AttestPurpose::SigninGoogle,
+            )),
         )
         .unwrap();
     assert!(r.session(&again).unwrap().unwrap().1.machine.is_some());
@@ -411,17 +433,387 @@ fn a_removed_computer_loses_its_sessions() {
     let (_, t) = r
         .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
-    r.register_machine(&t, &att(&p.id, &m2, "lost laptop", seq_id::now()))
-        .unwrap();
-    r.admit_machine(&one, &m2.key().to_hex(), None).unwrap();
+    r.register_machine(
+        &t,
+        &att_v2(&r, &p.id, &m2, "lost laptop", AttestPurpose::Register),
+    )
+    .unwrap();
+    approve(&r, &p.id, &one, &m1, &m2).unwrap();
     let two = r
-        .bind_session(&t, &att(&p.id, &m2, "lost laptop", seq_id::now()))
+        .bind_session(
+            &t,
+            &att_v2(&r, &p.id, &m2, "lost laptop", AttestPurpose::Bind),
+        )
         .map(|_| t)
         .unwrap();
-    r.revoke_machine(&one, &m2.key().to_hex()).unwrap();
+    remove(&r, &p.id, &one, &m1, &m2).unwrap();
     assert!(
         r.session(&two).unwrap().is_none(),
         "the lost laptop's session ends with it"
     );
     assert!(r.session(&one).unwrap().is_some());
+}
+
+#[test]
+fn stolen_bound_bearer_alone_cannot_admit() {
+    let r = registry();
+    let (p, _) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    let sponsor = Identity::generate().unwrap();
+    let bound = active_machine(&r, &p.id, &sponsor, "Air");
+    let thief = Identity::generate().unwrap();
+    r.register_machine(
+        &bound,
+        &att_v2(&r, &p.id, &thief, "other", AttestPurpose::Register),
+    )
+    .unwrap();
+    assert!(r
+        .admit_machine(&bound, &thief.key().to_hex(), None, None)
+        .is_err());
+}
+
+fn approve(
+    r: &Registry<SqliteStore>,
+    pid: &str,
+    t: &str,
+    actor: &Identity,
+    target: &Identity,
+) -> Result<seq_id::Machine, String> {
+    let key = target.key().to_hex();
+    let a = att_v2(
+        r,
+        pid,
+        actor,
+        &seq_id::admission_digest(&key, None),
+        AttestPurpose::Admit,
+    );
+    r.admit_machine(t, &key, None, Some(&a))
+}
+
+#[test]
+fn proof_binds_the_target_and_circle_and_requires_the_active_signer() {
+    let r = registry();
+    let (p, t) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    let a = Identity::generate().unwrap();
+    let b = Identity::generate().unwrap();
+    let c = Identity::generate().unwrap();
+    let bound = active_machine(&r, &p.id, &a, "Air");
+    for who in [&b, &c] {
+        r.register_machine(
+            &t,
+            &att_v2(&r, &p.id, who, "pending", AttestPurpose::Register),
+        )
+        .unwrap();
+    }
+    assert!(approve(&r, &p.id, &t, &b, &c).is_err());
+    assert!(approve(&r, &p.id, &bound, &b, &c).is_err());
+    let key = c.key().to_hex();
+    let proof = att_v2(
+        &r,
+        &p.id,
+        &a,
+        &seq_id::admission_digest(&key, None),
+        AttestPurpose::Admit,
+    );
+    assert!(r
+        .admit_machine(&bound, &b.key().to_hex(), None, Some(&proof))
+        .is_err());
+    assert!(r
+        .admit_machine(&bound, &key, Some("tampered"), Some(&proof))
+        .is_err());
+    assert_eq!(
+        approve(&r, &p.id, &bound, &a, &c).unwrap().state,
+        MachineState::Active
+    );
+    remove(&r, &p.id, &bound, &a, &c).unwrap();
+    assert!(approve(&r, &p.id, &bound, &c, &b).is_err());
+    assert!(r
+        .register_machine(&t, &att_v2(&r, &p.id, &c, "retry", AttestPurpose::Register))
+        .is_err());
+}
+
+#[test]
+fn only_a_bound_active_machine_may_publish_its_own_relay_hint() {
+    let r = registry();
+    let (p, t) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    let me = Identity::generate().unwrap();
+    let other = Identity::generate().unwrap();
+    let bound = active_machine(&r, &p.id, &me, "Air");
+    let proof = |who, name| att_v2(&r, &p.id, who, name, AttestPurpose::Relay);
+    assert!(r.publish_relay(&t, &proof(&me, "2")).is_err());
+    assert!(r.publish_relay(&bound, &proof(&other, "2")).is_err());
+    assert!(r.publish_relay(&bound, &proof(&me, "8")).is_err());
+    let valid = proof(&me, "2");
+    r.publish_relay(&bound, &valid).unwrap();
+    assert!(r.publish_relay(&bound, &valid).is_err());
+    assert_eq!(r.machines(&bound).unwrap()[0].relay_hint, 2);
+}
+
+#[test]
+fn only_the_first_registration_can_bootstrap_when_two_are_pending() {
+    let r = registry();
+    let (p, t) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    let first = Identity::generate().unwrap();
+    let second = Identity::generate().unwrap();
+    for id in [&first, &second] {
+        let a = att_v2(&r, &p.id, id, "Air", AttestPurpose::Register);
+        r.register_machine(&t, &a).unwrap();
+    }
+    assert!(approve(&r, &p.id, &t, &second, &second).is_err());
+    approve(&r, &p.id, &t, &first, &first).unwrap();
+}
+
+/// Remove `target` with a fresh proof signed by `actor`, as a trusted computer's "Remove" does.
+fn remove(
+    r: &Registry<SqliteStore>,
+    pid: &str,
+    t: &str,
+    actor: &Identity,
+    target: &Identity,
+) -> Result<(), String> {
+    let key = target.key().to_hex();
+    let a = att_v2(
+        r,
+        pid,
+        actor,
+        &seq_id::revocation_digest(&key),
+        AttestPurpose::Revoke,
+    );
+    r.revoke_machine(t, &key, Some(&a))
+}
+
+#[test]
+fn revoke_needs_a_fresh_proof_signed_by_the_bound_computer_for_that_target() {
+    let r = registry();
+    let (p, _) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    let (m1, m2, m3) = (
+        Identity::generate().unwrap(),
+        Identity::generate().unwrap(),
+        Identity::generate().unwrap(),
+    );
+    let bound = active_machine(&r, &p.id, &m1, "MacBook Pro");
+    for who in [&m2, &m3] {
+        r.register_machine(
+            &bound,
+            &att_v2(&r, &p.id, who, "laptop", AttestPurpose::Register),
+        )
+        .unwrap();
+        approve(&r, &p.id, &bound, &m1, who).unwrap();
+    }
+    let key = m2.key().to_hex();
+    let state = |who: &Identity| r.store.machine(&p.id, &who.key()).unwrap().unwrap().state;
+    // A session token alone (stolen from the credential store) removes nothing.
+    assert!(r.revoke_machine(&bound, &key, None).is_err());
+    // Nor does a proof signed by any key but the computer the session is bound to.
+    assert!(remove(&r, &p.id, &bound, &m3, &m2).is_err());
+    // A proof names its one target, and its purpose: an admission proof is not a removal proof.
+    let for_m3 = att_v2(
+        &r,
+        &p.id,
+        &m1,
+        &seq_id::revocation_digest(&m3.key().to_hex()),
+        AttestPurpose::Revoke,
+    );
+    assert!(r.revoke_machine(&bound, &key, Some(&for_m3)).is_err());
+    let admit_proof = att_v2(
+        &r,
+        &p.id,
+        &m1,
+        &seq_id::revocation_digest(&key),
+        AttestPurpose::Admit,
+    );
+    assert!(r.revoke_machine(&bound, &key, Some(&admit_proof)).is_err());
+    assert_eq!(state(&m2), MachineState::Active);
+    // The bound computer's fresh proof removes it, once: the spent proof cannot remove it again or anything else.
+    let proof = att_v2(
+        &r,
+        &p.id,
+        &m1,
+        &seq_id::revocation_digest(&key),
+        AttestPurpose::Revoke,
+    );
+    r.revoke_machine(&bound, &key, Some(&proof)).unwrap();
+    assert_eq!(state(&m2), MachineState::Revoked);
+    assert!(r.revoke_machine(&bound, &key, Some(&proof)).is_err());
+    assert_eq!(state(&m3), MachineState::Active);
+}
+
+/// A first computer wiped before it admitted itself does not lock the account: once its registration lapses, the
+/// next computer to register is first. While it is fresh it keeps its place, and once another computer is active it
+/// can never make itself a second root.
+#[test]
+fn a_first_computer_lost_while_pending_does_not_lock_the_account() {
+    let r = registry();
+    let (p, t) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    let lost = Identity::generate().unwrap();
+    let next = Identity::generate().unwrap();
+    for id in [&lost, &next] {
+        r.register_machine(&t, &att_v2(&r, &p.id, id, "Air", AttestPurpose::Register))
+            .unwrap();
+    }
+    assert!(approve(&r, &p.id, &t, &next, &next).is_err());
+    // The first one never comes back, so its registration is never renewed.
+    let mut row = r.store.machine(&p.id, &lost.key()).unwrap().unwrap();
+    row.attested_at -= seq_id::FIRST_CLAIM_MS + 1;
+    r.store.put_machine(&row).unwrap();
+    assert_eq!(
+        approve(&r, &p.id, &t, &next, &next).unwrap().state,
+        MachineState::Active
+    );
+    // Back after all, it registers fresh but waits for the computer that is now trusted.
+    r.register_machine(
+        &t,
+        &att_v2(&r, &p.id, &lost, "Air", AttestPurpose::Register),
+    )
+    .unwrap();
+    assert!(approve(&r, &p.id, &t, &lost, &lost).is_err());
+    let states: BTreeMap<String, MachineState> = r
+        .store
+        .machines(&p.id)
+        .unwrap()
+        .iter()
+        .map(|m| (m.key.to_hex(), m.state))
+        .collect();
+    assert_eq!(
+        states,
+        BTreeMap::from([
+            (lost.key().to_hex(), MachineState::Pending),
+            (next.key().to_hex(), MachineState::Active),
+        ])
+    );
+}
+
+/// A lapsed registration cannot admit itself either: a computer that is first again must register again.
+#[test]
+fn a_lapsed_first_registration_must_register_again_before_it_admits_itself() {
+    let r = registry();
+    let (p, t) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    let only = Identity::generate().unwrap();
+    r.register_machine(
+        &t,
+        &att_v2(&r, &p.id, &only, "Air", AttestPurpose::Register),
+    )
+    .unwrap();
+    let mut row = r.store.machine(&p.id, &only.key()).unwrap().unwrap();
+    row.attested_at -= seq_id::FIRST_CLAIM_MS + 1;
+    r.store.put_machine(&row).unwrap();
+    assert!(approve(&r, &p.id, &t, &only, &only).is_err());
+    r.register_machine(
+        &t,
+        &att_v2(&r, &p.id, &only, "Air", AttestPurpose::Register),
+    )
+    .unwrap();
+    approve(&r, &p.id, &t, &only, &only).unwrap();
+}
+
+/// A file store, opened fresh per test so it can be reopened and touched by a second connection.
+fn file_store() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    std::env::temp_dir().join(format!("seq-id-{}-{at}-{n}.db", std::process::id()))
+}
+
+/// Ana's two computers, both active and each with a bound session: (person id, first, second, their sessions).
+fn two_computers(r: &Registry<SqliteStore>) -> (String, Identity, Identity, String, String) {
+    let (p, _) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    let m1 = Identity::generate().unwrap();
+    let m2 = Identity::generate().unwrap();
+    let one = active_machine(r, &p.id, &m1, "MacBook Pro");
+    let (_, t) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    r.register_machine(
+        &t,
+        &att_v2(r, &p.id, &m2, "lost laptop", AttestPurpose::Register),
+    )
+    .unwrap();
+    approve(r, &p.id, &one, &m1, &m2).unwrap();
+    r.bind_session(
+        &t,
+        &att_v2(r, &p.id, &m2, "lost laptop", AttestPurpose::Bind),
+    )
+    .unwrap();
+    (p.id, m1, m2, one, t)
+}
+
+#[test]
+fn a_removal_that_fails_halfway_changes_nothing_and_can_be_retried() {
+    let path = file_store();
+    let r = Registry::new(SqliteStore::open(&path).unwrap());
+    let (pid, m1, m2, one, two) = two_computers(&r);
+    // The second write of a removal fails: the key must not be revoked while its session lives on.
+    let side = rusqlite::Connection::open(&path).unwrap();
+    side.execute_batch(
+        "CREATE TRIGGER injected BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    )
+    .unwrap();
+    assert!(remove(&r, &pid, &one, &m1, &m2).is_err());
+    drop(r);
+    let r = Registry::new(SqliteStore::open(&path).unwrap());
+    let state = |who: &Identity| r.store.machine(&pid, &who.key()).unwrap().unwrap().state;
+    assert_eq!(
+        state(&m2),
+        MachineState::Active,
+        "a failed removal revokes nothing"
+    );
+    assert!(r.session(&two).unwrap().is_some());
+    // The retry is not refused as already removed: it removes the computer and ends its session together.
+    side.execute_batch("DROP TRIGGER injected").unwrap();
+    remove(&r, &pid, &one, &m1, &m2).unwrap();
+    assert_eq!(state(&m2), MachineState::Revoked);
+    assert!(r.session(&two).unwrap().is_none());
+    assert!(r.session(&one).unwrap().is_some());
+    drop((r, side));
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn a_session_bound_to_a_key_that_is_not_active_opens_nothing() {
+    let path = file_store();
+    let r = Registry::new(SqliteStore::open(&path).unwrap());
+    let (pid, _m1, m2, one, two) = two_computers(&r);
+    let (_, unbound) = r
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
+        .unwrap();
+    // A key revoked by any path (an older build, a hand edit) leaves its session row behind.
+    let side = rusqlite::Connection::open(&path).unwrap();
+    side.execute(
+        "UPDATE machines SET state='revoked' WHERE person_id=?1 AND key=?2",
+        [pid.as_str(), m2.key().to_hex().as_str()],
+    )
+    .unwrap();
+    assert!(
+        r.session(&two).unwrap().is_none(),
+        "a revoked key's session is dead on read"
+    );
+    assert!(r.machines(&two).is_err());
+    assert!(
+        r.session(&one).unwrap().is_some(),
+        "an active key's session lives"
+    );
+    assert!(
+        r.session(&unbound).unwrap().is_some(),
+        "enrollment without a key still works"
+    );
+    drop((r, side));
+    let _ = std::fs::remove_file(&path);
 }

@@ -146,6 +146,39 @@ async fn a_stop_is_a_stop() {
     assert_eq!(o, Outcome::Stopped);
 }
 
+/// A CLI stuck in a shell command never answers the interrupt: Stop still ends the turn as stopped, promptly, and its
+/// process tree (the dev server it started included) is gone.
+#[tokio::test]
+async fn a_stop_ends_a_turn_whose_cli_ignores_the_interrupt() {
+    let tree = TempDir::new("stuck");
+    let started = std::time::Instant::now();
+    let (o, evs) = outcome_with(
+        &[
+            ("FAKE_STUCK", Path::new("1")),
+            ("FAKE_CLAUDE_GRANDCHILD", &tree.0),
+        ],
+        Some(Duration::from_millis(400)),
+    )
+    .await;
+    assert_eq!(o, Outcome::Stopped);
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "Stop took {:?}",
+        started.elapsed()
+    );
+    assert!(
+        matches!(
+            evs.last(),
+            Some(AgentEvent::Exit {
+                termination: Some(sequence_core::event::ExitTermination::Stopped),
+                ..
+            })
+        ),
+        "the turn's last event is a stopped exit: {:?}",
+        evs.last()
+    );
+}
+
 /// The time, then a count that makes the name this test's own: the clock ticks in microseconds on macOS, so two tests
 /// starting in one tick were given the same folder and the first to finish removed it under the other (ticket 985).
 fn uniq() -> u128 {

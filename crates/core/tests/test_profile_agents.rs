@@ -5,10 +5,12 @@ use sequence_core::providers::{
 };
 use std::path::Path;
 
+/// A program named by a full path, as detection takes it: on Windows a rooted path with no drive
+/// (`/Applications/Devin.app/...`) is one too, though `is_absolute` says no.
 fn fixed(p: &Provider) -> Vec<&String> {
     p.bin
         .iter()
-        .filter(|b| Path::new(b).is_absolute())
+        .filter(|b| Path::new(b).is_absolute() || Path::new(b).has_root())
         .collect()
 }
 
@@ -18,7 +20,12 @@ fn fixed(p: &Provider) -> Vec<&String> {
 #[test]
 fn a_test_profile_finds_built_in_agents_only_on_its_path() {
     let data = tempfile::tempdir().unwrap();
-    let program = data.path().join("my-agent");
+    // Windows runs only .exe and .cmd files: the agent's program is a .cmd there.
+    let program = data.path().join(if cfg!(windows) {
+        "my-agent.cmd"
+    } else {
+        "my-agent"
+    });
     std::fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
     #[cfg(unix)]
     {

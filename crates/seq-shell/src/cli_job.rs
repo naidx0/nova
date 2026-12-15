@@ -128,13 +128,13 @@ mod tests {
 
     #[test]
     fn app_tick_emits_update_available_once_for_unpinned_tool() {
-        // The shell starts it through crate::services; the native boot asks for the CLI update
-        // check the same way the old shell did (issue #230).
+        // Electron starts the CLI job through the bridge. Isolated captures must keep it off.
         let source = |p: &str| {
             std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(p)).unwrap()
         };
         assert!(
-            source("../../native/data/src/boot.rs").contains("seq_shell::services::start(")
+            source("../seq-bridge/src/main.rs").contains("boot::start_services(&b, real)")
+                && source("../seq-bridge/src/boot.rs").contains("seq_shell::services::start(")
                 && source("src/services.rs").contains("crate::cli_job::start("),
             "app startup must start the CLI job"
         );

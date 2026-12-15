@@ -47,7 +47,7 @@ fn on<T>(store: &Mutex<Store>, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
 impl Api {
     /// A plain read on the UI's reader (ticket 1055): the sidebar lists them on the main thread while a turn writes.
     pub fn workspaces_list(&self, person: Option<String>) -> R<Vec<Workspace>> {
-        on(&self.ui_store(), |s| list_in(s, person.as_deref()))
+        self.reads(move |s| list_in(s, person.as_deref()))
     }
     pub fn workspace_teammates(&self, workspace: String, person: String) -> R<Vec<Member>> {
         with(self, |s| teammates_in(s, &workspace, &person))
@@ -95,10 +95,10 @@ impl Api {
         person: String,
         window_secs: i64,
     ) -> R<sequence_core::workspace_metrics::WorkspaceMetrics> {
-        let ui = self.ui_store();
-        let s = ui.lock().unwrap();
-        s.workspace_metrics(&workspace, &person, window_secs)
-            .map_err(coded)
+        self.reads(move |s| {
+            s.workspace_metrics(&workspace, &person, window_secs)
+                .map_err(coded)
+        })
     }
     /// The workspace's contract metrics for the last `window_secs` (docs/BENCH.md "Product metrics
     /// for teams"): cost per run, completion and time to first event over settled runs, for a
@@ -109,10 +109,10 @@ impl Api {
         person: String,
         window_secs: i64,
     ) -> R<sequence_core::workspace_metrics::ContractMetrics> {
-        let ui = self.ui_store();
-        let s = ui.lock().unwrap();
-        s.workspace_contract_metrics(&workspace, &person, window_secs)
-            .map_err(coded)
+        self.reads(move |s| {
+            s.workspace_contract_metrics(&workspace, &person, window_secs)
+                .map_err(coded)
+        })
     }
 }
 

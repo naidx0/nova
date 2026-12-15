@@ -1,0 +1,2843 @@
+import { createRoot } from "react-dom/client";
+import { createPortal } from "react-dom";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useLayoutEffect,
+  useCallback,
+  useMemo,
+  lazy,
+  Suspense,
+} from "react";
+import {
+  Search,
+  Settings2,
+  Clock,
+  Plug,
+  PenLine,
+  LayoutGrid,
+  PanelLeft,
+  Star,
+  Check,
+  Ellipsis,
+  Pin,
+  ChevronDown,
+  ChevronRight,
+  ArrowUp,
+  Square,
+  FolderOpen,
+  Monitor,
+  GitBranch,
+  Plus,
+  AtSign,
+  Slash,
+  FileCode2,
+  Code2,
+  ScanSearch,
+  GitPullRequest,
+  PanelRight,
+  AlertCircle,
+  Ring,
+  Ping,
+  Shimmer,
+  MessageSquare,
+  Archive,
+  X,
+  Paperclip,
+  RefreshCw,
+  Sliders,
+  Avatar,
+  Artifact,
+  Activity,
+  SquarePen,
+  Repo,
+  Worktree,
+  CheckCircle,
+  ArrowLeft,
+  GitHub,
+  Lightning,
+  Reset,
+  ProjectMark,
+  ModeGlyph,
+  patterns,
+  tones,
+  toneName,
+  toolIcons,
+} from "./icons";
+import { setMotion } from "./motion";
+import type { PanelImperativeHandle } from "react-resizable-panels";
+import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
+import { Admit, ConnectContext, destinations, HandoffItem, previewUrl, promptLocation, useConnect } from "./connect";
+import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
+import {
+  call,
+  initial,
+  rpc,
+  reason,
+  useQuery,
+  tools,
+  type Home,
+  type Data,
+  type Prefs,
+  type Panel,
+  type Change,
+  type Model,
+  type Provider,
+  type Thread,
+  type TurnArtifact,
+} from "./api";
+import { Bot, ChannelTile, PilotModel, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
+// The pages and Settings are not drawn at launch: they load after the first paint, before anyone opens one.
+const loadPages = () => import("./pages");
+const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
+const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
+import {
+  Message,
+  Visual,
+  Steps,
+  artifactsByTurn,
+  chipLabel,
+  liveVerb,
+  Working,
+  workLog,
+  duration,
+  loadMarkdown,
+  Follow,
+  notify,
+  toastTime,
+  Toasts,
+  loadToasts,
+  endsStream,
+} from "./message";
+// The resizable panes are not needed for the first paint: it lays the same panes out with plain CSS widths, and the
+// panes library takes them over the moment it loads. What each pane holds is portalled into a host node that never
+// changes, so the takeover moves its DOM without remounting anything in it.
+let panes: Pick<typeof import("react-resizable-panels"), "Group" | "Panel" | "Separator"> | undefined;
+const loadPanes = () =>
+  import("react-resizable-panels").then(({ Group, Panel, Separator }) => (panes = { Group, Panel, Separator }));
+const host = () => Object.assign(document.createElement("div"), { className: "slot" });
+function Slot({ host }: { host: HTMLElement }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => ref.current!.append(host), [host]);
+  return <div ref={ref} className="slot" />;
+}
+// Tools, the Overview and a turn's changed files are not drawn at launch: they load after the first paint.
+const loadBench = () => import("./workbench");
+const Workbench = lazy(() => loadBench().then((m) => ({ default: m.Workbench })));
+const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
+const Changed = lazy(() => loadBench().then((m) => ({ default: m.Changed })));
+import { Quota, Footer, windowsOf } from "./quota";
+// The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
+// launch, so it loads after the first paint, or the first time the palette opens.
+let palette: Pick<typeof import("cmdk"), "Command"> | undefined;
+const loadPalette = () => import("cmdk").then(({ Command }) => (palette = { Command }));
+// Ranked as cmdk ranks (letters in order, word starts and the other words count) once its scorer is in; before
+// then a plain substring match. rank hands back the very list it was given when it cannot score yet.
+export function ranked<T>(items: T[], query: string, words: (item: T) => string[]) {
+  const q = query.trim();
+  const out = rank(items, q, words);
+  return q && out === items
+    ? items.filter((item) => words(item).some((w) => w.toLowerCase().includes(q.toLowerCase())))
+    : out;
+}
+import "./theme.css";
+
+const empty: Home = {
+  projects: [],
+  workbench: { threads: [] },
+  pilots: [],
+  spaces: [],
+  channels: [],
+  pending: [],
+};
+const starters = [
+  {
+    icon: ScanSearch,
+    name: "Explore this project",
+    note: "Map the code and explain how it works",
+    prompt:
+      "Explore this project and explain its architecture, entry points and tests.",
+  },
+  {
+    icon: Code2,
+    name: "Build a feature",
+    note: "Plan a change and implement it",
+    prompt: "Help me plan and implement ",
+  },
+  {
+    icon: GitPullRequest,
+    name: "Review changes",
+    note: "Check the working tree for risks",
+    prompt: "Review my working tree for bugs, regressions and missing tests.",
+  },
+];
+// Display names only. Keep the provider's exact effort IDs for requests and defaults.
+function effortLabel(effort: string, levels: string[]) {
+  if (levels.join() === "low,medium,high,xhigh,max") {
+    if (effort === "xhigh") return "Max";
+    if (effort === "max") return "Ultracode";
+  }
+  if (effort === "xhigh") return "X-high";
+  return effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+const commandIcon = (c: string): React.ComponentType =>
+  toolIcons[c] ||
+  (c === "New thread"
+    ? SquarePen
+    : c === "Settings"
+      ? Settings2
+      : c === "Artifacts"
+        ? Artifact
+        : center.includes(c)
+          ? LayoutGrid
+          : customize.includes(c)
+            ? Sliders
+            : MessageSquare);
+const themes = ["light", "dark", "system"];
+function useSystemDark() {
+  const query = "(prefers-color-scheme: dark)";
+  const [dark, set] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const q = matchMedia(query);
+    const on = () => set(q.matches);
+    q.addEventListener("change", on);
+    return () => q.removeEventListener("change", on);
+  }, []);
+  return dark;
+}
+function Elapsed({
+  seconds,
+  start,
+}: {
+  seconds: number;
+  start?: number | null;
+}) {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    if (!start) return;
+    // One wake a second, on the second's boundary: a frame loop here kept the window drawing all turn.
+    const wait = () => 1000 - ((Date.now() - start) % 1000);
+    let id = window.setTimeout(function next() {
+      tick(Date.now());
+      id = window.setTimeout(next, wait());
+    }, wait());
+    return () => clearTimeout(id);
+  }, [start]);
+  const n = start ? Math.max(0, Math.floor((now - start) / 1000)) : seconds;
+  return (
+    <span className="num">{duration(n)}</span>
+  );
+}
+// Working and Waiting move, every row of them; the rest hold still.
+function Status({ status }: { status: string }) {
+  const Icon = (
+    {
+      NeedsYou: AlertCircle,
+      Waiting: Ping,
+      Done: CheckCircle,
+      Failed: X,
+      Stopped: Square,
+    } as Data
+  )[status];
+  return (
+    <span
+      className={status}
+      title={status === "NeedsYou" ? "Needs you" : status}
+    >
+      {Icon ? <Icon /> : <Ring still={status !== "Working"} />}
+    </span>
+  );
+}
+export type RowState = "NeedsYou" | "Working" | "Waiting" | "Failed" | "Stopped" | "Done" | "Idle";
+// A thread row's corner state, derived on every draw and never stored: Needs you, then Working or Waiting from the
+// live run, then Failed, Stopped or Done while the thread last changed after the person last saw it (the open thread
+// is seen), else Idle, which shows only how long ago it last moved. Opened Done threads are not settled for the person.
+export function rowState(t: { status: string; last_at_ms?: number }, needs: boolean, seenAt = 0, open = false): RowState {
+  if (needs) return "NeedsYou";
+  if (t.status === "Working" || t.status === "Waiting") return t.status;
+  const unseen = !open && (t.last_at_ms ?? 0) > seenAt;
+  return unseen && (t.status === "Failed" || t.status === "Stopped" || t.status === "Done") ? t.status : "Idle";
+}
+// How long ago a thread last moved, in one unit: now, 9m, 2h, 1d.
+export function ago(at?: number, now = Date.now()) {
+  const s = Math.max(0, (now - (at || now)) / 1000);
+  return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
+}
+// When a plan window resets: in 1h 20m within a day, else its weekday and time.
+const resets = (at: number, now = Date.now()) =>
+  at - now < 86400000
+    ? "in " + duration(Math.round((at - now) / 60000) * 60).replace(/ 0s$/, "")
+    : new Date(at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+// A row settled or archived from the sidebar slides out on a spring (motion/mini) before it moves. If the action
+// fails, or the row is still there once the list has caught up, it comes back.
+function leave(row: Element | null, then: () => Promise<unknown>) {
+  const el = row as HTMLElement | null;
+  if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) return void then();
+  el.dataset.leaving = "";
+  const back = () => {
+    delete el.dataset.leaving;
+    el.getAnimations().forEach((a) => a.cancel());
+    el.style.removeProperty("opacity");
+    el.style.removeProperty("transform");
+  };
+  void Promise.all([import("motion/mini").then(({ animate }) => animate), import("motion").then(({ spring }) => spring)])
+    .then(([animate, spring]) =>
+      animate(el, { opacity: [1, 0], transform: ["translateX(0)", "translateX(-12px)"] },
+        { type: spring, visualDuration: 0.22, bounce: 0 }))
+    .catch(() => {})
+    .then(then)
+    .then(() => setTimeout(() => el.isConnected && back(), 4000), back);
+}
+function Approval({
+  question,
+  refresh,
+}: {
+  question: Data;
+  refresh: () => void;
+}) {
+  const { item: q, fields, vendor } = question;
+  const answer = async (decision: string, answers?: Data) => {
+    await call("answer", {
+      decision,
+      id: q.id,
+      thread: String(q.thread_id),
+      answers,
+    });
+    refresh();
+  };
+  return (
+    <form
+      className="approval"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        answer(
+          vendor ? "reply" : "allow",
+          Object.fromEntries(
+            (fields || []).map((v: Data) => [
+              v.id,
+              v.type === "picks" ? f.getAll(v.id) : f.get(v.id),
+            ]),
+          ),
+        );
+      }}
+    >
+      <b>{vendor && fields ? "Question" : /exitplanmode/i.test(q.tool) ? "Leave plan mode" : q.label}</b>
+      {!vendor && question.once && <p>{question.once}</p>}
+      {fields ? (
+        fields.map((v: Data) => (
+          <fieldset key={v.id}>
+            <legend>{v.label}</legend>
+            {v.options ? (
+              v.options.map((o: string) => (
+                <label key={o}>
+                  <input
+                    required={v.type === "pick"}
+                    type={v.type === "pick" ? "radio" : "checkbox"}
+                    name={v.id}
+                    value={o}
+                  />
+                  {o}
+                </label>
+              ))
+            ) : (
+              <input required name={v.id} />
+            )}
+          </fieldset>
+        ))
+      ) : !vendor ? (
+        <pre>{JSON.stringify(q.input, null, 2)}</pre>
+      ) : (
+        <p>Private answers cannot be entered here.</p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={() => answer("deny")}>
+          Decline
+        </button>
+        {!vendor && question.once === null && (
+          <button type="button" onClick={() => answer("always")}>Always allow</button>
+        )}
+        <button disabled={vendor && !fields} className="primary">
+          {vendor ? "Send answers" : "Approve"}
+        </button>
+      </div>
+    </form>
+  );
+}
+// The effort picker's head: effort's bolt with the permission mode in force beside it as one glyph, the level over
+// the model's name (which opens the full list), and Reset to the recommended level. The glyph opens the provider's
+// own modes in the picker's body.
+export function PickHead({ level, model, mode, modes, showModes, list, reset, trigger }: {
+  level: string;
+  model: string;
+  mode?: Mode;
+  modes: boolean;
+  showModes: (on: boolean) => void;
+  list: () => void;
+  reset?: () => void;
+  trigger?: React.Ref<HTMLButtonElement>;
+}) {
+  return (
+    <div className="pickHead">
+      <span className="pickLead">
+        <span className="pickIcon" aria-hidden>
+          <Lightning />
+        </span>
+        {mode && (
+          <button
+            ref={trigger}
+            type="button"
+            className="pickMode"
+            data-kind={mode.kind}
+            aria-label={"Permissions: " + mode.label}
+            aria-pressed={modes}
+            title={mode.label + " (Shift+Tab)"}
+            onClick={() => showModes(!modes)}
+          >
+            <ModeGlyph kind={mode.kind} />
+          </button>
+        )}
+      </span>
+      <div className="pickTitle">
+        <b>{level}</b>
+        <button className="pickModel" onClick={list}>
+          <span className="truncate">{model}</span>
+          <ChevronRight />
+        </button>
+      </div>
+      <button className="pickReset" title="Back to the recommended effort" disabled={!reset} onClick={reset}>
+        <Reset />
+      </button>
+    </div>
+  );
+}
+// A provider's permission modes by their own names, one slot each, in place of the effort slider. A pick is kept for
+// the provider, so it is set once; Shift+Tab steps to the next mode, as it does in the CLIs.
+export function ModeSlots({ access, current, pick, step }: {
+  access: Modes;
+  current: Mode;
+  pick: (id: string) => void;
+  step: (id: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>("[aria-checked=true]")?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="modeSlots"
+      role="radiogroup"
+      aria-label="Permissions"
+      onKeyDown={(e) => {
+        if (e.key !== "Tab" || !e.shiftKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        step(access.modes[(access.modes.findIndex((m) => m.id === current.id) + 1) % access.modes.length].id);
+      }}
+    >
+      {access.modes.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className="item"
+          role="radio"
+          data-kind={m.kind}
+          aria-checked={m.id === current.id}
+          data-current={m.id === current.id || undefined}
+          title={m.detail}
+          onClick={() => pick(m.id)}
+        >
+          <ModeGlyph kind={m.kind} />
+          <span className="itemText">
+            <span className="truncate">{m.label}</span>
+            <small className="truncate">{m.detail}</small>
+          </span>
+          {m.id === current.id && <Check className="itemCheck" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+// A provider's older models: those whose version is a major release behind its newest (Opus 4.8 beside Opus 5.5).
+// A model whose name carries no version (an alias such as Opus) is never older.
+const major = (m: Model) => Number(/\b(\d+)(?:\.\d+)?\b/.exec(m.label || m.name)?.[1]);
+export function olderModels(models: Model[]) {
+  const top = Math.max(0, ...models.map(major).filter((n) => n > 0));
+  return new Set(models.filter((m) => major(m) < top).map((m) => m.id));
+}
+// Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
+// Each stop is a radio, so the level is said and picked the same way a row of buttons was.
+export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
+  const at = Math.max(0, levels.indexOf(value));
+  // While dragged the knob follows the pointer between stops; let go, it springs to the nearest one.
+  const [drag, move] = useState<number>();
+  const shown = drag ?? at;
+  const near = Math.round(shown);
+  // The knob's centre rests half a knob in from each end of the track (theme.css), so a stop is read from there.
+  const stop = (el: HTMLElement, x: number) => {
+    const r = el.getBoundingClientRect();
+    const edge = (el.querySelector<HTMLElement>(".knob")?.offsetWidth ?? 0) / 2;
+    return Math.min(1, Math.max(0, (x - r.left - edge) / (r.width - 2 * edge))) * (levels.length - 1);
+  };
+  return (
+    <div
+      className="effortTrack"
+      role="radiogroup"
+      aria-label="Effort"
+      data-drag={drag === undefined ? undefined : ""}
+      style={{ "--i": shown, "--n": levels.length } as React.CSSProperties}
+      onPointerDown={(e) => {
+        if (e.button) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        move(stop(e.currentTarget, e.clientX));
+      }}
+      onPointerMove={(e) => {
+        if (drag !== undefined) move(stop(e.currentTarget, e.clientX));
+      }}
+      onPointerUp={() => {
+        if (drag === undefined) return;
+        move(undefined);
+        if (levels[near] !== value) pick(levels[near]);
+      }}
+      onPointerCancel={() => move(undefined)}
+      onKeyDown={(e) => {
+        const n = levels.length;
+        const next = ({
+          ArrowRight: Math.min(n - 1, at + 1),
+          ArrowUp: Math.min(n - 1, at + 1),
+          ArrowLeft: Math.max(0, at - 1),
+          ArrowDown: Math.max(0, at - 1),
+          Home: 0,
+          End: n - 1,
+        } as Record<string, number>)[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.querySelectorAll("button")[next].focus();
+        if (next !== at) pick(levels[next]);
+      }}
+    >
+      <span className="fill" aria-hidden />
+      {levels.map((l, i) => (
+        <button
+          key={l}
+          type="button"
+          role="radio"
+          aria-checked={l === value}
+          aria-label={effortLabel(l, levels)}
+          tabIndex={l === value ? 0 : -1}
+          data-on={i <= near || undefined}
+        />
+      ))}
+      <span className="knob" aria-hidden />
+    </div>
+  );
+}
+// A plan window as a bar: how much is used, and a tick where even use across the window would be by now. A bar past
+// its tick is running ahead of pace.
+function Gauge({ w, now }: { w: Data; now: number }) {
+  const used = Math.min(100, Math.max(0, w.used_pct));
+  const span = (w.window_mins || 0) * 60000;
+  // A reset further off than one window says nothing about pace: no tick then.
+  const elapsed = span && w.resets_at ? 1 - (w.resets_at - now) / span : -1;
+  const pace = elapsed >= 0 && elapsed <= 1 ? elapsed : undefined;
+  const left = w.resets_at ? w.resets_at - now : 0;
+  return (
+    <div className="gauge" data-ahead={(pace !== undefined && used / 100 > pace + 0.05) || undefined}>
+      <div className="gaugeLine">
+        <span className="truncate">{w.label}</span>
+        <b className="num">{Math.round(used)}%</b>
+      </div>
+      <div className="gaugeBar" role="meter" aria-label={w.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(used)}>
+        <i style={{ width: used + "%" }} />
+        {pace !== undefined && <b className="pace" style={{ left: pace * 100 + "%" }} title={"Even pace " + Math.round(pace * 100) + "%"} />}
+      </div>
+      {left > 0 && (
+        <small>
+          Resets {left < 86400000
+            ? "in " + duration(Math.round(left / 60000) * 60).replace(/ 0s$/, "")
+            : new Date(w.resets_at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}
+        </small>
+      )}
+    </div>
+  );
+}
+function UsageList({ limits, providers, open }: { limits: Data[]; providers: Provider[]; open: () => void }) {
+  const now = Date.now();
+  return (
+    <>
+      {!limits.length && <p className="muted usageNone">Plan quota unavailable</p>}
+      {limits.map((a) => (
+        <section key={a.provider + "/" + a.account_id} className="usageAccount">
+          <div className="usageWho">
+            <b>{providers.find((p) => p.id === a.provider)?.name || a.provider}</b>
+            <span className="truncate">{[a.account_label, a.plan].filter(Boolean).join("  ")}</span>
+          </div>
+          {windowsOf(a).map((w) => <Gauge key={w.id || w.label} w={w} now={now} />)}
+          {!windowsOf(a).length && <p className="muted">Quota unavailable</p>}
+        </section>
+      ))}
+      <button className="wide usageOpen" onClick={open}>
+        <Activity />
+        Open Usage
+        <ChevronRight className="ml-auto" />
+      </button>
+    </>
+  );
+}
+type Mark = { pattern: string; tone: string };
+// A project is known by its folder's name, so its threads and the new-thread line, on any computer, share one mark.
+const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
+// Every project has a mark before anyone picks one: its path chooses a tone and a pattern.
+function autoMark(path: string): Mark {
+  let h = 0;
+  for (const c of path) h = (h * 31 + c.charCodeAt(0)) | 0;
+  h = Math.abs(h);
+  return { tone: tones[h % tones.length], pattern: patterns[(h >> 3) % patterns.length] };
+}
+function Transcript({
+  messages,
+  live,
+  working,
+  changes,
+  turns = [],
+  conversation,
+  artifacts,
+  open,
+  root,
+}: {
+  root?: string;
+  messages: Data[];
+  live: string;
+  working: boolean;
+  changes: Change[];
+  turns?: { id: number; files: Change[] }[];
+  conversation?: { pilot?: Data; members: Data[]; pilots: Data[]; speaker?: string };
+  artifacts: TurnArtifact[];
+  open: (p: Panel) => void;
+}) {
+  const el = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const still = useRef(0);
+  useLayoutEffect(() => {
+    if (follow.current && el.current && window.getSelection()?.isCollapsed)
+      el.current.scrollTop = el.current.scrollHeight;
+  }, [messages, live, changes]);
+  function byline(id?: string) {
+    if (!conversation) return {};
+    const member = conversation.members.find((m) => m.id === id);
+    const pilot = conversation.pilot || conversation.pilots.find(
+      (p) => p.id === member?.pilot?.id || p.id === id,
+    );
+    const author = pilot?.name || member?.name || id;
+    return {
+      author,
+      face: member?.kind === "person" ? <Avatar /> : author && <Bot id={pilot?.id || id || author} />,
+    };
+  }
+  const chips = artifactsByTurn(artifacts);
+  const edits = new Map(turns.map((t) => [t.id, t.files]));
+  const groups: Data[][] = [];
+  for (const msg of messages) {
+    if (!groups.length || msg.role === "user") groups.push([]);
+    groups.at(-1)!.push(msg);
+  }
+  const parts = groups.map((turn, index) => workLog(turn, index === groups.length - 1 ? live : "", {
+    active: working && index === groups.length - 1,
+    channel: !!conversation,
+  }));
+  // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
+  const writing = !!parts.at(-1)?.reply.length;
+  return (
+    <div
+      className="scroll transcript"
+      ref={el}
+      onScroll={(e) => {
+        const t = e.currentTarget;
+        follow.current = t.scrollHeight - t.scrollTop - t.clientHeight < 64;
+        // The thumb shows only while the column moves.
+        t.dataset.scrolling = "";
+        clearTimeout(still.current);
+        still.current = window.setTimeout(() => delete t.dataset.scrolling, 900);
+      }}
+    >
+      <div className="measure">
+        {parts.map(({ rows, log, reply, visuals }, index) => {
+          const turn = groups[index];
+          const first = turn[0],
+            last = turn.at(-1)!;
+          const active = working && index === groups.length - 1;
+          const authors = conversation ? rows.filter((m, i) =>
+            m.kind === "text" && m.role !== "user" &&
+            (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
+              (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
+          ) : [];
+          return (
+            <section key={first.id}>
+              {first.role === "user" && <Message user text={first.body} />}
+              <Steps
+                rows={log}
+                hideThinking={!!conversation}
+                root={root}
+                active={active && !reply.length}
+                seconds={Math.max(
+                  0,
+                  Math.round((last.created_at - first.created_at) / 1000),
+                )}
+              />
+              {edits.has(first.id) && (
+                <Suspense fallback={null}>
+                  <Changed changes={edits.get(first.id)!} open={open} />
+                </Suspense>
+              )}
+              {/* One keyed list: a visual keeps its frame when words arrive after it. */}
+              {reply.flatMap((text, i) => [
+                ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
+                <Message
+                  key={i}
+                  {...byline(authors[i]?.author || conversation?.speaker)}
+                  user={false}
+                  inline={!conversation}
+                  text={text}
+                  streaming={active && !!live && i === reply.length - 1}
+                />,
+              ])}
+              {visuals.filter((v) => v.at >= reply.length).map((v) => <Visual key={v.key} data={v.data} />)}
+              {chips.get(first.id)?.map((a, _, turnChips) => (
+                <button
+                  key={a.id}
+                  className="pill artifactChip"
+                  onClick={async () => {
+                    const content = await call("artifact", { id: a.id });
+                    open(
+                      a.kind === "html" || a.language === "html" || a.path.endsWith(".html")
+                        ? { tool: "Browser", name: a.title || a.path, html: content }
+                        : { tool: "Preview", name: a.title || a.path, markdown: content },
+                    );
+                  }}
+                >
+                  <Paperclip />
+                  {chipLabel(a, turnChips)}
+                </button>
+              ))}
+            </section>
+          );
+        })}
+        {!groups.length && live && (
+          <Message {...byline(conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working} />
+        )}
+        {working && (writing || conversation || !groups.length) && (
+          <Working since={groups.at(-1)?.[0]?.created_at} verb={conversation ? "Working" : liveVerb(groups.at(-1) ?? [])} />
+        )}
+        {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
+          <Suspense fallback={null}>
+            <Changed changes={changes} open={open} />
+          </Suspense>
+        )}
+      </div>
+    </div>
+  );
+}
+function App() {
+  const [edit, form] = useState("");
+  const [task, setTask] = useState(false);
+  const [details, showDetails] = useState(true);
+  const [shelvesClosed, collapse] = useState<string[]>(["Settled"]);
+  // The sidebar's width: it follows the pointer 1:1 while its edge is dragged, and on release settles on the nearest
+  // of 232, 304 and 440px on a spring (theme.css, .split[data-snapping]); let go under 58px and it folds away.
+  const [hosts] = useState(() => ({ side: host(), main: host(), center: host() }));
+  const [, arrive] = useState(!!panes);
+  useEffect(() => void loadPanes().then(() => arrive(true)), []);
+  const P = panes;
+  const sidePanel = useRef<PanelImperativeHandle>(null);
+  const split = useRef<HTMLDivElement>(null);
+  const sideWidth = useRef(Math.min(440, Math.max(232, Number(localStorage.getItem("sidebarWidth")) || 304)));
+  // The spring runs only for a drag's release, a key or the toggle: never while the edge follows the pointer, and
+  // never while the window itself resizes. A release switches it on before the panes apply their snap.
+  const settling = useRef(0);
+  const snapping = (when: "now" | "on release") => {
+    const el = split.current;
+    if (!el) return;
+    const snap = () => {
+      el.dataset.snapping = "";
+      clearTimeout(settling.current);
+      settling.current = window.setTimeout(() => delete el.dataset.snapping, 420);
+    };
+    if (when === "now") snap();
+    else window.addEventListener("pointerup", snap, { once: true, capture: true });
+  };
+  // The width it settles on is kept for next time; a fold to the rail keeps the width it had.
+  const saving = useRef(0);
+  const keepSideWidth = ({ inPixels }: { inPixels: number }) => {
+    if (inPixels < 1) return;
+    sideWidth.current = Math.round(inPixels);
+    clearTimeout(saving.current);
+    saving.current = window.setTimeout(() => localStorage.setItem("sidebarWidth", String(sideWidth.current)), 200);
+  };
+  function toggleSidebar() {
+    const side = sidePanel.current;
+    if (!side) return;
+    snapping("now");
+    if (side.isCollapsed()) side.expand();
+    else side.collapse();
+  }
+  const [groupByProject, group] = useState(() => localStorage.getItem("groupByProject") === "on");
+  // When the person last saw each thread: a watermark, never a state flag. Opening a thread moves it to now, and so
+  // does any change to the open thread while the window is in front.
+  const [visits, visit] = useState<Record<string, number>>(() =>
+    JSON.parse(localStorage.getItem("visits") || localStorage.getItem("seenDone") || "{}"),
+  );
+  const look = (t?: Data) =>
+    t && visit((last) => {
+      const at = Math.max(Date.now(), t.last_at_ms || 0);
+      if ((last[t.id] ?? 0) >= at) return last;
+      const next = { ...last, [t.id]: at };
+      localStorage.setItem("visits", JSON.stringify(next));
+      return next;
+    });
+  const [marks, setMarks] = useState<Record<string, Mark>>(() =>
+    JSON.parse(localStorage.getItem("projectMarks") || "{}"),
+  );
+  const markOf = (path: string) => marks[projectName(path)] || autoMark(projectName(path));
+  function setMark(path: string, mark: Mark) {
+    const next = { ...marks, [projectName(path)]: mark };
+    setMarks(next);
+    localStorage.setItem("projectMarks", JSON.stringify(next));
+  }
+  const [marking, setMarking] = useState<string>();
+  // The model picker opens on effort; the model name opens the full list, and the permission glyph the modes.
+  const [listing, list] = useState(false);
+  const [moding, showModes] = useState(false);
+  const modeTrigger = useRef<HTMLButtonElement>(null);
+  const peekTimer = useRef(0);
+  const [peeking, peek] = useState(false);
+  const hover = (on: boolean) => {
+    clearTimeout(peekTimer.current);
+    peekTimer.current = window.setTimeout(() => peek(on), on ? 300 : 160);
+  };
+  // Overview sits beside the chat only where the full 744px column, its 28px gutters and a 264px Overview on each side
+  // all fit (a window of about 1600px): the column never narrows or moves. Elsewhere Overview is a drawer over the
+  // chat's right edge. Measured on whichever element draws the workspace: a plain one at launch, the panes' group
+  // once it loads.
+  const room = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const observer = new ResizeObserver(() => fit(el.clientWidth >= 744 + 2 * 28 + 2 * 264));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const [roomy, fit] = useState(true);
+  // The drawer opens from the Overview button, or peeks while the pointer rests on the button or the drawer.
+  const [drawer, slide] = useState<"" | "peek" | "open">("");
+  const slideTimer = useRef(0);
+  const peekOverview = (on: boolean) => {
+    clearTimeout(slideTimer.current);
+    slideTimer.current = window.setTimeout(
+      () => slide((d) => (on ? d || "peek" : d === "peek" ? "" : d)),
+      on ? 300 : 240,
+    );
+  };
+  useEffect(() => slide(""), [roomy]);
+  const [rename, setRename] = useState<Thread>();
+  const [creating, setCreating] = useState(false);
+  const [speakers, setSpeakers] = useState<Record<string, string>>({});
+  const [page, setPage] = useState("New thread"),
+    [thread, setThread] = useState<string>();
+  const [panel, open] = useState<Panel>(),
+    [popup, menu] = useState(""),
+    [text, type] = useState(""),
+    [query, search] = useState("");
+  const [prefs, setPrefs] = useState<Prefs>(() => ({
+    ...initial,
+    ...JSON.parse(localStorage.getItem("appearance") || "{}"),
+  }));
+  function save(patch: Partial<Prefs>) {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    localStorage.setItem("appearance", JSON.stringify(next));
+    void call("settings.save", { patch });
+  }
+  useEffect(() => {
+    let current = true;
+    call<Partial<Prefs>>("settings").then(
+      (p) => {
+        if (current) setPrefs((last) => ({ ...last, ...p }));
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+  const systemDark = useSystemDark();
+  const theme =
+    prefs.theme === "system" ? (systemDark ? "dark" : "light") : prefs.theme;
+  const [overview, showOverview] = useState(
+    () => localStorage.getItem("overview") === "on",
+  );
+  function pinOverview(on: boolean) {
+    showOverview(on);
+    localStorage.setItem("overview", on ? "on" : "off");
+  }
+  const [pickAt, point] = useState(0),
+    [quiet, hush] = useState("");
+  const [project, repo] = useState<string>(),
+    [machine, computer] = useState("local"),
+    [worktree, branch] = useState(false);
+  const [pick, choose] = useState<Data>(),
+    [rev, bump] = useState(0),
+    [config, settings] = useState(0),
+    [error, report] = useState("");
+  const revision = useRef(0);
+  type Stream = { text: string; finished?: number };
+  const [streams, stream] = useState<Record<string, Stream>>({}),
+    [busy, working] = useState(false),
+    [stopping, setStopping] = useState<string>();
+  const refresh = useCallback(() => bump(++revision.current), []);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const archived = useQuery<Pick<Thread, "id" | "title">[]>(
+    popup === "Archive" ? "archived_threads" : "", {}, rev,
+  );
+  const snapshots = useQuery<Home>("home", {}, rev);
+  const home = snapshots.data || empty;
+  const [spaceId, selectSpace] = useState<string>();
+  const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
+  const channels = new Map(home.channels.map((c) => [c.id, c]));
+  const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
+  const models = useQuery("models", {}, config);
+  const providers: Provider[] = models.data?.providers || [];
+  const accounts: Data[] = models.data?.accounts || [];
+  const defaults = pick || models.data?.defaults.default;
+  const provider =
+    providers.find((p) => p.id === defaults?.provider) ||
+    providers.find((p) => p.id === "claude") ||
+    providers[0];
+  const model =
+    provider?.models.find((m) => m.id === defaults?.model) ||
+    provider?.models[0];
+  const modelName = (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
+  const effort = model?.efforts.includes(defaults?.effort)
+    ? defaults.effort
+    : model?.recommended || model?.efforts[0] || "";
+  const sub = (id?: string) =>
+    accounts
+      .find((a) => a.provider === id)
+      ?.accounts.find((a: Data) => a.is_default);
+  const active = sub(provider?.id);
+  const usage = useQuery("usage", {}, config);
+  const fleet = useQuery("machines", {}, config);
+  const link = useConnect();
+  const legacy: Data[] = fleet.data?.machines || [];
+  const machines: Data[] = link.rows.length ? link.rows.map((m) => {
+    const stats = legacy.find((r) => r.key === m.key || (m.this && r.this));
+    return {
+      running: [], queued: 0, ...stats, ...m, connection: m,
+      providers: m.providers.length ? m.providers.map((id) => ({ id })) : stats?.providers || [],
+    };
+  }) : legacy;
+  const targets = link.status?.bound ? destinations(link.rows) : [];
+  const [handoff, offer] = useState<{ thread: string; at: Point }>();
+  const [sending, transfer] = useState(false);
+  const [dismissed, dismiss] = useState<string[]>([]);
+  const pending = link.status?.bound && link.status.pending.find((m) =>
+    !m.this && m.state === "Pending" && !dismissed.includes(m.key));
+  function continueOn(id: string, at: Point) {
+    offer({ thread: id, at });
+    menu("Continue on");
+  }
+  const scope = { thread, project: project || home.projects[0]?.path };
+  const head = useQuery<string | null>(
+    scope.project || thread ? "branch" : "",
+    scope,
+    rev,
+  );
+  const detail = useQuery(thread ? "detail" : "", { thread }, rev);
+  const children: Data[] = detail.data?.detail.subagents || [];
+  const child =
+    panel?.tool === "Side thread"
+      ? children.find((a) => a.id === panel.name)
+      : undefined;
+  const sideData = useQuery(child ? "detail" : "", { thread: child?.id }, rev);
+  const sideQuestions = home.pending.filter(
+    (q) => child && String(q.item.thread_id) === child.id,
+  );
+  const current = home.workbench.threads.find((t) => t.id === thread);
+  const branchName = current?.branch || head.data || "Working tree";
+  useEffect(() => {
+    const front = () => !document.hidden && document.hasFocus() && look(current);
+    front();
+    window.addEventListener("focus", front);
+    return () => window.removeEventListener("focus", front);
+  }, [current?.id, current?.status, (current as Data | undefined)?.last_at_ms]);
+  const channel = channels.get("n" + thread);
+  const changes = useQuery<Change[]>(
+    current || panel?.tool === "Changes" ? "changes" : "",
+    scope,
+    rev,
+  );
+  const [caret, setCaret] = useState<number>();
+  const before = text.slice(0, caret ?? text.length);
+  const after = text.slice(caret ?? text.length);
+  const mention = before.match(/(?:^|\s)([@/])([^\s]*)$/);
+  const slash = mention?.[1] === "/";
+  const files = useQuery<string[]>(
+    (popup === "Search" || mention?.[1] === "@") && (thread || scope.project)
+      ? "files"
+      : "",
+    scope,
+    rev,
+  );
+  const messages: Data[] = detail.data?.messages || [];
+  const edits = useQuery<{ id: number; files: Change[] }[]>(
+    current && messages.some((m) => m.kind === "step") ? "turnChanges" : "",
+    { thread },
+    rev,
+  );
+  const questions = home.pending.filter(
+    (q) => String(q.item.thread_id) === thread,
+  );
+  const running = current?.status === "Working" || !!streams[thread || ""];
+  useEffect(() => {
+    if (!running) setStopping(undefined);
+  }, [running]);
+  // Stop: the button turns to a spinner until the turn has ended. Once Stop is taken the live reply ends here too, so
+  // the thread unlocks even if its last event never arrives; a refused Stop is said and the button comes back.
+  function stop() {
+    const id = thread!;
+    setStopping(id);
+    call("stop", { thread: id })
+      .then(() =>
+        stream((last) =>
+          last[id] ? { ...last, [id]: { ...last[id], finished: revision.current + 1 } } : last,
+        ),
+      )
+      .catch((e) => {
+        setStopping(undefined);
+        report(reason(e));
+      })
+      .finally(refresh);
+  }
+  const newThread = page === "New thread";
+  const starter = newThread || !!thread;
+  const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
+  const pilotProvider = pilot && providers.find((p) => p.id === pilot.agent);
+  const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
+  const coding = starter && !work;
+  const sidebar = work || coding;
+  // The width the sidebar opens at, read only when it appears: a default that moved under a drag would re-snap it.
+  const sideStart = useMemo(() => sideWidth.current, [sidebar]);
+  const beside = coding && current && overview && !panel && roomy;
+  const drawn = coding && current && !panel && !roomy;
+  const reveal = (on: boolean) => (roomy ? pinOverview(on) : slide(on ? "open" : ""));
+  // An open drawer shuts on a press anywhere outside it and its button.
+  useEffect(() => {
+    if (drawer !== "open") return;
+    const away = (e: PointerEvent) =>
+      !(e.target as Element).closest?.(".overview, [data-overview]") && slide("");
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [drawer]);
+  const access = useQuery<Modes | null>(
+    coding && model ? "access" : "",
+    { thread, model: model?.id || "" },
+    rev,
+  );
+  const mode = currentMode(access.data, prefs.modes, thread);
+  // A pick is kept for the provider, so every new thread on it starts in that mode; in a thread it is also that
+  // thread's mode from its next run.
+  async function setMode(id: string) {
+    if (access.data) save({ modes: { ...prefs.modes, [access.data.provider]: id } });
+    if (thread) {
+      await call("mode", { thread, model: model.id, mode: id });
+      refresh();
+    }
+  }
+  const limits: Data[] = usage.data?.meters || usage.data?.limits || [];
+  // A plan window that runs out says so once, with when it resets.
+  const announced = useRef(new Set<string>());
+  useEffect(() => {
+    for (const a of limits)
+      for (const w of windowsOf(a)) {
+        const key = [a.provider, a.account_id, w.label, w.resets_at].join("/");
+        if (!(w.used_pct >= 100) || announced.current.has(key)) continue;
+        announced.current.add(key);
+        const said = (providers.find((p) => p.id === a.provider)?.name || a.provider) + " " +
+          String(w.label).toLowerCase() + " limit reached";
+        const note = w.resets_at ? "Resets " + resets(w.resets_at) : undefined;
+        notify((toast) => toast.warning(said, {
+          description: note,
+          duration: toastTime(said, note),
+          action: { label: "Usage", onClick: () => go("Usage") },
+        }));
+      }
+  }, [limits]);
+  const section = center.includes(page)
+    ? "Command Center"
+    : customize.includes(page)
+      ? "Customize"
+      : work
+        ? "Workspace"
+        : page;
+  const machineName =
+    (current as Data)?.machine_name ||
+    machines.find((m) => m.key === machine || (machine === "local" && m.this))
+      ?.name ||
+    "This computer";
+  const activity = useQuery(work ? "activity" : "", {}, rev);
+  async function messagePilot(id: string) {
+    const dm = await call("dm", { id, project: scope.project });
+    go("Pilots", String(dm.thread_id));
+    showDetails(true);
+  }
+  // A Pilot's mark is drawn in the sidebar before the roster is ever opened.
+  useEffect(() => syncMarks(home.pilots), [home.pilots]);
+  // A sidebar Pilot's right-click menu: the roster's own actions, each on that Pilot's conversation.
+  const [pilotMenu, aimPilot] = useState<{ id: string; at: Point }>();
+  async function pilotAct(id: string, action: string) {
+    aimPilot(undefined);
+    if (action === "Connectors") return go("Connectors");
+    await messagePilot(id);
+    if (action !== "Message") form(action);
+  }
+  const station = {
+    page,
+    go,
+    rev,
+    project: scope.project,
+    home,
+    providers,
+    spaceId,
+    selectSpace,
+    refresh,
+    usage: usage.data,
+    machines,
+    provider: provider?.id,
+    model: model?.id,
+    pilot,
+    channel,
+    activity: activity.data,
+    edit,
+    form,
+    messagePilot,
+    open,
+  };
+
+  // The listener is set up once; what it reads about the open screen comes through here.
+  const now = useRef({ thread, threads: home.workbench.threads, speakers, go });
+  now.current = { thread, threads: home.workbench.threads, speakers, go };
+  // A run that ends in a thread nobody is looking at says so, with a way straight to it.
+  const finished = (id?: string) => {
+    const { thread, threads, speakers, go } = now.current;
+    const t = threads.find((t) => t.id === id);
+    if (!t || (id === thread && document.hasFocus())) return;
+    const said = (speakers[t.id] || "Agent") + " finished";
+    notify((toast) => toast(said, {
+      description: t.title,
+      duration: toastTime(said, t.title),
+      action: { label: "Open", onClick: () => now.current.go("Thread", t.id) },
+    }));
+  };
+
+  const [drafts] = useState(new Map<string, string>());
+  function go(page: string, id?: string) {
+    look(home.workbench.threads.find((t) => t.id === id));
+    setCaret(undefined);
+    drafts.set(thread || "new", text);
+    form("");
+    setTask(false);
+    setThread(id);
+    setPage(page);
+    type(drafts.get(id || "new") || "");
+    menu("");
+    search("");
+    open(undefined);
+    report("");
+    refresh();
+    if (page === "Machines") void link.refreshStatus();
+    if (page === "Usage" || page === "Machines") settings((n) => n + 1);
+  }
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    setMotion(!!(prefs as Data).lowPower);
+  }, [prefs, theme]);
+  useEffect(() => {
+    let frame = 0,
+      timer = 0;
+    let batch: Record<string, Stream> = {};
+    const update = () => {
+      if (!timer)
+        timer = window.setTimeout(() => {
+          timer = 0;
+          refresh();
+        }, 140);
+    };
+    const unlisten = window.nova.listen(({ topic, payload }) => {
+      if (topic.startsWith("terminal://")) return;
+      if (topic === "offline") {
+        report("Engine disconnected. Restart Nova.");
+        return;
+      }
+      if (topic.startsWith("usage://") || topic.startsWith("accounts://"))
+        settings((n) => n + 1);
+      const event = payload?.event,
+        id = payload?.thread_id;
+      if (topic === "thread://event" && event?.type === "text") {
+        if (payload.author)
+          setSpeakers((prev) => prev[id] === payload.author ? prev : { ...prev, [id]: payload.author });
+        const pending = batch[id] ??= { text: "" };
+        pending.text += event.delta;
+      } else {
+        if (topic === "thread://event" && event?.type === "done") {
+          settings((n) => n + 1);
+          finished(id);
+        }
+        if (id && endsStream(event))
+          (batch[id] ??= { text: "" }).finished = revision.current + 1;
+        update();
+      }
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const pending = batch;
+          batch = {};
+          if (Object.keys(pending).length)
+            stream((last) => {
+              const next = { ...last };
+              for (const [id, delta] of Object.entries(pending)) {
+                const prior = last[id];
+                const text = (prior?.finished ? "" : prior?.text || "") + delta.text;
+                if (text) next[id] = { text, finished: delta.finished };
+              }
+              return next;
+            });
+        });
+    });
+    const onError = (e: PromiseRejectionEvent) => {
+      e.preventDefault();
+      report(reason(e.reason));
+    };
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        menu("Search");
+        search("");
+      }
+      if (e.key === "Escape") {
+        menu("");
+        form("");
+        slide("");
+      }
+    };
+    window.addEventListener("unhandledrejection", onError);
+    window.addEventListener("keydown", key);
+    return () => {
+      unlisten();
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      window.removeEventListener("unhandledrejection", onError);
+      window.removeEventListener("keydown", key);
+    };
+  }, [refresh]);
+  // A terminal event can arrive before the final detail response, even in the last text frame.
+  useLayoutEffect(() => {
+    const complete = Object.keys(streams).filter((id) => {
+      const end = streams[id].finished;
+      if (end === undefined) return false;
+      if (id === thread) return detail.revision >= end;
+      if (id === child?.id) return sideData.revision >= end;
+      return true;
+    });
+    if (complete.length) stream((last) => {
+      const next = { ...last };
+      for (const id of complete) if (next[id] === streams[id]) delete next[id];
+      return next;
+    });
+  }, [streams, thread, detail.revision, child?.id, sideData.revision]);
+  function command(t: string) {
+    if (tools.includes(t)) {
+      open({ tool: t });
+      menu("");
+    } else if (t === "Settings") menu("Settings");
+    else go(t);
+  }
+  const commands = ["New thread", ...pages, ...tools, "Settings"];
+  const supportsCli = coding && ["codex", "claude"].includes(provider?.id);
+  const reported = useQuery<{ name: string; description: string }[]>(
+    slash && coding && provider ? "agent_commands" : "", { ...scope, provider: provider?.id }, rev,
+  );
+  const matchesToken = (s: string) => s.toLowerCase().includes(mention![2].toLowerCase());
+  type Suggestion = { label: string; hint?: string; icon: React.ComponentType; insert?: string };
+  const groups = new Map<string, Suggestion[]>();
+  const cli = new Map<string, string>();
+  if (slash) {
+    if (supportsCli) {
+      cli.set("/plan", "Plan a change");
+      cli.set("/compact", "Summarize the session");
+      cli.set("/review", "Review the working tree");
+      cli.set("/clear", "Start a fresh thread");
+      cli.set("/model", "Choose model and effort");
+      cli.set("/status", "Show context and plan usage");
+      cli.set("/diff", "Open working tree changes");
+    }
+    for (const c of reported.data || []) cli.set("/" + c.name, c.description);
+    if (cli.size) groups.set(provider.name, [...cli]
+      .filter(([c]) => matchesToken(c))
+      .map(([label, hint]) => ({ label, hint, icon: Slash })));
+    const appGroup = (name: string, commands: string[]) =>
+      groups.set(name, commands.filter(matchesToken).map((label) => ({ label, icon: commandIcon(label) })));
+    appGroup("Thread", ["New thread", "Settings"]);
+    appGroup("Tools", tools);
+    appGroup("Workspace", pages.filter((p) => !center.includes(p) && !customize.includes(p)));
+    appGroup("Command Center", center);
+    appGroup("Customize", customize);
+  } else if (mention) {
+    const typed = mention[2];
+    if (channel) groups.set("Pilots", ranked(home.pilots, typed, (p) => [p.name, p.role || ""])
+      .map((p) => ({ label: p.name, hint: p.role, icon: AtSign, insert: p.name })));
+    const docs: Suggestion[] = [], images: Suggestion[] = [];
+    for (const path of ranked(files.data || [], typed, (path) => [path.split("/").at(-1)!, path])) {
+      const image = /\.(?:png|jpe?g|gif|webp|svg|avif|bmp|ico|tiff?)$/i.test(path);
+      const list = image ? images : docs;
+      if (list.length < 20) list.push({
+        label: path.split("/").at(-1)!, hint: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : undefined,
+        icon: image ? Artifact : FileCode2, insert: /\s/.test(path) ? JSON.stringify(path) : path,
+      });
+      if (docs.length === 20 && images.length === 20) break;
+    }
+    groups.set("Files", docs);
+    groups.set("Threads", ranked(rows.filter((t) => t.id !== thread), typed, (t) => [t.title, t.workspace])
+      .slice(0, 12)
+      .map((t) => ({
+        label: t.title, hint: t.workspace, icon: MessageSquare, insert: "thread:" + t.id + " " + JSON.stringify(t.title),
+      })));
+    groups.set("Images", images);
+  }
+  useScore(popup === "Search" || mention?.[1] === "@");
+  const [, paletteIn] = useState(!!palette);
+  useEffect(() => {
+    if (popup === "Search" && !palette) void loadPalette().then(() => paletteIn(true));
+  }, [popup]);
+  const suggestions = [...groups.values()].flat();
+  const suggesting = !!suggestions.length && !popup && text !== quiet;
+  const token = mention ? mention[1] + mention[2] : "";
+  useLayoutEffect(() => point(0), [token]);
+  useLayoutEffect(() => {
+    if (suggesting)
+      document.getElementById("suggestion-" + pickAt)?.scrollIntoView({ block: "nearest" });
+  }, [pickAt, suggesting]);
+  function localSlash(t: string) {
+    if (!supportsCli) return false;
+    if (t === "/model") {
+      showModes(false);
+      menu("Models");
+    }
+    else if (t === "/diff") open({ tool: "Changes" });
+    else if (t === "/status") {
+      if (current) {
+        open(undefined);
+        reveal(true);
+      } else menu("Plan");
+    } else if (t === "/clear") {
+      go("New thread");
+      drafts.delete(thread || "new");
+    } else return false;
+    return true;
+  }
+  function complete({ label, insert }: Suggestion) {
+    const start = before.slice(0, -token.length);
+    let next = start;
+    if (insert) next += "@" + insert + " ";
+    else if (label.startsWith("/")) {
+      if (!localSlash(label)) next += label + " ";
+    } else command(label);
+    type(next + after);
+    setCaret(next.length);
+    input.current?.focus();
+    requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
+  }
+  async function send() {
+    if (!text.trim() || busy || !model || (thread && !detail.data)) return;
+    if (localSlash(text.trim())) {
+      type("");
+      setCaret(undefined);
+      return;
+    }
+    working(true);
+    try {
+      let path: string | undefined = scope.project;
+      if ((!thread || task) && !path) {
+        path = await window.nova.folder(true);
+        if (!path) return;
+        repo(path);
+      }
+      if (task && pilot) {
+        const id = await call<number>("start_pilot_task", {
+          pilot: pilot.id, project: path, draft: text,
+        });
+        go("Thread", String(id));
+        drafts.delete(thread!);
+        return;
+      }
+      if (!task && (channel || detail.data?.pilot)) {
+        await call(channel ? "post" : "message", {
+          ...scope,
+          text,
+          pilot: detail.data?.pilot,
+        });
+        type("");
+        refresh();
+        return;
+      }
+      const tid = await call<string>("send", {
+        ...promptLocation(task ? undefined : thread, path, task ? "local" : machine, !task && worktree),
+        provider: provider.id,
+        model: model.id,
+        effort,
+        text,
+        permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
+      });
+      if (!thread || task) {
+        setTask(false);
+        setThread(tid);
+        setPage("Thread");
+      }
+      drafts.delete(thread || "new");
+      type("");
+      refresh();
+    } finally {
+      setCaret(undefined);
+      working(false);
+    }
+  }
+  const shelves = ["Pinned", "Active", "Settled"];
+  function act(t: Thread, action: string | { Rename: string }) {
+    return call("action", { thread: t.id, action }).then(() => {
+      if (action === "Archive" && thread === t.id) go("New thread");
+      else refresh();
+      if (action !== "Settle" && action !== "Archive") return;
+      const said = action === "Settle" ? "Settled" : "Archived";
+      notify((toast) => toast(said, {
+        description: t.title,
+        duration: toastTime(said, t.title),
+        action: {
+          label: "Undo",
+          onClick: () => void (action === "Settle"
+            ? call("action", { thread: t.id, action: "Unsettle" })
+            : call("restore_thread", { thread: t.id })).then(refresh),
+        },
+      }));
+    });
+  }
+  function shelf(s: string, i: number) {
+    const items = rows.filter((t) => (t.pinned ? 0 : t.settled ? 2 : 1) === i);
+    if (!items.length) return null;
+    const closed = shelvesClosed.includes(s);
+    const projects = new Map<string, Thread[]>();
+    if (groupByProject) {
+      for (const t of items) {
+        if (!projects.has(t.workspace)) projects.set(t.workspace, []);
+        projects.get(t.workspace)!.push(t);
+      }
+    }
+    function row(t: Thread & Data) {
+      const state = rowState(t, home.pending.some((q) => String(q.item.thread_id) === t.id), visits[t.id], thread === t.id);
+      const live = state === "Working" || state === "Waiting";
+      const diff =
+        thread === t.id && changes.data?.length
+          ? changes.data.reduce(
+              (v, c) => [v[0] + (c.add || 0), v[1] + (c.del || 0)],
+              [0, 0],
+            )
+          : [t.diff_add, t.diff_del];
+      return (
+        <div
+          key={t.id}
+          className="threadRow"
+          onContextMenu={(e) => {
+            if (targets.length && !sending) {
+              e.preventDefault();
+              continueOn(t.id, pointOf(e));
+            }
+          }}
+          data-current={thread === t.id}
+        >
+          <button
+            className="markPick"
+            title="Project mark"
+            data-trigger
+            aria-expanded={popup === "Mark" && marking === t.id}
+            onClick={() => {
+              setMarking(t.id);
+              menu(popup === "Mark" && marking === t.id ? "" : "Mark");
+            }}
+          >
+            <ProjectMark {...markOf(t.workspace)} />
+          </button>
+          {popup === "Mark" && marking === t.id && (
+            <Menu label="Project mark" keepOpenOnPick className="markMenu" close={() => menu("")}>
+              <div className="menu-h truncate">{t.workspace.split(/[\\/]/).at(-1)}</div>
+              <div className="markGrid" role="radiogroup" aria-label="Tone">
+                {tones.map((tone) => (
+                  <button key={tone} type="button" role="radio" aria-label={toneName(tone)} title={toneName(tone)}
+                    aria-checked={markOf(t.workspace).tone === tone}
+                    onClick={() => setMark(t.workspace, { ...markOf(t.workspace), tone })}>
+                    <i style={{ background: "var(" + tone + ")" }} />
+                  </button>
+                ))}
+              </div>
+              <div className="markGrid" role="radiogroup" aria-label="Pattern">
+                {patterns.map((pattern) => (
+                  <button key={pattern} type="button" role="radio" aria-label={pattern}
+                    aria-checked={markOf(t.workspace).pattern === pattern}
+                    onClick={() => setMark(t.workspace, { ...markOf(t.workspace), pattern })}>
+                    <ProjectMark pattern={pattern} tone={markOf(t.workspace).tone} />
+                  </button>
+                ))}
+              </div>
+            </Menu>
+          )}
+          <button
+            className="threadLink"
+            onClick={() => go("Thread", t.id)}
+          >
+            <span className="rowMeta">
+              <span className="truncate grow">
+                {t.workspace.split(/[\/]/).at(-1)}
+              </span>
+              {state !== "Idle" && <span className={"status " + state}>
+                <Status status={state} />
+                {live ? <Shimmer text={state} /> : state === "NeedsYou" ? "Needs you" : state}
+              </span>}
+              {state === "Working" ? (
+                <Elapsed seconds={t.elapsed_secs} start={t.started_at_ms} />
+              ) : (
+                <span className="num" title={t.last_at_ms ? new Date(t.last_at_ms).toLocaleString() : undefined}>
+                  {ago(t.last_at_ms)}
+                </span>
+              )}
+            </span>
+            <span className="truncate rowTitle">{t.title}</span>
+            <span className="rowMeta">
+              <Monitor />
+              <span className="truncate">
+                {t.machine_name || "This computer"}
+              </span>
+              {!!t.running_subagents && (
+                <span>{t.running_subagents} running</span>
+              )}
+              {!!(diff[0] || diff[1]) && (
+                <>
+                  <span className="green">+{diff[0]}</span>
+                  <span className="red">−{diff[1]}</span>
+                </>
+              )}
+              {t.pr_number && (
+                <>
+                  <GitPullRequest />#{t.pr_number}
+                </>
+              )}
+            </span>
+          </button>
+          <div className="pin">
+            <button title={t.pinned ? "Unpin" : "Pin"}
+              onClick={() => act(t, t.pinned ? "Unpin" : "Pin")}>
+              <Pin />
+            </button>
+            <button title="Rename" onClick={() => { setRename(t); menu("Rename"); }}>
+              <SquarePen />
+            </button>
+            <button title={t.settled ? "Unsettle" : "Settle"}
+              onClick={(e) => t.settled || t.pinned
+                ? act(t, t.settled ? "Unsettle" : "Settle")
+                : leave(e.currentTarget.closest(".threadRow"), () => act(t, "Settle"))}>
+              <Check />
+            </button>
+            <button title="Archive" onClick={(e) => leave(e.currentTarget.closest(".threadRow"), () => act(t, "Archive"))}>
+              <Archive />
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <section key={s} className={i === 2 ? "settled" : ""}>
+        <button
+          className="shelf"
+          aria-expanded={!closed}
+          onClick={() =>
+            collapse(
+              closed
+                ? shelvesClosed.filter((k) => k !== s)
+                : [...shelvesClosed, s],
+            )
+          }
+        >
+          {s}
+          <i />
+          {items.length}
+          <ChevronDown />
+        </button>
+        {!closed && (groupByProject ? [...projects].map(([name, threads]) => (
+          <details key={name} open>
+            <summary className="projectGroup cursor-pointer truncate p-2 text-(--t2)">
+              <ProjectMark {...markOf(name)} />
+              {name.split(/[\\/]/).at(-1)}
+            </summary>
+            {threads.map(row)}
+          </details>
+        )) : items.map(row))}
+      </section>
+    );
+  }
+  const selectModel = (p: Provider, m: Model, e?: string) => {
+    const effort =
+      e ||
+      models.data?.defaults.efforts[p.id + "/" + m.id] ||
+      m.recommended ||
+      m.efforts[0] ||
+      "";
+    choose({ provider: p.id, model: m.id, effort });
+    if (effort)
+      call("default", { provider: p.id, model: m.id, effort }).then(() =>
+        settings((n) => n + 1),
+      );
+  };
+  const [olderOpen, openOlder] = useState<string[]>([]);
+  function modelRow(p: Provider, m: Model) {
+    const key = p.id + "/" + m.id,
+      star = prefs.stars.includes(key);
+    return (
+      <div className="flex modelRow" key={key}>
+        <button
+          className="grow"
+          data-current={(provider === p && m === model) || undefined}
+          onClick={() => {
+            selectModel(p, m);
+            list(false);
+          }}
+        >
+          <span className="truncate">{m.label || m.name}</span>
+          {provider === p && m === model && <Check />}
+        </button>
+        <button
+          aria-pressed={star}
+          title="Favorite model"
+          onClick={() =>
+            save({
+              stars: star
+                ? prefs.stars.filter((k) => k !== key)
+                : [...prefs.stars, key],
+            })
+          }
+        >
+          <Star />
+        </button>
+      </div>
+    );
+  }
+  function useProject(path: string) {
+    repo(path);
+    computer("local");
+    branch(false);
+    go("New thread");
+  }
+  const addProject = (
+    <>
+      <Item icon={GitHub} label="Clone repo" onClick={() => menu("Clone")} />
+      <Item icon={FolderOpen} label="Open folder" onClick={async () => {
+        menu("");
+        const path = await window.nova.folder(true);
+        if (path) useProject(path);
+      }} />
+      <Item icon={Plus} label="New local" onClick={() => menu("New local")} />
+    </>
+  );
+  // Localhost links open beside the chat in the Browser tool; external links open in the system browser.
+  const navigation = useRef(0);
+  useEffect(() => { navigation.current++; }, [thread, page]);
+  const followLink = useCallback(async (url: string) => {
+    const id = ++navigation.current;
+    try {
+      const parsed = new URL(url);
+      if (!["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))
+        return await window.nova.openExternal(url);
+      const target = thread && coding
+        ? await previewUrl(url, thread, await rpc("v2_mesh_threads"))
+        : url;
+      if (id === navigation.current) open({ tool: "Browser", url: target } as Panel);
+    } catch (e) {
+      if (id === navigation.current) report(reason(e));
+    }
+  }, [thread, coding]);
+  const plans = limits.filter((a) =>
+    a.provider === provider?.id && (!active?.id || a.account_id === active.id)
+  );
+  const overviewPanel = (beside || drawn) && (
+    <Suspense fallback={null}>
+    <Overview
+      thread={current}
+      machine={machineName}
+      branch={branchName}
+      changes={changes.data || []}
+      agents={children}
+      pending={home.pending}
+      plans={plans}
+      detail={detail.data?.detail}
+      open={open}
+      close={() => reveal(false)}
+      drawer={drawn ? { open: !!drawer, hover: peekOverview } : undefined}
+    />
+    </Suspense>
+  );
+  const planMenu = popup === "Plan" && (
+    <Menu label="Plan usage" className="right-0 usageMenu" close={() => menu("")}>
+      <UsageList limits={plans} providers={providers} open={() => go("Usage")} />
+    </Menu>
+  );
+  const bench = panel && (
+            <Suspense fallback={null}>
+            <Workbench
+              {...{
+                panel,
+                scope,
+                open,
+                save,
+                prefs: { ...prefs, theme },
+                rev,
+                changes: changes.data || [],
+                error: changes.error,
+                hidden: !!popup,
+                traces: messages,
+              }}
+            >
+              {child && (
+                <>
+                  <div className="line">
+                    <div className="min-w-0">
+                      <b className="block truncate">{child.title}</b>
+                      <small className="block truncate">{[child.model, child.effort, child.worktree].filter(Boolean).join(" / ")}</small>
+                    </div>
+                    <button className="shrink-0" onClick={() => go("Thread", child.id)}>
+                      Open thread
+                    </button>
+                  </div>
+                  {sideData.error}
+                  <Transcript
+                    key={child.id}
+                    messages={sideData.data?.messages || []}
+                    live={streams[child.id]?.text || ""}
+                    working={child.running && !sideQuestions.length}
+                    changes={[]}
+                    artifacts={sideData.data?.artifacts || []}
+                    open={open}
+                  />
+                  {sideQuestions.map((q) => (
+                    <Approval key={q.item.id} question={q} refresh={refresh} />
+                  ))}
+                  {child.running && (
+                    <button
+                      onClick={() =>
+                        call("stopChild", { thread, id: child.id }).then(
+                          refresh,
+                        )
+                      }
+                    >
+                      Stop side thread
+                    </button>
+                  )}
+                </>
+              )}
+            </Workbench>
+            </Suspense>
+  );
+  const fail =
+    error ||
+    snapshots.error ||
+    models.error ||
+    detail.error ||
+    usage.error ||
+    fleet.error;
+  return (
+    <ConnectContext.Provider value={link}>
+    <Follow.Provider value={followLink}>
+    <div
+      className="shell"
+      onPointerDown={(e) => {
+        if (suggesting && !(e.target as Element).closest(".suggest, .composer textarea")) hush(text);
+        if (
+          popup &&
+          !["Settings", "Search", "Archive", "Rename", "Clone", "New local"].includes(popup) &&
+          !(e.target as Element).closest(".menu,[data-trigger],.usageDock")
+        )
+          menu("");
+      }}
+    >
+      <aside className="rail">
+        <button
+          className="identity"
+          title="Switch workspace"
+          aria-label="Switch workspace"
+          aria-expanded={popup === "Workspaces"}
+          data-trigger
+          onClick={() => menu(popup === "Workspaces" ? "" : "Workspaces")}
+        >
+          {Array.from(String(space?.name || "Personal"))[0]}
+        </button>
+        {popup === "Workspaces" && (
+          <Menu label="Switch workspace" className="left-full! ml-1 top-2! bottom-auto! origin-top-left!" close={() => menu("")}>
+            <div className="menu-h">Workspaces</div>
+            {home.spaces.map((s) => (
+              <Item key={s.id} icon={LayoutGrid} label={s.name} current={s.id === space?.id}
+                onClick={() => { selectSpace(s.id); go("Activity"); }} />
+            ))}
+            <i className="menu-sep" />
+            <Item icon={Plus} label="New workspace" onClick={() => { go("Activity"); form("New workspace"); }} />
+          </Menu>
+        )}
+        <button
+          title="Threads"
+          aria-pressed={coding}
+          onClick={() => go("New thread")}
+        >
+          <Code2 />
+        </button>
+        <button
+          title="Workspace"
+          aria-pressed={work}
+          onClick={() => go("Activity")}
+        >
+          <MessageSquare />
+        </button>
+        <div className="rail-sep" aria-hidden="true" />
+        <button
+          title="Command Center"
+          aria-pressed={center.includes(page)}
+          onClick={() => go("Control")}
+        >
+          <LayoutGrid />
+          {home.pending.length > 0 && (
+            <span className="count">{home.pending.length}</span>
+          )}
+        </button>
+        <button
+          title="Artifacts"
+          aria-pressed={page === "Artifacts"}
+          onClick={() => go("Artifacts")}
+        >
+          <Artifact />
+        </button>
+        <button
+          title="Customize"
+          aria-pressed={customize.includes(page)}
+          onClick={() => go("Connectors")}
+        >
+          <Sliders />
+        </button>
+        <div className="grow" />
+        <div className="usageDock" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+          <Quota limits={limits} open={() => menu(popup === "Usage" ? "" : "Usage")} />
+          {(peeking || popup === "Usage") && (
+            <div className="menu usagePop" role="dialog" aria-label="Plan usage"
+              onKeyDown={(e) => e.key === "Escape" && menu("")}>
+              <div className="menu-h">Plan usage</div>
+              <UsageList limits={limits} providers={providers} open={() => go("Usage")} />
+            </div>
+          )}
+        </div>
+        <button
+          title="Looking Glass"
+          onClick={() => {
+            menu("Search");
+            search("");
+          }}
+        >
+          <Search />
+        </button>
+        <button title="Settings" onClick={() => menu("Settings")}>
+          <Settings2 />
+        </button>
+        <button
+          title="Account"
+          className="me"
+          data-trigger
+          aria-haspopup="true"
+          aria-expanded={popup === "Profile"}
+          onClick={() => menu(popup === "Profile" ? "" : "Profile")}
+        >
+          <Avatar />
+        </button>
+        {popup === "Profile" && (
+          <Menu label="Account" className="profileMenu" close={() => menu("")}>
+            <div className="who">
+              <Avatar />
+              <span className="itemText">
+                <b className="truncate">{active?.name || "Your account"}</b>
+                <small className="truncate">
+                  {[provider?.name, active?.plan].filter(Boolean).join(" ")}
+                </small>
+              </span>
+            </div>
+            <Item
+              icon={Monitor}
+              label={machines.find((m) => m.this)?.name || "This computer"}
+              hint={
+                machines.filter((m) => m.online).length +
+                " of " +
+                Math.max(1, machines.length) +
+                " computers online"
+              }
+              onClick={() => go("Machines")}
+            />
+            <div className="menu-h">Appearance</div>
+            <div className="seg menuSeg" aria-label="Theme">
+              {themes.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  aria-pressed={prefs.theme === t}
+                  onClick={() => save({ theme: t })}
+                >
+                  {t[0].toUpperCase() + t.slice(1)}
+                </button>
+              ))}
+            </div>
+            <i className="menu-sep" />
+            <Item
+              icon={Activity}
+              label="Usage"
+              onClick={() => go("Usage")}
+            />
+            <Item
+              icon={Settings2}
+              label="Settings"
+              onClick={() => menu("Settings")}
+            />
+          </Menu>
+        )}
+      </aside>
+      {P ? (
+        <P.Group className="split" elementRef={split} snapBehavior="on-release">
+          {sidebar && (
+            <P.Panel key="side" id="side" className="pane" panelRef={sidePanel} style={{ overflow: "hidden" }}
+              defaultSize={sideStart} minSize={232} maxSize={440} snapSizes={[232, 304, 440]}
+              collapsible collapsedSize={0} collapsedThreshold={174} groupResizeBehavior="preserve-pixel-size"
+              onResize={keepSideWidth}>
+              <Slot host={hosts.side} />
+            </P.Panel>
+          )}
+          {sidebar && (
+            <P.Separator key="edge" className="edge" aria-label="Sidebar width"
+              onPointerDown={() => snapping("on release")} onKeyDown={() => snapping("now")} />
+          )}
+          <P.Panel key="main" id="main" className="pane" style={{ overflow: "hidden" }} minSize={360}>
+            <Slot host={hosts.main} />
+          </P.Panel>
+        </P.Group>
+      ) : (
+        <div className="split" data-plain style={{ "--side": sideStart + "px" } as React.CSSProperties}>
+          {sidebar && <div className="pane side"><Slot host={hosts.side} /></div>}
+          {sidebar && <div className="edge" />}
+          <div className="pane grow"><Slot host={hosts.main} /></div>
+        </div>
+      )}
+      {sidebar && createPortal(
+        <aside className="sidebar">
+          {work ? (
+            <>
+              <div className="line">
+                <b className="truncate">{space?.name || "Workspace"}</b>
+                <button
+                  title="New"
+                  onClick={() => form("New")}
+                >
+                  <SquarePen />
+                </button>
+              </div>
+              <div className="scroll workspaceList">
+                <button
+                  className="wide"
+                  aria-pressed={page === "Activity"}
+                  onClick={() => go("Activity")}
+                >
+                  <Activity />
+                  Activity
+                </button>
+                <div className="line">
+                  <h4>Channels</h4>
+                  <button
+                    title="New channel"
+                    onClick={() => form("New channel")}
+                  >
+                    <Plus />
+                  </button>
+                </div>
+                {!home.channels.length && <p>No channels yet</p>}
+                {home.channels.map((c) => (
+                  <button
+                    key={c.id}
+                    className="wide"
+                    aria-pressed={c === channel}
+                    onClick={() => go("Thread", c.id.slice(1))}
+                  >
+                    <ChannelTile />
+                    {c.title}
+                  </button>
+                ))}
+                <div className="line">
+                  <h4>Pilots</h4>
+                  <button
+                    title="Add Pilot"
+                    onClick={() => form("Create Pilot")}
+                  >
+                    <Plus />
+                  </button>
+                </div>
+                {home.pilots.map((p) => (
+                  <button
+                    key={p.id}
+                    className="wide pilotLink"
+                    aria-pressed={p === pilot}
+                    onClick={() => messagePilot(p.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      aimPilot({ id: p.id, at: pointOf(e) });
+                    }}
+                  >
+                    <Bot id={p.id} />
+                    <span className="truncate">
+                      <span>{p.name}</span>
+                      <small className="truncate">
+                        {activity.data?.status.find((r: Data) => r.id === p.id)
+                          ?.task || p.role}
+                      </small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="line">
+                <b className="grow">Threads</b>
+                <button title="Search threads" onClick={() => menu("Search")}>
+                  <Search />
+                </button>
+                <button title="Thread options" data-trigger aria-expanded={popup === "Thread options"}
+                  onClick={() => menu(popup === "Thread options" ? "" : "Thread options")}>
+                  <Ellipsis />
+                </button>
+                <button title="Open project" data-trigger aria-expanded={popup === "Add project"}
+                  onClick={() => menu(popup === "Add project" ? "" : "Add project")}>
+                  <FolderOpen />
+                </button>
+                <button title="Compose" onClick={() => go("New thread")}>
+                  <Plus />
+                </button>
+              </div>
+              {(popup === "Add project" || popup === "Thread options") && (
+                <Menu label={popup} className="top-11! right-2 bottom-auto! origin-top-right!" close={() => menu("")}>
+                  {popup === "Add project" ? addProject : (
+                    <>
+                      <Item icon={FolderOpen} label="Group by project" current={groupByProject}
+                        aria-pressed={groupByProject} onClick={() => {
+                          group(!groupByProject);
+                          localStorage.setItem("groupByProject", groupByProject ? "off" : "on");
+                          menu("");
+                        }} />
+                      <Item icon={Archive} label="Archived threads" onClick={() => menu("Archive")} />
+                    </>
+                  )}
+                </Menu>
+              )}
+              {!rows.length && (
+                <div className="empty">
+                  <b>No threads yet</b>
+                  <p>Start one with New thread</p>
+                </div>
+              )}
+              <div className="scroll shelves">
+                {shelves.slice(0, 2).map(shelf)}
+              </div>
+              {shelf("Settled", 2)}
+            </>
+          )}
+        </aside>,
+        hosts.side,
+      )}
+      {createPortal(
+      <main>
+        <header>
+          {(work || coding) && (
+            <button title="Toggle sidebar" onClick={toggleSidebar}>
+              <PanelLeft />
+            </button>
+          )}
+          {channel && <ChannelTile />}
+          <b className="truncate">
+            {pilot?.name || channel?.title || current?.title || section}
+          </b>
+          {coding && current && (
+            <button
+              title={current.settled ? "Unsettle thread" : "Settle thread"}
+              onClick={() => act(current, current.settled ? "Unsettle" : "Settle")}
+            >
+              <Archive />
+            </button>
+          )}
+          <div className="grow" />
+          {coding && current && targets.length > 0 && (
+            <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
+              onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
+              <Monitor />Continue on…
+            </button>
+          )}
+          <button
+            title="Refresh"
+            onClick={() => {
+              void link.refreshStatus();
+              refresh();
+              settings((n) => n + 1);
+            }}
+          >
+            <RefreshCw />
+          </button>
+          {(pilot || channel) && (
+            <button
+              className="tb"
+              aria-pressed={details && !panel}
+              onClick={() => {
+                if (panel) open(undefined);
+                showDetails(!!panel || !details);
+              }}
+            >
+              Details
+            </button>
+          )}
+          {coding && current && (
+            <button
+              className="tb"
+              title="Overview"
+              data-overview
+              aria-pressed={!panel && (roomy ? overview : !!drawer)}
+              onMouseEnter={() => !roomy && !panel && peekOverview(true)}
+              onMouseLeave={() => !roomy && peekOverview(false)}
+              onClick={() => {
+                if (panel) open(undefined);
+                reveal(!!panel || !(roomy ? overview : drawer === "open"));
+              }}
+            >
+              <PanelRight />
+              Overview
+            </button>
+          )}
+          {starter && (
+            <button
+              className="tb"
+              aria-pressed={!!panel}
+              onClick={() => open(panel ? undefined : { tool: "Tools" })}
+            >
+              <Sliders />
+              Tools
+            </button>
+          )}
+        </header>
+        {P ? (
+          <P.Group className="workspace" elementRef={room}>
+            <P.Panel key="center" id="center" className="pane center" style={{ overflow: "hidden" }} minSize={360}>
+              <Slot host={hosts.center} />
+            </P.Panel>
+            {panel && <P.Separator key="tools" className="edge" aria-label="Tools width" />}
+            {panel && (
+              <P.Panel key="bench" id="bench" className="pane" style={{ overflow: "hidden" }}
+                defaultSize="50%" minSize="25%" maxSize="75%">
+                {bench}
+              </P.Panel>
+            )}
+          </P.Group>
+        ) : (
+          <div className="workspace" data-plain ref={room}>
+            <div className="pane center grow"><Slot host={hosts.center} /></div>
+            {panel && <div className="pane half">{bench}</div>}
+          </div>
+        )}
+      </main>,
+        hosts.main,
+      )}
+      {createPortal(
+        <>
+          {starter ? (
+            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}>
+              {newThread ? (
+                <div className="welcome measure">
+                  <div
+                    className="mark"
+                    dangerouslySetInnerHTML={{ __html: mark }}
+                  />
+                  <h1>What should we build?</h1>
+                  <p>Pick a repo and computer, or just describe the change.</p>
+                </div>
+              ) : (
+                <>
+                  {!!children.length && (
+                    <details className="agents measure">
+                      <summary>
+                        {children.length} side{" "}
+                        {children.length === 1 ? "thread" : "threads"}
+                      </summary>
+                      {children.map((a) => (
+                        <button
+                          key={a.id}
+                          onClick={() =>
+                            open({ tool: "Side thread", name: a.id })
+                          }
+                        >
+                          <Status
+                            status={
+                              home.pending.some(
+                                (q) => String(q.item.thread_id) === a.id,
+                              )
+                                ? "NeedsYou"
+                                : a.running
+                                  ? "Working"
+                                  : a.stopped
+                                    ? "Stopped"
+                                    : a.failed
+                                    ? "Failed"
+                                    : "Done"
+                            }
+                          />
+                          {a.title} {a.model}
+                        </button>
+                      ))}
+                    </details>
+                  )}
+                  <Transcript
+                    key={thread}
+                    messages={messages}
+                    conversation={pilot || channel ? {
+                      pilot, members: detail.data?.members || [], pilots: home.pilots,
+                      speaker: speakers[thread!],
+                    } : undefined}
+                    live={streams[thread!]?.text || ""}
+                    working={running && !questions.length}
+                    changes={coding ? changes.data || [] : []}
+                    turns={coding ? edits.data : undefined}
+                    artifacts={detail.data?.artifacts || []}
+                    open={open}
+                    root={home.projects.find((p) =>
+                      p.path === current?.workspace || p.name === projectName(current?.workspace || ""))?.path || scope.project}
+                  />
+                </>
+              )}
+              <div className="measure composerArea">
+                {newThread && (
+                  <div className="setup" role="group" aria-label="Where it runs">
+                    <button data-trigger aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
+                      {scope.project ? <ProjectMark {...markOf(scope.project)} /> : <Repo />}
+                      <span className="truncate">
+                        {home.projects.find((p) => p.path === scope.project)?.name || "Choose repo"}
+                      </span>
+                      <ChevronDown />
+                    </button>
+                    <i aria-hidden />
+                    <button data-trigger aria-expanded={popup === "Machine"} onClick={() => menu("Machine")}>
+                      <Monitor />
+                      <span className="truncate">
+                        {machines.find((m) => m.key === machine)?.name || "This computer"}
+                      </span>
+                      <ChevronDown />
+                    </button>
+                    <i aria-hidden />
+                    <button aria-pressed={worktree} disabled={machine !== "local"} title="Run in a new git worktree" onClick={() => branch(!worktree)}>
+                      <Worktree />
+                      New worktree
+                      <span className="toggle" aria-hidden />
+                    </button>
+                  </div>
+                )}
+                {questions.map((q) => (
+                  <Approval key={q.item.id} question={q} refresh={refresh} />
+                ))}
+                {popup === "Project" && (
+                  <Menu label="Repository" close={() => menu("")}>
+                    <div className="menu-h">Repository</div>
+                    {home.projects.map((p) => (
+                      <Item
+                        key={p.path}
+                        icon={Repo}
+                        label={p.name}
+                        current={p.path === scope.project}
+                        onClick={() => {
+                          repo(p.path);
+                          menu("");
+                        }}
+                      />
+                    ))}
+                    <i className="menu-sep" />
+                    {addProject}
+                  </Menu>
+                )}
+                {popup === "Machine" && (
+                  <Menu label="Computer" close={() => menu("")}>
+                    <div className="menu-h">Run on</div>
+                    <Item
+                      icon={Monitor}
+                      label="This computer"
+                      current={machine === "local"}
+                      onClick={() => {
+                        computer("local");
+                        menu("");
+                      }}
+                    />
+                    {machines
+                      .filter((m) => !m.this && (!m.connection || m.state === "Active"))
+                      .map((m) => (
+                        <Item
+                          key={m.key}
+                          icon={Monitor}
+                          label={m.name}
+                          hint={m.online ? undefined : "Offline"}
+                          disabled={!m.online}
+                          current={machine === m.key}
+                          onClick={() => {
+                            branch(false);
+                            computer(m.key);
+                            menu("");
+                          }}
+                        />
+                      ))}
+                  </Menu>
+                )}
+                {popup === "Models" && (
+                  <Menu label="Model" keepOpenOnPick className="picker" close={() => {
+                    menu("");
+                    showModes(false);
+                  }}>
+                    <div className="pickBody">
+                      {listing ? (
+                        <>
+                          <div className="pickBar">
+                            <button title="Back to effort" onClick={() => list(false)}>
+                              <ArrowLeft />
+                            </button>
+                            <b>Select model</b>
+                          </div>
+                          <div className="scroll pickList">
+                            {prefs.stars.length > 0 && <h4>Favorites</h4>}
+                            {providers.flatMap((p) =>
+                              p.models
+                                .filter((m) => prefs.stars.includes(p.id + "/" + m.id))
+                                .map((m) => modelRow(p, m)),
+                            )}
+                            {providers.filter((p) => p.models.length).map((p) => {
+                              const old = olderModels(p.models);
+                              const rest = p.models.filter((m) => !prefs.stars.includes(p.id + "/" + m.id));
+                              const shown = olderOpen.includes(p.id) || (provider === p && old.has(model?.id));
+                              return (
+                                <section key={p.id} className="pickProvider">
+                                  <h4>
+                                    {p.name}
+                                    <small>{sub(p.id)?.plan || sub(p.id)?.name || p.plan}</small>
+                                  </h4>
+                                  {rest.filter((m) => !old.has(m.id)).map((m) => modelRow(p, m))}
+                                  {rest.some((m) => old.has(m.id)) && (
+                                    <>
+                                      <button type="button" className="olderToggle" aria-expanded={shown}
+                                        onClick={() => openOlder(shown ? olderOpen.filter((id) => id !== p.id) : [...olderOpen, p.id])}>
+                                        <ChevronRight className="caret" />
+                                        Older models
+                                      </button>
+                                      {shown && rest.filter((m) => old.has(m.id)).map((m) => modelRow(p, m))}
+                                    </>
+                                  )}
+                                </section>
+                              );
+                            })}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <PickHead
+                            level={effort ? effortLabel(effort, model.efforts) : "Model"}
+                            model={modelName}
+                            mode={coding ? mode : undefined}
+                            modes={moding}
+                            showModes={showModes}
+                            list={() => list(true)}
+                            reset={!model?.recommended || effort === model.recommended
+                              ? undefined
+                              : () => selectModel(provider, model, model.recommended)}
+                            trigger={modeTrigger}
+                          />
+                          {moding && coding && access.data && mode ? (
+                            <ModeSlots
+                              access={access.data}
+                              current={mode}
+                              step={setMode}
+                              pick={(id) => {
+                                void setMode(id);
+                                showModes(false);
+                                modeTrigger.current?.focus();
+                              }}
+                            />
+                          ) : (model?.efforts.length ?? 0) > 1 && (
+                            <Effort levels={model.efforts} value={effort} pick={(e) => selectModel(provider, model, e)} />
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </Menu>
+                )}
+                {suggesting && (
+                  <div
+                    className="menu suggest"
+                    role="listbox"
+                    id="suggestions"
+                    aria-label={slash ? "Commands" : "Mentions"}
+                  >
+                    {[...groups].map(([label, items]) => !!items.length && (
+                      <div key={label} role="group" aria-label={label}>
+                        <div className="menu-h truncate" title={label}>{label}</div>
+                        {items.map((t) => {
+                          const i = suggestions.indexOf(t);
+                          const Icon = t.icon;
+                          return (
+                            <button
+                              key={t.insert || t.label}
+                              type="button"
+                              role="option"
+                              id={"suggestion-" + i}
+                              className="item"
+                              tabIndex={-1}
+                              aria-selected={i === pickAt}
+                              onPointerMove={() => point(i)}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => complete(t)}
+                            >
+                              <Icon />
+                              <span className="itemText">
+                                <span className="truncate">{t.label}</span>
+                                {t.hint && <small className="truncate">{t.hint}</small>}
+                              </span>
+                              {i === pickAt && <kbd>Enter</kbd>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="composer">
+                  <textarea
+                    ref={input}
+                    rows={1}
+                    aria-label="Message"
+                    aria-controls={suggesting ? "suggestions" : undefined}
+                    aria-activedescendant={suggesting ? "suggestion-" + pickAt : undefined}
+                    value={text}
+                    placeholder={
+                      newThread
+                        ? "Describe a task or ask a question…"
+                        : task
+                          ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "…"
+                          : pilot
+                            ? "Message " + pilot.name
+                            : channel
+                              ? "Message #" + channel.title
+                              : "Send a follow-up…"
+                    }
+                    onFocus={() => hush("")}
+                    onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+                    onChange={(e) => {
+                      setCaret(e.currentTarget.selectionStart);
+                      hush("");
+                      type(e.target.value);
+                    }}
+                    onKeyDown={(e) => {
+                      const enter =
+                        e.key === "Enter" &&
+                        !e.shiftKey &&
+                        !e.nativeEvent.isComposing;
+                      if (suggesting) {
+                        const n = suggestions.length;
+                        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                          e.preventDefault();
+                          point((pickAt + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+                          return;
+                        }
+                        if (enter || e.key === "Tab") {
+                          e.preventDefault();
+                          complete(suggestions[pickAt] ?? suggestions[0]);
+                          return;
+                        }
+                        if (e.key === "Escape") {
+                          e.stopPropagation();
+                          hush(text);
+                          return;
+                        }
+                      }
+                      // Shift+Tab opens the permission modes in the effort picker; there it steps through them.
+                      if (e.key === "Tab" && e.shiftKey && coding && mode) {
+                        e.preventDefault();
+                        list(false);
+                        showModes(true);
+                        menu("Models");
+                        return;
+                      }
+                      if (enter) {
+                        e.preventDefault();
+                        send();
+                      }
+                    }}
+                  />
+                  <div className="composeBar">
+                    <button
+                      className="add"
+                      title="Add"
+                      data-trigger
+                      aria-expanded={popup === "Add"}
+                      onClick={() => menu(popup === "Add" ? "" : "Add")}
+                    >
+                      <Plus />
+                    </button>
+                    {popup === "Add" && (
+                      <Menu label="Add" className="addMenu" close={() => menu("")}>
+                        <Item
+                          icon={AtSign}
+                          label="Mention a file"
+                          hint="Find files, threads and images"
+                          onClick={() => {
+                            menu("");
+                            setCaret(undefined);
+                            hush("");
+                            type(text + (text && !/\s$/.test(text) ? " @" : "@"));
+                            input.current?.focus();
+                          }}
+                        />
+                        <Item
+                          icon={Slash}
+                          label="Commands"
+                          hint="Agent commands, tools and pages"
+                          onClick={() => {
+                            menu("");
+                            setCaret(undefined);
+                            hush("");
+                            type(text + (text && !/\s$/.test(text) ? " /" : "/"));
+                            input.current?.focus();
+                          }}
+                        />
+                      </Menu>
+                    )}
+                    <div className="grow" />
+                    {(pilot || channel) && (
+                      <button
+                        className="task"
+                        title="Start a separate coding thread"
+                        aria-pressed={task}
+                        disabled={busy}
+                        onClick={() => {
+                          setTask(!task);
+                          input.current?.focus();
+                        }}
+                      >
+                        <SquarePen /> Task
+                      </button>
+                    )}
+                    {pilot && pilotProvider && (
+                      <PilotModel
+                        key={pilot.id}
+                        pilot={pilot}
+                        provider={pilotProvider}
+                        refresh={refresh}
+                        open={popup === "Pilot model"}
+                        show={(on) => menu(on ? "Pilot model" : "")}
+                      />
+                    )}
+                    {(coding || (channel && task)) && (
+                      <button
+                        className="model"
+                        data-trigger
+                        aria-expanded={popup === "Models"}
+                        onClick={() => {
+                          list(false);
+                          showModes(false);
+                          menu(popup ? "" : "Models");
+                        }}
+                      >
+                        {modelName}{" "}
+                        {effort && <span>{effortLabel(effort, model.efforts)}</span>}
+                      </button>
+                    )}
+                    {running && !text ? (
+                      <button
+                        className="primary send"
+                        title={stopping === thread ? "Stopping" : "Stop"}
+                        aria-busy={stopping === thread}
+                        onClick={stop}
+                      >
+                        {stopping === thread ? <Ring /> : <Square />}
+                      </button>
+                    ) : (
+                      <button
+                        className="primary send"
+                        disabled={
+                          !text.trim() || busy || (!!thread && !detail.data)
+                        }
+                        title={task ? "Start task" : "Send"}
+                        onClick={send}
+                      >
+                        <ArrowUp />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {coding && !beside && (
+                  <Footer
+                    provider={provider?.id}
+                    account={active?.id}
+                    limits={limits}
+                    detail={thread ? detail.data?.detail : undefined}
+                    open={() => menu(popup === "Plan" ? "" : "Plan")}
+                  >
+                    <button className="branch" title={"Branch " + branchName} disabled={newThread}
+                      onClick={() => open({ tool: "Changes" })}>
+                      <GitBranch />
+                      <span className="truncate">{branchName}</span>
+                    </button>
+                    {planMenu}
+                  </Footer>
+                )}
+                {newThread && (
+                  <div className="starters">
+                    {starters.map(({ icon: Icon, name, note, prompt }) => (
+                      <button
+                        className="wide"
+                        key={name}
+                        onClick={() => {
+                          type(prompt);
+                          input.current?.focus();
+                        }}
+                      >
+                        <Icon />
+                        {name}
+                        <span className="truncate">{note}</span>
+                        <ChevronRight className="ml-auto" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <Suspense fallback={null}>
+              <Station {...station} />
+            </Suspense>
+          )}
+          {overviewPanel}
+          {starter && work && (
+            <Suspense fallback={null}>
+              <Station
+                {...station}
+                compact
+                visible={(!!pilot || !!channel) && details && !panel}
+              />
+            </Suspense>
+          )}
+        </>,
+        hosts.center,
+      )}
+      {["Archive", "Rename", "Clone", "New local"].includes(popup) && (
+        <div className="mask" onMouseDown={(e) => {
+          if (!creating && e.target === e.currentTarget) menu("");
+        }}>
+          <form className="dialog enter" role="dialog" aria-label={popup}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const value = String(new FormData(e.currentTarget).get("value") || "").trim();
+              if (!value || creating) return;
+              if (popup === "Rename" && rename) {
+                await act(rename, { Rename: value });
+                menu("");
+                return;
+              }
+              setCreating(true);
+              try {
+                const parent = await window.nova.folder(false);
+                if (!parent) return;
+                const result = popup === "Clone"
+                  ? await call("project_clone", { source: value, parent })
+                  : await call("project_create", { name: value, parent });
+                const path: string = result.path;
+                await call("project", { path, name: path.split(/[\\/]/).at(-1) });
+                useProject(path);
+                if (result.note) report(result.note);
+              } finally {
+                setCreating(false);
+              }
+            }}>
+            <div className="line">
+              <h2>{popup === "Archive" ? "Archived threads" : popup}</h2>
+              <button type="button" title="Close" disabled={creating} onClick={() => menu("")}><X /></button>
+            </div>
+            {popup === "Archive" ? (
+              <>
+                {archived.error || (archived.data?.length === 0 && <p>No archived threads</p>)}
+                {archived.data?.map((t) => (
+                  <div key={t.id} className="line">
+                    <span className="truncate">{t.title}</span>
+                    <button type="button" onClick={async () => {
+                      await call("restore_thread", { thread: t.id });
+                      go("Thread", String(t.id));
+                    }}>Restore</button>
+                  </div>
+                ))}
+              </>
+            ) : (
+              <>
+                <label>
+                  {popup === "Clone" ? "Repository URL" : popup === "Rename" ? "Thread name" : "Project name"}
+                  <input name="value" required autoFocus pattern={".*\\S.*"} disabled={creating}
+                    defaultValue={popup === "Rename" ? rename?.title : ""}
+                    onFocus={(e) => e.target.select()} />
+                </label>
+                <button className="primary ml-auto" disabled={creating}>
+                  {popup === "Rename" ? "Save" : creating ? "Creating…" : "Choose parent folder…"}
+                </button>
+              </>
+            )}
+          </form>
+        </div>
+      )}
+      {popup === "Search" && palette && (() => {
+        const { Command } = palette;
+        const group = (heading: string, items: React.ReactNode[]) =>
+          items.length > 0 && <Command.Group heading={heading}>{items}</Command.Group>;
+        return (
+          <div className="mask" onMouseDown={(e) => {
+            if (e.target === e.currentTarget) menu("");
+          }}>
+            <Command className="dialog search enter" label="Looking Glass" shouldFilter={false} loop>
+              <Command.Input placeholder="Search threads, files and commands" autoFocus value={query} onValueChange={search} />
+              <p>
+                {provider?.name} / {active?.plan || active?.name || "CLI account"}
+              </p>
+              <Command.List>
+                <Command.Empty>Nothing matches</Command.Empty>
+                {group("Pilots", ranked(home.pilots, query, (p) => [p.name, p.role || ""]).map((p) => (
+                  <Command.Item key={p.id} value={"pilot " + p.id} onSelect={() => messagePilot(p.id)}>
+                    <Bot id={p.id} />
+                    {p.name}
+                  </Command.Item>
+                )))}
+                {group("Threads", ranked(rows, query, (t) => [t.title, t.workspace]).slice(0, 50).map((t) => (
+                  <Command.Item key={t.id} value={"thread " + t.id} onSelect={() => go("Thread", t.id)}>
+                    <MessageSquare />
+                    <span className="truncate">{t.title}</span>
+                  </Command.Item>
+                )))}
+                {group("Commands", ranked(commands, query, (c) => [c]).map((t) => (
+                  <Command.Item key={t} value={"command " + t} onSelect={() => command(t)}>
+                    <ChevronRight />
+                    {t}
+                  </Command.Item>
+                )))}
+                {group("Files", ranked(files.data || [], query, (f) => [f.split("/").at(-1)!, f]).slice(0, 40).map((name) => (
+                  <Command.Item key={name} value={"file " + name} onSelect={() => {
+                    open({ tool: "Files", name });
+                    menu("");
+                  }}>
+                    <FileCode2 />
+                    <span className="truncate">{name}</span>
+                  </Command.Item>
+                )))}
+              </Command.List>
+            </Command>
+          </div>
+        );
+      })()}
+      {popup === "Continue on" && handoff && targets.length > 0 && (
+        <Menu label="Continue on" at={handoff.at} close={() => menu("")}>
+          <div className="menu-h">Continue on…</div>
+          {targets.map((m) => <HandoffItem key={m.key} machine={m} thread={handoff.thread}
+            begin={() => {
+              menu("");
+              transfer(true);
+              notify((toast) => toast.loading("Copying thread to " + m.name + "…", { id: "handoff" }));
+            }}
+            done={(message) => {
+              transfer(false);
+              notify((toast) => toast.success(message, { id: "handoff", duration: toastTime(message) }));
+            }}
+            fail={(message) => {
+              transfer(false);
+              notify((toast) => toast.dismiss("handoff"));
+              report(message);
+            }} />)}
+        </Menu>
+      )}
+      {pilotMenu && (() => {
+        const p = home.pilots.find((x) => x.id === pilotMenu.id);
+        if (!p) return null;
+        const act = (action: string) => () => void pilotAct(p.id, action);
+        return (
+          <Menu label={p.name + " options"} at={pilotMenu.at} close={() => aimPilot(undefined)}>
+            <div className="menu-h">{p.name}</div>
+            <Item icon={MessageSquare} label="Message" onClick={act("Message")} />
+            <Item icon={PenLine} label="Rename" onClick={act("Rename Pilot")} />
+            <Item icon={Settings2} label="Edit" hint="Job, model and effort" onClick={act("Edit Pilot")} />
+            <Item icon={Clock} label={p.routine ? "Edit routine" : "Add routine"} onClick={act(p.routine ? "Edit routine" : "Add routine")} />
+            <Item icon={Plug} label="Connectors" hint="What it may use" onClick={act("Connectors")} />
+            <i className="menu-sep" />
+            <Item icon={Reset} label="Clear memory" hint="Starts fresh, keeps the Pilot" onClick={act("Reset Pilot")} />
+            <Item icon={X} label="Delete Pilot" tone="danger" onClick={act("Delete Pilot")} />
+          </Menu>
+        );
+      })()}
+      {createPortal(<Toasts theme={theme === "dark" ? "dark" : "light"} />, hosts.center)}
+      {pending && !sending && page !== "Machines" && popup !== "Settings" && (
+        <section className="connectToast" role="status">
+          <div className="flex items-center gap-2"><Monitor /><b>{pending.name} wants to connect</b></div>
+          <p>Type the code {pending.name} shows</p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => dismiss([...dismissed, pending.key])}>Dismiss</button>
+            <Admit machine={pending} busy={link.busy} update={link.update} />
+          </div>
+        </section>
+      )}
+      {popup === "Settings" && (
+        <Suspense fallback={null}>
+          <Settings
+            {...{
+              prefs,
+              save,
+              thread,
+              model: model?.id || "",
+              providers,
+              accounts,
+              home,
+              machines,
+              close: () => menu(""),
+              refresh: () => settings((n) => n + 1),
+            }}
+          />
+        </Suspense>
+      )}
+      {fail && (
+        <div role="alert">
+          {fail}
+          <button onClick={() => report("")}>
+            <X />
+          </button>
+        </div>
+      )}
+    </div>
+    </Follow.Provider>
+    </ConnectContext.Provider>
+  );
+}
+// The window mounts the app; a test that renders one of its parts has no document.
+if (typeof document !== "undefined") {
+  createRoot(document.getElementById("root")!).render(<App />);
+  requestIdleCallback(() => void Promise.all([loadPages(), loadMarkdown(), loadBench(), loadToasts(), loadPalette(), loadScore()]), { timeout: 1500 });
+}

@@ -1,5 +1,5 @@
 //! `seq-idd [--listen ADDR] [--store PATH] [--mail sendmail|log] [--sendmail PATH]
-//!          [--google-client-id ID]`
+//!          [--google-client-id ID] [--github-client-id ID]`
 //!
 //! Listens on 127.0.0.1:7879 by default: expose it on purpose, behind a TLS proxy (Caddy, nginx), the same
 //! deployment as seq-relay. `--mail sendmail` delivers codes through the local `sendmail -t`; `--mail log`
@@ -12,7 +12,7 @@ use seq_idd::{serve, App};
 
 fn usage() -> ! {
     eprintln!(
-        "usage: seq-idd [--listen 127.0.0.1:7879] [--store seq-id.db] [--mail sendmail|log] [--sendmail /usr/sbin/sendmail] [--google-client-id ID]"
+        "usage: seq-idd [--listen 127.0.0.1:7879] [--store seq-id.db] [--mail sendmail|log] [--sendmail /usr/sbin/sendmail] [--google-client-id ID] [--github-client-id ID]"
     );
     std::process::exit(2)
 }
@@ -22,6 +22,7 @@ fn main() {
     let mut store = "seq-id.db".to_string();
     let mut mail = "sendmail".to_string();
     let mut sendmail = "/usr/sbin/sendmail".to_string();
+    let mut github = std::env::var("GITHUB_CLIENT_ID").ok();
     let mut google = std::env::var("GOOGLE_CLIENT_ID").ok();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -31,6 +32,7 @@ fn main() {
             "--store" => store = val(),
             "--mail" => mail = val(),
             "--sendmail" => sendmail = val(),
+            "--github-client-id" => github = Some(val()),
             "--google-client-id" => google = Some(val()),
             _ => usage(),
         }
@@ -48,6 +50,9 @@ fn main() {
             }),
         ),
         mailer,
+        github: github.filter(|id| !id.is_empty()).map(|id| {
+            seq_idd::github::GitHubClaims::new(&id, Box::new(seq_idd::github::CurlGitHub))
+        }),
         claims: google.map(|id| Box::new(GoogleClaims::live(&id)) as _),
     };
     let rt = match tokio::runtime::Builder::new_current_thread()

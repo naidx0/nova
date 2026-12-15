@@ -1,0 +1,53 @@
+# v2-team-channel: golden shared-channel pair journey, computer 1 (fake Claude only).
+# Its second computer is v2-pair-2.txt, on the same relay and fake GitHub (a short real root on macOS):
+#   VERIFY_NOVA_ROOT=<root> node .claude/skills/verify-nova/verify-nova.mjs pair \
+#     .claude/skills/verify-nova/scripts/v2-team-channel.txt \
+#     .claude/skills/verify-nova/scripts/v2-pair-2.txt --run v2-team
+# Channel #launch-v2, a human line and a Pilot line. This script does not click a guest approval.
+# Guest deny stays the Rust floor: crates/seq-shell/tests/two_computers.rs.
+# No `connect claude`: in a paired script it reaches outside hosts (SKILL.md); the Pilot runs on the fake Claude as is.
+theme light
+relays $RELAY
+github fake_ana
+wait 5000
+folder Studio
+open settings:devices
+wait 45000
+wait device-1-account
+wait 1000
+shot 01-linked-light
+theme dark
+wait 500
+shot 02-linked-dark
+theme light
+pilot Scout
+channel launch-v2 scout
+wait 1500
+shot 03-channel-light
+theme dark
+wait 500
+shot 04-channel-dark
+theme light
+type Shipping the launch checklist tonight
+send
+wait 500
+shot 05-human-msg-light
+# Pilot turn in the channel (fake-bins reply).
+type @Scout draft the launch checklist as a page
+send
+wait 9000
+shot 06-pilot-turn-light
+theme dark
+wait 500
+shot 07-pilot-turn-dark
+theme light
+# Approval surface for owner-scoped asks (guest deny is the two_computers / store.json check).
+open settings:pilots
+wait new-pilot
+wait 500
+shot 08-pilots-light
+theme dark
+wait 500
+shot 09-pilots-dark
+wait 60000
+quit

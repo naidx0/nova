@@ -60,11 +60,11 @@ test("a second run changes nothing", () => {
 
 test("the crate set is read from the Cargo files", () => {
   const crates = subjectCrates();
-  for (const c of ["crates/core", "crates/seq-mcp", "crates/seq-providers", "crates/seq-shell", "native/data"]) {
+  for (const c of ["crates/core", "crates/seq-mcp", "crates/seq-providers", "crates/seq-shell", "crates/seq-bridge"]) {
     assert.ok(crates.includes(c), `${c} in ${crates}`);
   }
-  // seq-relay and the native scenes name core's crates only under [dev-dependencies], so their src cannot use them.
-  for (const c of ["crates/seq-guards", "crates/seq-relay", "crates/seq-usage", "native/scenes"]) {
+  // seq-relay and seq-guards name core's crates only under [dev-dependencies], so their src cannot use them.
+  for (const c of ["crates/seq-guards", "crates/seq-relay", "crates/seq-usage", "crates/seq-id"]) {
     assert.ok(!crates.includes(c), `${c} not in ${crates}`);
   }
 });

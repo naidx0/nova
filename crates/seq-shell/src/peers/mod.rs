@@ -4,6 +4,7 @@
 //! "not connected yet" and the UI says so.
 pub mod blob_store;
 pub mod commands;
+pub mod connect;
 pub mod corpus;
 pub mod devices;
 pub mod env;

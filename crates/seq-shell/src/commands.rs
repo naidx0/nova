@@ -86,16 +86,15 @@ impl Api {
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default()
         });
-        self.ui_store()
-            .lock()
-            .unwrap()
-            .automation_runs(&project, automation_id.as_deref(), 200)
-            .map_err(e)
+        self.reads(move |s| {
+            s.automation_runs(&project, automation_id.as_deref(), 200)
+                .map_err(e)
+        })
     }
 
     /// What the git trigger's Repo picker lists ([`automation_repos_for_store`]).
     pub fn automation_repos(&self) -> R<Vec<String>> {
-        automation_repos_for_store(&self.ui_store().lock().unwrap())
+        self.reads(automation_repos_for_store)
     }
 
     pub fn automation_run_now(
@@ -336,7 +335,7 @@ impl Api {
     pub fn thread_marks(
         &self,
     ) -> R<std::collections::HashMap<i64, sequence_core::store::ThreadMark>> {
-        self.ui_store().lock().unwrap().thread_marks().map_err(e)
+        self.reads(|s| s.thread_marks().map_err(e))
     }
 
     /// Rename a thread in the store (the sidebar's Rename), so the Overview and the next start read the new name.
@@ -380,7 +379,7 @@ impl Api {
 
     /// The projects the person added, oldest first.
     pub fn projects_list(&self) -> R<Vec<sequence_core::store::ProjectRow>> {
-        self.ui_store().lock().unwrap().projects().map_err(e)
+        self.reads(|s| s.projects().map_err(e))
     }
 
     /// Add a project (a folder that exists) and return the list. The same id is kept once.
@@ -441,9 +440,7 @@ impl Api {
     /// Every thread, newest activity first (the Overview board reads this).
     pub fn list_threads(&self) -> R<Vec<sequence_core::store::Thread>> {
         // A teammate's direct message is reached through its row, never listed as a chat (UI wave 2 slice 10).
-        let r = self.ui_store();
-        let s = r.lock().unwrap();
-        Ok(dm::without_dms(&s, s.threads().map_err(e)?))
+        self.reads(|s| Ok(dm::without_dms(s, s.threads().map_err(e)?)))
     }
 
     /// Latest durable settle summary for a thread, or `null` when no run has settled yet.
@@ -487,18 +484,18 @@ impl Api {
         before_id: Option<i64>,
     ) -> R<Vec<sequence_core::store::Message>> {
         let limit = limit.unwrap_or(2000).clamp(1, 20_000);
-        let r = self.ui_store();
-        let s = r.lock().unwrap();
-        match before_id {
-            // The page before the one the reader has ("Show earlier").
-            Some(before) => s.messages_before(thread_id, before, limit),
-            None => s.messages(thread_id, 0, limit),
-        }
-        .map_err(e)
+        self.reads(move |s| {
+            match before_id {
+                // The page before the one the reader has ("Show earlier").
+                Some(before) => s.messages_before(thread_id, before, limit),
+                None => s.messages(thread_id, 0, limit),
+            }
+            .map_err(e)
+        })
     }
 
     pub fn chats_list(&self) -> R<Vec<sequence_core::store::Chat>> {
-        self.ui_store().lock().unwrap().chats().map_err(e)
+        self.reads(|s| s.chats().map_err(e))
     }
 
     pub fn chat_create(&self, id: String, title: String) -> R<()> {
@@ -522,11 +519,7 @@ impl Api {
     }
 
     pub fn chat_members(&self, chat_id: String) -> R<Vec<sequence_core::group::ChatMember>> {
-        self.ui_store()
-            .lock()
-            .unwrap()
-            .chat_members(&chat_id)
-            .map_err(e)
+        self.reads(move |s| s.chat_members(&chat_id).map_err(e))
     }
 
     /// `{ agent member id, Attribution }` for each agent in the chat: who pays for its usage.
@@ -561,10 +554,32 @@ fn known_provider(kind: &str) -> Result<(), String> {
 
 /// The CLI versions of what is on PATH (`<cli> --version`), keyed by provider id.
 pub fn cli_versions(found: &[DetectedCli]) -> std::collections::BTreeMap<String, String> {
-    found
-        .iter()
-        .filter_map(|d| Some((d.kind.clone(), seq_clis::read_version(&d.path, &[])?)))
-        .collect()
+    cli_versions_within(found, seq_clis::VERSION_TIMEOUT)
+}
+
+/// [`cli_versions`] with each read's deadline. Every CLI is asked at once, and only once per program file
+/// ([`version_of`]).
+fn cli_versions_within(
+    found: &[DetectedCli],
+    timeout: std::time::Duration,
+) -> std::collections::BTreeMap<String, String> {
+    std::thread::scope(|s| {
+        let reads: Vec<_> = found
+            .iter()
+            .map(|d| {
+                s.spawn(move || {
+                    Some((
+                        d.kind.clone(),
+                        version_of(&d.path, timeout, FAILED_READ_RETRY)?,
+                    ))
+                })
+            })
+            .collect();
+        reads
+            .into_iter()
+            .filter_map(|r| r.join().ok().flatten())
+            .collect()
+    })
 }
 
 /// The `cli_versions` verb's rows: each found CLI's version (read within `timeout`) against its minimum
@@ -614,12 +629,41 @@ fn below_minimum_step_within(
     timeout: std::time::Duration,
     retry_failed: std::time::Duration,
 ) -> Option<sequence_core::AgentEvent> {
+    // An agent with no minimum has no row to give: its CLI is never asked.
+    seq_clis::min_version(agent)?;
+    let version = version_of(program, timeout, retry_failed);
+    let label = seq_clis::below_minimum_line(agent, version.as_deref())?;
+    Some(sequence_core::AgentEvent::Step {
+        kind: sequence_core::StepKind::Tool,
+        label,
+        target: String::new(),
+        status: sequence_core::StepStatus::Done,
+        id: None,
+        detail: None,
+        added: None,
+        removed: None,
+        patch: None,
+        exit_code: None,
+        output_hash: None,
+        duration_ms: None,
+        place: None,
+        output: None,
+        output_bytes: None,
+        tool: None,
+    })
+}
+
+/// `program --version` (`None`: the read failed), read once per program file (a changed file, as after an update, is
+/// read again) for every caller; a failed read is retried after `retry_failed`.
+fn version_of(
+    program: &std::path::Path,
+    timeout: std::time::Duration,
+    retry_failed: std::time::Duration,
+) -> Option<String> {
     use sequence_core::sync::Mutex;
     use std::collections::HashMap;
     use std::sync::{Arc, OnceLock};
     use std::time::Instant;
-    // An agent with no minimum has no row to give: its CLI is never asked.
-    seq_clis::min_version(agent)?;
     type Key = (std::path::PathBuf, Option<std::time::SystemTime>);
     /// The version read for the file (`None`: the read failed) and when; empty until the first read ends.
     type Slot = Arc<Mutex<Option<(Option<String>, Instant)>>>;
@@ -643,31 +687,17 @@ fn below_minimum_step_within(
         v
     });
     drop(read);
-    let label = seq_clis::below_minimum_line(agent, version.as_deref())?;
-    Some(sequence_core::AgentEvent::Step {
-        kind: sequence_core::StepKind::Tool,
-        label,
-        target: String::new(),
-        status: sequence_core::StepStatus::Done,
-        id: None,
-        detail: None,
-        added: None,
-        removed: None,
-        patch: None,
-        exit_code: None,
-        output_hash: None,
-        duration_ms: None,
-        place: None,
-        output: None,
-        output_bytes: None,
-        tool: None,
-    })
+    version
 }
 
 impl Api {
     /// The registry as the picker shows it right now: the static list, with each provider's models
     /// replaced by what its CLI last reported (cache only, nothing is spawned).
     pub fn list_models() -> sequence_core::providers::Registry {
+        Self::models_for(None)
+    }
+
+    pub(crate) fn models_for(live: Option<&live::Live>) -> sequence_core::providers::Registry {
         use sequence_core::sync::Mutex;
         use std::sync::OnceLock;
         type Stamp = Option<(std::time::SystemTime, u64)>;
@@ -677,7 +707,8 @@ impl Api {
             sequence_core::providers::Registry,
         )>;
         static CACHE: OnceLock<Mutex<Entry>> = OnceLock::new();
-        let path = seq_providers::models::cache_path(&live::data_dir());
+        let data = live.map_or_else(live::data_dir, |l| l.data.clone());
+        let path = seq_providers::models::cache_path(&data);
         let stamp = std::fs::metadata(&path)
             .ok()
             .and_then(|m| Some((m.modified().ok()?, m.len())));
@@ -710,7 +741,8 @@ impl Api {
     ) -> R<sequence_core::providers::Registry> {
         let data = live::data_dir();
         let path = seq_providers::models::cache_path(&data);
-        let found = detect();
+        // The boot's detector (the repo's fakes on a test back end), never a second scan of PATH.
+        let found = self.detected();
         let versions = crate::rt::spawn_blocking({
             let found = found.clone();
             move || cli_versions(&found)
@@ -750,6 +782,10 @@ impl Api {
             });
         for (kind, version, got) in futures_join(tasks).await {
             if let Some(models) = got {
+                // Discovery's session answer listed an ACP agent's own modes too: kept for this CLI version.
+                if let Some(m) = seq_providers::modes::advertised_for(&kind) {
+                    cache.keep_modes(version.clone(), m);
+                }
                 cache.providers.insert(
                     kind,
                     seq_providers::models::CacheEntry {
@@ -840,7 +876,49 @@ impl Api {
     }
 
     pub fn respond_approval(&self, approval_id: String, decision: Decision) -> bool {
-        self.hub.respond(&approval_id, decision)
+        self.resolve_approval(&approval_id, decision, None)
+    }
+
+    fn resolve_approval(
+        &self,
+        id: &str,
+        decision: Decision,
+        answers: Option<(i64, &serde_json::Value)>,
+    ) -> bool {
+        let resolve = || match answers {
+            Some((thread, values)) => self.hub.answer_vendor(thread, id, values),
+            None => self.hub.respond(id, decision),
+        };
+        let Some(q) = self
+            .approvals_pending()
+            .into_iter()
+            .find(|q| q.id == id && q.tool == "request_user_input")
+        else {
+            return resolve();
+        };
+        let Some(thread) = q.thread_id else {
+            return resolve();
+        };
+        let Some(record) = pilot_form_record(&q.input, decision, answers.map(|(_, a)| a)) else {
+            return resolve();
+        };
+        // Hold the writer until the record is in place so the resumed run's reply follows it.
+        let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if !resolve() {
+            return false;
+        }
+        if dm::teammate_of(&s, thread).is_some_and(|id| {
+            dm::dm_thread(&s, &id) == Some(thread)
+                && s.teammate(&id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|p| p.device.is_none())
+        }) {
+            if let Err(err) = s.add_message(thread, "agent", "form_record", &record.to_string()) {
+                eprintln!("Could not keep the form in thread {thread}: {err}");
+            }
+        }
+        true
     }
 
     /// What waiting card `approval_id` says of its yes (docs/CORE-API.md, `approval_terms`).
@@ -878,7 +956,7 @@ impl Api {
         if let Some(a) = ask {
             *a.reason.lock().unwrap() = Some(reason.to_string());
         }
-        if !self.hub.respond(&q.id, Decision::Deny) {
+        if !self.resolve_approval(&q.id, Decision::Deny, None) {
             if let Some(a) = ask {
                 *a.reason.lock().unwrap() = None;
             }
@@ -952,31 +1030,41 @@ impl Api {
         question_id: &str,
         answers: &serde_json::Value,
     ) -> bool {
-        let Some(q) = self.hub.pending_requests().into_iter().find(|r| {
-            r.id == question_id
-                && sequence_core::runs::thread_id_from_run_id(&r.run_id) == Some(thread_id)
-        }) else {
-            return false;
-        };
-        let Some(updated) = sequence_core::asks::vendor_answer(&q.tool, &q.input, answers) else {
-            return false;
-        };
-        let asks = DRIVER_ASKS.lock().unwrap();
-        let Some(a) = asks.iter().find(|a| {
-            a.run_id == q.run_id
-                && a.tool == q.tool
-                && a.input == q.input
-                && a.reason.lock().unwrap().is_none()
-        }) else {
-            return false;
-        };
-        *a.reason.lock().unwrap() = Some(updated.to_string());
-        let sent = self.hub.respond(&q.id, Decision::Allow);
-        if !sent {
-            *a.reason.lock().unwrap() = None;
-        }
-        sent
+        self.resolve_approval(question_id, Decision::Allow, Some((thread_id, answers)))
     }
+}
+
+/// Keep only the card's checked fields and their answers. Never copy a secret field's
+/// options, value or other vendor metadata to the conversation.
+fn pilot_form_record(
+    input: &serde_json::Value,
+    decision: Decision,
+    answers: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
+    use sequence_core::asks::{check_answers, vendor_fields};
+    use serde_json::{json, Value};
+
+    let mut values = json!({});
+    let mut questions = Vec::new();
+    for (i, q) in input["questions"].as_array()?.iter().enumerate() {
+        let key = format!("q{i}");
+        if q["isSecret"] == true {
+            questions.push(json!({"question": q["question"]}));
+            values[key] = json!("••••");
+        } else {
+            questions.push(q.clone());
+            if decision.allowed() {
+                values[&key] = answers?.get(&key)?.clone();
+            }
+        }
+    }
+    let fields = vendor_fields("request_user_input", &json!({"questions":questions}))?;
+    let answers = if decision.allowed() {
+        check_answers(&fields, &values).ok()?
+    } else {
+        Value::Null
+    };
+    Some(json!({"fields":fields, "answers":answers}))
 }
 
 /// A run driver's question in flight (#1243): a typed decline of exactly this question hands its text here, and it goes
@@ -1015,8 +1103,6 @@ pub(crate) async fn ask_as_driver(
     match d {
         // A typed decline's own words go to the agent over the hub's kind message.
         Decision::Deny => (d, typed.or(why)),
-        // A vendor ask's answers ride its Allow as the input the CLI takes back.
-        _ if sequence_core::asks::VENDOR_ASK_TOOLS.contains(&tool) => (d, typed.or(why)),
         _ => (d, why),
     }
 }
@@ -1080,16 +1166,19 @@ impl Api {
                 self.runs.stop_run(&id);
             }
             None => {
-                self.runs.stop_thread(thread_id);
-                // What the thread delegated stops with it, however deep; a delegated thread's own id stops it too.
-                if let Some(live) = self.live.get() {
-                    live.children.stop_thread(thread_id);
-                    // Stop also ends the thread's warm CLI session (a running turn's session closes as its turn stops).
-                    let live = live.clone();
-                    crate::rt::spawn(async move { live.close_thread_session(thread_id).await });
-                }
+                let _ = self.stop_thread(thread_id);
             }
         }
+    }
+
+    pub(crate) fn stop_thread(&self, thread_id: i64) -> R<()> {
+        self.runs.stop_thread(thread_id);
+        let Some(live) = self.live.get().cloned() else {
+            return Ok(());
+        };
+        let stopped = live.stop_delegated(thread_id, false);
+        crate::rt::spawn(async move { live.close_thread_session(thread_id).await });
+        stopped
     }
 
     /// The agent browser (`src/browser`): whether Nova's Edge or Chrome is there, the choice, the person's own browser
@@ -1450,7 +1539,7 @@ impl Api {
     ) -> R<()> {
         self.run_agent_as(
             thread_id, prompt, agent, mode, model, effort, project, unattended, role, teammate,
-            emit, false, None,
+            emit, false, None, None,
         )
         .await
     }
@@ -1475,6 +1564,7 @@ impl Api {
         emit: Emit,
         resumed: bool,
         sent_for: Option<(String, Option<sequence_core::approval::Origin>)>,
+        picked: Option<crate::dm::Picked>,
     ) -> R<()> {
         let (who, origin) = match sent_for {
             Some((w, o)) => (Some(w), o),
@@ -1488,8 +1578,31 @@ impl Api {
         // Run here (T75): a thread routed to a linked computer runs its turn there, through that computer's
         // pilot; a pin whose Pilot row was deleted refuses plainly (665), never a quiet local turn.
         match self.run_route(thread_id) {
-            crate::peers::devices::RunRoute::Device(_) if friend => {
+            crate::peers::devices::RunRoute::Machine(_)
+            | crate::peers::devices::RunRoute::Device(_)
+                if friend =>
+            {
                 return Err(crate::turn::FRIEND_STAYS_HERE.into());
+            }
+            crate::peers::devices::RunRoute::Machine(d) => {
+                let live = self
+                    .live
+                    .get()
+                    .ok_or("Peer chats are not running on this computer.")?;
+                let pick = crate::peers::devices::DevicePick {
+                    provider: agent,
+                    model,
+                    effort,
+                };
+                crate::peers::commands::ask_machine(
+                    live,
+                    thread_id,
+                    &d,
+                    &crate::dm::with_picks(&prompt, picked.as_ref()),
+                    mode,
+                    pick,
+                )?;
+                return Ok(());
             }
             crate::peers::devices::RunRoute::Device(t) => {
                 let live = self
@@ -1508,7 +1621,7 @@ impl Api {
                     &live,
                     thread_id,
                     &t,
-                    &prompt,
+                    &crate::dm::with_picks(&prompt, picked.as_ref()),
                     mode,
                     Some(&pick),
                 )?;
@@ -1524,35 +1637,85 @@ impl Api {
         }
         // Agents allowed (T76): a Pilot runs only where its sandbox lets it.
         if let Some(c) = &teammate {
+            let mut direct = None;
             let placed = {
-                let s = self.store.lock().unwrap();
-                s.sandbox_allows(c).map_err(|e| e.message)?;
-                // Where a Pilot runs is one fact (541): placed on a linked computer, its turn goes there through
-                // that computer's Pilot, never running here instead. `run_on` above stays the per-chat override.
-                match s.teammate(&c.to_lowercase()).map_err(e)? {
-                    Some(t) => {
-                        let p = s.pilot_place(&t).map_err(|e| e.message)?;
-                        p.strip_prefix("device:")
-                            .map(|k| {
-                                crate::peers::devices::device_pilot(&s, k)
-                                    .ok_or("That computer is unlinked.")
-                            })
-                            .transpose()?
+                let found = {
+                    let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                    s.sandbox_allows(c).map_err(|e| e.message)?;
+                    // Where a Pilot runs is one fact (541): placed on a linked computer, its turn goes there through
+                    // that computer's Pilot, never running here instead. `run_on` above stays the per-chat override.
+                    match s.teammate(&c.to_lowercase()).map_err(e)? {
+                        Some(t) => {
+                            let p = s.pilot_place(&t).map_err(|e| e.message)?;
+                            if t.device.is_none()
+                                && (p == sequence_core::sandboxes::AUTO || p.starts_with("device:"))
+                            {
+                                // Route and sign the same pick as a local direct turn. Keep the original profile for the identity check.
+                                let (mut effective, run) =
+                                    crate::teammates::direct_turn_in(&s, &t.id, Some(thread_id))?;
+                                effective.model = run.model;
+                                effective.effort = run.effort;
+                                direct = Some(effective);
+                            }
+                            let project =
+                                s.thread(thread_id).ok().flatten().and_then(|t| t.project);
+                            Some((t, p, project))
+                        }
+                        None => None,
                     }
+                };
+                // Auto asks the router outside the store's lock (item 4); none qualifies refuses.
+                let found = match (found, self.live.get()) {
+                    (Some((t, p, project)), Some(lv)) => {
+                        let p = crate::peers::commands::resolve_place(
+                            lv,
+                            direct.as_ref().unwrap_or(&t),
+                            p,
+                            project.as_deref(),
+                        )?;
+                        Some((t, p))
+                    }
+                    // Fail closed: Auto with no run engine to ask has no computer to pick.
+                    (Some((_, p, _)), None) if p == sequence_core::sandboxes::AUTO => {
+                        return Err(
+                            "Auto-route has no computer to pick: the run engine is not running."
+                                .into(),
+                        );
+                    }
+                    (Some((t, p, _)), None) => Some((t, p)),
+                    (None, _) => None,
+                };
+                let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                match found {
+                    Some((t, p)) => p
+                        .strip_prefix("device:")
+                        .map(|k| {
+                            crate::peers::devices::placement(&s, k)
+                                .map(|d| (d, t))
+                                .ok_or("That computer is unlinked.")
+                        })
+                        .transpose()?,
                     None => None,
                 }
             };
             if let (Some(_), true) = (&placed, friend) {
                 return Err(crate::turn::FRIEND_STAYS_HERE.into());
             }
-            if let Some(t) = placed {
+            if let Some((d, t)) = placed {
                 let live = self
                     .live
                     .get()
                     .cloned()
                     .ok_or("Peer chats are not running on this computer.")?;
-                let mode = crate::live::setup_mode(mode, t.approval);
-                crate::peers::commands::ask_device(&live, thread_id, &t, &prompt, mode)?;
+                crate::peers::commands::ask_pilot_on(
+                    &live,
+                    thread_id,
+                    &d,
+                    &t,
+                    &crate::dm::with_picks(&prompt, picked.as_ref()),
+                    mode,
+                    direct.as_ref(),
+                )?;
                 return Ok(());
             }
         }
@@ -1578,6 +1741,20 @@ impl Api {
             teammate,
             class: seq_usage::RunClass::ChatTurn,
         };
+        if let Some(picked) = picked {
+            return crate::turn::start_bound_turn(
+                self,
+                turn,
+                emit,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(picked),
+            )
+            .await;
+        }
         match who {
             Some(w) => crate::turn::start_turn_from(self, turn, &w, emit, origin).await,
             None => start_turn(self, turn, emit, None).await,
@@ -1684,13 +1861,27 @@ impl Api {
     }
 
     /// A thread's pull request as `gh pr view` reads it now: `{state: open|draft|merged|closed, number, title, url,
-    /// head, base, checks:[all,failed,pending], check_rows:[{name,state,url}], mergeable, review, reviews:[{author,state,body}], created_at, body}`,
+    /// head, head_sha, base, checks:[all,failed,pending], check_rows:[{name,state,url}], mergeable, review, reviews:[{author,state,body}], created_at, body}`,
     /// `{state:"none"}` when the session has none, `{state:"unknown", why}` when gh cannot answer. A read lands on
     /// the session row too.
     pub async fn thread_pr_status(&self, thread_id: i64) -> R<serde_json::Value> {
         let lv = live_of(self)?;
         let path = std::env::var_os("PATH").unwrap_or_default();
         Ok(lv.thread_pr_status(thread_id, path).await)
+    }
+
+    /// Merge the hosted request at the reviewed head, then return its current status.
+    pub async fn pr_merge(
+        &self,
+        thread_id: i64,
+        url: String,
+        head: String,
+        base: String,
+    ) -> R<serde_json::Value> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        live_of(self)?
+            .pr_merge(thread_id, url, head, base, path)
+            .await
     }
 
     /// Mark thread `thread_id`'s draft pull request ready for review, then answer as `thread_pr_status` does.
@@ -1958,6 +2149,47 @@ mod cli_version_tests {
         assert_eq!(FAILED_READ_RETRY, Duration::from_secs(60));
     }
 
+    /// `models_refresh` asks every found CLI for its version at once, not one after another, and a program file it has
+    /// read (there, or for a run's below-minimum row) is not asked again.
+    #[test]
+    fn cli_versions_asks_every_cli_together_and_each_file_once() {
+        let slow = |tag: &str, kind: &str| {
+            let dir = dir(tag);
+            let calls = dir.join("calls");
+            #[cfg(windows)]
+            let body = format!(
+                "@echo off\r\necho x>> \"{}\"\r\nping -n 2 127.0.0.1 >nul\r\necho 2.0.3\r\n",
+                calls.display()
+            );
+            #[cfg(not(windows))]
+            let body = format!(
+                "#!/bin/sh\necho x >> '{}'\nsleep 1\necho '2.0.3'\n",
+                calls.display()
+            );
+            let mut d = script(&dir, &body);
+            d.kind = kind.into();
+            (d, calls)
+        };
+        let clis = [
+            slow("together-a", "claude"),
+            slow("together-b", "codex"),
+            slow("together-c", "antigravity"),
+        ];
+        let found: Vec<DetectedCli> = clis.iter().map(|(d, _)| d.clone()).collect();
+        let t = std::time::Instant::now();
+        let v = cli_versions_within(&found, PATIENT);
+        let took = t.elapsed();
+        assert_eq!(v.len(), 3, "{v:?}");
+        assert!(v.values().all(|v| v == "2.0.3"), "{v:?}");
+        assert!(
+            took < Duration::from_millis(2500),
+            "read one after another: {took:?}"
+        );
+        assert_eq!(cli_versions_within(&found, PATIENT), v);
+        let asked: Vec<usize> = clis.iter().map(|(_, c)| calls(c)).collect();
+        assert_eq!(asked, [1, 1, 1]);
+    }
+
     fn calls(file: &std::path::Path) -> usize {
         std::fs::read_to_string(file).map_or(0, |s| s.lines().count())
     }
@@ -2144,12 +2376,9 @@ pub fn load_program_paths(store: &Store) {
 impl Api {
     /// The program provider `kind` runs through, when the person chose one (Providers' "Program path").
     pub fn provider_program(&self, kind: String) -> R<Option<String>> {
+        let key = program_key(&kind);
         Ok(self
-            .ui_store()
-            .lock()
-            .unwrap()
-            .kv(&program_key(&kind))
-            .map_err(e)?
+            .reads(move |s| s.kv(&key).map_err(e))?
             .filter(|v| !v.is_empty()))
     }
 

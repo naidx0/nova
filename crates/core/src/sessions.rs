@@ -142,6 +142,7 @@ fn status_of(s: &Store, t: &Thread) -> String {
             _ => "done",
         },
         _ if stored == Some(ThreadStatus::Failed) => "failed",
+        _ if stored == Some(ThreadStatus::Stopped) => "stopped",
         _ => "done",
     }
     .to_string()

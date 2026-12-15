@@ -28,14 +28,12 @@ export const ALLOW = {
   "crates/seq-accounts/tests/by_provider.rs": "locking test for the old scope rows",
   "crates/seq-mcp/src/thread.rs": "x-sequence-captain header and the old result/arg key, accepted for a release",
   "crates/seq-mcp/src/socket.rs": "old agent_spawn op key",
-  "crates/seq-shell/src/live.rs": "old key in the spawn reply for older seq-mcp",
+  "crates/seq-shell/src/live/members.rs": "old key in the spawn reply for older seq-mcp",
   "crates/seq-shell/src/home.rs": "names the session_captains table",
   "crates/seq-usage/src/lib.rs": "usage.db storage names session_captains.captain, shared with older builds",
   "crates/seq-usage/tests/usage.rs": "locking tests for those storage names",
-  "native/kit/src/marks/bot_motion_tests.rs": "the JS parity table was recorded with the seed input captain-a",
   "crates/core/src/memlayers/tests.rs": "the stored sync kind is captain",
   "crates/core/src/connectors.rs": "exports SEQUENCE_CAPTAIN_ID next to SEQUENCE_PILOT_ID",
-  "native/vendor/README.md": "vendored text",
   "scripts/rename-gate.test.mjs": "this gate",
 };
 

@@ -28,12 +28,14 @@ pub mod iroh;
 pub mod local_relay_ca;
 pub mod mailbox;
 pub mod member;
+pub mod pilot;
 pub mod policy;
 #[cfg(feature = "iroh")]
 pub mod portmap;
 pub mod prompt;
 pub mod provider;
 pub mod qr;
+pub mod queue;
 pub mod read;
 pub mod recovery;
 pub mod roster;
@@ -43,6 +45,7 @@ pub mod social;
 pub mod stream;
 pub mod team;
 pub mod transport;
+pub mod tunnel;
 pub mod wire;
 pub mod workspace;
 #[cfg(feature = "ws")]
@@ -51,11 +54,16 @@ pub mod ws_invite;
 
 pub use consent::{Consent, ConsentError, RISK_NOTICE};
 pub use host::{ChatSpec, HostEvent, HostSession, HostState, OpenError};
-pub use id::{Identity, KeyId};
+pub use id::{sas_code_for_keys, Identity, KeyId};
 pub use member::{Ended, MemberEvent, MemberSession};
+pub use pilot::{
+    LiveRunPresence, MemorySliceEntry, PilotEnvelope, PilotEnvelopeError, PilotRoute,
+    PresenceEvent, RunPresenceStatus, SignedPilotEnvelope,
+};
 pub use policy::{Inbound, Policy};
 pub use prompt::{PeerPrompt, PromptSink, RunSettings};
 pub use provider::RemoteAgentProvider;
+pub use queue::{OutboundQueue, QueueError, DEFAULT_CAPACITY as OUTBOX_DEFAULT_CAPACITY};
 pub use roster::{Access, Change, Denied, MemberOp, Role, Roster};
 pub use seal::Sealed;
 pub use team::{Team, TeamLog, TeamOp, TeamRole};

@@ -94,19 +94,19 @@ test("newestMtime sees a file two levels down; dirBytes counts it", () => {
   assert.equal(dirBytes(d), 123);
 });
 
-test("hash-keyed verify-targets dirs and worktree native/target follow live worktrees", () => {
+test("hash-keyed verify-targets dirs and a worktree's target follow live worktrees", () => {
   const live = wt("wt-live-mac", "feat/open"), merged = wt("wt-done-mac", "merged");
   fs.mkdirSync(live.path, { recursive: true });
   fs.mkdirSync(merged.path, { recursive: true });
   const liveNative = mk(`target-native-${worktreeHash(live.path)}`);
   const orphanNative = mk("target-native-deadbeef");
-  const mergedWtNative = mk("wt-done-mac/native/target");
+  const mergedWt = mk("wt-done-mac/target");
   const rows = plan({ ...base, worktrees: [wt("main", "base"), live, merged], mtime: at(5 * H) });
   assert.equal(verdict(rows, liveNative).verdict, "KEEP");
   assert.equal(verdict(rows, orphanNative).verdict, "DELETE");
   assert.match(verdict(rows, orphanNative).reason, /no worktree for target hash deadbeef/);
-  assert.equal(verdict(rows, mergedWtNative).verdict, "DELETE");
-  assert.match(verdict(rows, mergedWtNative).reason, /merged into base/);
+  assert.equal(verdict(rows, mergedWt).verdict, "DELETE");
+  assert.match(verdict(rows, mergedWt).reason, /merged into base/);
 });
 
 test("inUse: a dir a live verify run holds is in use even when the OS allows the rename (macOS, Linux)", () => {

@@ -179,6 +179,19 @@ pub trait GhApi {
         token: &str,
         body: Option<&Value>,
     ) -> Result<(u16, String), String>;
+
+    /// Like [`GhApi::call`], returning any `ETag` response header and optionally sending `If-Match`.
+    fn call_with_etag(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: Option<&Value>,
+        _if_match: Option<&str>,
+    ) -> Result<(u16, String, Option<String>), String> {
+        self.call(method, path, token, body)
+            .map(|(code, body)| (code, body, None))
+    }
 }
 
 /// The real calls, through the system curl (TLS stays out of the binary, as the other sign-ins do). The token and
@@ -277,6 +290,18 @@ pub fn config_at(
     token: &str,
     body: Option<&Value>,
 ) -> Result<String, String> {
+    config_at_with_if_match(base, method, path, token, body, None)
+}
+
+/// [`config_at`] with an optional `If-Match` precondition header for optimistic concurrency on gist writes.
+pub fn config_at_with_if_match(
+    base: &str,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<&Value>,
+    if_match: Option<&str>,
+) -> Result<String, String> {
     let delete = method == "DELETE" && path.starts_with("/gists/");
     if !(matches!(method, "GET" | "POST" | "PATCH") || delete) || !path.starts_with('/') {
         return Err("not a GitHub API call".into());
@@ -306,11 +331,42 @@ pub fn config_at(
     for h in headers {
         c += &format!("header = \"{}\"\n", quoted(h)?);
     }
+    if let Some(etag) = if_match.map(str::trim).filter(|e| !e.is_empty()) {
+        c += &format!("header = \"{}\"\n", quoted(&format!("If-Match: {etag}"))?);
+    }
     if let Some(b) = body {
         c += "header = \"Content-Type: application/json\"\n";
         c += &format!("data-binary = \"{}\"\n", quoted(&b.to_string())?);
     }
     Ok(c)
+}
+
+/// Split curl `-i` output into `(etag, body)`, skipping any intermediate `100 Continue` or proxy header blocks.
+fn split_http_response(raw: &str) -> (Option<String>, String) {
+    let mut rest = raw;
+    let mut etag = None;
+    loop {
+        if !rest.starts_with("HTTP/") {
+            break;
+        }
+        let Some((sep_idx, sep_len)) = rest
+            .find("\r\n\r\n")
+            .map(|i| (i, 4))
+            .or_else(|| rest.find("\n\n").map(|i| (i, 2)))
+        else {
+            break;
+        };
+        let headers = &rest[..sep_idx];
+        etag = headers.lines().find_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case("etag")
+                .then(|| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        });
+        rest = &rest[sep_idx + sep_len..];
+    }
+    (etag, rest.to_string())
 }
 
 impl GhApi for CurlGh {
@@ -321,16 +377,29 @@ impl GhApi for CurlGh {
         token: &str,
         body: Option<&Value>,
     ) -> Result<(u16, String), String> {
+        self.call_with_etag(method, path, token, body, None)
+            .map(|(code, body, _)| (code, body))
+    }
+
+    fn call_with_etag(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: Option<&Value>,
+        if_match: Option<&str>,
+    ) -> Result<(u16, String, Option<String>), String> {
         use std::io::{Read, Write};
         use std::process::Stdio;
         let base = gh_base(
             &crate::github_app::Site::here(),
             std::env::var(API_VAR).ok().as_deref(),
         )?;
-        let config = config_at(&base, method, path, token, body)?;
+        let config = config_at_with_if_match(&base, method, path, token, body, if_match)?;
         let mut c = curl_command()?;
         c.args([
             "-sS",
+            "-i",
             "--max-time",
             "15",
             "-w",
@@ -361,7 +430,9 @@ impl GhApi for CurlGh {
         if code == 0 {
             return Err("GitHub did not answer".into());
         }
-        Ok((code, String::from_utf8_lossy(&out).into_owned()))
+        let raw = String::from_utf8_lossy(&out);
+        let (etag, body) = split_http_response(&raw);
+        Ok((code, body, etag))
     }
 }
 
@@ -398,11 +469,12 @@ pub fn whoami(api: &dyn GhApi, token: &str) -> Result<GhUser, String> {
     }
 }
 
-/// The account's list as read, and the gist it lives in (`None`: not made yet).
+/// The account's list as read, the gist it lives in (`None`: not made yet), and its last `ETag` for `If-Match`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Remote {
     pub gist: Option<String>,
     pub board: Board,
+    pub etag: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -446,7 +518,8 @@ pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
         return Ok(Remote::default());
     };
     let path = format!("/gists/{}", found.id);
-    let full: Gist = ok_json(api.call("GET", &path, token, None))?;
+    let (code, body, etag) = api.call_with_etag("GET", &path, token, None, None)?;
+    let full: Gist = ok_json(Ok((code, body)))?;
     let board = (full.files.get(GIST_FILE))
         .and_then(|f| f.content.as_deref())
         .and_then(|c| serde_json::from_str::<Board>(c).ok())
@@ -455,22 +528,37 @@ pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
     Ok(Remote {
         gist: Some(found.id),
         board,
+        etag,
     })
 }
 
-/// Writes the list back: into its gist, or a new secret gist the first time. `false` when another computer made a list
-/// at the same time and its list is the one read: the gist made here is taken back, and `remote` names that list.
+/// Writes the list back: into its gist, or a new secret gist the first time. `false` when another computer wrote
+/// concurrently (HTTP 412 `If-Match` mismatch) or made a list at the same time and its list is the one read: the gist
+/// made here is taken back, and `remote` names that list so the caller re-reads and retries.
 pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<bool, String> {
     let content = serde_json::to_string_pretty(&remote.board).map_err(|e| e.to_string())?;
     let files = json!({ GIST_FILE: { "content": content } });
     match &remote.gist {
         Some(id) => {
             let body = json!({ "files": files });
-            let _: Value = ok_json(api.call("PATCH", &format!("/gists/{id}"), token, Some(&body)))?;
+            let (code, resp, etag) = api.call_with_etag(
+                "PATCH",
+                &format!("/gists/{id}"),
+                token,
+                Some(&body),
+                remote.etag.as_deref(),
+            )?;
+            if code == 412 {
+                return Ok(false);
+            }
+            let _: Value = ok_json(Ok((code, resp)))?;
+            remote.etag = etag;
         }
         None => {
             let body = json!({ "description": GIST_DESCRIPTION, "public": false, "files": files });
-            let made: Gist = ok_json(api.call("POST", "/gists", token, Some(&body)))?;
+            let (code, resp, etag) =
+                api.call_with_etag("POST", "/gists", token, Some(&body), None)?;
+            let made: Gist = ok_json(Ok((code, resp)))?;
             if !gist_id_ok(&made.id) {
                 return Err("GitHub answered something Nova could not read.".into());
             }
@@ -485,9 +573,11 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<bool, 
             if let Some(newer) = newer {
                 let _ = api.call("DELETE", &format!("/gists/{}", made.id), token, None);
                 remote.gist = Some(newer.id);
+                remote.etag = None;
                 return Ok(false);
             }
             remote.gist = Some(made.id);
+            remote.etag = etag;
         }
     }
     Ok(true)
@@ -1448,6 +1538,21 @@ pub mod fake {
         }
     }
 
+    fn gist_etag(g: &FakeGist) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(g.id.as_bytes());
+        for (k, v) in &g.files {
+            h.update(k.as_bytes());
+            h.update(b"\0");
+            h.update(v.as_bytes());
+            h.update(b"\0");
+        }
+        let out = h.finalize();
+        let hex: String = out[..8].iter().map(|b| format!("{b:02x}")).collect();
+        format!("\"{hex}\"")
+    }
+
     impl GhApi for FakeGitHub {
         fn call(
             &self,
@@ -1456,16 +1561,29 @@ pub mod fake {
             token: &str,
             body: Option<&Value>,
         ) -> Result<(u16, String), String> {
+            self.call_with_etag(method, path, token, body, None)
+                .map(|(code, body, _)| (code, body))
+        }
+
+        fn call_with_etag(
+            &self,
+            method: &str,
+            path: &str,
+            token: &str,
+            body: Option<&Value>,
+            if_match: Option<&str>,
+        ) -> Result<(u16, String, Option<String>), String> {
             self.calls.lock().unwrap().push(format!("{method} {path}"));
-            let not_found = || Ok((404, r#"{"message":"Not Found"}"#.to_string()));
+            let not_found = || Ok((404, r#"{"message":"Not Found"}"#.to_string(), None));
             let login = self.tokens.get(token).copied();
             if login.is_none() && !(token.is_empty() && method == "GET") {
-                return Ok((401, r#"{"message":"Bad credentials"}"#.into()));
+                return Ok((401, r#"{"message":"Bad credentials"}"#.into(), None));
             }
             if path.starts_with("/gists") && self.no_gists && login.is_some() {
                 return Ok((
                     403,
                     r#"{"message":"Resource not accessible by integration"}"#.into(),
+                    None,
                 ));
             }
             let mut gists = self.gists.lock().unwrap();
@@ -1508,11 +1626,11 @@ pub mod fake {
                     .filter(|g| g.owner == who && g.public)
                     .map(|g| view(g, false))
                     .collect();
-                return Ok((200, Value::Array(list).to_string()));
+                return Ok((200, Value::Array(list).to_string(), None));
             }
             if let (None, Some(id)) = (login, path.strip_prefix("/gists/")) {
                 return match gists.iter().find(|g| g.id == id && g.public) {
-                    Some(g) => Ok((200, view(g, true).to_string())),
+                    Some(g) => Ok((200, view(g, true).to_string(), Some(gist_etag(g)))),
                     None => not_found(),
                 };
             }
@@ -1523,6 +1641,7 @@ pub mod fake {
                 ("GET", "/user") => Ok((
                     200,
                     json!({ "login": login, "id": 7, "name": self.names.get(login) }).to_string(),
+                    None,
                 )),
                 ("GET", p) if p.starts_with("/gists?") => {
                     // Newest first, as GitHub lists them.
@@ -1530,7 +1649,7 @@ pub mod fake {
                         .filter(|g| g.owner == login)
                         .map(|g| view(g, false))
                         .collect();
-                    Ok((200, Value::Array(list).to_string()))
+                    Ok((200, Value::Array(list).to_string(), None))
                 }
                 ("POST", "/gists") => {
                     let id = next_id(&gists);
@@ -1544,8 +1663,9 @@ pub mod fake {
                         files,
                     };
                     let v = view(&g, true);
+                    let etag = gist_etag(&g);
                     gists.push(g);
-                    Ok((201, v.to_string()))
+                    Ok((201, v.to_string(), Some(etag)))
                 }
                 (m, p) if p.starts_with("/gists/") => {
                     let id = &p["/gists/".len()..];
@@ -1557,10 +1677,19 @@ pub mod fake {
                     };
                     if m == "DELETE" && gists[at].owner == login {
                         gists.remove(at);
-                        return Ok((204, String::new()));
+                        return Ok((204, String::new(), None));
                     }
                     let g = &mut gists[at];
                     if m == "PATCH" && g.owner == login {
+                        if let Some(want) = if_match {
+                            if want != gist_etag(g) {
+                                return Ok((
+                                    412,
+                                    r#"{"message":"Precondition Failed"}"#.into(),
+                                    None,
+                                ));
+                            }
+                        }
                         for (n, c) in files_of(body) {
                             match c {
                                 Some(c) => {
@@ -1572,7 +1701,8 @@ pub mod fake {
                             }
                         }
                     }
-                    Ok((200, view(&*g, true).to_string()))
+                    let etag = gist_etag(g);
+                    Ok((200, view(&*g, true).to_string(), Some(etag)))
                 }
                 _ => not_found(),
             }
@@ -4062,6 +4192,8 @@ mod tests {
             |gh: &FakeGitHub| (gh.board_of("octo").removed.into_iter()).find(|r| r.key == gone);
         let written = line(&gh).expect("the removal is on the list");
         assert_eq!(written.by, w.m[0].key().to_hex());
+        // Simulate an older client without If-Match overwriting the gist unconditionally.
+        before.etag = None;
         store(&gh, "tok_laptop", &mut before).unwrap();
         assert!(
             line(&gh).is_none(),
@@ -4854,5 +4986,124 @@ mod tests {
             "the next deadline is after now, got {next:?} at {now}"
         );
         assert_eq!(next, Some(held_at + seq_peer::codes::DEVICE_TTL_MS));
+    }
+
+    /// Concurrent gist writes use ETag / `If-Match`: a stale `PATCH` receives HTTP 412 (`store` returns
+    /// `Ok(false)` without clobbering the newer write), and `Looper::pass` marks `reread` + `busy` to retry.
+    #[test]
+    fn store_returns_false_on_etag_412_conflict_and_looper_retries() {
+        let gh = FakeGitHub::new(&[("tok", "rae")]);
+        let key_a = seq_peer::id::Identity::from_seed(&[11; 32]).key().to_hex();
+        let key_b = seq_peer::id::Identity::from_seed(&[22; 32]).key().to_hex();
+        let key_c = seq_peer::id::Identity::from_seed(&[33; 32]).key().to_hex();
+
+        // Seed an initial gist with device A.
+        let mut init = fetch(&gh, "tok").unwrap();
+        init.board.devices.push(Entry {
+            key: key_a.clone(),
+            name: "A".into(),
+            linked: 0,
+            at: T0,
+            relay: None,
+            again: false,
+        });
+        assert!(store(&gh, "tok", &mut init).unwrap());
+
+        // Both B and C read the same version.
+        let mut r_b = fetch(&gh, "tok").unwrap();
+        let mut r_c = fetch(&gh, "tok").unwrap();
+
+        // B writes first: succeeds.
+        r_b.board.devices.push(Entry {
+            key: key_b.clone(),
+            name: "B".into(),
+            linked: 0,
+            at: T0 + 1,
+            relay: None,
+            again: false,
+        });
+        assert!(store(&gh, "tok", &mut r_b).unwrap());
+
+        // C writes with stale ETag: must get 412 -> Ok(false) and not clobber B.
+        r_c.board.devices.push(Entry {
+            key: key_c.clone(),
+            name: "C".into(),
+            linked: 0,
+            at: T0 + 2,
+            relay: None,
+            again: false,
+        });
+        assert!(
+            !store(&gh, "tok", &mut r_c).unwrap(),
+            "stale PATCH must return Ok(false) on HTTP 412"
+        );
+        let after = gh.board_of("rae");
+        assert!(
+            after.devices.iter().any(|d| d.key == key_b),
+            "B's write must not be clobbered by stale C"
+        );
+        assert!(
+            !after.devices.iter().any(|d| d.key == key_c),
+            "C's stale write must not have landed"
+        );
+
+        // Looper::pass: if another writer updates the gist mid-pass, pass schedules immediate reread (busy)
+        // and the next pass merges cleanly.
+        let mut looper = Looper::default();
+        let src = || Some("tok".to_string());
+        let _ = looper.pass(&gh, &src, &key_c, T0 + 10, |_l, board, _fresh| {
+            // Simulate concurrent write landing after fetch, before store.
+            let mut other = fetch(&gh, "tok").unwrap();
+            other.board.devices[0].name = "A-updated".into();
+            assert!(store(&gh, "tok", &mut other).unwrap());
+            board.devices.push(Entry {
+                key: key_c.clone(),
+                name: "C".into(),
+                linked: 0,
+                at: T0 + 10,
+                relay: None,
+                again: false,
+            });
+            Ok(true)
+        });
+        assert_eq!(
+            looper.wait(),
+            BUSY_MS,
+            "412 conflict must schedule busy reread"
+        );
+        // Retry pass fetches latest ("A-updated" + B) and writes C cleanly.
+        let _ = looper.pass(&gh, &src, &key_c, T0 + 10 + BUSY_MS, |_l, board, fresh| {
+            assert!(fresh, "retry pass must re-fetch fresh board");
+            assert_eq!(board.devices[0].name, "A-updated");
+            board.devices.push(Entry {
+                key: key_c.clone(),
+                name: "C".into(),
+                linked: 0,
+                at: T0 + 12,
+                relay: None,
+                again: false,
+            });
+            Ok(true)
+        });
+        let final_board = gh.board_of("rae");
+        assert_eq!(final_board.devices[0].name, "A-updated");
+        assert!(final_board.devices.iter().any(|d| d.key == key_b));
+        assert!(final_board.devices.iter().any(|d| d.key == key_c));
+
+        // Curl config emits If-Match header and split_http_response extracts ETag across 100 Continue.
+        let cfg = config_at_with_if_match(
+            API,
+            "PATCH",
+            "/gists/g1",
+            "tok_123",
+            Some(&json!({"files":{}})),
+            Some("\"abc123\""),
+        )
+        .unwrap();
+        assert!(cfg.contains("If-Match: \\\"abc123\\\""), "{cfg}");
+        let raw = "HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200\r\netag: \"xyz789\"\r\ncontent-type: application/json\r\n\r\n{\"id\":\"g1\"}";
+        let (etag, body) = split_http_response(raw);
+        assert_eq!(etag.as_deref(), Some("\"xyz789\""));
+        assert_eq!(body, "{\"id\":\"g1\"}");
     }
 }

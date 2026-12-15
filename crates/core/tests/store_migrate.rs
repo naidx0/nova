@@ -47,6 +47,8 @@ impl Drop for Tmp {
 /// The one place that pins the number (ticket 966): a schema bump edits this line and adds its line to the list, and
 /// every other test reads `current_schema_version()`.
 /// Changed contract, newest first:
+/// - 56 rebuilds room_stage_tabs with artifact_id and a tab_kind check; every row is kept.
+/// - 55 adds the rooms registry and the channel thread kind.
 /// - 54 adds indexes for ranged per-page chat reads (products by time, replies stream, reactions by target message,
 ///   edited step targets, card answers).
 /// - 53 keeps as gone a thread an older build deleted while its portable id stayed mapped, and drops the mapping, once
@@ -75,7 +77,9 @@ impl Drop for Tmp {
 /// - 9 adds memory.chat_id and memory.thread_id; 8 memory.project; 7 threads.archived; 6 the chat topic column.
 #[test]
 fn the_schema_version_is_pinned_here_and_nowhere_else() {
-    assert_eq!(current_schema_version(), 54);
+    // Nova v2: Schema v55 adds unified `rooms` table and `"channel"` thread kind; 56 gives `room_stage_tabs` its
+    // `artifact_id` and `tab_kind` check (the pin moves with the version, as each bump has).
+    assert_eq!(current_schema_version(), 56);
 }
 
 /// Positive and negative control for the old-store fixtures' helper: what reads the dropped column goes with it, what
@@ -1115,4 +1119,40 @@ fn a_version_51_store_loses_its_join_links_and_keeps_its_invitations() {
             .any(|i| i.code == inv.code && i.state == "pending"),
         "control: the invitation stays: {kept:?}"
     );
+}
+
+#[test]
+fn a_version_54_store_creates_rooms_backfills_threads_and_supports_channel() {
+    let t = Tmp::new("v55-rooms");
+    let path = t.0.join("sequence.db");
+    let s = Store::open(&path).unwrap();
+    let tid = s.create_thread("Pre-v55 thread", "claude", None).unwrap();
+    drop(s);
+
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch(
+        "DROP TRIGGER IF EXISTS threads_rooms_au;
+         DROP TABLE IF EXISTS rooms;
+         PRAGMA user_version=54;",
+    )
+    .unwrap();
+    drop(c);
+
+    let migrated = Store::open(&path).unwrap();
+    assert_eq!(version(&path), current_schema_version());
+    let room = migrated
+        .room_by_thread_id(tid)
+        .unwrap()
+        .expect("v54 thread must backfill into rooms");
+    assert!(sequence_core::ids::is_valid_uuid_v7(&room.room_uid));
+    assert_eq!(room.thread_id, Some(tid));
+
+    let ch = migrated
+        .create_thread_as("Engineering", "claude", None, "channel", Some("/work/app"))
+        .unwrap();
+    let ch_room = migrated
+        .room_by_thread_id(ch)
+        .unwrap()
+        .expect("channel thread must create a channel room");
+    assert_eq!(ch_room.kind, sequence_core::ids::RoomKind::Channel);
 }

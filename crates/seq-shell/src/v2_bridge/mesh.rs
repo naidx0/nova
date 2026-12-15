@@ -1,0 +1,505 @@
+//! The v2 sidebar's threads on every one of the person's computers, from what the mesh already syncs: the copies of
+//! other computers' threads the device sync keeps here (`Store::thread_owners`) and each linked computer's heartbeat.
+//! A project is its repository ([`sequence_core::memlayers::project_repo`] of the folder's portable key: one git remote
+//! in any spelling, else the folder), so one repository's threads from this Mac, the PC and a server are one project,
+//! each thread still naming its computer. Call it off the UI thread: it waits for its reads, and the folders' git
+//! remotes are read on the blocking pool.
+use super::{off_ui, row_status, V2ThreadStatus};
+use crate::{Api, R};
+use sequence_core::memlayers::{project_key, project_repo};
+use serde::Serialize;
+use std::collections::HashMap;
+
+/// One thread on one computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct V2MeshThread {
+    pub thread_id: String,
+    pub title: String,
+    pub status: V2ThreadStatus,
+    /// The computer it runs on: its key (empty for this one while peer chats are off) and name.
+    pub machine_key: String,
+    pub machine_name: String,
+    /// It runs on this computer.
+    pub this_machine: bool,
+    /// Its last change (ms).
+    pub updated_at: i64,
+}
+
+/// One project: every thread in one repository (or one folder, or none).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct V2MeshProject {
+    /// `git:host/owner/repo`, `path:<hash>` for a folder with no remote, or empty for threads with no project.
+    pub id: String,
+    /// The repository's name (`nova`), the folder's, `Folder on <computer>` for another computer's folder with no
+    /// remote, or `No project`.
+    pub name: String,
+    /// `host/owner/repo` of a git project.
+    pub remote: Option<String>,
+    /// Newest first.
+    pub threads: Vec<V2MeshThread>,
+}
+
+/// One of the person's computers and its projects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct V2MeshMachine {
+    pub key: String,
+    pub name: String,
+    pub this: bool,
+    pub online: bool,
+    /// Pilot runs its heartbeat says work or need the person now (a linked computer's; `0` for this one).
+    pub live_runs: usize,
+    /// Its projects with only its threads, newest first.
+    pub projects: Vec<V2MeshProject>,
+}
+
+/// The sidebar's threads on every computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct V2MeshThreads {
+    /// One row per project across every computer, newest first.
+    pub projects: Vec<V2MeshProject>,
+    /// Machine / Project: this computer first, then the linked ones as Devices lists them, then any computer a copy
+    /// names that is no longer listed.
+    pub machines: Vec<V2MeshMachine>,
+}
+
+/// A computer as [`Api::mesh_threads_with`] takes it.
+#[derive(Debug, Clone)]
+pub(crate) struct MeshMachine {
+    pub key: String,
+    pub name: String,
+    pub this: bool,
+    pub online: bool,
+    pub live_runs: usize,
+}
+
+/// A computer a copy names that Devices does not list (yet, or any more).
+const UNKNOWN_MACHINE: &str = "Another computer";
+const NO_PROJECT: &str = "No project";
+
+impl Api {
+    /// Every thread on every one of the person's computers, by project across them and by Machine / Project.
+    pub fn v2_mesh_threads(&self) -> R<V2MeshThreads> {
+        let devices = self.devices_list()?.devices;
+        let linked: Vec<String> = devices
+            .iter()
+            .filter(|d| !d.this)
+            .map(|d| d.key.clone())
+            .collect();
+        let live: HashMap<String, usize> = self
+            .peers()
+            .ok()
+            .filter(|p| p.running())
+            .and_then(|p| {
+                p.with_quiet(|m| {
+                    use seq_peer::RunPresenceStatus as S;
+                    Ok(linked
+                        .iter()
+                        .map(|k| {
+                            let n = m
+                                .live_runs_of(k)
+                                .iter()
+                                .filter(|r| matches!(r.status, S::Working | S::NeedsYou))
+                                .count();
+                            (k.clone(), n)
+                        })
+                        .collect())
+                })
+                .ok()
+            })
+            .unwrap_or_default();
+        let machines = devices
+            .into_iter()
+            .map(|d| MeshMachine {
+                live_runs: live.get(&d.key).copied().unwrap_or(0),
+                key: d.key,
+                name: d.name,
+                this: d.this,
+                online: d.online || d.this,
+            })
+            .collect();
+        self.mesh_threads_with(machines)
+    }
+
+    /// [`Api::v2_mesh_threads`] over the computers `machines`.
+    pub(crate) fn mesh_threads_with(&self, mut machines: Vec<MeshMachine>) -> R<V2MeshThreads> {
+        let snap = self.sidebar_summary_snapshot();
+        let owners = self.reads(|s| s.thread_owners())?;
+        if !machines.iter().any(|m| m.this) {
+            machines.insert(
+                0,
+                MeshMachine {
+                    key: String::new(),
+                    name: crate::peers::devices::default_device_name(),
+                    this: true,
+                    online: true,
+                    live_runs: 0,
+                },
+            );
+        }
+        let here = machines.iter().position(|m| m.this).unwrap_or(0);
+        machines.swap(0, here);
+        let rows: Vec<_> = snap
+            .threads
+            .iter()
+            .filter(|t| super::coding_row(t))
+            .collect();
+        // This computer's folders by their repository, read on the blocking pool (each looks for its `.git`).
+        let mut folders: Vec<String> = rows
+            .iter()
+            .filter(|t| !owners.contains_key(&t.id))
+            .filter_map(|t| t.project.clone())
+            .filter(|f| !f.trim().is_empty())
+            .collect();
+        folders.sort();
+        folders.dedup();
+        let repos: HashMap<String, String> = off_ui(move || {
+            folders
+                .into_iter()
+                .map(|f| {
+                    let k = project_key(&f);
+                    (f, project_repo(&k).to_string())
+                })
+                .collect()
+        })?;
+
+        let mut projects: Vec<V2MeshProject> = vec![];
+        let mut by_machine: Vec<Vec<V2MeshProject>> = vec![vec![]; machines.len()];
+        for t in rows {
+            let summary = snap.summary_by_thread.get(&t.id);
+            let owner = owners.get(&t.id);
+            // A copy is its owner's; a thread placed on a linked computer is that one's; else this computer's.
+            let named = owner
+                .and_then(|o| o.key.clone())
+                .or_else(|| owner.map(|o| o.device.clone()))
+                .or_else(|| summary.and_then(|r| r.host_device_id.clone()));
+            let at = match named {
+                None => 0,
+                Some(k) => match machines
+                    .iter()
+                    .position(|m| !m.key.is_empty() && m.key == k)
+                {
+                    Some(i) => i,
+                    None => {
+                        machines.push(MeshMachine {
+                            key: k,
+                            name: UNKNOWN_MACHINE.into(),
+                            this: false,
+                            online: false,
+                            live_runs: 0,
+                        });
+                        by_machine.push(vec![]);
+                        machines.len() - 1
+                    }
+                },
+            };
+            let machine = &machines[at];
+            let (id, folder) = match owner {
+                Some(o) => (
+                    o.project
+                        .as_deref()
+                        .map(project_repo)
+                        .unwrap_or_default()
+                        .to_string(),
+                    None,
+                ),
+                None => match t
+                    .project
+                    .as_deref()
+                    .and_then(|f| repos.get(f).map(|r| (r, f)))
+                {
+                    Some((repo, f)) => (repo.clone(), Some(f)),
+                    None => (String::new(), None),
+                },
+            };
+            let settled = snap
+                .thread_marks
+                .get(&t.id)
+                .is_some_and(|m| m.settled_at.is_some())
+                || summary.is_some_and(|r| r.settled_at.is_some());
+            let row = V2MeshThread {
+                thread_id: t.id.to_string(),
+                title: if t.title.trim().is_empty() {
+                    format!("Thread {}", t.id)
+                } else {
+                    t.title.clone()
+                },
+                status: row_status(t, summary, settled),
+                machine_key: machine.key.clone(),
+                machine_name: machine.name.clone(),
+                this_machine: machine.this,
+                updated_at: t.updated_at,
+            };
+            let name = || project_name(&id, folder, &machine.name);
+            add(&mut projects, &id, name, row.clone());
+            add(&mut by_machine[at], &id, name, row);
+        }
+        sort(&mut projects);
+        let machines = machines
+            .into_iter()
+            .zip(by_machine)
+            .map(|(m, mut projects)| {
+                sort(&mut projects);
+                V2MeshMachine {
+                    key: m.key,
+                    name: m.name,
+                    this: m.this,
+                    online: m.online,
+                    live_runs: m.live_runs,
+                    projects,
+                }
+            })
+            .collect();
+        Ok(V2MeshThreads { projects, machines })
+    }
+}
+
+/// What a project is called: a git repository by its last path part, a folder here by its name, another computer's
+/// folder by that computer.
+fn project_name(id: &str, folder: Option<&str>, machine: &str) -> String {
+    if let Some(repo) = id.strip_prefix("git:") {
+        return repo.rsplit('/').next().unwrap_or(repo).to_string();
+    }
+    if id.is_empty() {
+        return NO_PROJECT.into();
+    }
+    match folder.and_then(|f| {
+        std::path::Path::new(f.trim_end_matches(['/', '\\']))
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    }) {
+        Some(n) => n,
+        None => format!("Folder on {machine}"),
+    }
+}
+
+fn add(
+    projects: &mut Vec<V2MeshProject>,
+    id: &str,
+    name: impl FnOnce() -> String,
+    row: V2MeshThread,
+) {
+    match projects.iter_mut().find(|p| p.id == id) {
+        Some(p) => p.threads.push(row),
+        None => projects.push(V2MeshProject {
+            id: id.to_string(),
+            name: name(),
+            remote: id.strip_prefix("git:").map(str::to_string),
+            threads: vec![row],
+        }),
+    }
+}
+
+/// Threads newest first, projects by their newest thread, `No project` last.
+fn sort(projects: &mut [V2MeshProject]) {
+    for p in projects.iter_mut() {
+        p.threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+    }
+    let newest = |p: &V2MeshProject| p.threads.first().map_or(0, |t| t.updated_at);
+    projects.sort_by(|a, b| {
+        (a.id.is_empty(), std::cmp::Reverse(newest(a)), &a.name).cmp(&(
+            b.id.is_empty(),
+            std::cmp::Reverse(newest(b)),
+            &b.name,
+        ))
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sequence_core::approval::{ApprovalHub, Mode};
+    use sequence_core::store::Store;
+    use sequence_core::sync::Mutex;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    fn api(store: Store) -> Api {
+        let (hub, _asks) = ApprovalHub::new(Mode::Auto);
+        Api {
+            store: Arc::new(Mutex::new(store)),
+            trace_db_path: None,
+            hub,
+            socket: PathBuf::new(),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: Default::default(),
+        }
+    }
+
+    fn repo(dir: &Path, name: &str, url: &str) -> String {
+        let r = dir.join(name);
+        std::fs::create_dir_all(r.join(".git")).unwrap();
+        std::fs::write(
+            r.join(".git").join("config"),
+            format!("[remote \"origin\"]\n\turl = {url}\n"),
+        )
+        .unwrap();
+        r.to_string_lossy().into_owned()
+    }
+
+    fn machine(key: &str, name: &str, this: bool, online: bool, live_runs: usize) -> MeshMachine {
+        MeshMachine {
+            key: key.into(),
+            name: name.into(),
+            this,
+            online,
+            live_runs,
+        }
+    }
+
+    /// Two computers, each a store of its own, linked by the device sync (its ops applied store to store, no network).
+    /// The PC's thread in its clone of `nova` (https remote) and the Mac's in its own clone (ssh remote, `.git`) are
+    /// one `nova` project, each thread naming its computer; Machine / Project keeps them apart by computer. A repository
+    /// with another remote, a folder with none and a thread with no folder are projects of their own.
+    #[test]
+    fn one_repository_on_two_computers_is_one_project_and_each_thread_names_its_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mac_nova = repo(dir.path(), "mac-nova", "git@github.com:Owner/Nova.git");
+        let pc_nova = repo(dir.path(), "pc-nova", "https://github.com/owner/nova");
+        let other = repo(dir.path(), "other", "git@github.com:owner/other.git");
+        let notes = dir.path().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        let notes = notes.to_string_lossy().into_owned();
+
+        let mut pc = Store::memory_db().unwrap();
+        pc.set_auto_thread_backfill(true);
+        let pc_fix = pc
+            .create_thread_as("PC fix", "codex", None, "chat", Some(&pc_nova))
+            .unwrap();
+        pc.add_message(pc_fix, "user", "text", "go").unwrap();
+        let mac = Store::memory_db().unwrap();
+        let mac_fix = mac
+            .create_thread_as("Mac fix", "claude", None, "chat", Some(&mac_nova))
+            .unwrap();
+        let mac_other = mac
+            .create_thread_as("Other repo", "claude", None, "chat", Some(&other))
+            .unwrap();
+        let mac_notes = mac
+            .create_thread_as("Notes", "claude", None, "chat", Some(&notes))
+            .unwrap();
+        let loose = mac.create_thread("Loose", "claude", None).unwrap();
+        let device = pc.mem_device().unwrap();
+        let after = mac.mem_vector().unwrap().get(&device).copied().unwrap_or(0);
+        assert!(
+            mac.mem_apply(&pc.mem_ops_since(&device, after).unwrap())
+                .unwrap()
+                > 0
+        );
+        mac.key_thread_owners(|d| (d == device).then(|| "pc-key".to_string()))
+            .unwrap();
+        let api = api(mac);
+        let copy = api
+            .store
+            .lock()
+            .unwrap()
+            .threads()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.title == "PC fix")
+            .expect("the PC's thread is copied here")
+            .id;
+
+        let got = api
+            .mesh_threads_with(vec![
+                machine("mac-key", "Mac", true, true, 0),
+                machine("pc-key", "PC", false, true, 2),
+            ])
+            .unwrap();
+
+        let nova = got
+            .projects
+            .iter()
+            .find(|p| p.name == "nova")
+            .expect("one nova project");
+        assert_eq!(nova.id, "git:github.com/owner/nova");
+        assert_eq!(nova.remote.as_deref(), Some("github.com/owner/nova"));
+        let mut on: Vec<(String, String, bool)> = nova
+            .threads
+            .iter()
+            .map(|t| (t.thread_id.clone(), t.machine_name.clone(), t.this_machine))
+            .collect();
+        on.sort();
+        let mut want = vec![
+            (mac_fix.to_string(), "Mac".to_string(), true),
+            (copy.to_string(), "PC".to_string(), false),
+        ];
+        want.sort();
+        assert_eq!(on, want);
+        assert_eq!(
+            got.projects.iter().filter(|p| p.name == "nova").count(),
+            1,
+            "one nova across both computers"
+        );
+        let names: Vec<&str> = got.projects.iter().map(|p| p.name.as_str()).collect();
+        assert!(
+            names.contains(&"other") && names.contains(&"notes"),
+            "{names:?}"
+        );
+        assert_eq!(names.last(), Some(&NO_PROJECT), "{names:?}");
+        let lone = |name: &str| -> Vec<String> {
+            got.projects
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap()
+                .threads
+                .iter()
+                .map(|t| t.thread_id.clone())
+                .collect()
+        };
+        assert_eq!(lone("other"), vec![mac_other.to_string()]);
+        assert_eq!(lone("notes"), vec![mac_notes.to_string()]);
+        assert_eq!(lone(NO_PROJECT), vec![loose.to_string()]);
+
+        // Machine / Project.
+        assert_eq!(got.machines.len(), 2);
+        let (m, p) = (&got.machines[0], &got.machines[1]);
+        assert!(m.this && m.name == "Mac");
+        assert_eq!((p.name.as_str(), p.online, p.live_runs), ("PC", true, 2));
+        assert_eq!(p.projects.len(), 1);
+        assert_eq!(p.projects[0].name, "nova");
+        assert_eq!(p.projects[0].threads[0].thread_id, copy.to_string());
+        let mac_nova_rows = &m
+            .projects
+            .iter()
+            .find(|x| x.name == "nova")
+            .unwrap()
+            .threads;
+        assert_eq!(
+            mac_nova_rows.len(),
+            1,
+            "only the Mac's own thread under the Mac"
+        );
+        assert_eq!(mac_nova_rows[0].thread_id, mac_fix.to_string());
+    }
+
+    /// A copy whose computer Devices does not list is still shown, under a computer of its own that is offline; this
+    /// computer is listed first even when Devices names it later, and with no device list at all.
+    #[test]
+    fn a_copy_of_an_unlisted_computer_is_shown_under_it_offline() {
+        let mut pc = Store::memory_db().unwrap();
+        pc.set_auto_thread_backfill(true);
+        let t = pc.create_thread("Far", "codex", None).unwrap();
+        pc.add_message(t, "user", "text", "go").unwrap();
+        let mac = Store::memory_db().unwrap();
+        let device = pc.mem_device().unwrap();
+        mac.mem_apply(&pc.mem_ops_since(&device, 0).unwrap())
+            .unwrap();
+        let api = api(mac);
+        let got = api
+            .mesh_threads_with(vec![
+                machine("pc-key", "PC", false, true, 0),
+                machine("", "Mac", true, true, 0),
+            ])
+            .unwrap();
+        assert!(got.machines[0].this, "this computer first");
+        let far = got
+            .machines
+            .iter()
+            .find(|m| m.key == device)
+            .expect("the copy's computer");
+        assert_eq!((far.name.as_str(), far.online), (UNKNOWN_MACHINE, false));
+        assert_eq!(far.projects[0].threads[0].title, "Far");
+        let none = api.mesh_threads_with(vec![]).unwrap();
+        assert!(none.machines[0].this);
+    }
+}

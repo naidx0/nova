@@ -35,7 +35,7 @@ local-relay-ca = ["iroh"]
 iroh = ["dep:iroh", "dep:tokio", "dep:netwatch", "dep:rustls"]
 # LAN discovery by mDNS for the iroh transport (off at run time unless the person turns it on: it tells everyone on
 # the network this machine's key).
-iroh-mdns = ["iroh", "dep:iroh-mdns-address-lookup"]
+iroh-mdns = ["iroh", "dep:iroh-mdns-address-lookup", "dep:futures-util"]
 
 [dependencies]
 sequence-core = { path = "../core" }

@@ -1,8 +1,9 @@
 //! Two standing rules, checked on the real tree:
 //! 1. seqd stays under its size budget because no network crate reaches it: walk every manifest seqd's build
 //!    reads (path dependencies from crates/daemon) and find none of the peer or network crates.
-//! 2. This crate never opens files, spawns processes, or touches accounts or credentials (AGENTS.md "Vendor terms"):
-//!    machine keys go through `KeyVault` (the OS credential store), never a file.
+//! 2. This crate never spawns processes or touches accounts or credentials (AGENTS.md "Vendor terms"):
+//!    machine keys go through `KeyVault` (the OS credential store), never a file. Durable outbox frames may
+//!    use `std::fs` in `queue.rs` only; test modules may use temp dirs.
 use std::path::{Path, PathBuf};
 
 const NETWORK: [&str; 6] = [
@@ -13,11 +14,11 @@ const NETWORK: [&str; 6] = [
     "quinn",
     "rustls",
 ];
-const FORBIDDEN_SRC: [&str; 14] = [
-    "std::fs",
-    "fs::",
-    "File::open",
-    "OpenOptions",
+/// Filesystem tokens: allowed in `queue.rs` (durable outbox) and inside `#[cfg(test)]` modules only.
+const FORBIDDEN_FS: [&str; 4] = ["std::fs", "fs::", "File::open", "OpenOptions"];
+const FS_ALLOWED_FILES: &[&str] = &["queue.rs"];
+/// Process spawn + credential paths: never in production source.
+const FORBIDDEN_SRC: [&str; 10] = [
     // Spelled in two parts: the repo's spawn-site scan (seq-guards/tests/windows_spawn_flags.rs) reads this file too.
     concat!("Command", "::new"),
     "process::",
@@ -94,11 +95,74 @@ fn network_deps(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// Drop `#[cfg(test)]` modules so test-only temp dirs and fs helpers do not trip production rules.
+fn without_cfg_test_modules(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let Some(at) = rest.find("#[cfg(test)]") else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let after_attr = rest[at + "#[cfg(test)]".len()..].trim_start_matches(['\r', '\n', ' ']);
+        let Some(mod_rest) = after_attr.strip_prefix("mod ") else {
+            // Attribute on something other than a module: keep the attribute text.
+            out.push_str("#[cfg(test)]");
+            rest = &rest[at + "#[cfg(test)]".len()..];
+            continue;
+        };
+        let Some(open) = mod_rest.find('{') else {
+            out.push_str("#[cfg(test)]");
+            rest = &rest[at + "#[cfg(test)]".len()..];
+            continue;
+        };
+        let mut depth = 0usize;
+        let mut end = open;
+        let bytes = mod_rest.as_bytes();
+        while end < bytes.len() {
+            match bytes[end] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            end += 1;
+        }
+        // Skip from the attribute through the closing brace of the mod.
+        let skipped_from_after_attr = after_attr.len() - mod_rest.len() + end;
+        let skip_total = "#[cfg(test)]".len()
+            + (rest[at + "#[cfg(test)]".len()..].len() - after_attr.len())
+            + skipped_from_after_attr;
+        rest = &rest[at + skip_total..];
+        out.push('\n');
+    }
+    out
+}
+
 fn forbidden_in(text: &str) -> Vec<&'static str> {
+    let prod = without_cfg_test_modules(text);
     FORBIDDEN_SRC
         .iter()
         .copied()
-        .filter(|b| text.contains(b))
+        .filter(|b| prod.contains(b))
+        .collect()
+}
+
+fn forbidden_fs_in(file_name: &str, text: &str) -> Vec<&'static str> {
+    if FS_ALLOWED_FILES.contains(&file_name) {
+        return vec![];
+    }
+    let prod = without_cfg_test_modules(text);
+    FORBIDDEN_FS
+        .iter()
+        .copied()
+        .filter(|b| prod.contains(b))
         .collect()
 }
 
@@ -221,20 +285,36 @@ fn this_crate_never_opens_files_spawns_processes_or_touches_credentials() {
         if p.extension().and_then(|x| x.to_str()) != Some("rs") {
             continue;
         }
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let s = std::fs::read_to_string(&p).unwrap();
         read += 1;
         let hits = forbidden_in(&s);
         assert!(hits.is_empty(), "{} uses {hits:?}", p.display());
+        let fs_hits = forbidden_fs_in(name, &s);
+        assert!(
+            fs_hits.is_empty(),
+            "{} uses {fs_hits:?} outside queue.rs / tests",
+            p.display()
+        );
     }
     assert!(
         read >= 10,
         "only {read} source files read: is the path right?"
     );
-    // Positive control: the scan finds a planted read.
+    // Positive control: credential paths still trip; fs outside queue.rs still trips.
     assert_eq!(
         forbidden_in("let k = std::fs::read(\"auth.json\");"),
-        ["std::fs", "fs::", "auth.json"]
+        ["auth.json"]
     );
+    assert_eq!(
+        forbidden_fs_in("iroh.rs", "let k = std::fs::read(\"x\");"),
+        ["std::fs", "fs::"]
+    );
+    assert!(forbidden_fs_in("queue.rs", "let k = std::fs::read(\"x\");").is_empty());
+    assert!(forbidden_in(
+        "#[cfg(test)]\nmod tests {\n    use std::process;\n    fn t() { let _ = process::id(); }\n}\n"
+    )
+    .is_empty());
 }
 
 /// Network dependencies in a manifest's `[dependencies]` that are not optional. Feature lists (`iroh = [...]`) and
@@ -379,7 +459,7 @@ fn literal_len(b: &[u8], i: usize) -> usize {
 /// (the cut lost its place). Brackets are counted outside comments and literals ([`literal_len`]). An item ends at a
 /// `;` or a `,` at its own depth (a field, a variant; a `,` inside `<...>` is not one), at the `}` that closes its body,
 /// or just before a closer of the block around it; a comment after its end on the same line is its own.
-fn cut_test_items(src: &str) -> (String, bool) {
+pub(crate) fn cut_test_items(src: &str) -> (String, bool) {
     const ATTR: &[u8] = b"#[cfg(test)]";
     let b = src.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -476,12 +556,12 @@ fn removed_google_in(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// #1051 slice 3: no product source under crates/*/src or native/*/src names the pasted Google token or a Gmail
+/// #1051 slice 3: no product source under crates/*/src names the pasted Google token or a Gmail
 /// server's or gh's token file.
 #[test]
 fn the_pasted_google_token_and_other_apps_token_files_stay_out_of_product_source() {
     let mut files = vec![];
-    for top in ["crates", "native"] {
+    for top in ["crates"] {
         for e in std::fs::read_dir(root().join(top)).unwrap().flatten() {
             rust_files(&e.path().join("src"), &mut files);
         }
@@ -556,7 +636,7 @@ fn rev1253_a_token_planted_after_the_first_test_item_of_a_product_file_is_caught
 #[test]
 fn rev1253_no_product_file_swallows_its_tail() {
     let mut files = vec![];
-    for top in ["crates", "native"] {
+    for top in ["crates"] {
         for e in std::fs::read_dir(root().join(top)).unwrap().flatten() {
             rust_files(&e.path().join("src"), &mut files);
         }
@@ -637,13 +717,13 @@ fn the_cut_reads_past_fields_raw_strings_and_lifetimes() {
 }
 
 /// The trees the `.unwrap()` ratchet reads. A folder named in `UNWRAP_SKIP` is skipped only beside a `Cargo.toml`,
-/// where cargo gives it its meaning: build output (`native/target`), integration tests (`crates/seq-shell/tests`,
-/// `native/{app,data,kit,scenes}/tests`), benches, and `native/vendor` (upstream code we only patch). A `tests` module
+/// where cargo gives it its meaning: build output (`target`), integration tests (`crates/seq-shell/tests`), benches,
+/// and `vendor` (upstream code we only patch). A `tests` module
 /// folder inside `src` is read, and is test code only when its declarations say so.
 ///
 /// Counted: the method call `.unwrap()` as rustfmt writes it. `Option::unwrap(x)` and spaced spellings are not; the
 /// tree has none.
-const UNWRAP_ROOTS: [&str; 2] = ["native", "crates/seq-shell"];
+const UNWRAP_ROOTS: [&str; 2] = ["crates/seq-bridge", "crates/seq-shell"];
 const UNWRAP_SKIP: [&str; 4] = ["target", "tests", "benches", "vendor"];
 const UNWRAP_BASELINE: &str = "crates/seq-guards/tests/unwrap_baseline.txt";
 
@@ -745,7 +825,7 @@ fn cfg_in_app(pred: &str) -> Option<bool> {
 /// `src` with every `#[cfg(..)]` and `#![cfg(..)]` whose predicate never holds in the app spelled `#[cfg(test)]` and
 /// `#![cfg(test)]`, so the cut and the declaration reader see one form. Attributes are read only from code, and a
 /// comment inside one is not part of its predicate.
-fn test_cfgs_as_one(src: &str) -> String {
+pub(crate) fn test_cfgs_as_one(src: &str) -> String {
     let b = src.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -928,7 +1008,7 @@ fn mod_decls(path: &str, text: &str) -> Vec<(String, bool)> {
 
 /// The files that only build for tests: one whose own `#![cfg(..)]` never holds in the app, and one every
 /// declaration of which is gated by such a cfg or sits in a test-only file.
-fn test_only_files(
+pub(crate) fn test_only_files(
     src: &std::collections::BTreeMap<String, String>,
 ) -> std::collections::BTreeSet<String> {
     let mut decls: std::collections::BTreeMap<&str, Vec<(&str, bool)>> = Default::default();
@@ -1056,7 +1136,7 @@ fn unwrap_drift(
 }
 
 /// A panic in product code closes the app (the release build aborts on panic). The count of `.unwrap()` outside tests
-/// in the app (`native/`) and its logic (`crates/seq-shell/`) never rises: each file's count is in
+/// in the desktop bridge (`crates/seq-bridge/`) and its logic (`crates/seq-shell/`) never rises: each file's count is in
 /// `unwrap_baseline.txt`, and a file that drops below its line fails too until the line is lowered, so the ratchet
 /// keeps no slack.
 #[test]
@@ -1365,167 +1445,26 @@ fn a_module_declared_with_any_visibility_is_read() {
     }
 }
 
-/// The app's own code (not `native/vendor`, not its tests): a window refresh here drops every cached view in the
-/// window (GPUI's `Window::refresh` sets `refreshing`, which no cached view survives), so the open chat and the page
-/// column build again for a change that only one control or one page made.
-const REFRESH_ROOTS: [&str; 4] = [
-    "native/app/src/",
-    "native/kit/src/",
-    "native/scenes/src/",
-    "native/shell/src/",
-];
-const REFRESH_BASELINE: &str = "crates/seq-guards/tests/refresh_baseline.txt";
-/// `window.refresh()` (any receiver) and `cx.refresh_windows()`.
-const REFRESH_CALLS: [&[u8]; 2] = [b".refresh()", b".refresh_windows()"];
-
-/// The window refreshes in `text` outside its test items, comments and string literals; `None` when the cut lost its
-/// place.
-fn refreshes_outside_tests(text: &str) -> Option<usize> {
-    let (product, open) = cut_test_items(&test_cfgs_as_one(text));
-    if open {
-        return None;
-    }
-    let b = product.as_bytes();
-    let (mut i, mut n) = (0, 0);
-    while i < b.len() {
-        let k = literal_len(b, i);
-        if k > 0 {
-            i += k;
-        } else if let Some(c) = REFRESH_CALLS.iter().find(|c| b[i..].starts_with(c)) {
-            n += 1;
-            i += c.len();
-        } else {
-            i += 1;
-        }
-    }
-    Some(n)
-}
-
-/// Each product file's refresh count under the roots, and the files the cut could not read.
-fn refresh_counts(
-    src: &std::collections::BTreeMap<String, String>,
-) -> (std::collections::BTreeMap<String, usize>, Vec<String>) {
-    let test = test_only_files(src);
-    let (mut counts, mut unread) = (std::collections::BTreeMap::new(), Vec::new());
-    for (path, text) in src
+/// A full reload discards the selection and every streaming view.
+fn reloads(src: &str) -> usize {
+    [".reload(", ".reloadIgnoringCache(", ".reloadAll("]
         .iter()
-        .filter(|(p, _)| !test.contains(*p) && REFRESH_ROOTS.iter().any(|r| p.starts_with(r)))
-    {
-        match refreshes_outside_tests(text) {
-            Some(0) => {}
-            Some(n) => {
-                counts.insert(path.clone(), n);
-            }
-            None => unread.push(path.clone()),
-        }
-    }
-    (counts, unread)
+        .map(|t| src.matches(t).count())
+        .sum()
 }
-
-fn refresh_drift(
-    counts: &std::collections::BTreeMap<String, usize>,
-    base: &std::collections::BTreeMap<String, usize>,
-) -> Vec<String> {
-    let mut paths: std::collections::BTreeSet<&String> = counts.keys().collect();
-    paths.extend(base.keys());
-    paths
-        .into_iter()
-        .filter_map(|p| {
-            let now = counts.get(p).copied().unwrap_or(0);
-            let was = base.get(p).copied().unwrap_or(0);
-            match now.cmp(&was) {
-                std::cmp::Ordering::Greater => Some(format!(
-                    "{p} has {now} window refreshes, {was} allowed: notify the entity that changed (`cx.notify()`), \
-                     so only the views that read it draw again"
-                )),
-                std::cmp::Ordering::Less if now == 0 => Some(format!(
-                    "{p} has no window refresh now: delete its line from {REFRESH_BASELINE}"
-                )),
-                std::cmp::Ordering::Less => Some(format!(
-                    "{p} has {now} window refreshes now: lower its line in {REFRESH_BASELINE} from {was} to {now}"
-                )),
-                std::cmp::Ordering::Equal => None,
-            }
-        })
-        .collect()
-}
-
-/// A window refresh redraws every view in the window, the open chat with it. The count of `.refresh()` and
-/// `.refresh_windows()` outside tests in the app's kit, scenes and shell never rises: each file's count is in
-/// `refresh_baseline.txt`, and a file that drops below its line fails too until the line is lowered.
 #[test]
 fn window_refreshes_never_rise_in_the_app() {
-    let (counts, unread) = refresh_counts(&unwrap_sources());
-    assert!(
-        unread.is_empty(),
-        "the test cut lost its place in: {unread:?}"
-    );
-    assert!(
-        !counts.is_empty(),
-        "no refresh was read under {REFRESH_ROOTS:?}"
-    );
-    let base = unwrap_baseline(
-        &std::fs::read_to_string(root().join(REFRESH_BASELINE)).expect("the baseline"),
-    );
-    let drift = refresh_drift(&counts, &base);
-    assert!(drift.is_empty(), "{}", drift.join("\n"));
+    let files = super::desktop::sources();
+    assert!(files.iter().any(|s| s.contains("requestAnimationFrame")));
+    for source in files {
+        assert_eq!(reloads(&source), 0);
+    }
 }
-
-/// The ratchet's controls on the real tree: one more `window.refresh()` or `cx.refresh_windows()` in a product file
-/// under each root, and in one that has none, is named with its new count; the same calls in a `#[cfg(test)]` item, a
-/// comment or a string, a file outside the roots, or a method merely named like one (`refresh_all()`) are not counted.
 #[test]
 fn the_refresh_ratchet_sees_a_planted_refresh_and_not_one_in_test_code() {
-    let src = unwrap_sources();
-    let (counts, _) = refresh_counts(&src);
-    let test = test_only_files(&src);
-    let product: Vec<&String> = src.keys().filter(|p| !test.contains(*p)).collect();
-    let mut targets: Vec<&String> = REFRESH_ROOTS
-        .iter()
-        .map(|r| {
-            *product
-                .iter()
-                .find(|p| p.starts_with(r))
-                .expect("a product file under each root")
-        })
-        .collect();
-    targets.push(
-        product
-            .iter()
-            .find(|p| REFRESH_ROOTS.iter().any(|r| p.starts_with(r)) && !counts.contains_key(**p))
-            .expect("a product file with no refresh"),
+    assert_eq!(
+        reloads("window.location.reload(); win.reloadIgnoringCache()"),
+        2
     );
-    targets.sort();
-    targets.dedup();
-    for (planted, adds) in [
-        ("\nfn planted(window: &mut gpui::Window) {\n    window.refresh();\n}\n", 1),
-        ("\nfn planted(cx: &mut gpui::App) {\n    cx.refresh_windows();\n    cx.update(|cx| cx.refresh_windows());\n}\n", 2),
-    ] {
-        let mut more = src.clone();
-        for t in &targets {
-            more.get_mut(*t).expect("the file").push_str(planted);
-        }
-        let drift = refresh_drift(&refresh_counts(&more).0, &counts);
-        assert_eq!(drift.len(), targets.len(), "{drift:?}");
-        for (t, line) in targets.iter().zip(&drift) {
-            let n = counts.get(*t).copied().unwrap_or(0);
-            assert!(line.starts_with(&format!("{t} has {} ", n + adds)), "{line}");
-        }
-    }
-
-    let quiet = "\n#[cfg(test)]\nmod planted {\n    fn p(w: &mut gpui::Window) { w.refresh(); }\n}\n\
-                 // window.refresh()\nconst S: &str = \"cx.refresh_windows()\";\nfn q(s: &S) { s.refresh_all(); }\n";
-    let mut gated = src.clone();
-    for t in &targets {
-        gated.get_mut(*t).expect("the file").push_str(quiet);
-    }
-    let outside = product
-        .iter()
-        .find(|p| !REFRESH_ROOTS.iter().any(|r| p.starts_with(r)))
-        .expect("a product file outside the roots");
-    gated
-        .get_mut(*outside)
-        .expect("the file")
-        .push_str("\nfn p(w: &mut gpui::Window) { w.refresh(); }\n");
-    assert!(refresh_drift(&refresh_counts(&gated).0, &counts).is_empty());
+    assert_eq!(reloads("refresh(); requestAnimationFrame(render)"), 0);
 }
