@@ -189,9 +189,7 @@ impl Api {
             let s = self.store.lock().map_err(crate::e)?;
             commit_switch(&s, thread_id, &hold.provider, &to, now_ms())?
         };
-        live.switch_checked
-            .guard()
-            .insert(thread_id, (to.clone(), account));
+        live.bind_switch(thread_id, &to, account);
         let events = Arc::clone(&app.events);
         let emit: crate::Emit = Arc::new(move |event| {
             let _ = events.send(

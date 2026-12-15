@@ -548,6 +548,11 @@ impl Live {
         self.alwayson.notify_one();
     }
 
+    /// The limit card's "Switch now" on `thread_id`: its next open of `agent` runs on `account` or is refused.
+    pub(crate) fn bind_switch(&self, thread_id: i64, agent: &str, account: String) {
+        (self.switch_checked.guard()).insert(thread_id, (agent.to_string(), account));
+    }
+
     pub(crate) fn activate_run(&self, run_id: &str, thread_id: i64) -> bool {
         self.runs.guard().insert(run_id.into(), thread_id);
         self.notify_alwayson();
