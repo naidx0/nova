@@ -55,6 +55,7 @@ import {
   type Model,
   type Pilot,
   type Provider,
+  providerModels,
 } from "./api";
 import { shortCount } from "./message";
 import {
@@ -77,7 +78,7 @@ import {
   useScore,
 } from "./roster";
 
-import { ServiceLogo } from "./connectors_logos";
+import { ProviderLogo, ServiceLogo } from "./connectors_logos";
 import { SelectPill } from "./select_pill";
 import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes } from "./menu";
 import { asTokens, asUsd, Figure, PlanWindow, Waffle, windowsOf, type Format } from "./quota";
@@ -3733,16 +3734,305 @@ const sections = {
   Pilots: BotIcon,
   Keybinds: Keyboard,
 };
-function ProviderSettings({
+// One step of adding a provider: its logo, the name the account will go by, whether its CLI is here and signed in,
+// and the way on (sign in, or use the CLI's own account), back to the list or out.
+export function ProviderSetup({
+  provider,
+  probe,
+  name,
+  rename,
+  busy,
+  back,
+  cancel,
+  check,
+  connect,
+}: {
+  provider: Provider;
+  probe?: Data;
+  name: string;
+  rename: (name: string) => void;
+  busy: string;
+  back: () => void;
+  cancel: () => void;
+  check: () => void;
+  connect: () => void;
+}) {
+  const canSignIn = !!provider.login?.length;
+  const signedIn = probe?.auth?.status === "authenticated";
+  const who = probe?.auth?.email || probe?.auth?.label;
+  const status = !probe
+    ? busy ? "Checking " + provider.name + "…" : ""
+    : !probe.installed
+      ? provider.name + " is not installed on this computer. Install it, then check again."
+      : [
+          "Installed",
+          probe.version,
+          signedIn && (who ? "signed in as " + who : "signed in"),
+        ].filter(Boolean).join(", ");
+  return (
+    <>
+      <div className="line">
+        <span>
+          <ProviderLogo id={provider.id} className="size-5" />
+          <b>{provider.name}</b>
+        </span>
+      </div>
+      <label className="line">
+        Account name
+        <input
+          aria-label="Account name"
+          placeholder={who || provider.name}
+          value={name}
+          disabled={!!busy}
+          onChange={(e) => rename(e.target.value)}
+        />
+      </label>
+      {status && <p role="status" className="py-3">{status}</p>}
+      {probe?.message && <p>{probe.message}</p>}
+      {probe?.installed && !canSignIn && !signedIn && (
+        <p>Sign in with {provider.name} on this computer, then check again.</p>
+      )}
+      <div className="line mt-4">
+        <button disabled={!!busy} onClick={back}>
+          Back
+        </button>
+        <span>
+          <button disabled={!!busy} onClick={cancel}>
+            Cancel
+          </button>
+          <button disabled={!!busy} onClick={check}>
+            Check again
+          </button>
+          {probe?.installed && (canSignIn || signedIn) && (
+            <button className="primary" disabled={!!busy} onClick={connect}>
+              {signedIn ? "Use CLI account" : "Sign in"}
+            </button>
+          )}
+        </span>
+      </div>
+    </>
+  );
+}
+
+// A provider's card: its logo and name, whether the model picker lists it, each account with what can be done with it,
+// and the models it offers, current first with the older ones folded.
+function ProviderCard({
+  id,
+  provider,
+  accounts,
+  hidden,
+  hide,
+  busy,
+  run,
+  signIn,
+  addAccount,
+  refresh,
+}: {
+  id: string;
+  provider?: Provider;
+  accounts: Data[];
+  hidden?: string[];
+  hide?: (hidden: string[]) => void;
+  busy: string;
+  run: (label: string, action: () => Promise<void>) => void;
+  signIn: (account_id: string) => void;
+  addAccount: () => void;
+  refresh: () => void;
+}) {
+  const [editing, edit] = useState("");
+  const [draft, write] = useState("");
+  const [removing, confirm] = useState("");
+  const [older, showOlder] = useState(false);
+  const name = provider?.name || label(id);
+  const list = providerModels(provider?.models || []);
+  const shown = !hidden?.includes(id);
+  return (
+    <section className="group mb-3">
+      <div className="line">
+        <span>
+          <ProviderLogo id={id} className="size-5" />
+          {name}
+        </span>
+        <span>
+          <Badge>
+            {accounts.length ? accounts.length + (accounts.length === 1 ? " account" : " accounts") : "No account"}
+          </Badge>
+          {hide && !!provider?.models.length && (
+            <Toggle
+              name={"Show " + name + " in the model picker"}
+              checked={shown}
+              change={() => hide(shown ? [...(hidden || []), id] : (hidden || []).filter((h) => h !== id))}
+            />
+          )}
+        </span>
+      </div>
+      {accounts.map((a) => {
+        const ready = a.sign_in === "signed_in";
+        const title = a.name || a.identity || name;
+        if (editing === a.id)
+          return (
+            <form
+              className="line"
+              key={a.id}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const next = draft.trim();
+                if (!next) return;
+                run("Renaming", async () => {
+                  await rpc("accounts_rename", { account_id: a.id, name: next });
+                  edit("");
+                  refresh();
+                });
+              }}
+            >
+              <input
+                className="grow"
+                aria-label="Account name"
+                value={draft}
+                autoFocus
+                onChange={(e) => write(e.target.value)}
+              />
+              <span>
+                <button type="button" disabled={!!busy} onClick={() => edit("")}>
+                  Cancel
+                </button>
+                <button className="primary" disabled={!!busy || !draft.trim()}>
+                  Save
+                </button>
+              </span>
+            </form>
+          );
+        if (removing === a.id)
+          return (
+            <div className="line flex-wrap" key={a.id}>
+              <p className="grow min-w-0">
+                Remove {title} from Nova? {name}'s own sign-in on this computer stays as it is.
+              </p>
+              <span>
+                <button disabled={!!busy} onClick={() => confirm("")}>
+                  Cancel
+                </button>
+                <button
+                  className="primary"
+                  disabled={!!busy}
+                  onClick={() =>
+                    run("Removing", async () => {
+                      await rpc("accounts_remove", { account_id: a.id });
+                      confirm("");
+                      refresh();
+                    })
+                  }
+                >
+                  Remove
+                </button>
+              </span>
+            </div>
+          );
+        return (
+          <div className="line flex-wrap" key={a.id}>
+            <div className="grow min-w-0">
+              <b className="break-words">{title}</b>
+              <p>
+                {[a.identity && a.identity !== title && a.identity, a.plan, a.is_default && "Default"]
+                  .filter(Boolean)
+                  .join(", ")}
+              </p>
+            </div>
+            <span>
+              <span className={ready ? "green" : "muted"}>
+                {ready
+                  ? a.connected_as === "cli_sign_in" ? "Signed in" : "Ready"
+                  : a.sign_in === "expired" ? "Expired" : "Signed out"}
+              </span>
+              {!ready && (
+                <button disabled={!!busy} className="pill" onClick={() => signIn(a.id)}>
+                  Sign in again
+                </button>
+              )}
+              {ready && !a.is_default && (
+                <button
+                  className="pill"
+                  disabled={!!busy}
+                  onClick={() =>
+                    run("Saving", async () => {
+                      await rpc("accounts_set_default", { account_id: a.id });
+                      refresh();
+                    })
+                  }
+                >
+                  Make default
+                </button>
+              )}
+              <button
+                className="pill"
+                title="Rename"
+                aria-label={"Rename " + title}
+                disabled={!!busy}
+                onClick={() => {
+                  confirm("");
+                  write(a.name || "");
+                  edit(a.id);
+                }}
+              >
+                <PenLine />
+              </button>
+              <button
+                className="pill"
+                title="Remove"
+                aria-label={"Remove " + title}
+                disabled={!!busy}
+                onClick={() => {
+                  edit("");
+                  confirm(a.id);
+                }}
+              >
+                <X />
+              </button>
+            </span>
+          </div>
+        );
+      })}
+      <div className="line">
+        <button className="pill" disabled={!!busy} onClick={addAccount}>
+          <Plus />
+          Add account
+        </button>
+      </div>
+      {!!provider?.models.length && (
+        <div className="py-3">
+          <p className="muted">
+            {provider.source === "cli" ? "Models from the CLI" : "Built-in models"}
+          </p>
+          <div className="flex flex-wrap gap-2 mt-3">
+            {[...list.current, ...(older ? list.older : [])].map((m) => (
+              <Badge key={m.id}>{m.label}</Badge>
+            ))}
+          </div>
+          {!!list.older.length && (
+            <button className="mt-3" aria-expanded={older} onClick={() => showOlder(!older)}>
+              {older ? "Hide older models" : "Show older models (" + list.older.length + ")"}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ProviderSettings({
   startAdding = false,
   providers,
   accounts,
   refresh,
+  hidden,
+  hide,
 }: {
   providers: Provider[];
   accounts: Data[];
   startAdding?: boolean;
   refresh: () => void;
+  hidden?: string[];
+  hide?: (hidden: string[]) => void;
 }) {
   const [adding, add] = useState(startAdding);
   const [selected, pick] = useState("");
@@ -3751,7 +4041,11 @@ function ProviderSettings({
   const [busy, working] = useState("");
   const [notice, show] = useState("");
   const [error, fail] = useState("");
+  const [name, rename] = useState("");
   const login = useRef("");
+  // The name the person gave the account being added, applied once it is connected.
+  const naming = useRef("");
+  naming.current = name.trim();
   const active = providers.find((p) => p.id === selected);
   const canSignIn = !!active?.login?.length;
   const saved = accounts.flatMap((group) => group.accounts);
@@ -3759,6 +4053,7 @@ function ProviderSettings({
   const clear = () => {
     add(false);
     pick("");
+    rename("");
     update(undefined);
     checked(undefined);
     login.current = "";
@@ -3776,7 +4071,15 @@ function ProviderSettings({
       working("");
     }
   }
-  function connected() {
+  async function connected(account_id?: string) {
+    const label = naming.current;
+    if (account_id && label) {
+      try {
+        await rpc("accounts_rename", { account_id, name: label });
+      } catch (err) {
+        fail(reason(err));
+      }
+    }
     clear();
     show("Account connected");
     refresh();
@@ -3791,7 +4094,7 @@ function ProviderSettings({
         )
           return;
         const step = payload.progress;
-        if (step.step === "connected") connected();
+        if (step.step === "connected") void connected(step.account_id);
         else if (step.step === "failed") {
           fail(step.reason || "Sign-in failed.");
           login.current = "";
@@ -3813,6 +4116,7 @@ function ProviderSettings({
   }
   function check(kind: string) {
     pick(kind);
+    add(true);
     checked(undefined);
     update(undefined);
     run("Checking provider", async () => {
@@ -3820,19 +4124,11 @@ function ProviderSettings({
       refresh();
     });
   }
-  const models = (p: Provider) => (
-    <details className="py-3">
-      <summary className="cursor-pointer muted">
-        {p.models.length} models /{" "}
-        {p.source === "cli" ? "From CLI" : "Built in"}
-      </summary>
-      <div className="flex flex-wrap gap-2 mt-3">
-        {p.models.map((m) => (
-          <Badge key={m.id}>{m.label || m.name}</Badge>
-        ))}
-      </div>
-    </details>
-  );
+  // A card for every provider the model picker can list, and for any other that holds an account.
+  const cards = [
+    ...providers.filter((p) => p.models.length || saved.some((a) => a.provider === p.id)).map((p) => p.id),
+    ...accounts.map((g) => g.provider as string).filter((id) => !providers.some((p) => p.id === id)),
+  ];
   return (
     <>
       <div className="line my-4 flex-wrap">
@@ -3887,26 +4183,37 @@ function ProviderSettings({
       )}
       {adding ? (
         <section className="group pb-4!">
-          <div className="line">
-            <b>{active ? active.name : "Choose a provider"}</b>
-            <button disabled={!!busy} onClick={clear}>
-              Close
-            </button>
-          </div>
           {!active ? (
-            providers.map((p) => (
-              <button
-                className="wide py-3!"
-                key={p.id}
-                onClick={() => check(p.id)}
-              >
-                <Plug />
-                {p.name}
-                <ChevronRight className="ml-auto" />
-              </button>
-            ))
+            <>
+              <div className="line">
+                <b>Choose a provider</b>
+                <button disabled={!!busy} onClick={clear}>
+                  Close
+                </button>
+              </div>
+              {providers.map((p) => (
+                <button
+                  className="wide py-3!"
+                  key={p.id}
+                  onClick={() => check(p.id)}
+                >
+                  <ProviderLogo id={p.id} />
+                  {p.name}
+                  <ChevronRight className="ml-auto" />
+                </button>
+              ))}
+            </>
           ) : progress ? (
             <>
+              <div className="line">
+                <span>
+                  <ProviderLogo id={active.id} className="size-5" />
+                  <b>{active.name}</b>
+                </span>
+                <button disabled={!!busy} onClick={clear}>
+                  Cancel
+                </button>
+              </div>
               {progress.step === "already" ? (
                 <>
                   <p>Use the CLI account signed in as {progress.name}?</p>
@@ -3922,10 +4229,10 @@ function ProviderSettings({
                       className="primary"
                       onClick={() =>
                         run("Connecting", async () => {
-                          await rpc("accounts_adopt_login", {
+                          const account = await rpc("accounts_adopt_login", {
                             provider: selected,
                           });
-                          connected();
+                          await connected(account?.id);
                         })
                       }
                     >
@@ -3985,133 +4292,55 @@ function ProviderSettings({
               )}
             </>
           ) : (
-            <>
-              {probe && (
-                <>
-                  <p>
-                    {[probe.version, probe.auth?.email, probe.auth?.label]
-                      .filter(Boolean)
-                      .join(" / ")}
-                  </p>
-                  {probe.message && <p>{probe.message}</p>}
-                  {probe.installed && models(active)}
-                  {probe.installed && !canSignIn && probe.auth?.status !== "authenticated" && (
-                    <p>Sign in with {active.name} on this computer, then check again.</p>
-                  )}
-                </>
-              )}
-              <div className="line mt-4">
-                <button
-                  disabled={!!busy}
-                  onClick={() => {
-                    pick("");
-                    checked(undefined);
-                    fail("");
-                  }}
-                >
-                  Back
-                </button>
-                <button disabled={!!busy} onClick={() => check(selected)}>
-                  Check again
-                </button>
-                {probe?.installed && (canSignIn || probe.auth?.status === "authenticated") && (
-                  <button
-                    className="primary"
-                    disabled={!!busy}
-                    onClick={() => canSignIn ? connect(selected) : run("Connecting", async () => {
-                      await rpc("account", {
+            <ProviderSetup
+              provider={active}
+              probe={probe}
+              name={name}
+              rename={rename}
+              busy={busy}
+              back={() => {
+                pick("");
+                checked(undefined);
+                fail("");
+              }}
+              cancel={clear}
+              check={() => check(selected)}
+              connect={() =>
+                canSignIn
+                  ? connect(selected)
+                  : run("Connecting", async () => {
+                      const id = await rpc("account", {
                         provider: selected,
-                        label: probe.auth?.email || active.name,
+                        label: naming.current || probe?.auth?.email || active.name,
                         model: active.models[0]?.id || "",
                       });
-                      connected();
-                    })}
-                  >
-                    {probe.auth?.status === "authenticated"
-                      ? "Use CLI account"
-                      : "Sign in"}
-                  </button>
-                )}
-              </div>
-            </>
+                      await connected(id);
+                    })
+              }
+            />
           )}
         </section>
       ) : (
         <>
-          {!saved.length && <p>No accounts added yet.</p>}
-          {accounts
-            .filter((g) => g.accounts.length)
-            .map((g) => {
-              const provider = providers.find((p) => p.id === g.provider);
-              return (
-                <section key={g.provider} className="group mb-3">
-                  <div className="line">
-                    <span>
-                      <Plug />
-                      {provider?.name || label(g.provider)}
-                    </span>
-                    <Badge>
-                      {g.accounts.length}{" "}
-                      {g.accounts.length === 1 ? "account" : "accounts"}
-                    </Badge>
-                  </div>
-                  {g.accounts.map((a: Data) => {
-                    const ready = a.sign_in === "signed_in";
-                    return (
-                      <div className="line flex-wrap" key={a.id}>
-                        <div className="grow min-w-0">
-                          <b className="break-words">{a.identity || a.name}</b>
-                          <p>
-                            {[
-                              a.identity && a.name !== a.identity && a.name,
-                              a.plan,
-                              a.is_default && "Default",
-                            ]
-                              .filter(Boolean)
-                              .join(" / ")}
-                          </p>
-                        </div>
-                        <span className={ready ? "green" : "muted"}>
-                          {ready
-                            ? a.connected_as === "cli_sign_in"
-                              ? "Signed in"
-                              : "Ready"
-                            : a.sign_in === "expired"
-                              ? "Expired"
-                              : "Signed out"}
-                        </span>
-                        {!ready && (
-                          <button
-                            disabled={!!busy}
-                            className="pill"
-                            onClick={() => connect(g.provider, a.id)}
-                          >
-                            Sign in again
-                          </button>
-                        )}
-                        {ready && !a.is_default && (
-                          <button
-                            className="pill"
-                            disabled={!!busy}
-                            onClick={() =>
-                              run("Saving", async () => {
-                                await rpc("accounts_set_default", {
-                                  account_id: a.id,
-                                });
-                                refresh();
-                              })
-                            }
-                          >
-                            Set default
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                  {provider && models(provider)}
-                </section>
-              );
-            })}
+          {!cards.length && <p>No providers yet. Add one to start.</p>}
+          {cards.map((id) => (
+            <ProviderCard
+              key={id}
+              id={id}
+              provider={providers.find((p) => p.id === id)}
+              accounts={accounts.find((g) => g.provider === id)?.accounts || []}
+              hidden={hidden}
+              hide={hide}
+              busy={busy}
+              run={run}
+              signIn={(account_id) => connect(id, account_id)}
+              addAccount={() => {
+                show("");
+                check(id);
+              }}
+              refresh={refresh}
+            />
+          ))}
         </>
       )}
     </>
@@ -4354,6 +4583,8 @@ export function Settings({
               providers={providers}
               accounts={accounts}
               refresh={refresh}
+              hidden={prefs.hidden}
+              hide={(hidden) => save({ hidden })}
             />
           )}
           {tab === "Computers & Mesh" && (

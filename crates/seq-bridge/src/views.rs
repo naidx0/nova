@@ -14,23 +14,7 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
         .unwrap_or_default();
     if let Some(patch) = patch {
         for (key, value) in patch.as_object().ok_or("Expected settings object")? {
-            let valid = match key.as_str() {
-                "theme" => matches!(value.as_str(), Some("light" | "dark" | "system")),
-                // The permission mode kept for each provider: provider id to that CLI's own mode id.
-                "modes" => value.as_object().is_some_and(|map| {
-                    map.values()
-                        .all(|mode| mode.as_str().is_some_and(|s| s.len() <= 80))
-                }),
-                "lowPower" | "split" | "wrap" | "words" | "compact" => value.is_boolean(),
-                "stars" => value
-                    .as_array()
-                    .is_some_and(|rows| rows.iter().all(Value::is_string)),
-                "keybinds" => value
-                    .as_object()
-                    .is_some_and(|map| map.values().all(Value::is_string)),
-                _ => false,
-            };
-            if !valid {
+            if !valid_setting(key, value) {
                 return Err(format!("Invalid setting {key}"));
             }
             prefs.insert(key.clone(), value.clone());
@@ -42,6 +26,26 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
             .emit("settings://changed", json!({"desktop":true}));
     }
     Ok(Value::Object(prefs))
+}
+
+/// Whether `value` is a valid desktop preference `key`; an unknown key never is.
+fn valid_setting(key: &str, value: &Value) -> bool {
+    match key {
+        "theme" => matches!(value.as_str(), Some("light" | "dark" | "system")),
+        // The permission mode kept for each provider: provider id to that CLI's own mode id.
+        "modes" => value.as_object().is_some_and(|map| {
+            map.values()
+                .all(|mode| mode.as_str().is_some_and(|s| s.len() <= 80))
+        }),
+        "lowPower" | "split" | "wrap" | "words" | "compact" => value.is_boolean(),
+        "stars" | "hidden" => value
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(Value::is_string)),
+        "keybinds" => value
+            .as_object()
+            .is_some_and(|map| map.values().all(Value::is_string)),
+        _ => false,
+    }
 }
 
 pub fn meters(limits: &[AccountLimits]) -> Vec<Value> {
@@ -150,6 +154,14 @@ pub fn search(api: &Api, p: &Value) -> R<Value> {
 mod tests {
     use super::*;
     use seq_usage::{LimitKind, Window};
+    #[test]
+    fn hidden_providers_are_a_list_of_provider_ids() {
+        assert!(valid_setting("hidden", &json!(["pi", "codex"])));
+        assert!(valid_setting("hidden", &json!([])));
+        assert!(!valid_setting("hidden", &json!("pi")));
+        assert!(!valid_setting("hidden", &json!([1])));
+        assert!(!valid_setting("unknown", &json!(true)));
+    }
     #[test]
     fn missing_is_not_zero_and_scoped_limits_do_not_replace_the_plan() {
         let w = |id: &str, pct| Window {

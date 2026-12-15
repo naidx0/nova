@@ -215,6 +215,7 @@ test(
       theme: "dark",
       lowPower: true,
       stars: ["mock/model"],
+      hidden: ["pi"],
       keybinds: { search: "Ctrl+K" },
       modes: { claude: "plan", codex: "read-only" },
     };
@@ -225,6 +226,7 @@ test(
     await assert.rejects(call("settings.save", { patch: { wrap: "maybe" } }));
     await assert.rejects(call("settings.save", { patch: { modes: { claude: 1 } } }));
     await assert.rejects(call("settings.save", { patch: { modes: "plan" } }));
+    await assert.rejects(call("settings.save", { patch: { hidden: "pi" } }));
     assert.ok(Array.isArray((await call("usage")).meters));
     assert.equal((await call("prs")).folders, 0);
     assert.equal(await call("branch", { project }), null);

@@ -26,6 +26,40 @@ export type Provider = {
   source?: string;
   plan: string;
 };
+// A provider's older models: those whose version is a major release behind its newest (Opus 4.8 beside Opus 5.5).
+// A model whose name carries no version (an alias such as Opus) is never older.
+const major = (m: Model) => Number(/\b(\d+)(?:\.\d+)?\b/.exec(m.label || m.name)?.[1]);
+export function olderModels(models: Model[]) {
+  const top = Math.max(0, ...models.map(major).filter((n) => n > 0));
+  return new Set(models.filter((m) => major(m) < top).map((m) => m.id));
+}
+// The name each model is shown by, distinct within its provider. Claude Code's `default` alias names the model it runs
+// ("Opus 5.5"), the same model the `opus` alias names, so the alias says it is the default.
+export function modelLabels(models: Model[]) {
+  const base = (m: Model) => m.label || m.name;
+  const names = new Map<string, string>();
+  for (const m of models) {
+    const name = base(m);
+    const twin = models.some((o) => o !== m && base(o) === name);
+    names.set(
+      m.id,
+      !twin ? name : m.id === "default" ? (/\(default\)$/i.test(name) ? name : name + " (default)")
+        : models.find((o) => base(o) === name && o.id !== "default") === m ? name : name + " (" + m.id + ")",
+    );
+  }
+  return names;
+}
+// A provider's models as Settings lists them: the current ones, then the older ones it folds away.
+export function providerModels(models: Model[]) {
+  const names = modelLabels(models);
+  const old = olderModels(models);
+  const row = (m: Model) => ({ id: m.id, label: names.get(m.id) || m.name });
+  return { current: models.filter((m) => !old.has(m.id)).map(row), older: models.filter((m) => old.has(m.id)).map(row) };
+}
+// The providers the model picker lists: every one the person has not hidden, and the one the thread runs on.
+export function visibleProviders<P extends { id: string }>(providers: P[], hidden: string[] | undefined, current?: string) {
+  return providers.filter((p) => p.id === current || !hidden?.includes(p.id));
+}
 export type Pilot = {
   id: string;
   name: string;
@@ -67,6 +101,8 @@ export const initial = {
   stars: [] as string[],
   // The permission mode kept for each provider, by provider id: every new thread on it starts there.
   modes: {} as Record<string, string>,
+  // Providers the person hid from the model picker, by id.
+  hidden: [] as string[],
 };
 export type Prefs = typeof initial & {
   lowPower?: boolean;
