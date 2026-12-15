@@ -1,5 +1,16 @@
 const { contextBridge, ipcRenderer } = require("electron");
+// Only a real paste in the composer grants a single native image read.
+let paste;
+window.addEventListener("paste", (event) => {
+  if (event.isTrusted && event.target?.matches?.(".composer textarea")) paste = event;
+}, true);
 contextBridge.exposeInMainWorld("nova", {
+  clipboardImage: () => {
+    if (!paste?.eventPhase) return Promise.resolve(null);
+    paste = undefined;
+    return ipcRenderer.invoke("clipboardImage");
+  },
+  saveImage: (bytes) => ipcRenderer.invoke("saveImage", bytes),
   call: (method, params = {}) => ipcRenderer.invoke("rpc", method, params),
   folder: (project) => ipcRenderer.invoke("folder", project),
   preview: (spec) => ipcRenderer.invoke("preview", spec),

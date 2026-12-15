@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   mkdirSync,
   writeFileSync,
+  readFileSync,
   rmSync,
   existsSync,
 } from "node:fs";
@@ -949,6 +950,30 @@ try {
     await page.locator(".transcript article").first().waitFor();
     await page.locator(".working").waitFor({ state: "detached" });
   }
+  // Exercise both entry points without touching the system clipboard.
+  const bytes = png(80, 60);
+  await page.locator(".composer textarea").evaluate((box, data) => {
+    for (const kind of ["paste", "drop"]) {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(data)], kind + ".png", { type: "image/png" }));
+      const options = { bubbles: true, cancelable: true };
+      const event = kind === "paste"
+        ? new ClipboardEvent(kind, { ...options, clipboardData: transfer })
+        : new DragEvent(kind, { ...options, dataTransfer: transfer });
+      if (box.dispatchEvent(event)) throw Error("Image default was not prevented");
+    }
+  }, Array.from(bytes));
+  await page.waitForFunction(() => document.querySelectorAll(".draftImages img").length === 2 &&
+    [...document.querySelectorAll(".draftImages img")].every((img) => img.naturalWidth === 80));
+  await snap("images");
+  await btn("Remove drop.png");
+  assert.equal(await page.locator(".draftImages img").count(), 1);
+  assert.equal(await page.locator(".composer textarea").inputValue(), "");
+  await click("Send");
+  await page.locator(".draftImages").waitFor({ state: "detached" });
+  const sent = await page.locator(".transcript .prompt").filter({ hasText: "attachments" }).last().innerText();
+  const path = sent.trim().slice(1);
+  assert.deepEqual(readFileSync(path.startsWith('"') ? JSON.parse(path) : path), bytes);
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {

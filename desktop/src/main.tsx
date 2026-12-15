@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { imageFiles, imagePrompt, pasteImages } from "./images";
 import { createPortal } from "react-dom";
 import {
   useState,
@@ -771,6 +772,16 @@ function Transcript({
     </div>
   );
 }
+function Thumbnail({ file }: { file: File }) {
+  const img = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const reader = new FileReader();
+    reader.onload = () => { if (img.current) img.current.src = String(reader.result); };
+    reader.readAsDataURL(file);
+    return () => reader.abort();
+  }, [file]);
+  return <img ref={img} alt={file.name} />;
+}
 function App() {
   const [edit, form] = useState("");
   const [task, setTask] = useState(false);
@@ -1172,6 +1183,26 @@ function App() {
   };
 
   const [drafts] = useState(new Map<string, string>());
+  const [photos, setPhotos] = useState(new Map<string, File[]>());
+  const draftKey = thread || "new";
+  const pictures = photos.get(draftKey) || [];
+  function updatePictures(change: (files: File[]) => File[]) {
+    setPhotos((prev) => {
+      const next = new Map(prev);
+      const files = change(prev.get(draftKey) || []);
+      if (files.length) next.set(draftKey, files);
+      else next.delete(draftKey);
+      return next;
+    });
+  }
+  function attach(files: File[]) {
+    if (!files.length) return;
+    if (files.some((file) => file.size > 25 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type))) {
+      report("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.");
+      return;
+    }
+    updatePictures((prev) => [...prev, ...files]);
+  }
   function go(page: string, id?: string) {
     look(home.workbench.threads.find((t) => t.id === id));
     setCaret(undefined);
@@ -1371,6 +1402,7 @@ function App() {
         reveal(true);
       } else menu("Plan");
     } else if (t === "/clear") {
+      updatePictures(() => []);
       go("New thread");
       drafts.delete(thread || "new");
     } else return false;
@@ -1388,9 +1420,10 @@ function App() {
     input.current?.focus();
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
+  const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data);
   async function send() {
-    if (!text.trim() || busy || !model || (thread && !detail.data)) return;
-    if (localSlash(text.trim())) {
+    if (!canSend || !model) return;
+    if (!pictures.length && localSlash(text.trim())) {
       type("");
       setCaret(undefined);
       return;
@@ -1403,20 +1436,27 @@ function App() {
         if (!path) return;
         repo(path);
       }
+      if (pictures.length && !thread && !task && machine !== "local") {
+        report("Choose this computer to send local images.");
+        return;
+      }
+      const prompt = await imagePrompt(text, pictures, window.nova.saveImage);
       if (task && pilot) {
         const id = await call<number>("start_pilot_task", {
-          pilot: pilot.id, project: path, draft: text,
+          pilot: pilot.id, project: path, draft: prompt,
         });
         go("Thread", String(id));
+        updatePictures(() => []);
         drafts.delete(thread!);
         return;
       }
       if (!task && (channel || detail.data?.pilot)) {
         await call(channel ? "post" : "message", {
           ...scope,
-          text,
+          text: prompt,
           pilot: detail.data?.pilot,
         });
+        updatePictures(() => []);
         type("");
         refresh();
         return;
@@ -1426,9 +1466,10 @@ function App() {
         provider: provider.id,
         model: model.id,
         effort,
-        text,
+        text: prompt,
         permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
       });
+      updatePictures(() => []);
       if (!thread || task) {
         setTask(false);
         setThread(tid);
@@ -2468,8 +2509,39 @@ function App() {
                     ))}
                   </div>
                 )}
-                <div className="composer">
+                <div className="composer"
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    if (!e.dataTransfer.types.includes("Files")) return;
+                    e.preventDefault();
+                    if (!busy) attach(imageFiles(e.dataTransfer));
+                    input.current?.focus();
+                  }}
+                >
+                  {!!pictures.length && (
+                    <div className="draftImages">
+                      {pictures.map((file, i) => (
+                        <button key={i} disabled={busy} aria-label={"Remove " + file.name}
+                          onClick={() => {
+                            updatePictures((files) => files.filter((_, index) => index !== i));
+                            input.current?.focus();
+                          }}>
+                          <Thumbnail file={file} />
+                          <X />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <textarea
+                    onPaste={(e) => {
+                      const result = pasteImages(e.clipboardData, window.nova.clipboardImage);
+                      if (Array.isArray(result) || !e.clipboardData.getData("text/plain")) e.preventDefault();
+                      if (busy) return;
+                      if (Array.isArray(result)) attach(result);
+                      else void result.then(attach).catch((err) => report(reason(err)));
+                    }}
                     ref={input}
                     rows={1}
                     aria-label="Message"
@@ -2621,9 +2693,7 @@ function App() {
                     ) : (
                       <button
                         className="primary send"
-                        disabled={
-                          !text.trim() || busy || (!!thread && !detail.data)
-                        }
+                        disabled={!canSend}
                         title={task ? "Start task" : "Send"}
                         onClick={send}
                       >
