@@ -26,6 +26,16 @@ import {
   Log,
   endsStream,
 } from "../src/message";
+
+const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+// The declarations of the first rule whose selector is exactly `selector`.
+const rule = (selector: string) => {
+  const at = css.indexOf("\n" + selector + " {\n");
+  assert.ok(at >= 0, selector);
+  return css.slice(at, css.indexOf("\n}", at));
+};
+const px = (block: string, prop: string) => Number(block.match(new RegExp("\\n\\s*" + prop + ":\\s*(\\d+)px"))?.[1]);
+
 // The app loads the Markdown renderer after its first paint; these render replies once it has.
 await loadMarkdown();
 test("a stopped turn's exit ends its live reply, as done and error do", () => {
@@ -300,14 +310,6 @@ g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListen
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 const app = await import("../src/main");
 const bench = await import("../src/workbench");
-const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-// The declarations of the first rule whose selector is exactly `selector`.
-const rule = (selector: string) => {
-  const at = css.indexOf("\n" + selector + " {\n");
-  assert.ok(at >= 0, selector);
-  return css.slice(at, css.indexOf("\n}", at));
-};
-const px = (block: string, prop: string) => Number(block.match(new RegExp("\\n\\s*" + prop + ":\\s*(\\d+)px"))?.[1]);
 const none = () => {};
 const access = {
   provider: "claude",
