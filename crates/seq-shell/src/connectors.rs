@@ -175,6 +175,7 @@ impl Api {
 pub enum Auth {
     Token,
     OAuth,
+    Local,
 }
 
 /// A known MCP connector Settings > Tools offers (T46). `logo` is the brand key of `assets/icons/logo-<logo>.svg`.
@@ -337,6 +338,19 @@ pub const CATALOG: &[Known] = &[
         "search_memory",
         "add_memory",
     ),
+    Known {
+        logo: cx::WEB_SEARCH,
+        url: cx::LOCAL_FIRECRAWL_URL,
+        secret: "",
+        prefix: "",
+        ..known(
+            cx::LOCAL_FIRECRAWL,
+            "Local Firecrawl",
+            Auth::Local,
+            "",
+            "Pilots search and read with your own server.",
+        )
+    },
     // Firecrawl's MCP server signs in on its own, as Linear's does; a key pasted under Advanced goes to its other address
     // as a bearer header. Its tools are only the three in `sequence_core::connectors::allowlist`.
     keyed(
@@ -467,10 +481,12 @@ pub fn connector_for_setting(
         url: k.url.into(),
     };
     let mut c = cx::validate(&d, &[], &all).ok()?;
-    c.secrets = vec![cx::SecretKey {
-        key: k.secret.into(),
-        place: k.place,
-    }];
+    if k.auth != Auth::Local {
+        c.secrets = vec![cx::SecretKey {
+            key: k.secret.into(),
+            place: k.place,
+        }];
+    }
     c.extra.insert(CATALOG_FIELD.into(), id.into());
     declare_memory(&mut c, k);
     Some((c, !(id == GITHUB && github_app)))
@@ -564,6 +580,16 @@ fn catalog_from(
             let c = installed(all, k.id);
             let mut state = match &c {
                 None => ToolState::Available,
+                Some(c) if k.auth == Auth::Local => {
+                    if valid_local(c)
+                        && c.last_error.is_none()
+                        && c.tool_count.is_some_and(|n| n > 0)
+                    {
+                        ToolState::Connected
+                    } else {
+                        ToolState::Broken
+                    }
+                }
                 Some(c) => {
                     // #720: a kept 401 means its token no longer opens the server; so does a last answer that asked
                     // for a sign-in (the kept 401 does not outlive the app).
@@ -580,7 +606,9 @@ fn catalog_from(
                     }
                 }
             };
-            let by = brought.iter().find(|(_, b)| catalog_id(&b.name) == k.id);
+            let by = brought
+                .iter()
+                .find(|(_, b)| k.auth != Auth::Local && catalog_id(&b.name) == k.id);
             if let Some((_, b)) = by {
                 if state != ToolState::Connected {
                     state = if b.status == "connected" {
@@ -784,6 +812,10 @@ fn entry_of(c: &Connector) -> Option<&'static Known> {
     CATALOG.iter().find(|k| k.id == entry)
 }
 
+fn valid_local(c: &Connector) -> bool {
+    c.kind == cx::Kind::Http && c.url == cx::LOCAL_FIRECRAWL_URL && c.secrets.is_empty()
+}
+
 /// The name a person knows connector `c` by: the name stored on its row, else its catalogue entry's. `None` for a row
 /// with neither.
 pub fn shown_name(c: &Connector) -> Option<&str> {
@@ -866,6 +898,9 @@ pub fn connect_with(
         .find(|k| k.id == id)
         .ok_or("That tool is not in the catalogue.")?;
     let token = token.map(str::trim).filter(|t| !t.is_empty());
+    if k.auth == Auth::Local && token.is_some() {
+        return Err("Local Firecrawl takes no credentials.".into());
+    }
     let on_app = id == GITHUB && token.is_none();
     if on_app && !github_app {
         return Err(GITHUB_SIGN_IN.into());
@@ -887,6 +922,9 @@ pub fn connect_with(
         _ => k.url,
     };
     let mut c = match installed(&all, id) {
+        Some(c) if k.auth == Auth::Local && !valid_local(&c) => {
+            return Err("Remove and reconnect Local Firecrawl.".into())
+        }
         Some(c) if c.kind == cx::Kind::Http && !k.key_url.is_empty() && c.url != url => {
             moved(s, vault, c, url)?
         }
@@ -900,12 +938,14 @@ pub fn connect_with(
                 url: url.into(),
             };
             let mut c = cx::validate(&d, &[], &all)?;
-            cx::forget_sign_in(vault, &c)?;
+            if k.auth != Auth::Local {
+                cx::forget_sign_in(vault, &c)?;
+                c.secrets = vec![cx::SecretKey {
+                    key: k.secret.into(),
+                    place: k.place,
+                }];
+            }
             forget_401(s, &c.id);
-            c.secrets = vec![cx::SecretKey {
-                key: k.secret.into(),
-                place: k.place,
-            }];
             c.extra.insert(CATALOG_FIELD.into(), id.into());
             declare_memory(&mut c, k);
             if on_app {
@@ -1278,6 +1318,13 @@ pub(crate) fn header_secrets(
     vault: &dyn seq_vault::Store,
     c: &Connector,
 ) -> Result<Vec<(String, String)>, String> {
+    if cx::local_firecrawl(c) {
+        return if valid_local(c) {
+            Ok(vec![])
+        } else {
+            Err("Invalid Local Firecrawl setup.".into())
+        };
+    }
     if by_github_app(c) {
         let gh = crate::github_app::token(
             vault,
@@ -1413,6 +1460,9 @@ where
     Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
     S: FnOnce(&str),
 {
+    if cx::local_firecrawl(c) && !valid_local(c) {
+        return Err("Invalid Local Firecrawl setup.".into());
+    }
     if c.kind != cx::Kind::Http {
         return Err(format!("{} is not an HTTP connector", c.name));
     }
@@ -1995,6 +2045,9 @@ where
     A: FnOnce() -> Aut,
     Aut: std::future::Future<Output = Result<T, String>>,
 {
+    if cx::local_firecrawl(c) {
+        return got;
+    }
     let mut retried = false;
     let got = match (got, b.challenge()) {
         (Err(_), Some(ch)) => match renew(ch).await {
@@ -2222,6 +2275,9 @@ pub fn sign_in(
     // Contract change: no client IDs or client secrets; it connects through the person's agents.
     // A Gmail or Drive row has no sign-in of Nova's own any more; the agent's Connect on Tools brings it.
     let google = lock(store).connector(id).map_err(e)?;
+    if google.as_ref().is_some_and(cx::local_firecrawl) {
+        return Err("Local Firecrawl takes no sign-in.".into());
+    }
     if let Some(k) = google.as_ref().and_then(google_entry) {
         return Err(format!(
             "{} connects through your agent: use Connect on Tools.",
@@ -3139,8 +3195,13 @@ mod catalog_tests {
                 "{}",
                 k.logo
             );
-            assert!(k.sign_in.starts_with("https://"), "{}", k.id);
-            assert!(cx::valid_key(k.secret), "{}", k.id);
+            // The local preset must have neither a credential name nor a sign-in page.
+            if k.id == "local-firecrawl" {
+                assert!(k.sign_in.is_empty() && k.secret.is_empty() && k.prefix.is_empty());
+            } else {
+                assert!(k.sign_in.starts_with("https://"), "{}", k.id);
+                assert!(cx::valid_key(k.secret), "{}", k.id);
+            }
         }
     }
 
@@ -3189,7 +3250,12 @@ mod catalog_tests {
         let mut bad = vec![];
         match k.kind {
             cx::Kind::Http => {
-                if !k.url.starts_with("https://") {
+                // Only the credential-free preset may use this exact loopback endpoint.
+                if k.id == "local-firecrawl" {
+                    if k.url != "http://127.0.0.1:3000/mcp" || !k.key_url.is_empty() {
+                        bad.push("local endpoint changed");
+                    }
+                } else if !k.url.starts_with("https://") {
                     bad.push("an http server needs an https address");
                 }
                 if !k.command.is_empty() || !k.args.is_empty() {
@@ -3251,6 +3317,14 @@ mod catalog_tests {
         let base = CATALOG.iter().find(|k| k.id == "github").unwrap().clone();
         let stdio = CATALOG.iter().find(|k| k.id == "gmail").unwrap().clone();
         for (planted, rule) in [
+            (
+                Known {
+                    id: "local-firecrawl",
+                    url: "https://example.com/mcp",
+                    ..base.clone()
+                },
+                "local endpoint",
+            ),
             (
                 Known {
                     url: "http://example.com/mcp",

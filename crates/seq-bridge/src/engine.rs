@@ -10,8 +10,16 @@ fn s<'a>(p: &'a Value, key: &str) -> R<&'a str> {
     p[key].as_str().ok_or_else(|| format!("Missing {key}"))
 }
 
+fn research(method: &str, p: &Value) -> R<Value> {
+    seq_shell::parallax::Request::named(method, p.clone())?.execute()
+}
+
 pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
     Ok(match method {
+        "parallax_investigate" | "parallax_investigate_git" | "parallax_replay" => {
+            research(method, p)?
+        }
+        "witness_distinguish" | "witness_choose" | "witness_verify" => research(method, p)?,
         "account_status" => json!(api.account_status()?),
         "env_call" => api.env_call(s(p, "key")?, s(p, "command")?, get(p, "args")?)?,
         "browser_use" => {
@@ -771,4 +779,31 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "ws_people" => json!(api.ws_people(get(p, "workspace")?)?),
         _ => return Err("Unknown method".into()),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn research_ipc_keeps_command_arguments_out_of_witness_calls() {
+    let cases = json!({"cases":[[2, "x", 2, 1], [1, "y", 0, 1]]});
+    let w = research("witness_distinguish", &cases).unwrap();
+    assert_eq!(w, json!({"given":"y","left":0,"right":1}));
+    let probe = research(
+        "witness_choose",
+        &json!({"witness":w,"choice":"right","when":"test","preserve":["id"],"within_ms":2}),
+    )
+    .unwrap();
+    let verify = json!({"probe":probe,"out":1,"before":{},"after":{},"elapsed_ms":2});
+    assert_eq!(research("witness_verify", &verify).unwrap(), true);
+    let replay = json!({"spec":{"argv":[]},"expected_code":0});
+    assert!(research("witness_verify", &replay).is_err());
+    assert!(research("parallax_replay", &replay)
+        .unwrap_err()
+        .contains("missing command"));
+    for method in [
+        "parallax_investigate",
+        "parallax_investigate_git",
+        "parallax_replay",
+    ] {
+        assert!(research(method, &cases).is_err());
+    }
 }

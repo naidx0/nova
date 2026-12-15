@@ -19,6 +19,28 @@ g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListen
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 
 const pages = await import("../src/pages");
+
+test("deep-research installs once and its personal copy can be switched back on", () => {
+  const builtin = { name: "deep-research", dir: "deep-research", description: "Verify claims", scope: "sequence", enabled: true };
+  const render = (items: typeof builtin[]) => renderToStaticMarkup(
+    <pages.Skills items={items} refresh={() => {}} edit="" form={() => {}} />,
+  );
+  assert.match(render([builtin]), /Install/);
+  const installed = render([builtin, { ...builtin, scope: "user", enabled: false }]);
+  assert.doesNotMatch(installed, />Install</);
+  assert.match(installed, /aria-checked="false"/);
+});
+
+test("Local Firecrawl explains setup and checks the local service without sign-in", () => {
+  const known = { name: "Local Firecrawl", id: "local-firecrawl", auth: "local", logo: "web-search", url: "http://127.0.0.1:3000/mcp" };
+  const render = (installed: any[]) => renderToStaticMarkup(
+    <pages.Connectors tools={{ catalog: [{ known, connector: installed[0]?.id, state: "broken" }], installed }} refresh={() => {}} pilots={[]} />,
+  );
+  assert.match(render([]), /127\.0\.0\.1:3000\/mcp/);
+  const broken = render([{ id: "c-local", name: known.name, kind: "http", last_error: "offline" }]);
+  assert.match(broken, /Check again/);
+  assert.doesNotMatch(broken, /Sign in|Reconnect/);
+});
 const quota = await import("../src/quota");
 const roster = await import("../src/roster");
 const bots = (await import("../src/bots.json", { with: { type: "json" } })).default;

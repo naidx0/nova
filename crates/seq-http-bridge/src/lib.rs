@@ -257,9 +257,15 @@ impl Bridge {
         let h = Mutex::new(header_map(headers)?);
         let client = reqwest::Client::builder()
             .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| e.to_string())?;
+            .redirect(reqwest::redirect::Policy::none());
+        // Plain HTTP passed url_allowed only for loopback. Never forward it through a proxy.
+        let client = if url.scheme() == "http" {
+            client.no_proxy()
+        } else {
+            client
+        }
+        .build()
+        .map_err(|e| e.to_string())?;
         Ok(Self {
             client,
             url,

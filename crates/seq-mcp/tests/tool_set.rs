@@ -21,6 +21,17 @@ impl Harness for Host {
     async fn caps(&self, _: &Caller) -> Caps {
         self.0
     }
+    async fn research(
+        &self,
+        caller: &Caller,
+        method: &str,
+        args: Value,
+    ) -> Result<Value, HarnessError> {
+        if caller.run_id == "offline" {
+            return Err(HarnessError::Failed("No research host".into()));
+        }
+        Ok(serde_json::json!({"method":method,"args":args}))
+    }
     async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
         Decision::Deny
     }
@@ -40,6 +51,84 @@ impl Harness for Host {
     }
     async fn memory_write(&self, _: &Caller, _: MemoryEntry) -> Result<(), HarnessError> {
         Ok(())
+    }
+}
+
+#[tokio::test]
+async fn research_tools_are_discoverable_and_fail_closed_without_a_host() {
+    let (a, b) = tokio::io::duplex(1 << 16);
+    let server = HarnessServer::new(
+        Arc::new(Host(all())),
+        Caller {
+            run_id: "offline".into(),
+            depth: 0,
+        },
+        DEFAULT_MAX_DEPTH,
+    );
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let c = C.serve(b).await.unwrap();
+    for name in [
+        "parallax_investigate",
+        "parallax_investigate_git",
+        "parallax_replay",
+        "witness_distinguish",
+        "witness_choose",
+        "witness_verify",
+    ] {
+        let find = rmcp::model::CallToolRequestParams::new("find_tools").with_arguments(
+            serde_json::json!({"query":name})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let found = c.call_tool(find).await.unwrap();
+        assert!(
+            found.content[0].as_text().unwrap().text.contains(name),
+            "{name}"
+        );
+        let denied = c
+            .call_tool(rmcp::model::CallToolRequestParams::new(name))
+            .await
+            .unwrap();
+        assert_eq!(denied.is_error, Some(true));
+    }
+}
+
+#[tokio::test]
+async fn research_without_browser_routes_only_enabled_tools() {
+    let (a, b) = tokio::io::duplex(1 << 16);
+    let caps = Caps {
+        research: true,
+        ..Caps::default()
+    };
+    let server = HarnessServer::new(
+        Arc::new(Host(caps)),
+        Caller {
+            run_id: "research".into(),
+            depth: 0,
+        },
+        DEFAULT_MAX_DEPTH,
+    );
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let c = C.serve(b).await.unwrap();
+    let listed = c.list_all_tools().await.unwrap();
+    assert!(listed.iter().any(|t| t.name == "find_tools"));
+    let args = serde_json::json!({"cases":[[0,0,1,2]]});
+    for name in ["witness_distinguish", "browser_open", "memory"] {
+        let req = rmcp::model::CallToolRequestParams::new("use_tool").with_arguments(
+            serde_json::json!({"name":name,"arguments":args})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let result = c.call_tool(req).await.unwrap();
+        if name == "witness_distinguish" {
+            let got: Value =
+                serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+            assert_eq!(got, serde_json::json!({"method":name,"args":args}));
+        } else {
+            assert_eq!(result.is_error, Some(true));
+        }
     }
 }
 
@@ -78,6 +167,7 @@ fn all() -> Caps {
         team: false,
         brain: true,
         corpus: true,
+        research: true,
         read_only: false,
     }
 }
