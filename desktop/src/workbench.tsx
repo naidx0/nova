@@ -177,7 +177,7 @@ type Failure = { url: string; description: string };
 // A page that did not load, drawn where the page would be, with a Retry.
 export function LoadFailed({ failure, retry }: { failure: Failure; retry: () => void }) {
   return (
-    <div className="previewFailed" role="alert">
+    <div className="previewFailed" aria-live="assertive">
       <b>{(hostOf(failure.url) || "The page") + " did not load"}</b>
       <span className="muted">{failure.description}</span>
       <button type="button" onClick={retry}>
@@ -290,7 +290,7 @@ export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle
         </button>
       ))}
       {trouble ? (
-        <span className="previewState truncate" data-state="failed" role="alert" title={trouble}>
+        <span className="previewState truncate" data-state="failed" aria-live="assertive" title={trouble}>
           {trouble}
         </span>
       ) : dev && status && (

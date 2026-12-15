@@ -1028,7 +1028,8 @@ test("a preview that did not load shows why and a Retry over the page, not a bla
   const html = renderToStaticMarkup(
     <bench.LoadFailed failure={{ url: "http://localhost:5173/", description: "ERR_CONNECTION_REFUSED" }} retry={() => {}} />,
   );
-  assert.match(html, /^<div class="previewFailed" role="alert">/);
+  // Not role="alert": the app draws an alert as a toast at the window's foot, and this belongs over the page.
+  assert.match(html, /^<div class="previewFailed" aria-live="assertive">/);
   assert.match(html, /localhost:5173 did not load/);
   assert.match(html, /ERR_CONNECTION_REFUSED/);
   assert.match(html, /<button type="button"><svg[^]*<span>Retry<\/span><\/button><\/div>$/);
