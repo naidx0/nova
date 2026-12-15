@@ -1001,8 +1001,17 @@ test('the desktop landing tells the story in a live workspace and switches theme
       assert.ok(await button.evaluate(b => b.clientHeight >= 48 && getComputedStyle(b).borderWidth === '0px'));
     }
     assert.equal(await page.locator('.hero a[href="#project"]').count(), 1);
-    assert.equal(await page.locator('#workspace img, #threads img, #patch img, .selector').count(), 0);
-    assert.equal(await page.locator('#brief .window video').count(), 1);
+    // The channel admits human avatars, never full screenshot panels.
+    assert.equal(await page.locator('#workspace img:not(.maya), #threads img, #patch img:not(.maya), .selector').count(), 0);
+    assert.ok(await page.locator('#workspace img.maya').evaluateAll(rows => rows.length >= 2 && rows.every(img => img.naturalWidth && img.width <= 36)));
+    const faces = await page.locator('#workspace .sender .pilot-face').evaluateAll(nodes =>
+      nodes.map(el => [getComputedStyle(el).color, el.firstElementChild.getAttribute('d')]));
+    assert.notEqual(faces[0][0], faces[1][0]);
+    assert.notEqual(faces[0][1], faces[1][1]);
+    assert.equal(await page.locator('header .lockup canvas').count(), 1);
+    assert.equal(await page.locator('.chapter .narration > span').count(), 0);
+    assert.match(await page.locator('#project small').innerText(), /Engineering case study/i);
+    assert.equal(await page.locator('#brief .coding video').count(), 1);
     assert.ok(await page.locator('.rig video').evaluate(v => v.playbackRate >= 1.5));
     const chat = page.locator('#workspace figure');
     assert.match(await chat.evaluate(el => getComputedStyle(el).backgroundImage), /radial-gradient/);
@@ -1012,13 +1021,16 @@ test('the desktop landing tells the story in a live workspace and switches theme
     assert.match(await page.locator('#project').innerText(), /reinforcement learning/i);
     assert.ok(await page.locator('#workspace').evaluate(el => !!(el.compareDocumentPosition(document.querySelector('#brief')) & Node.DOCUMENT_POSITION_FOLLOWING)));
     assert.equal(await chat.locator('.sender .pilot-face').count(), 3);
-    assert.match(await page.locator('#brief .window').innerText(), /Astra/);
+    assert.match(await page.locator('#brief .coding').innerText(), /Astra/);
+    // The inspector lives inside the coding example and opens only on request.
+    assert.equal(await page.locator('#brief details#threads:not([open])').count(), 1);
+    await page.locator('#threads summary').click();
     assert.equal(await page.locator('#threads .window .jobs button').count(), 3);
     assert.match(await page.locator('#threads .window').innerText(), /Iris/);
     for (const job of await page.locator('#threads .jobs button').all()) {
       await job.click();
       assert.equal(await job.getAttribute('aria-pressed'), 'true');
-      assert.ok((await page.locator('#threads .trace-list .window-bar').innerText()).includes(await job.locator('b').innerText()));
+      assert.ok((await page.locator('#threads .trace-title').innerText()).includes(await job.locator('b').innerText()));
     }
     const events = page.locator('#threads .event');
     assert.ok(await events.count() >= 6);
@@ -1047,6 +1059,24 @@ test('the desktop landing tells the story in a live workspace and switches theme
   }
 });
 
+test('intro emphasis waits for the center of the viewport', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    for (const width of [1400, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      const weight = ratio => page.locator('.statement h2').evaluate(async (el, r) => {
+        const rect = el.getBoundingClientRect();
+        window.scrollBy({top: rect.top + rect.height / 2 - innerHeight * r, behavior: 'instant'});
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        return [...el.querySelectorAll('.read-word')].map(w => Number(getComputedStyle(w).fontWeight));
+      }, ratio);
+      assert.ok((await weight(.8)).every(w => w === 400));
+      assert.ok((await weight(.5)).some(w => w > 540));
+      assert.ok((await weight(.2)).every(w => w === 475));
+    }
+  } finally { await close(); }
+});
+
 test('Control opens a navigable overview and Pilot research reaches a coding thread', { skip }, async () => {
   const { page, close } = await open('/');
   try {
@@ -1054,12 +1084,21 @@ test('Control opens a navigable overview and Pilot research reaches a coding thr
     assert.equal(await control.count(), 1);
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height: 800 });
+      await control.evaluate(el => el.scrollIntoView({block: 'center', behavior: 'instant'}));
+      const before = await control.boundingBox();
       await control.click();
+      assert.deepEqual(await control.boundingBox(), before);
       assert.equal(await control.getAttribute('aria-expanded'), 'true');
       const panel = page.locator('#control-panel');
       assert.ok(await panel.isVisible());
       assert.equal(await panel.locator('a').count(), 4);
-      assert.ok(await panel.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+      assert.ok(await panel.evaluate(el => {
+        const h = document.querySelector('.statement h2').getBoundingClientRect();
+        return [...el.children].every(card => {
+          const r = card.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth && (r.bottom <= h.top || r.top >= h.bottom || r.right <= h.left || r.left >= h.right);
+        });
+      }));
       await page.keyboard.press('Escape');
       assert.ok(await panel.isHidden());
     }
@@ -1067,12 +1106,14 @@ test('Control opens a navigable overview and Pilot research reaches a coding thr
     assert.match(await page.locator('#research').innerText(), /landing.md/);
     await page.locator('#research .thread-ticket').click();
     assert.equal(new URL(page.url()).hash, '#brief');
-    assert.match(await page.locator('#brief .window').innerText(), /landing.md/);
+    assert.match(await page.locator('#brief .coding').innerText(), /landing.md/);
     assert.match(await page.locator('#parallax').innerText(), /Git/);
-    await page.getByRole('button', { name: 'Source', exact: true }).click();
-    assert.match(await page.locator('#brief pre').innerText(), /reward/);
-    await page.getByRole('button', { name: 'Preview', exact: true }).click();
-    assert.ok(await page.locator('#brief video').isVisible());
+    // Replay is the primary action in this preview. The fix is inspected under Parallax.
+    assert.equal(await page.getByRole('button', { name: 'Source', exact: true }).count(), 0);
+    assert.match(await page.locator('#parallax .diff').innerText(), /reward/);
+    await page.getByRole('button', { name: 'Replay flight 42', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.rig video').currentTime > 0);
+    assert.ok(await page.locator('#brief .rig video').isVisible());
   } finally { await close(); }
 });
 
@@ -1154,6 +1195,7 @@ test('inline definitions open on hover and keyboard focus and close on Escape', 
     assert.equal(await tip.count(), 0);
     await term.hover();
     assert.match(await tip.innerText(), /changes/);
+    assert.equal(await tip.evaluate(el => getComputedStyle(el).borderRadius), '0px');
     assert.match(await page.locator('#brief [role="tooltip"]').textContent(), /subscription/);
     assert.equal(await tip.getAttribute('id'), await term.getAttribute('aria-describedby'));
     await page.mouse.move(0, 0);
@@ -1196,6 +1238,7 @@ test('chart labels and inline definitions fit on a small touch screen without sh
 test('the drone inspector fits every tool output inside the mobile panel', { skip }, async () => {
   const { page, close } = await open('/');
   try {
+    await page.locator('#threads summary').click();
     for (const width of [320, 390, 620]) {
       await page.setViewportSize({width, height: 800});
       const clipped = await page.locator('.tool-stage').evaluate(stage => {
@@ -1215,6 +1258,7 @@ test('the drone walkthrough stays inline and can be explored without motion', { 
   try {
     assert.equal(await page.locator('#workspace a[href$=".webp"]').count(), 0);
     assert.equal(await page.locator('.rig video').evaluate(v => v.paused), true);
+    await page.locator('#threads summary').click();
     assert.match(await page.locator('#threads').innerText(), /Maya/);
     assert.equal(await page.locator('#threads .scope svg').count(), 1);
     assert.equal(await page.locator('#threads video').count(), 1);
@@ -1282,7 +1326,8 @@ test('drone story plays on entry and pauses globally', { skip }, async () => {
     const start = await pixels();
     await page.waitForTimeout(250);
     assert.notEqual(await pixels() === start, true);
-    assert.equal(await page.locator('#brief video').count(), 1);
+    assert.equal(await page.locator('#brief .rig video').count(), 1);
+    await page.locator('#threads summary').click();
     for (const selector of ['.rig', '#workspace figure', '.tools', '.traces', '.network', '.phone']) {
       const scene = page.locator(selector);
       await scene.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
