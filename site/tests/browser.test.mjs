@@ -62,10 +62,23 @@ after(async () => {
 async function open(route, { width = 1280, height = 800, reducedMotion = 'reduce', colorScheme = 'light', userAgent, permissions } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion, colorScheme, ...(userAgent ? { userAgent } : {}), ...(permissions ? { permissions } : {}) });
   const page = await ctx.newPage();
+  // Capture the actual handoff before Chrome can launch an installed app or redact the URL in its error.
+  if (route.startsWith('/join')) {
+    await page.addInitScript(() => {
+      window.inviteAttempts = [];
+      document.addEventListener('click', (event) => {
+        const link = event.target.closest('a');
+        if (link?.protocol === 'sequence:') {
+          event.preventDefault();
+          window.inviteAttempts.push(link.href);
+        }
+      }, true);
+    });
+  }
   const problems = [];
   const requests = [];
   page.on('console', (m) => {
-    if (m.type() === 'error' && !/sequence:\/\/join/.test(m.text())) problems.push(`console: ${m.text()}`);
+    if (m.type() === 'error') problems.push(`console: ${m.text()}`);
   });
   page.on('pageerror', (e) => problems.push(`error: ${e}`));
   page.on('requestfailed', (r) => {
@@ -790,7 +803,11 @@ test('/join shows the code, tries the app, and says what to do when nothing open
     await page.waitForSelector('#missing', { timeout: 6000 });
     assert.equal(await page.getAttribute('#state', 'data-state'), 'missing');
     assert.equal(await page.getAttribute('#missing a', 'href'), '/install');
+    const attempts = () => page.evaluate(() => window.inviteAttempts);
+    const target = `sequence://join/${CODE}`;
+    assert.deepEqual(await attempts(), [target]);
     await page.click('#retry');
+    assert.deepEqual(await attempts(), [target, target]);
     assert.equal(await page.getAttribute('#state', 'data-state'), 'opening', 'Open again tries again');
     assert.deepEqual(problems, []);
   } finally {
@@ -803,6 +820,7 @@ test('/join without a real code says so and offers the way back', { skip }, asyn
     const { page, close } = await open(route);
     try {
       assert.equal(await page.locator('#bad').count(), 1, route);
+      assert.deepEqual(await page.evaluate(() => window.inviteAttempts), []);
       assert.equal(await page.locator('#code').count(), 0, route);
       assert.equal(await page.getAttribute('a.back', 'href'), '/');
     } finally {
