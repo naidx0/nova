@@ -429,6 +429,7 @@ mod tests {
             "origin": { "kind": "channel", "ref": "m1", "label": "# nova-pricing" } }),
         )
         .unwrap();
+        assert_eq!(n["stale"], false);
         let uid = n["uid"].as_str().unwrap().to_string();
         assert_eq!(
             (

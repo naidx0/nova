@@ -837,6 +837,10 @@ fn brain_v2_code_origin_uses_portable_repo_and_rejects_escapes() {
     let e = s
         .mem_remember(&who, &place, Layer::Project, "API entry point", &opts)
         .unwrap();
+    let note = || serde_json::to_value(s.mem_note(e.clone())).unwrap();
+    assert_eq!(note()["stale"], false);
+    std::fs::write(root.join("lib.rs"), "fn renamed() {}").unwrap();
+    assert_eq!(note()["stale"], true);
     let ops = s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap();
     let op = ops.iter().find(|op| op.uid == e.uid).unwrap();
     let body: serde_json::Value = serde_json::from_str(&op.body).unwrap();

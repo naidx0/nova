@@ -3,6 +3,7 @@ use regex::Regex;
 use sequence_core::{
     parallax::{self, Brief, Capture, Regression, Spec},
     process::{hide_console, run_bounded},
+    witness::{Choice, Preserve, Probe, State, When, WithinMs, Witness},
 };
 use std::{
     fs,
@@ -19,9 +20,12 @@ fn normalize(bytes: &[u8], root: &Path) -> String {
         r"(?i)\b(?:pid[ :=#]+\d+|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?)\b"
     ).expect("constant normalization pattern")
     });
+    let root = root.to_string_lossy();
     let text = String::from_utf8_lossy(bytes)
         .replace("\r\n", "\n")
-        .replace(root.to_string_lossy().as_ref(), "<tmp>");
+        .replace(root.as_ref(), "<tmp>");
+    #[cfg(windows)]
+    let text = text.replace(root.trim_start_matches(r"\\?\"), "<tmp>");
     VOLATILE.replace_all(&text, "<volatile>").into_owned()
 }
 
@@ -75,7 +79,79 @@ pub fn replay(probe: &Regression) -> io::Result<bool> {
     Ok(capture(&probe.spec)?.code == Some(probe.expected_code))
 }
 
-#[cfg(all(test, unix))]
+pub fn investigate_git(
+    repo: &Path,
+    working_rev: &str,
+    broken_rev: &str,
+    check_argv: &[String],
+    budget: usize,
+) -> io::Result<Brief> {
+    let (working, broken) = parallax::git_specs(repo, working_rev, broken_rev, check_argv)?;
+    investigate(&working, &broken, budget)
+}
+
+impl crate::Api {
+    pub fn parallax_investigate(working: &Spec, broken: &Spec, budget: usize) -> io::Result<Brief> {
+        investigate(working, broken, budget.min(512))
+    }
+
+    pub fn parallax_investigate_git(
+        repo: &Path,
+        working_rev: &str,
+        broken_rev: &str,
+        check_argv: &[String],
+        budget: usize,
+    ) -> io::Result<Brief> {
+        investigate_git(repo, working_rev, broken_rev, check_argv, budget.min(512))
+    }
+
+    pub fn parallax_replay(probe: &Regression) -> io::Result<bool> {
+        replay(probe)
+    }
+
+    /// A finite table of (rank, input, left output, right output) crosses the JSON boundary.
+    pub fn witness_distinguish<I, O: PartialEq>(
+        cases: impl IntoIterator<Item = (u64, I, O, O)>,
+    ) -> Option<Witness<I, O>> {
+        crate::witness::distinguish_ranked(cases)
+    }
+
+    pub fn witness_choose<I, O>(
+        witness: Witness<I, O>,
+        choice: Choice,
+        when: When,
+        preserve: Preserve,
+        within_ms: WithinMs,
+    ) -> Probe<I, O> {
+        witness.choose(choice, when, preserve, within_ms)
+    }
+
+    pub fn witness_verify<I, O: PartialEq>(
+        probe: &Probe<I, O>,
+        out: &O,
+        before: &State,
+        after: &State,
+        elapsed_ms: u128,
+    ) -> bool {
+        probe.accepts(out, before, after, elapsed_ms)
+    }
+}
+
+#[cfg(test)]
+fn node(script: &str) -> Vec<String> {
+    let out = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    vec![
+        String::from_utf8(out.stdout).unwrap().trim().into(),
+        "-e".into(),
+        script.into(),
+    ]
+}
+
+#[cfg(test)]
 #[test]
 fn parallax_replays_cleanly() {
     use sequence_core::parallax::*;
@@ -87,22 +163,110 @@ fn parallax_replays_cleanly() {
         "<volatile> <volatile> <volatile> 42"
     );
     let mut broken = Spec {
-        argv: vec![
-            "/bin/sh".into(),
-            "-c".into(),
-            "echo pid=$$ $PWD; test ! -f stamp || exit 2; touch stamp; test -f asset".into(),
-        ],
+        argv: node(
+            r#"const fs = require('fs');
+            console.log('pid=' + process.pid, process.cwd());
+            if (fs.existsSync('stamp')) process.exit(2);
+            fs.writeFileSync('stamp', '');
+            process.exit(fs.existsSync('asset') ? 0 : 1)"#,
+        ),
         ..Default::default()
     };
     let mut working = broken.clone();
     working.files.insert("asset".into(), "ok".into());
-    let brief = investigate(&working, &broken, 32).unwrap();
+    let brief = crate::Api::parallax_investigate(&working, &broken, 32).unwrap();
     assert_eq!(brief.verdict, Verdict::ConfirmedCause);
     assert!(brief.working.stdout.contains("<tmp>"));
     let mut decoded: Brief = crate::json_from_str(&crate::json_to_string(&brief).unwrap()).unwrap();
-    assert!(!replay(&decoded.probe).unwrap());
+    assert!(!crate::Api::parallax_replay(&decoded.probe).unwrap());
     decoded.probe.spec = decoded.repair.unwrap();
-    assert!(replay(&decoded.probe).unwrap());
+    assert!(crate::Api::parallax_replay(&decoded.probe).unwrap());
     broken.files.insert("../bad".into(), "".into());
     assert!(capture(&broken).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn parallax_git_isolates_and_replays_committed_text() {
+    use crate::Api;
+    use sequence_core::parallax::{Delta, Verdict};
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(repo)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.autocrlf=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init"]);
+    for (version, extra) in [("good", "gone"), ("bad", "added")] {
+        fs::write(repo.join("real change"), version).unwrap();
+        fs::write(repo.join("noise"), version).unwrap();
+        fs::write(repo.join("binary"), format!("\0{version}")).unwrap();
+        fs::write(repo.join(extra), version).unwrap();
+        git(&["add", "real change", "noise", "binary", extra]);
+        git(&["commit", "-m", version]);
+        if version == "good" {
+            git(&["rm", "gone"]);
+        }
+    }
+    fs::write(repo.join("real change"), "dirty").unwrap();
+    let argv =
+        node("process.exit(require('fs').readFileSync('real change','utf8') === 'good' ? 0 : 1)");
+    assert!(Api::parallax_investigate_git(repo, "--help", "HEAD", &argv, 32).is_err());
+    let brief = Api::parallax_investigate_git(repo, "HEAD^", "HEAD", &argv, 32).unwrap();
+    assert_eq!(brief.verdict, Verdict::ConfirmedCause);
+    assert_eq!(brief.cause, [Delta::File("real change".into())]);
+    assert_eq!(brief.findings.len(), 4);
+    let mut probe = brief.probe;
+    assert_eq!(probe.spec.files["added"], "bad");
+    assert!(!probe.spec.files.contains_key("gone"));
+    assert!(!Api::parallax_replay(&probe).unwrap());
+    probe.spec = brief.repair.unwrap();
+    assert!(Api::parallax_replay(&probe).unwrap());
+    assert_eq!(
+        fs::read_to_string(repo.join("real change")).unwrap(),
+        "dirty"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn parallax_witness_contract() {
+    use crate::Api;
+
+    let w = Api::witness_distinguish([
+        (2, 2, false, true),
+        (0, 0, false, false),
+        (1, 1, true, false),
+    ])
+    .unwrap();
+    assert_eq!(w.given.0, 1);
+    let probe = Api::witness_choose(
+        w,
+        Choice::Left,
+        When("check".into()),
+        Preserve(vec!["key".into()]),
+        WithinMs(5),
+    );
+    let state = State::new();
+    assert!(Api::witness_verify(&probe, &true, &state, &state, 5));
+    assert!(!Api::witness_verify(&probe, &true, &state, &state, 6));
+    assert!(!Api::witness_verify(&probe, &false, &state, &state, 5));
 }

@@ -40,6 +40,78 @@ pub enum Delta {
     Command,
 }
 
+/// Extract only changed text. Resolve both refs once so a moving branch cannot mix snapshots.
+pub fn git_specs(
+    repo: &std::path::Path,
+    working_rev: &str,
+    broken_rev: &str,
+    check_argv: &[String],
+) -> io::Result<(Spec, Spec)> {
+    const LIMIT: usize = 8 * 1024 * 1024;
+    let git = |args: &[&str]| {
+        let out =
+            crate::worktree::git_with(repo, args, std::time::Duration::from_secs(10), &[], LIMIT)
+                .map_err(io::Error::other)?;
+        if !out.success() {
+            return Err(io::Error::other(format!(
+                "git {} failed or exceeded 8 MiB",
+                args[0]
+            )));
+        }
+        Ok(out.stdout)
+    };
+    let resolve = |rev: &str| {
+        let bytes = git(&[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{rev}^{{commit}}"),
+        ])?;
+        String::from_utf8(bytes)
+            .map(|s| s.trim().to_owned())
+            .map_err(io::Error::other)
+    };
+    let (working, broken) = (resolve(working_rev)?, resolve(broken_rev)?);
+    let snapshot = |from: &str, to: &str| -> io::Result<Spec> {
+        // Listing additions and modifications in each direction distinguishes a deletion
+        // from a failed blob read. A rename becomes one removal and one addition.
+        let names = git(&[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=all",
+            "--diff-filter=AM",
+            from,
+            to,
+            "--",
+        ])?;
+        let mut spec = Spec {
+            argv: check_argv.to_vec(),
+            ..Spec::default()
+        };
+        let mut remaining = LIMIT;
+        for name in names.split(|&b| b == 0).filter(|n| !n.is_empty()) {
+            let path = std::str::from_utf8(name).map_err(io::Error::other)?;
+            let bytes = git(&["show", "--no-textconv", &format!("{to}:{path}")])?;
+            if bytes.contains(&0) {
+                continue;
+            }
+            let Ok(text) = String::from_utf8(bytes) else {
+                continue;
+            };
+            remaining = remaining
+                .checked_sub(text.len())
+                .ok_or_else(|| io::Error::other("snapshot exceeds 8 MiB"))?;
+            spec.files.insert(path.into(), text);
+        }
+        Ok(spec)
+    };
+    Ok((snapshot(&broken, &working)?, snapshot(&working, &broken)?))
+}
+
 pub fn compare(a: &Spec, b: &Spec) -> Vec<Delta> {
     let mut changes = Vec::new();
     for (left, right, kind) in [

@@ -270,6 +270,9 @@ After a local chat settles, the app can prepare the next fresh session's history
 threshold is `SEQUENCE_IDLE_COMPACT_PERCENT` (1 to 100, default 75). It uses the reported context meter, falling back
 to message bytes divided by four and the provider window. The local `idle_briefs` cache is keyed by thread, last message
 and budget. Changes to messages invalidate the brief. Recall still runs against the current checkout at send time.
+The read-only shell method `Api::idle_compact_status(thread_id)` returns `{ ready, context_percent, threshold_percent }`.
+Readiness requires a current brief for the worker's 24,000 budget. Context is the whole percent used, capped at 100.
+An unknown thread returns an error.
 
 
 A thread's next turn runs on a seat: an agent under one account home (the driver plus the account its native sessions
@@ -4320,6 +4323,10 @@ uncommitted edits do. Missing, unreadable or changed evidence excludes the entry
 reader report a skip with `stale: true` and `reason: "needs_recheck"`. A dream can soft-delete an unpinned stale
 fact with that reason. Undo restores the original entry and anchor. Recall still checks it.
 
+Every `Note` carries `stale`, the result of checking its code evidence at read time (false without an anchor).
+The shell method `Api::memory_recheck(project_dir)` returns `{ checked, stale }` counts for all visible live anchored
+notes in that project, independent of page limits. It does not change any notes.
+
 A note (`Note`): the layered entry `{ id, uid, owner, layer, key, home, text, kind, source, topic, aliases, origin,
 pinned, uses, version, created_at, updated_at, valid_until, deleted_at, superseded_by, reviewed, local_only }` plus
 `source_label` ("# nova-pricing", "DM", "Pricing v2 doc"), `pilot` (the Pilot that owns it, or null), `scope`
@@ -4926,6 +4933,19 @@ The runner sets temporary directory variables and supplies the config map as JSO
 {"working":{"argv":["/bin/sh","-c","test -f asset"],"files":{"asset":"ok"}},"broken":{"argv":["/bin/sh","-c","test -f asset"]},"budget":32}
 ```
 
+The adapter calls `seq_shell::Api::parallax_investigate(working, broken, budget)` or `parallax_replay(probe)`.
+For `parallax_investigate_git(repo, working_rev, broken_rev, check_argv, budget)`, send a request like this
+with an absolute path to the check executable.
+
+```json
+{"repo":".","working_rev":"HEAD^","broken_rev":"HEAD","check_argv":["/usr/bin/node","-e","process.exit(require('fs').existsSync('asset') ? 0 : 1)"],"budget":32}
+```
+
+Git resolves both commits before reading blobs. Each snapshot includes only changed UTF-8 text files without
+NUL bytes. The check must work without unchanged files or a Git checkout. Renames count as deletion and addition.
+Each Git call has a ten-second timeout and an 8 MiB output limit. Each snapshot holds up to 8 MiB of text.
+The same brief and probe work after the repository changes or goes away.
+
 Optional `env`, `config` and `files` are string maps. Each changed key, whole file or argv is one
 candidate. The adapter caps the budget at 512 launches, two at once, ten seconds and 64 KiB of
 output per command. Exit zero means pass. The JSON brief includes normalized captures, aligned
@@ -4942,3 +4962,13 @@ In Rust, `sequence_core::witness::distinguish` ranks a finite domain and returns
 minimum-rank disagreement. Call `choose` to store one expected result. The serialized probe
 contains `given`, `when`, `expect`, `preserve` (state keys) and `within_ms`. Replay with `verify`
 using the initial state and an implementation callback. The deadline checks elapsed time on return.
+
+The same adapter accepts these three Witness requests. The shell takes precomputed observations so scripts
+can use the contract without passing callbacks. Each case is `[rank, input, left, right]` with a nonnegative integer rank.
+
+- `Api::witness_distinguish(cases)` accepts `{"cases":[[0,0,false,false],[1,1,false,true]]}` and returns
+  `{"given":1,"left":false,"right":true}` or null when all agree.
+- `Api::witness_choose` accepts `{"witness":{"given":1,"left":false,"right":true},"choice":"right","when":"allowed","preserve":["role"],"within_ms":10}`.
+  Choose `left` or `right` to produce a probe.
+- `Api::witness_verify` accepts `{"probe":{"given":1,"when":"allowed","expect":true,"preserve":["role"],"within_ms":10},"out":true,"before":{"role":"editor"},"after":{"role":"editor"},"elapsed_ms":5}`.
+  It checks output equality, preserved state and the inclusive deadline. The adapter prints a boolean and exits 0 on success or 1 on failure.

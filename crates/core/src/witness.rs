@@ -48,6 +48,8 @@ impl<I, O: PartialEq> Probe<I, O> {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Choice {
     Left,
     Right,
@@ -88,17 +90,25 @@ pub fn distinguish<I, O: PartialEq, K: Ord>(
     left: impl Fn(&I) -> O,
     right: impl Fn(&I) -> O,
 ) -> Option<Witness<I, O>> {
-    domain
+    distinguish_ranked(domain.into_iter().map(|input| {
+        let (left, right) = (left(&input), right(&input));
+        (rank(&input), input, left, right)
+    }))
+}
+
+/// The same selection for callers that supply observations instead of callbacks.
+pub fn distinguish_ranked<I, O: PartialEq, K: Ord>(
+    cases: impl IntoIterator<Item = (K, I, O, O)>,
+) -> Option<Witness<I, O>> {
+    cases
         .into_iter()
-        .filter_map(|input| {
-            let (left, right) = (left(&input), right(&input));
-            (left != right).then_some(Witness {
-                given: Given(input),
-                left,
-                right,
-            })
+        .filter(|(_, _, left, right)| left != right)
+        .min_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, input, left, right)| Witness {
+            given: Given(input),
+            left,
+            right,
         })
-        .min_by_key(|w| rank(&w.given.0))
 }
 
 #[cfg(test)]

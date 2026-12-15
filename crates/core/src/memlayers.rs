@@ -1061,6 +1061,7 @@ impl Store {
             None => (None, None),
         };
         Note {
+            stale: e.needs_recheck(),
             source_label: source_label(&e.origin),
             pilot: match &e.owner {
                 Who::Person(_) => None,
