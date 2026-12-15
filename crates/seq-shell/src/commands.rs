@@ -43,22 +43,18 @@ impl Api {
         &self,
         thread_id: i64,
     ) -> R<sequence_core::compact::IdleCompactStatus> {
-        self.ui_store()
-            .lock()
-            .map_err(e)?
-            .idle_compact_status(
+        self.reads(|s| {
+            s.idle_compact_status(
                 thread_id,
                 crate::dream::IDLE_BUDGET,
                 crate::dream::idle_percent(),
             )
             .map_err(e)
+        })
     }
 
     pub fn memory_recheck(&self, project_dir: &str) -> R<sequence_core::memlayers::MemoryRecheck> {
-        self.ui_store()
-            .lock()
-            .map_err(e)?
-            .memory_recheck("me", project_dir)
+        self.reads(|s| s.memory_recheck("me", project_dir))
     }
 
     pub fn detect_agents() -> Vec<DetectedCli> {
