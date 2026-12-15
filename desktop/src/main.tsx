@@ -65,6 +65,7 @@ import {
   toolIcons,
 } from "./icons";
 import { setMotion } from "./motion";
+import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
 import { Admit, ConnectContext, destinations, HandoffItem, previewUrl, promptLocation, useConnect } from "./connect";
@@ -200,6 +201,9 @@ const commandIcon = (c: string): React.ComponentType =>
             ? Sliders
             : MessageSquare);
 const themes = ["light", "dark", "system"];
+const mac = /Mac/.test(navigator.platform);
+// One press of a side button arrives twice on Windows (the mouse event and the app command): it steps once.
+const pressed = places.navGate(80);
 function useSystemDark() {
   const query = "(prefers-color-scheme: dark)";
   const [dark, set] = useState(() => matchMedia(query).matches);
@@ -874,6 +878,9 @@ function App() {
   const [speakers, setSpeakers] = useState<Record<string, string>>({});
   const [page, setPage] = useState("New thread"),
     [thread, setThread] = useState<string>();
+  // Back and Forward over the screens and threads this window has shown.
+  const [trail, setTrail] = useState<places.History>(() => places.start({ page: "New thread" }));
+  useEffect(() => setTrail((t) => places.visit(t, { page, thread })), [page, thread]);
   const [panel, open] = useState<Panel>(),
     [popup, menu] = useState(""),
     [text, type] = useState(""),
@@ -1156,8 +1163,8 @@ function App() {
   };
 
   // The listener is set up once; what it reads about the open screen comes through here.
-  const now = useRef({ thread, threads: home.workbench.threads, speakers, go });
-  now.current = { thread, threads: home.workbench.threads, speakers, go };
+  const now = useRef({ thread, threads: home.workbench.threads, speakers, go, travel });
+  now.current = { thread, threads: home.workbench.threads, speakers, go, travel };
   // A run that ends in a thread nobody is looking at says so, with a way straight to it.
   const finished = (id?: string) => {
     const { thread, threads, speakers, go } = now.current;
@@ -1172,6 +1179,13 @@ function App() {
   };
 
   const [drafts] = useState(new Map<string, string>());
+  function travel(by: -1 | 0 | 1) {
+    if (!pressed(by, performance.now())) return;
+    const next = places.step(trail, by as -1 | 1);
+    if (next === trail) return;
+    setTrail(next);
+    go(places.here(next).page, places.here(next).thread);
+  }
   function go(page: string, id?: string) {
     look(home.workbench.threads.find((t) => t.id === id));
     setCaret(undefined);
@@ -1206,6 +1220,8 @@ function App() {
     };
     const unlisten = window.nova.listen(({ topic, payload }) => {
       if (topic.startsWith("terminal://")) return;
+      // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
+      if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
       if (topic === "offline") {
         report("Engine disconnected. Restart Nova.");
         return;
@@ -1250,6 +1266,12 @@ function App() {
       report(reason(e.reason));
     };
     const key = (e: KeyboardEvent) => {
+      const by = places.navKey(e, mac);
+      if (by) {
+        e.preventDefault();
+        now.current.travel(by);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         menu("Search");
@@ -1261,14 +1283,22 @@ function App() {
         slide("");
       }
     };
+    const mouse = (e: MouseEvent) => {
+      const by = places.navButton(e.button);
+      if (!by) return;
+      e.preventDefault();
+      now.current.travel(by);
+    };
     window.addEventListener("unhandledrejection", onError);
     window.addEventListener("keydown", key);
+    window.addEventListener("mouseup", mouse);
     return () => {
       unlisten();
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       window.removeEventListener("unhandledrejection", onError);
       window.removeEventListener("keydown", key);
+      window.removeEventListener("mouseup", mouse);
     };
   }, [refresh]);
   // A terminal event can arrive before the final detail response, even in the last text frame.
@@ -2110,6 +2140,16 @@ function App() {
               <PanelLeft />
             </button>
           )}
+          <div className="navArrows">
+            <button title={mac ? "Back (\u2318[)" : "Back (Alt+Left)"} aria-label="Back" disabled={!places.canBack(trail)}
+              onClick={() => travel(-1)}>
+              <ArrowLeft />
+            </button>
+            <button title={mac ? "Forward (\u2318])" : "Forward (Alt+Right)"} aria-label="Forward"
+              disabled={!places.canForward(trail)} onClick={() => travel(1)}>
+              <ChevronRight />
+            </button>
+          </div>
           {channel && <ChannelTile />}
           <b className="truncate">
             {pilot?.name || channel?.title || current?.title || section}

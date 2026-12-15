@@ -368,6 +368,17 @@ app
       webPreferences: { ...isolated, preload: join(__dirname, "preload.cjs") },
     });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    // Back and Forward the window hears itself: a keyboard's browser keys and a mouse's side buttons as app commands
+    // (Windows, Linux), and a trackpad swipe (macOS).
+    const nav = (by) => win.webContents.send("event", { topic: "nav", payload: { by } });
+    win.on("app-command", (_, command) => {
+      if (command === "browser-backward") nav(-1);
+      else if (command === "browser-forward") nav(1);
+    });
+    win.on("swipe", (_, direction) => {
+      if (direction === "left") nav(-1);
+      else if (direction === "right") nav(1);
+    });
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.webContents.on("render-process-gone", () => app.quit());
     win.on("close", () => {

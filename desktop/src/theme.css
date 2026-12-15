@@ -1023,6 +1023,18 @@ header .tb svg {
   width: 15px;
   height: 15px;
 }
+/* Back and Forward: two quiet arrows by the sidebar toggle, dimmed at either end of the history. */
+.navArrows {
+  display: flex;
+  gap: 2px;
+}
+.navArrows svg {
+  width: 15px;
+  height: 15px;
+}
+.navArrows button:disabled {
+  opacity: 0.4;
+}
 header .tb[aria-pressed="true"] {
   background: var(--s1);
   color: var(--t1);
