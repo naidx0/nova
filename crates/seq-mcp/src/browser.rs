@@ -7,8 +7,11 @@
 //! it is asked at all (Full access asks nothing; Auto asks for a new domain, a submit and a script):
 //! - Reading, screenshots, going back or reloading, hovering, scrolling and plain typing ask nothing.
 //! - A domain this run has not been to is asked about once per run per domain (`action: "open"`, a network call). A
-//!   link to another domain is asked about before the click, a redirect before the page is read.
-//! - A submit (a submit button, `browser_write` with `submit`, pressing Enter) is asked about every time (`action:
+//!   link to another domain is asked about before the click, a redirect before the page is read, and a page that
+//!   moved by itself before it is read, pictured or scripted.
+//! - Fail closed: an address with no web host (`file:`, `data:`, `javascript:`, a browser page) and this computer or a
+//!   private network ([`private_host`]) are refused without asking, and a page that ends up on one is cleared.
+//! - A submit (a submit button, `browser_write` with `submit`, pressing Enter or Space) is asked about every time (`action:
 //!   "submit"`, destructive), and so is running a script on a site, once per run per host (`action: "evaluate"`).
 //! - Downloads are refused. Passwords are never typed: that is a refusal in every mode, never a question; `sign_in`
 //!   shows the page and waits for the person to sign in themselves.
@@ -222,6 +225,8 @@ pub struct BrowserTool {
     hosts: Mutex<HashMap<String, HashSet<String>>>,
     /// The hosts each run has been allowed to run scripts on.
     scripts: Mutex<HashMap<String, HashSet<String>>>,
+    /// Private hosts this tool may still reach ([`BrowserTool::allow_private_host`]): none in the app.
+    private_ok: Mutex<HashSet<String>>,
 }
 
 /// The most page text one result carries, in bytes.
@@ -276,6 +281,103 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
+/// A host as the browser resolves it: full-width digits, letters and dots (`１２７。０`) read as their ASCII forms.
+fn ascii_host(host: &str) -> String {
+    host.chars()
+        .map(|c| match c {
+            '\u{3002}' | '\u{ff0e}' | '\u{ff61}' => '.',
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            c => c,
+        })
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// One part of an IPv4 host as a browser reads it: decimal, `0x` hex or leading-zero octal.
+fn ipv4_part(p: &str) -> Option<u64> {
+    let (digits, radix) = match p.strip_prefix("0x").or_else(|| p.strip_prefix("0X")) {
+        Some(hex) => (hex, 16),
+        None if p.len() > 1 && p.starts_with('0') => (&p[1..], 8),
+        None => (p, 10),
+    };
+    if digits.is_empty() {
+        return (radix == 16).then_some(0);
+    }
+    u64::from_str_radix(digits, radix).ok()
+}
+
+/// `host` as the IPv4 address a browser takes it for (`127.1`, `2130706433`, `0x7f.1`): `None` for a name, `Some(None)`
+/// for a number no address can be (the browser refuses it).
+fn ipv4(host: &str) -> Option<Option<std::net::Ipv4Addr>> {
+    let parts: Vec<&str> = host.split('.').collect();
+    let last = parts.last()?;
+    let numeric = !last.is_empty()
+        && (last.bytes().all(|b| b.is_ascii_digit())
+            || last
+                .strip_prefix("0x")
+                .or_else(|| last.strip_prefix("0X"))
+                .is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit())));
+    if !numeric {
+        return None;
+    }
+    let Some(nums) = parts
+        .iter()
+        .map(|p| ipv4_part(p))
+        .collect::<Option<Vec<u64>>>()
+        .filter(|n| n.len() <= 4)
+    else {
+        return Some(None);
+    };
+    let (last, init) = nums.split_last()?;
+    if init.iter().any(|n| *n > 255) || *last >= 1u64 << (8 * (5 - nums.len())) {
+        return Some(None);
+    }
+    let mut v = *last;
+    for (i, n) in init.iter().enumerate() {
+        v += n << (8 * (3 - i));
+    }
+    Some(u32::try_from(v).ok().map(std::net::Ipv4Addr::from))
+}
+
+fn private_v4(a: std::net::Ipv4Addr) -> bool {
+    a.is_loopback() || a.is_private() || a.is_link_local() || a.octets()[0] == 0
+}
+
+/// Whether `host` ([`host_of`]'s) is this computer or a private network, in any form a browser reads as one: loopback,
+/// `10/8`, `172.16/12`, `192.168/16`, link-local `169.254/16`, `0.0.0.0/8`, `localhost` and its subdomains, `::1`, `::`,
+/// `fc00::/7`, `fe80::/10` and IPv4 addresses mapped into IPv6. A host that is neither a name nor an address the browser
+/// can read (an escape, a bad number) counts as private: refused, never guessed.
+pub fn private_host(host: &str) -> bool {
+    let host = ascii_host(host);
+    let host = host.trim_end_matches('.');
+    if host.contains('%') || host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    if host.contains(':') {
+        return match host.parse::<std::net::Ipv6Addr>() {
+            Ok(a) => {
+                let first = a.segments()[0];
+                a.is_loopback()
+                    || a.is_unspecified()
+                    || first & 0xfe00 == 0xfc00
+                    || first & 0xffc0 == 0xfe80
+                    || a.to_ipv4_mapped().is_some_and(private_v4)
+            }
+            Err(_) => true,
+        };
+    }
+    match ipv4(host) {
+        Some(Some(a)) => private_v4(a),
+        Some(None) => true,
+        None => false,
+    }
+}
+
+/// A page with nothing of any site on it: none yet, or a blank one.
+fn blank(url: &str) -> bool {
+    url.is_empty() || url == "about:blank"
+}
+
 /// `s` cut to at most `max` bytes on a character boundary, and whether it was cut.
 fn cut(s: &str, max: usize) -> (&str, bool) {
     if s.len() <= max {
@@ -319,7 +421,17 @@ impl BrowserTool {
             ask,
             hosts: Mutex::default(),
             scripts: Mutex::default(),
+            private_ok: Mutex::default(),
         })
+    }
+
+    /// Let this tool's runs reach `host` though it is this computer or a private network ([`private_host`]): a test's
+    /// own fixture server. The app never calls it, so agents never browse a private network.
+    pub fn allow_private_host(&self, host: &str) {
+        self.private_ok
+            .lock()
+            .unwrap()
+            .insert(host.trim_end_matches('.').to_ascii_lowercase());
     }
 
     /// Treat the domain of `url` as allowed for `run` (an approval already given).
@@ -342,11 +454,18 @@ impl BrowserTool {
             .is_some_and(|s| s.contains(host))
     }
 
-    /// Ask before going to `url`'s domain when this run has not been allowed there yet.
+    /// Ask before going to `url`'s domain when this run has not been allowed there yet. Fail closed: an address that is
+    /// not an http or https page with a host, or one on this computer or a private network, is refused unasked.
     async fn gate(&self, run: &str, url: &str) -> Result<(), HarnessError> {
-        let Some(host) = host_of(url) else {
-            return Ok(());
-        };
+        let lower = url.trim().to_ascii_lowercase();
+        let host = host_of(url)
+            .filter(|_| lower.starts_with("http://") || lower.starts_with("https://"))
+            .ok_or_else(|| fail("that address has no web host; only http and https pages open"))?;
+        if private_host(&host) && !self.private_ok.lock().unwrap().contains(&host) {
+            return Err(fail(format!(
+                "{host} is this computer or a private network; agents do not browse those"
+            )));
+        }
         if self.known(run, &host) {
             return Ok(());
         }
@@ -364,10 +483,11 @@ impl BrowserTool {
         Ok(())
     }
 
-    /// After a step moved the page: a domain nobody allowed is asked about before the agent reads anything, and a
-    /// refusal clears the page.
+    /// Before the agent reads a page, wherever it got to (a step, a redirect, a script or a timer): a domain nobody
+    /// allowed is asked about, and a refusal, an address with no web host or a private network clears the page. A blank
+    /// page has nothing of any site on it.
     async fn landed(&self, run: &str, p: &Page) -> Result<(), HarnessError> {
-        if host_of(&p.url).is_none() {
+        if blank(&p.url) {
             return Ok(());
         }
         if let Err(e) = self.gate(run, &p.url).await {
@@ -375,6 +495,13 @@ impl BrowserTool {
             return Err(e);
         }
         Ok(())
+    }
+
+    /// Where the run's page is now, checked as [`Self::landed`] checks a step's: what reads a page calls it first.
+    async fn here(&self, run: &str) -> Result<Page, HarnessError> {
+        let p = self.driver.page(run).await.map_err(fail)?;
+        self.landed(run, &p).await?;
+        Ok(p)
     }
 
     async fn submit_ok(&self, run: &str, label: &str) -> Result<(), HarnessError> {
@@ -445,7 +572,7 @@ impl BrowserTool {
         if expression.trim().is_empty() {
             return Err(fail("browser_evaluate needs expression"));
         }
-        let p = self.driver.page(run).await.map_err(fail)?;
+        let p = self.here(run).await?;
         let host = host_of(&p.url).unwrap_or_default();
         let allowed = self
             .scripts
@@ -513,9 +640,12 @@ impl BrowserTool {
             "press" => {
                 let key = a.key.as_deref().map(str::trim).filter(|k| !k.is_empty());
                 let key = key.ok_or_else(|| need("key"))?;
-                // Enter submits the form a field is in.
-                if key.eq_ignore_ascii_case("enter") {
-                    self.submit_ok(run, "Enter").await?;
+                // Enter submits the form a field is in, and Space presses a focused submit button.
+                if ["enter", "space"]
+                    .iter()
+                    .any(|k| key.eq_ignore_ascii_case(k))
+                {
+                    self.submit_ok(run, key).await?;
                 }
                 Step::Press(key.to_string())
             }
@@ -569,13 +699,15 @@ impl BrowserTool {
                 };
                 self.moved(run, action, p.map_err(fail)?).await
             }
+            // A read is checked where the page is before and after: it may have moved by itself in between.
             BrowserArgs::Read(r) => {
+                self.here(run).await?;
                 let tree = self
                     .driver
                     .snapshot(run, r.text.unwrap_or(false))
                     .await
                     .map_err(fail)?;
-                let p = self.driver.page(run).await.map_err(fail)?;
+                let p = self.here(run).await?;
                 Ok(BrowserOut {
                     action: "read".into(),
                     text: fence(&p.url, &format!("title: {}\n{tree}", p.title), MAX_TEXT),
@@ -623,12 +755,13 @@ impl BrowserTool {
             }
             BrowserArgs::Act(x) => self.act(run, x).await,
             BrowserArgs::Screenshot(s) => {
+                self.here(run).await?;
                 let image = self
                     .driver
                     .screenshot(run, s.at.as_deref())
                     .await
                     .map_err(fail)?;
-                let p = self.driver.page(run).await.unwrap_or_default();
+                let p = self.here(run).await?;
                 Ok(BrowserOut {
                     action: "screenshot".into(),
                     text: format!(

@@ -134,7 +134,8 @@ fn caller(run: &str) -> Caller {
     }
 }
 
-/// A tool whose approver says no to the hosts in `deny` and records every question as `action host`.
+/// A tool whose approver says no to the hosts in `deny` and records every question as `action host`. The fixture site
+/// is on this computer, which agents never browse: this tool lets its two names through, and nothing else private.
 fn tool(driver: Arc<ChromeDriver>, deny: &[&str]) -> (Arc<BrowserTool>, Arc<Mutex<Vec<String>>>) {
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
     let (a, deny): (_, HashSet<String>) =
@@ -152,7 +153,10 @@ fn tool(driver: Arc<ChromeDriver>, deny: &[&str]) -> (Arc<BrowserTool>, Arc<Mute
         };
         Box::pin(async move { d })
     });
-    (BrowserTool::new(driver, ask), asked)
+    let t = BrowserTool::new(driver, ask);
+    t.allow_private_host("127.0.0.1");
+    t.allow_private_host("localhost");
+    (t, asked)
 }
 
 /// The ref of the line in `tree` that names `name`.

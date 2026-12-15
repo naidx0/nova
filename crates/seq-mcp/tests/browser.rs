@@ -574,6 +574,221 @@ async fn a_page_that_lands_on_an_unapproved_domain_is_asked_about_before_it_is_r
     );
 }
 
+/// Space on a focused submit button sends its form as Enter does, so it asks first, and a no never reaches the page.
+#[tokio::test]
+async fn space_is_a_submit_and_asks_like_enter() {
+    for key in ["Space", "space", "SPACE"] {
+        let (t, fake, asked) = tool(Decision::Deny);
+        t.approve_host("run-1", "https://a.test/");
+        *fake.url.lock().unwrap() = "https://a.test/".into();
+        let e = t
+            .call(
+                &caller(),
+                &args("act", json!({"action": "press", "key": key})),
+            )
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("not allowed"), "{key}: {e}");
+        assert_eq!(*asked.lock().unwrap(), ["submit a.test"], "{key}");
+        assert!(!fake.did("act"), "{key}: {:?}", fake.calls());
+    }
+    // A key that submits nothing still asks nothing (negative control).
+    let (t, fake, asked) = tool(Decision::Deny);
+    t.approve_host("run-1", "https://a.test/");
+    *fake.url.lock().unwrap() = "https://a.test/".into();
+    t.call(
+        &caller(),
+        &args("act", json!({"action": "press", "key": "Tab"})),
+    )
+    .await
+    .unwrap();
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(fake.did("act Press(\"Tab\")"));
+}
+
+/// A page can move by itself after the last step (a script or a timer sends it elsewhere). Reading it, taking its
+/// picture or running a script on it checks where it is now: a domain nobody allowed is asked about first, and a no
+/// clears the page before anything of it reaches the agent.
+#[tokio::test]
+async fn a_page_that_moved_by_itself_is_checked_again_before_it_is_read() {
+    for a in [
+        args("read", json!({})),
+        args("read", json!({"text": true})),
+        args("screenshot", json!({})),
+        args("evaluate", json!({"expression": "document.body.innerText"})),
+    ] {
+        let (t, fake, asked) = tool(Decision::Deny);
+        t.approve_host("run-1", "https://a.test/");
+        // The last step left the page on a.test; a timer took it to evil.test since.
+        *fake.url.lock().unwrap() = "https://evil.test/took-you-here".into();
+        let e = t.call(&caller(), &a).await.unwrap_err();
+        assert!(e.to_string().contains("not allowed"), "{a:?}: {e}");
+        assert_eq!(*asked.lock().unwrap(), ["open evil.test"], "{a:?}");
+        let calls = fake.calls();
+        assert!(
+            !calls.iter().any(|c| c.starts_with("snapshot")
+                || c.starts_with("screenshot")
+                || c.starts_with("evaluate")),
+            "{a:?} read the page: {calls:?}"
+        );
+        assert_eq!(calls.last().unwrap(), "navigate about:blank", "{a:?}");
+    }
+    // On a domain the run was allowed onto, reading asks nothing (negative control).
+    let (t, fake, asked) = tool(Decision::Deny);
+    t.approve_host("run-1", "https://a.test/");
+    *fake.url.lock().unwrap() = "https://a.test/page".into();
+    t.call(&caller(), &args("read", json!({}))).await.unwrap();
+    t.call(&caller(), &args("screenshot", json!({})))
+        .await
+        .unwrap();
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+/// Agents never browse this computer or a private network: loopback, private and link-local addresses, in any form a
+/// browser reads as one, are refused before anything is asked or opened, by address, by link and by redirect.
+#[tokio::test]
+async fn private_networks_are_refused_before_anything_is_asked() {
+    let private = [
+        "http://127.0.0.1/",
+        "http://127.0.0.1:5173/app",
+        "http://127.1/",
+        "http://2130706433/",
+        "http://0x7f000001/",
+        "http://0x7f.1/",
+        "http://0177.0.0.1/",
+        "http://10.1.2.3/",
+        "http://172.16.0.1/",
+        "http://172.31.255.255/",
+        "http://192.168.1.1/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://0.0.0.0:8080/",
+        "http://0/",
+        "http://localhost:3000/",
+        "http://LOCALHOST./",
+        "http://app.localhost/",
+        "http://[::1]:3000/",
+        "http://[::]/",
+        "http://[fc00::1]/",
+        "http://[fd12:3456::1]/",
+        "http://[fe80::1]/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://[::ffff:a00:1]/",
+        "http://\u{ff11}\u{ff12}\u{ff17}.0.0.1/",
+        "http://127\u{3002}0\u{3002}0\u{3002}1/",
+        "http://%31%32%37.0.0.1/",
+        "http://999.0.0.1/",
+    ];
+    for u in private {
+        let (t, fake, asked) = tool(Decision::Allow);
+        let e = t
+            .call(&caller(), &args("open", json!({"url": u})))
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("private network"), "{u}: {e}");
+        assert!(asked.lock().unwrap().is_empty(), "{u} was asked about");
+        assert!(fake.calls().is_empty(), "{u}: {:?}", fake.calls());
+    }
+    // Public addresses that only look close still open, with the usual question (negative controls).
+    for u in [
+        "http://172.32.0.1/",
+        "http://11.0.0.1/",
+        "http://192.169.0.1/",
+        "http://169.255.0.1/",
+        "http://1.2.3.4/",
+        "http://[2001:db8::1]/",
+        "https://localhost.example.com/",
+        "https://example.com/",
+    ] {
+        let (t, fake, asked) = tool(Decision::Allow);
+        open(&t, u).await;
+        assert_eq!(asked.lock().unwrap().len(), 1, "{u}");
+        assert!(fake.did("navigate"), "{u}");
+    }
+    // A link to a private address is refused before the click.
+    let (t, fake, asked) = tool(Decision::Allow);
+    open(&t, "https://a.test/").await;
+    asked.lock().unwrap().clear();
+    *fake.element.lock().unwrap() = Some(link("http://192.168.0.1/admin"));
+    let e = t
+        .call(&caller(), &args("click", json!({"ref": "e1"})))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("private network"), "{e}");
+    assert!(!fake.did("act"), "{:?}", fake.calls());
+    // A page that redirects there is cleared before it is read, with nothing asked.
+    *fake.element.lock().unwrap() = Some(link("https://a.test/go"));
+    fake.lands
+        .lock()
+        .unwrap()
+        .push("http://127.0.0.1:8080/secret".into());
+    let e = t
+        .call(&caller(), &args("click", json!({"ref": "e1"})))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("private network"), "{e}");
+    assert!(asked.lock().unwrap().is_empty(), "{:?}", asked.lock());
+    assert_eq!(fake.calls().last().unwrap(), "navigate about:blank");
+}
+
+/// A test's own fixture server is on this computer: the tool that drives it lets that one host through, and only it.
+#[tokio::test]
+async fn a_private_host_opens_only_when_the_tool_allows_that_host() {
+    let (t, fake, asked) = tool(Decision::Allow);
+    t.allow_private_host("127.0.0.1");
+    open(&t, "http://127.0.0.1:5173/").await;
+    assert_eq!(*asked.lock().unwrap(), ["open 127.0.0.1"]);
+    assert!(fake.did("navigate http://127.0.0.1:5173/"));
+    for u in [
+        "http://localhost:5173/",
+        "http://127.0.0.2/",
+        "http://10.0.0.1/",
+    ] {
+        let e = t
+            .call(&caller(), &args("open", json!({"url": u})))
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("private network"), "{u}: {e}");
+    }
+}
+
+/// A step that leaves the page on an address with no web host (a `data:`, `file:` or browser page) fails closed: the
+/// page is cleared before it is read. A blank page has nothing of any site on it and reads as it is.
+#[tokio::test]
+async fn a_page_with_no_web_host_is_cleared_before_it_is_read() {
+    for landing in [
+        "data:text/html,<h1>hi</h1>",
+        "file:///etc/passwd",
+        "chrome://settings/",
+        "javascript:alert(1)",
+        "blob:null/1234",
+    ] {
+        let (t, fake, _) = tool(Decision::Allow);
+        open(&t, "https://a.test/").await;
+        *fake.element.lock().unwrap() = Some(kind(ElementKind::Button, "Go"));
+        fake.lands.lock().unwrap().push(landing.into());
+        let before = fake.calls().len();
+        let e = t
+            .call(&caller(), &args("click", json!({"ref": "e1"})))
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("no web host"), "{landing}: {e}");
+        let after = fake.calls()[before..].to_vec();
+        assert!(
+            !after.iter().any(|c| c.starts_with("snapshot")),
+            "{landing} was read: {after:?}"
+        );
+        assert_eq!(after.last().unwrap(), "navigate about:blank", "{landing}");
+    }
+    let (t, fake, _) = tool(Decision::Allow);
+    open(&t, "https://a.test/").await;
+    fake.lands.lock().unwrap().push("about:blank".into());
+    let o = t
+        .call(&caller(), &args("navigate", json!({"back": true})))
+        .await
+        .unwrap();
+    assert_eq!(o.url, "about:blank");
+}
+
 #[tokio::test]
 async fn a_stale_ref_says_to_take_a_new_snapshot() {
     let (t, _, _) = tool(Decision::Allow);
