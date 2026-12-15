@@ -654,8 +654,9 @@ mod tests {
     #[test]
     fn home_rows_carry_their_newest_message() {
         let mut snap = SidebarSnapshot::default();
-        let said = |thread, sender_name: &str, preview: &str| LastMessage {
-            thread,
+        let said = |thread_id, sender_name: &str, preview: &str| LastMessage {
+            thread_id,
+            message_id: 40,
             sender_name: sender_name.into(),
             preview: preview.into(),
             timestamp: 1_700_000_000_000,
@@ -676,7 +677,7 @@ mod tests {
         );
         assert_eq!(
             channels[0]["last"],
-            json!({"thread": 7, "sender_name": "Maya", "preview": "hi how are you guys",
+            json!({"thread_id": 7, "message_id": 40, "sender_name": "Maya", "preview": "hi how are you guys",
                    "timestamp": 1_700_000_000_000_i64, "unread": 2})
         );
         assert_eq!(channels[0]["title"], "general");

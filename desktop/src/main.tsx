@@ -1037,19 +1037,19 @@ function App() {
   );
   const current = home.workbench.threads.find((t) => t.id === thread);
   const branchName = current?.branch || head.data || "Working tree";
-  // The channel or Pilot in front of the person is read too: each newer row of it (a reply streams in as several) is
-  // marked seen as it comes.
-  const reading = [...home.channels, ...home.pilots].find((r) => r.last?.thread === +thread!)?.last;
+  // The channel or Pilot in front of the person is read too: on each newer row of it (a reply streams in as several),
+  // it is marked seen up to the row this read of home showed, never past it.
+  const reading = [...home.channels, ...home.pilots].find((r) => r.last?.thread_id === +thread!)?.last;
   useEffect(() => {
     const front = () => {
       if (document.hidden || !document.hasFocus()) return;
       look(current);
-      if (reading?.unread) void rpc("thread_mark_seen", { thread_id: reading.thread });
+      if (reading?.unread) void rpc("thread_mark_seen", reading);
     };
     front();
     window.addEventListener("focus", front);
     return () => window.removeEventListener("focus", front);
-  }, [current?.id, current?.status, current?.last_at_ms, reading?.timestamp]);
+  }, [current?.id, current?.status, current?.last_at_ms, reading?.message_id]);
   const channel = channels.get("n" + thread);
   const changes = useQuery<Change[]>(
     current || panel?.tool === "Changes" ? "changes" : "",

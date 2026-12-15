@@ -80,12 +80,14 @@ const PREVIEW_CHARS: usize = 140;
 /// The newest message of a channel or a Pilot's DM, as its sidebar row says it ("Maya: hi how are you guys").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LastMessage {
-    pub thread: i64,
+    pub thread_id: i64,
+    /// The thread's newest text or turn-end row when read: what a screen showing this has shown (`thread_mark_seen`).
+    pub message_id: i64,
     /// "You" for the person, else the Pilot's or member's name; "" when the author has none here.
     pub sender_name: String,
     /// Its first line with words, at most [`PREVIEW_CHARS`] characters.
     pub preview: String,
-    /// When it was said (ms since the epoch).
+    /// When it started (ms since the epoch); a streamed reply keeps it while it streams and after it folds.
     pub timestamp: i64,
     /// Messages the person has not seen in that thread (`thread_seen`).
     pub unread: usize,
@@ -131,7 +133,8 @@ fn last_message(
         .first()
         .map_or(0, |u| u.unread);
     Some(LastMessage {
-        thread,
+        thread_id: thread,
+        message_id: said.id,
         sender_name,
         preview,
         timestamp: said.at,
@@ -641,7 +644,7 @@ mod tests {
         let row = last(general).unwrap();
         assert_eq!(
             (
-                row.thread,
+                row.thread_id,
                 row.sender_name.as_str(),
                 row.preview.as_str(),
                 row.unread
@@ -672,6 +675,15 @@ mod tests {
             ("Ada", "Shipped the fix.", 1)
         );
         assert!(row.timestamp > 0);
+        // The reply's next streamed row, a moment later: the same message (one toast), and a newer row to mark seen.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        s.add_message(dm, "agent", "text", " Tests pass.").unwrap();
+        let more = last(dm).unwrap();
+        assert_eq!(
+            (more.timestamp, more.unread, more.preview.as_str()),
+            (row.timestamp, 1, "Shipped the fix. Tests pass.")
+        );
+        assert!(more.message_id > row.message_id);
         s.thread_mark_seen(dm, None).unwrap();
         assert_eq!(last(dm).unwrap().unread, 0, "opening it clears it");
     }

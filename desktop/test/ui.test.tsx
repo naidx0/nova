@@ -1000,7 +1000,7 @@ test("an artifact made of blocks draws each block, never its JSON", async () => 
 });
 
 test("a channel row and a Pilot row both show their tile, their name and the newest message", () => {
-  const last = { thread: 7, sender_name: "Maya", preview: "hi how are you guys", timestamp: Date.now() - 120e3, unread: 2 };
+  const last = { thread_id: 7, message_id: 40, sender_name: "Maya", preview: "hi how are you guys", timestamp: Date.now() - 120e3, unread: 2 };
   const channel = renderToStaticMarkup(
     <app.Room face={<span className="chTile" />} name="general" last={last} quiet="No messages yet" open={false} />,
   );
@@ -1024,8 +1024,8 @@ test("a channel row and a Pilot row both show their tile, their name and the new
 });
 
 test("channels, Pilots and coding threads tell the person the same way when something moves out of sight", () => {
-  const room = (thread: number, timestamp: number, unread: number) =>
-    ({ thread, sender_name: "Maya", preview: "hi how are you guys", timestamp, unread });
+  const room = (thread_id: number, timestamp: number, unread: number, message_id = 40) =>
+    ({ thread_id, message_id, sender_name: "Maya", preview: "hi how are you guys", timestamp, unread });
   const row = (id: string, status: string, last_at_ms = 1) => ({ id, title: "Fix login", status, last_at_ms });
   const home = (at: number, unread: number, status: string, pilotAt = 1, last_at_ms = 1) => ({
     projects: [], spaces: [], pending: [],
@@ -1057,4 +1057,33 @@ test("channels, Pilots and coding threads tell the person the same way when some
   const done = home(1, 0, "Done");
   assert.deepEqual(bench.news(done, home(1, 0, "Done", 1, 9)).length, 1, "a finished thread that ran again says so again");
   assert.deepEqual(bench.news(done, done), [], "a thread that stays finished says it once");
+});
+
+test("a Pilot reply that streams in as several rows and then folds raises one toast", () => {
+  const pilot = (last: object | null) => ({
+    projects: [], spaces: [], pending: [], channels: [], workbench: { threads: [] },
+    pilots: [{ id: "ada", name: "Ada", role: "Reviewer", agent: "claude", last }],
+  }) as any;
+  const reply = (message_id: number, preview: string) =>
+    ({ thread_id: 9, message_id, sender_name: "Ada", preview, timestamp: 5000, unread: 1 });
+  // What home says on each refresh: the person's question, then the reply's rows as they stream, then its fold. The
+  // reply keeps the time it started; only its newest row moves.
+  const reads = [
+    pilot({ thread_id: 9, message_id: 3, sender_name: "You", preview: "How did it go?", timestamp: 4000, unread: 0 }),
+    pilot(reply(10, "The title")),
+    pilot(reply(11, "The title change is in")),
+    pilot(reply(12, "The title change is in place.")),
+    pilot(reply(13, "The title change is in place.")),
+  ];
+  const toasts = reads.slice(1).flatMap((now, i) => bench.news(reads[i], now));
+  assert.deepEqual(toasts, [{ title: "Ada", note: "Ada: The title", page: "Pilots", thread: "9" }]);
+});
+
+test("the open channel or Pilot is marked seen up to the row its screen showed, on every newer row", () => {
+  const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  // The `last` on screen goes as is: thread_mark_seen reads its thread_id and message_id, so a row that came after
+  // that read stays unread.
+  assert.match(app, /rpc\("thread_mark_seen", reading\)/);
+  // Keyed on the newest row, which every streamed row moves; a count or a start time can stand still while rows land.
+  assert.match(app, /current\?\.last_at_ms, reading\?\.message_id\]\)/);
 });

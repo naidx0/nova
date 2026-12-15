@@ -535,7 +535,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             Value::Null
         }
         "thread_mark_seen" => json!(api
-            .thread_mark_seen(get(p, "thread_id")?, None)
+            .thread_mark_seen(get(p, "thread_id")?, p["message_id"].as_i64())
             .map_err(|err| err.message)?),
         "routines_seen" => {
             api.routines_seen()?;
@@ -809,4 +809,43 @@ fn research_ipc_keeps_command_arguments_out_of_witness_calls() {
     ] {
         assert!(research(method, &cases).is_err());
     }
+}
+
+/// The app marks a channel or Pilot seen up to the row it showed: a message that came after that read stays unread.
+#[cfg(test)]
+#[test]
+fn seen_marks_only_up_to_the_row_the_screen_showed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, _) = sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
+    let api = Arc::new(Api {
+        store: Arc::new(sequence_core::sync::Mutex::new(
+            sequence_core::store::Store::open(dir.path().join("sequence.db")).unwrap(),
+        )),
+        trace_db_path: None,
+        hub,
+        socket: Default::default(),
+        runs: Default::default(),
+        events: Arc::new(seq_shell::NoEvents),
+        live: Default::default(),
+    });
+    let (t, shown) = {
+        let s = api.store.lock().unwrap();
+        let t = s.create_thread("general", "", None).unwrap();
+        let shown = s
+            .add_message_by(t, "user", "text", "hi how are you guys", Some("maya"))
+            .unwrap();
+        s.add_message_by(t, "user", "text", "came after the screen", Some("maya"))
+            .unwrap();
+        (t, shown)
+    };
+    let u = dispatch(
+        &api,
+        "thread_mark_seen",
+        &json!({"thread_id": t, "message_id": shown}),
+    )
+    .unwrap();
+    assert_eq!(
+        (&u["last_seen_id"], &u["unread"]),
+        (&json!(shown), &json!(1))
+    );
 }

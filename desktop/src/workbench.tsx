@@ -1065,10 +1065,11 @@ export function news(was: Home, now: Home, open?: string | false, who: Record<st
     ...h.channels.map((c) => [`#${c.title}`, "Thread", c.id, c.last] as const),
     ...h.pilots.map((p) => [p.name, "Pilots", p.id, p.last] as const),
   ];
+  // A message is new when it started later than the last one read: a reply's streamed rows and its fold keep its start.
   const before = new Map(rooms(was).map(([, , id, l]) => [id, l?.timestamp || 0]));
   for (const [title, page, id, l] of rooms(now))
-    if (l?.unread && String(l.thread) !== open && l.timestamp > (before.get(id) ?? 0))
-      out.push({ title, note: said(l), page, thread: String(l.thread) });
+    if (l?.unread && String(l.thread_id) !== open && l.timestamp > (before.get(id) ?? 0))
+      out.push({ title, note: said(l), page, thread: String(l.thread_id) });
   return out;
 }
 // Each move `news` finds as one toast, with Open going straight to it.
