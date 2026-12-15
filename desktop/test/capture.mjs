@@ -10,7 +10,6 @@ import {
   mkdirSync,
   readFileSync,
   writeFileSync,
-  readFileSync,
   rmSync,
   existsSync,
 } from "node:fs";
