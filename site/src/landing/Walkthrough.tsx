@@ -5,7 +5,7 @@ import { Kite } from './Kite';
 
 const investigation = [
   ['chat', 'Chat', ChatCircle, 'Astra plots the approach in chat. Kite stalls 40 cm above the pad. You ask Atlas, your flight-testing Pilot, to research why.'],
-  ['pilot', 'Pilot', Robot, 'Atlas compares 100 flight logs with the reward code. On flight 42, a long hover earns more points than a quick landing.'],
+  ['research', 'Pilot', Robot, 'Atlas compares 100 flight logs with the reward code. On flight 42, a long hover earns more points than a quick landing.'],
   ['team', 'Team', UsersThree, 'Atlas shares the replay in #flight-lab. Maya sets the rule for the next run. The landing gear must touch the pad at less than 0.2 m/s.'],
 ] as const;
 const results = [
