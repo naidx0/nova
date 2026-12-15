@@ -166,7 +166,7 @@ test("the desktop driver captures the complete scene set in both themes and unkn
     "activity", "approvals", "artifacts", "browser", "channel", "coding", "commands", "computers-settings",
     "connectors", "control", "files", "general-settings", "keybinds-settings", "machines", "memory", "mentions",
     "models", "new", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
-    "plugins", "profile", "providers-settings", "prs", "question", "routines", "search", "settings", "skills",
+    "plugins", "profile", "providers-settings", "prs", "question", "quota-tooltip", "routines", "search", "settings", "skills",
     "toast", "traces", "usage", "usage-30d", "usage-90d",
   ]);
   assert.throws(() => desktopScenes(src.replace('["light", "dark"]', '["light"]')), /both themes/);

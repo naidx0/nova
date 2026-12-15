@@ -127,7 +127,7 @@ const loadBench = () => import("./workbench");
 const Workbench = lazy(() => loadBench().then((m) => ({ default: m.Workbench })));
 const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
 const Changed = lazy(() => loadBench().then((m) => ({ default: m.Changed })));
-import { Quota, Footer, windowsOf } from "./quota";
+import { Quota, Footer, PlanBreakdown, windowsOf } from "./quota";
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
 let palette: Pick<typeof import("cmdk"), "Command"> | undefined;
@@ -535,50 +535,10 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
     </div>
   );
 }
-// A plan window as a bar: how much is used, and a tick where even use across the window would be by now. A bar past
-// its tick is running ahead of pace.
-function Gauge({ w, now }: { w: Data; now: number }) {
-  const used = Math.min(100, Math.max(0, w.used_pct));
-  const span = (w.window_mins || 0) * 60000;
-  // A reset further off than one window says nothing about pace: no tick then.
-  const elapsed = span && w.resets_at ? 1 - (w.resets_at - now) / span : -1;
-  const pace = elapsed >= 0 && elapsed <= 1 ? elapsed : undefined;
-  const left = w.resets_at ? w.resets_at - now : 0;
-  return (
-    <div className="gauge" data-ahead={(pace !== undefined && used / 100 > pace + 0.05) || undefined}>
-      <div className="gaugeLine">
-        <span className="truncate">{w.label}</span>
-        <b className="num">{Math.round(used)}%</b>
-      </div>
-      <div className="gaugeBar" role="meter" aria-label={w.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(used)}>
-        <i style={{ width: used + "%" }} />
-        {pace !== undefined && <b className="pace" style={{ left: pace * 100 + "%" }} title={"Even pace " + Math.round(pace * 100) + "%"} />}
-      </div>
-      {left > 0 && (
-        <small>
-          Resets {left < 86400000
-            ? "in " + duration(Math.round(left / 60000) * 60).replace(/ 0s$/, "")
-            : new Date(w.resets_at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}
-        </small>
-      )}
-    </div>
-  );
-}
 function UsageList({ limits, providers, open }: { limits: Data[]; providers: Provider[]; open: () => void }) {
-  const now = Date.now();
   return (
     <>
-      {!limits.length && <p className="muted usageNone">Plan quota unavailable</p>}
-      {limits.map((a) => (
-        <section key={a.provider + "/" + a.account_id} className="usageAccount">
-          <div className="usageWho">
-            <b>{providers.find((p) => p.id === a.provider)?.name || a.provider}</b>
-            <span className="truncate">{[a.account_label, a.plan].filter(Boolean).join("  ")}</span>
-          </div>
-          {windowsOf(a).map((w) => <Gauge key={w.id || w.label} w={w} now={now} />)}
-          {!windowsOf(a).length && <p className="muted">Quota unavailable</p>}
-        </section>
-      ))}
+      <PlanBreakdown limits={limits} providers={providers} />
       <button className="wide usageOpen" onClick={open}>
         <Activity />
         Open Usage
@@ -2594,6 +2554,7 @@ function App() {
                 </div>
                 {coding && !beside && (
                   <Footer
+                    covered={!!drawn && !!drawer}
                     provider={provider?.id}
                     account={active?.id}
                     limits={limits}

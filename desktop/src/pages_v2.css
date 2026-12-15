@@ -116,20 +116,6 @@ header .chTile {
   color: var(--t3);
 }
 
-/* ---------- Meter threshold tick ---------- */
-.meter i.mark {
-  position: relative;
-}
-.meter i.mark::after {
-  content: "";
-  position: absolute;
-  right: -2px;
-  top: -3px;
-  bottom: -3px;
-  width: 1px;
-  background: var(--t1);
-}
-
 /* ---------- Segmented controls ---------- */
 .segs {
   display: inline-flex;
@@ -375,11 +361,13 @@ header .chTile {
 }
 .um {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr) 44px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(4ch, max-content);
   align-items: center;
-  gap: 4px 10px;
-  min-height: 30px;
-  font-size: 13px;
+  gap: 2px 8px;
+  font-size: var(--f12);
+}
+.um + .um {
+  margin-top: 12px;
 }
 .um-l {
   overflow: hidden;
@@ -387,75 +375,52 @@ header .chTile {
   white-space: nowrap;
   color: var(--t1);
 }
-.um-b {
-  position: relative;
-  height: 4px;
-  border-radius: var(--pill);
-  background: var(--s2);
-}
-.um-b > i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--t2);
-}
-.um-b > b {
-  position: absolute;
-  top: -4px;
-  width: 2px;
-  height: 12px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--t1);
-}
-.um.is-ahead .um-b > i,
-.um.is-out .um-b > i {
-  background: var(--warn);
-}
 .um-f {
+  grid-area: 1 / 3 / 3;
   text-align: right;
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--t1);
+}
+.um .quotaGrid {
+  grid-area: 1 / 2 / 3;
+}
+.um-reset,
+.um-p {
+  font-size: var(--f11);
+  line-height: 1.4;
   color: var(--t2);
+}
+.um-reset {
+  grid-area: 2 / 1;
 }
 .um-p {
   grid-column: 2 / -1;
-  margin: -2px 0 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--t3);
 }
 .um.is-ahead .um-p,
 .um.is-out .um-p {
   color: var(--warn);
 }
+.usageAccount .um-p {
+  display: none;
+}
+.usageAccount .um:is(.is-ahead, .is-out) .um-f {
+  color: var(--warn);
+}
 .limitCard .um {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  padding-block: 12px;
-}
-.limitCard .um-b {
-  grid-area: 2 / 1 / 3 / -1;
-  height: 16px;
-  border-radius: 5px;
-}
-.limitCard .um-b > b {
-  top: -3px;
-  height: 22px;
-  box-shadow: 0 0 0 1px var(--card18);
+  --square: 12px;
+  gap: 4px 12px;
+  padding-block: 8px;
+  font-size: var(--f13);
 }
 .limitCard .um-f {
-  grid-area: 1 / 2;
   font-size: var(--f14);
   font-weight: 600;
-  color: var(--t1);
 }
+.limitCard .um-reset,
 .limitCard .um-p {
-  grid-column: 1 / -1;
-  margin: 0;
+  font-size: var(--f12);
 }
 :root .usage :is(.usageHero > small, .usageCost, .totals span, .legend, .limitStamp, .limitMuted),
-:root .limitCard .um:is(.is-on, .is-under, .is-unknown) .um-p,
 :root .station :is(.muted, .pilotMeta, .pilotPreview > span, .pilotPreview dt, .chOpen small) {
   color: var(--t2);
 }
@@ -484,10 +449,6 @@ header .chTile {
 }
 .limitCard .more[aria-expanded="true"] svg {
   transform: rotate(180deg);
-}
-.planBreakdown .um {
-  grid-template-columns: 72px minmax(0, 1fr) 36px;
-  min-width: 260px;
 }
 
 /* ---------- Pilots and Channels ---------- */
@@ -1173,7 +1134,7 @@ button.connectUrl {
   }
 }
 
-/* The composer's plan and context meters print their figure beside the cells. */
+/* The composer's plan and context meters print their figure beside the bars. */
 :root footer :is(.footMeters, .context) .fig {
   color: var(--t2);
 }

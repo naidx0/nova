@@ -640,51 +640,48 @@ main,
 .usageNone {
   padding: 8px;
 }
-/* A window: its name and percent, a bar with a tick at even pace, when it resets. */
-.gauge + .gauge {
-  margin-top: 10px;
+.quotaGrid {
+  --quota: var(--u1);
+  display: grid;
+  grid-template-columns: repeat(10, var(--square, 8px));
+  gap: 2px;
 }
-.gaugeLine {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--f12);
-  color: var(--t2);
+.quotaGrid[data-provider="claude"] {
+  --quota: var(--u0);
 }
-.gaugeLine b {
-  font-weight: 500;
-  color: var(--t1);
+.quotaGrid[data-provider="codex"] {
+  --quota: var(--add-text);
 }
-.gaugeBar {
+.quotaGrid[data-provider="gemini"] {
+  --quota: var(--mark-azure);
+}
+.quotaGrid[data-provider="antigravity"] {
+  --quota: var(--mark-cyan);
+}
+.quotaGrid i {
   position: relative;
-  height: 6px;
-  margin: 5px 0 4px;
-  border-radius: var(--pill);
-  background: var(--s2);
+  aspect-ratio: 1;
+  border-radius: 2px;
+  background: var(--s3);
 }
-.gaugeBar > i {
-  position: absolute;
-  inset: 0 auto 0 0;
+.quotaGrid i.on,
+.quotaGrid i > span {
+  background: var(--quota);
+}
+.quotaGrid i > span {
+  display: block;
+  height: 100%;
   border-radius: inherit;
-  background: var(--t1);
-  transition: width var(--t-panel) var(--soft);
 }
-.gauge[data-ahead] .gaugeBar > i {
-  background: var(--warn);
-}
-.gaugeBar .pace {
+.quotaGrid b {
   position: absolute;
-  top: -3px;
-  bottom: -3px;
+  top: -1px;
+  bottom: -1px;
   width: 2px;
   margin-left: -1px;
   border-radius: 1px;
-  background: var(--t3);
-  box-shadow: 0 0 0 1.5px var(--pop);
-}
-.gauge small {
-  font-size: 11px;
-  color: var(--t3);
+  background: var(--t1);
+  box-shadow: 0 0 0 1px var(--bg);
 }
 .menu .usageOpen {
   min-height: 34px;
@@ -1282,13 +1279,36 @@ footer .footMeters[data-trigger]:focus-visible {
   background: var(--s1);
   color: var(--t1);
 }
-footer .meter,
+/* Keep the composer in place while Overview floats above it. */
+footer[inert] {
+  visibility: hidden;
+}
+.solidBar {
+  position: relative;
+  width: 48px;
+  height: 4px;
+  background: var(--s3);
+  border-radius: var(--pill);
+}
+.solidBar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--t2);
+  transition: width var(--t-panel) var(--soft);
+}
+.solidBar .mark {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--t1);
+}
 .rail .meter {
   display: grid;
   grid-template-columns: repeat(9, 3px);
   gap: 1px;
 }
-footer .meter i,
 .rail .meter i {
   width: 3px;
   height: 7px;
@@ -1299,12 +1319,8 @@ footer .meter i,
     currentColor 4px
   );
 }
-footer .footMeters .on,
 .rail .meter .on {
   background: var(--warn);
-}
-footer .context .on {
-  background: var(--t2);
 }
 @container (max-width:420px) {
   footer > :is(button, .context) {
@@ -1317,7 +1333,10 @@ footer .context .on {
   footer > :last-child {
     padding-right: var(--cz-in);
   }
-  footer .footMeters span:not(.meter),
+  footer .solidBar {
+    width: 32px;
+  }
+  footer .footMeters .fig,
   footer .branch .truncate {
     display: none;
   }
@@ -3386,15 +3405,11 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
 }
 .usageRow .meter {
   display: grid;
-  grid-template-rows: repeat(2, auto);
-  grid-auto-flow: column;
+  grid-template-columns: repeat(10, auto);
 }
 .usageRow .meter i {
   width: 5px;
   height: 5px;
-}
-.ovSection:last-child .meter .on {
-  background: var(--warn);
 }
 .filehead {
   position: sticky;

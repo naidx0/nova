@@ -118,6 +118,8 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   );
   assert.match(footer, /62%/);
   assert.match(footer, /Context 25%/);
+  assert.deepEqual([...footer.matchAll(/class="solidBar"[^>]*><i style="width:(\d+)%"/g)].map(m => m[1]), ["62", "25"]);
+  assert.doesNotMatch(footer, /class="meter"|quotaGrid/);
   assert.doesNotMatch(footer, /84%/);
   const unknown = renderToStaticMarkup(<Quota limits={[]} open={open} />);
   assert.match(unknown, /unavailable/i);
@@ -397,6 +399,10 @@ test("where the chat has no room beside it, Overview is a drawer that slides awa
   assert.match(open, /title="Close overview"/);
   assert.ok(open.indexOf("feature/titles") < open.indexOf("This computer"), "the branch leads the environment");
   assert.match(open, /Window[^]*?25%[^]*?Session[^]*?12%[^]*?Weekly[^]*?62%/);
+  for (const panel of [beside, open]) {
+    assert.match(panel, /Plan Usage[^]*?>Claude</);
+    assert.equal(panel.match(/class="quotaGrid" data-provider="claude"/g)?.length, 2);
+  }
   assert.match(rule(".overview[data-drawer]"), /transition: transform var\(--t-drawer\) var\(--drawer\)/);
   const away = rule('.overview[data-drawer="shut"]');
   assert.match(away, /transform: translateX\(calc\(100% \+ 16px\)\)/);
@@ -404,6 +410,14 @@ test("where the chat has no room beside it, Overview is a drawer that slides awa
   assert.match(css, /--drawer: cubic-bezier\(0\.32, 0\.72, 0, 1\);/);
   assert.doesNotMatch(css, /\.ovBar|:has\(\.overview\)/, "nothing narrows or moves the column for Overview");
   assert.match(rule(".usageRow > :last-child"), /tabular-nums/);
+});
+
+test("quota squares use each provider's theme ink even above pace", () => {
+  assert.match(rule(".quotaGrid"), /grid-template-columns: repeat\(10,/);
+  assert.match(rule(".quotaGrid"), /--quota: var\(--u1\)/);
+  for (const [provider, token] of [["claude", "u0"], ["codex", "add-text"], ["gemini", "mark-azure"], ["antigravity", "mark-cyan"]]) {
+    assert.ok(rule('.quotaGrid[data-provider="' + provider + '"]').includes("--quota: var(--" + token + ")"));
+  }
 });
 
 test("sixteen distinct project marks and ten tones, each a token with its own light and dark ink", () => {

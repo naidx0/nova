@@ -600,7 +600,7 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
                 {a.plan && <Badge>{a.plan}</Badge>}
               </div>
               {shown.map((w) => (
-                <PlanWindow key={w.id || w.label} w={w} now={now} />
+                <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} />
               ))}
               {windows.length > 4 && (
                 <button className="more" aria-expanded={all === key} onClick={() => expand(all === key ? "" : key)}>

@@ -165,6 +165,25 @@ try {
       .click();
     await page.keyboard.press("Escape");
   };
+  const checkGrids = async (scope) => {
+    const grids = page.locator(scope + " .quotaGrid");
+    await grids.first().waitFor();
+    assert.ok(await grids.evaluateAll((meters) => meters.length > 0 && meters.every((m) => {
+      const cells = [...m.children], used = Number(m.getAttribute("aria-valuenow"));
+      const token = { claude: "--u0", codex: "--add-text", gemini: "--mark-azure", antigravity: "--mark-cyan" };
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.background = "var(" + (token[m.dataset.provider] ?? "--u1") + ")";
+      const ink = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return m.getAttribute("role") === "meter" && m.dataset.provider &&
+        cells.length === 20 && cells[10].offsetTop > cells[0].offsetTop &&
+        cells.every((c, i) => c.offsetWidth > 0 && c.offsetWidth === c.offsetHeight &&
+          c.offsetTop === cells[i < 10 ? 0 : 10].offsetTop &&
+          c.offsetLeft === cells[i % 10].offsetLeft &&
+          c.classList.contains("on") === ((i + 1) * 5 <= used) &&
+          (!c.classList.contains("on") || getComputedStyle(c).backgroundColor === ink));
+    })), scope + " shows two rows of ten provider-coloured squares, five points each");
+  };
   const snap = async (name) => {
     for (const theme of ["light", "dark"]) {
       if ((await page.locator("html").getAttribute("data-theme")) !== theme)
@@ -194,7 +213,15 @@ try {
         }
         await page.waitForTimeout(550);
       }
-      await page.mouse.move(0, 0);
+      if (name === "quota-tooltip") {
+        await page.locator(".usageMeter").hover();
+        await checkGrids(".usagePop");
+        await page.waitForTimeout(500);
+      } else {
+        await page.mouse.move(0, 0);
+      }
+      if (name.startsWith("overview")) await checkGrids(".overview");
+      if (name === "usage") await checkGrids(".limitCard");
       await page.screenshot({
         path: join(evidence, "shots", name + "-" + theme + ".png"),
       });
@@ -467,15 +494,10 @@ try {
     await toast.getByRole("button", { name: "Undo", exact: true }).click();
     await mine.waitFor();
   }
-  // The usage card: a bar per window with its pace tick. A click pins it; Open Usage is a choice inside it.
-  await page.locator(".usageMeter").hover();
-  await page.locator(".usagePop").waitFor();
-  await page.waitForTimeout(500);
-  await page.screenshot({
-    path: join(evidence, "shots", "quota-tooltip.png"),
-  });
-  assert.match(await page.locator(".usagePop").innerText(), /Session\s+\d+%/);
-  assert.ok((await page.locator(".usagePop .gaugeBar").count()) >= 1);
+  // A click pins the card. Open Usage is a choice inside it.
+  await snap("quota-tooltip");
+  const session = page.locator(".usagePop .um").filter({ hasText: "Session" }).first();
+  assert.match(await session.locator(".um-f .fig").getAttribute("aria-label"), /^\d+(\.\d+)?%$/);
   await page.locator(".usageMeter").click();
   await page.mouse.move(700, 400);
   await page.waitForTimeout(450);
@@ -640,6 +662,11 @@ try {
   const foot = page.locator(".composerArea footer");
   assert.match(await foot.locator(".branch").innerText(), /^[\w./-]+$/, "the footer leads with the branch");
   assert.doesNotMatch(await foot.innerText(), /This computer/, "and never the computer");
+  assert.equal(await foot.locator(".meter, .quotaGrid").count(), 0);
+  assert.ok(await foot.locator(".solidBar").evaluateAll((bars) =>
+    bars.length === 2 && bars.every((bar) => bar.offsetWidth > bar.offsetHeight && bar.offsetHeight > 0 &&
+      bar.querySelectorAll("i").length === 1 && getComputedStyle(bar.querySelector("i")).maskImage === "none")),
+    "both footer meters have one continuous fill");
   const [room, box, width] = await centres();
   assert.ok(Math.abs(room - box) <= 2, "chat box centred before Overview: " + room + " " + box);
   await btn("Overview");
@@ -652,10 +679,12 @@ try {
   });
   assert.deepEqual(drawn, { right: 8, top: 8, width: 264 }, "the drawer rests 8px inside the chat's right edge");
   assert.deepEqual(await centres(), [room, box, width], "the drawer moves nothing under it");
-  assert.equal(await foot.count(), 1, "the footer stays under a drawer");
+  assert.ok(await foot.isHidden(), "the open drawer replaces the footer");
+  assert.equal(await foot.getAttribute("inert"), "", "the covered footer takes no focus");
   await snap("overview-drawer");
   await page.keyboard.press("Escape");
   await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+  await foot.waitFor();
   await page.locator(".tb[data-overview]").hover();
   await page.locator('.overview[data-drawer="open"]').waitFor();
   await page.mouse.move(400, 500);
@@ -677,7 +706,7 @@ try {
   assert.doesNotMatch(await page.locator(".overview").innerText(), /Tools/);
   assert.match(await page.locator(".overview").innerText(), /Plan Usage/);
   assert.ok(await page.locator(".overview .meter").evaluateAll((meters) =>
-    meters.length >= 2 && meters.every((m) => m.children.length > 1 &&
+    meters.length === 1 && meters.every((m) => m.children.length === 20 &&
       [...m.children].every((i) => i.offsetWidth > 0 && i.offsetWidth === i.offsetHeight))));
   await snap("overview");
   await btn("Overview");

@@ -51,18 +51,35 @@ test("pace: the tick is the share of the window gone, and the line says what tha
   assert.equal(unknown.line, "Resets in 1h 0m");
 });
 
+test("plan grids fill one square per five points and preserve the exact reading", () => {
+  for (const [used_pct, full] of [[0, 0], [5, 1], [50, 10], [62.5, 12], [100, 20]]) {
+    const html = renderToStaticMarkup(
+      <quota.PlanWindow provider="codex" w={{ label: "Weekly", used_pct }} />,
+    );
+    assert.match(html, /class="quotaGrid" data-provider="codex" role="meter"/);
+    assert.ok(html.includes('aria-valuenow="' + used_pct + '"'));
+    assert.ok(shows(html, used_pct + "%"));
+    assert.equal(html.match(/<i\b/g)?.length, 20);
+    assert.equal(html.match(/class="on"/g)?.length ?? 0, full);
+    if (used_pct === 62.5) assert.match(html, /width:50%/);
+  }
+});
+
 test("a plan window draws its pace tick and warns when ahead", () => {
   const now = 1_000 * DAY;
   const html = renderToStaticMarkup(
     <quota.PlanWindow
+      provider="claude"
       now={now}
       w={{ label: "Session", used_pct: 80, window_mins: 300, resets_at: now + 150 * 60000 }}
     />,
   );
   assert.match(html, /class="um is-ahead"/);
-  assert.match(html, /left:50\.0%/);
+  // Halfway is the start of the second row, just before square eleven.
+  assert.match(html, /(?:<i[^>]*><\/i>){10}<i[^>]*><b[^>]*left:0%[^>]*title="Even pace 50%"/);
+  assert.match(html, /Resets in 2h 30m/);
   assert.match(html, /80%/);
-  const flat = renderToStaticMarkup(<quota.PlanWindow now={now} w={{ label: "Credits", used_pct: 10 }} />);
+  const flat = renderToStaticMarkup(<quota.PlanWindow provider="codex" now={now} w={{ label: "Credits", used_pct: 10 }} />);
   assert.doesNotMatch(flat, /left:/);
 });
 
@@ -85,7 +102,8 @@ test("the context meter marks where the CLI compacts", () => {
     <quota.Footer limits={[]} provider="claude" detail={{ context_used: 50_000, context_max: 200_000 }} open={() => {}} />,
   );
   assert.match(footer, /Context 25% used\. Compacts at 84%/);
-  assert.equal(footer.match(/class=" mark"|class="on mark"/g)?.length, 1);
+  // The tick on a continuous track can sit exactly at the compaction threshold.
+  assert.equal(footer.match(/class="mark" style="left:83\.5%"/g)?.length, 1);
   const other = renderToStaticMarkup(
     <quota.Footer limits={[]} provider="gemini" detail={{ context_used: 10, context_max: 100 }} open={() => {}} />,
   );
@@ -187,6 +205,8 @@ test("Limits: pace ticks for reported windows, a quiet line for an account with 
   assert.match(html, /class="um is-under"/);
   assert.match(html, /Behind pace/);
   assert.match(html, /Weekly: 30% used/);
+  assert.match(html, /data-provider="claude" role="meter"/);
+  assert.match(html, /Resets in 3d/);
   assert.doesNotMatch(html, /class="burn"|at reset|The tick marks/);
   assert.match(html, /Devin reports no plan limits for this account\./);
   const none = renderToStaticMarkup(<pages.Limits limits={[]} />);
@@ -541,9 +561,7 @@ test("only a new thread selects a computer or creates a worktree", () => {
     { thread_id: "42", worktree: false });
 });
 
-// The drawer form is gone by request: where the chat cannot stay centred beside Overview, Overview is one line under
-// the chat box (OverviewBar, covered in ui.test.tsx), so the panel has a single form.
-test("Overview beside the chat is one panel with no drawer form", async () => {
+test("Overview beside the chat is one inline panel", async () => {
   const { Overview } = await import("../src/workbench");
   const props = {
     thread: { id: "1" }, machine: "This computer", branch: "main", changes: [], agents: [], pending: [], plans: [],
