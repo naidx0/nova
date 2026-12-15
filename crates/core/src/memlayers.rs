@@ -291,9 +291,90 @@ pub struct MemEntry {
     pub local_only: bool,
 }
 
+/// Evidence travels with the existing SQLite origin JSON and its sync operations.
+/// HEAD is provenance. Only the bytes decide freshness, including uncommitted edits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeAnchor {
+    pub repo: String,
+    pub commit: String,
+    pub path: String,
+    pub content_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+}
+
+impl CodeAnchor {
+    fn hash(repo: &str, path: &str) -> Option<String> {
+        use std::io::Read;
+        use std::path::{Component, Path};
+        const MAX: u64 = 2 * 1024 * 1024;
+        let root = Path::new(repo);
+        let relative = Path::new(path);
+        if !root.is_absolute()
+            || relative.components().any(
+                |c| !matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with('.')),
+            )
+        {
+            return None;
+        }
+        let root = root.canonicalize().ok()?;
+        let file = root.join(relative).canonicalize().ok()?;
+        if !file.starts_with(&root) || !file.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(file)
+            .ok()?
+            .take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        (bytes.len() <= MAX as usize).then(|| crate::proof::sha256_hex(&bytes))
+    }
+
+    pub fn capture(repo: &str, path: &str, symbol: Option<String>) -> Option<Self> {
+        let content_hash = Self::hash(repo, path)?;
+        let commit = crate::worktree::git_with(
+            std::path::Path::new(repo),
+            &["rev-parse", "--verify", "HEAD"],
+            std::time::Duration::from_secs(2),
+            &[],
+            256,
+        )
+        .ok()
+        .filter(|o| o.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+        Some(Self {
+            repo: crate::store::project_key(repo),
+            commit,
+            path: path.into(),
+            content_hash,
+            symbol,
+        })
+    }
+}
+
+impl MemEntry {
+    pub fn needs_recheck(&self) -> bool {
+        let Some(a) = &self.origin.anchor else {
+            return false;
+        };
+        let Some(repo) = self
+            .key
+            .strip_prefix("project:")
+            .filter(|_| self.layer == Layer::Project)
+        else {
+            return true;
+        };
+        repo != a.repo || CodeAnchor::hash(repo, &a.path).as_ref() != Some(&a.content_hash)
+    }
+}
+
 /// Where an entry came from, set by the harness (never by an agent's arguments): what a "From your brain" card names.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<CodeAnchor>,
     /// chat, channel, dm, thread, doc, session, import or manual; empty when unknown.
     #[serde(default)]
     pub kind: String,
@@ -777,6 +858,11 @@ impl Store {
             return Err(format!("Chat {c} is temporary: nothing is remembered."));
         }
         let (key, home) = self.target(who, place, layer)?;
+        if let Some(a) = &opts.origin.anchor {
+            if layer != Layer::Project || key.strip_prefix("project:") != Some(a.repo.as_str()) {
+                return Err("Code evidence must belong to this project.".into());
+            }
+        }
         let text = clean(text)?;
         let (topic, aliases) = clean_words(opts);
         self.mem_room(text.len())?;
@@ -798,8 +884,8 @@ impl Store {
             Some(id) => {
                 tx.execute(
                     "UPDATE mem_entries SET updated_at=?2, pinned=max(pinned, ?3),
-                     topic=CASE WHEN ?4='' THEN topic ELSE ?4 END, aliases=CASE WHEN ?5='' THEN aliases ELSE ?5 END WHERE id=?1",
-                    params![id, at, opts.pinned as i64, topic, aliases],
+                     topic=CASE WHEN ?4='' THEN topic ELSE ?4 END, aliases=CASE WHEN ?5='' THEN aliases ELSE ?5 END, origin=COALESCE(?6,origin) WHERE id=?1",
+                    params![id, at, opts.pinned as i64, topic, aliases, opts.origin.anchor.as_ref().map(|_|opts.origin.json())],
                 )
                 .map_err(db)?;
                 oplog::log(&tx, id, "touch", &who.label(), at).map_err(db)?;
@@ -879,6 +965,7 @@ impl Store {
             topic: key.trim().to_string(),
             aliases: aliases.unwrap_or_default().to_string(),
             origin: Origin {
+                anchor: None,
                 kind: "chat".into(),
                 reference: thread_id.to_string(),
                 label: title.map(|t| format!("# {t}")).unwrap_or_default(),
@@ -1142,6 +1229,13 @@ impl Store {
                     id: m.e.id,
                 });
             } else {
+                if m.e.needs_recheck() {
+                    hidden.push(Skip {
+                        id: m.e.id,
+                        reason: "needs_recheck".into(),
+                    });
+                    continue;
+                }
                 live.push(m);
             }
         }

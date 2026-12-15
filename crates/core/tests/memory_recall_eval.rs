@@ -1410,6 +1410,7 @@ fn the_scorers_can_fail_and_the_leak_counter_finds_a_planted_leak() {
         spent: 0,
     };
     let skip = Skip {
+        stale: false,
         id: 7,
         reason: "over budget".into(),
         rank: None,

@@ -13,7 +13,7 @@
 //!   starts with this turn's lines.
 use crate::event::{AgentEvent, StepKind, StepStatus};
 use crate::recall::cut;
-use crate::store::{Message, Store};
+use crate::store::{Message, Store, ThreadStatus};
 use rusqlite::{params, OptionalExtension, Result};
 
 /// The most bytes a history block takes, whatever the context budget.
@@ -214,6 +214,25 @@ impl Turn {
                 line.push_str(&format!("; +{more} more"));
             }
             out.push_str(&format!("tools: {line}\n"));
+            // Keep the latest results even when the tools line filled with earlier reads.
+            for step in self
+                .steps
+                .iter()
+                .rev()
+                .filter(|s| s.kind == StepKind::Term)
+                .take(FAILED_MAX)
+            {
+                let command = if step.target.is_empty() {
+                    &step.label
+                } else {
+                    &step.target
+                };
+                let result = crate::context_handoff::command_result(command, step.exit);
+                out.push_str(&format!(
+                    "command: {}{result}\n",
+                    cut(&crate::proof::redact(command), 160)
+                ));
+            }
         }
         defang(&out)
     }
@@ -390,11 +409,91 @@ impl Store {
         rows
     }
 
+    /// Use a private WAL connection. A simultaneous turn can write while we pack.
+    pub fn compact_idle_file(
+        path: &std::path::Path,
+        thread_id: i64,
+        budget: usize,
+        percent: u8,
+    ) -> Result<bool> {
+        let s = Self::open_existing(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        s.compact_idle(thread_id, budget, percent)
+    }
+
+    pub fn cached_history(&self, thread_id: i64, budget: usize) -> Result<Option<String>> {
+        self.conn
+            .prepare_cached(
+                "SELECT brief FROM idle_briefs WHERE thread_id=?1 AND budget=?2
+            AND last_msg=(SELECT max(id) FROM messages WHERE thread_id=?1)",
+            )?
+            .query_row(params![thread_id, budget as i64], |r| r.get(0))
+            .optional()
+    }
+
+    /// Pack only a settled turn above the context watermark. Never cache an unanswered
+    /// user row: the next request might be that very row. A racing write invalidates
+    /// the deferred transaction's snapshot, so it cannot publish an obsolete result.
+    pub fn compact_idle(&self, thread_id: i64, budget: usize, percent: u8) -> Result<bool> {
+        let Some(t) = self.thread(thread_id)? else {
+            return Ok(false);
+        };
+        if !matches!(
+            ThreadStatus::parse(&t.status),
+            Some(ThreadStatus::Idle | ThreadStatus::Done)
+        ) || !(1..=100).contains(&percent)
+        {
+            return Ok(false);
+        }
+        let (used, window) = match self.thread_context(thread_id) {
+            Some((used, window)) if window > 0 => (used, window),
+            _ => {
+                let bytes: u64 = self.conn.query_row(
+                    "SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM messages WHERE thread_id=?1",
+                    [thread_id], |r|r.get(0),
+                )?;
+                (
+                    bytes.div_ceil(4),
+                    crate::context_handoff::window_for(&t.agent, None),
+                )
+            }
+        };
+        if u128::from(used) * 100 < u128::from(window) * u128::from(percent)
+            || self.cached_history(thread_id, budget)?.is_some()
+        {
+            return Ok(false);
+        }
+        self.summarize_turns(thread_id)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let last: Option<i64> = tx.query_row(
+            "SELECT id FROM messages WHERE thread_id=?1 AND id=(SELECT max(id) FROM messages WHERE thread_id=?1)
+             AND role!='user' AND EXISTS(SELECT 1 FROM threads WHERE id=?1 AND status IN (?2,?3))",
+            params![thread_id,ThreadStatus::Done.as_str(),ThreadStatus::Idle.as_str()], |r|r.get(0),
+        ).optional()?;
+        let Some(last) = last else { return Ok(false) };
+        let brief = self.pack_history(thread_id, "", budget)?;
+        if brief.is_empty() {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO idle_briefs(thread_id,last_msg,budget,brief) VALUES(?1,?2,?3,?4)",
+            params![thread_id,last,budget as i64,brief],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// The `<history>` block a fresh session of `thread_id` gets before `request`, held to [`history_bytes`] of the
     /// context `budget`: the digests of earlier turns, then the last [`VERBATIM_TURNS`] turns. Empty for a thread with
     /// no turn. Call it before the request is stored; a request already stored with nothing after it is left out.
     pub fn compact_history(&self, thread_id: i64, request: &str, budget: usize) -> Result<String> {
+        if let Some(brief) = self.cached_history(thread_id, budget)? {
+            return Ok(brief);
+        }
         self.summarize_turns(thread_id)?;
+        self.pack_history(thread_id, request, budget)
+    }
+
+    fn pack_history(&self, thread_id: i64, request: &str, budget: usize) -> Result<String> {
         let mut starts = self.turn_starts(thread_id, 0)?;
         // The request itself, stored before the call with nothing after it, is not history.
         if let Some(last) = starts.last() {

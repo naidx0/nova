@@ -93,7 +93,7 @@ pub struct DreamItem {
     pub uid: String,
     pub topic: String,
     pub text: String,
-    /// expired, duplicate, unused, same_meaning or finished.
+    /// needs_recheck, expired, duplicate, unused, same_meaning or finished.
     pub why: String,
 }
 
@@ -224,6 +224,15 @@ impl Store {
         for e in &live {
             if e.valid_until.is_some_and(|v| v <= at) {
                 why.insert(e.id, "expired");
+            } else if !e.pinned
+                && &e.owner == by
+                && e.origin.anchor.as_ref().is_some_and(|a| {
+                    e.key.strip_prefix("project:") == Some(a.repo.as_str())
+                        && std::path::Path::new(&a.repo).is_dir()
+                })
+                && e.needs_recheck()
+            {
+                why.insert(e.id, "needs_recheck");
             }
         }
         let mut same: HashMap<_, Vec<&MemEntry>> = HashMap::new();
@@ -364,7 +373,7 @@ impl Store {
             .map_err(db)?;
         Ok(all
             .into_iter()
-            .filter(|e| self.may_change(by, &self.mem_place_of(e), e).is_ok())
+            .filter(|e| self.may_change(by, &self.mem_place_of(e), e).is_ok() && !e.needs_recheck())
             .collect())
     }
 

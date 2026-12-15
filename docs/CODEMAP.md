@@ -430,7 +430,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/deps-baseline.txt` | the dependency baseline deps-check.mjs compares against |
 | `scripts/deps-check.mjs` | compares cargo machete and cargo deny findings with the committed dependency baseline |
 | `scripts/diff-comments.mjs` | warn-only check on a branch diff: work-tracking references in code comments, and over 25% comment lines in a file with 40 or more added lines |
-| `scripts/evals/` | evals report (report.mjs: memory, brain and behaviour evals in one docs/EVALS.md) the rules eval (rules/: fixture, team rules and their checkers, arms none, prose, buried, hook), and the LongMemEval answer eval (lme/: arms none, plain, dated over `crates/core/examples/longmemeval.rs --dump`) |
+| `scripts/evals/` | offline memory, failover and idle compaction comparison (brain-bench.mjs and `crates/core/examples/brain_bench/`), evals report (report.mjs: memory, brain and behaviour evals in one docs/EVALS.md) the rules eval (rules/: fixture, team rules and their checkers, arms none, prose, buried, hook), and the LongMemEval answer eval (lme/: arms none, plain, dated over `crates/core/examples/longmemeval.rs --dump`) |
 | `scripts/factory-flow.py` | the factory queue worker: merges main into a branch, formats it, gates it, and lands it on main when no new test is red |
 | `scripts/flaky.json` | the list of known flaky tests with reason, owner, date and status |
 | `scripts/flaky.mjs` | reads the flaky list: which failures of a step may be retried once, and how |

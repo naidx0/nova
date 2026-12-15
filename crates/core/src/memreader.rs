@@ -74,6 +74,7 @@ impl Card {
 /// One entry the reader weighed and did not give, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Skip {
+    pub stale: bool,
     pub id: i64,
     pub reason: String,
     pub rank: Option<usize>,
@@ -151,6 +152,7 @@ impl MemoryReader for ChatRecall<'_> {
                 });
             } else {
                 out.skips.push(Skip {
+                    stale: false,
                     id: m.id,
                     reason: "over budget".into(),
                     rank,
@@ -216,6 +218,7 @@ impl MemoryReader for LayeredRecall<'_> {
             .skipped
             .into_iter()
             .map(|s| Skip {
+                stale: matches!(s.reason.as_str(), "needs_recheck" | "stale"),
                 id: s.id,
                 rank: rank(s.id),
                 reason: s.reason,
@@ -450,6 +453,7 @@ mod tests {
             topic: topic.into(),
             kind: "decision".into(),
             origin: Origin {
+                anchor: None,
                 kind: "channel".into(),
                 reference: r.into(),
                 label: label.into(),

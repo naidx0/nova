@@ -1664,6 +1664,7 @@ impl Harness for Arc<LocalHarness> {
                 topic: e.key.trim().to_string(),
                 aliases: e.aliases.clone().unwrap_or_default(),
                 origin: sequence_core::memlayers::Origin {
+                    anchor: None,
                     kind: "chat".into(),
                     reference: thread.to_string(),
                     label: title.map(|t| format!("# {t}")).unwrap_or_default(),
@@ -1740,6 +1741,7 @@ impl Harness for Arc<LocalHarness> {
                 topic: e.key.trim().to_string(),
                 aliases: e.aliases.clone().unwrap_or_default(),
                 origin: sequence_core::memlayers::Origin {
+                    anchor: None,
                     kind: "chat".into(),
                     reference: thread.to_string(),
                     label: title.map(|t| format!("# {t}")).unwrap_or_default(),

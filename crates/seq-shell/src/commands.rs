@@ -1354,6 +1354,7 @@ impl Api {
             origin: tags
                 .chat
                 .map(|c| sequence_core::memlayers::Origin {
+                    anchor: None,
                     kind: "chat".into(),
                     reference: c.to_string(),
                     label: String::new(),

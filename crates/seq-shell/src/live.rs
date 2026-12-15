@@ -2673,6 +2673,18 @@ impl Live {
         history: Vec<Message>,
         user: String,
     ) -> Failover {
+        self.turn_failover(thread_id, memory, Some(history), user)
+    }
+
+    /// A direct turn reads its evidence at switch time. A group turn owns only its supplied history.
+    pub(crate) fn turn_failover(
+        &self,
+        thread_id: i64,
+        memory: Vec<MemoryItem>,
+        history: Option<Vec<Message>>,
+        user: String,
+    ) -> Failover {
+        let store = self.store.clone();
         let log = self
             .data
             .join("runlogs")
@@ -2694,19 +2706,41 @@ impl Live {
             // request for a new app keeps the app rule as the prompt's last paragraph ([`chat_turn_prompt`]).
             // The continue header names this thread's run log so the next provider retrieves instead of asking.
             handoff: Box::new(move |from, partial| {
-                let prompt = sequence_core::context::with_noted_preamble(
-                    None,
-                    &sequence_core::context::pack_handoff_at(
-                        &memory,
-                        &history,
-                        &user,
-                        &sequence_core::failover::agent_label(from),
-                        partial,
-                        24_000,
-                        Some(&log),
-                    )
-                    .prompt,
-                );
+                let label = sequence_core::failover::agent_label(from);
+                let packet = match &history {
+                    Some(lines) => {
+                        sequence_core::context::pack_handoff_at(
+                            &memory,
+                            lines,
+                            &user,
+                            &label,
+                            partial,
+                            24_000,
+                            Some(&log),
+                        )
+                        .prompt
+                    }
+                    None => store
+                        .lock()
+                        .expect("sequence_core::sync::Mutex recovers poisoned locks")
+                        .failover_packet(thread_id, &memory, &user, &label, partial, Some(&log))
+                        .unwrap_or_else(|_| {
+                            format!(
+                                "<note>needs_recheck: evidence unavailable.</note>\n{}",
+                                sequence_core::context::pack_handoff_at(
+                                    &[],
+                                    &[],
+                                    &user,
+                                    &label,
+                                    partial,
+                                    24_000,
+                                    Some(&log)
+                                )
+                                .prompt
+                            )
+                        }),
+                };
+                let prompt = sequence_core::context::with_noted_preamble(None, &packet);
                 seq_providers::brief::with_app_rule(prompt, &user)
             }),
         }
@@ -17145,6 +17179,47 @@ for line in sys.stdin:
             crate::json_to_string(&s).unwrap(),
         )
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn brain_v2_switch_reads_evidence_after_the_turn_started() {
+        let dir = scratch("switch-evidence");
+        let app = live_app(&dir, vec![]);
+        let live = app.live;
+        let t = thread_of(&live, "claude");
+        let add = |role, kind, text| {
+            live.store
+                .lock()
+                .unwrap()
+                .add_message(t, role, kind, text)
+                .unwrap()
+        };
+        add("user", "text", "fix build");
+        let switch = live.turn_failover(t, vec![], None, "fix build".into());
+        add("user", "text", "only the library");
+        add(
+            "agent",
+            "step",
+            r#"{"type":"step","kind":"edit","label":"Edited","target":"src/lib.rs","status":"done"}"#,
+        );
+        add(
+            "agent",
+            "step",
+            r#"{"type":"step","kind":"term","label":"Ran","target":"cargo test","status":"done","exit_code":1}"#,
+        );
+        let packet = (switch.handoff)("claude", "partial reply");
+        for needle in [
+            "fix build",
+            "only the library",
+            "partial reply",
+            "src/lib.rs",
+            "cargo test (exit 1)",
+            "check failed",
+        ] {
+            assert!(packet.contains(needle), "{packet}");
+        }
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn thread_of(live: &Live, agent: &str) -> i64 {

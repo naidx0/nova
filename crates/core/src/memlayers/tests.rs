@@ -1603,6 +1603,7 @@ fn the_memory_page_lists_cards_a_topic_graph_and_a_timeline_for_one_person() {
     let o = MemOpts {
         topic: "Pricing".into(),
         origin: Origin {
+            anchor: None,
             kind: "channel".into(),
             reference: "m1".into(),
             label: "# nova-pricing".into(),
