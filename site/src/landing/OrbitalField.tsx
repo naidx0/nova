@@ -32,13 +32,14 @@ function points() {
       y: x1 * sin(rotation) + y1 * cos(rotation),
       sx: ring * cos(angle), sy: y, sz: ring * sin(angle),
       tone: blade ? .58 : .94,
-      lane, progress, spread,
+      lane, progress,
       branch: lane * .52 * fork + spread * (.08 + .16 * sin(PI * progress)),
       trace: -.51 + .58 * curve + (i % 2) * .39 * landing + spread * .048,
       fixed: i % 2 === 1,
     });
   }
-  return samples;
+  // Draw each trace in one color batch instead of switching ink for every point.
+  return samples.sort((a, b) => Number(a.fixed) - Number(b.fixed));
 }
 
 const scenes = ['sphere', 'aperture', 'threads', 'replay'] as const;
@@ -117,6 +118,7 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
       const c = cos(turn), s = sin(turn);
       const size = max(1, radius / 103);
       const pulse = (t * .65) % 1;
+      let blue = false;
       for (const p of dots) {
         const x = p.sx * c + p.sz * s;
         const z = p.sz * c - p.sx * s;
@@ -130,7 +132,10 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
         const rx = p.progress * 1.84 - .98;
         const scale = size * (1 + .28 * light * sphere - .25 * feature);
         ctx.globalAlpha = intensity * sphere + p.tone * mark + (.14 + .52 * glow) * branches + .16 * replay;
-        if (replay) ctx.fillStyle = p.fixed ? accent : color;
+        if (replay && p.fixed && !blue) {
+          ctx.fillStyle = accent;
+          blue = true;
+        }
         ctx.fillRect(round(cx + radius * (sphere * x + mark * p.x + branches * bx + replay * rx)),
           round(cy + radius * (sphere * y + mark * p.y + branches * by + replay * p.trace)), scale, scale);
       }
@@ -158,7 +163,16 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
         ctx.globalAlpha = ease((replay - .75) * 4);
         label('Flight 42', -.98, -.68);
         label('Hover / 40 cm', .15, -.06);
-        label('Fixed / 0 cm', .22, .63, true);
+        label('Landed / 0 cm', .22, .63, true);
+        const progress = ease((clock - Math.floor(clock)) / .54);
+        const descent = -.51 + .29 * (1 - cos(PI * min(1, progress * 1.8)));
+        const gap = .195 * (1 - cos(PI * max(0, (progress - .5) * 2)));
+        for (const fixed of [false, true]) {
+          ctx.beginPath();
+          ctx.arc(cx + radius * (progress * 1.84 - .98), cy + radius * (descent + (fixed ? gap : 0)), size * 3.5, 0, 2 * PI);
+          ctx.fillStyle = fixed ? accent : color;
+          ctx.fill();
+        }
       }
     }
     function resize() {
