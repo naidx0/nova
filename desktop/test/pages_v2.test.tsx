@@ -877,7 +877,7 @@ test("a provider's CLI shows its version, an update when one is found, and wheth
   assert.match(current, /Up to date\./);
   assert.match(current, />Update now</);
   assert.match(current, /aria-label="Update Claude Code automatically" aria-checked="true"/);
-  assert.match(render({ version: "2.1.4" }), /Nova looks for a new version when it starts and every 6 hours\./);
+  assert.match(render({ version: "2.1.4" }), /Checked for a new version at launch and every 6 hours\./);
   assert.match(render({}), /Version unknown/);
   assert.doesNotMatch(render({ version: "1", can_update: false }), /Update now/, "no update command, no button");
   const running = render({ version: "2.1.4", latest: "2.1.9", available: true }, "Updating Claude Code");

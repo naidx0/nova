@@ -4375,7 +4375,7 @@ export function CliUpdateRows({
             ? "Version " + cli.latest + " is available."
             : cli.latest
               ? "Up to date."
-              : "Nova looks for a new version when it starts and every 6 hours."
+              : "Checked for a new version at launch and every 6 hours."
         }
       >
         {cli.can_update && (
