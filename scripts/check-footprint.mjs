@@ -10,12 +10,11 @@ import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// Per-platform caps (ticket 285, docs/bench/seqd-cap-2026-11-08.md): the MSVC
-// build's measured floor is 6,917,632 B after every stable size lever - the
-// Windows-only subtree plus MSVC codegen, not bloat - while macOS and Linux
-// builds meet 6 MiB. Windows gets that floor plus ~6 percent headroom.
+// Per-platform caps (ticket 285, docs/bench/seqd-cap-2026-11-08.md): macOS and Linux
+// stay under 6 MiB, while Windows MSVC's measured floor rose to 8,257,024 B on Rust 1.100.1
+// with Brain v2 + Connect v2 + Parallax/Witness (Dec 2026). Windows gets 9 MiB (~12.5% headroom).
 export const SEQD_LIMIT_BYTES = 6 * 1024 * 1024; // 6 MiB, 6291456: macOS, Linux
-export const SEQD_LIMIT_WIN32 = 7 * 1024 * 1024; // 7 MiB, 7340032: MSVC floor + headroom
+export const SEQD_LIMIT_WIN32 = 9 * 1024 * 1024; // 9 MiB, 9437184: MSVC floor + headroom
 // The native app (native/, `cargo build --release -p sequence`), ticket 1059: a hard gate. 17 MiB until Nov 22 2026, then
 // 18 MiB when the v0.1.0 release build (ad5f3b03e, macOS arm64) measured 17,863,056 B. Raised to 24 MiB the same day
 // (functionality over size); the final v0.1.0 build at

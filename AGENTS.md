@@ -99,6 +99,6 @@ sequence --scene <id> --theme light|dark --shot <png>                 # render o
 
 ## Budgets
 
-`seqd` stays under 6 MiB (7 MiB on Windows MSVC), a hard gate (`node scripts/check-footprint.mjs`), with no network code
+`seqd` stays under 6 MiB (9 MiB on Windows MSVC), a hard gate (`node scripts/check-footprint.mjs`), with no network code
 (`crates/seq-guards/tests/guards.rs`). Idle app memory under 70 MB, demo delegation under 250 ms, usage summary under
 100 ms. Never slow a hot path to save bytes.

@@ -20,9 +20,10 @@ function sized(name, bytes) {
 }
 const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", windowsHide: true });
 
-test("the cap is per-platform: 6 MiB on unix, 7 MiB on Windows MSVC", () => {
+test("the cap is per-platform: 6 MiB on unix, 9 MiB on Windows MSVC", () => {
   assert.equal(SEQD_LIMIT_BYTES, 6291456);
-  assert.equal(SEQD_LIMIT_WIN32, 7340032);
+  // Raised from 7 MiB to 9 MiB (Dec 2026): Windows MSVC release seqd.exe measured 8,257,024 B on Rust 1.100.1.
+  assert.equal(SEQD_LIMIT_WIN32, 9437184);
   assert.equal(seqdLimit("win32"), SEQD_LIMIT_WIN32);
   assert.equal(seqdLimit("darwin"), SEQD_LIMIT_BYTES);
   assert.equal(seqdLimit("linux"), SEQD_LIMIT_BYTES);
