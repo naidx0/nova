@@ -1883,3 +1883,80 @@ fn check_state(c: &serde_json::Value) -> &'static str {
         "pending"
     }
 }
+
+/// One trusted build output. Capture immediately after a successful build for this revision and toolchain.
+#[derive(Debug)]
+pub struct WarmSeed {
+    source: PathBuf,
+    revision: String,
+    digest: [u8; 32],
+}
+
+fn artifact_digest(path: &Path) -> std::io::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    if !path.symlink_metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut hash = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
+    Ok(hash.finalize().into())
+}
+
+impl WarmSeed {
+    pub fn capture(source: &Path, revision: &str) -> Result<Self, String> {
+        let digest = artifact_digest(source).map_err(|e| e.to_string())?;
+        Ok(Self {
+            source: real(source)?,
+            revision: revision.into(),
+            digest,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn clone_into(&self, wt: &Worktree) -> bool {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let cache = wt.path.join(".nova-cache");
+        let dest = cache.join(self.source.file_name().unwrap());
+        let (Ok(src), Ok(dst)) = (
+            CString::new(self.source.as_os_str().as_bytes()),
+            CString::new(dest.as_os_str().as_bytes()),
+        ) else {
+            return false;
+        };
+        if std::fs::create_dir(&cache).is_err() {
+            return false;
+        }
+        // SAFETY: both strings stay alive and NUL-terminated. clonefile creates exclusively or fails.
+        if unsafe { libc::clonefile(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
+            if artifact_digest(&dest).ok() == Some(self.digest) {
+                return true;
+            }
+            let _ = std::fs::remove_file(dest);
+        }
+        let _ = std::fs::remove_dir(cache);
+        false
+    }
+}
+
+/// Opt in to seeding an ignored cache. A miss leaves the ordinary Git checkout usable.
+pub fn create_warm(
+    data: &Path,
+    repo: &Path,
+    thread_id: &str,
+    base: &str,
+    seed: &WarmSeed,
+) -> Result<(Worktree, bool), String> {
+    let wt = create(data, repo, thread_id, Some(base))?;
+    #[cfg(target_os = "macos")]
+    let hit = matches!(seed.revision.len(), 40 | 64)
+        && sha_of(&wt.path, "HEAD").ok().as_ref() == Some(&seed.revision)
+        && ok(&wt.path, &["check-ignore", "-q", ".nova-cache/"]).unwrap_or(false)
+        && uncommitted(&wt.path).is_ok_and(|v| v.is_empty())
+        && seed.clone_into(&wt);
+    #[cfg(not(target_os = "macos"))]
+    let hit = {
+        let _ = (&seed.source, &seed.revision, &seed.digest);
+        false
+    };
+    Ok((wt, hit))
+}

@@ -1943,3 +1943,39 @@ fn a_run_commits_and_merges_on_a_computer_with_no_git_identity() {
         "Test Person"
     );
 }
+
+#[test]
+fn warm_seed_is_bound_to_revision_and_bytes_and_never_overwrites() {
+    let t = Tmp::new("warm");
+    let work = repo(&t);
+    let data = data(&t);
+    std::fs::write(work.join(".gitignore"), "/.nova-cache/\n").unwrap();
+    out(&work, &["add", ".gitignore"]);
+    out(&work, &["commit", "-qm", "ignore cache"]);
+    let src = t.0.join("libfixture.rlib");
+    std::fs::write(&src, "original").unwrap();
+    let rev = out(&work, &["rev-parse", "HEAD"]);
+    let seed = worktree::WarmSeed::capture(&src, &rev).unwrap();
+    let (wt, hit) = worktree::create_warm(&data, &work, "first", &rev, &seed).unwrap();
+    let dest = wt.path.join(".nova-cache/libfixture.rlib");
+    if hit {
+        std::fs::write(&dest, "changed").unwrap();
+        assert_eq!(std::fs::read_to_string(&src).unwrap(), "original");
+        assert!(
+            !worktree::create_warm(&data, &work, "first", &rev, &seed)
+                .unwrap()
+                .1
+        );
+        assert_eq!(std::fs::read_to_string(dest).unwrap(), "changed");
+    }
+    out(&work, &["commit", "--allow-empty", "-qm", "next"]);
+    assert!(
+        !worktree::create_warm(&data, &work, "other", "HEAD", &seed)
+            .unwrap()
+            .1
+    );
+    std::fs::write(&src, "tampered").unwrap();
+    let (cold, hit) = worktree::create_warm(&data, &work, "cold", &rev, &seed).unwrap();
+    assert!(!hit && !cold.path.join(".nova-cache").exists());
+    main_clean(&work);
+}
