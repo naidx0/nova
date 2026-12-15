@@ -19,7 +19,7 @@ function Composer({ channel }: { channel?: string }) {
   );
 }
 
-// Sample portrait by Michael Dam, https://unsplash.com/photos/closeup-photography-of-woman-smiling-mEZ3PoFGs_k
+// Sample portrait by Michael Dam on Unsplash (photo mEZ3PoFGs_k).
 function Maya() {
   return <img className="maya" src="/desktop/maya.jpg" width="24" height="24" alt="" />;
 }
@@ -91,14 +91,21 @@ export function Research() {
           <Message from="You">How can we tell a landing from a hover?</Message>
           <div className="lookup">{step === 0 ? <MagnifyingGlass /> : <Check />}
             <span className={step === 0 ? 'thinking' : ''}>{step === 0 ? 'Searching the simulator docs…' : 'Checked the docs and #flight-lab'}</span></div>
-          <Message from="Atlas" visible={step >= 1} stream={playing && step === 1}>A hover can look like a landing. Check both skid sensors before measuring vertical speed.</Message>
-          <div className="research-doc" data-visible={step >= 2}>
-            <strong><FileText />landing.md</strong>
+          <Message from="Atlas" stream={playing && step === 1}>
+            {step === 0 ? 'I’ll compare the sensor readings for a hover and a landing.' :
+              'A hover can look like a landing. Check both skid sensors before measuring vertical speed.'}
+          </Message>
+          <div className="research-doc">
+            <strong><FileText />{step < 2 ? 'Testing Maya’s rule' : 'landing.md'}</strong>
             <Rule />
-            <pre aria-label="Both skids must touch the moving pad">{`     ──┬──       contact   false
-       ┆         height    40 cm
-   ════════ →    pad      2 m/s`}</pre>
-            <small>Count a landing only when both skids touch.</small>
+            <pre aria-label={step < 2 ? 'Hovering above the pad' : 'Both skids touching the pad'}>{step < 2
+              ? `     ──┬──      contact  false
+       ┆        height   40 cm
+   ════════ →   pad      2 m/s`
+              : `       ↓        contact  true
+     ──┬──      height    0 cm
+   ════════ →   pad      2 m/s`}</pre>
+            <small>{step < 2 ? 'Hover rejected. No contact.' : 'Count a landing only when both skids touch.'}</small>
           </div>
         </Conversation>
         <a href="#brief" className="thread-ticket" data-visible={step === 4}>

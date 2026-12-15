@@ -1101,6 +1101,8 @@ test('Control opens a navigable overview and Pilot research reaches a coding thr
     assert.equal(await control.count(), 1);
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height: 800 });
+      // Settle viewport-relative padding before we measure what opening Control moves.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       await control.evaluate(el => el.scrollIntoView({block: 'center', behavior: 'instant'}));
       const before = await control.boundingBox();
       await control.click();
@@ -1142,7 +1144,12 @@ test('the Pilot points at Task and the brief opens in a running coding thread', 
     const task = page.locator('#research').getByRole('link', { name: 'Task', exact: true });
     assert.equal(await task.count(), 1);
     await task.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const sensors = page.locator('#research pre');
+    await page.waitForFunction(() => document.querySelector('#research figure').dataset.playing === 'true');
+    assert.ok(await sensors.isVisible());
+    assert.match(await sensors.innerText(), /contact +false/);
     await page.waitForFunction(() => document.querySelector('#research figure').dataset.step === '3');
+    assert.match(await sensors.innerText(), /contact +true/);
     await page.waitForFunction(() => {
       const pointer = document.querySelector('.task-pointer').getBoundingClientRect();
       const target = document.querySelector('#research .composer a').getBoundingClientRect();
