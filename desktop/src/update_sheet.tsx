@@ -90,23 +90,23 @@ export function UpdateSheet({ offer, step, install, clear, rows, close, openExte
     }}>
       <section className="updateSheet enter" role="dialog" aria-modal="true" aria-label="Update Nova"
         onKeyDown={(e) => e.key === "Escape" && !busy && close()}>
-        <header>
+        <div className="updateHead">
           <span className="updateJump">
             <small>Update available</small>
             <b>{"v" + offer.current}<span aria-hidden="true">{"→"}</span>{"v" + offer.latest}</b>
           </span>
           <button className="sq ghost" title="Close" disabled={busy} onClick={close}><X /></button>
-        </header>
+        </div>
         <div className="updateNotes">
           {offer.releases.map((r) => (
-            <section key={r.version}>
+            <div key={r.version}>
               <h3>{"v" + r.version}</h3>
               {r.notes.length > 0 ? (
                 <ul>{r.notes.map((n) => <li key={n}>{n}</li>)}</ul>
               ) : (
                 <p>Fixes and improvements.</p>
               )}
-            </section>
+            </div>
           ))}
         </div>
         {step.kind === "download" && (
@@ -133,7 +133,7 @@ export function UpdateSheet({ offer, step, install, clear, rows, close, openExte
             ))}
           </ul>
         )}
-        <footer>
+        <div className="updateFoot">
           <button className="sq solid" disabled={busy} onClick={install}>
             {step.kind === "error" ? "Try again" : step.kind === "download" ? "Downloading" : "Update this computer"}
           </button>
@@ -151,7 +151,7 @@ export function UpdateSheet({ offer, step, install, clear, rows, close, openExte
             </button>
           )}
           <button className="link" onClick={() => openExternal(offer.url)}>Release notes on GitHub</button>
-        </footer>
+        </div>
       </section>
     </div>
   );

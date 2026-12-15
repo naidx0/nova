@@ -2999,7 +2999,7 @@ kbd {
   box-shadow: var(--pop-shadow);
   color: var(--t1);
 }
-.updateSheet header {
+.updateHead {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -3038,6 +3038,7 @@ kbd {
   background: color-mix(in srgb, var(--t1) 3%, transparent);
 }
 .updateNotes h3 {
+  margin: 0;
   font: 500 var(--f12)/1.4 var(--mono);
   color: var(--t2);
 }
@@ -3133,7 +3134,7 @@ kbd {
 .fleetList em[data-state="Offline"] {
   color: var(--bad);
 }
-.updateSheet footer {
+.updateFoot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
