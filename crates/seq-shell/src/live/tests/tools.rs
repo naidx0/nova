@@ -188,6 +188,55 @@ async fn a_pilot_a_friend_called_keeps_its_owners_notes_to_itself() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[tokio::test]
+async fn research_checks_the_seat_and_asks_before_replay() {
+    let dir = scratch("research-seat");
+    let mut app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let tid = live
+        .store
+        .guard()
+        .create_thread("t", "codex", None)
+        .unwrap();
+    let caller = Caller {
+        run_id: "research".into(),
+        depth: 0,
+    };
+    live.runs.guard().insert(caller.run_id.clone(), tid);
+    let h = AppHarness(live.clone());
+    let cases = json!({"cases":[[0,1,false,true]]});
+    assert!(h
+        .research(&caller, "witness_distinguish", cases.clone())
+        .await
+        .is_err());
+    live.hub.set_run_mode(&caller.run_id, Mode::Auto);
+    let witness = h
+        .research(&caller, "witness_distinguish", cases.clone())
+        .await
+        .unwrap();
+    assert_eq!(witness, json!({"given":1,"left":false,"right":true}));
+    let probe = json!({"spec":{"argv":[]},"expected_code":0});
+    let task = h.research(&caller, "parallax_replay", probe.clone());
+    let deny = async {
+        let q = app._asks.recv().await.unwrap();
+        assert_eq!(q.tool, "parallax_replay");
+        assert_eq!(q.input, probe);
+        live.hub.respond(&q.id, Decision::Deny);
+    };
+    let (result, _) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(task, deny)
+    })
+    .await
+    .unwrap();
+    assert!(result.unwrap_err().to_string().contains("not approved"));
+    live.hub.set_run_plan(&caller.run_id);
+    assert!(h
+        .research(&caller, "witness_distinguish", cases)
+        .await
+        .is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Polish 1.3: the app tells each run's `seqd mcp` what that run can use, and the server lists only those tools.
 /// Contract change (the browser is its own tool, under one settings model): the browser
 /// by its one switch, on with nothing set, and the screen once the person switched it on (`tools.json`), both read at

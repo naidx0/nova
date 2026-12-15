@@ -528,6 +528,7 @@ async fn listed_schemas_carry_no_boilerplate() {
         team: false,
         brain: true,
         corpus: true,
+        research: true,
         read_only: false,
     };
     let c = client(Arc::new(Capable(full)), 0).await;
@@ -867,6 +868,7 @@ async fn each_run_lists_only_the_tools_it_can_use() {
         team: false,
         brain: true,
         corpus: true,
+        research: true,
         read_only: false,
     };
     let lead = client(Arc::new(harness(Decision::Allow, Arc::default())), 0).await;
@@ -3252,6 +3254,7 @@ async fn prompt_sizes_stay_under_budget_per_scenario() {
         team: false,
         brain: false,
         corpus: false,
+        research: false,
         read_only: false,
     };
     let on = Caps {

@@ -1118,6 +1118,10 @@ button.connectCopy {
 .connectServer form {
   margin-top: 8px;
 }
+.connectServer .connectNeed {
+  margin-top: 8px;
+  color: var(--t1);
+}
 .connectServer input {
   flex: 1;
 }

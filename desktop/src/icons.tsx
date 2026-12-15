@@ -409,11 +409,12 @@ export const Dots = ({ className }: Sheet) => <Matrix reel={scan} kind="dots" cl
 export const Ping = ({ className }: Sheet) => <Matrix reel={ping} kind="ping" className={className} />;
 export const reels = { orbit, swell, scan, ping };
 
-// The one line happening now shimmers: a soft 72px band of the brightest ink crosses the words left to right, from
-// just before them to just past them, in 30 even steps (a step every 80ms). The band is two 36px windows, its rising
+// The one line happening now shimmers: a soft 72px band of the brightest ink glides across the words left to right,
+// from just before them to just past them, so a long run never looks stalled. The band is two 36px windows, its rising
 // and falling shoulder, each over its own copy of the words in the bright ink: a window slides right while its copy
 // slides back, so the words hold still and only composited transforms move. The copies come from data-text, so the
-// line's text is said once. The tempo is --sweep in theme.css; low power and reduced motion hold the words still.
+// line's text is said once. The tempo is --sweep in theme.css; low power steps it on the shared 20 fps grid
+// (motion.ts) and reduced motion holds the words still.
 export function Shimmer({ text, className }: { text: string; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -422,7 +423,7 @@ export function Shimmer({ text, className }: { text: string; className?: string 
     const style = getComputedStyle(glint);
     const width = glint.parentElement!.offsetWidth;
     const band = parseFloat(style.getPropertyValue("--band"));
-    const step = { duration: ms(style.getPropertyValue("--sweep")), easing: "steps(30)", hold: true };
+    const step = { duration: ms(style.getPropertyValue("--sweep")) };
     const x = (px: number) => ({ transform: "translateX(" + px + "px)" });
     return loop(
       [...glint.children].flatMap((target, half) => {

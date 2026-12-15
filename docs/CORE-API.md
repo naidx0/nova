@@ -1041,7 +1041,7 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 | `delegate`, `await`, `thread`, `handoff`, `inbox` | depth below the cap |
 | `worktree` | git project and depth below the cap |
 | `request_tools` | a browser or screen is switched off and depth below the cap |
-| `find_tools`, `use_tool` | the host has a browser and its switch is on (`Caps.browser`): the eight `browser_*` tools (`browser_open`, `browser_navigate`, `browser_click`, `browser_write`, `browser_act`, `browser_screenshot`, `browser_evaluate`, `browser_read`) defer behind this pair, so they are found on a search instead of listed; `find_tools {query}` answers the matching cards (all eight names when none fits), `use_tool {name, arguments}` calls one of them (only the deferred `browser_*` names; any other name is refused), and a call naming a `browser_*` tool directly still answers as before |
+| `find_tools`, `use_tool` | the host enables the browser (`Caps.browser`) or verification (`Caps.research`) for a writable run. `find_tools {query}` returns matching schemas. `use_tool {name, arguments}` calls only an enabled deferred tool. Browser tools and the six [research tools](#parallax-and-witness) can also be called by name |
 | `computer` | the host has it |
 | `teammate_memory` | a teammate's run, a direct message included |
 | `chats`, `query_user_brain`, `corpus` | the person's own seat, depth 0 only (`query_user_brain` also needs imported history, `corpus` a `corpus.db`) |
@@ -2110,7 +2110,7 @@ when it is absent or not a folder (the same default as `project_failover_*`). Ta
 | `gate_hook_remove` | `{ project? }` | `HookStatus`. Deletes only hooks that carry our marker line |
 | `thread_settle_summary` | `{ thread_id }` | latest persisted `PersistedSettleSummary` for the thread, or `null`; a storage error is returned as an error |
 | `thread_spend` | `{ thread_id }` | `{ input_tokens, output_tokens, cost_micro_usd? }` a side thread's runs used, from the provider's own usage report (`input_tokens` counts fresh, cached and cache-write prompt tokens; `cost_micro_usd` is millionths of a US dollar and absent when no provider reported a cost), or `null` when none reported (ticket 125) |
-| `skills_list` | `{ project? }` | `Skill[]` (each with `enabled`; ticket 76 adds the switched-off ones from `.claude/skills-off` with `enabled: false`, sorted in with their scope): `<project>/.claude/skills/*/SKILL.md` first, then `~/.claude/skills/*/SKILL.md`, each sorted by name, then the skills Sequence ships (`scope: "sequence"`, `skills::BUILTIN`: commit-hygiene, design-review, pr-summary, release-notes, test-first; embedded, listed read-only, not on disk and so not offered to `/` or an agent until copied). Only the SKILL.md header (first 64 KB) is read; no other file in a skill folder is opened. A folder without SKILL.md is skipped. Without a `description`, the first body line that is not a path or a breadcrumb stands in |
+| `skills_list` | `{ project? }` | `Skill[]` (each with `enabled`; ticket 76 adds the switched-off ones from `.claude/skills-off` with `enabled: false`, sorted in with their scope): `<project>/.claude/skills/*/SKILL.md` first, then `~/.claude/skills/*/SKILL.md`, each sorted by name, then the skills Sequence ships (`scope: "sequence"`, `skills::BUILTIN`: commit-hygiene, deep-research, design-review, perf-budget, pr-summary, release-notes, security-review, test-first, ux-heuristics; embedded, listed read-only, not on disk and so not offered to `/` or an agent until copied). Only the SKILL.md header (first 64 KB) is read; no other file in a skill folder is opened. A folder without SKILL.md is skipped. Without a `description`, the first body line that is not a path or a breadcrumb stands in |
 | `skill_create` | `{ name, description, scope: "project" or "user", project? }` | `Skill`. Writes `<root>/.claude/skills/<slug>/SKILL.md`; never overwrites; the slug is lowercase letters, digits and dashes. The description is written as a double quoted, escaped YAML string, so a colon or a leading `#` cannot break the header |
 | `skills_import_scan` (v8) | `{ project? }` | `Importable[]` `{ name, description, dir, source: "agents" or "codex", scope: "project" or "user" }`: skills in `<project>/.agents/skills`, `~/.agents/skills` (Codex and the shared convention) and `~/.codex/skills` that the Claude Code folder for the same scope does not have. Only folder names and each SKILL.md header are read |
 | `skills_import` (v8) | `{ source, scope, dir, project? }` | `Skill`. Copies that one folder (regular files only, links skipped, at most 200 files and 8 MB) into `.claude/skills` for its scope; named by source, scope and folder, never by a path; never overwrites. Source `"sequence"` writes the SKILL.md of a skill Sequence ships ("Copy to my skills"; `scope` is `"user"` or `"project"`); a name it does not ship is refused |
@@ -2987,6 +2987,16 @@ A catalogue row's `state` (`tools_catalog`) is `available` (not set up), `connec
 is not kept, a kept 401, or a last answer that asked for a sign-in) or `broken` (set up and signed in, and the last answer
 failed): `why` then carries that answer (`connectors::broken_reason`, the row's `last_error`). A server the agent's own
 CLI reports as connected still reads `connected`.
+
+**Local Firecrawl** (catalogue id `local-firecrawl`, auth `local`). The person starts a trusted
+[Firecrawl MCP server](https://github.com/firecrawl/firecrawl-mcp-server#running-via-streamable-http-local-mode)
+with `HTTP_STREAMABLE_SERVER=true`, `HOST=127.0.0.1`, `PORT=3000` and
+`FIRECRAWL_API_URL=http://127.0.0.1:3002` for their self-hosted API, without cloud credentials.
+Customize → Connectors → Local Firecrawl → Connect installs the preset and checks
+`http://127.0.0.1:3000/mcp`. Only `firecrawl_search` and `firecrawl_scrape` are listed or called.
+Ready means the last MCP check listed at least one of those tools. It does not prove that the upstream
+API can reach a page. Check again retries discovery. An unavailable server, a 401 or an empty list
+leaves the row broken. No sign-in, token, redirect or hosted fallback is used.
 
 **Web search** (catalogue id `web-search`, served by Firecrawl, opt in). Connect signs in by browser at
 `https://mcp.firecrawl.dev/v2/mcp-oauth` (the MCP sign-in, as Linear's), pinned to the issuer
@@ -5579,6 +5589,15 @@ use a string `thread` while shell operations take numeric `thread_id`.
   one-time code or hidden field. At most four inspections wait at once.
 
 ## Parallax and Witness
+
+Desktop IPC and the app's `seq` MCP server accept the JSON objects below under
+`parallax_investigate`, `parallax_investigate_git`, `parallax_replay` (the probe object itself),
+`witness_distinguish`, `witness_choose` and `witness_verify`. A method and its payload must agree.
+The replies are the same brief, boolean, witness or null, and probe values as the script adapter.
+The harness socket carries `{op:"research",caller,method,args}` under the run's normal authentication.
+The app offers these tools on the person's attended, writable lead run. Discover them with
+`find_tools` and call with `use_tool` even when the browser is off. Every Parallax call through
+MCP needs one explicit approval to execute local commands. Witness only evaluates supplied data.
 
 Run `cargo run --offline --locked -p seq-shell --example parallax` with this JSON on stdin after
 building dependencies. Use only trusted commands and non-secret inputs. Each run has an empty

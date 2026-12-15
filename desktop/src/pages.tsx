@@ -1433,7 +1433,7 @@ export function WhoHasAccess({
   );
 }
 
-function Connectors({
+export function Connectors({
   tools,
   pilots,
   refresh,
@@ -1467,6 +1467,20 @@ function Connectors({
   );
   const providers = agents.data || [];
   const current = agent || providers[0];
+  async function checkLocal(entry: Data) {
+    if (busy) return;
+    working(true);
+    report("");
+    try {
+      const id = entry.connector || (await rpc("connect", { id: entry.known.id })).id;
+      await rpc("connector_test", { id });
+    } catch {
+      report("Couldn’t check Local Firecrawl. Start the local MCP server and try again.");
+    } finally {
+      working(false);
+      refresh();
+    }
+  }
   function setup(item?: Data) {
     if (busy) return;
     select(item);
@@ -1548,9 +1562,11 @@ function Connectors({
           Set up MCP
         </button>
       </div>
+      {!row && error && <p role="alert">{error}</p>}
       {(installed.length > 0 || external.length > 0) && <h3>Installed</h3>}
       {installed.map((c) => {
         const entry = catalog.find((row) => row.connector === c.id);
+        const local = entry?.known.auth === "local";
         const enabled = (id: string) =>
           c.providers[id] ?? c.all_agents ?? false;
         const access = (id: string, on: boolean) =>
@@ -1564,13 +1580,17 @@ function Connectors({
                 <span>
                   <b>{c.name}</b>
                   <p>
-                    {c.kind === "http" ? "HTTP" : "Local command"}
+                    {local ? entry.known.url : c.kind === "http" ? "HTTP" : "Local command"}
                     {c.tool_count != null && " / " + c.tool_count + " tools"}
-                    {entry?.why && " / " + entry.why}
+                    {local ? (entry.state === "connected" && c.tool_count > 0
+                      ? " / Ready"
+                      : " / Start the local MCP server and check again") : entry?.why && " / " + entry.why}
                   </p>
                 </span>
               </span>
-              {entry && entry.state !== "connected" ? (
+              {local ? (
+                <button disabled={busy} onClick={() => checkLocal(entry)}>Check again</button>
+              ) : entry && entry.state !== "connected" ? (
                 <button onClick={() => setup(entry)}>
                   {entry.state === "broken" ? "Reconnect" : "Sign in"}
                 </button>
@@ -1630,11 +1650,13 @@ function Connectors({
             <span>
               <b>{c.known.name}</b>
               <p>{c.known.does}</p>
+              {c.known.auth === "local" && <p>Run firecrawl-mcp at {c.known.url} with your self-hosted API. No key needed.</p>}
             </span>
           </span>
           <button
             className="pill justify-center min-w-24"
-            onClick={() => setup(c)}
+            disabled={busy}
+            onClick={() => c.known.auth === "local" ? checkLocal(c) : setup(c)}
           >
             {c.state === "needs_sign_in"
               ? "Sign in"
@@ -2850,7 +2872,7 @@ function ActionDialog({
   );
 }
 
-function Skills({
+export function Skills({
   items,
   project,
   refresh,
@@ -2862,6 +2884,20 @@ function Skills({
   const [filter, set] = useState("All");
   const [query, search] = useState("");
   const [skill, select] = useState<Skill>();
+  const [installing, install] = useState("");
+  const [problem, report] = useState("");
+  async function installBuiltin(dir: string) {
+    install(dir);
+    report("");
+    try {
+      await rpc("skills_import", { source: "sequence", scope: "user", dir, project });
+      refresh();
+    } catch {
+      report("Couldn’t install " + dir + " in your personal skills.");
+    } finally {
+      install("");
+    }
+  }
   const [scope, pick] = useState(project ? "project" : "user");
   const spec = { scope: skill?.scope || "", dir: skill?.dir || "", project };
   const content = useQuery<string>(
@@ -2900,6 +2936,7 @@ function Skills({
           onChange={set}
         />
       </div>
+      {problem && <p role="alert">{problem}</p>}
       {!shown.length && <p>No matching skills.</p>}
       {shown.map((a) => (
         <div key={a.scope + "/" + a.dir} className="line toolRow min-h-13!">
@@ -2919,6 +2956,11 @@ function Skills({
               <p className="truncate" title={a.description}>{a.description}</p>
             </span>
           </span>
+          {a.scope === "sequence" && !items.some((s) => s.scope === "user" && s.dir === a.dir) && (
+            <button disabled={!!installing} onClick={() => installBuiltin(a.dir)}>
+              {installing === a.dir ? "Installing..." : "Install"}
+            </button>
+          )}
           {a.scope !== "sequence" && (
             <div className="flex gap-2 items-center shrink-0">
               <button onClick={() => show("Edit skill", a)}>Edit</button>
@@ -4940,10 +4982,37 @@ export function DeviceCode({ challenge }: { challenge: Device }) {
   </>;
 }
 
+type AccountServer = { url?: string | null; from?: string | null };
+// Nova Connect signs in through the account server the person runs (seq-idd): there is no default one. With none set
+// yet, a sign-in opens its setup instead of asking the bridge, which could only answer with the setting's name.
+export const needsServer = (server?: AccountServer) => !!server && !server.url;
+
+export function ServerSetup({ server, open, needed, toggle, save }: {
+  server: AccountServer; open: boolean; needed: boolean;
+  toggle: (open: boolean) => void; save: (url: string) => Promise<void>;
+}) {
+  return <details className="connectServer" open={open} onToggle={(e) => toggle(e.currentTarget.open)}>
+    <summary>Account server{server.url ? " / " + server.url : ""}</summary>
+    {needed && <p className="connectNeed" role="status">
+      Nova Connect signs in through your account server. Add its address to continue.</p>}
+    {server.from !== "env" && <form className="connectActions" onSubmit={(e) => {
+      e.preventDefault();
+      void save(String(new FormData(e.currentTarget).get("server")).trim());
+    }}>
+      <input type="url" required name="server" autoFocus={needed} placeholder="Account server URL"
+        defaultValue={server.url || ""} />
+      <button className="pill">Save</button>
+    </form>}
+  </details>;
+}
+
 export function SignIn() {
   const link = useContext(ConnectContext);
   const [saved, savedServer] = useState(0);
-  const server = useQuery("account_url", {}, saved);
+  const server = useQuery<AccountServer>("account_url", {}, saved);
+  const [setup, showSetup] = useState(false);
+  // The sign-in the person asked for before a server was set: it goes on once one is saved.
+  const [waiting, hold] = useState<ConnectStart>();
   const [challenge, set] = useState<ConnectChallenge>();
   const [email, enter] = useState(false);
   const [busy, wait] = useState(false);
@@ -4989,8 +5058,14 @@ export function SignIn() {
     return () => { active = false; clearTimeout(timer); };
   }, [challenge, link?.changed]);
 
-  async function submit(start?: ConnectStart, code?: string) {
+  async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server.data)) {
     if (busy) return;
+    if (start && !ready) {
+      hold(start);
+      showSetup(true);
+      fail("");
+      return;
+    }
     const id = ++generation.current;
     wait(true);
     fail("");
@@ -5035,22 +5110,18 @@ export function SignIn() {
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && <span className="red" role="status">{error}</span>}
-    {!challenge && server.data && <details className="connectServer">
-      <summary>Account server{server.data.url ? " / " + server.data.url : ""}</summary>
-      {server.data.from !== "env" && <form className="connectActions" onSubmit={async (e) => {
-        e.preventDefault();
-        const url = String(new FormData(e.currentTarget).get("server")).trim();
+    {!challenge && server.data && <ServerSetup server={server.data} open={setup} needed={!!waiting}
+      toggle={showSetup} save={async (url) => {
         try {
           await rpc("account_set_url", { url });
           savedServer((n) => n + 1);
           await link?.refreshStatus();
           fail("");
+          showSetup(false);
+          hold(undefined);
+          if (waiting) await submit(waiting, undefined, true);
         } catch (e) { fail(reason(e)); }
-      }}>
-        <input type="url" required name="server" placeholder="Account server URL" defaultValue={server.data.url || ""} />
-        <button className="pill">Save</button>
-      </form>}
-    </details>}
+      }} />}
   </section>;
 }
 

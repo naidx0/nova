@@ -2,7 +2,8 @@ import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Message, Steps, parseStep, tally, artifactsByTurn, turnReply, traceGroups } from "../src/message";
+import { readFileSync } from "node:fs";
+import { Message, Steps, Log, WaitingOn, Working, liveGlyph, parseStep, tally, artifactsByTurn, turnReply, traceGroups, stepRows, waitingOn, workLog, liveVerb } from "../src/message";
 import { Menu, Item, ModePicker, currentMode, type Modes } from "../src/menu";
 import { ModeGlyph, ProjectMark, patterns } from "../src/icons";
 
@@ -193,4 +194,127 @@ test("project marks are thin vector strokes, one distinct mark per pattern", () 
   assert.equal(new Set(drawn.map((svg) => svg.replace(/ data-kind="\w+"/, ""))).size, patterns.length);
   // A mark saved under a pattern that no longer exists still draws one.
   assert.match(renderToStaticMarkup(<ProjectMark pattern="dither" tone="--u2" />), /data-kind="ring"/);
+});
+
+// Workstream 10: the work log, the live turn and its subagents.
+const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const block = (selector: string) => {
+  const at = css.indexOf("\n" + selector + " {\n");
+  assert.ok(at >= 0, selector);
+  return css.slice(at, css.indexOf("\n}", at));
+};
+const stepRow = (id: number, event: Record<string, unknown>) =>
+  ({ id, role: "assistant", kind: "step", body: JSON.stringify({ type: "step", ...event }) });
+
+test("a harness wait is a step, and the same wait over and over is one row with a count", () => {
+  assert.equal(parseStep("Waited for a thread").kind, "wait");
+  assert.equal(parseStep("Waited for a thread").now, "Waiting for a thread");
+  assert.equal(parseStep("Waited for a subagent").kind, "wait");
+  assert.equal(parseStep("Started a thread  Fix the flaky test").kind, "agent");
+  assert.equal(parseStep("Started a thread  Fix the flaky test").what, "Fix the flaky test");
+  assert.equal(parseStep("Delegated to reviewer  Check the diff").kind, "agent");
+  const html = renderToStaticMarkup(<Log rows={["Waited for a thread", "Waited for a thread", "Waited for a thread"]} />);
+  assert.equal(html.match(/Waited for a thread/g)?.length, 1);
+  assert.match(html, /<em>3 times<\/em>/);
+  assert.doesNotMatch(html, /Thought/);
+});
+
+test("a step event is never read as prose, whatever its label says", () => {
+  const rows = stepRows([stepRow(1, { kind: "tool", label: "Remembered", target: "style notes" })]);
+  const html = renderToStaticMarkup(<Log rows={rows} />);
+  assert.match(html, /<span class="verb">Remembered<\/span>/);
+  assert.match(html, /style notes/);
+  assert.doesNotMatch(html, /Thought/);
+  const live = workLog([{ id: 0, role: "user", kind: "text", body: "go" }, stepRow(2, { kind: "term", label: "Took a screenshot" })], "");
+  assert.equal(renderToStaticMarkup(<Log rows={live.log} />).includes("Thought"), false);
+});
+
+test("the log keeps one rhythm: prose and thoughts carry no stray margins of their own", () => {
+  assert.match(block(".steps .stepList"), /\n\s*gap: 2px;/);
+  assert.match(block(".steps .said article > *"), /\n\s*margin-block: 0;/);
+  assert.match(block(".steps .said"), /\n\s*padding: 4px 8px 4px 23px;/, "prose lines up with the verbs, past the icon column");
+  assert.match(block(".steps .thought p"), /\n\s*margin: 0 0 0 18px;\n\s*padding: 2px 0 4px 12px;/, "a closed thought adds no height");
+  assert.match(renderToStaticMarkup(<Log rows={["Weighing the two stores."]} />),
+    /<div class="fold" data-open="false" inert=""><div><p>Weighing the two stores\.<\/p><\/div><\/div>/, "the paragraph's box is not the fold's row");
+  assert.doesNotMatch(css, /\n\.steps \.thought p \{\n\s*margin: 4px 0 10px 18px;/, "no second, looser thought margin");
+  assert.match(block(".steps .aside em"), /tabular-nums/);
+});
+
+test("a turn waiting on its subagents says so, never Thinking", () => {
+  const agents = [
+    { id: "7", title: "Fix the flaky test", running: true },
+    { id: "8", title: "Draft the notes", model: "Sonnet", running: true },
+    { id: "9", title: "Old work", running: false, done: true },
+  ];
+  const user = { id: 0, role: "user", kind: "text", body: "go" };
+  const wait = stepRow(3, { kind: "tool", label: "Waited for a thread", status: "running" });
+  assert.deepEqual(waitingOn([user, wait], agents).map((a) => a.id), ["7", "8"]);
+  assert.deepEqual(waitingOn([user, stepRow(4, { kind: "tool", label: "Started a thread", target: "Draft" })], agents).map((a) => a.id), ["7", "8"]);
+  assert.deepEqual(waitingOn([user, wait, stepRow(5, { kind: "read", label: "Read", target: "a.ts" })], agents), [], "working again");
+  assert.deepEqual(waitingOn([user, wait], agents.slice(2)), [], "nothing left running");
+  assert.deepEqual(waitingOn([user], agents), []);
+  assert.equal(liveVerb([user, wait]), "Waiting");
+
+  const bar = renderToStaticMarkup(<WaitingOn agents={agents.slice(0, 2)} details={() => {}} stop={() => {}} />);
+  assert.match(bar, /^<div class="waitingOn" role="status">/);
+  assert.match(bar, /Waiting on 2 subagents/);
+  assert.match(bar, /Draft the notes/, "the newest running subagent");
+  assert.match(bar, /<span class="model">Sonnet<\/span><span class="what truncate" title="Draft the notes">Draft the notes<\/span>/,
+    "the model working is named first");
+  assert.match(bar, />Details<\/button>/);
+  assert.match(bar, />Stop<\/button>/);
+  assert.match(renderToStaticMarkup(<WaitingOn agents={agents.slice(0, 1)} details={() => {}} stop={() => {}} />), /Waiting on 1 subagent</);
+
+  const steps = renderToStaticMarkup(
+    <Steps rows={["Read  a.ts", "Waited for a thread"]} seconds={3} active
+      waiting={<WaitingOn agents={agents.slice(0, 2)} details={() => {}} stop={() => {}} />} />,
+  );
+  assert.match(steps, /Waiting on 2 subagents/);
+  assert.doesNotMatch(steps, /Thinking/);
+  assert.match(steps, /Read/);
+});
+
+test("a long prompt keeps all its words under a fade instead of a hard cut", () => {
+  const body = Array.from({ length: 20 }, (_, i) => "line " + i).join("\n");
+  const html = renderToStaticMarkup(<Message text={body} user />);
+  assert.match(html, /^<div class="prompt" data-fold="closed">/);
+  assert.match(html, /line 19/);
+  assert.doesNotMatch(html, /\u2026/);
+  assert.match(html, /Show more/);
+  assert.match(block('.prompt[data-fold="closed"]'), /\n\s*--fade: 2lh;/, "the last two lines fade");
+  assert.match(block(".prompt[data-fold] > .promptText"), /mask-image: linear-gradient\(black calc\(100% - var\(--fade\)\), transparent\)/);
+  assert.match(html, /<div class="promptText">line 0\n/, "the button sits outside the fade");
+  assert.match(block(".prompt[data-fold]"), /transition:[^;]*--fade var\(--t-fold\) var\(--soft\)/);
+  assert.match(css, /@property --fade \{/);
+  assert.doesNotMatch(renderToStaticMarkup(<Message text="short" user />), /data-fold/);
+});
+
+test("a long command never runs past the column, and agent control lines never show", () => {
+  // The fold is a grid: its row and its column both shrink below their content, so a step's ellipsis can work.
+  assert.match(block(".steps .fold"), /\n\s*grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(block(".steps .fold > *"), /\n\s*min-width: 0;/);
+  assert.match(block(".steps .what"), /\n\s*text-overflow: ellipsis;/);
+  const turn = [
+    { id: 0, role: "user", kind: "text", body: "go" },
+    { id: 1, role: "assistant", kind: "text", body: '::browser-complete{title="Launch notes"}' },
+    stepRow(2, { kind: "term", label: "Ran", target: "/bin/bash -lc \"" + "x".repeat(400) + "\"" }),
+    { id: 3, role: "assistant", kind: "text", body: 'All set.\n::browser-complete{title="Launch notes"}\n' },
+  ];
+  const { log, reply } = workLog(turn, "");
+  assert.equal(log.length, 1, "a said line that is only a control line is dropped");
+  assert.deepEqual(reply.map((r) => r.trim()), ["All set."]);
+  assert.doesNotMatch(renderToStaticMarkup(<Log rows={[{ text: 'Checked it.\n::browser-complete{title="x"}', said: true }]} />), /browser-complete/);
+});
+
+test("each live state has its own glyph: thinking waves, searching scans, working orbits, waiting pings", () => {
+  const kind = (node: React.ReactNode) => renderToStaticMarkup(<>{node}</>).match(/class="spin ([\w-]+)"/)?.[1];
+  const glyphs = ["Thinking", "Searching", "Running", "Writing", "Waiting"].map((verb) => kind(liveGlyph(verb)));
+  assert.deepEqual(glyphs, ["wave", "dots", "spn-ring", "spn-ring", "ping"]);
+  assert.match(renderToStaticMarkup(<Working verb="Waiting" />), /class="spin ping"/);
+  assert.match(renderToStaticMarkup(<Working verb="Thinking" />), /class="spin wave"/);
+  const bar = renderToStaticMarkup(<WaitingOn agents={[{ id: "1", title: "Docs", running: true }]} details={() => {}} stop={() => {}} />);
+  assert.match(bar, /class="spin ping"/, "waiting on subagents is not the working ring");
+  assert.doesNotMatch(bar, /shimmer/, "waiting is calm: no sweep");
+  assert.match(renderToStaticMarkup(<Steps rows={["Waited for a thread"]} seconds={1} active />), /class="spin ping"/);
+  assert.match(renderToStaticMarkup(<Steps rows={["Ran  ls"]} seconds={1} active />), /class="spin spn-ring"/);
 });

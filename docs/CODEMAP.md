@@ -252,6 +252,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-mcp/src/local.rs` | in-process harness: approvals to a callback, delegation through seq-providers, memory in the core store |
 | `crates/seq-mcp/src/plugins.rs` | preview, install, upgrade, roll back and uninstall a plugin folder: sha256-checked files copied under the data dir, registered as a stdio connector |
 | `crates/seq-mcp/src/repo.rs` | the `repo` tool's answers: the project's commands file and the touched plan for changed paths |
+| `crates/seq-mcp/src/research.rs` | deferred tool schemas and name checks for Parallax investigations, replay and Witness verification |
 | `crates/seq-mcp/src/socket.rs` | line-JSON socket between seqd mcp (spawned by an agent) and the process that owns the harness |
 | `crates/seq-mcp/src/thread.rs` | the `sequence` MCP server (seqd mcp thread): thread_read, thread_post, thread_child over stdio for one thread and Pilot |
 

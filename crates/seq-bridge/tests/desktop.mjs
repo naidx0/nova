@@ -514,6 +514,36 @@ test("channel roster keeps pending invitations separate from joined Pilots", asy
   );
 });
 
+test("research catalog, install, toggle and verification cross the desktop bridge", async (t) => {
+  const { call, project } = await session(t);
+  const dir = "deep-research";
+  const skill = (await call("skills", { project })).find((s) => s.dir === dir);
+  assert.equal(skill.scope, "sequence");
+  const spec = { project, scope: "user", dir };
+  assert.equal((await call("skills_import", { ...spec, source: "sequence" })).enabled, true);
+  for (const enabled of [false, true]) {
+    await call("skill_set_enabled", { ...spec, enabled });
+    const copy = (await call("skills", { project })).find((s) => s.dir === dir && s.scope === "user");
+    assert.equal(copy.enabled, enabled);
+  }
+  const { catalog } = await call("tools");
+  const local = catalog.find((r) => r.known.id === "local-firecrawl");
+  assert.equal(local.known.auth, "local");
+  assert.equal(local.known.url, "http://127.0.0.1:3000/mcp");
+  assert.equal(local.state, "available");
+  const witness = await call("witness_distinguish", { cases: [[0, 1, true, false]] });
+  const probe = await call("witness_choose", { witness, choice: "right", when: "test", preserve: [], within_ms: 5 });
+  const verify = { probe, out: false, before: {}, after: {}, elapsed_ms: 5 };
+  assert.equal(await call("witness_verify", verify), true);
+  assert.equal(await call("witness_verify", { ...verify, elapsed_ms: 6 }), false);
+  const snapshot = (code) => ({ argv: [process.execPath, "-e", "process.exit(" + code + ")"] });
+  const brief = await call("parallax_investigate", { working: snapshot(0), broken: snapshot(1), budget: 8 });
+  assert.equal(brief.working.code, 0);
+  assert.equal(brief.broken.code, 1);
+  assert.equal(await call("parallax_replay", brief.probe), false);
+  await assert.rejects(call("witness_verify", brief.probe));
+});
+
 test("every desktop IPC method has a TypeScript contract and a Rust handler", () => {
   const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
   const handlers = (code) =>

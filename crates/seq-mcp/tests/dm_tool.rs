@@ -168,6 +168,7 @@ fn everything(dm: bool) -> Caps {
         team: true,
         brain: true,
         corpus: true,
+        research: true,
         read_only: false,
     }
 }
