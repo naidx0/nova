@@ -1107,7 +1107,8 @@ try {
   assert.deepEqual(readFileSync(path.startsWith('"') ? JSON.parse(path) : path), bytes);
   await page.locator(".transcript article").nth(replies).waitFor();
   await page.locator(".working").waitFor({ state: "detached" });
-  // A turn a usage limit stops: the card over the composer with its reset, then its answers. Continuity under Usage.
+  // A turn a usage limit stops: the card over the composer with its reset, then its answers. Continuity is in Settings,
+  // not under Usage's limits.
   await click("Threads");
   await page.locator(".threadRow .threadLink").first().click();
   await page.locator("textarea").fill("USAGE LIMIT");
@@ -1124,9 +1125,14 @@ try {
   await hold.waitFor({ state: "detached" });
   await click("Usage");
   await page.locator(".usagePop .usageOpen").click();
-  await page.locator(".continuity").scrollIntoViewIfNeeded();
-  assert.match(await page.locator(".continuity").innerText(), /Never rotates between accounts of the same provider/);
+  await page.locator(".usage").waitFor();
+  assert.equal(await page.locator(".usage .continuity").count(), 0, "Continuity is not under Usage");
+  await click("Settings");
+  await page.locator(".sheet nav").getByRole("button", { name: "Providers", exact: true }).click();
+  await page.locator(".sheet .continuity").scrollIntoViewIfNeeded();
+  assert.match(await page.locator(".sheet .continuity").innerText(), /Never rotates between accounts of the same provider/);
   await snap("continuity");
+  await click("Close settings");
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {

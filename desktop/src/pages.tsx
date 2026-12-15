@@ -765,7 +765,10 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
   );
   const now = Date.now();
   const [all, expand] = useState("");
-  if (!limits.length)
+  // Only providers that report a limit, now or before their last reset: one that never says leaves no card.
+  const reported = (a: Data) => ((a.windows || [a.session, a.weekly].filter(Boolean)) as Data[]).length > 0;
+  const shown = limits.filter(reported);
+  if (!shown.length)
     return (
       <section className="group limitEmpty">
         <div className="line">
@@ -781,15 +784,14 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
     <>
       {account}
       <div className="limitGrid">
-        {limits.map((a) => {
+        {shown.map((a) => {
           const key = a.provider + "/" + a.account_id;
           const windows = windowsOf(a).sort((x, y) => y.used_pct - x.used_pct);
-          const raw = (a.windows || [a.session, a.weekly].filter(Boolean)) as Data[];
           // Keep comparable windows in the same column even when a different one is closest to its limit.
           const slots = ["Session", "Weekly"].map((name) => windows.find((w) => w.label === name));
-          const aligned = limits.length > 1 && slots.some(Boolean);
+          const aligned = shown.length > 1 && slots.some(Boolean);
           const ordered = aligned ? [...slots, ...windows.filter((w) => !slots.includes(w))] : windows;
-          const shown = all === key ? ordered : ordered.slice(0, 4);
+          const rows = all === key ? ordered : ordered.slice(0, 4);
           return (
             <section className="limitCard" key={key}>
               <div className="limitHead">
@@ -797,7 +799,7 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
                 <span className="muted truncate">{a.account_label}</span>
                 {a.plan && <Badge>{a.plan}</Badge>}
               </div>
-              {shown.map((w, i) => w ? (
+              {rows.map((w, i) => w ? (
                 <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} />
               ) : (
                 <div key={i} className="um limitMuted"><span>{i ? "Weekly" : "Session"}</span>Not reported</div>
@@ -809,13 +811,7 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
                 </button>
               )}
               {!windows.length && (
-                <p className="limitMuted">
-                  {a.state?.state === "unknown"
-                    ? label(a.provider) + " did not report plan limits."
-                    : raw.length
-                      ? "Reset since the last reading. The next one shows here."
-                      : label(a.provider) + " reports no plan limits for this account."}
-                </p>
+                <p className="limitMuted">Reset since the last reading. The next one shows here.</p>
               )}
               {a.state?.observed_at && (
                 <small className="limitStamp">
@@ -831,7 +827,7 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
 }
 
 type ContinuityPrefs = Pick<Prefs, "auto_resume_on_reset" | "auto_failover" | "failover_order">;
-/** Continuity, in Settings > Providers and Usage > Limits: what happens when a provider's plan runs out mid-turn. Failover is opt-in and goes
+/** Continuity, in Settings > Providers: what happens when a provider's plan runs out mid-turn. Failover is opt-in and goes
  * only to another provider the person signed in to, never to a second account of the same one. */
 export function ContinuityView({
   prefs,
@@ -871,15 +867,6 @@ export function ContinuityView({
     </section>
   );
 }
-function Continuity({ providers }: { providers: string[] }) {
-  const [rev, bump] = useState(0);
-  const prefs = useQuery<ContinuityPrefs>("settings", {}, rev);
-  if (!prefs.data) return null;
-  return (
-    <ContinuityView prefs={prefs.data} providers={providers}
-      save={(patch) => void rpc("settings.save", { patch }).then(() => bump((n) => n + 1))} />
-  );
-}
 
 export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }) {
   const [days, pick] = useState(7);
@@ -913,10 +900,7 @@ export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }
         </div>
       </div>
       {tab === "Limits" ? (
-        <>
-          <Limits limits={limits} refresh={refresh} />
-          <Continuity providers={[...new Set(limits.map((a) => a.provider as string))]} />
-        </>
+        <Limits limits={limits} refresh={refresh} />
       ) : (
         <>
           <UsageTop view={view} />
@@ -5112,7 +5096,7 @@ export function Settings({
               hide={(hidden) => save({ hidden })}
             />
           )}
-          {/* Failover is between providers, so it is set where they are, as well as beside their limits in Usage. */}
+          {/* Failover is between providers, so it is set where they are. */}
           {tab === "Providers" && (
             <ContinuityView prefs={prefs} providers={providers.map((p) => p.id)} save={save} />
           )}
