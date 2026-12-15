@@ -859,7 +859,6 @@ header .chTile {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 248px;
   width: min(760px, 94vw);
-  max-height: min(700px, 92vh);
   padding: 0;
   overflow: hidden;
 }
@@ -870,10 +869,6 @@ header .chTile {
 }
 .dialog .pilotAccess {
   margin: 6px 0;
-}
-.pilotSheet .dialogFoot {
-  margin-top: 16px;
-  padding-top: 12px;
 }
 .pilotLook {
   align-items: flex-start;
@@ -905,11 +900,6 @@ header .chTile {
 .effortControl h4 {
   justify-content: space-between;
   margin-bottom: 12px;
-}
-.sheetMain {
-  min-width: 0;
-  padding: 24px 28px;
-  overflow: auto;
 }
 .pilotPreview {
   display: flex;

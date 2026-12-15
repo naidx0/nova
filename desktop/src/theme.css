@@ -3810,19 +3810,34 @@ button.filehead .stats,
   gap: 9px;
   padding: 7px;
 }
-/* Keep the actions in reach when the full editor needs to scroll. */
+/* Bound the grid row so the fields scroll independently of the actions and preview. */
 :root .dialog.pilotSheet {
+  grid-template-rows: minmax(0, 1fr);
   max-height: 92vh;
 }
-.pilotSheet .sheetMain {
-  padding-bottom: 0;
-  scroll-padding-bottom: 72px;
+.pilotEditor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.sheetMain {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px 28px 10px;
 }
 .pilotSheet .dialogFoot {
-  position: sticky;
-  bottom: 0;
-  padding-bottom: 20px;
-  background: var(--bg);
+  flex: none;
+  margin: 0 28px;
+  padding: 12px 0 20px;
+}
+.pilotSheet .pilotPreview {
+  min-height: 0;
+  overflow-y: auto;
+}
+.pilotPreview > * {
+  flex-shrink: 0;
 }
 .pilotFolder {
   display: flex;

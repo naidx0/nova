@@ -2323,101 +2323,103 @@ function PilotSheet({
         aria-modal="true"
         onSubmit={submit}
       >
-        <div className="sheetMain">
-          <div className="line">
-            <h2>{editing ? "Edit " + pilot!.name : "New Pilot"}</h2>
-            <button type="button" title="Close" disabled={busy} onClick={() => form("")}>
-              <X />
-            </button>
-          </div>
-          {!editing && (
-            <ol className="stepper" aria-label={"Step " + (step + 1) + " of 3"}>
-              {steps.map((t, i) => (
-                <li key={t} aria-current={i === step ? "step" : undefined} data-done={i < step || undefined}>
-                  {t}
-                </li>
-              ))}
-            </ol>
-          )}
-          {shows(0) && (
-            <fieldset className="sheetStep">
-              <legend>Name it</legend>
-              <input
-                autoFocus
-                required
-                maxLength={32}
-                aria-label="Pilot name"
-                placeholder="Scout"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-              <small className="muted">
-                {handle
-                  ? "People call it @" + handle + " in any channel."
-                  : "One word reads best: people call a Pilot by its first word."}
-              </small>
-              <PilotLook id={handle || "pilot"} mark={mark} change={customizeMark} />
-            </fieldset>
-          )}
-          {shows(1) && (
-            <fieldset className="sheetStep">
-              <legend>Give it a job</legend>
-              <small className="muted">Describe its identity, scope and when to ask for help.</small>
-              <div className="chips" role="group" aria-label="Role presets">
-                {roles.map((r) => (
-                  <button
-                    type="button"
-                    key={r.name}
-                    aria-pressed={role === r.role}
-                    title={r.role}
-                    onClick={() => {
-                      setRole(r.role);
-                      if (!name.trim()) setName(r.name);
-                    }}
-                  >
-                    {r.name}
-                  </button>
+        <div className="pilotEditor">
+          <div className="sheetMain" key={step}>
+            <div className="line">
+              <h2>{editing ? "Edit " + pilot!.name : "New Pilot"}</h2>
+              <button type="button" title="Close" disabled={busy} onClick={() => form("")}>
+                <X />
+              </button>
+            </div>
+            {!editing && (
+              <ol className="stepper" aria-label={"Step " + (step + 1) + " of 3"}>
+                {steps.map((t, i) => (
+                  <li key={t} aria-current={i === step ? "step" : undefined} data-done={i < step || undefined}>
+                    {t}
+                  </li>
                 ))}
-              </div>
-              <textarea
-                autoFocus={!editing}
-                rows={editing ? 4 : 6}
-                maxLength={2000}
-                aria-label="Identity and scope"
-                placeholder="Reviews diffs and flags real bugs to fix"
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-              />
-              {role.length >= 1800 && <small className="muted roleCount">{role.length} of 2000</small>}
-            </fieldset>
-          )}
-          {shows(2) && (
-            <fieldset className="sheetStep">
-              <legend>Pick its model</legend>
-              <div className="flex items-center gap-2 flex-wrap">
-                {seat ? (
-                  <ModelEffort provider={seat} providers={available} model={current?.id} effort={level}
-                    change={(pick, p) => choose({ ...pick, agent: p.id })} disabled={busy} />
-                ) : <small>Connect a provider on this computer to choose a model.</small>}
-              </div>
-              {pilot && <>
-                <label className="pilotAccess">Pilot access
-                  <SelectPill label="Pilot access" value={permission} onChange={allow}
-                    options={accessOptions.filter(o => o.value || !(pilot as Data).permission)} />
-                </label>
-                {permission === "full_autonomy" && permission !== (pilot as Data).permission &&
-                  <small>Runs without asking and removes tool limits.</small>}
-                {!(pilot as Data).device && (
-                  <PilotFolder pilot={pilot} draft={folder} change={bind} />
-                )}
-              </>}
-            </fieldset>
-          )}
-          {error && (
-            <p role="alert" className="red">
-              {error}
-            </p>
-          )}
+              </ol>
+            )}
+            {shows(0) && (
+              <fieldset className="sheetStep">
+                <legend>Name it</legend>
+                <input
+                  autoFocus
+                  required
+                  maxLength={32}
+                  aria-label="Pilot name"
+                  placeholder="Scout"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+                <small className="muted">
+                  {handle
+                    ? "People call it @" + handle + " in any channel."
+                    : "One word reads best: people call a Pilot by its first word."}
+                </small>
+                <PilotLook id={handle || "pilot"} mark={mark} change={customizeMark} />
+              </fieldset>
+            )}
+            {shows(1) && (
+              <fieldset className="sheetStep">
+                <legend>Give it a job</legend>
+                <small className="muted">Describe its identity, scope and when to ask for help.</small>
+                <div className="chips" role="group" aria-label="Role presets">
+                  {roles.map((r) => (
+                    <button
+                      type="button"
+                      key={r.name}
+                      aria-pressed={role === r.role}
+                      title={r.role}
+                      onClick={() => {
+                        setRole(r.role);
+                        if (!name.trim()) setName(r.name);
+                      }}
+                    >
+                      {r.name}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  autoFocus={!editing}
+                  rows={editing ? 4 : 6}
+                  maxLength={2000}
+                  aria-label="Identity and scope"
+                  placeholder="Reviews diffs and flags real bugs to fix"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                />
+                {role.length >= 1800 && <small className="muted roleCount">{role.length} of 2000</small>}
+              </fieldset>
+            )}
+            {shows(2) && (
+              <fieldset className="sheetStep">
+                <legend>Pick its model</legend>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {seat ? (
+                    <ModelEffort provider={seat} providers={available} model={current?.id} effort={level}
+                      change={(pick, p) => choose({ ...pick, agent: p.id })} disabled={busy} />
+                  ) : <small>Connect a provider on this computer to choose a model.</small>}
+                </div>
+                {pilot && <>
+                  <label className="pilotAccess">Pilot access
+                    <SelectPill label="Pilot access" value={permission} onChange={allow}
+                      options={accessOptions.filter(o => o.value || !(pilot as Data).permission)} />
+                  </label>
+                  {permission === "full_autonomy" && permission !== (pilot as Data).permission &&
+                    <small>Runs without asking and removes tool limits.</small>}
+                  {!(pilot as Data).device && (
+                    <PilotFolder pilot={pilot} draft={folder} change={bind} />
+                  )}
+                </>}
+              </fieldset>
+            )}
+            {error && (
+              <p role="alert" className="red">
+                {error}
+              </p>
+            )}
+          </div>
           <div className="dialogFoot">
             <button type="button" disabled={busy} onClick={() => (step && !editing ? next(step - 1) : form(""))}>
               {step && !editing ? "Back" : "Cancel"}
