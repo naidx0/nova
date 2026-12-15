@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { label, reason, rpc, useQuery } from "./api";
 import { Clock } from "./icons";
 
@@ -14,6 +14,7 @@ export type LimitHold = {
 /** "Resets in 1h 14m": whole minutes, rounded up, so it never says 0 while there is time left. Past a week, the date,
  * as the Usage page says it. */
 export function resetsIn(at: number, now: number) {
+  if (at <= now) return "Limit reset";
   if (at - now > 7 * 86_400_000)
     return "Resets " + new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const mins = Math.max(1, Math.ceil((at - now) / 60_000));
@@ -22,6 +23,13 @@ export function resetsIn(at: number, now: number) {
     m = mins % 60;
   const parts = d ? [d + "d", h && h + "h"] : h ? [h + "h", m && m + "m"] : [m + "m"];
   return "Resets in " + parts.filter(Boolean).join(" ");
+}
+
+/** How long until [`resetsIn`] says something else: to the next whole minute, the reset itself last; `undefined` once
+ * it has passed. */
+export function untilChange(at: number, now: number) {
+  const left = at - now;
+  return left > 0 ? left % 60_000 || 60_000 : undefined;
 }
 
 /** The layer that comes out of the top of the chatbox while a usage limit holds the thread: which provider, when it resets, whether the turn
@@ -34,6 +42,7 @@ export function LimitCard({
   onAuto,
   onSwitch,
   onDismiss,
+  onExpire,
 }: {
   hold: LimitHold;
   targets: string[];
@@ -42,14 +51,20 @@ export function LimitCard({
   onAuto: (on: boolean) => void;
   onSwitch: (to: string) => void;
   onDismiss: () => void;
+  onExpire?: () => void;
 }) {
   const [tick, setTick] = useState(() => Date.now());
-  // Wakes when the minute it shows runs out, never in between.
+  const expire = useRef(onExpire);
+  expire.current = onExpire;
+  // Wakes when the minute it shows runs out, never in between; at the reset, once, the thread reads again.
   useEffect(() => {
     if (fixed !== undefined) return;
-    const left = hold.resets_at_ms - tick;
-    if (left <= 0) return;
-    const id = window.setTimeout(() => setTick(Date.now()), left % 60_000 || 60_000);
+    const wait = untilChange(hold.resets_at_ms, tick);
+    if (wait === undefined) {
+      expire.current?.();
+      return;
+    }
+    const id = window.setTimeout(() => setTick(Date.now()), wait);
     return () => window.clearTimeout(id);
   }, [fixed, tick, hold.resets_at_ms]);
   const now = fixed ?? tick;
@@ -123,6 +138,7 @@ export function ThreadLimit({
       onAuto={(on) => act(rpc("thread_auto_resume", { thread_id, on }))}
       onSwitch={(to) => act(rpc("thread_limit_switch", { thread_id, to }))}
       onDismiss={() => dismiss(key)}
+      onExpire={refresh}
     />
   );
 }
