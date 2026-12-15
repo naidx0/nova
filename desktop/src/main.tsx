@@ -97,8 +97,8 @@ import { Bot, ChannelTile, PilotModel, pages, center, customize, rank, useScore,
 const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
 const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
-// The limit card loads only when a usage limit holds the open thread.
-const ThreadLimit = lazy(() => import("./limit_card").then((m) => ({ default: m.ThreadLimit })));
+// The limit card loads with the pages, only when a usage limit holds the open thread.
+const ThreadLimit = lazy(loadPages);
 import {
   Message,
   Visual,
@@ -2555,9 +2555,9 @@ function App() {
                     ))}
                   </div>
                 )}
-                {thread && detail.data?.detail.limit && (
+                {detail.data?.detail.limit && (
                   <Suspense fallback={null}>
-                    <ThreadLimit thread={thread} hold={detail.data.detail.limit} refresh={refresh} report={report} />
+                    <ThreadLimit thread={thread!} hold={detail.data.detail.limit} refresh={refresh} report={report} />
                   </Suspense>
                 )}
                 <div className="composer"

@@ -91,6 +91,8 @@ import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes } from
 import { asTokens, asUsd, Figure, PlanWindow, Waffle, windowsOf, type Format } from "./quota";
 import "./pages_v2.css";
 import previewFrame from "./preview_frame.json";
+// The pages chunk's default is the limit card, which the thread view loads with them only when a limit holds a thread.
+export { ThreadLimit as default } from "./limit_card";
 function modelName(id: string) {
   return id
     .replace(/ \(default\)$/i, "")
