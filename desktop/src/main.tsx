@@ -107,6 +107,7 @@ import {
   Steps,
   WaitingOn,
   waitingOn,
+  ArtifactChip,
   artifactsByTurn,
   chipLabel,
   liveVerb,
@@ -894,10 +895,11 @@ function Transcript({
               ])}
               {visuals.filter((v) => v.at >= reply.length).map((v) => <Visual key={v.key} data={v.data} />)}
               {chips.get(first.id)?.map((a, _, turnChips) => (
-                <button
+                <ArtifactChip
                   key={a.id}
-                  className="artifactChip"
-                  onClick={async () => {
+                  artifact={a}
+                  label={chipLabel(a, turnChips)}
+                  onOpen={async () => {
                     const content = await call("artifact", { id: a.id });
                     open(
                       a.kind === "html" || a.language === "html" || a.path.endsWith(".html")
@@ -905,9 +907,7 @@ function Transcript({
                         : { tool: "Preview", name: a.title || a.path, markdown: content },
                     );
                   }}
-                >
-                  {chipLabel(a, turnChips)}
-                </button>
+                />
               ))}
             </section>
           );

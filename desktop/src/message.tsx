@@ -3,6 +3,7 @@ import type { Data, TurnArtifact } from "./api";
 import { inlineWidget, reasons, type InlineV1 } from "./inline_ui";
 import {
   AlertCircle,
+  Artifact,
   Brain,
   CheckCircle,
   Clock,
@@ -13,8 +14,10 @@ import {
   Shimmer,
   ChevronRight,
   FileCode2,
+  FolderOpen,
   Globe,
   MessageSquare,
+  ImageGlyph,
   Search,
   Sliders,
   SquarePen,
@@ -668,6 +671,30 @@ export function chipLabel(a: TurnArtifact, turn: TurnArtifact[]) {
   const label = a.title || a.path;
   const shared = turn.some((b) => b !== a && (b.title || b.path) === label);
   return shared && a.path ? a.path.split(/[\\/]/).at(-1)! : label;
+}
+// A launcher's glyph says what opening it shows: a folder, a web page, a picture or drawing, code, else a document.
+const PICTURE = /\.(svg|png|jpe?g|gif|webp|avif)$/i;
+const CODE = /\.(m?[jt]sx?|rs|py|json|css|go|rb|java|kt|swift|c|h|cpp|sh|toml|ya?ml|diff|patch)$/i;
+export function artifactGlyph(a: TurnArtifact) {
+  const kinds = [a.kind, a.language].map((k) => (k || "").toLowerCase());
+  const is = (...names: string[]) => names.some((n) => kinds.includes(n));
+  const path = a.path || "";
+  if (is("folder", "dir", "directory") || /[\\/]$/.test(path)) return FolderOpen;
+  if (is("html", "htm", "page") || /\.html?$/i.test(path)) return Globe;
+  if (is("svg", "image", "drawing", "diagram", "canvas") || PICTURE.test(path)) return ImageGlyph;
+  // A language names code by its extension (json, ts, rs) or its name.
+  if (is("code", "diff", "patch", "javascript", "typescript", "rust", "python") || CODE.test(path) || CODE.test("." + kinds[1]))
+    return FileCode2;
+  return Artifact;
+}
+export function ArtifactChip({ artifact, label, onOpen }: { artifact: TurnArtifact; label: string; onOpen: () => void }) {
+  const Glyph = artifactGlyph(artifact);
+  return (
+    <button className="artifactChip" onClick={onOpen}>
+      <Glyph />
+      {label}
+    </button>
+  );
 }
 // What the turn is doing now, from its newest row: writing its reply, thinking, or the step it is on.
 export function liveVerb(turn: Data[]) {

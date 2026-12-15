@@ -2276,8 +2276,8 @@ article :not(pre) > code {
   width: 14px;
   height: 14px;
 }
-/* What a turn made opens from a card, as the site's actions: an opaque fill, no border, 4px corners, no glyph, its
-   title centred in generous padding. Approvals, the files card and the waiting line share the surface. */
+/* What a turn made opens from a card, as the site's actions: an opaque fill, no border, 4px corners, its kind's glyph
+   and its title centred in generous padding. Approvals, the files card and the waiting line share the surface. */
 .artifactChip {
   display: inline-flex;
   align-items: center;
@@ -2296,6 +2296,19 @@ article :not(pre) > code {
 }
 .artifactChip:hover {
   background: var(--s2);
+}
+.artifactChip > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--t2);
+}
+/* The launchers sit close under the reply: its own bottom padding and its last block's margin stacked 28px. */
+article:has(+ .artifactChip) {
+  padding-bottom: 12px;
+}
+article:has(+ .artifactChip) > :last-child {
+  margin-bottom: 0;
 }
 /* An artifact as a card: the top half is a miniature of the page at half
    scale, fading into the card's own surface; the bottom half names it. */

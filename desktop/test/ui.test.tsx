@@ -818,6 +818,50 @@ test("what the agent says between its steps reads inside the work log, and only 
   assert.match(block(".steps .said"), /color: var\(--t2\)/);
 });
 
+test("each artifact launcher wears its kind's glyph before its title, and sits close under the reply", async () => {
+  const { ArtifactChip } = await import("../src/message");
+  const icons = await import("../src/icons");
+  const a = (title: string, path: string, kind: string, language?: string) =>
+    ({ id: 1, turn_id: 5, title, path, kind, ...(language ? { language } : {}) });
+  const glyph = (Icon: React.ComponentType) => renderToStaticMarkup(<Icon />);
+  const cases: [ReturnType<typeof a>, React.ComponentType, string][] = [
+    [a("Micro-drone RL starter brief", "brief.html", "html"), icons.Globe, "an HTML file"],
+    [a("Landing", "", "page"), icons.Globe, "a page"],
+    [a("Landing", "site/index.htm", "file"), icons.Globe, "an .htm path"],
+    [a("Flow", "flow.svg", "svg"), icons.ImageGlyph, "an SVG"],
+    [a("Shot", "shots/home.PNG", "file"), icons.ImageGlyph, "a picture by its path"],
+    [a("Map", "", "diagram"), icons.ImageGlyph, "a diagram"],
+    [a("Board", "", "canvas"), icons.ImageGlyph, "a canvas"],
+    [a("Output", "out/", "file"), icons.FolderOpen, "a folder by its trailing slash"],
+    [a("Output", "out", "folder"), icons.FolderOpen, "a folder"],
+    [a("Patch", "fix.diff", "diff"), icons.FileCode2, "a diff"],
+    [a("Script", "train.py", "file"), icons.FileCode2, "a script"],
+    [a("Config", "", "file", "json"), icons.FileCode2, "JSON by its language"],
+    [a("Notes", "notes.md", "markdown"), icons.Artifact, "Markdown"],
+    [a("Brief", "", "blocks"), icons.Artifact, "a block document"],
+    [a("Paper", "paper.pdf", "file"), icons.Artifact, "a PDF"],
+    [a("Something", "", ""), icons.Artifact, "anything else"],
+  ];
+  const all = [icons.Globe, icons.ImageGlyph, icons.FolderOpen, icons.FileCode2, icons.Artifact].map(glyph);
+  for (const [item, Icon, why] of cases) {
+    const html = renderToStaticMarkup(<ArtifactChip artifact={item} label={item.title} onOpen={() => {}} />);
+    assert.ok(html.startsWith('<button class="artifactChip">' + glyph(Icon)), why + ": " + html);
+    assert.ok(html.endsWith(item.title + "</button>"), why + " keeps its title");
+    assert.equal(all.filter((g) => html.includes(g)).length, 1, why + " wears one glyph");
+  }
+  // The glyph is the text's colour at a glyph's size; the card stays flat and square (the test below).
+  const svg = rule(".artifactChip > svg");
+  assert.match(svg, /\n\s*width: 16px;\n\s*height: 16px;/);
+  assert.match(svg, /\n\s*flex: none;/);
+  assert.match(svg, /\n\s*color: var\(--t2\);/);
+  // A reply's own bottom padding and its last paragraph's margin stacked 28px above the launchers; above a launcher the
+  // reply keeps 12px.
+  const above = rule("article:has(+ .artifactChip)");
+  assert.match(above, /\n\s*padding-bottom: 12px;/);
+  assert.match(rule("article:has(+ .artifactChip) > :last-child"), /\n\s*margin-bottom: 0;/);
+  assert.doesNotMatch(css, /\u00b7/, "no middle dots");
+});
+
 test("a code file a turn edited makes no chip: Files changed already lists it, so only pages and docs do", async () => {
   const { artifactsByTurn } = await import("../src/message");
   const a = (id: number, title: string, path: string, kind: string) => ({ id, turn_id: 5, title, path, kind });
@@ -902,7 +946,7 @@ test("artifact launchers, approvals, the files card and the waiting line are fla
   }
   assert.match(rule(".artifactChip"), /\n\s*padding: 10px 16px;/);
   assert.match(rule(".artifactChip:hover"), /\n\s*background: var\(--s2\);/);
-  // Pop-ups wear no coloured side bar, and a launcher no clip glyph: the title is enough.
+  // Pop-ups wear no coloured side bar, and a launcher no clip glyph: it wears its kind's glyph (the test above).
   assert.doesNotMatch(css, /inset 2px 0 0 var\(--plan\)/);
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(main, /Paperclip/);
