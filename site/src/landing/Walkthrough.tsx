@@ -1,31 +1,31 @@
 import { Benchmark } from './Benchmark';
-import { useState } from 'react';
+import { useScene } from './motion';
 import { Icon } from '@/brand/Icon';
 import { Kite } from './Kite';
 
 const views = [
-  ['thread', 'Threads', 'Ask Astra to plot walking distance. The chart appears right in the conversation, beside the changes that produced it.'],
-  ['changes', 'Changes', 'Inspect the patch beside the prompt. Kite now loses points when a planted foot slides, while a foot in the air can swing freely.'],
-  ['overview', 'Overview', 'Check the branch, the computer running the task, and every file Astra touched without leaving the thread.'],
+  ['thread', 'Threads', 'Follow Astra’s training run. The chart in the thread shows how often Kite lands in each batch of 100 test flights.'],
+  ['changes', 'Changes', 'Read the patch beside the conversation. The reward now requires contact with the pad and a gentle descent.'],
+  ['overview', 'Overview', 'Check the branch, changed files and remaining plan capacity before starting another run.'],
 ] as const;
 
 function Workspace({ mode }: { mode: string }) {
-  const [view, select] = useState(0);
+  const { ref, step: view, select } = useScene<HTMLElement>(views.length, 3000, 0);
   const [file, title, description] = views[view];
   return (
     <section className="chapter studio" aria-label="Desktop preview">
       <div className="narration">
-        <code>kite/gait</code>
-        <h2>See what changed.</h2>
+        <code>kite/flight</code>
+        <h2>From prompt to patch.</h2>
         <div role="group" aria-label="Workspace view" className="selector">
           {views.map(([key, label], index) => (
             <button key={key} type="button" aria-pressed={index === view} onClick={() => select(index)}>{label}</button>
           ))}
         </div>
-        <p aria-live="polite">{description}</p>
+        <p>{description}</p>
       </div>
-      <figure data-view={file}>
-        <img key={file} width="1695" height="1410" src={`/desktop/${file}-${mode}.webp`} alt={`Nova desktop showing Kite in ${title}`} />
+      <figure ref={ref} data-step={view} data-view={file}>
+        <img key={file} width="1130" height="900" src={`/desktop/${file}-${mode}.webp`} alt={`Nova desktop showing Kite in ${title}`} />
         <figcaption>{title}</figcaption>
       </figure>
     </section>
@@ -33,26 +33,26 @@ function Workspace({ mode }: { mode: string }) {
 }
 
 function Brain() {
+  const { ref, step } = useScene<HTMLDivElement>(3);
+  const notes = ['Kite earns points for hovering above the pad.', 'The reward changed. Check the old observation against the patch.', 'Touchdown now requires pad contact and a descent below 0.2 m/s.'];
   return (
     <section id="brain-v2" className="chapter reverse">
       <div className="narration">
         <span>Brain</span>
         <h2>Keep the reasoning with the code.</h2>
-        <p>Kite used to slide across the floor for easy points. Brain links that observation to the reward function. When the code changes, Brain marks the note for review before the next handoff.</p>
+        <p>Kite found a shortcut. It earns points just for staying close to the pad. Brain saves that finding with the file, flags it when the code changes and gives the next agent a place to start.</p>
         <Benchmark name="brain" />
       </div>
-      <div className="memory drafting">
-        <code>src/gait/reward.ts</code>
+      <div className="memory drafting" ref={ref}>
+        <code>src/flight/reward.ts</code>
         <pre><code>{`function reward(step) {
-  const slip = step.feet
-    .filter(foot => foot.contact)
-    .reduce((sum, foot) =>
-      sum + foot.slip, 0)
-  return step.progress - 0.2 * slip
+  const stable = step.onPad &&
+    Math.abs(step.speedZ) < 0.2
+  return stable ? 1 : 0
 }`}</code></pre>
         <div className="note">
           <Icon name="file-text" />
-          <div><b>Project memory</b><p>Only count slip during ground contact. Otherwise the robot learns to shuffle.</p></div>
+          <div><b>{['Observation saved', 'Review needed', 'Ready for handoff'][step]}</b><p key={step}>{notes[step]}</p></div>
         </div>
       </div>
     </section>
@@ -60,54 +60,46 @@ function Brain() {
 }
 
 function Parallax() {
-  const [fixed, fix] = useState(false);
+  const { ref, step } = useScene<HTMLDivElement>(3, 2400);
   return (
     <section id="parallax" className="chapter">
       <div className="narration">
         <span>Parallax</span>
-        <h2>Find the change that broke the walk.</h2>
-        <p>One revision walks. The next skids. Parallax compares both runs and tests which change explains the difference. Save the failing case as a check for the next patch.</p>
-        <button type="button" className="action" onClick={() => fix(!fixed)}>
-          {fixed ? 'Reset comparison' : 'Replay with the fix'}<Icon name="arrow-right" />
-        </button>
+        <h2>Find out why Kite stopped landing.</h2>
+        <p>Give Parallax a flight that passed and one that failed. It tests groups of changes against the same flight to isolate the line that rewarded hovering.</p>
         <Benchmark name="parallax" />
       </div>
-      <div className="traces drafting" data-fixed={fixed}>
-        <code>tests/gait.test.ts</code>
-        <svg viewBox="0 0 510 218" aria-label="Distance walked by two policies over the same course" role="img">
-          {[28, 74, 120, 166].map(y => <path key={y} d={`M20 ${y}H485`} stroke="var(--border)" strokeDasharray="3 5" />)}
-          <path d="M20 184L60 171L100 158L140 131L180 125L220 98L260 93L300 68L340 60L380 45L420 38L485 18" stroke="var(--text3)" strokeWidth="2" fill="none" />
-          <g key={String(fixed)}>
-            <path pathLength="1" className="trace" d={fixed ? 'M20 184L60 171L100 158L140 131L180 119L220 104L260 90L300 77L340 62L380 48L420 32L485 12' : 'M20 184L60 171L100 158L140 131L180 133L220 148L260 139L300 160L340 154L380 171L420 174L485 168'} stroke="currentColor" strokeWidth="3" fill="none" />
-            <circle cx="485" cy={fixed ? 12 : 168} r="5" fill="currentColor" />
+      <div ref={ref} className="traces drafting" data-step={step}>
+        <code>tests/flight.test.ts</code>
+        <svg viewBox="0 0 510 248" role="img" aria-label="Height above pad. The failed flight stays airborne while the corrected flight lands.">
+          {[42, 92, 142, 192].map(y => <path key={y} d={'M20 ' + y + 'H485'} stroke="var(--border)" strokeDasharray="3 5" />)}
+          <path d="M20 42C142 42 152 146 244 146S420 140 485 141" stroke="var(--bad)" strokeDasharray="4 4" strokeWidth="2" fill="none" />
+          {step > 0 && <path d="M244 64V192" stroke="currentColor" strokeDasharray="2 4" />}
+          {step === 2 && <path pathLength="1" className="trace" d="M20 42C142 42 166 138 244 146S340 192 390 192H485" stroke="var(--ok)" strokeWidth="3" fill="none" />}
+          <g fill="currentColor">
+            <text x="20" y="24">Height above pad</text>
+            <text x="485" y="122" textAnchor="end" fill="var(--bad)">Hover</text>
+            <text x="20" y="222">Start</text>
+            <text x="485" y="222" textAnchor="end">Touchdown</text>
           </g>
-          <path d="M140 36V193" stroke="currentColor" strokeDasharray="2 4" />
-          <circle cx="140" cy="131" r="5" fill="var(--ground)" stroke="currentColor" strokeWidth="2" />
-          <text x="150" y="48" fill="currentColor">First contact</text>
-          <text x="20" y="16" fill="currentColor">Distance</text>
-          <text x="20" y="212" fill="currentColor">Start</text>
-          <text x="485" y="212" fill="currentColor" textAnchor="end">Finish</text>
         </svg>
-        <output>{fixed ? 'Passed. Foot slip stays below the limit.' : 'Failed. The back feet slide on contact.'}</output>
+        <output>{['Failed / Kite hovers above the pad', 'Found / Proximity earns points', 'Passed / Kite landed on the pad'][step]}</output>
       </div>
     </section>
   );
 }
 
 function Connect() {
-  const [done, run] = useState(false);
+  const { ref, step } = useScene<HTMLDivElement>(4, 2000);
   return (
     <section id="connect" className="chapter reverse">
       <div className="narration">
         <span>Nova Connect</span>
         <h2>Your computers, one workspace.</h2>
         <p>Write on your laptop. Send a check to a paired workstation and reconnect for the result. A warm worktree reuses compiled code so the check can finish sooner.</p>
-        <button type="button" className="action" onClick={() => run(!done)}>
-          {done ? 'Reset demo' : 'Send test to workstation'}<Icon name="arrow-right" />
-        </button>
         <Benchmark name="worktree" />
       </div>
-      <div className="network drafting" data-done={done}>
+      <div ref={ref} className="network drafting" data-step={step}>
         <svg viewBox="0 0 540 320" fill="none" stroke="currentColor" strokeWidth="1.5" role="img" aria-label="Laptop and workstation connected through Nova">
           <path d="M108 155H432M270 40V280" strokeDasharray="2 6" opacity=".5" />
           <g className="relay" strokeDasharray="1 5" opacity=".6">
@@ -130,33 +122,35 @@ function Connect() {
             <text x="105" y="213">Laptop</text><text x="435" y="213">Workstation</text>
           </g>
         </svg>
-        <output>{done ? 'Gait check passed on the workstation.' : 'Two computers paired.'}</output>
+        <output>{['Laptop / Dispatch flight tests', 'Workstation / Prepare worktree', 'Workstation / Replay 100 flights', 'Laptop / Landing check passed'][step]}</output>
       </div>
     </section>
   );
 }
 
 function Phone() {
-  const [open, read] = useState(false);
+  const { ref, step, select, playing } = useScene<HTMLDivElement>(5, 2300, 0);
+  const stages = ['View results', 'Approve build', 'Building', 'Checking', 'Build complete'];
+  const next = () => select(step === 0 ? 1 : step === 1 && !playing ? 4 : (step + 1) % stages.length);
   return (
     <section id="notify" className="chapter">
       <div className="narration">
         <span>Mobile concept</span>
-        <h2>Know when it walks.</h2>
-        <p>Imagine leaving the lab while the last run finishes. Your agent sends the result to your phone. Kite made it past the ten‑meter mark.</p>
-        <button className="action" type="button" aria-pressed={open} onClick={() => read(!open)}>
-          {open ? 'Show notification' : 'Read the update'}<Icon name="arrow-right" />
-        </button>
+        <h2>Approve the build on the way home.</h2>
+        <p>Imagine the workstation finishing while you’re out. Review the flight results on your phone, approve the build and follow the checks through to the finished simulator.</p>
       </div>
       <div className="phone-stage">
-        <div className="phone" data-open={open}>
+        <div ref={ref} className="phone" data-step={step} data-open={step > 0}>
           <div className="screen">
             <div className="island" />
             <div className="time">9:41</div>
-            <div className="alert" aria-live="polite">
+            <button className="alert" type="button" onClick={next} disabled={step === 2 || step === 3}>
               <img src="/desktop/icon-32.png" width="32" height="32" alt="Nova" />
-              <div><b>Kite</b><small>now</small><br />{open ? '12.4 meters in 2,400 episodes. No falls. The gait check passed on the workstation.' : 'Kite walked 12.4 meters. Run complete.'}</div>
-            </div>
+              <span key={step}><b>Kite</b><small>now</small><br />
+                {['Flight tests finished.', '94 of 100 landed. Build the simulator?', 'Compiling simulator…', 'Running flight checks…', 'Simulator ready to download.'][step]}
+                <strong>{stages[step]}</strong>
+              </span>
+            </button>
           </div>
         </div>
       </div>
@@ -170,9 +164,9 @@ export function Walkthrough({ mode }: { mode: string }) {
       <section id="project" className="chapter">
         <div className="narration">
           <span>Project Kite / Simulation demo</span>
-          <h2>Teach a robot to walk.</h2>
-          <p>In Nova, ask GPT‑6.3 Astra to build a four-legged robot and train it with reinforcement learning. The goal is ten meters without a fall.</p>
-          <p>Scrub through the training episodes to see how its stride changes.</p>
+          <h2>Trust Nova to tackle your hardest challenges.</h2>
+          <p>In Nova, we asked GPT‑6.3 Astra to build a reinforcement learning environment and train a neural network to land a drone on a moving pad.</p>
+          <p>Watch Kite learn to match the pad’s speed, then touch down.</p>
         </div>
         <Kite />
       </section>

@@ -27,7 +27,7 @@ const results = {
 };
 
 export function Benchmark({ name }: { name: keyof typeof results }) {
-  const { title, labels, values, unit, method, command } = results[name];
+  const { title, labels, values, unit } = results[name];
   return (
     <div className="benchmark">
       <strong>
@@ -36,27 +36,17 @@ export function Benchmark({ name }: { name: keyof typeof results }) {
           : `${Math.round(100 * (1 - values[1] / values[0]))}% ${name === 'parallax' ? 'fewer commands' : 'less time to first check'}`}
       </strong>
       <figure aria-label={title}>
-        <figcaption>{title}</figcaption>
+        <figcaption>{title} / {name === 'brain' ? 'One interrupted task' : name === 'parallax' ? '20 synthetic regressions' : 'Median of six local build pairs'}</figcaption>
         {values.map((value, i) => (
           <div className="sample" key={labels[i]}>
             <span>{labels[i]}</span>
-            {name === 'brain' ? (
-              <div className="waffle" aria-hidden="true">
-                {Array.from({ length: Math.max(...values) }, (_, n) => <i key={n} data-filled={n < value} />)}
-              </div>
-            ) : (
-              <div className="bar" aria-hidden="true"><i style={{ width: `${100 * value / Math.max(...values)}%` }} /></div>
-            )}
+            <div className="waffle" aria-hidden="true">
+              <i style={{ width: (100 * value / Math.max(...values)) + '%' }} />
+            </div>
             <data value={value}>{value}{unit}</data>
           </div>
         ))}
       </figure>
-      <details>
-        <summary>How we measured</summary>
-        <p>{method}</p>
-        <p>Apple M5, macOS 26.6.2, development build at <code>6c8705f31</code>.</p>
-        <code>{command}</code>
-      </details>
     </div>
   );
 }
