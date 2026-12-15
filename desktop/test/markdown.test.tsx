@@ -79,8 +79,8 @@ test("a unique extensionless or dot file name names its listed file too", () => 
 });
 
 test("a URI is never a file, even one the project happens to list", () => {
-  const listed = [...files, "file:src/app.ts", "mailto:app.ts", "app.ts", "x+y.z:w"];
-  for (const text of ["file:src/app.ts", "mailto:app.ts", "x+y.z:w", "app.ts:", "C:src/app.ts"])
+  const listed = [...files, "file:src/app.ts", "file:1/app.ts", "mailto:app.ts", "mailto:123@example.com", "app.ts", "x+y.z:w"];
+  for (const text of ["file:src/app.ts", "file:1/app.ts", "mailto:app.ts", "mailto:123@example.com", "x+y.z:w", "app.ts:", "C:src/app.ts"])
     assert.equal(resolveFileRef(text, listed), null, text);
   // A line after a file name is not a scheme.
   assert.deepEqual(resolveFileRef("app.ts:42", listed), { path: "app.ts", line: 42 });

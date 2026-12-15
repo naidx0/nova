@@ -21,7 +21,7 @@ function index(files: readonly string[]): Index {
 // names the one listed file that ends with it; when two do, it names neither.
 export function resolveFileRef(text: string, files: readonly string[]): FileRef | null {
   const ref = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)?$/.exec(text.trim());
-  if (!ref || /\s/.test(ref[1]) || /^[a-z][a-z\d+.-]*:(?!\d)/i.test(text.trim())) return null;
+  if (!ref || /\s/.test(ref[1]) || /^[a-z][a-z\d+.-]*:/i.test(ref[1])) return null;
   const path = ref[1].replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
   if (/^[/~]/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) return null;
   const n = Number(ref[2] ?? ref[3]);
