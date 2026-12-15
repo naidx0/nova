@@ -149,7 +149,7 @@ export function Briefing() {
     <section id="brief" className="chapter wide">
       <div className="narration">
         <h2>See your code run in the thread.</h2>
-        <p>We asked <Term name="Codex" /> to build the drone simulator from Atlas’s plan. In <Term name="Preview" /> we saw Kite earning points without touching the pad.</p>
+        <p>We asked <Term name="Codex" /> to build the drone simulator. <Term name="Preview" /> showed Kite earning points for hovering.</p>
       </div>
       <figure ref={ref} className="window coding" data-playing={playing} data-step={step}>
         <div className="coding-chat">
