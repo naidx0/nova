@@ -665,11 +665,14 @@ test('every link goes somewhere: a chapter that exists, a page that answers, or 
     const links = await page.locator('a[href]').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
     assert.ok(links.length >= 10, `the page has ${links.length} links`);
     const pages = new Set();
+    const outside = new Set();
     for (const href of new Set(links)) {
       if (href.startsWith('#')) assert.equal(await page.locator(`[id="${href.slice(1)}"]`).count(), 1, `${href} has no target`);
       else if (href.startsWith('/')) pages.add(href);
-      else assert.equal(href, REPO, `unknown outside link ${href}`);
+      else outside.add(href);
     }
+    // The free and open source statement links directly to Nova's license.
+    assert.deepEqual(outside, new Set([REPO, REPO + '/blob/main/LICENSE']));
     assert.ok(pages.has('/install') && pages.has('/join'), 'the landing links to both small pages');
     for (const p of pages) {
       const res = await fetch(site.origin + p, { redirect: 'manual' });
