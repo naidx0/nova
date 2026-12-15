@@ -124,7 +124,7 @@
 }
 .desktop .narration p { margin-top: 20px; text-wrap: pretty; font-size: clamp(16px, 1.25vw, 19px); line-height: 1.65; }
 
-.desktop .rig svg, .desktop .drafting > svg { width: 100%; height: auto; }
+.desktop .rig .telemetry svg, .desktop .drafting > svg { width: 100%; height: auto; }
 .question, .memory output {
   display: flex;
   align-items: center;

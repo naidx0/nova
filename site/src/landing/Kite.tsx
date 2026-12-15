@@ -18,14 +18,14 @@ export function Kite() {
     const clip = video.current!;
     clip.playbackRate = 1.6;
     if (!visible) clip.pause();
-    if (moving && visible) void clip.play().catch(() => { /* Poster stays visible when autoplay is blocked. */ });
+    if (!moving || !visible) return;
+    void clip.play().catch(() => { /* Poster stays visible when autoplay is blocked. */ });
     return () => clip.pause();
   }, [moving, visible]);
 
   function replay() {
     const clip = video.current!;
     clip.currentTime = 0;
-    clip.loop = moving;
     void clip.play().catch(() => { /* Keep the poster if playback is unavailable. */ });
   }
 

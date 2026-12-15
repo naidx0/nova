@@ -130,7 +130,7 @@ function Brain() {
   return (
     <section id="brain-v2" className="chapter reverse">
       <div className="narration">
-        <h2>Project memory picks up where you left off.</h2>
+        <h2>Project memory keeps decisions in reach.</h2>
         <p><Term name="Brain" /> connects decisions across <Term name="threads" />, issues and Pilots. When we came back, Nova pulled up Maya’s rule, the failed flight and the file to check.</p>
         <Benchmark name="brain" />
       </div>
@@ -181,7 +181,7 @@ function Parallax() {
   return (
     <section id="parallax" className="chapter">
       <div className="narration">
-        <h2>Parallax lets you audit agent changes.</h2>
+        <h2>Audit agent changes with Parallax.</h2>
         <p><Term name="Parallax" /> tested groups of changes between two Git revisions. It traced the hover to <code>reward.ts</code> and verified the fix on the same flight.</p>
         <Benchmark name="parallax" />
       </div>

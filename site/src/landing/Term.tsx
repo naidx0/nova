@@ -46,7 +46,7 @@ export function Term({ name }: { name: keyof typeof terms }) {
   return (
     <span className="term" ref={wrap} onPointerEnter={e => { if (e.pointerType === 'mouse') open(); }}
       onPointerLeave={e => { if (e.pointerType === 'mouse' && !wrap.current?.contains(document.activeElement)) show(undefined); }}>
-      <button type="button" aria-describedby={id} onFocus={e => { if (e.target.matches(':focus-visible')) open(); }}
+      <button type="button" aria-label={name} aria-describedby={id} onFocus={e => { if (e.target.matches(':focus-visible')) open(); }}
         onBlur={() => show(undefined)} onClick={e => { if (position && e.nativeEvent instanceof PointerEvent && e.nativeEvent.pointerType === 'touch') show(undefined); else open(); }}>
         {icon}{name}
       </button>
