@@ -387,9 +387,9 @@ try {
   );
   await page.locator(".streaming").waitFor();
   await page.screenshot({ path: join(evidence, "shots", "live.png") });
-  // The shimmer sweeps: both its windows and the copy inside each run.
-  assert.equal(await page.locator(".working .glint").evaluate((el) =>
-    el.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length), 4);
+  // The shimmer sweeps: its one band runs.
+  assert.equal(await page.locator(".working .shimmer").evaluate((el) =>
+    el.getAnimations().filter((a) => a.playState === "running").length), 1);
   // Every loader in view moves, however many show one: no cap on rows.
   const loaders = await page.evaluate(() =>
     [...document.querySelectorAll(".spin:not(.rest)")].filter((s) => s.offsetWidth).map((s) =>
