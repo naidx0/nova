@@ -51,7 +51,7 @@ function profile(dir) {
 }
 
 const run = (dir, base, env, ...args) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", SCRIPT,
-  "-Prefix", path.join(dir, "Programs", "SequenceNova"), "-StartMenu", path.join(dir, "StartMenu"), "-NoOpen", ...args],
+  "-Prefix", path.join(dir, "Programs", "SequenceNova"), "-StartMenu", path.join(dir, "StartMenu"), "-NoOpen", "-NoPath", ...args],
   { encoding: "utf8", windowsHide: true, env: { ...process.env, ...env, SEQ_BASE_URL: base } });
 
 test("install.ps1 parses", { skip }, () => {

@@ -29,7 +29,8 @@ crates/seq-relay      `seq-relay`: a small self-hostable relay for peer chats (s
 crates/seq-vault      this machine's own secrets in the OS credential store; never a file, no network
 crates/seq-guards     source scans that enforce the rules below
 crates/seq-bridge     authenticated desktop WebSocket and Rust engine startup
-desktop/              Electron host and sandboxed React client
+desktop/              Electron host and sandboxed React client; desktop/src/theme.css holds every UI token
+docs/brand/v2/        the app's brand book (BRAND.md) and its tokens (tokens.json, equal to theme.css)
 tests/fixtures        fake-agent, fake-bins/ (fake-claude, fake-codex, fake-acp), usage and http fixtures
 docs/CORE-API.md      the JSON shapes and command/event names the app codes against
 docs/CODEMAP.md       one line per crate, module and script
@@ -52,7 +53,7 @@ npm ci --prefix site && npm run build --prefix site                   # ci: site
 TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs               # ci: formal
 node scripts/deps-check.mjs                                           # deps.yml (not required)
 cargo nextest run --workspace --locked                                # ci: rust; and rust-macos (cargo test --workspace also works)
-cargo build --locked -p seq-bridge -p sequence-daemon
+cargo build --locked -p seq-bridge -p sequence-daemon                  # the engine pair the desktop app starts
 npm ci --prefix desktop && npm run build --prefix desktop && npm test --prefix desktop  # ci: electron-windows
 node scripts/desktop-check.mjs                                        # ci: electron-macos (install, build, tests, bridge, capture)
 npm run capture --prefix desktop                                      # isolated light and dark launch
@@ -86,9 +87,11 @@ npm start --prefix desktop                                            # Windows 
 9. **Keep layers apart.** `core` and every `seq-*` crate stay free of the app shell.
 10. **Simplest thing that works.** Reuse before writing new; no abstraction, dependency, option or file the task did
     not need. Comments only for a short "why".
-11. **UI work** follows the desktop brand book in `docs/design/v2/brand-book.html` and the locked
-    `docs/design/v2/round-18.html` reference. Use the CSS tokens in `desktop/src/theme.css`. The site uses
-    `docs/brand/concepts/good-company/BRAND.md` and `docs/brand/concepts/good-company/tokens.json`.
+11. **UI work** follows the v2 brand book, `docs/brand/v2/BRAND.md` (Geist and Geist Mono, neutral light and dark
+    surfaces, violet only for what needs a person, the ten Pilot shapes and three colours, motion and spacing), and
+    `.claude/skills/nova-design/SKILL.md`. Use the CSS tokens in `desktop/src/theme.css`, never a raw value;
+    `docs/brand/v2/tokens.json` mirrors them (`scripts/brand-v2.test.mjs`). The site keeps its own book in
+    `docs/brand/concepts/good-company/`.
     Shoot every touched scene light and dark and look at both. No middle dot characters (U+00B7) in code, docs or
     copy; separators render as a gap.
 12. **Real-app runs** use `SEQUENCE_DEBUG_PROFILE=<dir>` and an isolated `SEQUENCE_DATA`, never your own data.

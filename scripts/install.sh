@@ -13,10 +13,13 @@
 #   --fresh   also remove Nova's own data (chats, settings, its ~/.sequence folder) first; it lists exactly what it
 #             removes and asks once (--yes answers for you)
 # SEQ_BASE_URL overrides where the builds are fetched from (a mirror, or a test's local folder as file://).
+# NOVA_VERSION (0.3.0 or v0.3.0) installs that release instead of the latest; NOVA_INSTALL_DIR is the default --prefix.
+# seqd, Nova's command line, is linked into ~/.local/bin; a seqd there that is not a link is left alone.
 set -eu
 
 BASE="${SEQ_BASE_URL:-https://github.com/naidx0/nova/releases/latest/download}"
-PREFIX="$HOME/Applications"
+PREFIX="${NOVA_INSTALL_DIR:-$HOME/Applications}"
+BIN="$HOME/.local/bin"
 DRY=0
 FRESH=0
 YES=0
@@ -26,6 +29,12 @@ ID=app.sequence.next
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Nova install: %s\n' "$*" >&2; exit 1; }
+
+if [ -n "${NOVA_VERSION:-}" ] && [ -z "${SEQ_BASE_URL:-}" ]; then
+  v="${NOVA_VERSION#v}"
+  printf '%s\n' "$v" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || fail "NOVA_VERSION must be a release such as 0.3.0, not $NOVA_VERSION"
+  BASE="https://github.com/naidx0/nova/releases/download/v$v"
+fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -54,7 +63,7 @@ data_paths() {
 }
 
 if [ "$DRY" = 1 ]; then
-  say "would download $BASE/$asset and its checksum, check it, and install $PREFIX/$APP"
+  say "would download $BASE/$asset and its checksum, check it, install $PREFIX/$APP and link seqd into $BIN"
   if [ "$FRESH" = 1 ]; then
     found="$(data_paths)"
     if [ -n "$found" ]; then say "would remove:"; printf '%s\n' "$found" | sed 's/^/  /'; else say "no Nova data to remove"; fi
@@ -105,6 +114,13 @@ if [ -e "$old" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' 
   rm -rf "$old" && say "Removed the old copy at $old (your data stays where it was)"
 fi
 say "Installed $PREFIX/$APP"
+if [ -e "$BIN/seqd" ] && [ ! -L "$BIN/seqd" ]; then
+  say "Kept your own $BIN/seqd"
+elif mkdir -p "$BIN" && ln -sf "$PREFIX/$APP/Contents/MacOS/seqd" "$BIN/seqd"; then
+  case ":$PATH:" in *":$BIN:"*) say "Linked seqd into $BIN" ;; *) say "Linked seqd into $BIN (add it to your PATH to run seqd)" ;; esac
+else
+  say "Could not link seqd into $BIN; it is at $PREFIX/$APP/Contents/MacOS/seqd"
+fi
 if [ "$OPEN" = 1 ]; then
   open "$PREFIX/$APP" || say "Open it: open \"$PREFIX/$APP\""
 else

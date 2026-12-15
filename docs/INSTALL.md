@@ -22,8 +22,9 @@ What it does:
 1. Downloads the newest build from [the releases page](https://github.com/naidx0/nova/releases/latest).
 2. Checks its SHA-256 against the published checksum, and stops if they differ.
 3. Installs it:
-   - on a Mac, as `Nova.app` in `~/Applications`;
-   - on Windows, in `%LOCALAPPDATA%\Programs\SequenceNova`, with a Nova shortcut in the Start menu.
+   - on a Mac, as `Nova.app` in `~/Applications`, with `seqd` (Nova's command line) linked into `~/.local/bin`;
+   - on Windows, in `%LOCALAPPDATA%\Programs\SequenceNova`, with a Nova shortcut in the Start menu and its `bin`
+     folder (holding `seqd.cmd`) on your user PATH.
 4. Opens Nova on its first-run screens.
 
 Running it again installs the newest version over the old one and keeps your data.
@@ -70,12 +71,13 @@ is checked against its SHA-256 and goes in the next time Nova starts.
 **Uninstall:** quit Nova, then delete the app.
 
 - Mac:
-  - The app: `~/Applications/Nova.app`.
+  - The app: `~/Applications/Nova.app`, and the `~/.local/bin/seqd` link.
   - Your data, if you want it gone too:
     - `~/Library/Application Support/app.sequence.next`;
     - `~/.sequence`.
 - Windows:
-  - The app: the `%LOCALAPPDATA%\Programs\SequenceNova` folder and the Start menu's Nova shortcut.
+  - The app: the `%LOCALAPPDATA%\Programs\SequenceNova` folder, the Start menu's Nova shortcut, and its `bin` folder
+    in your user PATH (Settings > System > About > Advanced system settings > Environment Variables).
   - Your data, if you want it gone too:
     - `%APPDATA%\app.sequence.next`;
     - `%LOCALAPPDATA%\app.sequence.next`;
@@ -88,8 +90,22 @@ Pass these flags to the installer:
 - `--prefix <folder>`: install somewhere else (Windows: `-Prefix`).
 - `--no-open`: don't open Nova afterwards (Windows: `-NoOpen`).
 - `--dry-run`: say what it would do, and stop (Windows: `-DryRun`).
+- Windows only: `-NoPath` leaves your PATH alone.
 
 On a Mac, add flags after `sh -s --`. On Windows, use the `& ([scriptblock]::Create(...))` form shown above.
+
+Two environment variables do the same for both installers:
+
+- `NOVA_VERSION=0.3.0` installs that release instead of the newest one.
+- `NOVA_INSTALL_DIR=<folder>` sets the folder the app goes in (a flag still wins).
+
+```sh
+curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install.sh | NOVA_VERSION=0.3.0 sh
+```
+
+```powershell
+$env:NOVA_VERSION = '0.3.0'; irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex
+```
 
 ## If something goes wrong
 
