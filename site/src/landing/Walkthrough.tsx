@@ -125,7 +125,7 @@ function Brain() {
                 <path d="M-100 0 0 49 100 0" stroke="currentColor" fill="none" />
                 <rect x="-30" y="-30" width="60" height="60" transform="scale(1 .5) rotate(45)" fill="var(--ground)" stroke="currentColor" />
                 <image href="/desktop/orbital-aperture.svg" x="-26" y="-14" width="52" height="28" preserveAspectRatio="none" />
-                <path d="M42 41 61 32M66 30 71 27" stroke="currentColor" strokeWidth="4" />
+                <path d="M42 41 61 32M88 30 71 27" stroke="currentColor" strokeWidth="4" />
               </g>
             </g>
           ))}
@@ -150,10 +150,10 @@ function Parallax() {
         <code>Flight 42 / Altitude over time</code>
         <svg viewBox="0 0 510 245" role="img" aria-label="The original flight holds at 40 cm. With the patch, the same approach reaches the pad.">
           {[40, 130, 190].map((y, i) => <g key={y}>
-            <path d={'M66 ' + y + 'H488'} stroke="var(--hair)" strokeDasharray="2 4" />
-            <text x="56" y={y + 5} fill="var(--text2)" textAnchor="end">{[100, 40, 0][i]} cm</text>
+            <path d={'M88 ' + y + 'H488'} stroke="var(--hair)" strokeDasharray="2 4" />
+            <text x="76" y={y + 5} fill="var(--text2)" textAnchor="end">{[100, 40, 0][i]} cm</text>
           </g>)}
-          <path d="M66 40C160 40 176 130 268 130H488" stroke="var(--bad)" strokeDasharray="5 5" strokeWidth="2" fill="none" />
+          <path d="M88 40C160 40 176 130 268 130H488" stroke="var(--bad)" strokeDasharray="5 5" strokeWidth="2" fill="none" />
           <circle cx="488" cy="130" r="4" fill="var(--bad)" />
           <text x="488" y="112" fill="var(--bad)" textAnchor="end">Hover</text>
           {step >= 2 && <g>
@@ -161,7 +161,7 @@ function Parallax() {
             <text x="280" y="75" fill="currentColor">Reward check</text>
           </g>}
           <g opacity={step === 3 ? 1 : 0}>
-            <path pathLength="1" key={step} className="trace" d="M66 40C160 40 184 120 268 130S354 190 430 190H488" stroke="var(--ok)" strokeWidth="3" fill="none" />
+            <path pathLength="1" key={step} className="trace" d="M88 40C160 40 184 120 268 130S354 190 430 190H488" stroke="var(--ok)" strokeWidth="3" fill="none" />
             <text x="488" y="218" textAnchor="end" fill="var(--ok)">Touchdown</text>
           </g>
         </svg>

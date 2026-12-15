@@ -1047,10 +1047,15 @@ test('inline definitions open on hover and keyboard focus and close on Escape', 
   }
 });
 
-test('inline definitions fit on a small touch screen without shifting the story', { skip }, async () => {
+test('chart labels and inline definitions fit on a small touch screen without shifting the story', { skip }, async () => {
   const { page, close } = await open('/', { width: 320, height: 600, hasTouch: true });
   try {
     const tip = page.getByRole('tooltip');
+    const labelsFit = await page.locator('.traces svg text').evaluateAll(labels => labels.every(label => {
+      const box = label.getBBox();
+      return box.x >= 0 && box.x + box.width <= label.ownerSVGElement.viewBox.baseVal.width;
+    }));
+    assert.ok(labelsFit, 'altitude and touchdown labels must fit at phone width');
     const terms = page.locator('.narration button');
     assert.ok(await terms.count() >= 5);
     for (const button of await terms.all()) {

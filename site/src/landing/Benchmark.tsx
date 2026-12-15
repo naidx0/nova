@@ -36,7 +36,7 @@ export function Benchmark({ name }: { name: keyof typeof results }) {
           : `${Math.round(100 * (1 - values[1] / values[0]))}% ${name === 'parallax' ? 'fewer commands' : 'less time to first check'}`}
       </strong>
       <figure aria-label={title}>
-        <figcaption>{title} / {name === 'brain' ? 'One interrupted task' : name === 'parallax' ? '20 local test cases' : 'Six paired local builds, median'}</figcaption>
+        <figcaption>{title} / {name === 'brain' ? 'One interrupted local task' : name === 'parallax' ? '20 local test cases' : 'Six paired local builds, median'}</figcaption>
         {values.map((value, i) => (
           <div className="sample" key={labels[i]}>
             <span>{labels[i]}</span>

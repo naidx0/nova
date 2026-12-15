@@ -31,7 +31,7 @@ export function Briefing() {
         <div className="narration">
           <span><Drone />01 / Project Kite / Simulation</span>
           <h2>Land on a moving pad.</h2>
-          <p>You ask <Term name="Codex" /> to train a drone in a simulator. The closer it gets to the pad, the more points it earns.</p>
+          <p>In <Term name="Codex" />, you ask Astra to train a drone in a simulator. Its neural net earns points for getting close to the pad.</p>
           <p>On flight 42, Kite finds a shortcut. It hovers 40 cm above the pad and keeps scoring.</p>
         </div>
         <figure className="studio">
@@ -55,7 +55,7 @@ export function Team() {
         <span><UsersThree />02 / Team chat</span>
         <h2>Meet Atlas.</h2>
         <p>Atlas is your <Term name="Pilot" />, an AI teammate in Nova. Ask a question in the team chat and Atlas can check the code while you talk.</p>
-        <p>Maya, your teammate, sets a speed limit. Atlas turns her message into a test.</p>
+        <p>Maya sets a speed limit for touchdown. Atlas turns her message into a test.</p>
       </div>
       <figure ref={ref} className="studio" data-step={step} data-playing={playing}>
         <div className="window">
