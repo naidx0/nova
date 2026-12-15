@@ -949,6 +949,26 @@ try {
     await page.locator(".transcript article").first().waitFor();
     await page.locator(".working").waitFor({ state: "detached" });
   }
+  // A turn a usage limit stops: the card over the composer with its reset, then its answers. Continuity under Usage.
+  await click("Threads");
+  await page.locator(".threadRow .threadLink").first().click();
+  await page.locator("textarea").fill("USAGE LIMIT");
+  await click("Send");
+  const hold = page.locator(".limitHold");
+  await hold.waitFor();
+  assert.match(await hold.innerText(), /Claude reached its usage limit[\s\S]*Resets in [\s\S]*Auto-resume armed/);
+  await snap("limit");
+  await hold.getByRole("button", { name: "Auto-resume on reset" }).click();
+  await hold.getByText("Paused at limit").waitFor();
+  assert.equal((await call("settings")).auto_resume_on_reset, false);
+  await snap("limit-paused");
+  await hold.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await hold.waitFor({ state: "detached" });
+  await click("Usage");
+  await page.locator(".usagePop .usageOpen").click();
+  await page.locator(".continuity").scrollIntoViewIfNeeded();
+  assert.match(await page.locator(".continuity").innerText(), /Never rotates between accounts of the same provider/);
+  await snap("continuity");
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {

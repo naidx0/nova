@@ -1788,7 +1788,7 @@ pub(crate) async fn start_bound_turn(
                 // keeps "Auto-resume" on. A friend's does not: the resume is the owner's own held turn, so the friend
                 // sends it again.
                 let friend = peer && !device;
-                let auto = lv2.store.lock().unwrap().auto_resume().unwrap_or(true);
+                let auto = (lv2.store.lock()).map_or(true, |s| s.auto_resume().unwrap_or(true));
                 if let (seq_providers::failover::Outcome::Limit(message), false, true) =
                     (&final_outcome, friend, auto)
                 {

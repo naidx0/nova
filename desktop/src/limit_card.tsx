@@ -41,11 +41,14 @@ export function LimitCard({
   onDismiss: () => void;
 }) {
   const [tick, setTick] = useState(() => Date.now());
+  // Wakes when the minute it shows runs out, never in between.
   useEffect(() => {
     if (fixed !== undefined) return;
-    const id = window.setInterval(() => setTick(Date.now()), 15_000);
-    return () => window.clearInterval(id);
-  }, [fixed]);
+    const left = hold.resets_at_ms - tick;
+    if (left <= 0) return;
+    const id = window.setTimeout(() => setTick(Date.now()), left % 60_000 || 60_000);
+    return () => window.clearTimeout(id);
+  }, [fixed, tick, hold.resets_at_ms]);
   const now = fixed ?? tick;
   const name = label(hold.provider);
   const to = targets.find((t) => t !== hold.provider);
