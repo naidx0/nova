@@ -21,8 +21,13 @@ impl Harness for Host {
     async fn caps(&self, _: &Caller) -> Caps {
         self.0
     }
-    async fn research(&self, _: &Caller, method: &str, args: Value) -> Result<Value, HarnessError> {
-        if self.0.browser {
+    async fn research(
+        &self,
+        caller: &Caller,
+        method: &str,
+        args: Value,
+    ) -> Result<Value, HarnessError> {
+        if caller.run_id == "offline" {
             return Err(HarnessError::Failed("No research host".into()));
         }
         Ok(serde_json::json!({"method":method,"args":args}))
@@ -55,7 +60,7 @@ async fn research_tools_are_discoverable_and_fail_closed_without_a_host() {
     let server = HarnessServer::new(
         Arc::new(Host(all())),
         Caller {
-            run_id: "research".into(),
+            run_id: "offline".into(),
             depth: 0,
         },
         DEFAULT_MAX_DEPTH,
