@@ -11,7 +11,7 @@ const {
   shell,
 } = require("electron");
 const { spawn } = require("node:child_process");
-const { randomBytes } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const { mkdtempSync, mkdirSync, existsSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { mkdir, readdir, unlink, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
@@ -520,6 +520,17 @@ app
       if (!/^https?:\/\//.test(href))
         throw Error("Only HTTP and HTTPS links are supported");
       return shell.openExternal(href);
+    });
+    // An artifact's page in the system browser: written under the temp folder to a file named by its content, then
+    // handed to whatever opens .html files.
+    handle("openHtml", async (html) => {
+      if (typeof html !== "string" || html.length > 32 * 1024 * 1024) throw Error("Not a page");
+      const dir = join(tmpdir(), "nova-artifacts");
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, createHash("sha256").update(html).digest("hex").slice(0, 16) + ".html");
+      await writeFile(file, html);
+      const failed = await shell.openPath(file);
+      if (failed) throw Error(failed);
     });
     handle("folder", async (project) => {
       const {

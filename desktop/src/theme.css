@@ -659,6 +659,12 @@ main,
   grid-template-columns: repeat(10, var(--square, 8px));
   gap: 2px;
 }
+/* Each provider's meters wear one mark colour. A provider with none of its own (a custom endpoint, one added later)
+   takes slate, never the empty grey of a meter with no provider. */
+.footMeters[data-provider],
+.quotaGrid[data-provider] {
+  --quota: var(--mark-slate);
+}
 .footMeters[data-provider="claude"],
 .quotaGrid[data-provider="claude"] {
   --quota: var(--u0);
@@ -674,6 +680,34 @@ main,
 .footMeters[data-provider="antigravity"],
 .quotaGrid[data-provider="antigravity"] {
   --quota: var(--mark-cyan);
+}
+.footMeters[data-provider="cursor"],
+.quotaGrid[data-provider="cursor"] {
+  --quota: var(--mark-violet);
+}
+.footMeters[data-provider="opencode"],
+.quotaGrid[data-provider="opencode"] {
+  --quota: var(--mark-indigo);
+}
+.footMeters[data-provider="grok"],
+.quotaGrid[data-provider="grok"] {
+  --quota: var(--mark-rose);
+}
+.footMeters[data-provider="ollama"],
+.quotaGrid[data-provider="ollama"] {
+  --quota: var(--mark-moss);
+}
+.footMeters[data-provider="lmstudio"],
+.quotaGrid[data-provider="lmstudio"] {
+  --quota: var(--mark-amber);
+}
+.footMeters[data-provider="kiro"],
+.quotaGrid[data-provider="kiro"] {
+  --quota: var(--mark-ember);
+}
+.footMeters[data-provider="amp"],
+.quotaGrid[data-provider="amp"] {
+  --quota: var(--mark-jade);
 }
 .quotaGrid i {
   position: relative;
@@ -4136,6 +4170,48 @@ button.filehead[aria-expanded="true"] .caret {
 .ptabClose {
   flex: none;
   color: var(--t3);
+}
+/* An artifact's or an inline visual's actions (artifact_actions.tsx): Copy, Open in browser and Expand, flat square
+   glyph buttons that stay quiet until hovered. */
+.artActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.artAct {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: var(--r-xs);
+  color: var(--t3);
+}
+.artAct svg {
+  width: 15px;
+  height: 15px;
+}
+/* Expanded, the pane or the card fills the screen on the page's own ground; Escape or Collapse brings it back. */
+.bench:fullscreen {
+  background: var(--bg);
+}
+.genui:fullscreen {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.genui:fullscreen .genuiBody,
+.genui:fullscreen .genuiSource {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
 }
 .launcher {
   padding: 6px 2px;
