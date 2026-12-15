@@ -116,6 +116,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/mychats.rs` | the person's own chats as an agent in their own chat reads them (list, search, read), redacted, each chat by id and title |
 | `crates/core/src/naming.rs` | naming a chat after its first turn: the prompt, the cheap model, cleaning the answer |
 | `crates/core/src/notify.rs` | notifications made from what the store records (a pilot done, a failed run, a question, a mention), routes, quiet hours and the read mark |
+| `crates/core/src/parallax.rs` | deterministic comparison, bounded parallel delta debugging and replayable repair briefs |
 | `crates/core/src/people.rs` | people versus teammates, how far each one reaches, and when a person last reached this machine (applied envelopes, live peer keys) |
 | `crates/core/src/pilot_morning.rs` | the "Takes initiative" Bot card's read: a pilot's newest run that began without a person message, its last reply and the threads it spawned |
 | `crates/core/src/pilots.rs` | pilots (AI teammates in the redesign): mark, permission, ask-before, sandbox, spend cap, skills, pause, defaults for new ones |
@@ -168,6 +169,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/unread.rs` | unread counts per thread (what the person has seen) and the replies a message drew in side threads |
 | `crates/core/src/waiting.rs` | what waits for the person: the one count, the list behind it with each item's actions and routes, and what was answered |
 | `crates/core/src/whereami.rs` | the agent workspace contract's block: stable how-work-shows rules, then a card (at most 600 bytes) of workspace, place, who is here, you, mode, device and other sessions |
+| `crates/core/src/witness.rs` | smallest distinguishing inputs and executable intent probes |
 | `crates/core/src/workspace_md.rs` | the `.sequence/WORKSPACE.md` every session worktree carries: the where-you-are card, the checkout's repo commands and the map pointer, plus the marked AGENTS.md section pointing at it; kept out of git status |
 | `crates/core/src/workspace_metrics.rs` | the workspace Metrics read: spend, runs and their outcomes, held approvals and refusals per member and per Pilot over a window |
 | `crates/core/src/workspace_policy.rs` | a workspace's admin policy: the agents allowed (no mode cap, no tool lists; a record with the old `highest_mode` and plugin and connector lists still reads) |
@@ -353,6 +355,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/new_project.rs` | new projects: clone a repository into an empty folder, or a new folder with git, a README and a first commit |
 | `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the app's back end without GPUI, linking by device code and a typed yes, or by the GitHub account (`--github`) |
 | `crates/seq-shell/src/oauth.rs` | oauth_start, oauth_finish (sends oauth://done) and oauth_cancel for Settings > Providers |
+| `crates/seq-shell/src/parallax.rs` | isolated command captures, output normalization and regression replay |
 | `crates/seq-shell/src/peers/` | peer chats: store, vault glue, the network behind a trait, the commands and the pump that turns their events into the Api's events |
 | `crates/seq-shell/src/pilot_morning_tests.rs` | the "Takes initiative" card's Api tests: no run means `None`, the newest self-started run wins, a person's run does not count, results cap and map, unknown slug is `None` |
 | `crates/seq-shell/src/pr_watch.rs` | watching a thread's pull request until green or merged: one note per verdict change, fix turns for a red check or a conflict (three at most) |
@@ -430,7 +433,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/deps-baseline.txt` | the dependency baseline deps-check.mjs compares against |
 | `scripts/deps-check.mjs` | compares cargo machete and cargo deny findings with the committed dependency baseline |
 | `scripts/diff-comments.mjs` | warn-only check on a branch diff: work-tracking references in code comments, and over 25% comment lines in a file with 40 or more added lines |
-| `scripts/evals/` | evals report (report.mjs: memory, brain and behaviour evals in one docs/EVALS.md) the rules eval (rules/: fixture, team rules and their checkers, arms none, prose, buried, hook), and the LongMemEval answer eval (lme/: arms none, plain, dated over `crates/core/examples/longmemeval.rs --dump`) |
+| `scripts/evals/` | offline differential execution benchmark (parallax-bench.mjs), evals report (report.mjs: memory, brain and behaviour evals in one docs/EVALS.md) the rules eval (rules/: fixture, team rules and their checkers, arms none, prose, buried, hook), and the LongMemEval answer eval (lme/: arms none, plain, dated over `crates/core/examples/longmemeval.rs --dump`) |
 | `scripts/factory-flow.py` | the factory queue worker: merges main into a branch, formats it, gates it, and lands it on main when no new test is red |
 | `scripts/flaky.json` | the list of known flaky tests with reason, owner, date and status |
 | `scripts/flaky.mjs` | reads the flaky list: which failures of a step may be retried once, and how |

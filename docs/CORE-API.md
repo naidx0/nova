@@ -4860,3 +4860,32 @@ is `{ email, purpose }`, and an unknown email receives a nonce bound to nobody. 
 `seq-id/v2/machine` with the person, key, name, time, purpose and nonce; the consuming route atomically consumes the
 nonce exactly once. v1 attestations remain parseable during the deprecation window and are refused after
 `ATTEST_V1_UNTIL_MS` (2026-12-17 00:00 UTC).
+
+## Parallax and Witness
+
+Run `cargo run --offline --locked -p seq-shell --example parallax` with this JSON on stdin after
+building dependencies. Use only trusted commands and non-secret inputs. Each run has an empty
+inherited environment and a fresh working directory, with the process user's ordinary OS access.
+The runner sets temporary directory variables and supplies the config map as JSON in
+`PARALLAX_CONFIG`. File names are relative UTF-8 paths and file contents are text.
+
+```json
+{"working":{"argv":["/bin/sh","-c","test -f asset"],"files":{"asset":"ok"}},"broken":{"argv":["/bin/sh","-c","test -f asset"]},"budget":32}
+```
+
+Optional `env`, `config` and `files` are string maps. Each changed key, whole file or argv is one
+candidate. The adapter caps the budget at 512 launches, two at once, ten seconds and 64 KiB of
+output per command. Exit zero means pass. The JSON brief includes normalized captures, aligned
+line ranges, findings, the joint `cause`, a passing `repair` snapshot when confirmed, and a `probe`.
+Pass the probe alone to the same command to check the broken snapshot (exit 1) and replace its
+`spec` with the repaired snapshot to verify the fix (exit 0). The brief can contain inputs and output.
+
+A confirmed set reproduced both normalized outcomes twice in opposite directions. Reduction
+seeks a set where no single deletion still repairs the failure. It does not prove global minimality
+or uniqueness. A tested singleton with the same failing exit is an observed difference. Untested
+or unstable evidence remains inconclusive. Execution and input errors propagate to the caller.
+
+In Rust, `sequence_core::witness::distinguish` ranks a finite domain and returns the first
+minimum-rank disagreement. Call `choose` to store one expected result. The serialized probe
+contains `given`, `when`, `expect`, `preserve` (state keys) and `within_ms`. Replay with `verify`
+using the initial state and an implementation callback. The deadline checks elapsed time on return.
