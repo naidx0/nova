@@ -918,11 +918,15 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.match(rule(".sideComposer"), /\n\s*border-radius: var\(--r-cz\);/);
 });
 
-test("Overview sits beside the full column only, and floats over a veiled chat elsewhere; the chatbox never changes", () => {
-  // 744px column, 28px gutters and a 264px Overview on each side: below that it is a drawer, and the column and
-  // composer keep their width and place whatever Overview does.
-  assert.equal(app.overviewFits(1327), false);
-  assert.equal(app.overviewFits(1328), true);
+test("Overview docks beside the full column at a usual window width, and floats over a veiled chat below it", () => {
+  // Changed expectation: this used to ask for a 264px Overview on each side of the centred column (1328px of workspace,
+  // about a 1640px window: a full screen on a 14 inch laptop), so people could hardly ever dock it. Overview is one
+  // panel, on the right: it docks where the 744px column, its 28px gutters and one Overview fit, and the column moves
+  // left of it, never narrower.
+  assert.equal(app.overviewFits(1063), false);
+  assert.equal(app.overviewFits(1064), true);
+  assert.ok(app.overviewFits(1440 - 304 - 2), "the default 1440px window with the default sidebar docks it");
+  assert.match(rule(".chat[data-beside]"), /\n\s*padding-right: calc\(28px \+ var\(--ow\)\);/, "the column clears it");
   assert.doesNotMatch(css, /\.beside|100cqi - 2 \* var\(--ow\)/, "nothing narrows the column for Overview");
   assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
   assert.match(css, /\n\s*--veil: color-mix\(in srgb, var\(--bg2\) 55%, transparent\);/);
@@ -933,6 +937,30 @@ test("Overview sits beside the full column only, and floats over a veiled chat e
   assert.match(section, /\n\s*margin-bottom: 12px;/);
   assert.doesNotMatch(section, /box-shadow|border:/);
   assert.doesNotMatch(css, /\.ovSection \+ \.ovSection \{[^}]*border-top/);
+});
+
+test("a press on the Overview button opens or shuts the drawer at once, whatever a hover timed before it", (t) => {
+  // A hover peeks after a rest. A peek timed before a press used to land after it: shut with a press, the drawer came
+  // back as a peek.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let drawer: "" | "peek" | "open" = "";
+  const moves = app.drawerMoves((next) => (drawer = next(drawer)), { current: 0 });
+  moves.press(true);
+  assert.equal(drawer, "open");
+  moves.peek(false);
+  moves.peek(true);
+  moves.press(false);
+  t.mock.timers.tick(1000);
+  assert.equal(drawer, "", "the pointer left and came back, then pressed to shut: it stays shut");
+  moves.peek(true);
+  t.mock.timers.tick(300);
+  assert.equal(drawer, "peek", "a rest on the button peeks");
+  moves.press(true);
+  moves.peek(false);
+  t.mock.timers.tick(1000);
+  assert.equal(drawer, "open", "leaving does not shut a drawer pressed open");
+  moves.press(false);
+  assert.equal(drawer, "");
 });
 
 test("artifact launchers, approvals, the files card and the waiting line are flat square cards, never pills", () => {
