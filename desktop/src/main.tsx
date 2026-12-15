@@ -649,39 +649,75 @@ export function effortStop(x: number, left: number, width: number, knob: number,
   const edge = knob / 2;
   return Math.min(1, Math.max(0, (x - left - edge) / (width - 2 * edge))) * (n - 1);
 }
+type EffortTrack = {
+  getBoundingClientRect(): { left: number; width: number };
+  style: { setProperty(name: string, value: string): void };
+};
+// A drag of the effort knob, kept off layout and off React: the track is measured once when pressed, then each move
+// only sets --i on the track (the knob and fill slide on the compositor) and tells `near` the nearest stop when it
+// changes. Let go, the knob lands on that stop.
+export function effortDrag(near: (stop: number | undefined) => void) {
+  let held: { left: number; width: number; knob: number; n: number; i: number; stop?: number } | undefined;
+  const slide = (el: EffortTrack, x: number) => {
+    const h = held!;
+    h.i = effortStop(x, h.left, h.width, h.knob, h.n);
+    el.style.setProperty("--i", String(h.i));
+    if (Math.round(h.i) !== h.stop) near((h.stop = Math.round(h.i)));
+  };
+  const end = (el: EffortTrack, i: number) => {
+    held = undefined;
+    el.style.setProperty("--i", String(i));
+    near(undefined);
+  };
+  return {
+    down(el: EffortTrack, x: number, n: number, knob: number) {
+      const r = el.getBoundingClientRect();
+      held = { left: r.left, width: r.width, knob, n, i: 0 };
+      slide(el, x);
+    },
+    move(el: EffortTrack, x: number) {
+      if (held) slide(el, x);
+    },
+    up(el: EffortTrack) {
+      if (!held) return;
+      const stop = Math.round(held.i);
+      end(el, stop);
+      return stop;
+    },
+    cancel(el: EffortTrack, at: number) {
+      if (held) end(el, at);
+    },
+  };
+}
 // Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
 // Each stop is a radio, so the level is said and picked the same way a row of buttons was.
 export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
   const at = Math.max(0, levels.indexOf(value));
-  // While dragged the knob follows the pointer between stops; let go, it springs to the nearest one.
-  const [drag, move] = useState<number>();
-  const shown = drag ?? at;
-  const near = Math.round(shown);
-  const stop = (el: HTMLElement, x: number) => {
-    const r = el.getBoundingClientRect();
-    return effortStop(x, r.left, r.width, parseFloat(getComputedStyle(el).getPropertyValue("--knob-size")) || 0, levels.length);
-  };
+  // While dragged the knob follows the pointer between stops (effortDrag sets --i itself, so React's --i stays the
+  // level's); let go, it glides to the nearest one.
+  const [held, hold] = useState<number>();
+  const drag = useRef<ReturnType<typeof effortDrag>>(undefined);
+  drag.current ??= effortDrag(hold);
+  const near = held ?? at;
   return (
     <div
       className="effortTrack"
       role="radiogroup"
       aria-label="Effort"
-      data-drag={drag === undefined ? undefined : ""}
-      style={{ "--i": shown, "--n": levels.length } as React.CSSProperties}
+      data-drag={held === undefined ? undefined : ""}
+      style={{ "--i": at, "--n": levels.length } as React.CSSProperties}
       onPointerDown={(e) => {
         if (e.button) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        move(stop(e.currentTarget, e.clientX));
+        const el = e.currentTarget;
+        el.setPointerCapture(e.pointerId);
+        drag.current!.down(el, e.clientX, levels.length, parseFloat(getComputedStyle(el).getPropertyValue("--knob-size")) || 0);
       }}
-      onPointerMove={(e) => {
-        if (drag !== undefined) move(stop(e.currentTarget, e.clientX));
+      onPointerMove={(e) => drag.current!.move(e.currentTarget, e.clientX)}
+      onPointerUp={(e) => {
+        const stop = drag.current!.up(e.currentTarget);
+        if (stop !== undefined && levels[stop] !== value) pick(levels[stop]);
       }}
-      onPointerUp={() => {
-        if (drag === undefined) return;
-        move(undefined);
-        if (levels[near] !== value) pick(levels[near]);
-      }}
-      onPointerCancel={() => move(undefined)}
+      onPointerCancel={(e) => drag.current!.cancel(e.currentTarget, at)}
       onKeyDown={(e) => {
         const n = levels.length;
         const next = ({

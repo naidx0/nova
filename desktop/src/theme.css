@@ -2909,7 +2909,8 @@ kbd {
    same distance and stay put, so the fade is revealed from the track's start. The knob is one knob wide and
    slides by the track's own width (100cqw, the content box, is the knob's whole run plus one dot), so nothing ever
    sticks out past the track's ends: a focused stop never scrolls the picker sideways. The fill's slides are whole pixels (rounded toward zero, so the two cancel exactly):
-   at rest its dots sit on the screen's pixels. */
+   at rest its dots sit on the screen's pixels, and the rounded edge stays under the knob. Each layer keeps its own
+   compositor layer (will-change), so a drag never repaints the track. */
 .effortTrack .fill {
   position: absolute;
   inset: 0;
@@ -2923,6 +2924,7 @@ kbd {
   border-radius: inherit;
   overflow: hidden;
   transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (var(--at) - 1)), 1px));
+  will-change: transform;
   transition: transform var(--t-sheet) var(--settle);
 }
 .effortTrack .fill > i::before {
@@ -2931,6 +2933,7 @@ kbd {
   inset: 0;
   background: linear-gradient(in oklch 90deg, var(--effort-start), var(--effort-mid) 60%, var(--effort-end));
   transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (1 - var(--at))), 1px));
+  will-change: transform;
   transition: transform var(--t-sheet) var(--settle);
 }
 /* The grain: an even grid of dots in the surface's own ink, with ripples rolling out from below the track's start
@@ -2955,6 +2958,7 @@ kbd {
   mask-size: calc(3 * var(--cell)) calc(3 * var(--cell));
   animation: ripple 3.2s linear infinite;
   transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (1 - var(--at))), 1px));
+  will-change: transform;
   transition: transform var(--t-sheet) var(--settle);
 }
 .effortTrack .knob {
@@ -2967,6 +2971,7 @@ kbd {
   background: var(--knob);
   box-shadow: var(--knob-shadow);
   transform: translate(calc((100cqw - var(--dot)) * var(--at)), -50%);
+  will-change: transform;
   transition: transform var(--t-sheet) var(--settle), box-shadow var(--t-hover) ease-out;
   pointer-events: none;
 }

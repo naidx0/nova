@@ -442,6 +442,45 @@ test("the effort slider glides on the compositor under one fade and an even, qui
     assert.match(rule(selector), /\n\s*transform: translateX\(round\(to-zero, /, selector);
 });
 
+test("a drag of the effort knob measures the track once, then slides it with no layout read and no render per move", () => {
+  // Jittery at 120Hz: every pointer move read the track's box and style (a forced layout) and re-rendered the slider.
+  const slid: string[] = [];
+  const near: (number | undefined)[] = [];
+  let measured = 0;
+  const track = {
+    getBoundingClientRect: () => (measured++, { left: 20, width: 300 }),
+    style: { setProperty: (name: string, value: string) => void slid.push(name + "=" + value) },
+  };
+  const drag = app.effortDrag((stop) => near.push(stop));
+  drag.down(track, 20 + 17, 5, 34);
+  for (let x = 37; x <= 320; x += 0.5) drag.move(track, x);
+  assert.equal(measured, 1, "measured once, on the press");
+  assert.ok(slid.length > 500 && slid.every((s) => s.startsWith("--i=")), "every move slides the knob itself");
+  assert.ok(slid.some((s) => !Number.isInteger(Number(s.slice(4)))), "between stops the knob follows the pointer");
+  assert.deepEqual(near, [0, 1, 2, 3, 4], "the nearest stop is told only when it changes");
+  assert.equal(drag.up(track), 4, "let go, it lands on the nearest stop");
+  assert.equal(slid.at(-1), "--i=4");
+  assert.equal(near.at(-1), undefined, "and the drag is over");
+  const after = slid.length;
+  drag.move(track, 60);
+  assert.equal(slid.length, after, "a move with no press does nothing");
+  assert.equal(drag.up(track), undefined);
+  drag.down(track, 200, 5, 34);
+  drag.cancel(track, 1);
+  assert.equal(slid.at(-1), "--i=1", "a cancelled drag goes back to the level it had");
+  assert.equal(near.at(-1), undefined);
+  assert.equal(measured, 2);
+  // The slider hands its moves to that drag and keeps layout reads out of them.
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  const effort = main.slice(main.indexOf("export function Effort("), main.indexOf("\nfunction UsageList("));
+  const move = effort.slice(effort.indexOf("onPointerMove="), effort.indexOf("onPointerUp="));
+  assert.match(move, /drag\.current!\.move\(/);
+  assert.doesNotMatch(move, /getBoundingClientRect|getComputedStyle|useState|move\(stop/);
+  // Each moving layer keeps its own compositor layer, so a drag never repaints the track.
+  for (const selector of [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"])
+    assert.match(rule(selector), /\n\s*will-change: transform;/, selector);
+});
+
 test("the rail's usage is a solid bar per plan, filled on the compositor, never the footer's tiny waffle", () => {
   const limits = [
     { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 0 }, { label: "Weekly", used_pct: 62 }] },
