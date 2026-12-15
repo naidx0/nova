@@ -1194,6 +1194,7 @@ function App() {
     project: scope.project,
     home,
     providers,
+    hidden: prefs.hidden,
     spaceId,
     selectSpace,
     refresh,

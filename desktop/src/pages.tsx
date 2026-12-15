@@ -56,6 +56,7 @@ import {
   type Pilot,
   type Provider,
   providerModels,
+  visibleProviders,
   type AnchorCount,
   type CapabilityCard,
   type JobCheck,
@@ -870,6 +871,7 @@ export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }
 type PageProps = {
   home: Home;
   providers: Provider[];
+  hidden?: string[];
   spaceId?: string;
   selectSpace: (id: string) => void;
   go: (page: string, id?: string) => void;
@@ -2226,15 +2228,16 @@ const accessOptions = [
   { value: "full_autonomy", label: "Full autonomy" },
 ];
 
-export function pilotProviders(providers: Provider[], machines: Data[]) {
+export function pilotProviders(providers: Provider[], machines: Data[], hidden?: string[]) {
   const local = machines.find(m => m.this)?.providers || [];
-  return providers.filter(p => p.models.length && local.some((cli: Data) => cli.id === p.id));
+  return visibleProviders(providers, hidden).filter(p => p.models.length && local.some((cli: Data) => cli.id === p.id));
 }
 
 // Make or change a Pilot on one sheet with a live card beside it. A new Pilot
 // takes three short steps (a name, a job, a model); editing shows all three.
 function PilotSheet({
   pilot,
+  hidden,
   machines,
   providers,
   provider,
@@ -2244,7 +2247,7 @@ function PilotSheet({
   refresh,
   form,
   messagePilot,
-}: Pick<PageProps, "providers" | "machines" | "provider" | "model" | "page" | "refresh" | "form" | "messagePilot"> & {
+}: Pick<PageProps, "providers" | "hidden" | "machines" | "provider" | "model" | "page" | "refresh" | "form" | "messagePilot"> & {
   pilot?: Pilot;
   space?: Data;
 }) {
@@ -2254,7 +2257,7 @@ function PilotSheet({
   const [step, next] = useState(0);
   const [name, setName] = useState(pilot?.name || "");
   const [role, setRole] = useState(pilot?.role || "");
-  const available = pilotProviders(providers, machines);
+  const available = pilotProviders(providers, machines, hidden);
   const [choice, choose] = useState<{ agent: string; model?: string; effort?: string }>();
   const selected = choice || pilot || { agent: provider, model, effort: undefined };
   const seat = available.find(p => p.id === selected.agent)

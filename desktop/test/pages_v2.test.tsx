@@ -472,6 +472,7 @@ test("Pilot models come from this computer, excluding unavailable and empty prov
     { this: true, providers: [{ id: "codex" }, { id: "empty" }] }];
   assert.deepEqual(pages.pilotProviders(all, machines).map(p => p.id), ["codex"]);
   assert.deepEqual(pages.pilotProviders(all, []), []);
+  assert.deepEqual(pages.pilotProviders(all, machines, ["codex"]), []);
 });
 
 test("the model menu names each model as the composer does, so two Opus entries stay apart", () => {

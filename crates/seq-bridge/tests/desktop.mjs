@@ -426,13 +426,23 @@ test("a new Pilot greets once, keeps its mark and supports a local folder overri
   assert.deepEqual(await messages(), [hello]);
 });
 
+// Let the fake CLI finish before the Windows cleanup hook removes its working folder.
+async function waitForPilotReply(call, thread) {
+  for (let i = 0; i < 200; i++) {
+    const { messages } = await call("detail", { thread });
+    if (messages.filter(m => m.role === "agent" && m.kind === "text").length >= 2) return;
+    await delay(50);
+  }
+  assert.fail("The Pilot did not reply after its greeting");
+}
+
 test("first Pilot message without a project runs in a safe workspace with the full identity", async (t) => {
   const { call, env } = await session(t);
   const draft = { name: "Finch", agent: "claude", role: "Review changes.\n\nExplain each risk and always cite the affected file." };
   const { id } = await call("pilot", { draft });
   const thread = String((await call("dm", { id })).thread_id);
   await call("message", { thread, pilot: id, text: "What can you help with?" });
-  for (let i = 0; i < 200 && !existsSync(env.FAKE_PROMPT_LOG); i++) await delay(25);
+  await waitForPilotReply(call, thread);
   const first = path => JSON.parse(readFileSync(path, "utf8").split("\n")[0]);
   const { cwd } = first(env.FAKE_SPAWN_LOG);
   // The home directory itself holds Nova settings and cannot be a run folder.
@@ -447,7 +457,7 @@ test("a Pilot's explicit folder takes priority over the active project", async (
   const { id } = await call("pilot", { draft, project });
   const thread = String((await call("dm", { id })).thread_id);
   await call("message", { thread, pilot: id, text: "Review the project", project: env.HOME });
-  for (let i = 0; i < 200 && !existsSync(env.FAKE_PROMPT_LOG); i++) await delay(25);
+  await waitForPilotReply(call, thread);
   const { cwd } = JSON.parse(readFileSync(env.FAKE_SPAWN_LOG, "utf8").split("\n")[0]);
   assert.equal(resolve(cwd), resolve(project));
 });
