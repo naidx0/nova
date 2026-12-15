@@ -694,6 +694,17 @@ impl Store {
             }
         }
         let mut turns = self.handoff_turns(thread_id, 0, i64::MAX)?;
+        // Keep the most recent outputs. Older output must not force an ask-only
+        // handoff that loses the edits, commands and exits of the interrupted turn.
+        for command in turns
+            .iter_mut()
+            .rev()
+            .flat_map(|t| t.commands.iter_mut().rev())
+            .filter(|c| c.output.is_some())
+            .skip(4)
+        {
+            command.output = None;
+        }
         // The final request and streamed tail go in the continuation block below.
         if let Some(last) = turns.last_mut() {
             if last.reply.trim() == partial.trim() {

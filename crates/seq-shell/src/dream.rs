@@ -134,7 +134,7 @@ impl Live {
 /// The pump and settlement have drained and the run has released its slot.
 /// Only the database path crosses into the worker, never the foreground lock.
 pub(crate) fn compact_after_turn(store: &Mutex<Store>, thread_id: i64) {
-    let Some(path) = store.lock().unwrap().db_path() else {
+    let Some(path) = store.lock().ok().and_then(|s| s.db_path()) else {
         return;
     };
     let percent = std::env::var("SEQUENCE_IDLE_COMPACT_PERCENT")

@@ -1943,3 +1943,38 @@ fn a_run_commits_and_merges_on_a_computer_with_no_git_identity() {
         "Test Person"
     );
 }
+
+#[test]
+fn brain_v2_head_is_provenance_and_bytes_decide_freshness() {
+    use sequence_core::memlayers::{CodeAnchor, Layer, MemOpts, Origin, Place, Who};
+    let tmp = Tmp::new("evidence");
+    let work = repo(&tmp);
+    let folder = work.to_str().unwrap();
+    let anchor = CodeAnchor::capture(folder, "README.md", None).unwrap();
+    assert_eq!(anchor.commit, out(&work, &["rev-parse", "HEAD"]));
+    let s = Store::memory_db().unwrap();
+    let opts = MemOpts {
+        origin: Origin {
+            anchor: Some(anchor),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let place = Place {
+        project: Some(folder.into()),
+        ..Default::default()
+    };
+    let e = s
+        .mem_remember(
+            &Who::Person("me".into()),
+            &place,
+            Layer::Project,
+            "Build instructions",
+            &opts,
+        )
+        .unwrap();
+    out(&work, &["commit", "--allow-empty", "-qm", "unrelated"]);
+    assert!(!e.needs_recheck());
+    std::fs::write(work.join("README.md"), "changed").unwrap();
+    assert!(e.needs_recheck());
+}

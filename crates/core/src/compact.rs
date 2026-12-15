@@ -13,7 +13,7 @@
 //!   starts with this turn's lines.
 use crate::event::{AgentEvent, StepKind, StepStatus};
 use crate::recall::cut;
-use crate::store::{Message, Store};
+use crate::store::{Message, Store, ThreadStatus};
 use rusqlite::{params, OptionalExtension, Result};
 
 /// The most bytes a history block takes, whatever the context budget.
@@ -198,11 +198,10 @@ impl Turn {
                     _ => cut(&s.target, 60),
                 };
                 let mut n = format!("{} {target}", s.label).trim().to_string();
-                if s.kind == StepKind::Term {
-                    n.push_str(&crate::context_handoff::command_result(&s.target, s.exit));
-                }
-                if s.failed && s.exit.is_none() {
-                    n.push_str(" (failed)");
+                match (s.exit, s.failed) {
+                    (Some(c), _) if c != 0 => n.push_str(&format!(" (exit {c})")),
+                    (_, true) => n.push_str(" (failed)"),
+                    _ => {}
                 }
                 if !names.contains(&n) {
                     names.push(n);
@@ -215,6 +214,25 @@ impl Turn {
                 line.push_str(&format!("; +{more} more"));
             }
             out.push_str(&format!("tools: {line}\n"));
+            // Keep the latest results even when the tools line filled with earlier reads.
+            for step in self
+                .steps
+                .iter()
+                .rev()
+                .filter(|s| s.kind == StepKind::Term)
+                .take(FAILED_MAX)
+            {
+                let command = if step.target.is_empty() {
+                    &step.label
+                } else {
+                    &step.target
+                };
+                let result = crate::context_handoff::command_result(command, step.exit);
+                out.push_str(&format!(
+                    "command: {}{result}\n",
+                    cut(&crate::proof::redact(command), 160)
+                ));
+            }
         }
         defang(&out)
     }
@@ -419,7 +437,11 @@ impl Store {
         let Some(t) = self.thread(thread_id)? else {
             return Ok(false);
         };
-        if !matches!(t.status.as_str(), "idle" | "done") || !(1..=100).contains(&percent) {
+        if !matches!(
+            ThreadStatus::parse(&t.status),
+            Some(ThreadStatus::Idle | ThreadStatus::Done)
+        ) || !(1..=100).contains(&percent)
+        {
             return Ok(false);
         }
         let (used, window) = match self.thread_context(thread_id) {
@@ -444,8 +466,8 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         let last: Option<i64> = tx.query_row(
             "SELECT id FROM messages WHERE thread_id=?1 AND id=(SELECT max(id) FROM messages WHERE thread_id=?1)
-             AND role!='user' AND EXISTS(SELECT 1 FROM threads WHERE id=?1 AND status IN ('done','idle'))",
-            [thread_id], |r|r.get(0),
+             AND role!='user' AND EXISTS(SELECT 1 FROM threads WHERE id=?1 AND status IN (?2,?3))",
+            params![thread_id,ThreadStatus::Done.as_str(),ThreadStatus::Idle.as_str()], |r|r.get(0),
         ).optional()?;
         let Some(last) = last else { return Ok(false) };
         let brief = self.pack_history(thread_id, "", budget)?;

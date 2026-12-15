@@ -1004,3 +1004,36 @@ fn brain_v2_idle_cache_obeys_watermark_status_budget_and_message_changes() {
         .unwrap()
         .contains("correction"));
 }
+
+#[test]
+fn brain_v2_large_outputs_cannot_displace_the_working_state() {
+    let s = Store::memory_db().unwrap();
+    let t = thread(&s);
+    s.add_message(t, "user", "text", "Repair the parser")
+        .unwrap();
+    edit(&s, t, "edit", "src/parser.rs", 2, 0);
+    let output = "noise ".repeat(500);
+    for i in 0..30 {
+        command(
+            &s,
+            t,
+            &format!("check{i}"),
+            &format!("cargo test case{i}"),
+            1,
+            &output,
+        );
+    }
+    let packet = s
+        .failover_packet(t, &[], "Repair the parser", "Claude", "partial reply", None)
+        .unwrap();
+    for field in [
+        "src/parser.rs",
+        "cargo test case29 (exit 1)",
+        "check failed",
+        "needs_recheck",
+        "partial reply",
+    ] {
+        assert!(packet.contains(field), "{field} missing from {packet}");
+    }
+    assert!(sequence_core::context::estimate_tokens(&packet) <= handoff::MAX_TOKENS);
+}

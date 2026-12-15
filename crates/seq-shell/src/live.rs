@@ -2722,7 +2722,7 @@ impl Live {
                     }
                     None => store
                         .lock()
-                        .unwrap()
+                        .expect("sequence_core::sync::Mutex recovers poisoned locks")
                         .failover_packet(thread_id, &memory, &user, &label, partial, Some(&log))
                         .unwrap_or_else(|_| {
                             format!(
