@@ -10,6 +10,12 @@ import './desktop.css';
 
 const repo = 'https://github.com/naidx0/nova';
 
+const providers = [
+  ...TOOLS,
+  { key: 'gemini', name: 'Gemini CLI', logo: '/logos/gemini.svg' },
+  { key: 'kiro', name: 'Kiro', logo: '/logos/kiro.svg' },
+];
+
 export function Desktop() {
   const [mode, flip] = usePageMode();
   const [moving, setMoving] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -54,7 +60,7 @@ export function Desktop() {
           <h2>Bring your own subscription.</h2>
           <div className="logos">
             {[false, true].map(copy => (
-              <ul key={String(copy)} aria-hidden={copy}>{TOOLS.map(tool => <li key={tool.key}><span style={{ maskImage: `url(${tool.logo})` }} />{tool.name}</li>)}</ul>
+              <ul key={String(copy)} aria-hidden={copy}>{providers.map(tool => <li key={tool.key}><span style={{ maskImage: `url(${tool.logo})` }} />{tool.name}</li>)}</ul>
             ))}
           </div>
         </section>

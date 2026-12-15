@@ -122,7 +122,7 @@
 .desktop .narration > span { display: flex; align-items: center; gap: 10px; }
 .desktop .narration > span::before { content: ''; width: 7px; height: 7px; background: currentColor; }
 .desktop .narration p, .desktop .systems p { margin-top: 20px; text-wrap: pretty; font-size: clamp(16px, 1.3vw, 20px); }
-.desktop .narration button.action { margin-top: 30px; }
+
 .desktop .rig svg, .desktop .drafting > svg { width: 100%; height: auto; }
 .desktop .selector { margin-top: 28px; gap: 2px; }
 .desktop .selector button { height: 40px; padding-inline: clamp(10px, 1vw, 16px); border-color: transparent; background: transparent; color: var(--text2); }
@@ -137,7 +137,7 @@
   border-radius: 8px 0 0 8px;
   mask-image: linear-gradient(to bottom, black 87%, transparent);
 }
-.desktop .studio figure img { width: 108%; max-width: none; height: auto; margin-left: -8%; }
+.desktop .studio figure img { width: 104%; max-width: none; height: auto; margin-left: -4%; }
 .desktop .studio figcaption { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .desktop .systems { padding-bottom: 0; }
 .desktop #brain-v2 { border-top: none; }
@@ -248,23 +248,23 @@
 @media (prefers-reduced-motion: no-preference) {
   .desktop .action, .desktop button { transition: background-color 160ms, color 160ms; }
   .desktop .phone { transition: transform 450ms var(--ease); }
-  .desktop .studio figure img { animation: arrive 320ms var(--ease); }
+  .desktop[data-moving="true"] .studio figure img { animation: arrive 320ms var(--ease); }
   .desktop .trace { stroke-dasharray: 1; animation: plot 700ms var(--ease); }
   @keyframes plot { from { stroke-dashoffset: 1; } }
   @keyframes arrive { from { transform: translateY(12px); opacity: .3; } }
   @supports (animation-timeline: view()) {
-    .desktop :is(.narration, .drafting, .phone-stage, .alert, #plans li, .systems) {
+    .desktop[data-moving="true"] :is(.narration, .drafting, .phone-stage, .alert, .systems) {
       animation: enter-story linear both;
       animation-timeline: view();
       animation-range: entry 0% entry 85%;
     }
-    .desktop .phone {
+    .desktop[data-moving="true"] .phone {
       animation: lift-phone linear both;
       animation-timeline: view();
       animation-range: entry 0% entry 90%;
     }
     @keyframes lift-phone { from { rotate: y 50deg; translate: 0 80px; } }
-    .desktop .alert { animation-name: alert-in; animation-range: entry 0% entry 100%; }
+    .desktop[data-moving="true"] .alert { animation-name: alert-in; animation-range: entry 0% entry 100%; }
     @keyframes enter-story { from { opacity: .15; translate: 0 36px; } }
     @keyframes alert-in { from { opacity: 0; translate: 0 72px; scale: .8; } }
   }
@@ -367,8 +367,8 @@
   .network:not([data-step="0"]) .packet { transition: stroke-dashoffset 1550ms var(--ease); }
   .network .relay { animation: relay 6s linear infinite; }
   @keyframes relay { to { stroke-dashoffset: -48; } }
-  .desktop .alert span, .desktop .note p { animation: arrive 420ms var(--ease); }
-  .phone:is([data-step="0"],[data-step="1"]) .alert::after {
+  .desktop[data-moving="true"] :is(.alert span, .note p) { animation: arrive 420ms var(--ease); }
+  .phone[data-playing="true"]:is([data-step="0"],[data-step="1"]) .alert::after {
     content: '';
     position: absolute;
     bottom: 8%;
@@ -381,9 +381,9 @@
     animation: tap 2300ms infinite;
   }
   @keyframes tap { 0%, 60%, 100% { opacity: 0; scale: 1.4; } 84% { opacity: 1; scale: .7; } }
-  .desktop .phone[data-step="4"] .alert { animation: dismiss 2300ms both; }
+  .desktop .phone[data-playing="true"][data-step="4"] .alert { animation: dismiss 2300ms both; }
   @keyframes dismiss { 80% { opacity: 1; } to { opacity: 0; translate: 0 -100%; } }
-  .desktop .benchmark .waffle {
+  .desktop[data-moving="true"] .benchmark .waffle {
     animation: reveal linear both;
     animation-timeline: view();
     animation-range: entry 0% cover 22%;
@@ -399,3 +399,16 @@
   .desktop #plans ul { flex-wrap: wrap; width: 100%; padding: 0; }
   .desktop #plans ul[aria-hidden="true"] { display: none; }
 }
+
+.desktop .pipeline {
+  background: color-mix(in srgb, var(--ink) 85%, transparent);
+  padding: 6% 10%;
+  line-height: 2;
+  font-size: 5cqw;
+  list-style: none;
+  margin: 8% 0;
+}
+.pipeline li { opacity: .5; }
+.pipeline li[data-done="true"] { opacity: 1; }
+.pipeline li::before { content: '□'; margin-right: 8px; }
+.pipeline li[data-done="true"]::before { content: '✓'; color: var(--sky); }

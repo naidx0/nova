@@ -1020,7 +1020,8 @@ test('the drone walkthrough stays inline and can be explored without motion', { 
   const { page, problems, close } = await open('/');
   try {
     assert.equal(await page.locator('#workspace a[href$=".webp"]').count(), 0);
-    assert.deepEqual(await page.locator('#plans ul:first-child li').allTextContents(), TOOLS.map(t => t.name));
+    assert.deepEqual(await page.locator('#plans ul:first-child li').allTextContents(), [...TOOLS.map(t => t.name), 'Gemini CLI', 'Kiro']);
+    assert.equal(await page.locator('.hero p').innerText(), await page.locator('meta[name="description"]').getAttribute('content'));
     await page.evaluate(() => document.fonts.ready);
     assert.deepEqual(await page.evaluate(() => ['h1', '.hero p', '.action', '.desktop code'].map(s =>
       getComputedStyle(document.querySelector(s)).fontFamily.split(',')[0].replaceAll('"', ''))), ['Geist', 'Geist', 'Geist', 'Geist Mono']);

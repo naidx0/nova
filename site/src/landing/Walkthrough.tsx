@@ -140,11 +140,17 @@ function Phone() {
         <p>Imagine the workstation finishing while you’re out. Review the flight results on your phone, approve the build and follow the checks through to the finished simulator.</p>
       </div>
       <div className="phone-stage">
-        <div ref={ref} className="phone" data-step={step} data-open={step > 0}>
+        <div ref={ref} className="phone" data-playing={playing} data-step={step} data-open={step > 0}>
           <div className="screen">
             <div className="island" />
             <div className="time">9:41</div>
-            <button className="alert" type="button" onClick={next} disabled={step === 2 || step === 3}>
+            {step >= 2 && (
+              <ol className="pipeline">
+                {['Approved', 'Compiled', 'Flight checks passed'].map((label, i) =>
+                  <li key={label} data-done={step >= i + 2}>{label}</li>)}
+              </ol>
+            )}
+            <button className="alert" type="button" onClick={next} disabled={playing && (step === 2 || step === 3)}>
               <img src="/desktop/icon-32.png" width="32" height="32" alt="Nova" />
               <span key={step}><b>Kite</b><small>now</small><br />
                 {['Flight tests finished.', '94 of 100 landed. Build the simulator?', 'Compiling simulator…', 'Running flight checks…', 'Simulator ready to download.'][step]}
@@ -165,7 +171,7 @@ export function Walkthrough({ mode }: { mode: string }) {
         <div className="narration">
           <span>Project Kite / Simulation demo</span>
           <h2>Trust Nova to tackle your hardest challenges.</h2>
-          <p>In Nova, we asked GPT‑6.3 Astra to build a reinforcement learning environment and train a neural network to land a drone on a moving pad.</p>
+          <p>Give GPT‑6.3 Astra a challenge in Nova. Build a reinforcement learning environment and train a neural network to land a drone on a moving pad.</p>
           <p>Watch Kite learn to match the pad’s speed, then touch down.</p>
         </div>
         <Kite />
