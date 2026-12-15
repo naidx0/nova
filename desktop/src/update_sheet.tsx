@@ -50,12 +50,21 @@ export function UpdateSheet({ offer, step, install, clear, rows, close, openExte
   const targets = destinations(rows);
   const busy = step.kind === "download" || step.kind === "relaunch";
   const waiting = Object.values(fleet).some((r) => r.state === "Updating");
+  // While a computer is updating, read the machine list every five seconds until each says the new version.
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => {
-      connect.machines().then((list) => setFleet((f) => settle(f, list, offer.latest)), () => {});
-    }, 5000);
-    return () => clearInterval(timer);
+    let live = true, timer: ReturnType<typeof setTimeout>;
+    const read = () => {
+      timer = setTimeout(() => connect.machines().then(
+        (list) => live && setFleet((f) => settle(f, list, offer.latest)),
+        () => {},
+      ).finally(() => live && read()), 5000);
+    };
+    read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [waiting, offer.latest]);
   const pct = step.kind === "download" && step.total > 0 ? Math.round((step.done / step.total) * 100) : 0;
   return (

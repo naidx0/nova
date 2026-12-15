@@ -895,7 +895,9 @@ try {
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     await cloud.click();
+    // product-copy: begin
     const sheet = page.getByRole("dialog", { name: "Update Nova" });
+    // product-copy: end
     await sheet.waitFor();
     assert.deepEqual(await sheet.locator("h3").allInnerTexts(), [3, 2, 1].map((n) => "v" + ahead(n)));
     assert.equal(await sheet.getByRole("button", { name: "Update this computer" }).count(), 1);

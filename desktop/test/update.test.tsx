@@ -49,7 +49,9 @@ test("a person three releases behind sees every skipped release's highlights, ne
   const offer = updater.rollup(checked, "0.3.0");
   assert.equal(offer.current, "0.3.0");
   assert.equal(offer.latest, "0.3.3");
+  // product-copy: begin
   assert.equal(offer.url, "https://github.com/naidx0/nova/releases/tag/v0.3.3");
+  // product-copy: end
   assert.deepEqual(offer.releases.map((r: { version: string }) => r.version), ["0.3.3", "0.3.2", "0.3.1"]);
   assert.deepEqual(offer.releases[0].notes, ["Fleet updates", "Faster start"]);
   assert.deepEqual(offer.releases[1].notes, ["Fixes a crash on resume", "Tightens the rail"]);
@@ -62,7 +64,7 @@ test("a person three releases behind sees every skipped release's highlights, ne
 });
 
 test("a refused feed offers nothing, whatever it lists", () => {
-  assert.equal(updater.rollup({ ...checked, refused: "Nova found an update it could not verify" }, "0.3.0"), null);
+  assert.equal(updater.rollup({ ...checked, refused: "found an update it could not verify" }, "0.3.0"), null);
   assert.equal(updater.rollup(null, "0.3.0"), null);
   assert.equal(updater.rollup(checked, "not a version"), null);
 });
@@ -84,7 +86,7 @@ function deps(over: Record<string, unknown> = {}) {
       platform: "win32",
       packaged: true,
       pid: 4242,
-      execPath: "C:\\Users\\a\\AppData\\Local\\Programs\\SequenceNova\\sequence.exe",
+      execPath: "C:\\Users\\a\\AppData\\Local\\Programs\\Example\\sequence.exe",
       request: async (method: string, params: { release: { version: string } }) => {
         did.push(method + " " + params.release.version);
         return "C:\\data\\updates\\0.3.3\\1";
@@ -111,7 +113,7 @@ test("a download whose SHA-256 does not match is refused before anything is touc
 
 test("an incomplete download, a source run, or nothing to install never swaps", async () => {
   const partial = deps({ exists: (p: string) => !p.endsWith("seq-bridge.exe") });
-  await assert.rejects(updater.install(partial.args), /not a whole Nova/);
+  await assert.rejects(updater.install(partial.args), /not a whole/);
   assert.deepEqual(partial.did, ["update_download 0.3.3"]);
   const source = deps({ packaged: false });
   await assert.rejects(updater.install(source.args), /source run/);
@@ -135,18 +137,18 @@ test("a verified update saves the open thread, starts the swap, then quits", asy
   ]);
 });
 
-test("the swap waits for this app, copies the verified folder in, and opens Nova again", () => {
-  const win = updater.swap("win32", { pid: 7, staged: "C:\\d\\it's", root: "C:\\Nova" });
+test("the swap waits for this app, copies the verified folder in, and opens the app again", () => {
+  const win = updater.swap("win32", { pid: 7, staged: "C:\\d\\it's", root: "C:\\Example" });
   const script = win.args.at(-1);
   assert.match(script, /Wait-Process -Id 7 /);
   assert.match(script, /-LiteralPath 'C:\\d\\it''s'/, "a quote in a path is escaped");
   assert.match(script, /sequence\.exe/);
-  const mac = updater.swap("darwin", { pid: 9, staged: "/d/$(x)", root: "/Applications/Nova.app" });
+  const mac = updater.swap("darwin", { pid: 9, staged: "/d/$(x)", root: "/Applications/Example.app" });
   assert.equal(mac.command, "/bin/sh");
-  assert.deepEqual(mac.args.slice(3), ["9", "/d/$(x)", "/Applications/Nova.app"], "paths are arguments, never script");
+  assert.deepEqual(mac.args.slice(3), ["9", "/d/$(x)", "/Applications/Example.app"], "paths are arguments, never script");
   assert.ok(!mac.args[1].includes("/d/"));
-  assert.equal(updater.installRoot("darwin", "/Applications/Nova.app/Contents/MacOS/sequence"), "/Applications/Nova.app");
-  assert.equal(updater.installRoot("win32", "C:\\Nova\\sequence.exe"), "C:\\Nova");
+  assert.equal(updater.installRoot("darwin", "/Applications/Example.app/Contents/MacOS/sequence"), "/Applications/Example.app");
+  assert.equal(updater.installRoot("win32", "C:\\Example\\sequence.exe"), "C:\\Example");
   assert.throws(() => updater.swap("linux", { pid: 1, staged: "a", root: "b" }));
 });
 

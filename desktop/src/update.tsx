@@ -46,8 +46,9 @@ export function useUpdate(resume: () => UpdateResume) {
       subscribe("update://progress", (p) =>
         setStep((s) => (s.kind === "download" ? { kind: "download", done: p.done, total: p.total } : s))),
       // Another of the person's computers asked this one to update: it installs only the release its own check found.
-      subscribe("connect://update", ({ version }) => {
-        if (current.current && atLeast(current.current.latest, version)) void install();
+      window.nova.listen(({ topic, payload }) => {
+        if (topic === "connect://update" && current.current && atLeast(current.current.latest, payload?.version))
+          void install();
       }),
     ];
     return () => {
