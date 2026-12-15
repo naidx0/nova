@@ -468,9 +468,13 @@ async fn tools_read_codex_services_too_and_keep_the_pick() {
             ("calendar", "codex")
         ]
     );
-    r.api
-        .tools_through_pick("gmail".into(), "codex".into())
-        .unwrap();
+    // The pick answers where the person adds the service: the agent's own connectors page.
+    assert_eq!(
+        r.api
+            .tools_through_pick("gmail".into(), "codex".into())
+            .unwrap(),
+        "https://chatgpt.com/#settings/Connectors"
+    );
     let through = r.api.tools_through().await;
     assert_eq!(
         &through[..2],
