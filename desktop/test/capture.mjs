@@ -201,6 +201,18 @@ try {
           (!c.classList.contains("on") || getComputedStyle(c).backgroundColor === ink));
     })), scope + " shows two rows of ten provider-coloured squares, five points each");
   };
+  // A measure once the layout has settled: after a resize the panes and the column move for a few frames, so wait
+  // until two measures, each two animation frames apart, agree.
+  const steady = async (measure) => {
+    let last = "";
+    for (let i = 0; i < 60; i++) {
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const now = JSON.stringify(await measure());
+      if (now === last) return JSON.parse(now);
+      last = now;
+    }
+    throw Error("the layout never settled: " + last);
+  };
   const snap = async (name) => {
     for (const theme of ["light", "dark"]) {
       if ((await page.locator("html").getAttribute("data-theme")) !== theme)
@@ -736,7 +748,8 @@ try {
   const wide = await page.context().newCDPSession(page);
   const height = await page.evaluate(() => innerHeight);
   await wide.send("Emulation.setDeviceMetricsOverride", { width: 1200, height, deviceScaleFactor: 0, mobile: false });
-  const [room, box, width] = await centres();
+  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+  const [room, box, width] = await steady(centres);
   assert.ok(Math.abs(room - box) <= 2, "chat box centred before Overview: " + room + " " + box);
   await btn("Overview");
   await page.locator('.overview[data-drawer="open"]').waitFor();
@@ -747,7 +760,7 @@ try {
     return { right: Math.round(c.right - o.right), top: Math.round(o.top - c.top), width: Math.round(o.width) };
   });
   assert.deepEqual(drawn, { right: 8, top: 8, width: 264 }, "the drawer rests 8px inside the chat's right edge");
-  assert.deepEqual(await centres(), [room, box, width], "the drawer moves nothing under it");
+  assert.deepEqual(await steady(centres), [room, box, width], "the drawer moves nothing under it");
   assert.ok(await foot.isHidden(), "the open drawer replaces the footer");
   assert.equal(await foot.getAttribute("inert"), "", "the covered footer takes no focus");
   await snap("overview-drawer");
@@ -769,10 +782,10 @@ try {
   for (const size of [1440, 1760]) {
     await wide.send("Emulation.setDeviceMetricsOverride", { width: size, height, deviceScaleFactor: 0, mobile: false });
     await page.locator(".overview").waitFor({ state: "detached" });
-    const [, , wideWidth] = await centres();
+    const [, , wideWidth] = await steady(centres);
     await btn("Overview");
     await page.locator(".center .overview:not([data-drawer])").waitFor();
-    const [room2, box2, width2, clear] = await beside();
+    const [room2, box2, width2, clear] = await steady(beside);
     assert.ok(Math.abs(room2 - box2) <= 2, "chat box centred left of Overview: " + room2 + " " + box2);
     assert.equal(width2, wideWidth, "the column keeps its full width beside Overview");
     assert.ok(clear, "Overview clears the chat box");
@@ -1029,11 +1042,17 @@ try {
       await page.waitForTimeout(550);
       if (name === "General")
         assert.match(await page.locator(".sheet").innerText(), /1 project\b/);
-      if (name === "Providers")
-        assert.match(
-          await page.locator(".sheet .continuity").innerText(),
-          /Auto-failover to another signed-in provider/,
-        );
+      if (name === "Providers") {
+        const continuity = page.locator(".sheet .continuity");
+        assert.match(await continuity.innerText(), /Auto-failover to another signed-in provider/);
+        assert.match(await continuity.innerText(), /Never rotates between accounts of the same provider/);
+        await continuity.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(evidence, "shots", "continuity-" + theme + ".png") });
+        // Back to the top for the Providers shot.
+        await continuity.evaluate((el) => { for (let p = el.parentElement; p; p = p.parentElement) p.scrollTop = 0; });
+        await page.waitForTimeout(200);
+      }
       if (name === "Providers")
         assert.match(
           await page.locator(".sheet").innerText(),
@@ -1138,12 +1157,7 @@ try {
   await page.locator(".usagePop .usageOpen").click();
   await page.locator(".usage").waitFor();
   assert.equal(await page.locator(".usage .continuity").count(), 0, "Continuity is not under Usage");
-  await click("Settings");
-  await page.locator(".sheet nav").getByRole("button", { name: "Providers", exact: true }).click();
-  await page.locator(".sheet .continuity").scrollIntoViewIfNeeded();
-  assert.match(await page.locator(".sheet .continuity").innerText(), /Never rotates between accounts of the same provider/);
-  await snap("continuity");
-  await click("Close settings");
+  // Continuity is shot in Settings > Providers with the other settings, each theme set before Settings opens.
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {
