@@ -32,7 +32,8 @@ export function Meter({ value, cells }: { value?: number; cells: number }) {
   );
 }
 
-function Gauge({ label, percent, alternate, description, provider, open, expanded }: {
+function Gauge({ label, percent, alternate, description, provider, open, expanded, mark }: {
+  mark?: number;
   label: string; percent?: number; alternate?: string; description: string;
   provider?: string; open: () => void; expanded: boolean;
 }) {
@@ -42,6 +43,7 @@ function Gauge({ label, percent, alternate, description, provider, open, expande
       aria-label={description + (alternate ? ". " + alternate : "")}
       style={percent === undefined ? undefined : { "--used": Math.min(100, Math.max(0, percent)) + "%" } as React.CSSProperties}>
       {percent !== undefined && <i className="gaugeFill" aria-hidden />}
+      {mark !== undefined && <b className="mark" style={{ left: Math.min(100, mark * 100) + "%" }} />}
       <span>{label}</span>
       <span className="gaugeValue">
         <span>{percent === undefined ? "—" : percent + "%"}</span>
@@ -242,7 +244,7 @@ export function Footer({
       <Gauge label={id ? nameOf(id) : "Plan"} provider={id} percent={plan}
         alternate={highest?.resets_at > now ? span(highest.resets_at - now) : undefined}
         description={describe(plans)} open={open} expanded={expanded} />
-      {detail && <Gauge label="Context" percent={context} description={tip}
+      {detail && <Gauge label="Context" percent={context} description={tip} mark={mark}
         alternate={context === undefined ? undefined :
           (shortCount(detail.context_used) + " / " + shortCount(detail.context_max)).toLowerCase()}
         open={open} expanded={expanded} />}

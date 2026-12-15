@@ -1331,20 +1331,27 @@ footer .footMeters:is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: color-mix(in srgb, currentColor 14%, transparent);
   transition: width var(--t-panel) var(--soft);
 }
-.gaugeFill::before,
-.gaugeFill::after {
+.gaugeFill::before {
   content: "";
   position: absolute;
   inset: 0;
-}
-.gaugeFill::before {
   background: radial-gradient(currentColor 1px, transparent 0) 0 0 / 4px 4px;
   opacity: 0.22;
 }
 .gaugeFill::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
   left: max(0px, 100% - 2px);
   width: 2px;
   background: currentColor;
+}
+.footMeters .mark {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 4px;
+  background: var(--t2);
 }
 .footMeters > span {
   position: relative;
