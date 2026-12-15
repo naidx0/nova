@@ -737,8 +737,27 @@ function autoMark(path: string): Mark {
   h = Math.abs(h);
   return { tone: tones[h % tones.length], pattern: patterns[(h >> 3) % patterns.length] };
 }
-// Overview sits beside the chat where the full 744px column, its 28px gutters and a 264px Overview each side fit.
-export const overviewFits = (width: number) => width >= 744 + 2 * 28 + 2 * 264;
+// Overview docks beside the chat where the full 744px column, its 28px gutters and the 264px Overview fit; the column
+// moves left of it (theme.css .chat[data-beside]) and never narrows.
+export const overviewFits = (width: number) => width >= 744 + 2 * 28 + 264;
+type Drawer = "" | "peek" | "open";
+// The Overview drawer's moves: a rest on its button peeks, a press opens or shuts it at once. A press cancels a pending
+// hover, so a peek timed before the press never lands after it.
+export function drawerMoves(slide: (next: (d: Drawer) => Drawer) => void, timer: { current: number }) {
+  return {
+    peek(on: boolean) {
+      clearTimeout(timer.current);
+      timer.current = window.setTimeout(
+        () => slide((d) => (on ? d || "peek" : d === "peek" ? "" : d)),
+        on ? 300 : 240,
+      );
+    },
+    press(open: boolean) {
+      clearTimeout(timer.current);
+      slide(() => (open ? "open" : ""));
+    },
+  };
+}
 // A follow-up to a side thread goes to that thread: an empty model and effort keep the ones it runs on, and a running
 // side thread takes it as a steer (the bridge's send).
 export const sideSend = (id: string, text: string) => ({ thread_id: id, worktree: false, model: "", effort: "", text: text.trim() });
@@ -1018,8 +1037,8 @@ function App() {
     clearTimeout(peekTimer.current);
     peekTimer.current = window.setTimeout(() => peek(on), on ? 300 : 160);
   };
-  // Overview sits beside the chat only where the full 744px column, its 28px gutters and a 264px Overview on each side
-  // all fit: the column and the composer never narrow or move. Elsewhere Overview is a drawer over a veiled chat.
+  // Overview docks beside the chat where the full column, its gutters and Overview fit (overviewFits): the column and
+  // the composer move left of it and never narrow. Elsewhere Overview is a drawer over a veiled chat.
   // Measured on whichever element draws the workspace: a plain one at launch, the panes' group once it loads.
   const room = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
@@ -1029,15 +1048,9 @@ function App() {
   }, []);
   const [roomy, fit] = useState(true);
   // The drawer opens from the Overview button, or peeks while the pointer rests on the button or the drawer.
-  const [drawer, slide] = useState<"" | "peek" | "open">("");
+  const [drawer, slide] = useState<Drawer>("");
   const slideTimer = useRef(0);
-  const peekOverview = (on: boolean) => {
-    clearTimeout(slideTimer.current);
-    slideTimer.current = window.setTimeout(
-      () => slide((d) => (on ? d || "peek" : d === "peek" ? "" : d)),
-      on ? 300 : 240,
-    );
-  };
+  const { peek: peekOverview, press: pressOverview } = drawerMoves(slide, slideTimer);
   useEffect(() => slide(""), [roomy]);
   const [rename, setRename] = useState<Thread>();
   const [creating, setCreating] = useState(false);
@@ -1240,7 +1253,7 @@ function App() {
   const sideStart = useMemo(() => sideWidth.current, [sidebar]);
   const beside = coding && current && overview && !panel && roomy;
   const drawn = coding && current && !panel && !roomy;
-  const reveal = (on: boolean) => (roomy ? pinOverview(on) : slide(on ? "open" : ""));
+  const reveal = (on: boolean) => (roomy ? pinOverview(on) : pressOverview(on));
   // An open drawer shuts on a press anywhere outside it and its button.
   useEffect(() => {
     if (drawer !== "open") return;
@@ -2426,7 +2439,8 @@ function App() {
       {createPortal(
         <>
           {starter ? (
-            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}>
+            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}
+              data-beside={beside || undefined}>
               {newThread ? (
                 <div className="welcome measure">
                   <div
