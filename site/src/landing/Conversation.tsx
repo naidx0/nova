@@ -1,15 +1,16 @@
-import { type ReactNode } from 'react';
-import { ArrowUp, Check, Cursor, FileText, GitBranch, Hash, MagnifyingGlass, NotePencil, Plus, SidebarSimple } from '@phosphor-icons/react';
+import { useEffect, type ReactNode } from 'react';
+import { ArrowUp, ArrowUpRight, Check, Cursor, FileText, GitBranch, Hash, MagnifyingGlass, NotePencil, Plus, SidebarSimple } from '@phosphor-icons/react';
 import { Kite } from './Kite';
 import { useScene } from './motion';
 import { Term } from './Term';
 import { PilotFace } from './PilotFace';
 
-function Composer({ channel }: { channel?: string }) {
+function Composer({ channel, attached }: { channel?: string; attached?: boolean }) {
   return (
     <div className="composer">
       <Plus />
-      <span>{channel ? 'Message ' + channel : 'Send a follow-up…'}</span>
+      <span>{attached ? <span className="dropped"><FileText />landing.md</span> :
+        channel ? 'Message ' + channel : 'Send a follow-up…'}</span>
       {channel && <a href="#brief" title="Start a coding thread">
         <NotePencil />Task{channel === 'Atlas' && <Cursor className="task-pointer" weight="fill" aria-hidden="true" />}
       </a>}
@@ -24,7 +25,7 @@ function Maya() {
   return <img className="maya" src="/desktop/maya.jpg" width="24" height="24" alt="" />;
 }
 
-function Conversation({ children, direct = false }: { children: ReactNode; direct?: boolean }) {
+function Conversation({ children, direct = false, attached }: { children: ReactNode; direct?: boolean; attached?: boolean }) {
   return (
     <div className="window conversation">
       <div className="window-bar">
@@ -33,19 +34,24 @@ function Conversation({ children, direct = false }: { children: ReactNode; direc
         <span>Details</span>
       </div>
       {children}
-      <Composer channel={direct ? 'Atlas' : '#flight-lab'} />
+      <Composer channel={direct ? 'Atlas' : '#flight-lab'} attached={attached} />
     </div>
   );
 }
 
 type Speaker = 'You' | 'Atlas' | 'Maya Chen' | 'Iris';
 
+function Stream({ text }: { text: string }) {
+  return <>{text.split(' ').map((word, i) =>
+    <span className="word" key={i} style={{ animationDelay: i * 52 + 'ms' }}>{word} </span>)}</>;
+}
+
 function Message({ from, visible = true, stream, children }: { from: Speaker; visible?: boolean; stream?: boolean; children: ReactNode }) {
   return (
     <div className="message" data-speaker={from} data-visible={visible}>
       {from !== 'You' && <div className="sender">{from === 'Maya Chen' ? <Maya /> : <PilotFace name={from} />}{from}</div>}
       <div className="bubble">{stream && typeof children === 'string'
-        ? children.split(' ').map((word, i) => <span className="word" key={i} style={{ animationDelay: i * 52 + 'ms' }}>{word} </span>)
+        ? <Stream text={children} />
         : children}</div>
     </div>
   );
@@ -79,25 +85,41 @@ export function Team() {
 }
 
 export function Research() {
-  const { ref, step, playing } = useScene<HTMLElement>(5, [1450, 1220, 1350, 1100, 0], 4, .32, true);
+  const { ref, step, playing } = useScene<HTMLElement>(5, [1300, 1450, 1750, 1200, 0], 4, .32, true);
+  useEffect(() => {
+    if (!playing || step !== 4) return;
+    const file = ref.current?.querySelector('.dropped');
+    const origin = ref.current?.querySelector('.research-doc strong');
+    if (!file || !origin) return;
+    const from = origin.getBoundingClientRect(), to = file.getBoundingClientRect();
+    const drop = file.animate([
+      { transform: 'translate(' + (from.left - to.left) + 'px,' + (from.top - to.top) + 'px)', opacity: 0 },
+      { opacity: 1, offset: .18 },
+      { transform: 'translate(0,0)' },
+    ], {duration: 640, easing: 'cubic-bezier(.22,.8,.24,1)'});
+    return () => drop.cancel();
+  }, [ref, playing, step]);
   return (
     <section id="research" className="chapter reverse">
       <div className="narration">
         <h2>Pilots turn research into tasks.</h2>
-        <p>Atlas searched the simulator docs through <Term name="MCP" /> and wrote a test plan around Maya’s rule. We selected <strong>Task</strong> to send the plan to a coding thread.</p>
+        <p>Atlas checked the simulator docs through <Term name="MCP" /> and turned Maya’s message into a test plan. Select <strong>Task</strong> to follow that plan into a coding thread.</p>
       </div>
       <figure ref={ref} className="studio crop research" data-step={step} data-playing={playing}>
-        <Conversation direct>
+        <Conversation direct attached={step === 4}>
           <Message from="You">How can we tell a landing from a hover?</Message>
           <div className="lookup">{step === 0 ? <MagnifyingGlass /> : <Check />}
-            <span className={step === 0 ? 'thinking' : ''}>{step === 0 ? 'Searching the simulator docs…' : 'Checked the docs and #flight-lab'}</span></div>
+            <span className={step === 0 ? 'shimmer' : ''}>{step === 0 ? 'Searching with Firecrawl…' : 'Firecrawl / Skid contact sensors'}</span>
+          </div>
+          <div className="lookup" data-visible={step >= 1}>{step === 1 ? <Hash /> : <Check />}
+            <span className={step === 1 ? 'shimmer' : ''}>{step === 1 ? 'Reading #flight-lab…' : 'Maya in #flight-lab / Landing speed'}</span>
+          </div>
           <Message from="Atlas" stream={playing && step === 1}>
             {step === 0 ? 'I’ll compare the sensor readings for a hover and a landing.' :
-              'A hover can look like a landing. Check both skid sensors before measuring vertical speed.'}
+              'Check both skids first. A drone can slow down without ever touching the pad.'}
           </Message>
           <div className="research-doc">
-            <strong><FileText />{step < 2 ? 'Testing Maya’s rule' : 'landing.md'}</strong>
-            <Rule />
+            <strong><FileText /><span className={step === 2 ? 'shimmer' : ''}>{step < 2 ? 'Sensor check' : step === 2 ? 'Writing landing.md…' : 'landing.md'}</span></strong>
             <pre aria-label={step < 2 ? 'Hovering above the pad' : 'Both skids touching the pad'}>{step < 2
               ? `     ──┬──      contact  false
        ┆        height   40 cm
@@ -105,7 +127,11 @@ export function Research() {
               : `       ↓        contact  true
      ──┬──      height    0 cm
    ════════ →   pad      2 m/s`}</pre>
-            <small>{step < 2 ? 'Hover rejected. No contact.' : 'Count a landing only when both skids touch.'}</small>
+            <ul className="checks" data-visible={step >= 2}>
+              <li>Both skids touch the pad</li>
+              <li><Rule /></li>
+              <li>Pad moving at 2 m/s</li>
+            </ul>
           </div>
         </Conversation>
         <a href="#brief" className="thread-ticket" data-visible={step === 4}>
@@ -116,8 +142,9 @@ export function Research() {
   );
 }
 
-export function Briefing({ children }: { children: ReactNode }) {
-  const { ref, step, playing } = useScene<HTMLElement>(4, [500, 650, 850, 0], 3, .24, true);
+export function Briefing() {
+  const { ref, step, playing, select } = useScene<HTMLElement>(8, [1100, 1200, 1100, 1400, 1300, 1300, 1400, 0], 7, .32, true);
+  const reply = 'Kite stopped 40 cm above the pad. The reward keeps climbing even when neither skid touches.';
   return (
     <section id="brief" className="chapter wide">
       <div className="narration">
@@ -128,18 +155,25 @@ export function Briefing({ children }: { children: ReactNode }) {
         <div className="coding-chat">
           <div className="window-bar"><SidebarSimple />Build the landing simulator</div>
           <Message from="You"><span className="attachment"><FileText />landing.md</span>Build a training environment from this plan. Show me a flight.</Message>
-          <div className="lookup" data-visible={step >= 1}><Check />Read landing.md</div>
-          <div className="lookup" data-visible={step >= 2}><Check />Built the simulator in 3 files</div>
-          <div className="lookup" data-visible={step >= 2}><Check /><span className={step === 2 ? 'thinking' : ''}>{step === 2 ? 'Running the simulator…' : 'Replayed flight 42'}</span></div>
-          <div className="reply" data-visible={step >= 3}>Kite stopped 40 cm above the pad. I’ll check why the reward keeps climbing.</div>
+          {[
+            ['Reading landing.md…', 'Read landing.md'],
+            ['Building the simulator…', 'Built the simulator in 3 files'],
+            ['Running flight 42…', 'Replayed flight 42'],
+          ].map(([live, done], i) => (
+            <div key={live} className="lookup" data-visible={step >= i}>
+              {step === i ? <i className="live-dot" /> : <Check />}
+              <span className={step === i ? 'shimmer' : ''}>{step === i ? live : done}</span>
+            </div>
+          ))}
+          <div className="reply" data-visible={step >= 3}>{playing && step >= 3 ? <Stream text={reply} /> : reply}</div>
+          <a className="review-link" href="#parallax" data-visible={step >= 6}><GitBranch />Review the fix in Parallax <ArrowUpRight /></a>
           <Composer />
           <div className="branch"><GitBranch />kite/flight <span>Codex</span></div>
         </div>
         <div className="preview-pane">
-          <Kite />
+          <Kite step={step} select={select} />
         </div>
       </figure>
-      {children}
     </section>
   );
 }

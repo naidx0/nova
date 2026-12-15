@@ -65,6 +65,7 @@ export function Desktop() {
         <Motion.Provider value={moving}><Walkthrough dark={dark} /></Motion.Provider>
         <section className="closing">
           <h2>Start building with Nova.</h2>
+          <a className="license" href={repo + '/blob/main/LICENSE'}>Free and open source under MIT <ArrowUpRight /></a>
           <p>Connect your agents or add a ready-made team with <Term name="Pilot packs" />.</p>
           <a className="action primary" href="/install"><DownloadSimple size={18} />Download Nova</a>
         </section>

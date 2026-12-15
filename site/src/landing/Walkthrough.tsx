@@ -1,123 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { CaretDown, Check, GitBranch, Play, ArrowRight, Terminal, Cube, MagnifyingGlass, Hash } from '@phosphor-icons/react';
+import { Check, GitBranch, Play, ArrowRight } from '@phosphor-icons/react';
 import { Benchmark } from './Benchmark';
 import { useScene } from './motion';
 import { Overview } from './Overview';
 import { Briefing, Report, Research, Team } from './Conversation';
 import { PilotFace } from './PilotFace';
 import { Term } from './Term';
-
-const jobs = ['Replay flight 42', 'Patch the reward', 'Verify 100 flights'];
-const trace = [
-  [Hash, 'Read Maya’s message', 'Maya / Count gentle contact only'],
-  [Terminal, 'Look up the simulator docs', 'Firecrawl via MCP / Contact events'],
-  [MagnifyingGlass, 'Search flight logs', '100 records / Flight 42 matched'],
-  [Cube, 'Inspect the model', 'CAD via MCP / Landing gear'],
-  [Terminal, 'Replay flight 42', 'No contact / Reward still rising'],
-  [GitBranch, 'Share the replay', 'Atlas sent Iris the failing test'],
-  [GitBranch, 'Prepare a fix', 'Maya’s rule added to reward.ts'],
-  [Check, 'Stage the test flights', 'Iris queued 100 new approaches'],
-] as const;
-
-function Threads() {
-  const [selected, choose] = useState<number>();
-  const { ref, step: automatic, playing } = useScene<HTMLElement>(trace.length, [1250, 1550, 1400, 2700, 1500, 1800, 2400, 2800]);
-  const step = selected ?? automatic;
-  const job = Math.max(0, step - 5);
-  const owner = job === 2 ? 'Iris' : 'Atlas';
-  const [Symbol, action, result] = trace[step];
-  const model = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const video = model.current!;
-    if (playing && step === 3) {
-      video.currentTime = 0;
-      video.playbackRate = 1.2;
-      void video.play().catch(() => { /* The gap measurement remains available. */ });
-    }
-    return () => video.pause();
-  }, [step, playing]);
-  return (
-    <details id="threads">
-      <summary><GitBranch />Thread activity <span>3 tasks</span><CaretDown /></summary>
-      <figure ref={ref} className="tools" data-step={step} data-playing={playing}>
-        <div className="window inspector">
-          <div className="trace-list">
-            <ol className="jobs">
-              {jobs.map((label, i) => (
-                <li key={label}>
-                  <button type="button" aria-pressed={job === i} onClick={() => choose(i + 5)}>
-                    <b>{label}</b>
-                  </button>
-                </li>
-              ))}
-            </ol>
-            <div className="trace-title"><PilotFace name={owner} />{owner} / {jobs[job]}</div>
-            {trace.map(([Icon, label], i) => (
-              <button type="button" className="event" key={label} data-current={step === i} data-done={step > i}
-                aria-pressed={step === i} onClick={() => choose(i)}>
-                {step > i ? <Check /> : <Icon />}{label}
-              </button>
-            ))}
-          </div>
-          <div className="tool-output">
-            <div className="window-bar"><Symbol />{action}</div>
-            <div className="tool-stage">
-              <div className="terminal" aria-hidden={step !== 1}>
-                <code><Terminal /> firecrawl_search</code>
-                <code>“simulator landing gear contact”</code>
-                <code>↳ docs / contact events</code>
-                <code>↳ docs / vertical speed</code>
-              </div>
-              <div className="replay" aria-hidden={step !== 4}>
-                <code><Terminal /> kite replay 42</code>
-                <pre>{`altitude  ▇▇▆▅▃▂▂▂▂  40 cm
-
-  ─┬─  Kite     0.00 m/s
-   ┆   contact  false
-══════ pad    → 2.00 m/s`}</pre>
-              </div>
-              <div className="channel" aria-hidden={step !== 0}><Hash /> flight-lab<blockquote>“Under 0.2 m/s at touchdown. Keep the moving pad in the test.”</blockquote><small>Maya Chen</small></div>
-              <div className="handoff" aria-hidden={step !== 5}>
-                <code><Check /> Flight 42 reproduced</code>
-                <span>Kite is still scoring with both skids in the air.</span>
-                <code><GitBranch /> Patch the reward</code>
-              </div>
-              <div className="patch-code" aria-hidden={step !== 6}>
-                <code>src/flight/reward.ts</code>
-                <code>− return 1 / (1 + distance)</code>
-                <code>+ return contact</code>
-                <code>+   &amp;&amp; speed &lt; 0.2</code>
-              </div>
-              <div className="test-plan" aria-hidden={step !== 7}>
-                <PilotFace name="Iris" />
-                <strong>100 test flights queued</strong>
-                <div className="test-grid" aria-hidden="true">{Array.from({ length: 100 }, (_, i) => <i key={i} />)}</div>
-                <code>10 pad speeds × 10 wind speeds</code>
-                <span>Waiting for the reward check</span>
-              </div>
-              <div className="scope" aria-hidden={step !== 3}>
-                <video ref={model} muted playsInline preload="none" poster="/desktop/hover.jpg" src="/desktop/inspection.mp4" />
-                <svg viewBox="0 0 480 240" fill="none" stroke="currentColor">
-                  <path d="M272 152H383M371 152V205M170 205H383" stroke="var(--link)" strokeDasharray="3 3" />
-                  <text x="382" y="185" fill="var(--link)" stroke="none">40 cm</text>
-                </svg>
-                <div className="scanner" />
-              </div>
-              <div className="logs" aria-hidden={step !== 2}>
-                {Array.from({ length: 8 }, (_, i) => <code key={i}>F0{38 + i}　{i === 4 ? 40 : (i * 23 + 48) % 100} cm　{i === 4 ? '0.0' : (i * 3 + 8) / 10} m/s</code>)}
-              </div>
-            </div>
-            <div className="trace-result" key={step}>{result}</div>
-          </div>
-        </div>
-        <figcaption>
-          <span>{selected != null ? 'Viewing a thread' : 'Kite Robotics / Flight lab'}</span>
-          {selected != null && <button type="button" onClick={() => choose(undefined)}><Play />Resume walkthrough</button>}
-        </figcaption>
-      </figure>
-    </details>
-  );
-}
 
 const records = [
   ['Maya’s rule', 'Below 0.2 m/s'],
@@ -170,7 +57,7 @@ function Brain() {
             <a href={['#workspace', '#brief', '#parallax'][i]} key={source} data-on={step >= i}>{source}<ArrowRight /></a>
           ))}
         </div>
-        <output><PilotFace /><span className={step < 3 ? 'thinking' : ''}>{['Reading Maya’s message…', 'Opening flight 42…', 'Checking reward.ts…', 'reward.ts changed. Recheck touchdown below 0.2 m/s.'][step]}</span></output>
+        <output><PilotFace /><span className={step < 3 ? 'shimmer' : ''}>{['Reading Maya’s message…', 'Opening flight 42…', 'Checking reward.ts…', 'reward.ts changed. Recheck touchdown below 0.2 m/s.'][step]}</span></output>
       </div>
     </section>
   );
@@ -182,12 +69,22 @@ function Parallax() {
     <section id="parallax" className="chapter">
       <div className="narration">
         <h2>Audit agent changes with Parallax.</h2>
-        <p><Term name="Parallax" /> tested groups of changes between two Git revisions. It traced the hover to <code>reward.ts</code> and verified the fix on the same flight.</p>
+        <p><Term name="Parallax" /> reruns a failing test on groups of Git changes to find which edit broke it. In <code>reward.ts</code>, Kite earned points for getting close. We changed the rule to require a gentle touchdown.</p>
         <Benchmark name="parallax" />
       </div>
       <div ref={ref} className="traces drafting" data-playing={playing} data-step={step}>
-        <div className="revision-head"><GitBranch />kite/flight <ArrowRight /> main <span>4 changes</span></div>
-        <code>Test / Flight 42 touchdown</code>
+        <div className="revision-head">
+          <GitBranch /><code>main</code><ArrowRight /><code>kite/flight</code>
+          <span>4 changes</span>
+        </div>
+        <div className="revisions">
+          {['Camera', 'Lights', 'Reward', 'Sensors'].map((label, i) => {
+            const checked = step >= (i < 2 ? 1 : 2);
+            return <span key={label} data-tested={checked} data-culprit={i === 2 && checked}>
+              {label}<small className={!checked && playing ? 'shimmer' : ''}>{!checked ? 'Testing' : i === 2 ? 'Caused hover' : 'Clear'}</small>
+            </span>;
+          })}
+        </div>
         <svg viewBox="0 0 510 245" role="img" aria-label="The original flight holds at 40 cm. With the patch, the same approach reaches the pad.">
           {[40, 130, 190].map((y, i) => <g key={y}>
             <path d={'M88 ' + y + 'H488'} stroke="var(--hair)" strokeDasharray="2 4" />
@@ -195,21 +92,17 @@ function Parallax() {
           </g>)}
           <path d="M88 40C160 40 176 130 268 130H488" stroke="var(--bad)" strokeDasharray="5 5" strokeWidth="2" fill="none" />
           <circle cx="488" cy="130" r="4" fill="var(--bad)" />
-          <text x="488" y="112" fill="var(--bad)" textAnchor="end">Hover</text>
+          <text x="488" y="112" fill="var(--bad)" textAnchor="end">Before / 40 cm</text>
           {step >= 2 && <g>
             <path d="M268 64V197" stroke="var(--text3)" strokeDasharray="2 4" />
-            <text x="280" y="75" fill="currentColor">Reward check</text>
+            <text x="280" y="75" fill="currentColor">reward.ts</text>
           </g>}
           <g opacity={step === 3 ? 1 : 0}>
             <path pathLength="1" key={step} className="trace" d="M88 40C160 40 184 120 268 130S354 190 430 190H488" stroke="var(--ok)" strokeWidth="3" fill="none" />
-            <text x="488" y="218" textAnchor="end" fill="var(--ok)">Touchdown</text>
+            <text x="488" y="218" textAnchor="end" fill="var(--ok)">After / 0 cm</text>
           </g>
         </svg>
-        <div className="revisions">
-          {['Camera', 'Lights', 'Reward', 'Sensors'].map((label, i) =>
-            <span key={label} data-tested={step >= (i < 2 ? 1 : 2)} data-culprit={i === 2 && step >= 2}>{label}<small>{step < (i < 2 ? 1 : 2) ? 'Testing' : i === 2 ? 'Hover' : 'Clear'}</small></span>)}
-        </div>
-        <output>{['Four changes. Kite hovers at 40 cm.', 'Camera and lights ruled out.', 'The distance reward caused the hover.', 'Kite landed with the new rule.'][step]}</output>
+        <output>{['Flight 42 stalled 40 cm above the pad.', 'Camera and lights passed the test.', 'The reward still rose without contact.', 'Flight 42 landed after the fix.'][step]}</output>
         <div className="diff" data-visible={step === 3}>
           <code>− reward = 1 / (1 + distance)</code>
           <code>+ reward = contact &amp;&amp; speed &lt; 0.2</code>
@@ -298,7 +191,7 @@ export function Walkthrough({ dark }: { dark: boolean }) {
       <Overview dark={dark} />
       <Team />
       <Research />
-      <Briefing><Threads /></Briefing>
+      <Briefing />
       <Brain />
       <Parallax />
       <Report />

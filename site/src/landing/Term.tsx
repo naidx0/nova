@@ -24,7 +24,7 @@ export function Term({ name }: { name: keyof typeof terms }) {
     const box = wrap.current!.getBoundingClientRect();
     const width = Math.min(288, window.innerWidth - 32);
     const x = Math.max(16, Math.min(box.left + (box.width - width) / 2, window.innerWidth - width - 16));
-    show({ left: x - box.left, below: box.top < 200 && window.innerHeight - box.bottom > box.top });
+    show({ left: x - box.left, below: window.innerHeight - box.bottom > 205 });
   }
   useEffect(() => {
     if (!position) return;
