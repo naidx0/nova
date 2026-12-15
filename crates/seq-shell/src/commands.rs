@@ -39,6 +39,24 @@ pub fn automation_repos_for_store(store: &Store) -> R<Vec<String>> {
 }
 
 impl Api {
+    pub fn idle_compact_status(
+        &self,
+        thread_id: i64,
+    ) -> R<sequence_core::compact::IdleCompactStatus> {
+        self.reads(|s| {
+            s.idle_compact_status(
+                thread_id,
+                crate::dream::IDLE_BUDGET,
+                crate::dream::idle_percent(),
+            )
+            .map_err(e)
+        })
+    }
+
+    pub fn memory_recheck(&self, project_dir: &str) -> R<sequence_core::memlayers::MemoryRecheck> {
+        self.reads(|s| s.memory_recheck("me", project_dir))
+    }
+
     pub fn detect_agents() -> Vec<DetectedCli> {
         use sequence_core::sync::Mutex;
         use std::sync::OnceLock;
@@ -1443,6 +1461,7 @@ impl Api {
             origin: tags
                 .chat
                 .map(|c| sequence_core::memlayers::Origin {
+                    anchor: None,
                     kind: "chat".into(),
                     reference: c.to_string(),
                     label: String::new(),
@@ -2570,4 +2589,67 @@ mod archive_source_tests {
             "mcp"
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn brain_v2_status_tracks_cache_and_project_evidence() {
+    use sequence_core::memlayers::{CodeAnchor, Layer, MemOpts, Origin, Place, Who};
+    let dir = tempfile::tempdir().unwrap();
+    let api = crate::tests::file_api(dir.path());
+    let repo = dir.path().to_str().unwrap();
+    let path = dir.path().join("api.rs");
+    std::fs::write(&path, "original").unwrap();
+    let t = {
+        let s = api.store.lock().unwrap();
+        let who = Who::Person("me".into());
+        let place = Place {
+            project: Some(repo.into()),
+            ..Default::default()
+        };
+        let opts = MemOpts {
+            origin: Origin {
+                anchor: Some(CodeAnchor::capture(repo, "api.rs", None).unwrap()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        s.mem_remember(&who, &place, Layer::Project, "Original API", &opts)
+            .unwrap();
+        s.mem_remember(
+            &who,
+            &place,
+            Layer::Project,
+            "Unanchored",
+            &MemOpts::default(),
+        )
+        .unwrap();
+        s.create_thread("a", "claude", None).unwrap()
+    };
+    assert_eq!(api.memory_recheck("elsewhere").unwrap().checked, 0);
+    assert_eq!(api.memory_recheck(repo).unwrap().stale, 0);
+    std::fs::remove_file(path).unwrap();
+    let counts = api.memory_recheck(repo).unwrap();
+    assert_eq!((counts.checked, counts.stale), (1, 1));
+    let status = api.idle_compact_status(t).unwrap();
+    assert!(!status.ready);
+    assert_eq!(status.context_percent, 0);
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(t, "user", "text", "fix it").unwrap();
+        s.add_message(t, "assistant", "text", "done").unwrap();
+        s.set_status(t, "done").unwrap();
+        s.set_kv(&format!("thread.context.{t}"), "301/400").unwrap();
+        assert!(s.compact_idle(t, 24_000, 75).unwrap());
+    }
+    let status = api.idle_compact_status(t).unwrap();
+    assert!(status.ready);
+    assert_eq!(status.context_percent, 75);
+    assert_eq!(status.threshold_percent, crate::dream::idle_percent());
+    api.store
+        .lock()
+        .unwrap()
+        .add_message(t, "user", "text", "again")
+        .unwrap();
+    assert!(!api.idle_compact_status(t).unwrap().ready);
 }

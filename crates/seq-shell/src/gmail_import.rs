@@ -294,6 +294,7 @@ pub fn write(
             source: SOURCE.into(),
             // No topic: a note on the same topic replaces the older one, so a shared one would leave one mail standing.
             origin: Origin {
+                anchor: None,
                 kind: "import".into(),
                 reference: if m.url.is_empty() {
                     m.id.clone()

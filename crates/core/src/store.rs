@@ -791,6 +791,13 @@ CREATE TABLE IF NOT EXISTS recall_cursors(
 CREATE TABLE IF NOT EXISTS turn_digests(
   thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE, turn INTEGER NOT NULL, first_msg INTEGER NOT NULL,
   line TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(thread_id, first_msg));
+CREATE TABLE IF NOT EXISTS idle_briefs(
+  thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+  last_msg INTEGER NOT NULL, budget INTEGER NOT NULL, brief TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS brief_edit AFTER UPDATE OF body,role,kind,thread_id ON messages
+BEGIN DELETE FROM idle_briefs WHERE thread_id IN (OLD.thread_id,NEW.thread_id); END;
+CREATE TRIGGER IF NOT EXISTS brief_delete AFTER DELETE ON messages
+BEGIN DELETE FROM idle_briefs WHERE thread_id=OLD.thread_id; END;
 CREATE TABLE IF NOT EXISTS usage(
   agent TEXT NOT NULL, day TEXT NOT NULL, runs INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0,
   output_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0,
@@ -2598,12 +2605,15 @@ impl Store {
     /// UI's reads, which WAL lets run while the writer holds its lock or a write transaction (ticket 1055). It runs no
     /// schema step and no migration, and any write through it fails.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
-        use rusqlite::OpenFlags;
-        let path = path.as_ref();
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        Self::open_existing(path.as_ref(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    }
+
+    pub(crate) fn open_existing(
+        path: &std::path::Path,
+        flags: rusqlite::OpenFlags,
+    ) -> Result<Self> {
+        let conn =
+            Connection::open_with_flags(path, flags | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         // The writer's run log, for reading: nothing through this connection writes it ([`Store::runlog_to_write`]).
         let runlog = path.parent().map(|d| d.join("runlogs"));

@@ -326,6 +326,7 @@ fn the_line_copies_older_builds_kept_are_forgotten_once() {
         source: format!("said:{who}"),
         topic: format!("said/{id}"),
         origin: Origin {
+            anchor: None,
             kind: "chat".into(),
             reference: t.to_string(),
             label: String::new(),
@@ -694,4 +695,155 @@ fn an_older_facts_line_id_leads_to_it_only_on_the_computer_that_wrote_it() {
         .unwrap();
     assert_eq!(fact(&mac).from_turn, None, "on the Mac: nowhere");
     assert_eq!(fact(&mac).from_pilot.as_deref(), Some("Rook"));
+}
+
+#[test]
+fn brain_v2_same_topic_does_not_promote_build_rules_into_personal_memory() {
+    use sequence_core::memreader::{LayeredRecall, MemoryReader, Seat};
+    let s = Store::memory_db().unwrap();
+    let a = s
+        .create_thread_as("a", "claude", None, "chat", Some("/repo/a"))
+        .unwrap();
+    let b = s
+        .create_thread_as("b", "codex", None, "chat", Some("/repo/b"))
+        .unwrap();
+    for raw in [
+        "feedback | Build | Show concise results | 1\nuser | Role | I maintain tests | 1",
+        "project | Build | Run alpha-ci before shipping | 1",
+    ] {
+        say(&s, a, true, raw);
+        s.mem_facts_apply(&s.mem_facts_ask(a).unwrap().unwrap(), raw)
+            .unwrap();
+    }
+    s.mate_remember("rook", "global", "Private preference", None)
+        .unwrap();
+    s.mate_remember("bishop", "global", "Other preference", None)
+        .unwrap();
+    s.mate_remember("rook", "project:/repo/a", "Pilot build rule", None)
+        .unwrap();
+    let read = |t, who| {
+        let (_, place) = s.mem_brain_seat(t);
+        LayeredRecall(&s)
+            .read(&Seat { who, place }, "", 8192)
+            .unwrap()
+            .picks
+            .into_iter()
+            .map(|p| p.text)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let me = Who::Person("me".into());
+    assert!(read(a, me.clone()).contains("alpha-ci"));
+    let other = read(b, me);
+    assert!(!other.contains("alpha-ci"), "{other}");
+    assert!(other.contains("concise") && other.contains("maintain"));
+    assert!(!other.contains("Private"));
+    assert!(read(b, Who::Bot("rook".into())).contains("Private"));
+    assert!(read(a, Who::Bot("bishop".into())).contains("Other preference"));
+    assert!(!read(a, Who::Bot("bishop".into())).contains("Private"));
+    assert!(read(a, Who::Bot("rook".into())).contains("Pilot build rule"));
+    assert!(!read(b, Who::Bot("rook".into())).contains("Pilot build rule"));
+    assert!(!read(a, Who::Bot("rook".into())).contains("concise"));
+}
+
+#[test]
+fn brain_v2_refactor_quarantines_a_fact_and_dream_undo_preserves_its_anchor() {
+    use sequence_core::memreader::{LayeredRecall, MemoryReader, Seat};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("build.rs");
+    std::fs::write(&file, "fn old() {}").unwrap();
+    let s = Store::memory_db().unwrap();
+    let t = s
+        .create_thread_as("a", "claude", None, "chat", dir.path().to_str())
+        .unwrap();
+    say(&s, t, true, "Use build.rs for old");
+    let e = s
+        .mem_facts_apply(
+            &s.mem_facts_ask(t).unwrap().unwrap(),
+            "project | Build | build.rs runs old | 1",
+        )
+        .unwrap()
+        .added
+        .remove(0);
+    let (who, place) = s.mem_brain_seat(t);
+    let seat = Seat { who, place };
+    let read = || LayeredRecall(&s).read(&seat, "build", 8192).unwrap();
+    assert_eq!(read().picks[0].id, e.id);
+    std::fs::write(&file, "fn new() {}").unwrap();
+    let r = read();
+    assert!(r.picks.is_empty(), "{r:?}");
+    assert!(r
+        .skips
+        .iter()
+        .any(|p| p.id == e.id && p.stale && p.reason.contains("needs_recheck")));
+    let packet = s
+        .failover_packet(
+            t,
+            &[sequence_core::recall::mem_item(&e)],
+            "continue",
+            "Claude",
+            "",
+            None,
+        )
+        .unwrap();
+    assert!(
+        packet.contains("needs_recheck") && !packet.contains("build.rs runs old"),
+        "{packet}"
+    );
+    assert!(s
+        .mem_recall_turn("build", 24000, t, None)
+        .unwrap()
+        .items()
+        .is_empty());
+    let d = s.mem_dream("me", e.created_at + 1, false).unwrap();
+    assert_eq!(d.items[0].why, "needs_recheck");
+    assert_eq!(d.items[0].text, e.text);
+    s.mem_dream_undo("me", d.id).unwrap();
+    assert!(read().picks.is_empty());
+    std::fs::write(&file, "fn old() {}").unwrap();
+    assert_eq!(read().picks[0].id, e.id);
+    std::fs::remove_file(file).unwrap();
+    assert!(read().picks.is_empty());
+}
+
+#[test]
+fn brain_v2_code_origin_uses_portable_repo_and_rejects_escapes() {
+    use sequence_core::memlayers::CodeAnchor;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(dir.path().join("outside.rs"), "outside").unwrap();
+    std::fs::write(root.join("lib.rs"), "fn api() {}").unwrap();
+    let repo = root.to_str().unwrap();
+    assert!(CodeAnchor::capture(repo, "../outside.rs", None).is_none());
+    assert!(CodeAnchor::capture(repo, root.join("lib.rs").to_str().unwrap(), None).is_none());
+    let a = CodeAnchor::capture(repo, "lib.rs", Some("api".into())).unwrap();
+    let s = Store::memory_db().unwrap();
+    let place = Place {
+        project: Some(repo.into()),
+        ..Default::default()
+    };
+    let opts = MemOpts {
+        origin: Origin {
+            anchor: Some(a),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let who = Who::Person("me".into());
+    assert!(s
+        .mem_remember(&who, &place, Layer::Person, "API entry point", &opts)
+        .is_err());
+    let e = s
+        .mem_remember(&who, &place, Layer::Project, "API entry point", &opts)
+        .unwrap();
+    let note = || serde_json::to_value(s.mem_note(e.clone())).unwrap();
+    assert_eq!(note()["stale"], false);
+    std::fs::write(root.join("lib.rs"), "fn renamed() {}").unwrap();
+    assert_eq!(note()["stale"], true);
+    let ops = s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap();
+    let op = ops.iter().find(|op| op.uid == e.uid).unwrap();
+    let body: serde_json::Value = serde_json::from_str(&op.body).unwrap();
+    assert_eq!(body["origin"]["anchor"]["symbol"], "api");
+    assert_eq!(body["origin"]["anchor"]["repo"], body["key"]);
 }

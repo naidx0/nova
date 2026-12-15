@@ -492,6 +492,7 @@ pub struct Machine {
     notify: Option<Box<dyn FnMut(PeerNotice) + Send>>,
     /// This machine's own mailbox and what waits for machines that are away (`mailbox.rs`).
     pub(crate) mail: super::mailbox::MailState,
+    pub(super) jobs: super::jobs::Jobs,
     /// Saves of chats moving here from another of this person's computers, part by part (`host_move.rs`).
     pub(crate) taking: super::host_move::Taking,
 }
@@ -597,6 +598,7 @@ impl Machine {
         add(self.ws_next_deadline(now));
         add(self.restarted.iter().map(|c| c.expires_at).min());
         add(self.mail.next_deadline(now));
+        add(self.jobs.deadline());
         add(self.device_next_deadline(now));
         for h in self.hosted.values() {
             add(h.s.next_deadline(now));
@@ -790,12 +792,14 @@ impl Machine {
             notify: None,
             net_gen: 0,
             mail: Default::default(),
+            jobs: Default::default(),
             taking: Default::default(),
         };
         if let Some(store) = &m.blob_store {
             m.social.set_blob_store(store.clone());
         }
         m.load(now)?;
+        m.restore_jobs()?;
         m.finish_removal(now);
         let used = m.consent.is_some()
             || !m.social.friends().is_empty()
@@ -851,6 +855,7 @@ impl Machine {
     /// for the router at most a second), and nothing starts it again.
     pub fn shutdown(&mut self) {
         let _ = self.persist();
+        self.jobs.channel = None;
         self.net = Box::new(super::net::OfflineNet(self.id.key()));
         self.online = true;
         self.net_gen += 1;
@@ -1096,6 +1101,7 @@ impl Machine {
         self.presence_t = self.chan("pilot-presence")?;
         self.presence_dirty =
             !self.local_runs.is_empty() || !self.local_capability_tokens().is_empty();
+        self.jobs.channel = Some(self.chan(super::jobs::CHANNEL)?);
         let hosted: Vec<String> = self.hosted.keys().cloned().collect();
         for c in hosted {
             let t = self.chan(&c)?;
@@ -2772,6 +2778,7 @@ impl Machine {
         self.retry_device_terminals();
         self.resend_lost_answers();
         self.mail_in(now);
+        self.pump_jobs(now)?;
         let runnable = self.runnable();
         let trusted = self.trusted_keys();
         for h in self.hosted.values_mut() {
@@ -3763,6 +3770,7 @@ impl Machine {
         self.net.restrict(seq_sync::CHANNEL, circle.clone());
         // So is the channel the person's computers see each other's threads and folders on (peers/env.rs).
         self.net.restrict(seq_peer::env::CHANNEL, circle.clone());
+        self.net.restrict(super::jobs::CHANNEL, circle.clone());
         // The company corpus's channel (peers/corpus.rs): the circle, every computer let in for chats, and every
         // computer this corpus's grants name — a grant decides the tags it may read, whoever else asks is refused.
         let mut corpus_keys = allow.clone();

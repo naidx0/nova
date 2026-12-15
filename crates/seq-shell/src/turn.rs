@@ -1249,8 +1249,6 @@ pub(crate) async fn start_bound_turn(
         let history = s.compact_history(thread_id, &prompt, 24_000).map_err(e)?;
         // What this thread's vendor session was already told from memory, if it continues.
         let since = s.recall_cursor(thread_id).map_err(e)?;
-        // Text only, for the failover handoff: edit patches, plans and approvals are for the workbench.
-        let hist = s.text_messages(thread_id, 4000).map_err(e)?;
         // The thread's active goal goes in front of the request every turn (a peer's prompt, like its notes, gets none).
         let goal = if peer { None } else { s.goal_note(thread_id) };
         // Another seat gets a `context_handoff` row before the person's message, once its text is known to fit beside
@@ -1297,6 +1295,11 @@ pub(crate) async fn start_bound_turn(
             None => None,
         };
         let cont = s.prepare_continue(thread_id, &agent, model.as_deref().unwrap_or(""));
+        let hist = if cont.is_some() || peer {
+            s.text_messages(thread_id, 4000).map_err(e)?
+        } else {
+            vec![]
+        };
         let continue_log = s.runlog_root().map(|r| {
             r.join(format!("{thread_id}.jsonl"))
                 .to_string_lossy()
@@ -1692,7 +1695,8 @@ pub(crate) async fn start_bound_turn(
                     },
                 );
             }
-            let failover = failover_on.then(|| lv.failover(thread_id, mem, hist, user));
+            let failover =
+                failover_on.then(|| lv.turn_failover(thread_id, mem, peer.then_some(hist), user));
             let started_on = seat.as_ref().map(|(s, _)| s.clone());
             let session = match (seat, handed) {
                 (Some((seat, _)), Some(built)) => Box::new(context_handoff::Handing {
@@ -1811,6 +1815,9 @@ pub(crate) async fn start_bound_turn(
                 // `thread://settlement`, with the reply's App line as `app_url` when it has one.
                 lv2.settle_turn(thread_id, &id, settlement_project, &final_outcome, &reply)
                     .await;
+                if finished && !peer {
+                    crate::dream::compact_after_turn(&lv2.store, thread_id);
+                }
                 if let Some(end) = on_end {
                     end(Some(final_outcome));
                 }
