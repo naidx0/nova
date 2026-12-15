@@ -544,6 +544,14 @@ const NOTION_PACKAGE: &str = "@notionhq/notion-mcp-server";
 const LINEAR_URL: &str = "https://mcp.linear.app/mcp";
 const SUPERMEMORY_URL: &str = "https://mcp.supermemory.ai/mcp";
 
+pub const LOCAL_FIRECRAWL: &str = "local-firecrawl";
+pub const LOCAL_FIRECRAWL_URL: &str = "http://127.0.0.1:3000/mcp";
+// Self-hosted parse can read files on the server. Only expose web reads.
+const LOCAL_READS: &[(&str, Scope)] = &[
+    ("firecrawl_search", Scope::Read),
+    ("firecrawl_scrape", Scope::Read),
+];
+
 /// The Web search row (seq-shell's catalogue entry [`WEB_SEARCH`], served by Firecrawl): the address its sign-in
 /// connects to, and the one a pasted key goes to as an `Authorization` header. Both are vetted, and nothing else is.
 pub const WEB_SEARCH: &str = "web-search";
@@ -590,6 +598,7 @@ fn table_of(c: &Connector) -> &'static [(&'static str, Scope)] {
     match c.kind {
         Kind::Stdio if c.args.iter().any(|a| a == GMAIL_PACKAGE) => GMAIL_TOOLS,
         Kind::Stdio if c.args.iter().any(|a| a == DRIVE_PACKAGE) => DRIVE_TOOLS,
+        Kind::Http if local_firecrawl(c) && c.url == LOCAL_FIRECRAWL_URL => LOCAL_READS,
         Kind::Http if url == GITHUB_URL => GITHUB_TOOLS,
         Kind::Http if url == SLACK_URL => SLACK_TOOLS,
         Kind::Http
@@ -632,11 +641,24 @@ pub fn allowlist_at(url: &str) -> Option<&'static [(&'static str, Scope)]> {
     ours.contains(&Some(at)).then_some(WEB_SEARCH_TOOLS)
 }
 
+pub fn local_firecrawl(c: &Connector) -> bool {
+    c.extra.get("catalog").and_then(Value::as_str) == Some(LOCAL_FIRECRAWL)
+}
+
 /// The tools `c` may show, be called for and count (fail closed: a tool its server adds later never appears by itself);
 /// `None` for a row with no list, which behaves as before. An HTTP row at a listed address, or the one installed from
 /// the Web search entry wherever it points: a list only narrows, so the catalogue's mark keeps it, while only the
 /// address vets ([`vetted`]).
 pub fn allowlist(c: &Connector) -> Option<&'static [(&'static str, Scope)]> {
+    if local_firecrawl(c) {
+        return Some(
+            if c.kind == Kind::Http && c.url == LOCAL_FIRECRAWL_URL && c.secrets.is_empty() {
+                LOCAL_READS
+            } else {
+                &[]
+            },
+        );
+    }
     let marked = c.extra.get("catalog").and_then(Value::as_str) == Some(WEB_SEARCH);
     match c.kind {
         Kind::Http => allowlist_at(&c.url).or(marked.then_some(WEB_SEARCH_TOOLS)),

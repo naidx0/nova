@@ -49,6 +49,8 @@ fn rev_every_catalogue_tool_can_read_under_the_default_grant() {
             url: k.url.into(),
         };
         let mut c = cx::validate(&d, &[], &[]).unwrap();
+        // Local presets are identified by their catalogue mark. A custom server may share the port.
+        c.extra.insert(CATALOG_FIELD.into(), k.id.into());
         assert_eq!(c.grants, cx::read_only(), "{}", k.id);
         // A tool its server lists with `readOnlyHint: true` (any name our tables do not hold, no send word).
         c.read_hints.insert("rev_search".into());

@@ -1430,7 +1430,7 @@ export function WhoHasAccess({
   );
 }
 
-function Connectors({
+export function Connectors({
   tools,
   pilots,
   refresh,
@@ -1464,6 +1464,20 @@ function Connectors({
   );
   const providers = agents.data || [];
   const current = agent || providers[0];
+  async function checkLocal(entry: Data) {
+    if (busy) return;
+    working(true);
+    report("");
+    try {
+      const id = entry.connector || (await rpc("connect", { id: entry.known.id })).id;
+      await rpc("connector_test", { id });
+    } catch {
+      report("Couldn’t check Local Firecrawl. Start the local MCP server and try again.");
+    } finally {
+      working(false);
+      refresh();
+    }
+  }
   function setup(item?: Data) {
     if (busy) return;
     select(item);
@@ -1545,9 +1559,11 @@ function Connectors({
           Set up MCP
         </button>
       </div>
+      {!row && error && <p role="alert">{error}</p>}
       {(installed.length > 0 || external.length > 0) && <h3>Installed</h3>}
       {installed.map((c) => {
         const entry = catalog.find((row) => row.connector === c.id);
+        const local = entry?.known.auth === "local";
         const enabled = (id: string) =>
           c.providers[id] ?? c.all_agents ?? false;
         const access = (id: string, on: boolean) =>
@@ -1561,13 +1577,17 @@ function Connectors({
                 <span>
                   <b>{c.name}</b>
                   <p>
-                    {c.kind === "http" ? "HTTP" : "Local command"}
+                    {local ? entry.known.url : c.kind === "http" ? "HTTP" : "Local command"}
                     {c.tool_count != null && " / " + c.tool_count + " tools"}
-                    {entry?.why && " / " + entry.why}
+                    {local ? (entry.state === "connected" && c.tool_count > 0
+                      ? " / Ready"
+                      : " / Start the local MCP server and check again") : entry?.why && " / " + entry.why}
                   </p>
                 </span>
               </span>
-              {entry && entry.state !== "connected" ? (
+              {local ? (
+                <button disabled={busy} onClick={() => checkLocal(entry)}>Check again</button>
+              ) : entry && entry.state !== "connected" ? (
                 <button onClick={() => setup(entry)}>
                   {entry.state === "broken" ? "Reconnect" : "Sign in"}
                 </button>
@@ -1627,11 +1647,13 @@ function Connectors({
             <span>
               <b>{c.known.name}</b>
               <p>{c.known.does}</p>
+              {c.known.auth === "local" && <p>Run firecrawl-mcp at {c.known.url} with your self-hosted API. No key needed.</p>}
             </span>
           </span>
           <button
             className="pill justify-center min-w-24"
-            onClick={() => setup(c)}
+            disabled={busy}
+            onClick={() => c.known.auth === "local" ? checkLocal(c) : setup(c)}
           >
             {c.state === "needs_sign_in"
               ? "Sign in"
@@ -2790,7 +2812,7 @@ function ActionDialog({
   );
 }
 
-function Skills({
+export function Skills({
   items,
   project,
   refresh,
@@ -2802,6 +2824,20 @@ function Skills({
   const [filter, set] = useState("All");
   const [query, search] = useState("");
   const [skill, select] = useState<Skill>();
+  const [installing, install] = useState("");
+  const [problem, report] = useState("");
+  async function installBuiltin(dir: string) {
+    install(dir);
+    report("");
+    try {
+      await rpc("skills_import", { source: "sequence", scope: "user", dir, project });
+      refresh();
+    } catch {
+      report("Couldn’t install " + dir + " in your personal skills.");
+    } finally {
+      install("");
+    }
+  }
   const [scope, pick] = useState(project ? "project" : "user");
   const spec = { scope: skill?.scope || "", dir: skill?.dir || "", project };
   const content = useQuery<string>(
@@ -2840,6 +2876,7 @@ function Skills({
           onChange={set}
         />
       </div>
+      {problem && <p role="alert">{problem}</p>}
       {!shown.length && <p>No matching skills.</p>}
       {shown.map((a) => (
         <div key={a.scope + "/" + a.dir} className="line toolRow min-h-13!">
@@ -2859,6 +2896,11 @@ function Skills({
               <p className="truncate" title={a.description}>{a.description}</p>
             </span>
           </span>
+          {a.scope === "sequence" && !items.some((s) => s.scope === "user" && s.dir === a.dir) && (
+            <button disabled={!!installing} onClick={() => installBuiltin(a.dir)}>
+              {installing === a.dir ? "Installing..." : "Install"}
+            </button>
+          )}
           {a.scope !== "sequence" && (
             <div className="flex gap-2 items-center shrink-0">
               <button onClick={() => show("Edit skill", a)}>Edit</button>
