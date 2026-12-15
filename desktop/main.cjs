@@ -338,7 +338,6 @@ const fixture = app.isPackaged ? undefined : process.env.NOVA_UPDATE_FIXTURE;
 let found, installing, poller;
 // The check last started: the window's first ask waits for it, so an answer sent before it listened is not lost.
 let lastCheck = Promise.resolve();
-const shown = (f) => f && { current: f.current, latest: f.latest, url: f.url, releases: f.releases };
 function tellUi(topic, payload) {
   if (win && !win.isDestroyed()) win.webContents.send("event", { topic, payload });
 }
@@ -352,8 +351,8 @@ async function checkUpdates() {
   } catch {
     // Offline or rate-limited: keep what the last check found.
   }
-  tellUi("update://available", shown(found) ?? null);
-  return shown(found) ?? null;
+  tellUi("update://available", updater.offerOf(found) ?? null);
+  return updater.offerOf(found) ?? null;
 }
 const resumeFile = () => join(app.getPath("userData"), "resume.json");
 async function installUpdate(resume) {
@@ -506,14 +505,15 @@ app
       }
       return logs.list();
     });
-    handle("update", (op, arg) => {
-      // What the last check found; the window hears of the next one as update://available.
-      if (op === "check") return lastCheck.then(() => shown(found) ?? null);
-      if (op === "refresh") return poller ? poller.now() : checkUpdates();
-      if (op === "install") return installUpdate(arg);
-      if (op === "resume") return takeResume();
-      throw Error("Unknown update request");
-    });
+    handle("update", (op, arg) =>
+      updater.answer(op, arg, {
+        lastCheck: () => lastCheck,
+        found: () => found,
+        refresh: () => (poller ? poller.now() : checkUpdates()),
+        install: installUpdate,
+        resume: takeResume,
+      }),
+    );
     handle("openExternal", (url) => {
       const href = new URL(url).href;
       if (!/^https?:\/\//.test(href))

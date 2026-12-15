@@ -199,4 +199,32 @@ function poll(check, timers = globalThis) {
   return { now, stop: () => timers.clearInterval(id) };
 }
 
-module.exports = { semver, compare, notes, rollup, missing, installRoot, swap, resumeState, install, poll };
+/** What the window is shown of an offer: never the release's download address, digest or size. */
+const offerOf = (f) => f && { current: f.current, latest: f.latest, url: f.url, releases: f.releases };
+
+/**
+ * The window's update calls. `check` waits for the check already out, so an answer sent before the window listened
+ * is not lost; `refresh` is Check now; `install` updates this computer; `resume` is what to reopen after a restart.
+ */
+function answer(op, arg, { lastCheck, found, refresh, install, resume }) {
+  if (op === "check") return lastCheck().then(() => offerOf(found()) ?? null);
+  if (op === "refresh") return refresh();
+  if (op === "install") return install(arg);
+  if (op === "resume") return resume();
+  throw Error("Unknown update request");
+}
+
+module.exports = {
+  semver,
+  compare,
+  notes,
+  rollup,
+  missing,
+  installRoot,
+  swap,
+  resumeState,
+  install,
+  poll,
+  offerOf,
+  answer,
+};

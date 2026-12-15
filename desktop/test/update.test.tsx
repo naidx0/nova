@@ -419,3 +419,28 @@ test("a computer that never says the new version within the deadline is Failed, 
   assert.equal(late[key].state, "Failed");
   assert.equal(Object.values(late).some((r) => r.state === "Updating"), false, "nothing left to poll for");
 });
+
+test("the window's update calls: check waits for the check out and shows no internals, refresh and install go through", async () => {
+  const found = updater.rollup(checked, "0.3.0");
+  let release!: () => void;
+  const out = new Promise<void>((done) => { release = done; });
+  const calls: string[] = [];
+  const ctx = {
+    lastCheck: () => out,
+    found: () => found,
+    refresh: async () => { calls.push("refresh"); return updater.offerOf(found); },
+    install: async (resume: unknown) => { calls.push("install " + JSON.stringify(resume)); return { version: "0.3.3" }; },
+    resume: () => ({ thread: "7" }),
+  };
+  const asked = updater.answer("check", undefined, ctx);
+  release();
+  const shownOffer = await asked;
+  assert.deepEqual(Object.keys(shownOffer).sort(), ["current", "latest", "releases", "url"], "no release internals");
+  assert.equal(shownOffer.latest, "0.3.3");
+  assert.equal((await updater.answer("refresh", undefined, ctx)).latest, "0.3.3");
+  assert.deepEqual(await updater.answer("install", { thread: "7" }, ctx), { version: "0.3.3" });
+  assert.deepEqual(await updater.answer("resume", undefined, ctx), { thread: "7" });
+  assert.deepEqual(calls, ["refresh", 'install {"thread":"7"}']);
+  assert.equal(await updater.answer("check", undefined, { ...ctx, found: () => undefined }), null);
+  assert.throws(() => updater.answer("delete", undefined, ctx), /Unknown update request/);
+});
