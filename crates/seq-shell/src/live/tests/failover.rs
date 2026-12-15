@@ -495,6 +495,55 @@ async fn a_session_opens_only_for_a_run_a_start_seated() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The limit card's "Switch now" binds the turn it starts to the account its target was checked on: an open on any
+/// other account (a pin or default changed in between) is refused, as a take-over's is. Control: the checked account
+/// opens, and the binding is used once.
+#[tokio::test]
+async fn a_switch_opens_on_the_account_it_was_checked_on_or_not_at_all() {
+    let dir = scratch("switch-checked");
+    let launches = dir.join("launches");
+    let claude = fake_with_env(
+        &dir,
+        "fake-claude",
+        &[("FAKE_LAUNCHES", launches.to_string_lossy().into_owned())],
+    );
+    let accounts = seq_accounts::Accounts::open(dir.join("data"), dir.join("home")).unwrap();
+    let account = accounts.add("claude", "Main", None, false).unwrap();
+    drop(accounts);
+    let app = live_app(&dir, vec![("claude", claude.clone())]);
+    let live = &app.live;
+    let thread = live
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("t", "claude", None)
+        .unwrap();
+    let run_id = live.run_ids.run_id(thread, "claude");
+    live.hub.set_run_mode(&run_id, Mode::Auto);
+    (live.switch_checked.guard()).insert(thread, ("claude".into(), "another-account".into()));
+    let refused = live
+        .open_chat("claude", claude.clone(), thread, &run_id, vec![], None)
+        .await;
+    assert!(
+        refused
+            .as_ref()
+            .err()
+            .is_some_and(|e| e.contains("account changed")),
+        "{:?}",
+        refused.err()
+    );
+    assert!(!launches.exists(), "no agent was launched");
+    (live.switch_checked.guard()).insert(thread, ("claude".into(), account.id.clone()));
+    let run_id = live.run_ids.run_id(thread, "claude");
+    live.hub.set_run_mode(&run_id, Mode::Auto);
+    let opened = live
+        .open_chat("claude", claude, thread, &run_id, vec![], None)
+        .await;
+    assert!(opened.is_ok(), "the checked account opens");
+    assert!(live.switch_checked.guard().is_empty(), "used once");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Polish plan 0.3: a turn that hits its limit on Claude goes on with Codex in the same project folder (it opened in
 /// the app's working folder before, with write access there), at the effort it asked for and without Claude's model
 /// name (Codex lists no such model). When the project folder is gone the failover is refused with the reason, and

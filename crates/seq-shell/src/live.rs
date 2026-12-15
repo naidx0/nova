@@ -300,6 +300,9 @@ pub struct Live {
     pub(crate) alwayson: Arc<Notify>,
     /// Wakes background service loops when relevant state changes instead of polling at idle.
     pub(crate) resume_wake: Arc<Notify>,
+    /// A "Switch now" from the limit card, by thread: the agent it moves to and the account that agent was checked on.
+    /// The thread's next fresh run opens that agent on that account or not at all, as a take-over does.
+    pub(crate) switch_checked: Mutex<HashMap<i64, (String, String)>>,
     pub(crate) pr_wake: Arc<Notify>,
     pub(crate) events_wake: Arc<Notify>,
     pub(crate) automations_wake: Arc<Notify>,
@@ -759,6 +762,7 @@ impl Live {
             taps: Default::default(),
             alwayson: Arc::new(Notify::new()),
             resume_wake: Arc::new(Notify::new()),
+            switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
             events_wake: Arc::new(Notify::new()),
             automations_wake: Arc::new(Notify::new()),
@@ -848,7 +852,17 @@ impl Live {
         // A take-over runs on the account its candidate was checked on (signed in, plan and usage): one changed since
         // the check (a new pin or default) refuses it.
         let checked = (self.starts.guard().get(run_id)).and_then(|s| s.checked.get(agent).cloned());
-        if checked.is_some_and(|want| want != account_id) {
+        // The turn the limit card's "Switch now" started: the account its target was checked on, taken once.
+        let switched = {
+            let mut bound = self.switch_checked.guard();
+            match bound.get(&thread_id) {
+                Some((to, _)) if to == agent => {
+                    bound.remove(&thread_id).map(|(_, account)| account)
+                }
+                _ => None,
+            }
+        };
+        if checked.or(switched).is_some_and(|want| want != account_id) {
             return Err(format!(
                 "{agent} cannot take over: its account changed after it was checked"
             ));

@@ -113,18 +113,26 @@ impl Api {
     }
 
     /// The providers "Switch now" can move the held turn to: each signed in, of another provider than the one out of
-    /// usage, with room. While the turn waits in its pause, the one its pause found.
+    /// usage, with room, checked now. While the turn waits in its pause, the one its pause found, if it still passes.
     pub fn thread_limit_targets(&self, thread_id: i64) -> R<Vec<String>> {
         let hold = self.held(thread_id)?;
-        if hold.waiting {
-            return Ok(hold.switch_to.into_iter().collect());
-        }
+        Ok(self
+            .checked_targets(&hold, thread_id)?
+            .into_iter()
+            .map(|(agent, _)| agent)
+            .collect())
+    }
+
+    /// [`Self::thread_limit_targets`], each with the account it was checked on (signed in, plan and usage). Without a
+    /// running engine nothing can be checked, so nothing is a target.
+    fn checked_targets(&self, hold: &V2LimitHold, thread_id: i64) -> R<Vec<(String, String)>> {
         let live = self.live.get().ok_or("The engine is not running.")?;
         Ok(live
             .failover_candidates(&hold.provider, thread_id)
             .into_iter()
-            .map(|(c, _)| c.agent)
-            .filter(|a| *a != hold.provider)
+            .map(|(c, account)| (c.agent, account))
+            .filter(|(agent, _)| *agent != hold.provider)
+            .filter(|(agent, _)| !hold.waiting || hold.switch_to.as_deref() == Some(agent.as_str()))
             .collect())
     }
 
@@ -155,46 +163,35 @@ impl Api {
         self.thread_limit_hold(thread_id)
     }
 
-    /// "Switch to `to` now": the held turn goes on at once on `to`, one of [`Self::thread_limit_targets`]. A waiting
-    /// turn moves through its own pause; an ended one runs its prompt again on `to`, which stays the thread's agent,
-    /// with a note saying why. Anything else (the same provider, one signed out or out of usage) is refused.
+    /// "Switch to `to` now": the held turn goes on at once on `to`, one of [`Self::thread_limit_targets`] checked again
+    /// now. A waiting turn moves through its own pause; an ended one runs its prompt again on `to`, which stays the
+    /// thread's agent, with a note saying why, and opens on the account `to` was just checked on or not at all.
+    /// Anything else (the same provider, one signed out or out of usage) is refused and changes nothing.
     pub fn thread_limit_switch(&self, thread_id: i64, to: String) -> R<()> {
         let hold = self.held(thread_id)?;
-        if !self.thread_limit_targets(thread_id)?.contains(&to) {
-            return Err(format!(
-                "{} cannot take this turn now.",
-                sequence_core::failover::agent_label(&to)
-            ));
-        }
+        let account = self
+            .checked_targets(&hold, thread_id)?
+            .into_iter()
+            .find_map(|(agent, account)| (agent == to).then_some(account))
+            .ok_or_else(|| {
+                format!(
+                    "{} cannot take this turn now.",
+                    sequence_core::failover::agent_label(&to)
+                )
+            })?;
         if hold.waiting {
             Api::thread_switch_now(thread_id);
             return Ok(());
         }
-        let app = self
-            .live
-            .get()
-            .and_then(|l| l.api())
-            .ok_or("The engine is not running.")?;
+        let live = self.live.get().ok_or("The engine is not running.")?;
+        let app = live.api().ok_or("The engine is not running.")?;
         let (retry, project) = {
             let s = self.store.lock().map_err(crate::e)?;
-            s.turn_resume_at(thread_id, None).map_err(|e| e.message)?;
-            s.turn_clear_model(thread_id, &to).map_err(|e| e.message)?;
-            let note = sequence_core::failover::note(&hold.provider, &to);
-            let event = sequence_core::AgentEvent::Failover {
-                from: hold.provider.clone(),
-                to: to.clone(),
-                note,
-            };
-            s.add_message(
-                thread_id,
-                "agent",
-                "failover",
-                &crate::json_to_string(&event).unwrap_or_default(),
-            )
-            .map_err(crate::e)?;
-            let project = s.thread(thread_id).ok().flatten().and_then(|t| t.project);
-            (s.turn_retry(thread_id).map_err(|e| e.message)?, project)
+            commit_switch(&s, thread_id, &hold.provider, &to, now_ms())?
         };
+        live.switch_checked
+            .guard()
+            .insert(thread_id, (to.clone(), account));
         let events = Arc::clone(&app.events);
         let emit: crate::Emit = Arc::new(move |event| {
             let _ = events.send(
@@ -204,7 +201,7 @@ impl Api {
             true
         });
         crate::rt::spawn(async move {
-            let _ = app
+            let ran = app
                 .run_agent(
                     thread_id,
                     retry.prompt,
@@ -216,12 +213,62 @@ impl Api {
                     None,
                     None,
                     None,
-                    emit,
+                    emit.clone(),
                 )
                 .await;
+            if let Err(message) = ran {
+                if let Ok(s) = app.store.lock() {
+                    let event = sequence_core::AgentEvent::Error {
+                        message: message.clone(),
+                    };
+                    let _ = s.add_message(
+                        thread_id,
+                        "agent",
+                        "error",
+                        &crate::json_to_string(&event).unwrap_or_default(),
+                    );
+                }
+                let _ = emit(sequence_core::AgentEvent::Error { message });
+            }
         });
         Ok(())
     }
+}
+
+/// The ended turn's switch to `to`, under one store lock: every check first (a limit by `from` still holds it, nothing
+/// started on it since, and its prompt is the person's own to send again), then the writes (the timed resume cancelled,
+/// `to` the thread's agent, the note). A refused switch writes nothing, so a send that won the race keeps its state.
+fn commit_switch(
+    s: &Store,
+    thread_id: i64,
+    from: &str,
+    to: &str,
+    now: i64,
+) -> R<(sequence_core::turnqueue::Retry, Option<String>)> {
+    let thread = s
+        .thread(thread_id)
+        .map_err(crate::e)?
+        .ok_or_else(|| format!("thread {thread_id} not found"))?;
+    thread_hold(s, &thread, now)
+        .filter(|h| !h.waiting && h.provider == from)
+        .ok_or("This thread is no longer waiting on a usage limit.")?;
+    let mut retry = s.turn_retry(thread_id).map_err(|e| e.message)?;
+    s.turn_resume_at(thread_id, None).map_err(|e| e.message)?;
+    s.turn_clear_model(thread_id, to).map_err(|e| e.message)?;
+    let event = sequence_core::AgentEvent::Failover {
+        from: from.into(),
+        to: to.into(),
+        note: sequence_core::failover::note(from, to),
+    };
+    s.add_message(
+        thread_id,
+        "agent",
+        "failover",
+        &crate::json_to_string(&event).unwrap_or_default(),
+    )
+    .map_err(crate::e)?;
+    (retry.agent, retry.model) = (to.into(), None);
+    Ok((retry, thread.project))
 }
 
 #[cfg(test)]
@@ -410,6 +457,107 @@ mod tests {
             Some(1_893_456_000_000)
         );
         assert!(api.store.lock().unwrap().auto_resume().unwrap());
+    }
+
+    /// A limited thread at rest: the person's own prompt (marked as theirs when `own`), the limit, its timed resume.
+    fn limited(api: &Api, own: bool) -> i64 {
+        let s = api.store.lock().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let ask = s.add_message(t, "user", "text", "fix the build").unwrap();
+        if own {
+            s.mark_own_prompt(t, ask).unwrap();
+        }
+        let e = sequence_core::AgentEvent::Error {
+            message: LIMIT.into(),
+        };
+        s.add_message(t, "agent", "error", &crate::json_to_string(&e).unwrap())
+            .unwrap();
+        s.set_status(t, "failed").unwrap();
+        s.turn_resume_at(t, Some(1_893_456_000_000)).unwrap();
+        t
+    }
+
+    fn failover_notes(api: &Api, t: i64) -> usize {
+        let s = api.store.lock().unwrap();
+        let rows = s.messages(t, 0, 100).unwrap();
+        rows.iter().filter(|m| m.kind == "failover").count()
+    }
+
+    /// The switch is checked and written under one lock, checks first: one the store refuses (the prompt is not the
+    /// person's own to send again), or one a send got to first (a newer prompt), leaves the timed resume, the agent and
+    /// the notes as they were. Control: an allowed switch writes all three.
+    #[test]
+    fn a_refused_or_overtaken_switch_changes_nothing() {
+        let api = super::super::tests::test_api();
+        let unchanged = |t: i64| {
+            let n = api.turn_next_get(t).unwrap();
+            assert_eq!(
+                n.resume_at,
+                Some(1_893_456_000_000),
+                "the resume stays armed"
+            );
+            assert_eq!(n.agent, None, "the agent stays");
+            assert_eq!(failover_notes(&api, t), 0, "no note");
+        };
+        let not_own = limited(&api, false);
+        let s = api.store.lock().unwrap();
+        assert!(commit_switch(&s, not_own, "claude", "codex", NOW).is_err());
+        drop(s);
+        unchanged(not_own);
+
+        let overtaken = limited(&api, true);
+        api.store
+            .lock()
+            .unwrap()
+            .add_message(overtaken, "user", "text", "never mind, do this")
+            .unwrap();
+        let s = api.store.lock().unwrap();
+        assert!(commit_switch(&s, overtaken, "claude", "codex", NOW).is_err());
+        drop(s);
+        unchanged(overtaken);
+
+        let allowed = limited(&api, true);
+        let s = api.store.lock().unwrap();
+        let (retry, _) = commit_switch(&s, allowed, "claude", "codex", NOW).unwrap();
+        drop(s);
+        assert_eq!(
+            (retry.agent.as_str(), retry.prompt.as_str()),
+            ("codex", "fix the build")
+        );
+        let n = api.turn_next_get(allowed).unwrap();
+        assert_eq!((n.resume_at, n.agent.as_deref()), (None, Some("codex")));
+        assert_eq!(failover_notes(&api, allowed), 1);
+    }
+
+    /// A turn waiting in its pause names the provider it would move to when it paused. That pick is checked again before
+    /// it is offered or taken: with nothing to check it on (no engine), it is neither.
+    #[test]
+    fn a_waiting_turns_pick_is_checked_again_never_trusted() {
+        let api = super::super::tests::test_api();
+        let t = {
+            let s = api.store.lock().unwrap();
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "fix the build").unwrap();
+            let paused = sequence_core::AgentEvent::Paused {
+                resume_at: 1_893_456_000,
+                switch_to: Some("codex".into()),
+            };
+            s.add_message(
+                t,
+                "agent",
+                "paused",
+                &crate::json_to_string(&paused).unwrap(),
+            )
+            .unwrap();
+            s.set_status(t, "running").unwrap();
+            t
+        };
+        assert!(api.thread_limit_hold(t).unwrap().unwrap().waiting);
+        assert!(
+            api.thread_limit_targets(t).is_err(),
+            "never the paused pick unchecked"
+        );
+        assert!(api.thread_limit_switch(t, "codex".into()).is_err());
     }
 
     /// "Switch now" never goes to the provider that is out of usage, and nothing moves without a running engine to
