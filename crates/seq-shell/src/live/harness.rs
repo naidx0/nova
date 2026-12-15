@@ -2106,7 +2106,6 @@ impl Harness for AppHarness {
         .map_err(HarnessError::Failed)
     }
 
-    /// The lead's `worktree` tool on one of its own side threads (polish 3.1). The model never forces a discard.
     async fn research(
         &self,
         caller: &Caller,
@@ -2134,6 +2133,7 @@ impl Harness for AppHarness {
             .map_err(HarnessError::Failed)
     }
 
+    /// The lead's `worktree` tool on one of its own side threads (polish 3.1). The model never forces a discard.
     async fn worktree(&self, caller: &Caller, args: &WorktreeArgs) -> Result<Value, HarnessError> {
         let caller = &self.at(caller);
         let lead = self.lead_within_depth(caller)?;
