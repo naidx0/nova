@@ -2287,7 +2287,9 @@ function PilotSheet({
         project: folder,
         draft: {
           ...pilot,
-          ...(!pilot || choice ? { agent, model: current?.id, effort: level } : {}),
+          agent: pilot && !choice ? pilot.agent : agent,
+          model: pilot && !choice ? pilot.model : current?.id,
+          effort: pilot && !choice ? pilot.effort : level,
           name: name.trim(), role: role.trim(), mark,
         },
       });
