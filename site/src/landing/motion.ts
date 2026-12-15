@@ -13,16 +13,17 @@ export function useVisible<T extends HTMLElement>(threshold: number) {
   return [ref, visible] as const;
 }
 
-export function useScene<T extends HTMLElement>(count: number, delay: number | number[] = 3000, still = count - 1, threshold = .35, manual = false) {
+export function useScene<T extends HTMLElement>(count: number, delay: number | number[] = 3000, still = count - 1, threshold = .35, once = false) {
   const [ref, visible] = useVisible<T>(threshold);
   const enabled = useContext(Motion);
   const [step, select] = useState(enabled ? 0 : still);
-  const playing = visible && enabled && !manual;
+  const playing = visible && enabled;
   const duration = typeof delay === 'number' ? delay : delay[step];
   useEffect(() => {
-    if (!playing) return;
+    if (once && !visible && enabled) select(0);
+    if (!playing || (once && step === count - 1)) return;
     const timer = window.setTimeout(() => select((step + 1) % count), duration);
     return () => window.clearTimeout(timer);
-  }, [playing, step, count, duration]);
+  }, [playing, step, count, duration, once, visible, enabled]);
   return { ref, step, select, playing };
 }

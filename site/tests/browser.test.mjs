@@ -993,39 +993,67 @@ test('the page has one mode: the switch in the footer turns the greeting’s nov
   }
 });
 
-test('the desktop landing switches actual workspace captures and theme', { skip }, async () => {
+test('the desktop landing tells the story in a live workspace and switches theme', { skip }, async () => {
   const { page, close } = await open('/');
   try {
     assert.equal(await page.locator('.hero a[href="/install"]').count(), 1);
-    for (const button of await page.locator('.hero .action, .selector button').all()) {
+    for (const button of await page.locator('.hero .action').all()) {
       assert.ok(await button.evaluate(b => b.clientHeight >= 48 && getComputedStyle(b).borderWidth === '0px'));
     }
     assert.equal(await page.locator('.hero a[href="#project"]').count(), 1);
-    const drawing = await page.locator('#workspace figure').evaluate(el => ({
-      grid: getComputedStyle(el).backgroundImage,
-      scale: el.querySelector('img').clientWidth / el.clientWidth,
-    }));
-    assert.match(drawing.grid, /radial-gradient/);
-    assert.ok(drawing.scale >= .9 && drawing.scale <= 1.1);
-    const controls = page.locator('#workspace button');
-    assert.deepEqual(await controls.allTextContents(), ['Chat', 'Pilot', 'Team']);
-    for (const button of await controls.all()) {
-      await button.click();
-      await page.locator('#workspace img[aria-hidden="false"]').evaluate(img => img.decode());
-      assert.equal(await button.getAttribute('aria-pressed'), 'true');
-      assert.equal(await page.locator('#workspace figure figcaption').innerText(), await button.innerText());
-    }
+    assert.equal(await page.locator('#workspace img, #threads img, #patch img, .selector').count(), 0);
+    assert.equal(await page.locator('#brief .window video').count(), 1);
+    assert.ok(await page.locator('.rig video').evaluate(v => v.playbackRate >= 1.5));
+    const chat = page.locator('#workspace figure');
+    assert.match(await chat.evaluate(el => getComputedStyle(el).backgroundImage), /radial-gradient/);
+    assert.deepEqual(await chat.locator('[data-speaker]').evaluateAll(rows => rows.map(r => r.dataset.speaker)),
+      ['You', 'Atlas', 'Maya Chen', 'You']);
+    assert.match(await chat.innerText(), /0.2 m\/s/);
     assert.deepEqual(await page.locator('#threads li b').allTextContents(), ['Replay flight 42', 'Patch the reward', 'Verify 100 flights']);
-    await page.locator('#threads img').evaluate(img => img.decode());
-    await page.getByRole('button', { name: 'Report' }).click();
-    await page.locator('#patch img[aria-hidden="false"]').evaluate(img => img.decode());
-    assert.match(await page.locator('#patch img[aria-hidden="false"]').getAttribute('src'), /report-light.webp$/);
+    assert.equal(await page.locator('#patch .landings i').count(), 100);
+    assert.equal(await page.locator('#patch .landings [data-landed="true"]').count(), 94);
+    assert.match(await page.locator('#patch').innerText(), /0.16 m\/s/);
+    const surface = () => chat.locator('.window').evaluate(el => getComputedStyle(el).backgroundColor);
+    const light = await surface();
     await page.getByRole('button', { name: 'Switch to dark' }).click();
     assert.equal(await page.getAttribute('html', 'data-mode'), 'dark');
+    assert.notEqual(await surface(), light);
     await page.locator('.hero a[href="#project"]').click();
     assert.equal(new URL(page.url()).hash, '#project');
-    await page.locator('#workspace img[aria-hidden="false"]').evaluate(img => img.decode());
-    assert.match(await page.locator('#workspace img[aria-hidden="false"]').getAttribute('src'), /-dark.webp$/);
+  } finally {
+    await close();
+  }
+});
+
+test('inline definitions open on hover, keyboard and tap without shifting the story', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const term = page.getByRole('button', { name: 'Parallax', exact: true });
+    assert.equal(await term.count(), 1);
+    const tip = page.getByRole('tooltip');
+    assert.equal(await tip.count(), 0);
+    await term.hover();
+    assert.match(await tip.innerText(), /changes/);
+    assert.equal(await tip.getAttribute('id'), await term.getAttribute('aria-describedby'));
+    await page.mouse.move(0, 0);
+    assert.equal(await tip.count(), 0);
+    await term.focus();
+    await tip.waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await tip.count(), 0);
+    await page.setViewportSize({width: 320, height: 600});
+    const terms = page.locator('.narration button');
+    assert.ok(await terms.count() >= 5);
+    for (const button of await terms.all()) {
+      await button.evaluate(b => b.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      const before = await button.boundingBox();
+      await button.click();
+      const box = await tip.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= 320 && box.y >= 0 && box.y + box.height <= 600);
+      assert.deepEqual(await button.boundingBox(), before);
+      await page.mouse.click(1, 1);
+      assert.equal(await tip.count(), 0);
+    }
   } finally {
     await close();
   }
@@ -1045,7 +1073,7 @@ test('the drone walkthrough stays inline and can be explored without motion', { 
     await page.evaluate(() => document.fonts.ready);
     assert.deepEqual(await page.evaluate(() => ['h1', '.hero p', '.action', '.desktop code'].map(s =>
       getComputedStyle(document.querySelector(s)).fontFamily.split(',')[0].replaceAll('"', ''))), ['Geist', 'Geist', 'Geist', 'Geist Mono']);
-    assert.equal(await page.locator('#project input, #parallax button, #connect button').count(), 0);
+    assert.equal(await page.locator('#project input, #parallax button:not([aria-describedby]), #connect button:not([aria-describedby])').count(), 0);
     assert.match(await page.locator('#brief').innerText(), /drone/i);
     assert.match(await page.locator('#connect output').innerText(), /passed/i);
     assert.match(await page.locator('#parallax output').innerText(), /landed/i);
@@ -1107,7 +1135,8 @@ test('drone story plays on entry and pauses globally', { skip }, async () => {
         await page.waitForFunction(() => document.querySelector('.rig video').currentTime > 0);
       }
       if (selector === '#workspace figure') {
-        assert.ok(await scene.locator('.pointer').isVisible());
+        assert.ok(await scene.locator('[data-speaker="Atlas"]').isVisible());
+        assert.ok(await scene.locator('[data-speaker="Maya Chen"]').isHidden());
         assert.ok(await page.locator('.rig video').evaluate(v => v.paused));
       }
     }
@@ -1156,8 +1185,8 @@ test('the hero wraps the header aperture on the globe and holds its pose when pa
       const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
       const sums = [0, 0], counts = [0, 0];
       for (let y = 0; y < el.height; y++) for (let x = 0; x < el.width; x++) {
-        const u = (x - el.width * .74) / (radius * .8);
-        const v = (y - el.height * .49) / (radius * .8);
+        const u = (x - el.width * .74) / (radius * .95);
+        const v = (y - el.height * .49) / (radius * .95);
         if (u * u + v * v > .95) continue;
         const cell = Math.floor(50 + v * 50) * 100 + Math.floor(50 + u * 50);
         const blade = Number(shape[4 * cell + 3] > 128);

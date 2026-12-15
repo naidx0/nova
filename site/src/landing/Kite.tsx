@@ -15,6 +15,7 @@ export function Kite() {
   const height = altitude(time);
   useEffect(() => {
     const clip = video.current!;
+    clip.playbackRate = 1.6;
     if (moving && visible) void clip.play().catch(() => { /* Poster stays visible when autoplay is blocked. */ });
     return () => clip.pause();
   }, [moving, visible]);

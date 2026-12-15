@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 
 // A Fibonacci lattice keeps the background stipple even at the poles.
-const surface = Array.from({ length: 11800 }, (_, i) => {
-  const y = (i + .5) / 5900 - 1;
+const samples = 6800;
+const surface = Array.from({ length: samples }, (_, i) => {
+  const y = (i + .5) * 2 / samples - 1;
   const ring = Math.sqrt(1 - y * y);
   const angle = i * Math.PI * (3 - Math.sqrt(5));
   return { x: ring * Math.cos(angle), y, z: ring * Math.sin(angle), ink: 0 };
@@ -12,7 +13,7 @@ const surface = Array.from({ length: 11800 }, (_, i) => {
 // attached to that point on the globe throughout the rotation.
 function wrapLogo(image: HTMLImageElement) {
   const mask = document.createElement('canvas');
-  const side = 154;
+  const side = 130;
   mask.width = mask.height = side;
   const ctx = mask.getContext('2d')!;
   ctx.drawImage(image, 0, 0, side, side);
@@ -22,8 +23,8 @@ function wrapLogo(image: HTMLImageElement) {
     for (let col = 0; col < side; col++) {
       const ink = pixels[(row * side + col) * 4 + 3] / 255;
       if (!ink) continue;
-      const x = ((col + .5) / side - .5) * 1.6;
-      const y = ((row + .5) / side - .5) * 1.6;
+      const x = ((col + .5) / side - .5) * 1.9;
+      const y = ((row + .5) / side - .5) * 1.9;
       dots.push({ x, y, z: Math.sqrt(1 - x * x - y * y), ink });
     }
   }
@@ -105,7 +106,7 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
         if (depth <= 0) continue;
         const light = max(0, -.45 * x - .68 * y + .55 * depth);
         const rim = (1 - depth) ** 3;
-        const scale = size * (p.ink ? .98 : .9 + .24 * light);
+        const scale = size * (p.ink ? 1.21 : .86 + .2 * light);
         ctx.globalAlpha = p.ink
           ? p.ink * (.84 + .16 * light)
           : .12 + .33 * light + .19 * rim;

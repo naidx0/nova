@@ -61,7 +61,7 @@ export function Desktop() {
             ))}
           </div>
         </section>
-        <Motion.Provider value={moving}><Walkthrough mode={mode} /></Motion.Provider>
+        <Motion.Provider value={moving}><Walkthrough /></Motion.Provider>
         <section className="closing">
           <h2>What will you build?</h2>
           <a className="action primary" href="/install"><DownloadSimple size={18} />Download Nova</a>
