@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
-import { Message, Steps, Log, WaitingOn, parseStep, tally, artifactsByTurn, turnReply, traceGroups, stepRows, waitingOn, workLog, liveVerb } from "../src/message";
+import { Message, Steps, Log, WaitingOn, Working, liveGlyph, parseStep, tally, artifactsByTurn, turnReply, traceGroups, stepRows, waitingOn, workLog, liveVerb } from "../src/message";
 import { Menu, Item, ModePicker, currentMode, type Modes } from "../src/menu";
 import { ModeGlyph, ProjectMark, patterns } from "../src/icons";
 
@@ -296,12 +296,25 @@ test("a long command never runs past the column, and agent control lines never s
   assert.match(block(".steps .what"), /\n\s*text-overflow: ellipsis;/);
   const turn = [
     { id: 0, role: "user", kind: "text", body: "go" },
-    { id: 1, role: "assistant", kind: "text", body: '::browser-complete{title="Pricing page"}' },
+    { id: 1, role: "assistant", kind: "text", body: '::browser-complete{title="Launch notes"}' },
     stepRow(2, { kind: "term", label: "Ran", target: "/bin/bash -lc \"" + "x".repeat(400) + "\"" }),
-    { id: 3, role: "assistant", kind: "text", body: 'All set.\n::browser-complete{title="Pricing page"}\n' },
+    { id: 3, role: "assistant", kind: "text", body: 'All set.\n::browser-complete{title="Launch notes"}\n' },
   ];
   const { log, reply } = workLog(turn, "");
   assert.equal(log.length, 1, "a said line that is only a control line is dropped");
   assert.deepEqual(reply.map((r) => r.trim()), ["All set."]);
   assert.doesNotMatch(renderToStaticMarkup(<Log rows={[{ text: 'Checked it.\n::browser-complete{title="x"}', said: true }]} />), /browser-complete/);
+});
+
+test("each live state has its own glyph: thinking waves, searching scans, working orbits, waiting pings", () => {
+  const kind = (node: React.ReactNode) => renderToStaticMarkup(<>{node}</>).match(/class="spin ([\w-]+)"/)?.[1];
+  const glyphs = ["Thinking", "Searching", "Running", "Writing", "Waiting"].map((verb) => kind(liveGlyph(verb)));
+  assert.deepEqual(glyphs, ["wave", "dots", "spn-ring", "spn-ring", "ping"]);
+  assert.match(renderToStaticMarkup(<Working verb="Waiting" />), /class="spin ping"/);
+  assert.match(renderToStaticMarkup(<Working verb="Thinking" />), /class="spin wave"/);
+  const bar = renderToStaticMarkup(<WaitingOn agents={[{ id: "1", title: "Docs", running: true }]} details={() => {}} stop={() => {}} />);
+  assert.match(bar, /class="spin ping"/, "waiting on subagents is not the working ring");
+  assert.doesNotMatch(bar, /shimmer/, "waiting is calm: no sweep");
+  assert.match(renderToStaticMarkup(<Steps rows={["Waited for a thread"]} seconds={1} active />), /class="spin ping"/);
+  assert.match(renderToStaticMarkup(<Steps rows={["Ran  ls"]} seconds={1} active />), /class="spin spn-ring"/);
 });

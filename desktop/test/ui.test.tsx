@@ -769,8 +769,10 @@ test("artifact launchers, approvals, the files card and the waiting line are fla
   }
   assert.match(rule(".artifactChip"), /\n\s*padding: 10px 16px;/);
   assert.match(rule(".artifactChip:hover"), /\n\s*background: var\(--s2\);/);
-  // An approval keeps the one attention ink, as a bar on its leading edge.
-  assert.match(css, /\n\.approval \{\n  max-height: 30vh;[^}]*\n  box-shadow: inset 2px 0 0 var\(--plan\);/);
+  // Pop-ups wear no coloured side bar, and a launcher no clip glyph: the title is enough.
+  assert.doesNotMatch(css, /inset 2px 0 0 var\(--plan\)/);
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(main, /Paperclip/);
   assert.doesNotMatch(css, /\n\.transcript \.changed \{[^}]*(border-radius|background)/, "the files card takes the shared card");
 });
 
@@ -804,5 +806,5 @@ test("an agent's questions pop up one at a time, each answer a flat tile, then g
   assert.match(rule(".ask .askOption"), /\n\s*border-radius: var\(--r-xs\);/);
   assert.match(rule(".approval button"), /\n\s*border-radius: var\(--r-xs\);/, "its actions are square too");
   assert.match(rule(".ask fieldset[hidden]"), /display: none/);
-  assert.match(rule(".approval.ask"), /\n\s*box-shadow: inset 2px 0 0 var\(--plan\), var\(--pop-shadow\);/, "it floats over the composer");
+  assert.match(rule(".approval.ask"), /\n\s*box-shadow: var\(--pop-shadow\);/, "it floats over the composer");
 });

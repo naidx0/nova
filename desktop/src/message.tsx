@@ -9,6 +9,7 @@ import {
   Dots,
   Wave,
   Ring,
+  Ping,
   Shimmer,
   ChevronRight,
   FileCode2,
@@ -468,6 +469,7 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
   const Glyph = !now ? glyphs[step.kind]
     : step.kind === "think" ? Wave
     : step.kind === "search" || step.now.startsWith("Searching") ? Dots
+    : step.kind === "wait" ? Ping
     : Ring;
   // A live thought streams under its line instead of repeating its first words beside it.
   const what = step.kind === "think" ? (now ? "" : step.text.split("\n")[0]) : step.what;
@@ -706,7 +708,7 @@ export function WaitingOn({ agents, details, stop }: {
   const newest = agents.at(-1)!;
   return (
     <div className="waitingOn" role="status">
-      <Ring />
+      <Ping />
       <span className="verb">{"Waiting on " + agents.length + (agents.length === 1 ? " subagent" : " subagents")}</span>
       {newest.model && <span className="model">{newest.model}</span>}
       <span className="what truncate" title={newest.title}>{newest.title || newest.model}</span>
@@ -714,6 +716,14 @@ export function WaitingOn({ agents, details, stop }: {
       <button type="button" onClick={stop}>Stop</button>
     </div>
   );
+}
+// One glyph per live state, never shared: thinking waves, searching scans, working (running, writing) orbits, and
+// waiting on another thread pings.
+export function liveGlyph(verb: string) {
+  if (verb === "Thinking") return <Wave />;
+  if (verb === "Searching") return <Dots />;
+  if (verb === "Waiting") return <Ping />;
+  return <Ring />;
 }
 // The line under a live turn: what it is doing, shimmering, and how long the turn has run, a tick a second.
 export function Working({ since, verb }: { since?: number; verb: string }) {
@@ -733,7 +743,7 @@ export function Working({ since, verb }: { since?: number; verb: string }) {
   }, [start]);
   return (
     <div className="working">
-      <Ring />
+      {liveGlyph(verb)}
       <Shimmer key={verb} text={verb} />
       <span className="elapsed num">{duration(Math.max(0, Math.floor((now - start) / 1000)))}</span>
     </div>

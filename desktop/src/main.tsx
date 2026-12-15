@@ -44,7 +44,6 @@ import {
   MessageSquare,
   Archive,
   X,
-  Paperclip,
   RefreshCw,
   Sliders,
   Avatar,
@@ -751,7 +750,6 @@ function Transcript({
                     );
                   }}
                 >
-                  <Paperclip />
                   {chipLabel(a, turnChips)}
                 </button>
               ))}

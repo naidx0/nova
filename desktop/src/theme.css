@@ -2081,7 +2081,7 @@ article :not(pre) > code {
   width: 14px;
   height: 14px;
 }
-/* What a turn made opens from a card, as the site's actions: an opaque fill, no border, 4px corners, its icon and
+/* What a turn made opens from a card, as the site's actions: an opaque fill, no border, 4px corners, no glyph, its
    title centred in generous padding. Approvals, the files card and the waiting line share the surface. */
 .artifactChip {
   display: inline-flex;
@@ -2101,12 +2101,6 @@ article :not(pre) > code {
 }
 .artifactChip:hover {
   background: var(--s2);
-}
-.artifactChip > svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  color: var(--t2);
 }
 /* An artifact as a card: the top half is a miniature of the page at half
    scale, fading into the card's own surface; the bottom half names it. */
@@ -2289,7 +2283,6 @@ button.artifactCard:not(:disabled):hover,
   overflow: auto;
   margin-bottom: 12px;
   padding: 14px 16px;
-  box-shadow: inset 2px 0 0 var(--plan);
 }
 .approval label,
 .approval input {
@@ -2300,7 +2293,7 @@ button.artifactCard:not(:disabled):hover,
 .approval.ask {
   margin-bottom: 10px;
   background: var(--pop);
-  box-shadow: inset 2px 0 0 var(--plan), var(--pop-shadow);
+  box-shadow: var(--pop-shadow);
 }
 .approval button {
   border-radius: var(--r-xs);
