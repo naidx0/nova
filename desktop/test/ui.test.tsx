@@ -982,7 +982,10 @@ test("a thought in the work log wears the brain, and a live thought's older line
   assert.match(live, /class="liveThought"/);
   assert.match(block(".steps .liveThought"), /mask-image: linear-gradient\(transparent, color-mix\(in srgb, currentColor 30%, transparent\) 35%, currentColor 80%\)/);
 });
-test("the build preview bar marks the chosen width, counts the console's errors first, and shares with agents by default", () => {
+// Changed contract: agents' access to the preview starts off, in the engine and on the switch, until the person turns it
+// on (fail closed). Was "... and shares with agents by default", which asserted the switch drawn on before the engine
+// had answered.
+test("the build preview bar marks the chosen width, counts the console's errors first, and starts with agents shut out", () => {
   const bar = (viewport: "desktop" | "tablet" | "phone", counts: { errors: number; warnings: number; total: number }) =>
     renderToStaticMarkup(
       <bench.PreviewBar go={() => {}} viewport={viewport} choose={() => {}} counts={counts} drawer={false} toggle={() => {}} />,
@@ -991,7 +994,7 @@ test("the build preview bar marks the chosen width, counts the console's errors 
   assert.match(phone, /title="Phone, 390 wide" aria-label="Phone, 390 wide" aria-pressed="true"/);
   assert.match(phone, /title="Desktop" aria-label="Desktop" aria-pressed="false"/);
   assert.match(phone, /<b class="red">2<\/b>/);
-  assert.match(phone, /aria-pressed="true" title="Agents can inspect this preview"/);
+  assert.match(phone, /aria-pressed="false" title="Agents cannot inspect this preview"/);
   // No project script found yet: nothing to run.
   assert.doesNotMatch(phone, /Run preview|Stop preview/);
   assert.match(bar("desktop", { errors: 0, warnings: 3, total: 3 }), /<b class="warn">3<\/b>/);
