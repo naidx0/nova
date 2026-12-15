@@ -11,8 +11,11 @@ export type LimitHold = {
   switch_to?: string;
 };
 
-/** "Resets in 1h 14m": whole minutes, rounded up, so it never says 0 while there is time left. */
+/** "Resets in 1h 14m": whole minutes, rounded up, so it never says 0 while there is time left. Past a week, the date,
+ * as the Usage page says it. */
 export function resetsIn(at: number, now: number) {
+  if (at - now > 7 * 86_400_000)
+    return "Resets " + new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const mins = Math.max(1, Math.ceil((at - now) / 60_000));
   const d = Math.floor(mins / 1440),
     h = Math.floor((mins % 1440) / 60),

@@ -807,6 +807,8 @@ test("the limit card counts down to the reset in hours and minutes", () => {
   assert.equal(limitCard.resetsIn(30_000, 0), "Resets in 1m", "never 0 while time is left");
   assert.equal(limitCard.resetsIn(-5, 0), "Resets in 1m");
   assert.equal(limitCard.resetsIn((2 * 1440 + 3 * 60) * MIN, 0), "Resets in 2d 3h");
+  const reset = Date.UTC(2030, 0, 1, 12);
+  assert.equal(limitCard.resetsIn(reset, reset - 30 * 1440 * MIN), "Resets Jan 1", "past a week, the date");
 });
 
 test("the limit card says whether the turn resumes by itself and offers only another provider", () => {
