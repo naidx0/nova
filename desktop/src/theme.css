@@ -1269,11 +1269,11 @@ footer {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: 22px;
   margin-top: 6px;
   padding: 0;
   color: var(--t3);
-  font-size: 11.5px;
+  font-size: var(--f11);
 }
 footer > button {
   display: flex;
@@ -1281,20 +1281,18 @@ footer > button {
   min-width: 0;
   gap: 6px;
   padding: 0 var(--cz-in);
+  padding-bottom: 2px;
   min-height: 22px;
   height: 22px;
   color: var(--t3);
-  font-size: 11.5px;
-  font-weight: 400;
+  font: 400 var(--f11)/1.3 var(--sans);
+  font-variant-numeric: tabular-nums;
   border-radius: 6px;
   white-space: nowrap;
 }
 footer svg {
   width: 13px;
   height: 13px;
-}
-footer .branch {
-  font: 11px var(--mono);
 }
 footer .branch:not(:disabled):hover {
   background: var(--s1);
@@ -1305,67 +1303,75 @@ footer .branch:disabled {
 }
 footer .footMeters {
   position: relative;
-  flex: none;
-  justify-content: center;
-  height: 28px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r-xs);
-  background: var(--bg);
-  overflow: hidden;
-  color: var(--t1);
-  font-size: var(--f11);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 0 1 76px;
+  padding-inline: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.footMeters + .footMeters {
+  margin-left: var(--cz-in);
+}
+footer .footMeters:last-child {
+  margin-right: var(--cz-in);
 }
 .footMeters.context {
   --quota: var(--mark-azure);
 }
 footer .footMeters:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  border-color: var(--t3);
+  color: var(--t1);
+}
+.footMeters:has(.gaugeFill)::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 1px;
+  height: 1px;
+  background: var(--line2);
 }
 .gaugeFill {
   position: absolute;
-  inset: 0 auto 0 0;
+  bottom: 1px;
+  left: 0;
   width: var(--used);
-  color: var(--quota, var(--u1));
-  background: color-mix(in srgb, currentColor 14%, transparent);
+  height: 1px;
+  background: color-mix(in srgb, var(--t2) 90%, var(--quota, var(--u1)));
+  opacity: 0.65;
   transition: width var(--t-panel) var(--soft);
 }
-.gaugeFill::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(currentColor 1px, transparent 0) 0 0 / 4px 4px;
-  opacity: 0.22;
-}
-.gaugeFill::after {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  left: max(0px, 100% - 2px);
-  width: 2px;
-  background: currentColor;
-}
+.gaugePace,
 .footMeters .mark {
   position: absolute;
   bottom: 0;
-  width: 1px;
   height: 4px;
-  background: var(--t2);
+  opacity: 0.65;
 }
-.footMeters > span {
-  position: relative;
-  text-shadow: 0 0 2px var(--bg);
+.footMeters .mark {
+  width: 1px;
+  background: var(--t3);
 }
-.gaugeValue {
-  display: grid;
-}
-.gaugeValue > span {
-  grid-area: 1 / 1;
-  transition: opacity var(--t-hover) var(--ease);
+.gaugePace {
+  border-left: 1px dotted var(--t3);
 }
 .gaugeAlt,
-.footMeters:is(:hover, :focus) .gaugeValue > span:has(+ .gaugeAlt) {
+.gaugeReading {
+  position: relative;
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+  max-width: 100%;
+  gap: 5px;
+  transition: opacity var(--t-hover) var(--ease);
+}
+.gaugeReading > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gaugeAlt,
+.footMeters:is(:hover, :focus) .gaugeReading:has(+ .gaugeAlt) {
   opacity: 0;
 }
 .footMeters:is(:hover, :focus) .gaugeAlt {
@@ -1401,7 +1407,7 @@ footer[inert] {
   footer > :first-child {
     padding-left: var(--cz-in);
   }
-  footer > :last-child {
+  footer > :last-child:not(.footMeters) {
     padding-right: var(--cz-in);
   }
   footer .branch .truncate {

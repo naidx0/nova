@@ -674,11 +674,24 @@ try {
   assert.equal(await foot.locator(".usageRing").count(), 0);
   assert.ok(await gauges.evaluateAll((buttons) => buttons.every((b) => {
     const fill = b.querySelector(".gaugeFill");
-    return b.offsetHeight === 28 && getComputedStyle(b).borderRadius === "4px" &&
-      (fill ? getComputedStyle(fill, "::after").width === "2px" &&
+    const box = b.getBoundingClientRect();
+    const composer = b.closest(".composerArea").querySelector(".composer").getBoundingClientRect();
+    const reading = b.querySelector(".gaugeReading").getBoundingClientRect();
+    const branch = b.closest("footer").querySelector(".branch .truncate");
+    const style = getComputedStyle(branch);
+    const label = getComputedStyle(b.querySelector(".gaugeReading"));
+    if (label.fontSize !== "11px" || label.font !== style.font || label.color !== style.color ||
+        Math.abs(reading.top - branch.getBoundingClientRect().top) > 1) return false;
+    return box.left >= composer.left && box.right <= composer.right && box.width === buttons[0].offsetWidth &&
+      Math.abs((reading.left + reading.right - box.left - box.right) / 2) < 1 &&
+      b.offsetHeight === 22 && getComputedStyle(b).borderWidth === "0px" &&
+      (fill ? fill.offsetHeight === 1 && fill.getBoundingClientRect().top >= reading.bottom &&
         Math.abs(fill.getBoundingClientRect().width - b.clientWidth * parseFloat(b.style.getPropertyValue("--used")) / 100) < 1
         : b.innerText.includes("—"));
   })));
+  await foot.evaluate((el) => { el.style.width = "280px"; });
+  assert.ok(await foot.evaluate((el) => el.scrollWidth <= el.clientWidth), "narrow footer stays inside the chat");
+  await foot.evaluate((el) => el.style.removeProperty("width"));
   await snap("footer-usage");
   for (const gauge of await gauges.all()) {
     await gauge.focus();

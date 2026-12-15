@@ -32,7 +32,8 @@ export function Meter({ value, cells }: { value?: number; cells: number }) {
   );
 }
 
-function Gauge({ label, percent, alternate, description, provider, open, expanded, mark }: {
+function Gauge({ label, percent, alternate, description, provider, open, expanded, mark, tick }: {
+  tick?: number;
   mark?: number;
   label: string; percent?: number; alternate?: string; description: string;
   provider?: string; open: () => void; expanded: boolean;
@@ -44,11 +45,12 @@ function Gauge({ label, percent, alternate, description, provider, open, expande
       style={percent === undefined ? undefined : { "--used": Math.min(100, Math.max(0, percent)) + "%" } as React.CSSProperties}>
       {percent !== undefined && <i className="gaugeFill" aria-hidden />}
       {mark !== undefined && <b className="mark" style={{ left: Math.min(100, mark * 100) + "%" }} />}
-      <span>{label}</span>
-      <span className="gaugeValue">
-        <span>{percent === undefined ? "—" : percent + "%"}</span>
-        {alternate && <span className="gaugeAlt">{alternate}</span>}
+      {tick !== undefined && <i className="gaugePace" style={{ left: tick + "%" }} />}
+      <span className="gaugeReading">
+        <span>{label}</span>
+        {percent === undefined ? "—" : percent + "%"}
       </span>
+      {alternate && <span className="gaugeAlt">{alternate}</span>}
     </button>
   );
 }
@@ -241,7 +243,7 @@ export function Footer({
     <footer inert={covered}>
       {children}
       <div className="grow" />
-      <Gauge label={id ? nameOf(id) : "Plan"} provider={id} percent={plan}
+      <Gauge label={id ? nameOf(id) : "Plan"} provider={id} percent={plan} tick={highest && pace(highest, now).tick}
         alternate={highest?.resets_at > now ? span(highest.resets_at - now) : undefined}
         description={describe(plans)} open={open} expanded={expanded} />
       {detail && <Gauge label="Context" percent={context} description={tip} mark={mark}

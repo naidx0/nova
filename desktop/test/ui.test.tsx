@@ -102,7 +102,7 @@ test("plan meters distinguish unreported limits from measured zero and scope the
       provider: "claude",
       windows: [
         { label: "Session", used_pct: 0 },
-        { label: "Weekly", used_pct: 62, resets_at: Date.now() + 15121000 },
+        { label: "Weekly", used_pct: 62, window_mins: 300, resets_at: Date.now() + 15121000 },
       ],
     },
     {
@@ -134,14 +134,26 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   assert.deepEqual([...footer.matchAll(/--used:(\d+)%/g)].map(m => m[1]), ["62", "25"]);
   assert.match(footer, /Claude[^]*?62%[^]*?4h 12m[^]*?Context[^]*?25%[^]*?25 \/ 100/);
   assert.doesNotMatch(footer, /usageRing|solidBar/);
-  assert.equal(px(rule(".gaugeFill::after"), "width"), 2);
+  // The underline carries the reading without a surrounding box.
+  assert.match(rule("footer > button"), /font: 400 var\(--f11\)\/1\.3 var\(--sans\)/);
+  assert.doesNotMatch(css, /footer \.branch\s*\{[^}]*font:/);
+  assert.equal(px(rule(".gaugeFill"), "height"), 1);
   assert.match(rule(".gaugeFill"), /width: var\(--used\)/);
-  assert.match(rule(".gaugeFill::before"), /radial-gradient\(currentColor 1px, transparent 0\)/);
+  assert.match(rule("footer .footMeters"), /background: transparent/);
+  assert.match(rule("footer .footMeters"), /border: 0/);
+  assert.match(rule(".gaugeReading"), /justify-content: center/);
+  assert.match(footer, /class="gaugePace" style="left:1[56]\./);
+  assert.match(rule(".gaugePace"), /1px dotted/);
+  assert.match(rule(".gaugeFill"), /color-mix\(in srgb, var\(--t2\) 90%/);
   assert.match(rule(".footMeters.context"), /--quota: var\(--mark-azure\)/);
   assert.match(css, /\.footMeters\[data-provider="claude"\],[^}]*--quota: var\(--u0\)/);
   assert.match(css, /\.footMeters\[data-provider="codex"\],[^}]*--quota: var\(--add-text\)/);
   const unavailable = renderToStaticMarkup(<Footer limits={[]} open={open} />);
-  assert.doesNotMatch(unavailable, /gaugeFill|0%/);
+  assert.doesNotMatch(unavailable, /gaugeFill|gaugePace|0%/);
+  const custom = renderToStaticMarkup(<Footer limits={[]} provider="claude" open={open}
+    detail={{ context_max: 200000, context_used: 36000, context_compact: 150000 }} />);
+  assert.match(custom, /class="mark" style="left:75%"/);
+  assert.match(custom, /36k \/ 200k/);
   assert.doesNotMatch(footer, /class="meter"|quotaGrid/);
   assert.doesNotMatch(footer, /84%/);
   const unknown = renderToStaticMarkup(<Quota limits={[]} open={open} />);
