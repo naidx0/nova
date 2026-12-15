@@ -947,3 +947,60 @@ fn a_seat_failover_moved_to_on_an_unnamed_model_takes_a_named_one_without_a_mode
         "once it ran a named model, a change from it is named"
     );
 }
+
+#[test]
+fn brain_v2_interruption_preserves_check_verdict_and_incomplete_evidence() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("a", "claude", None).unwrap();
+    s.add_message(t, "user", "text", "fix build").unwrap();
+    edit(&s, t, "e", "build.rs", 1, 0);
+    command(&s, t, "check", "cargo test", 1, "failure");
+    ev(
+        &s,
+        t,
+        step(StepKind::Term, "cargo check", StepStatus::Running, "open"),
+    );
+    let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+    let packet = handoff::build(&turns, &[side("claude", "opus")], false, 4096)
+        .unwrap()
+        .text;
+    for needle in [
+        "fix build",
+        "build.rs",
+        "cargo test (exit 1)",
+        "check failed",
+        "needs_recheck",
+    ] {
+        assert!(packet.contains(needle), "{packet}");
+    }
+}
+
+#[test]
+fn brain_v2_idle_cache_obeys_watermark_status_budget_and_message_changes() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("a", "claude", None).unwrap();
+    s.add_message(t, "user", "text", "fix it").unwrap();
+    command(&s, t, "c", "cargo test", 0, "ok");
+    let key = format!("thread.context.{t}");
+    s.set_kv(&key, "74/100").unwrap();
+    assert!(!s.compact_idle(t, 24000, 75).unwrap());
+    s.set_kv(&key, "75/100").unwrap();
+    s.set_status(t, "running").unwrap();
+    assert!(!s.compact_idle(t, 24000, 75).unwrap());
+    s.set_status(t, "done").unwrap();
+    assert!(s.compact_idle(t, 24000, 75).unwrap());
+    let brief = s.cached_history(t, 24000).unwrap().unwrap();
+    assert!(
+        brief.contains("cargo test (exit 0)") && brief.contains("check passed"),
+        "{brief}"
+    );
+    assert_eq!(s.compact_history(t, "next", 24000).unwrap(), brief);
+    assert!(s.cached_history(t, 100).unwrap().is_none());
+    s.add_message(t, "user", "text", "correction").unwrap();
+    assert!(s.cached_history(t, 24000).unwrap().is_none());
+    assert!(!s.compact_idle(t, 24000, 75).unwrap());
+    assert!(!s
+        .compact_history(t, "correction", 24000)
+        .unwrap()
+        .contains("correction"));
+}

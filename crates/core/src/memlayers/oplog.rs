@@ -1525,6 +1525,9 @@ fn pilot_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Resu
 fn portable(c: &rusqlite::Connection, e: &MemEntry, by: &str, at: i64) -> rusqlite::Result<Body> {
     let pilot = |id: &str| uid_of(c, PILOT_KIND, id);
     let mut origin = e.origin.clone();
+    if let Some(a) = &mut origin.anchor {
+        a.repo = uid_of(c, "project", &format!("project:{}", a.repo))?;
+    }
     if origin.kind == "chat" && !origin.reference.is_empty() {
         origin.reference = uid_of(c, "chat", &origin.reference)?;
     }
@@ -1578,6 +1581,10 @@ type Placed = (String, String, Option<String>, Origin);
 
 fn local(c: &rusqlite::Connection, b: &Body) -> rusqlite::Result<Placed> {
     let mut origin = b.origin.clone();
+    if let Some(a) = &mut origin.anchor {
+        let local = local_of(c, "project", &a.repo)?;
+        a.repo = local.strip_prefix("project:").unwrap_or(&local).to_owned();
+    }
     if origin.kind == "chat" && !origin.reference.is_empty() {
         origin.reference = local_of(c, "chat", &origin.reference)?;
     }

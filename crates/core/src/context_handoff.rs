@@ -312,6 +312,23 @@ fn scrub(s: &str) -> String {
     crate::proof::redact(s.trim())
 }
 
+/// The command's observed outcome, never inferred from the agent's reply.
+pub(crate) fn command_result(command: &str, exit: Option<i32>) -> String {
+    let Some(code) = exit else {
+        return " (needs_recheck: no exit code)".into();
+    };
+    let verdict = if !crate::proof::is_check(command) {
+        ""
+    } else if code != 0 {
+        " [check failed, needs_recheck]"
+    } else if crate::proof::vacuous(command).is_some() {
+        " [needs_recheck]"
+    } else {
+        " [check passed]"
+    };
+    format!(" (exit {code}){verdict}")
+}
+
 /// One turn as text, each field scrubbed then cut, unable to close the prompt's blocks. `ask_only`: the person's
 /// message alone (a turn whose whole does not fit). Returns the text and how many command outputs were cut.
 fn render(t: &Turn, ask_only: bool) -> (String, usize) {
@@ -345,7 +362,7 @@ fn render(t: &Turn, ask_only: bool) -> (String, usize) {
         }
     }
     for c in &t.commands {
-        let exit = c.exit.map(|e| format!(" (exit {e})")).unwrap_or_default();
+        let exit = command_result(&c.command, c.exit);
         s.push_str(&format!("Command: {}{exit}\n", scrub(&c.command)));
         if let Some(out) = c.output.as_deref().filter(|o| !o.trim().is_empty()) {
             let (kept, was_cut) = head_tail(crate::proof::redact(out).trim_end());
@@ -637,6 +654,85 @@ impl Store {
         )
     }
 
+    /// Re-read at the switch. The CLI may have changed both files and the evidence behind
+    /// its original memory since the turn began. Never reload unrelated notes or side threads.
+    pub fn failover_packet(
+        &self,
+        thread_id: i64,
+        memory: &[crate::store::MemoryItem],
+        user: &str,
+        from: &str,
+        partial: &str,
+        log: Option<&str>,
+    ) -> Result<String> {
+        let mut evidence = String::new();
+        let mut valid = Vec::new();
+        for m in memory {
+            if let Ok(Some(e)) = self.mem_entry(m.id) {
+                if e.needs_recheck() {
+                    evidence.push_str(&format!(
+                        "needs_recheck: memory {} has changed code evidence.\n",
+                        e.id
+                    ));
+                } else if e.deleted_at.is_none()
+                    && e.superseded_by.is_none()
+                    && e.updated_at == m.updated_at
+                {
+                    valid.push(m.clone());
+                }
+            }
+        }
+        if let Some(facts) = self.thread_facts(thread_id)? {
+            for d in crate::proof::build_docs(&facts).into_iter().take(12) {
+                evidence.push_str(&format!(
+                    "Proof {}: {} ({}/{} verified)\n",
+                    defang(&cut_middle(&scrub(&d.doc), 180)),
+                    d.roll.verdict,
+                    d.roll.verified,
+                    d.roll.total
+                ));
+            }
+        }
+        let mut turns = self.handoff_turns(thread_id, 0, i64::MAX)?;
+        // The final request and streamed tail go in the continuation block below.
+        if let Some(last) = turns.last_mut() {
+            if last.reply.trim() == partial.trim() {
+                last.reply.clear();
+            }
+            if last.ask.trim() == user.trim()
+                && last.reply.is_empty()
+                && last.commands.is_empty()
+                && last.files.is_empty()
+                && last.errors.is_empty()
+                && last.plan.is_empty()
+            {
+                turns.pop();
+            }
+        }
+        let side = Side {
+            agent: from.into(),
+            ..Default::default()
+        };
+        let mut packet = build(&turns, &[side], false, MAX_TOKENS / 2)
+            .map(|b| b.text)
+            .unwrap_or_default();
+        if !evidence.is_empty() {
+            packet.push_str(&format!("<note>\n{evidence}</note>\n"));
+        }
+        let remaining = MAX_TOKENS.saturating_sub(estimate_tokens(&packet));
+        let tail = crate::context::pack_handoff_at(
+            &valid,
+            &[],
+            user,
+            from,
+            &defang(&cut_middle(&scrub(partial), TEXT_MAX)),
+            remaining,
+            log,
+        );
+        packet.push_str(&tail.prompt);
+        Ok(packet)
+    }
+
     /// The turns of `thread_id` whose person's message is after `after` and before `before`, oldest first, numbered by
     /// their place in the thread. A turn that was the CLI's own compaction is not one.
     pub fn handoff_turns(&self, thread_id: i64, after: i64, before: i64) -> Result<Vec<Turn>> {
@@ -779,7 +875,10 @@ impl Store {
                     exit: exit_code,
                     output: self.step_output(thread_id, msg_id)?.map(|o| o.text),
                 }),
-                StepKind::Edit if status != StepStatus::Failed => {
+                StepKind::Edit if status == StepStatus::Running => t
+                    .errors
+                    .push(format!("needs_recheck: unfinished edit {target}")),
+                StepKind::Edit if status == StepStatus::Done => {
                     let path = target.replace('\\', "/");
                     let path = match folder.and_then(|f| path.strip_prefix(f)) {
                         Some(inside) => inside.to_string(),

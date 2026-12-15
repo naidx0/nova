@@ -261,6 +261,17 @@ Per-project setting "Fail over to another agent", **default off**, stored in the
 
 ## Context handoff (`sequence_core::context_handoff`)
 
+A local chat that hits a limit rebuilds its handoff from the thread at the switch. It includes requests and corrections,
+plans, completed edits, commands with observed exits, document proof verdicts and the interrupted reply. A missing exit,
+an unfinished edit or a failed check carries `needs_recheck`. The replacement gets the run log location for details.
+The switch checks the original memory again and withholds facts whose code changed during the turn.
+
+After a local chat settles, the app can prepare the next fresh session's history on a background connection. The
+threshold is `SEQUENCE_IDLE_COMPACT_PERCENT` (1 to 100, default 75). It uses the reported context meter, falling back
+to message bytes divided by four and the provider window. The local `idle_briefs` cache is keyed by thread, last message
+and budget. Changes to messages invalidate the brief. Recall still runs against the current checkout at send time.
+
+
 A thread's next turn runs on a seat: an agent under one account home (the driver plus the account its native sessions
 live in). When that seat cannot resume the session that holds the thread's context, the turns it has not seen go to it
 first, as earlier context, built by plain code from the store (no model call; the same thread gives the same text).
@@ -4299,6 +4310,15 @@ nothing new; one a person's line supports is trusted, one only a Pilot's line su
 never `user` or `feedback`, never replaces a trusted fact and never forgets one. A temporary chat, a bot's thread or an
 exchange with no line from a person is not read; an exchange is read once. A Pilot the person turned off for writing
 on a side adds no fact there. Emits `memory://changed` `{ facts: <thread id> }` when a fact changed.
+
+Facts reconcile names and near matches within their destination layer. A project fact can share a topic with a
+personal preference. For a source path in both the fact and its cited exchange, the harness can add
+`origin.anchor: { repo, commit, path, content_hash, symbol? }` to a project entry. Older origins omit it. The repo is
+the checkout folder locally and its portable project key in sync. The commit records HEAD when available (empty
+otherwise). The SHA-256 of the relative file decides freshness, so unrelated commits do not invalidate a fact and
+uncommitted edits do. Missing, unreadable or changed evidence excludes the entry from recall and makes the layered
+reader report a skip with `stale: true` and `reason: "needs_recheck"`. A dream can soft-delete an unpinned stale
+fact with that reason. Undo restores the original entry and anchor. Recall still checks it.
 
 A note (`Note`): the layered entry `{ id, uid, owner, layer, key, home, text, kind, source, topic, aliases, origin,
 pinned, uses, version, created_at, updated_at, valid_until, deleted_at, superseded_by, reviewed, local_only }` plus

@@ -131,6 +131,25 @@ impl Live {
     }
 }
 
+/// The pump and settlement have drained and the run has released its slot.
+/// Only the database path crosses into the worker, never the foreground lock.
+pub(crate) fn compact_after_turn(store: &Mutex<Store>, thread_id: i64) {
+    let Some(path) = store.lock().unwrap().db_path() else {
+        return;
+    };
+    let percent = std::env::var("SEQUENCE_IDLE_COMPACT_PERCENT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(75);
+    tokio::task::spawn_blocking(move || {
+        if let Err(err) =
+            Store::compact_idle_file(std::path::Path::new(&path), thread_id, 24_000, percent)
+        {
+            eprintln!("idle compaction: {err}");
+        }
+    });
+}
+
 /// One check of the schedule at `at`: the dream that was due, dreamed now. `None` while a turn runs, while dreams
 /// are off (Settings, Routines) or before the next one is due.
 pub async fn due(live: &Live, at: i64) -> R<Option<Dream>> {
@@ -161,6 +180,36 @@ mod tests {
     use sequence_core::memlayers::{Layer, MemOpts, Place, Who};
 
     const DAY: i64 = 86_400_000;
+
+    #[tokio::test]
+    async fn brain_v2_settled_thread_prepares_a_brief_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("idle.db");
+        let s = Store::open(&path).unwrap();
+        let t = s.create_thread("idle", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "review build").unwrap();
+        s.add_message(t, "agent", "text", "reviewed").unwrap();
+        s.set_status(t, "done").unwrap();
+        s.set_kv(&format!("thread.context.{t}"), "100/100").unwrap();
+        let store = Mutex::new(s);
+        compact_after_turn(&store, t);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(brief) = store.lock().unwrap().cached_history(t, 24_000).unwrap() {
+                    assert!(brief.contains("review build"));
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(store);
+        let s = Store::open(&path).unwrap();
+        assert!(s.cached_history(t, 24_000).unwrap().is_some());
+        s.discard_thread(t).unwrap();
+        assert!(s.cached_history(t, 24_000).unwrap().is_none());
+    }
 
     fn fake_claude() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))

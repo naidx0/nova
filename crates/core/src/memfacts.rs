@@ -165,6 +165,44 @@ pub fn parse_facts(raw: &str) -> Vec<Said> {
     out
 }
 
+/// Only bind a path present in both the fact and its cited exchange. The model supplies no hash.
+fn code_evidence(repo: &str, text: &str, cited: &[&Line]) -> Option<crate::memlayers::CodeAnchor> {
+    fn paths(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '/' | '.'))
+            .map(|s| s.trim_end_matches('.'))
+    }
+    paths(text)
+        .filter(|p| {
+            matches!(
+                p.rsplit_once('.').map(|(_, ext)| ext),
+                Some(
+                    "rs" | "js"
+                        | "mjs"
+                        | "ts"
+                        | "tsx"
+                        | "jsx"
+                        | "py"
+                        | "go"
+                        | "java"
+                        | "kt"
+                        | "swift"
+                        | "c"
+                        | "h"
+                        | "cpp"
+                        | "cs"
+                        | "rb"
+                        | "sh"
+                        | "toml"
+                        | "yaml"
+                        | "yml"
+                        | "md"
+                )
+            )
+        })
+        .filter(|p| cited.iter().any(|l| paths(&l.body).any(|w| w == *p)))
+        .find_map(|path| crate::memlayers::CodeAnchor::capture(repo, path, None))
+}
+
 fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -206,7 +244,7 @@ pub fn facts_prompt(known: &[MemEntry], lines: &[Line]) -> String {
          in a later conversation:\n\
          - user: who the person is, their role, what they know and prefer.\n\
          - feedback: how the person wants the assistants to work: what to do or avoid, and why.\n\
-         - project: decisions, constraints, goals and dates of the work.\n\
+         - project: decisions, constraints, goals and dates of the work, including its build and CI rules. Keep the exact relative source path when given.\n\
          - reference: where things are: links, files, documents, tools.\n\
          Not a fact: greetings, what someone is about to do, a search being run, progress, anything true only for this \
          turn, and anything a known fact below already says.\n\
@@ -303,7 +341,12 @@ impl Store {
             })
             .collect();
         let known = self.mem_facts_known(&place)?;
-        let shown: Vec<MemEntry> = known.into_iter().filter(is_fact).take(KNOWN_MAX).collect();
+        let shown: Vec<MemEntry> = known
+            .into_iter()
+            .filter(is_fact)
+            .filter(|e| !e.needs_recheck())
+            .take(KNOWN_MAX)
+            .collect();
         Ok(Some(FactsAsk {
             thread: thread_id,
             from,
@@ -420,10 +463,12 @@ impl Store {
                     let Ok(text) = crate::memlayers::clean(&text) else {
                         continue;
                     };
-                    let named = known
-                        .iter()
+                    let layer = self.mem_fact_layer(&place, kind);
+                    let local = known.iter().filter(|e| e.layer == layer);
+                    let named = local
+                        .clone()
                         .find(|e| is_fact(e) && e.topic.eq_ignore_ascii_case(&name));
-                    let near = known.iter().find(|e| same_words(&e.text, &text));
+                    let near = local.clone().find(|e| same_words(&e.text, &text));
                     let old = match (named, near) {
                         (Some(e), _) => Some(e),
                         // A near-copy of a note the person typed is theirs to change: nothing new.
@@ -436,9 +481,7 @@ impl Store {
                             continue;
                         }
                     }
-                    let layer = old
-                        .as_ref()
-                        .map_or_else(|| self.mem_fact_layer(&place, kind), |o| o.layer);
+
                     let write_place = old
                         .as_ref()
                         .map_or_else(|| place.clone(), |o| self.mem_place_of(o));
@@ -463,6 +506,14 @@ impl Store {
                         source: format!("{SOURCE}{line}:{pilot}"),
                         topic: old.as_ref().map_or(name, |o| o.topic.clone()),
                         origin: Origin {
+                            anchor: if layer == Layer::Project {
+                                place
+                                    .project
+                                    .as_deref()
+                                    .and_then(|repo| code_evidence(repo, &text, &cited))
+                            } else {
+                                None
+                            },
                             kind: "chat".into(),
                             reference: ask.thread.to_string(),
                             label: label.clone(),

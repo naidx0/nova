@@ -1141,7 +1141,7 @@ fn a_facts_line_from_another_computer_opens_its_chat_at_the_end(cx: &mut TestApp
             kind: "project".into(),
             source: "fact:999999:Rook".into(),
             topic: "Planner launch".into(),
-            origin: Origin { kind: "chat".into(), reference: t.to_string(), label: "# Meal kit".into() },
+            origin: Origin { anchor: None, kind: "chat".into(), reference: t.to_string(), label: "# Meal kit".into() },
             ..Default::default()
         };
         s.mem_remember(&Who::Person("me".into()), &Place::default(), Layer::Person, "The planner ships in March.", &opts).unwrap().uid

@@ -1089,6 +1089,7 @@ impl Store {
                 aliases,
                 origin: chat
                     .map(|c| crate::memlayers::Origin {
+                        anchor: None,
                         kind: "chat".into(),
                         reference: c.to_string(),
                         label: String::new(),
