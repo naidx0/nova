@@ -38,7 +38,7 @@ test("a live run shows the step happening now, present tense, with older steps f
   const html = renderToStaticMarkup(<Steps rows={run} seconds={5} active />);
   assert.doesNotMatch(html, /Worked for/);
   assert.match(html, /class="[^"]*\bnow\b[^"]*"/);
-  assert.match(html, /<span class="verb shimmer">Running<span class="glint" aria-hidden="true"><i data-text="Running"><\/i><i data-text="Running"><\/i><\/span><\/span>/);
+  assert.match(html, /<span class="verb shimmer">Running<\/span>/);
   assert.match(html, /cargo test/);
   assert.match(html, /Edited/);
   assert.match(html, /2 steps/);
@@ -55,7 +55,7 @@ test("the same step twice is one row with a count", () => {
 test("a live thought says Thinking, and no rows still shows the live line", () => {
   assert.match(
     renderToStaticMarkup(<Steps rows={["Weighing the two stores."]} seconds={1} active />),
-    /<span class="verb shimmer">Thinking<span class="glint" aria-hidden="true"><i data-text="Thinking"><\/i><i data-text="Thinking"><\/i><\/span><\/span>/,
+    /<span class="verb shimmer">Thinking<\/span>/,
   );
   assert.match(renderToStaticMarkup(<Steps rows={[]} seconds={0} active />), /Thinking/);
   assert.equal(renderToStaticMarkup(<Steps rows={[]} seconds={0} />), "");
@@ -312,9 +312,11 @@ test("each live state has its own glyph: thinking waves, searching scans, workin
   assert.deepEqual(glyphs, ["wave", "dots", "spn-ring", "spn-ring", "ping"]);
   assert.match(renderToStaticMarkup(<Working verb="Waiting" />), /class="spin ping"/);
   assert.match(renderToStaticMarkup(<Working verb="Thinking" />), /class="spin wave"/);
+  // Changed expectation: the line waiting on subagents pinged in place with still words, and read as stuck. Its
+  // subagents are working, so it wears the working ring and its words shimmer.
   const bar = renderToStaticMarkup(<WaitingOn agents={[{ id: "1", title: "Docs", running: true }]} details={() => {}} stop={() => {}} />);
-  assert.match(bar, /class="spin ping"/, "waiting on subagents is not the working ring");
-  assert.doesNotMatch(bar, /shimmer/, "waiting is calm: no sweep");
+  assert.match(bar, /^<div class="waitingOn" role="status"><span class="spin spn-ring"/, "the ring leads the line");
+  assert.match(bar, /<span class="verb shimmer">Waiting on 1 subagent<\/span>/);
   assert.match(renderToStaticMarkup(<Steps rows={["Waited for a thread"]} seconds={1} active />), /class="spin ping"/);
   assert.match(renderToStaticMarkup(<Steps rows={["Ran  ls"]} seconds={1} active />), /class="spin spn-ring"/);
 });

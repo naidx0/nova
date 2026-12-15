@@ -644,25 +644,28 @@ test("the live glyphs are dot-matrix reels: whole-pixel dots, distinct frames, a
   assert.match(block(".spin"), /overflow: hidden/);
 });
 
-// The sweep glides (it was 30 steps, held still in low power, and a long turn read as stalled): it now runs on the
-// loop's own timing, linear at full motion and on the shared 20 fps grid in low power.
-test("the shimmer is a soft 72px band of neutral ink gliding over 2.4s, said once, in low power too", () => {
+// The sweep glides (it was 30 steps, held still in low power, and a long turn read as stalled): it runs on the loop's
+// own timing, linear at full motion and on the shared 20 fps grid in low power.
+// Changed expectation: the band was two windows over copies of the words, slid by transforms; on a Retina screen the
+// copies sat a fraction of a pixel off the words and read as a jagged double. The words are now drawn once, in a
+// gradient of neutral ink clipped to them, and the band glides through by the gradient's position.
+test("the shimmer is one soft band of neutral ink gliding through the words over 2.4s, drawn once, in low power too", () => {
   const html = renderToStaticMarkup(<Shimmer text="Working" />);
-  assert.equal(html.replace(/<[^>]+>/g, ""), "Working", "the words are said once");
-  assert.match(html, /<span class="glint" aria-hidden="true"><i data-text="Working"><\/i><i data-text="Working"><\/i><\/span>/);
+  assert.equal(html, '<span class="shimmer">Working</span>', "the words are said and drawn once");
+  assert.equal(renderToStaticMarkup(<Shimmer text="Running" className="verb" />), '<span class="verb shimmer">Running</span>');
   const shimmer = block(".shimmer");
-  assert.match(shimmer, /--band: 72px/);
   assert.match(shimmer, /--sweep: 2400ms/);
   assert.match(shimmer, /color: var\(--t1\)/, "held still, the words take the peak ink");
-  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    color: var\(--t2\);/);
-  assert.doesNotMatch(css, /\[data-motion="full"\] \.(shimmer|glint)/, "low power keeps the band moving");
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    color: transparent;\n    background: linear-gradient\(110deg, var\(--t2\) 30%, var\(--t1\) 50%, var\(--t2\) 70%\) 0 0 \/ 300% 100%;\n    background-clip: text;/);
+  assert.doesNotMatch(css, /\.glint|data-text/, "no copies of the words");
+  assert.doesNotMatch(css, /\[data-motion="full"\] \.shimmer/, "low power keeps the band moving");
   const source = readFileSync(new URL("../src/icons.tsx", import.meta.url), "utf8");
   const effect = source.slice(source.indexOf("export function Shimmer"), source.indexOf("return (", source.indexOf("export function Shimmer")));
-  assert.doesNotMatch(effect, /steps\(|hold/, "no stepped or held sweep");
-  assert.match(block(".glint > i::after"), /color: var\(--t1\)/);
+  assert.match(effect, /loop\(\[\{ target: [^,]+, keyframes: \[\{ backgroundPosition: "100% 0" \}, \{ backgroundPosition: "0% 0" \}\]/,
+    "the band crosses left to right on the shared loop (low power steps it, reduced motion holds it)");
+  assert.doesNotMatch(effect, /steps\(|hold|offsetWidth|translate/, "no stepped or held sweep, and no measuring");
   const band = css.slice(css.indexOf("/* The one line happening now shimmers"), css.indexOf(".paint0 {"));
   assert.doesNotMatch(band, /--sky|--plan|--avatar|#[0-9a-f]{3,6}\b|hsl|oklch/i, "no hue in the band");
-  assert.match(band, /0\.12\) 30%, rgb\(0 0 0 \/ 0\.55\) 70%/, "T3's soft stops");
 });
 
 test("a loop that steps itself keeps its steps in low power, and others step on the shared 50ms grid", async () => {
