@@ -523,3 +523,9 @@
 .channel { height: fit-content; max-width: 22em; background: var(--ground); padding: 18px; color: var(--text2); }
 .channel svg { display: inline-block; vertical-align: middle; }
 .channel blockquote { margin: 12px 0; color: var(--text); font-size: clamp(16px, 1.6vw, 22px); line-height: 1.32; }
+.desktop header .lockup span {
+  color: color-mix(in srgb, var(--text), var(--link) calc(var(--signal, 0) * 100%));
+}
+.desktop header .lockup {
+  filter: drop-shadow(0 0 calc(var(--signal, 0) * 8px) color-mix(in srgb, var(--link) calc(var(--signal, 0) * 36%), transparent));
+}

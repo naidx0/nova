@@ -1137,3 +1137,24 @@ test('scrolling into a benchmark preserves both bar lengths', { skip }, async ()
     await close();
   }
 });
+
+test('the aperture lights in sync with the hero and introduces the flight replay', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    const hero = page.locator('.hero canvas');
+    assert.equal(await hero.getAttribute('data-scene'), 'sphere');
+    await page.waitForFunction(() => document.querySelector('.hero canvas').dataset.scene === 'aperture', null, { timeout: 8500 });
+    assert.equal(await page.locator('.desktop').evaluate(el => getComputedStyle(el).getPropertyValue('--signal').trim()), '1');
+    for (const name of ['threads', 'replay']) {
+      await page.waitForFunction(scene => document.querySelector('.hero canvas').dataset.scene === scene, name, { timeout: 9000 });
+      assert.equal(await page.locator('.desktop').evaluate(el => getComputedStyle(el).getPropertyValue('--signal').trim()), '0');
+    }
+    await page.getByRole('button', { name: 'Pause motion' }).click();
+    const frame = () => hero.evaluate(el => el.toDataURL());
+    const paused = await frame();
+    await page.waitForTimeout(220);
+    assert.ok(paused === await frame());
+  } finally {
+    await close();
+  }
+});
