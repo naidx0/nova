@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Brain, GitBranch, GitFork, Package, PlugsConnected } from '@phosphor-icons/react';
+import { Brain, GitBranch, GitFork, MonitorPlay, Package, PlugsConnected } from '@phosphor-icons/react';
 import { PilotFace } from './PilotFace';
 import { tool } from './works-with';
 
 const terms = {
-  Codex: [tool('codex').logo, 'Bring your existing Codex subscription to Nova. You can also connect other supported coding agents in the same workspace.'],
+  Codex: [tool('codex').logo, 'Use your existing Codex subscription. Add other supported coding agents to the same workspace.'],
+  Preview: [MonitorPlay, 'Run a live preview beside the coding thread. Here the flight replay lets us check the result against the plan.'],
   Pilot: [PilotFace, 'An AI teammate you name and give a job. Atlas is the Pilot on the Kite project.'],
   'Pilot packs': [Package, 'The Engineering Pack includes Pilots for code review, release checks, on-call issues and architecture audits.'],
   MCP: [PlugsConnected, 'Model Context Protocol lets an agent use connected tools, like a search engine or a CAD viewer.'],
@@ -23,7 +24,7 @@ export function Term({ name }: { name: keyof typeof terms }) {
     const box = wrap.current!.getBoundingClientRect();
     const width = Math.min(288, window.innerWidth - 32);
     const x = Math.max(16, Math.min(box.left + (box.width - width) / 2, window.innerWidth - width - 16));
-    show({ left: x - box.left, below: box.top < 160 });
+    show({ left: x - box.left, below: box.top < 200 && window.innerHeight - box.bottom > box.top });
   }
   useEffect(() => {
     if (!position) return;
@@ -39,16 +40,17 @@ export function Term({ name }: { name: keyof typeof terms }) {
       window.removeEventListener('resize', close);
     };
   }, [position]);
+  const icon = <span className="term-icon" aria-hidden="true">{typeof Icon === 'string'
+    ? <i className="mark" style={{ maskImage: 'url(' + Icon + ')' }} />
+    : <Icon />}</span>;
   return (
     <span className="term" ref={wrap} onPointerEnter={e => { if (e.pointerType === 'mouse') open(); }}
       onPointerLeave={e => { if (e.pointerType === 'mouse' && !wrap.current?.contains(document.activeElement)) show(undefined); }}>
       <button type="button" aria-describedby={id} onFocus={e => { if (e.target.matches(':focus-visible')) open(); }}
         onBlur={() => show(undefined)} onClick={e => { if (position && e.nativeEvent instanceof PointerEvent && e.nativeEvent.pointerType === 'touch') show(undefined); else open(); }}>
-        <span className="term-icon" aria-hidden="true">{typeof Icon === 'string'
-          ? <i aria-hidden="true" className="mark" style={{ maskImage: 'url(' + Icon + ')' }} />
-          : <Icon />}</span>{name}
+        {icon}{name}
       </button>
-      <span id={id} role="tooltip" hidden={!position} data-below={position?.below} style={{ left: position?.left }}>{detail}</span>
+      <span className="glass-card" id={id} role="tooltip" hidden={!position} data-below={position?.below} style={{ left: position?.left }}><strong>{icon}{name}</strong>{detail}</span>
     </span>
   );
 }

@@ -3,7 +3,6 @@ import { Signature } from './Halftone';
 import { Term } from './Term';
 import { OrbitalField } from './OrbitalField';
 import { Motion } from './motion';
-import { Logo } from '@/brand/Logo';
 import { Walkthrough } from './Walkthrough';
 import { TOOLS } from './works-with';
 import { usePageMode } from '@/app/mode';
@@ -30,7 +29,7 @@ export function Desktop() {
         {moving ? <Pause weight="fill" size={16} /> : <Play weight="fill" size={16} />}
       </button>
       <header>
-        <Logo />
+        <Signature mode={mode} moving={false} compact />
         <nav aria-label="Main">
           <a href="#project">Walkthrough</a>
           <a href="#connect">Connect</a>
@@ -76,7 +75,8 @@ export function Desktop() {
           <div>
             <strong>Workspace</strong>
             <a href="#workspace">Team chat</a>
-            <a href="#threads">Pilots and threads</a>
+            <a href="#research">Pilots</a>
+            <a href="#brief">Coding threads</a>
             <a href="#brain-v2">Project memory</a>
             <a href="#parallax">Parallax</a>
             <a href="#connect">Nova Connect</a>

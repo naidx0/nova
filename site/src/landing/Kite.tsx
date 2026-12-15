@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
+import { ArrowCounterClockwise, MonitorPlay } from '@phosphor-icons/react';
 import { Motion, useVisible } from './motion';
 
 // Same descent curve as the 8-second render. The skids stop 40 cm off the pad.
@@ -16,13 +17,24 @@ export function Kite() {
   useEffect(() => {
     const clip = video.current!;
     clip.playbackRate = 1.6;
+    if (!visible) clip.pause();
     if (moving && visible) void clip.play().catch(() => { /* Poster stays visible when autoplay is blocked. */ });
     return () => clip.pause();
   }, [moving, visible]);
 
+  function replay() {
+    const clip = video.current!;
+    clip.currentTime = 0;
+    clip.loop = moving;
+    void clip.play().catch(() => { /* Keep the poster if playback is unavailable. */ });
+  }
+
   return (
     <div ref={ref} className="rig" data-step={time < 1 ? 0 : height === 40 ? 2 : 1}>
-      <video ref={video} muted playsInline loop preload="none" poster="/desktop/hover.jpg"
+      <div className="window-bar"><MonitorPlay />Preview
+        <button type="button" onClick={replay} aria-label="Replay flight 42"><ArrowCounterClockwise />Replay</button>
+      </div>
+      <video ref={video} muted playsInline loop={moving} preload="none" poster="/desktop/hover.jpg"
         src="/desktop/flight-42.mp4" aria-label="Kite follows the moving pad but stops above it."
         onTimeUpdate={e => seek(e.currentTarget.currentTime)} />
       <div className="telemetry">

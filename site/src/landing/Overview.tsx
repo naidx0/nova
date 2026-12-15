@@ -18,10 +18,9 @@ export function Overview({ dark }: { dark: boolean }) {
         if (e.key === 'Escape') { toggle(false); trigger.current?.focus(); }
       }}>
         <div className="statement">
-          <div className="eyebrow">Introducing Nova</div>
           <h2>
             {'Trust Nova with your hardest engineering tasks.'.split(' ').map((word, i) =>
-              <span key={word} className="read-word" style={{ animationRange: 'entry ' + (8 + i * 10) + '% entry ' + (34 + i * 10) + '%' }}>{word} </span>)}
+              <span key={word} className="read-word" style={{ animationRange: 'cover ' + (36 + i * 3.5) + '% cover ' + (41 + i * 3.5) + '%' }}>{word} </span>)}
             <br />
             <button type="button" ref={trigger} aria-label="Control" aria-controls="control-panel" aria-expanded={expanded}
               onClick={() => toggle(!expanded)}>Control<Plus /></button> the work from one place.
@@ -29,14 +28,14 @@ export function Overview({ dark }: { dark: boolean }) {
         </div>
         <div id="control-panel" hidden={!expanded}>
           {capabilities.map(([Icon, label, text, href]) =>
-            <a key={href} href={href} onClick={() => toggle(false)}>
+            <a className="glass-card" key={href} href={href} onClick={() => toggle(false)}>
               <Icon /><strong>{label}</strong><ArrowDownRight /><span>{text}</span>
             </a>)}
         </div>
       </div>
       <div className="case-intro">
-        <small>Project Kite / Simulated case study</small>
-        <p>Watch an engineering team build a reinforcement learning environment for a drone.</p>
+        <small>Project Kite / Engineering case study</small>
+        <p>Let’s build a reinforcement learning environment for a drone.</p>
       </div>
       <FlightPrint dark={dark} />
     </section>

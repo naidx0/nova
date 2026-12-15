@@ -1,26 +1,27 @@
-import { useState, type ReactNode } from 'react';
-import { ArrowUp, ChartBar, Check, Code, Cursor, FileText, GitBranch, Hash, MagnifyingGlass, NotePencil, Plus, SidebarSimple, UsersThree } from '@phosphor-icons/react';
+import { type ReactNode } from 'react';
+import { ArrowUp, Check, Cursor, FileText, GitBranch, Hash, MagnifyingGlass, NotePencil, Plus, SidebarSimple } from '@phosphor-icons/react';
 import { Kite } from './Kite';
 import { useScene } from './motion';
 import { Term } from './Term';
 import { PilotFace } from './PilotFace';
 
-export function WindowBar({ title }: { title: string }) {
-  return <div className="window-bar"><SidebarSimple /><GitBranch />{title}</div>;
-}
-
-export function Composer({ channel, task }: { channel?: string; task?: boolean }) {
+function Composer({ channel }: { channel?: string }) {
   return (
-    <div className="composer" aria-hidden={!task}>
-      {channel ? 'Message ' + channel : 'Send a follow-up…'}
-      <div>
-        <Plus />
-        {task && <a href="#brief"><NotePencil />Task<Cursor className="task-pointer" weight="fill" aria-hidden="true" /></a>}
-        {!channel && <small>GPT-6.3 Astra <span>High</span></small>}
-        <ArrowUp />
-      </div>
+    <div className="composer">
+      <Plus />
+      <span>{channel ? 'Message ' + channel : 'Send a follow-up…'}</span>
+      {channel && <a href="#brief" title="Start a coding thread">
+        <NotePencil />Task{channel === 'Atlas' && <Cursor className="task-pointer" weight="fill" aria-hidden="true" />}
+      </a>}
+      {!channel && <small>GPT-6.3 Astra <span>High</span></small>}
+      <ArrowUp />
     </div>
   );
+}
+
+// Sample portrait by Michael Dam, https://unsplash.com/photos/closeup-photography-of-woman-smiling-mEZ3PoFGs_k
+function Maya() {
+  return <img className="maya" src="/desktop/maya.jpg" width="24" height="24" alt="" />;
 }
 
 function Conversation({ children, direct = false }: { children: ReactNode; direct?: boolean }) {
@@ -28,10 +29,11 @@ function Conversation({ children, direct = false }: { children: ReactNode; direc
     <div className="window conversation">
       <div className="window-bar">
         <SidebarSimple />{direct ? <><PilotFace />Atlas</> : <><Hash />flight-lab</>}
+        {!direct && <div className="presence" aria-hidden="true"><Maya /><PilotFace /><PilotFace name="Iris" /></div>}
         <span>Details</span>
       </div>
       {children}
-      <Composer channel={direct ? 'Atlas' : '#flight-lab'} task={direct} />
+      <Composer channel={direct ? 'Atlas' : '#flight-lab'} />
     </div>
   );
 }
@@ -41,7 +43,7 @@ type Speaker = 'You' | 'Atlas' | 'Maya Chen' | 'Iris';
 function Message({ from, visible = true, stream, children }: { from: Speaker; visible?: boolean; stream?: boolean; children: ReactNode }) {
   return (
     <div className="message" data-speaker={from} data-visible={visible}>
-      {from !== 'You' && <div className="sender">{from === 'Maya Chen' ? <i className="maya" /> : <PilotFace name={from} />}{from}</div>}
+      {from !== 'You' && <div className="sender">{from === 'Maya Chen' ? <Maya /> : <PilotFace name={from} />}{from}</div>}
       <div className="bubble">{stream && typeof children === 'string'
         ? children.split(' ').map((word, i) => <span className="word" key={i} style={{ animationDelay: i * 52 + 'ms' }}>{word} </span>)
         : children}</div>
@@ -58,9 +60,8 @@ export function Team() {
   return (
     <section id="workspace" className="chapter">
       <div className="narration">
-        <span><UsersThree />Team workspace</span>
-        <h2>Start with your team.</h2>
-        <p>Make a plan in a channel. Bring in a <Term name="Pilot" /> to document decisions and research open questions while your team keeps talking.</p>
+        <h2>Start in team chat.</h2>
+        <p>Make a plan together. Bring in a <Term name="Pilot" /> to record decisions and research open questions while your team keeps talking.</p>
       </div>
       <figure ref={ref} className="studio crop" data-step={step} data-playing={playing}>
         <Conversation>
@@ -78,24 +79,26 @@ export function Team() {
 }
 
 export function Research() {
-  const { ref, step, playing } = useScene<HTMLElement>(5, [700, 950, 1400, 1100, 0], 4, .32, true);
+  const { ref, step, playing } = useScene<HTMLElement>(5, [1450, 1220, 1350, 1100, 0], 4, .32, true);
   return (
     <section id="research" className="chapter reverse">
       <div className="narration">
-        <span><PilotFace />Pilot chat</span>
-        <h2>Turn research into a task.</h2>
+        <h2>Pilots turn research into tasks.</h2>
         <p>Atlas searched the simulator docs through <Term name="MCP" /> and wrote a test plan around Maya’s rule. We selected <strong>Task</strong> to send the plan to a coding thread.</p>
       </div>
       <figure ref={ref} className="studio crop research" data-step={step} data-playing={playing}>
         <Conversation direct>
           <Message from="You">How can we tell a landing from a hover?</Message>
-          <div className="lookup"><MagnifyingGlass />{step === 0 ? 'Searching simulator docs…' : 'Found contact sensors and vertical speed'}</div>
-          <Message from="Atlas" visible={step >= 1} stream={playing && step === 1}>Read both skid sensors at touchdown, then check vertical speed. I added Maya’s limit to the test plan.</Message>
+          <div className="lookup">{step === 0 ? <MagnifyingGlass /> : <Check />}
+            <span className={step === 0 ? 'thinking' : ''}>{step === 0 ? 'Searching the simulator docs…' : 'Checked the docs and #flight-lab'}</span></div>
+          <Message from="Atlas" visible={step >= 1} stream={playing && step === 1}>A hover can look like a landing. Check both skid sensors before measuring vertical speed.</Message>
           <div className="research-doc" data-visible={step >= 2}>
             <strong><FileText />landing.md</strong>
-            <span>Require contact on both skids.</span>
             <Rule />
-            <small>Sources / #flight-lab and simulator docs</small>
+            <pre aria-label="Both skids must touch the moving pad">{`     ──┬──       contact   false
+       ┆         height    40 cm
+   ════════ →    pad      2 m/s`}</pre>
+            <small>Count a landing only when both skids touch.</small>
           </div>
         </Conversation>
         <a href="#brief" className="thread-ticket" data-visible={step === 4}>
@@ -106,50 +109,30 @@ export function Research() {
   );
 }
 
-export function Briefing() {
-  const [source, showSource] = useState(false);
-  const { ref, step, playing } = useScene<HTMLElement>(4, [460, 620, 740, 0], 3, .24, true);
+export function Briefing({ children }: { children: ReactNode }) {
+  const { ref, step, playing } = useScene<HTMLElement>(4, [500, 650, 850, 0], 3, .24, true);
   return (
     <section id="brief" className="chapter wide">
       <div className="narration">
-        <span><Code />Coding threads</span>
-        <h2>See the code run.</h2>
-        <p>We asked <Term name="Codex" /> to build the drone simulator from Atlas’s plan. In Nova’s preview, we spotted the problem. Kite earned points for hovering.</p>
+        <h2>See your code run in the thread.</h2>
+        <p>We asked <Term name="Codex" /> to build the drone simulator from Atlas’s plan. In <Term name="Preview" /> we saw Kite earning points without touching the pad.</p>
       </div>
       <figure ref={ref} className="window coding" data-playing={playing} data-step={step}>
         <div className="coding-chat">
-          <WindowBar title="Build the landing simulator" />
+          <div className="window-bar"><SidebarSimple />Build the landing simulator</div>
           <Message from="You"><span className="attachment"><FileText />landing.md</span>Build a training environment from this plan. Show me a flight.</Message>
           <div className="lookup" data-visible={step >= 1}><Check />Read landing.md</div>
-          <div className="lookup" data-visible={step >= 2}><Check />Ran the simulator</div>
-          <div className="reply" data-visible={step >= 3}>Kite stopped 40 cm above the pad. The reward keeps increasing without contact.</div>
-          <div className="files" data-visible={step >= 2}>
-            <strong>3 files changed</strong>
-            {['simulator.ts', 'reward.ts', 'flight.test.ts'].map((file, i) =>
-              <div key={file}><FileText />{file}<span>+{[38, 24, 46][i]}</span></div>)}
-          </div>
+          <div className="lookup" data-visible={step >= 2}><Check />Built the simulator in 3 files</div>
+          <div className="lookup" data-visible={step >= 2}><Check /><span className={step === 2 ? 'thinking' : ''}>{step === 2 ? 'Running the simulator…' : 'Replayed flight 42'}</span></div>
+          <div className="reply" data-visible={step >= 3}>Kite stopped 40 cm above the pad. I’ll check why the reward keeps climbing.</div>
           <Composer />
           <div className="branch"><GitBranch />kite/flight <span>Codex</span></div>
         </div>
         <div className="preview-pane">
-          <div className="window-bar">Flight 42
-            <button type="button" aria-pressed={!source} onClick={() => showSource(false)}>Preview</button>
-            <button type="button" aria-pressed={source} onClick={() => showSource(true)}>Source</button>
-          </div>
-          <div hidden={source}><Kite /></div>
-          {source && <pre><code>{`// src/flight/reward.ts
-// Original training rule
-function reward(distance: number) {
-  return 1 / (1 + distance)
-}
-
-// Flight 42
-// distance    0.40 m
-// contact     false
-// reward      +0.71 per step`}</code></pre>}
-          <a href="#threads">Review the run <GitBranch /></a>
+          <Kite />
         </div>
       </figure>
+      {children}
     </section>
   );
 }
@@ -159,9 +142,8 @@ export function Report() {
   return (
     <section id="patch" className="chapter reverse">
       <div className="narration">
-        <span><ChartBar />Shared results</span>
-        <h2>Report back to the team.</h2>
-        <p>Iris ran 100 new approaches. Atlas posted the results in the original channel, so Maya could review the misses and decide what to test next.</p>
+        <h2>One multiplayer workspace.</h2>
+        <p>Iris ran 100 more flights. Atlas brought the results back to the team channel, where Maya picked the six misses for the next run.</p>
       </div>
       <figure ref={ref} className="studio crop" data-step={step} data-playing={playing}>
         <Conversation>

@@ -1,11 +1,11 @@
-// Atlas and Iris use the diamond and shield profiles in the desktop roster.
+// Compact versions of the hexagon and block from the desktop Pilot roster.
 export function PilotFace({ name = 'Atlas' }: { name?: 'Atlas' | 'Iris' }) {
   return (
     <svg viewBox="0 0 24 24" className="pilot-face" data-pilot={name} aria-hidden="true">
       <path fill="currentColor" d={name === 'Atlas'
-        ? 'M10 1.8Q12 0 14 1.8L22.2 10Q24 12 22.2 14L14 22.2Q12 24 10 22.2L1.8 14Q0 12 1.8 10Z'
-        : 'M2 6Q2 2 6 2H18Q22 2 22 6V14Q22 16 20 17.5L14 22Q12 23.5 10 22L4 17.5Q2 16 2 14Z'} />
-      <path d="M9 11v2.4M15 11v2.4" stroke="var(--ink)" strokeWidth="1.8" strokeLinecap="round" />
+        ? 'M10.7 1.8Q12 1 13.3 1.8L20.3 5.8Q21.6 6.6 21.6 8V16Q21.6 17.4 20.3 18.2L13.3 22.2Q12 23 10.7 22.2L3.7 18.2Q2.4 17.4 2.4 16V8Q2.4 6.6 3.7 5.8Z'
+        : 'M6 1.6H18Q22.4 1.6 22.4 6V18Q22.4 22.4 18 22.4H6Q1.6 22.4 1.6 18V6Q1.6 1.6 6 1.6Z'} />
+      <path d="M8.4 10.6v2.8M15.6 10.6v2.8" stroke="var(--ground)" strokeWidth="2.1" strokeLinecap="round" />
     </svg>
   );
 }

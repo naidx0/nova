@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Brain as BrainIcon, Check, DesktopTower, GitBranch, GitFork, Play, ArrowRight, Terminal, Cube, MagnifyingGlass, Hash } from '@phosphor-icons/react';
+import { CaretDown, Check, GitBranch, Play, ArrowRight, Terminal, Cube, MagnifyingGlass, Hash } from '@phosphor-icons/react';
 import { Benchmark } from './Benchmark';
 import { useScene } from './motion';
 import { Overview } from './Overview';
-import { Briefing, Composer, Report, Research, Team, WindowBar } from './Conversation';
+import { Briefing, Report, Research, Team } from './Conversation';
 import { PilotFace } from './PilotFace';
 import { Term } from './Term';
 
@@ -37,41 +37,27 @@ function Threads() {
     return () => video.pause();
   }, [step, playing]);
   return (
-    <section className="chapter wide" id="threads">
-      <div className="narration">
-        <span><GitBranch />Thread activity</span>
-        <h2>Follow every step.</h2>
-        <p>Open a thread to inspect commands, tool calls and edits. Atlas monitored the run while Iris prepared the tests. We sent the changes to <a href="#parallax">Parallax</a> for review.</p>
-      </div>
+    <details id="threads">
+      <summary><GitBranch />Thread activity <span>3 tasks</span><CaretDown /></summary>
       <figure ref={ref} className="tools" data-step={step} data-playing={playing}>
         <div className="window inspector">
-          <div className="job-pane">
-            <strong><GitBranch />Threads</strong>
+          <div className="trace-list">
             <ol className="jobs">
               {jobs.map((label, i) => (
                 <li key={label}>
                   <button type="button" aria-pressed={job === i} onClick={() => choose(i + 5)}>
                     <b>{label}</b>
-                    <small><DesktopTower />Kite
-                      <span>{i < job ? 'Done' : i > job ? 'Queued' : ['Inspecting', 'Editing', 'Preparing'][i]}</span>
-                    </small>
                   </button>
                 </li>
               ))}
             </ol>
-            <a href="#brain-v2"><BrainIcon />Project memory</a>
-          </div>
-          <div className="trace-list">
-            <WindowBar title={jobs[job]} />
-            <div className="message" data-speaker="You"><div className="bubble">{['Why does Kite stop above the pad?', 'Use Maya’s touchdown rule.', 'Prepare 100 test flights.'][job]}</div></div>
-            <div className="sender"><PilotFace name={owner} />{owner}</div>
+            <div className="trace-title"><PilotFace name={owner} />{owner} / {jobs[job]}</div>
             {trace.map(([Icon, label], i) => (
               <button type="button" className="event" key={label} data-current={step === i} data-done={step > i}
                 aria-pressed={step === i} onClick={() => choose(i)}>
                 {step > i ? <Check /> : <Icon />}{label}
               </button>
             ))}
-            <Composer />
           </div>
           <div className="tool-output">
             <div className="window-bar"><Symbol />{action}</div>
@@ -129,7 +115,7 @@ function Threads() {
           {selected != null && <button type="button" onClick={() => choose(undefined)}><Play />Resume walkthrough</button>}
         </figcaption>
       </figure>
-    </section>
+    </details>
   );
 }
 
@@ -144,9 +130,8 @@ function Brain() {
   return (
     <section id="brain-v2" className="chapter reverse">
       <div className="narration">
-        <span><BrainIcon />Project memory</span>
-        <h2>Pick up where you left off.</h2>
-        <p><Term name="Brain" /> keeps project decisions linked to their sources across <Term name="threads" />. When we came back, Nova showed us Maya’s original message, the failed run and the file that changed.</p>
+        <h2>Project memory picks up where you left off.</h2>
+        <p><Term name="Brain" /> connects decisions across <Term name="threads" />, issues and Pilots. When we came back, Nova pulled up Maya’s rule, the failed flight and the file to check.</p>
         <Benchmark name="brain" />
       </div>
       <div className="memory" ref={ref} data-step={step} data-playing={playing}>
@@ -185,7 +170,7 @@ function Brain() {
             <a href={['#workspace', '#brief', '#parallax'][i]} key={source} data-on={step >= i}>{source}<ArrowRight /></a>
           ))}
         </div>
-        <output><PilotFace />{['Reading Maya’s message…', 'Opening flight 42…', 'Checking reward.ts…', 'reward.ts changed. Recheck touchdown below 0.2 m/s.'][step]}</output>
+        <output><PilotFace /><span className={step < 3 ? 'thinking' : ''}>{['Reading Maya’s message…', 'Opening flight 42…', 'Checking reward.ts…', 'reward.ts changed. Recheck touchdown below 0.2 m/s.'][step]}</span></output>
       </div>
     </section>
   );
@@ -196,9 +181,8 @@ function Parallax() {
   return (
     <section id="parallax" className="chapter">
       <div className="narration">
-        <span><GitFork />Change review</span>
-        <h2>Audit the agent’s changes.</h2>
-        <p><Term name="Parallax" /> compares two Git revisions and runs the same check on groups of changes. It narrowed the failure to <code>reward.ts</code> and verified that requiring contact fixed it.</p>
+        <h2>Parallax lets you audit agent changes.</h2>
+        <p><Term name="Parallax" /> tested groups of changes between two Git revisions. It traced the hover to <code>reward.ts</code> and verified the fix on the same flight.</p>
         <Benchmark name="parallax" />
       </div>
       <div ref={ref} className="traces drafting" data-playing={playing} data-step={step}>
@@ -240,9 +224,8 @@ function Connect() {
   return (
     <section id="connect" className="chapter">
       <div className="narration">
-        <span><DesktopTower />Remote builds</span>
-        <h2>Switch machines. Keep your place.</h2>
-        <p>Pair your computers with <Term name="Nova Connect" />. Maya started the build on the lab workstation, closed her laptop and reopened the same thread to review the result.</p>
+        <h2>Nova Connect keeps your work in sync.</h2>
+        <p>With <Term name="Nova Connect" />, Maya started the build on the lab workstation and opened the same thread on her laptop to check the result.</p>
         <Benchmark name="worktree" />
       </div>
       <div ref={ref} className="network drafting" data-step={step}>
@@ -281,9 +264,8 @@ function Phone() {
   return (
     <section id="notify" className="chapter reverse">
       <div className="narration">
-        <span><Bell />Mobile concept</span>
-        <h2>Approve it on the go.</h2>
-        <p>The checks finished on the way home. Tap the notification to review the results and approve the simulator build.</p>
+        <h2>Approve a build from your phone.</h2>
+        <p>Try the mobile concept. Tap the notification to review the flight results and approve the build.</p>
       </div>
       <div className="phone-stage">
         <div ref={ref} className="phone" data-playing={playing} data-step={step} data-open={step > 0}>
@@ -316,8 +298,7 @@ export function Walkthrough({ dark }: { dark: boolean }) {
       <Overview dark={dark} />
       <Team />
       <Research />
-      <Briefing />
-      <Threads />
+      <Briefing><Threads /></Briefing>
       <Brain />
       <Parallax />
       <Report />

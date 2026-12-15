@@ -15,7 +15,7 @@ export function FlightPrint({ dark }: { dark: boolean }) {
     let crop = 0;
     const draw = () => {
       if (!frame.naturalWidth || !canvas.clientWidth) return;
-      const width = canvas.width = Math.max(360, Math.round(canvas.clientWidth * .78));
+      const width = canvas.width = Math.max(360, Math.round(canvas.clientWidth * 1.2));
       const height = canvas.height = Math.round(width * canvas.clientHeight / canvas.clientWidth);
       const scale = width / frame.naturalWidth;
       crop = height / 2 - frame.naturalHeight * scale * .49;
@@ -28,11 +28,11 @@ export function FlightPrint({ dark }: { dark: boolean }) {
         ctx!.fillRect(0, 0, 1, 1);
         return ctx!.getImageData(0, 0, 1, 1).data;
       }
-      const blue = ink(dark ? '--paper' : 'color'), paper = ink(dark ? '--ink' : '--paper');
+      const foreground = ink(dark ? '--paper' : 'color'), paper = ink(dark ? '--ink' : '--paper');
       for (let i = 0; i < width * height; i++) {
         const light = pixels[i * 4 + 1];
-        const density = Math.pow(Math.max(0, light - 14) / 192, .52);
-        pixels.set(density > threshold(i % width, Math.floor(i / width)) ? blue : paper, i * 4);
+        const density = Math.pow(Math.max(0, light - 17) / 235, .64);
+        pixels.set(density > threshold(i % width, Math.floor(i / width)) ? foreground : paper, i * 4);
       }
       ctx.putImageData(print, 0, 0);
     };
@@ -71,7 +71,7 @@ export function FlightPrint({ dark }: { dark: boolean }) {
   );
 }
 
-export function Signature({ mode, moving }: { mode: string; moving: boolean }) {
+export function Signature({ mode, moving, compact = false }: { mode: string; moving: boolean; compact?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current!;
@@ -95,6 +95,11 @@ export function Signature({ mode, moving }: { mode: string; moving: boolean }) {
       if (Math.abs(strength - target) < .005) strength = target;
       ctx.setTransform(canvas.width / 400, 0, 0, canvas.height / 108, 0, 0);
       ctx.clearRect(0, 0, 400, 108);
+      if (compact) {
+        ctx.fillStyle = color;
+        ctx.fill(glyphs, 'evenodd');
+        return;
+      }
       ctx.strokeStyle = color;
       ctx.lineWidth = .45;
       ctx.globalAlpha = .35;
@@ -154,6 +159,7 @@ export function Signature({ mode, moving }: { mode: string; moving: boolean }) {
     const observer = new ResizeObserver(sample);
     observer.observe(canvas);
     sample();
+    if (!moving) return () => observer.disconnect();
     link.addEventListener('pointermove', point);
     link.addEventListener('pointerleave', release);
     link.addEventListener('focus', point);
@@ -166,6 +172,7 @@ export function Signature({ mode, moving }: { mode: string; moving: boolean }) {
       link.removeEventListener('focus', point);
       link.removeEventListener('blur', release);
     };
-  }, [mode, moving]);
+  }, [mode, moving, compact]);
+  if (compact) return <a href="/" className="lockup" aria-label="Nova"><span aria-hidden="true" /><canvas ref={ref} aria-hidden="true" /></a>;
   return <a className="signature" href="#top" aria-label="Nova, back to top"><canvas ref={ref} aria-hidden="true" /></a>;
 }

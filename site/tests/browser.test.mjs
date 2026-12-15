@@ -1196,7 +1196,7 @@ test('inline definitions open on hover and keyboard focus and close on Escape', 
     await term.hover();
     assert.match(await tip.innerText(), /changes/);
     assert.equal(await tip.evaluate(el => getComputedStyle(el).borderRadius), '0px');
-    assert.match(await page.locator('#brief [role="tooltip"]').textContent(), /subscription/);
+    assert.match(await page.locator('#brief .term').filter({ hasText: 'Codex' }).locator('[role="tooltip"]').textContent(), /subscription/);
     assert.equal(await tip.getAttribute('id'), await term.getAttribute('aria-describedby'));
     await page.mouse.move(0, 0);
     assert.equal(await tip.count(), 0);
