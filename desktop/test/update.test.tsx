@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import { execSync, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { ConnectMachine, UpdateOffer } from "../src/api";
@@ -251,10 +251,11 @@ test("Windows: a copy that fails puts the old install back whole", { skip: !onWi
 test("Windows: the swap reads the install by its long path, as running processes report theirs", { skip: !onWindows && "PowerShell swap" }, (t) => {
   const root = join(world(), "Example Install Folder");
   put(root, ["sequence.exe"]);
+  const long = realpathSync.native(root);
   const short = execSync(`cmd /c for %I in ("${root}") do @echo %~sI`, { encoding: "utf8" }).trim();
-  if (short === root) return t.skip("no 8.3 names on this volume");
+  if (short === long) return t.skip("no 8.3 names on this volume");
   const script = updater.swap("win32", { pid: 1, staged: "C:\\x", root: short }).args.at(-1);
-  assert.ok(script.includes(root), script);
+  assert.ok(script.includes(long), script);
   assert.ok(!script.includes(short), "the short name never reaches the comparison");
 });
 
