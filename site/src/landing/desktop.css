@@ -901,4 +901,5 @@
   .conversation .bubble { max-width: 94%; }
   .conversation { font-size: 14px; }
   .coding .window-bar { gap: 5px; }
+  .telemetry { gap: 3%; }
 }
