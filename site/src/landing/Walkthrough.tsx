@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Bell, Brain as BrainIcon, Check, DesktopTower, GitBranch, GitFork, Play, ArrowRight, Terminal, Cube, MagnifyingGlass, Hash, Database } from '@phosphor-icons/react';
 import { Benchmark } from './Benchmark';
 import { useScene } from './motion';
