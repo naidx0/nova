@@ -1062,14 +1062,16 @@ test('the desktop landing tells the story in a live workspace and switches theme
 test('the replay toolbar icons stay compact above the full-width altitude chart', { skip }, async () => {
   const { page, close } = await open('/');
   try {
-    for (const width of [1400, 390]) {
+    for (const width of [1400, 390, 320]) {
       await page.setViewportSize({ width, height: 800 });
+      // Chrome can still use the previous viewport's vw gutters on the first frame.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       const { icons, chart } = await page.locator('.rig').evaluate(el => ({
         icons: [...el.querySelectorAll('.window-bar svg')].map(icon => icon.getBoundingClientRect().width).filter(Boolean),
         chart: el.querySelector('.telemetry svg').getBoundingClientRect().width,
       }));
       assert.ok(icons.length > 0 && icons.every(n => n < 28), icons.join(','));
-      assert.ok(chart > 100);
+      assert.ok(chart > 100, width + 'px chart ' + chart);
     }
   } finally { await close(); }
 });
