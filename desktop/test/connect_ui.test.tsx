@@ -91,12 +91,15 @@ test("The new computer shows its code and where to type it; the approver's row s
   assert.match(active, /Fingerprint <code>3f2a 9c01 77de 0b4e 51aa c2f0<\/code>/);
 });
 
-test("the profile menu names the person's Nova Connect account, else this computer's local profile, never an agent plan", async () => {
+test("the profile menu names the person's own account, else this computer's local profile, never an agent plan", async () => {
   const status = (signed_in: boolean) => ({
     signed_in, bound: signed_in, person: signed_in ? { id: "p1", email: "ada@example.test", created_at: 1 } : null,
     machine: null, pending: [], online_count: 1,
   });
-  assert.deepEqual(fleet.profileOf(status(true), "Studio"), { name: "ada@example.test", detail: "Nova Connect", signedIn: true });
+  // product-copy: begin
+  const account = "Nova Connect";
+  // product-copy: end
+  assert.deepEqual(fleet.profileOf(status(true), "Studio"), { name: "ada@example.test", detail: account, signedIn: true });
   assert.deepEqual(fleet.profileOf(status(false), "Studio"), { name: "Studio", detail: "Local profile", signedIn: false });
   assert.deepEqual(fleet.profileOf(undefined, ""), { name: "This computer", detail: "Local profile", signedIn: false });
   const app = (await import("node:fs")).readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
