@@ -821,3 +821,47 @@ test("side threads open from a button in the thread's header, never a strip laid
   const header = app.slice(app.indexOf("<header>"), app.indexOf("</header>"));
   assert.match(header, /<SideThreads agents=\{children\}/);
 });
+
+test("an artifact made of blocks draws each block, never its JSON", async () => {
+  const { blockPage, BlockView } = await import("../src/blocks");
+  const payload = JSON.stringify({
+    title: "Launch review",
+    source: "docs/launch.md",
+    blocks: [
+      { kind: "image", data: { path: "shots/home.png", caption: "The home screen" } },
+      { kind: "links", data: { items: [{ label: "Release notes", href: "https://example.test/notes" }, { label: "Settings", href: "sequence://settings/general" }] } },
+      { kind: "heading", data: { text: "Numbers", level: 2 } },
+      { kind: "text", data: { text: "Two **bold** words." } },
+      { kind: "kv", data: { items: [{ k: "Build", v: "green" }] } },
+      { kind: "table", data: { cols: ["Name", "State"], rows: [["api", "up"]] } },
+      { kind: "mystery", data: { x: 1 } },
+    ],
+  });
+  const page = blockPage(payload)!;
+  assert.equal(page.title, "Launch review");
+  assert.equal(page.blocks.length, 7);
+  for (const text of [undefined, "", "# Notes", "{}", '{"blocks":"no"}', '{"blocks":[{"data":{}}]}', "{not json"])
+    assert.equal(blockPage(text), undefined, String(text));
+  const html = renderToStaticMarkup(<BlockView page={page} project="/work/app" />);
+  assert.doesNotMatch(html, /&quot;kind&quot;|"kind"|&quot;blocks&quot;/, "no raw document");
+  assert.match(html, /<h1[^>]*>Launch review<\/h1>/);
+  assert.match(html, /docs\/launch\.md/);
+  // The picture loads through the engine from the project; until then it holds its place, captioned.
+  assert.match(html, /<figure class="blockImage">[^]*?Loading image[^]*?<figcaption>The home screen<\/figcaption><\/figure>/);
+  // Web links are buttons that open in the browser; a link into the app is named, not dead text.
+  assert.match(html, /<button[^>]*class="blockLink"[^>]*>[^]*?Release notes[^]*?example\.test/);
+  assert.match(html, /Settings/);
+  assert.match(html, /<h2[^>]*>Numbers<\/h2>/);
+  assert.match(html, /<strong>bold<\/strong>/);
+  assert.match(html, /<dt>Build<\/dt><dd>green<\/dd>/);
+  assert.match(html, /<th>Name<\/th><th>State<\/th>[^]*<td>api<\/td><td>up<\/td>/);
+  // A kind this view does not know folds its own data away, labelled.
+  assert.match(html, /<details class="blockOther"><summary>mystery<\/summary>/);
+  // A data: picture draws at once.
+  const inline = renderToStaticMarkup(<BlockView project={undefined}
+    page={{ blocks: [{ kind: "image", data: { path: "data:image/png;base64,iVBORw0KGgo=", caption: "dot" } }] }} />);
+  assert.match(inline, /<img[^>]*src="data:image\/png;base64,iVBORw0KGgo="[^>]*alt="dot"/);
+  // The drawer hands a block document to this view and anything else to the Markdown reply.
+  const bench = readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8");
+  assert.match(bench, /blockPage\(panel\.markdown\)/);
+});

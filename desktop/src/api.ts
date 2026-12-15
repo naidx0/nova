@@ -902,6 +902,7 @@ export interface DesktopRpc {
   drafts_list: [NoArgs, Array<string>];
   failover_default_get: [NoArgs, boolean];
   failover_default_set: [{ enabled: boolean }, boolean];
+  file_image: [{ path: string; project?: string | null }, { mime: string; data: string }];
   file_preview: [{ path: string; project?: string | null }, Data];
   first_run: [NoArgs, Data];
   first_run_set_done: [{ done: boolean }, null];

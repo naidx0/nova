@@ -310,6 +310,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "drafts_list" => json!(api.drafts_list().map_err(|err| err.message)?),
         "failover_default_get" => json!(api.failover_default_get()?),
         "failover_default_set" => json!(api.failover_default_set(get(p, "enabled")?)?),
+        "file_image" => block_on(Api::file_image(get(p, "path")?, get(p, "project")?))?,
         "file_preview" => json!(block_on(Api::file_preview(
             get(p, "path")?,
             get(p, "project")?

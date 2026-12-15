@@ -986,7 +986,8 @@ export function framedHtml(html: string) {
 }
 
 // What the preview pane gets for an artifact's content: a page to draw, or
-// Markdown for everything that is text. Content that is HTML or SVG renders
+// Markdown for everything that is text. A document of blocks goes as it is:
+// the pane draws its blocks (blocks.tsx). Content that is HTML or SVG renders
 // live whatever its stored kind says.
 export function previewOf(a: Data, content: string): { html: string } | { markdown: string } {
   const head = content.trimStart().slice(0, 200).toLowerCase();
@@ -1010,8 +1011,8 @@ export function previewOf(a: Data, content: string): { html: string } | { markdo
     markdown:
       type === "Markdown"
         ? content
-        : type === "Report"
-          ? reportText(content)
+        : type === "Report" || /^\s*\{[\s\S]*"blocks"\s*:\s*\[/.test(content)
+          ? content
           : codeBlock(content, type === "Diff" ? "diff" : a.language || ""),
   };
 }
@@ -1030,26 +1031,6 @@ function codeBlock(content: string, language: string) {
     "\n" +
     fence
   );
-}
-
-function reportText(content: string) {
-  try {
-    const report = JSON.parse(content);
-    const blocks = report.blocks.map(({ kind, data }: Data) => {
-      if (typeof data?.text === "string")
-        return kind === "heading" ? data.text + "\n---" : data.text;
-      if (kind === "stats" && Array.isArray(data.items))
-        return data.items
-          .map((i: Data) => "- **" + i.k + "** " + i.v)
-          .join("\n");
-      return codeBlock(JSON.stringify(data, null, 2), "json");
-    });
-    return [report.title && report.title + "\n===", ...blocks]
-      .filter(Boolean)
-      .join("\n\n");
-  } catch {
-    return codeBlock(content, "json");
-  }
 }
 
 function ArtifactThumbnail({ item }: { item: Data }) {

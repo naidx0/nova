@@ -746,3 +746,11 @@ test("a service an agent brings never stalls at the agent picker: pick one, fini
   assert.match(finish, />Open Claude’s connectors</);
   assert.doesNotMatch(finish, /aria-label="Provider"/);
 });
+
+test("a document of blocks reaches the preview pane whole, for the pane to draw its blocks", () => {
+  const doc = JSON.stringify({ title: "Launch review", blocks: [{ kind: "image", data: { path: "a.png" } }] });
+  assert.deepEqual(pages.previewOf({ kind: "report" }, doc), { markdown: doc });
+  assert.deepEqual(pages.previewOf({ kind: "code", language: "json" }, doc), { markdown: doc });
+  // Other JSON stays a code block.
+  assert.match((pages.previewOf({ kind: "code", language: "json" }, '{"a":1}') as { markdown: string }).markdown, /^~~~json\n/);
+});

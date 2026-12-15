@@ -35,6 +35,7 @@ import {
   toolIcons,
 } from "./icons";
 import { SelectPill } from "./select_pill";
+import { blockPage, BlockView } from "./blocks";
 import {
   call,
   reason,
@@ -812,11 +813,14 @@ export function Workbench({
         </div>
       ))}
       {artifact && tool === "Browser" && <Browser html={panel.html} hidden={hidden} />}
-      {tool === "Preview" && (
-        <div className="scroll">
-          <Message user={false} text={panel.markdown || ""} />
-        </div>
-      )}
+      {tool === "Preview" && (() => {
+        const page = blockPage(panel.markdown);
+        return (
+          <div className="scroll">
+            {page ? <BlockView page={page} project={scope.project} /> : <Message user={false} text={panel.markdown || ""} />}
+          </div>
+        );
+      })()}
     </aside>
   );
 }
