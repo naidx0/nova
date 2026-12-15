@@ -355,16 +355,13 @@ test("the effort slider is a tall pill track under a round knob that overhangs i
   assert.ok(knob >= 32 && knob <= 34 && knob > height, "knob " + knob);
 });
 
-test("the effort slider glides on the compositor in its level's colour, under a dither that thickens with effort", () => {
+test("the effort slider glides on the compositor under one fade and an even, quiet ripple of dots, the same at every level", () => {
   // Choppy: the knob moved by `left` and the fill by `width`, a layout per frame and per pointer move.
   const levels = ["low", "medium", "high", "xhigh", "max"];
-  const tone = (value: string) =>
-    renderToStaticMarkup(<app.Effort levels={levels} value={value} pick={none} />).match(/data-tone="(\w+)"/)?.[1];
-  assert.deepEqual(levels.map(tone), ["low", "medium", "high", "max", "ultra"]);
-  // Other providers' ids take a tone by name, else by place on the track.
-  assert.equal(app.effortTone("minimal", ["minimal", "low", "medium", "high"]), "low");
-  assert.equal(app.effortTone("xhigh", ["low", "medium", "high", "xhigh"]), "max");
-  assert.equal(app.effortTone("turbo", ["calm", "turbo"]), "max");
+  // Every level looks the same but for how far the fill reaches: no level carries a look of its own.
+  for (const value of levels)
+    assert.doesNotMatch(renderToStaticMarkup(<app.Effort levels={levels} value={value} pick={none} />), /data-tone/);
+  assert.doesNotMatch(css, /data-tone/);
   const slider = renderToStaticMarkup(<app.Effort levels={levels} value="high" pick={none} />);
   assert.match(slider, /<span class="fill" aria-hidden="true"><i><\/i><\/span>/);
   // A press reads its stop from where the knob's centre rests, half a knob in from each end of a 300px track.
@@ -393,33 +390,22 @@ test("the effort slider glides on the compositor in its level's colour, under a 
   assert.match(css, /\n  --effort-start: var\(--mark-rose\);\n  --effort-mid: var\(--mark-violet\);\n  --effort-end: var\(--mark-indigo\);/);
   const sliderCss = css.slice(css.indexOf("\n.effortTrack {"), css.indexOf("\n.menu .effortTrack button {"));
   assert.doesNotMatch(sliderCss, /ember|amber|--warn|--del|--bad|--effort-(low|medium|high|max)/, "no orange or red on the slider");
-  // Each level only thickens the grain: the crest's density, rising from Low to Ultracode, where a crest is solid.
-  const grain = ["low", "medium", "high", "max", "ultra"].map((t) => {
-    const block = rule(`.effortTrack[data-tone="${t}"]`);
-    assert.doesNotMatch(block, /--fill/, t);
-    return Number(block.match(/\n\s*--grain: ([\d.]+);/)?.[1]);
-  });
-  assert.ok(grain.every((g, i) => i === 0 || g > grain[i - 1]) && grain[4] === 0.5, "grain " + grain);
-  // The grain is ordered dithering: a 4x4 Bayer matrix of thresholds (screened with the wave field, then cut to on or
-  // off by contrast), so a crest is denser dots, never fainter ones. Each threshold is its own layer: its grey is the
-  // matrix's value over 32 and its place is the matrix's cell.
-  const bayer = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-  const greys = [...css.match(/\n  --bayer: ([^;]+);/)![1].matchAll(/conic-gradient\(at var\(--cell\) var\(--cell\), transparent 75%, rgb\((\d+) \1 \1\) 0\)/g)].map((m) => Number(m[1]));
-  const at = [...css.match(/\n  --bayer-at: ([^;]+);/)![1].matchAll(/calc\((\d) \* var\(--cell\)\) calc\((\d) \* var\(--cell\)\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
-  assert.equal(greys.length, 16);
-  assert.deepEqual(greys.map((g, k) => bayer[at[k][1]][at[k][0]] * 8 === g), Array(16).fill(true), "layer greys follow the matrix");
+  // The grain is an even grid of small round dots, one every three cells on whole device pixels, in the surface's own
+  // ink. Ripples roll through it by easing each dot's strength between a faint trough and a soft crest: no dot
+  // switches on or off, so no wave has a ragged edge, and the dots never stand out from the fill.
+  assert.doesNotMatch(css, /--bayer|contrast\(|--crest/);
+  assert.match(css, /\n  --dots: radial-gradient\(circle at center, black calc\(0\.6 \* var\(--cell\)\), transparent calc\(1\.1 \* var\(--cell\)\)\);/);
   const grainLayer = rule(".effortTrack .fill > i::after");
-  assert.match(grainLayer, /\n\s*background-image: repeating-radial-gradient\(circle at 0% 180%, var\(--crest\) var\(--ripple\), black calc\(var\(--ripple\) \+ 10px\), var\(--crest\) calc\(var\(--ripple\) \+ 20px\)\), var\(--bayer\);/);
-  assert.match(grainLayer, /\n\s*background-position: 0 0, var\(--bayer-at\);/);
-  // Each threshold tile is a whole 4x4 square: a single size would make a gradient's tile as tall as the track.
-  assert.match(grainLayer, new RegExp("\\n\\s*background-size: 100% 100%, " + Array(16).fill("var\\(--tile\\) var\\(--tile\\)").join(", ") + ";"));
-  assert.match(grainLayer, /\n\s*background-blend-mode: screen;/);
-  assert.match(grainLayer, /\n\s*filter: contrast\(255\);/);
-  assert.match(grainLayer, /\n\s*mix-blend-mode: screen;/);
+  assert.match(grainLayer, /\n\s*mask-image: var\(--dots\);\n\s*mask-size: calc\(3 \* var\(--cell\)\) calc\(3 \* var\(--cell\)\);/);
+  const wave = grainLayer.match(/\n\s*background: repeating-radial-gradient\(circle at [^,]+, (.+)\);/)![1];
+  const strengths = [...wave.matchAll(/color-mix\(in srgb, var\(--bg\) (\d+)%, transparent\)/g)].map((m) => Number(m[1]));
+  assert.ok(strengths.length >= 3, wave);
+  const [trough, crest] = [Math.min(...strengths), Math.max(...strengths)];
+  assert.ok(trough > 0, "the grid never vanishes in a trough");
+  assert.ok(crest <= 40, "a crest stays soft: " + crest + "%");
   assert.match(grainLayer, /\n\s*animation: ripple [\d.]+s linear infinite;/);
-  assert.match(rule('[data-theme="dark"] .effortTrack .fill > i::after'), /\n\s*filter: contrast\(255\) invert\(1\);\n\s*mix-blend-mode: multiply;/);
-  assert.match(css, /@property --ripple \{\n  syntax: "<length>";/);
-  assert.match(css, /@keyframes ripple \{\n  to \{\n    --ripple: 20px;/);
+  assert.match(css, /@keyframes ripple \{\n  to \{\n    --ripple: 24px;/);
+  assert.doesNotMatch(grainLayer, /filter|blend/);
   // Crisp at any scale: a dot is a whole number of device pixels, and the fill rests on whole pixels.
   assert.deepEqual([1, 1.25, 1.5, 2, 3].map(app.ditherCell), ["1px", "0.8px", "1.3333px", "1px", "1px"]);
   for (const selector of [".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"])

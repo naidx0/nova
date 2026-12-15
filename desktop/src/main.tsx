@@ -490,15 +490,6 @@ export function ModeSlots({ access, current, pick, step }: {
   );
 }
 export { olderModels };
-// A level's tone on the slider (theme.css .effortTrack[data-tone]): by its id where it is a common one, else by its
-// place on the track. The top of Claude's five (Ultracode) has a tone of its own.
-const effortTones = ["low", "medium", "high", "max"];
-const toneOf: Record<string, string> = { none: "low", minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "max" };
-export function effortTone(level: string, levels: string[]) {
-  if (level === "max") return levels.join() === "low,medium,high,xhigh,max" ? "ultra" : "max";
-  const last = levels.length - 1;
-  return toneOf[level] ?? effortTones[last > 0 ? Math.round((3 * Math.max(0, levels.indexOf(level))) / last) : 0];
-}
 // Where a press at `x` falls on an effort track (`left`, `width`) of `n` stops, as a fractional stop: the knob's centre
 // rests half a knob (theme.css --knob-size) in from each end, so the stops are read from there.
 export function effortStop(x: number, left: number, width: number, knob: number, n: number) {
@@ -523,7 +514,6 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
       role="radiogroup"
       aria-label="Effort"
       data-drag={drag === undefined ? undefined : ""}
-      data-tone={effortTone(levels[near], levels)}
       style={{ "--i": shown, "--n": levels.length } as React.CSSProperties}
       onPointerDown={(e) => {
         if (e.button) return;
