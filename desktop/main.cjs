@@ -1,0 +1,304 @@
+const {
+  app,
+  BrowserWindow,
+  WebContentsView,
+  ipcMain,
+  dialog,
+  Menu,
+  session,
+  shell,
+} = require("electron");
+const { spawn } = require("node:child_process");
+const { randomBytes } = require("node:crypto");
+const { mkdtempSync, mkdirSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join, basename, dirname } = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { once } = require("node:events");
+const { createInterface } = require("node:readline");
+const WebSocket = require("ws");
+
+const { googleLogin } = require("./google.cjs");
+let google;
+// A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
+// fresh one. The debug engine refuses to start without one.
+const profile =
+  process.env.SEQUENCE_DEBUG_PROFILE ||
+  (app.isPackaged ? undefined : mkdtempSync(join(tmpdir(), "nova-dev-")));
+if (profile) app.setPath("userData", join(profile, "electron"));
+// The engine's environment. A packaged app's is the person's own. A development engine's home is inside the profile,
+// so CLI homes and usage logs are the profile's too; SEQUENCE_DATA stays as given, and one outside the profile is a
+// conflict the engine refuses.
+function engineEnv() {
+  if (app.isPackaged) return process.env;
+  const home = join(profile, "home");
+  mkdirSync(home, { recursive: true });
+  return {
+    ...process.env,
+    SEQUENCE_DEBUG_PROFILE: profile,
+    HOME: home,
+    USERPROFILE: home,
+  };
+}
+// Startup is bounded: an engine that never gives its port or never accepts the socket fails the launch.
+const startup = () => ({ signal: AbortSignal.timeout(15000) });
+const entry = pathToFileURL(join(__dirname, "dist", "index.html")).href;
+let win,
+  child,
+  socket,
+  pane,
+  source,
+  sandbox,
+  closing = false,
+  serial = 0;
+const pending = new Map();
+function stop() {
+  if (closing) return;
+  closing = true;
+  google?.cancel();
+  for (const call of pending.values())
+    call.reject(new Error("Engine disconnected"));
+  pending.clear();
+  socket?.terminate();
+  child?.stdin.end();
+  // Let the engine close its PTYs and reap their shells before forcing a hung process down.
+  if (child?.exitCode === null) {
+    const timer = setTimeout(() => child.kill(), 3000);
+    child.once("exit", () => clearTimeout(timer));
+  }
+}
+// The engine is running until its exit event: an engine that never started (no pid) is not.
+const running = () =>
+  child?.pid !== undefined && child.exitCode === null && child.signalCode === null;
+function lost() {
+  if (closing) return;
+  stop();
+  if (win && !win.isDestroyed()) win.webContents.send("offline");
+  else if (running()) child.once("exit", () => app.exit(1));
+  else app.exit(1);
+}
+async function engine() {
+  const binary = join(
+    app.isPackaged
+      ? dirname(process.execPath)
+      : join(__dirname, "..", "target", "debug"),
+    process.platform === "win32" ? "seq-bridge.exe" : "seq-bridge",
+  );
+  child = spawn(binary, [], {
+    env: engineEnv(),
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  child.on("exit", lost).on("error", lost);
+  child.stdin.on("error", lost);
+  const credential = randomBytes(32).toString("hex");
+  const lines = createInterface({ input: child.stdout });
+  child.stdin.write(credential + "\n");
+  const [port] = await once(lines, "line", startup());
+  if (!/^\d+$/.test(port)) throw Error("Invalid bridge endpoint");
+  socket = new WebSocket("ws://127.0.0.1:" + port, {
+    headers: { Authorization: "Bearer " + credential },
+    perMessageDeflate: false,
+  });
+  socket.on("error", lost).on("close", lost);
+  socket.on("message", (bytes) => {
+    let msg;
+    try {
+      msg = JSON.parse(bytes.toString());
+    } catch {
+      return;
+    }
+    if (msg === null || typeof msg !== "object") return;
+    if (msg.method === "event") {
+      if (win && !win.isDestroyed()) win.webContents.send("event", msg.params);
+      return;
+    }
+    const call = pending.get(msg.id);
+    if (!call) return;
+    pending.delete(msg.id);
+    if (msg.error) call.reject(Error(msg.error.message));
+    else call.resolve(msg.result);
+  });
+  await once(socket, "open", startup());
+}
+function request(method, params) {
+  return new Promise((resolve, reject) => {
+    if (socket.readyState !== WebSocket.OPEN) throw Error("Engine unavailable");
+    const id = ++serial;
+    // Serialized before it is pending: params that cannot be sent leave nothing behind.
+    const frame = JSON.stringify({ jsonrpc: "2.0", id, method, params });
+    pending.set(id, { resolve, reject });
+    socket.send(frame, (err) => {
+      if (!err || !pending.delete(id)) return;
+      reject(err);
+    });
+  });
+}
+const isolated = {
+  contextIsolation: true,
+  sandbox: true,
+  nodeIntegration: false,
+  webSecurity: true,
+};
+function lock(s, allowCopy = false) {
+  s.setPermissionRequestHandler((_, permission, done) =>
+    done(allowCopy && permission === "clipboard-sanitized-write"),
+  );
+  s.setPermissionCheckHandler(
+    (_, permission) => allowCopy && permission === "clipboard-sanitized-write",
+  );
+  s.on("will-download", (event) => event.preventDefault());
+}
+function dispose() {
+  if (!pane) return;
+  win.contentView.removeChildView(pane);
+  pane.webContents.close();
+  pane = source = undefined;
+}
+async function preview(spec) {
+  if (!spec) return dispose();
+  const { url, html, rect, dark } = spec;
+  const target =
+    html != null
+      ? "data:text/html;charset=utf-8," + encodeURIComponent(html)
+      : new URL(url).href;
+  if (html == null && !/^https?:\/\//.test(target))
+    throw Error("Only HTTP and HTTPS pages are supported");
+  const bg = dark ? "#0c0c0c" : "#ffffff";
+  if (!pane || source !== target) {
+    dispose();
+    // One in-memory session serves every preview and is wiped between pages: a session made per page is never freed.
+    if (!sandbox) {
+      sandbox = session.fromPartition("preview");
+      lock(sandbox);
+    }
+    await Promise.all([sandbox.clearStorageData(), sandbox.clearCache()]);
+    sandbox.webRequest.onBeforeRequest((d, next) => {
+      const safe =
+        /^https?:/.test(d.url) ||
+        d.url === target ||
+        /^(blob|data):/.test(d.url);
+      next({ cancel: !safe });
+    });
+    pane = new WebContentsView({
+      webPreferences: { ...isolated, session: sandbox },
+    });
+    pane.setBackgroundColor(bg);
+    pane.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
+      if (/^https?:\/\//.test(nextUrl) && pane)
+        pane.webContents.loadURL(nextUrl).catch(() => {});
+      return { action: "deny" };
+    });
+    const reportUrl = (_, nextUrl) => {
+      if (win && !win.isDestroyed() && /^https?:\/\//.test(nextUrl)) {
+        source = nextUrl;
+        win.webContents.send("event", { topic: "preview.url", url: nextUrl });
+      }
+    };
+    pane.webContents.on("did-navigate", reportUrl);
+    pane.webContents.on("did-navigate-in-page", reportUrl);
+    win.contentView.addChildView(pane);
+    source = target;
+    pane.webContents.loadURL(target).catch(() => {});
+  } else {
+    pane.setBackgroundColor(bg);
+  }
+  const [w, h] = win.getContentSize();
+  if (
+    ![rect.x, rect.y, rect.width, rect.height].every(Number.isInteger) ||
+    rect.x < 0 ||
+    rect.y < 0 ||
+    rect.width < 0 ||
+    rect.height < 0 ||
+    rect.x + rect.width > w + 1 ||
+    rect.y + rect.height > h + 1
+  )
+    return dispose();
+  pane.setBounds(rect);
+}
+function handle(name, fn) {
+  ipcMain.handle(name, (ev, ...args) => {
+    if (
+      ev.sender !== win.webContents ||
+      ev.senderFrame !== win.webContents.mainFrame ||
+      ev.senderFrame.url !== entry
+    )
+      throw Error("Unexpected sender");
+    return fn(...args);
+  });
+}
+app.on("before-quit", stop);
+// Quit waits for the engine, at most until stop()'s kill. An engine left running holds the instance lock on
+// Windows, and quitting past a hung one also hangs Electron on the engine's open pipes.
+let held = false;
+app.on("before-quit", (event) => {
+  if (!running()) return;
+  event.preventDefault();
+  if (!held) child.once("exit", () => app.quit());
+  held = true;
+});
+app.on("window-all-closed", () => app.quit());
+app
+  .whenReady()
+  .then(async () => {
+    await engine();
+    lock(session.defaultSession, true);
+    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+    win = new BrowserWindow({
+      width: 1440,
+      height: 940,
+      minWidth: 940,
+      minHeight: 660,
+      show: false,
+      autoHideMenuBar: true,
+      titleBarStyle: "hidden",
+      titleBarOverlay:
+        process.platform === "darwin"
+          ? false
+          : { height: 40, color: "#00000000", symbolColor: "#888888" },
+      webPreferences: { ...isolated, preload: join(__dirname, "preload.cjs") },
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", (e) => e.preventDefault());
+    win.webContents.on("render-process-gone", () => app.quit());
+    win.on("close", () => {
+      dispose();
+      stop();
+    });
+    handle("rpc", request);
+    handle("cancelGoogle", () => google?.cancel());
+    handle("googleSignin", async (client) => {
+      google?.cancel();
+      const flow = googleLogin(client, (url) => shell.openExternal(url));
+      google = flow;
+      try {
+        const credential = await flow.result;
+        return await request("connect.signin_poll", { credential });
+      } finally {
+        if (google === flow) google = undefined;
+      }
+    });
+    // Previews run one at a time: a page is only shown once the last one's session is wiped.
+    let shown = Promise.resolve();
+    handle("preview", (spec) => (shown = shown.catch(() => {}).then(() => preview(spec))));
+    handle("openExternal", (url) => {
+      const href = new URL(url).href;
+      if (!/^https?:\/\//.test(href))
+        throw Error("Only HTTP and HTTPS links are supported");
+      return shell.openExternal(href);
+    });
+    handle("folder", async (project) => {
+      const {
+        filePaths: [path],
+      } = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+      if (path && project)
+        await request("project", { path, name: basename(path) });
+      return path;
+    });
+    await win.loadURL(entry);
+    win.show();
+  })
+  .catch(() => {
+    console.error("Nova could not start");
+    app.quit();
+  });

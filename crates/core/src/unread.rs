@@ -261,9 +261,42 @@ impl Store {
     }
 
     /// The newest message of a thread whoever said it, the person included (a channel's sidebar line). `None` when
-    /// nothing has been said.
+    /// nothing has been said. The last of [`Store::said`]'s tail, read newest row first and only back to where that
+    /// message starts: the sidebar asks it of every thread, so it never reads a whole thread.
     pub fn last_said(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
-        Ok(self.said(thread_id, 0, true)?.pop().map(|s| s.text))
+        let mut st = self.conn.prepare_cached(
+            "SELECT role, kind, author, body FROM messages
+             WHERE thread_id=?1 AND kind IN ('text','exit') ORDER BY id DESC LIMIT ?2",
+        )?;
+        let mut rows = st.query(params![thread_id, ROWS_MAX])?;
+        // The agent whose streamed rows make the message so far.
+        let mut by: Option<Option<String>> = None;
+        let mut parts: Vec<String> = vec![];
+        while let Some(r) = rows.next()? {
+            let (role, kind, author): (String, String, Option<String>) =
+                (r.get(0)?, r.get(1)?, r.get(2)?);
+            if kind == "exit" {
+                // A turn's end after the message ends nothing; one before it is where it starts.
+                if by.is_some() {
+                    break;
+                }
+                continue;
+            }
+            let person = role == "user";
+            match &by {
+                None => {
+                    parts.push(text_of(&r.get::<_, String>(3)?));
+                    // A person's text is a message of its own.
+                    if person {
+                        break;
+                    }
+                    by = Some(author);
+                }
+                Some(a) if !person && *a == author => parts.push(text_of(&r.get::<_, String>(3)?)),
+                Some(_) => break,
+            }
+        }
+        Ok((!parts.is_empty()).then(|| parts.into_iter().rev().collect()))
     }
 
     /// The person has seen `thread_id` up to `message_id` (its newest message when absent). The mark never moves back.
@@ -522,7 +555,13 @@ mod tests {
         let mut s = Store::memory_db().unwrap();
         let seen = Arc::new(Mutex::new(vec![]));
         let to = seen.clone();
-        s.set_change_hook(move |c| to.lock().unwrap().push(c.clone()));
+        // Only the changes this test is about: a message write also tells `thread://messages` (the sidebar's), which
+        // `changes` tests on its own.
+        s.set_change_hook(move |c| {
+            if c.event() != "thread://messages" {
+                to.lock().unwrap().push(c.clone())
+            }
+        });
         let t = s.create_thread("nova-pricing", "claude", None).unwrap();
         let other = s.create_thread("launch-film", "claude", None).unwrap();
         let mine = s
@@ -754,5 +793,104 @@ mod tests {
         assert_eq!(s.last_answer(t).unwrap().as_deref(), Some("All good."));
         let quiet = s.create_thread("t", "claude", None).unwrap();
         assert_eq!(s.last_answer(quiet).unwrap(), None);
+    }
+
+    /// A thread's last line is the newest message [`Store::said`] reads, whatever its tail: the person's own line, an
+    /// agent's streamed rows back to a turn's end, another author or the person, turn ends after it, rows of another
+    /// kind between them, a group chat's members (`assistant`, by author).
+    #[test]
+    fn last_said_is_the_newest_message_that_said_reads() {
+        let s = Store::memory_db().unwrap();
+        let line = |t: i64, role: &str, kind: &str, body: &str, by: Option<&str>| {
+            s.add_message_by(t, role, kind, body, by).unwrap();
+        };
+        let new = || s.create_thread("t", "claude", None).unwrap();
+        let empty = new();
+        let person = new();
+        line(person, "user", "text", "hello", None);
+        let answered = new();
+        line(answered, "user", "text", "research it", None);
+        turn(&s, answered, &["The brief ", "is ready."]);
+        let thanked = new();
+        turn(&s, thanked, &["Done."]);
+        line(thanked, "user", "text", "thanks", None);
+        let streaming = new();
+        line(streaming, "user", "text", "go", None);
+        s.add_text_events(streaming, &["Work".into(), "ing".into()])
+            .unwrap();
+        let two_turns = new();
+        turn(&s, two_turns, &["One."]);
+        turn(&s, two_turns, &["Two."]);
+        let handed = new();
+        line(handed, "agent", "text", "From A.", Some("mate:a"));
+        line(handed, "agent", "text", "From B.", Some("mate:b"));
+        let group = new();
+        line(group, "user", "text", "who is on it?", None);
+        line(group, "assistant", "text", "On it. ", Some("mate:ada"));
+        line(group, "assistant", "text", "Done.", Some("mate:ada"));
+        let members = new();
+        for who in ["mate:ada", "mate:wren", "mate:ada"] {
+            line(members, "assistant", "text", who, Some(who));
+        }
+        let ended = new();
+        line(ended, "user", "text", "bye", None);
+        line(ended, "agent", "exit", "{}", None);
+        line(ended, "agent", "exit", "{}", None);
+        let stepped = new();
+        line(stepped, "agent", "text", "Looking. ", None);
+        line(stepped, "agent", "step", "{}", None);
+        line(stepped, "agent", "text", "Found it.", None);
+        let all = [
+            empty, person, answered, thanked, streaming, two_turns, handed, group, members, ended,
+            stepped,
+        ];
+        for t in all {
+            assert_eq!(
+                s.last_said(t).unwrap(),
+                s.said(t, 0, true).unwrap().pop().map(|m| m.text),
+                "thread {t}"
+            );
+        }
+        let last = |t| s.last_said(t).unwrap();
+        assert_eq!(last(empty), None);
+        assert_eq!(last(person).as_deref(), Some("hello"));
+        assert_eq!(last(answered).as_deref(), Some("The brief is ready."));
+        assert_eq!(last(thanked).as_deref(), Some("thanks"));
+        assert_eq!(last(streaming).as_deref(), Some("Working"));
+        assert_eq!(last(two_turns).as_deref(), Some("Two."));
+        assert_eq!(last(handed).as_deref(), Some("From B."));
+        assert_eq!(last(group).as_deref(), Some("On it. Done."));
+        assert_eq!(last(members).as_deref(), Some("mate:ada"));
+        assert_eq!(last(ended).as_deref(), Some("bye"));
+        assert_eq!(last(stepped).as_deref(), Some("Looking. Found it."));
+    }
+
+    /// The sidebar asks every thread for its last line on each rebuild, so the line reads that message's rows, not
+    /// the thread: a thread 2000 lines long costs the SQLite steps a short one with the same ending costs.
+    #[test]
+    fn last_said_reads_the_newest_message_not_the_whole_thread() {
+        let mut s = Store::memory_db().unwrap();
+        let thread = |s: &Store, lines: usize| {
+            let t = s.create_thread("t", "claude", None).unwrap();
+            for i in 0..lines {
+                s.add_message(t, "user", "text", &format!("line {i}"))
+                    .unwrap();
+            }
+            s.add_message(t, "user", "text", "ask").unwrap();
+            turn(s, t, &["The ", "answer."]);
+            t
+        };
+        let (short, long) = (thread(&s, 2), thread(&s, 2000));
+        s.last_said(short).unwrap();
+        let mut steps = |t| {
+            let n = s.count_steps().unwrap();
+            assert_eq!(s.last_said(t).unwrap().as_deref(), Some("The answer."));
+            n.get()
+        };
+        let (few, many) = (steps(short), steps(long));
+        assert!(
+            many <= few,
+            "the last line of a 2000-line thread took {many} steps, of a short one {few}"
+        );
     }
 }

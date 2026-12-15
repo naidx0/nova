@@ -1226,6 +1226,38 @@ impl Machine {
         })
     }
 
+    /// [`Machine::send`] of an agent prompt that carries a signed [`seq_peer::PilotEnvelope`] (the mode, model, effort and
+    /// folder of a remote run), sealed with this machine's key and bound to this chat and message. The same
+    /// `{"host_seq"}`/`{"seq"}` answer.
+    pub(crate) fn send_pilot(
+        &mut self,
+        chat_id: &str,
+        text: &str,
+        agents: &[String],
+        envelope: seq_peer::PilotEnvelope,
+        now: i64,
+    ) -> R<Value> {
+        let refused = |e: seq_peer::Refusal| {
+            serde_json::to_value(e)
+                .map(|v| v.to_string())
+                .unwrap_or_default()
+        };
+        if self.hosted(chat_id).is_some() {
+            let h = self
+                .with_host(chat_id, |s, sink| {
+                    s.local_pilot_prompt(text, agents, envelope, sink, now)
+                })?
+                .map_err(refused)?;
+            return Ok(json!({ "host_seq": h }));
+        }
+        let seq = self
+            .with_member(chat_id, |s| {
+                s.send_pilot_prompt(text, agents, envelope, now)
+            })?
+            .map_err(refused)?;
+        Ok(json!({ "seq": seq }))
+    }
+
     /// A file the person picked for the chat (`peer_share`, ticket 280): read whole on this machine, never run, and
     /// announced with a signed frame like a message — the content hash in it is what the pull checks on the way out.
     /// The same `{"host_seq"}`/`{"seq"}` answer as `peer_send`.
@@ -1988,6 +2020,7 @@ pub(crate) fn member_refusal_text(r: seq_peer::Refusal) -> String {
         }
         Backdated => "This device's clock is behind. Set it right and try again.",
         ClockAhead { .. } => "This device's clock is ahead. Set it right and try again.",
+        BadPilotEnvelope => "That remote pilot request could not be verified.",
     }
     .into()
 }
@@ -2182,6 +2215,7 @@ mod tests {
             HeldFull { agent: None },
             Backdated,
             ClockAhead { ahead_ms: 9 },
+            BadPilotEnvelope,
         ];
         for r in &all {
             match r {
@@ -2189,7 +2223,7 @@ mod tests {
                 HostMoved { .. } | Unsupported | Blob { .. } | NoConsent | HostSettings => {}
                 Board { .. } => {}
                 NoAgent | BadThread | BadApproval | BadReaction | BadPlaces | BadAttribution => {}
-                BadNote | HeldFull { .. } | Backdated | ClockAhead { .. } => {}
+                BadNote | HeldFull { .. } | Backdated | ClockAhead { .. } | BadPilotEnvelope => {}
             }
         }
         let src = include_str!("../../../seq-peer/src/wire.rs");
@@ -4952,17 +4986,27 @@ mod tests {
     /// and a side-thread message — one the recipient is not in, or one it is — makes none: not person-to-person text.
     #[test]
     fn a_chat_message_notifies_the_recipient_and_a_side_thread_for_others_does_not() {
-        use crate::peers::machine::PeerNotice;
         use sequence_core::sync::Mutex;
         use std::sync::Arc;
 
+        // The app's own sink: a delivered line notifies and is logged in the chat's room.
         fn notify_of(m: &mut Machine, store: Arc<Mutex<sequence_core::store::Store>>) {
-            m.set_notify_sink(Box::new(move |n: PeerNotice| {
-                let _ = store
-                    .lock()
-                    .unwrap()
-                    .notify_peer_message(&n.chat_id, n.host_seq, &n.title, &n.sender, &n.text);
-            }));
+            m.set_notify_sink(crate::peers::commands::peer_notice_sink(store));
+        }
+        fn room_lines(s: &Mutex<sequence_core::store::Store>, chat: &str) -> Vec<(String, String)> {
+            let uid = sequence_core::rooms::peer_chat_room_uid(chat);
+            let events = s.lock().unwrap().room_events(&uid).unwrap();
+            events
+                .into_iter()
+                .filter(|e| e.kind == "message")
+                .map(|e| {
+                    let v: Value = serde_json::from_str(&e.payload_json).unwrap();
+                    (
+                        e.author_id,
+                        v["text"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect()
         }
         fn items(
             s: &Mutex<sequence_core::store::Store>,
@@ -5080,6 +5124,16 @@ mod tests {
             for w in ["Alex", "Docs", "runbook"] {
                 assert!(n[0].title.contains(w), "{} has no {w}", n[0].title);
             }
+        }
+        for s in [&nb, &nc] {
+            assert_eq!(
+                room_lines(s, "c2"),
+                vec![(
+                    "alex".to_string(),
+                    "the checklist is in the runbook".to_string()
+                )],
+                "the delivered line is one message in the chat's room log"
+            );
         }
         assert!(
             items(&na).is_empty(),

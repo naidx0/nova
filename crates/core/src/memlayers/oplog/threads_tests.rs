@@ -8,6 +8,14 @@ fn pilot(id: &str, name: &str) -> crate::teammates::Teammate {
     serde_json::from_value(json!({"id": id, "name": name, "agent": "codex"})).unwrap()
 }
 
+/// These tests assert that thread state travels in the op log. A fresh store leaves that scan off
+/// so linking a device does not copy every thread, so each store here turns it on.
+fn thread_store() -> Store {
+    let mut s = crate::store::Store::memory_db().unwrap();
+    s.set_auto_thread_backfill(true);
+    s
+}
+
 /// Everything `from` holds that `to` does not, applied on `to`, as the device sync does; how many were new.
 fn sync(from: &Store, to: &Store) -> usize {
     let device = from.mem_device().unwrap();
@@ -84,8 +92,8 @@ fn open_dm(s: &Store, id: &str, name: &str) -> i64 {
 /// logs nothing of the taker's own (no echo).
 #[test]
 fn a_threads_name_icon_colour_pin_and_settle_land_on_the_other_computer_and_back() {
-    let a = Store::memory_db().unwrap();
-    let b = Store::memory_db().unwrap();
+    let a = thread_store();
+    let b = thread_store();
     let dev_b = b.mem_device().unwrap();
     let t = a.create_thread("New chat", "claude", None).unwrap();
     a.add_message(t, "user", "text", "plan the launch").unwrap();
@@ -148,8 +156,8 @@ fn a_threads_name_icon_colour_pin_and_settle_land_on_the_other_computer_and_back
 /// there when it has one), so both computers read one conversation; a computer with none takes the other's as its own.
 #[test]
 fn a_pilots_dm_on_one_computer_is_that_pilots_dm_on_the_other() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     for s in [&pc, &mac] {
         s.put_teammate(&pilot("shipper", "Donny")).unwrap();
     }
@@ -182,7 +190,7 @@ fn a_pilots_dm_on_one_computer_is_that_pilots_dm_on_the_other() {
     }
 
     // A third computer with no DM yet: the DM it takes is Donny's there.
-    let laptop = Store::memory_db().unwrap();
+    let laptop = thread_store();
     laptop.put_teammate(&pilot("shipper", "Donny")).unwrap();
     sync(&pc, &laptop);
     sync(&mac, &laptop);
@@ -200,8 +208,8 @@ fn a_pilots_dm_on_one_computer_is_that_pilots_dm_on_the_other() {
 /// it is a Pilot's DM, the plain copy folds into that Pilot's DM there and is gone.
 #[test]
 fn a_plain_copy_of_a_dm_folds_into_the_pilots_dm() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     for s in [&pc, &mac] {
         s.put_teammate(&pilot("shipper", "Donny")).unwrap();
     }
@@ -240,8 +248,8 @@ fn a_plain_copy_of_a_dm_folds_into_the_pilots_dm() {
 /// Both arrive as what they are, not as plain chats side by side.
 #[test]
 fn a_channel_and_its_side_thread_arrive_as_a_channel_and_a_side_thread() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     let ch = pc
         .create_thread_as("Studio site", "claude", None, "project", None)
         .unwrap();
@@ -297,8 +305,8 @@ fn tree(s: &Store, titles: &[&str]) -> Vec<(String, Option<String>, String)> {
 #[test]
 fn a_side_thread_from_another_computer_is_in_its_chats_workspace_in_any_order() {
     use crate::workspaces::LinkKind;
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     let mac_dev = mac.mem_device().unwrap();
     let studio = pc.create_workspace("Studio", "me").unwrap().id;
     pc.workspace_link(&studio, "me", LinkKind::Project, "/site")
@@ -319,7 +327,7 @@ fn a_side_thread_from_another_computer_is_in_its_chats_workspace_in_any_order() 
         .unwrap();
     mac.mem_ops_since(&mac_dev, 0).unwrap();
     mac.rename_thread(late, "Late, renamed").unwrap();
-    let third = Store::memory_db().unwrap();
+    let third = thread_store();
     sync(&mac, &third);
     sync(&mac, &pc);
     sync(&pc, &third);
@@ -371,9 +379,9 @@ fn a_side_thread_from_another_computer_is_in_its_chats_workspace_in_any_order() 
 /// where it came (Personal) follows its chat into Studio.
 #[test]
 fn a_side_thread_put_in_a_workspace_by_hand_keeps_it_when_its_chat_comes() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
-    let third = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
+    let third = thread_store();
     let home = pc.create_thread("Home", "claude", None).unwrap();
     sync(&pc, &mac);
     sync(&pc, &third);
@@ -416,10 +424,10 @@ fn a_side_thread_put_in_a_workspace_by_hand_keeps_it_when_its_chat_comes() {
 /// newest and folds on its own (a fold of the whole log brings a deleted chat back: no delete is logged).
 #[test]
 fn a_chat_deleted_here_is_not_brought_back_by_a_side_thread_made_under_it() {
-    let pc = Store::memory_db().unwrap();
+    let pc = thread_store();
     let chat = pc.create_thread("Site", "claude", None).unwrap();
     pc.add_message(chat, "user", "text", "hi").unwrap();
-    let macs: Vec<Store> = (0..3).map(|_| Store::memory_db().unwrap()).collect();
+    let macs: Vec<Store> = (0..3).map(|_| thread_store()).collect();
     let mut gone = vec![];
     for (k, mac) in macs.iter().enumerate() {
         sync(&pc, mac);
@@ -463,8 +471,8 @@ fn a_chat_deleted_here_is_not_brought_back_by_a_side_thread_made_under_it() {
 /// in Personal under Plan. The same after a fold of the whole log.
 #[test]
 fn a_rename_by_sync_brings_back_no_deleted_chat_and_moves_no_thread() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     let site = pc.create_thread("Site", "claude", None).unwrap();
     let plan = pc.create_thread("Plan", "claude", None).unwrap();
     sync(&pc, &mac);
@@ -554,8 +562,8 @@ fn an_older_stores_mapping_of_a_deleted_thread_is_kept_as_gone_when_it_upgrades(
 #[test]
 fn a_side_thread_of_a_plain_copy_that_folds_into_a_dm_is_in_the_dms_workspace() {
     use crate::workspaces::LinkKind;
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     for s in [&pc, &mac] {
         s.put_teammate(&pilot("shipper", "Donny")).unwrap();
     }
@@ -596,8 +604,8 @@ fn a_side_thread_of_a_plain_copy_that_folds_into_a_dm_is_in_the_dms_workspace() 
 /// A thread that took a message from another computer moves up the list there, as it does where it was written.
 #[test]
 fn a_thread_that_took_a_message_from_the_other_computer_is_newer_there() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     let t = pc.create_thread("Old talk", "claude", None).unwrap();
     pc.add_message(t, "user", "text", "first").unwrap();
     sync(&pc, &mac);
@@ -621,7 +629,7 @@ fn a_thread_that_took_a_message_from_the_other_computer_is_newer_there() {
 #[test]
 fn a_thread_changed_here_wakes_the_device_sync_and_is_offered_on_its_next_pass() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-    let mut s = Store::memory_db().unwrap();
+    let mut s = thread_store();
     let t = s.create_thread("New chat", "claude", None).unwrap();
     let device = s.mem_device().unwrap();
     let before = s.mem_vector().unwrap().get(&device).copied().unwrap_or(0);
@@ -662,8 +670,8 @@ fn a_thread_from_the_other_computer_names_the_computer_that_owns_it_and_its_proj
         "[remote \"origin\"]\n\turl = https://github.com/acme/widget.git\n",
     )
     .unwrap();
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     let pc_dev = pc.mem_device().unwrap();
     let t = pc.create_thread("Fix the build", "claude", None).unwrap();
     pc.set_thread_project(t, Some(&repo.path().to_string_lossy()))
@@ -731,8 +739,8 @@ fn a_thread_from_the_other_computer_names_the_computer_that_owns_it_and_its_proj
 /// the circle no longer names that device, and when the thread changes on either computer.
 #[test]
 fn a_copy_keeps_the_key_of_the_computer_that_owns_it() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     let pc_dev = pc.mem_device().unwrap();
     let t = pc.create_thread("Fix the build", "claude", None).unwrap();
     pc.add_message(t, "user", "text", "fix it").unwrap();
@@ -769,9 +777,9 @@ fn a_copy_keeps_the_key_of_the_computer_that_owns_it() {
 /// owner's key as they were, on a copy and on the owner's own thread. An op from the owner can hand it over.
 #[test]
 fn only_the_computer_that_owns_a_thread_names_another_owner() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
-    let other = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
+    let other = thread_store();
     let pc_dev = pc.mem_device().unwrap();
     let other_dev = other.mem_device().unwrap();
     let t = pc.create_thread("Fix the build", "claude", None).unwrap();
@@ -817,9 +825,9 @@ fn only_the_computer_that_owns_a_thread_names_another_owner() {
 /// owns it. That guess holds only until a `thread` op for it lands: the PC's, arriving in a later sync, names the PC.
 #[test]
 fn a_copy_first_seen_in_a_message_takes_its_owner_from_the_thread_op_that_comes_later() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
-    let third = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
+    let third = thread_store();
     let pc_dev = pc.mem_device().unwrap();
     let mac_dev = mac.mem_device().unwrap();
     let t = pc.create_thread("Fix the build", "claude", None).unwrap();
@@ -890,7 +898,7 @@ fn an_older_owner_table_gains_the_key_and_the_guess() {
 #[test]
 fn a_thread_first_seen_in_the_other_computers_messages_is_that_computers() {
     // The PC on a build from before thread state travelled: it logs messages and no thread state.
-    let pc = Store::memory_db().unwrap();
+    let pc = thread_store();
     pc.conn
         .execute_batch(
             "DROP TRIGGER threads_sync_new; DROP TRIGGER threads_sync_changed; DROP TRIGGER threads_sync_gone;
@@ -901,7 +909,7 @@ fn a_thread_first_seen_in_the_other_computers_messages_is_that_computers() {
     let t = pc.create_thread("Old chat", "claude", None).unwrap();
     pc.add_message(t, "user", "text", "hello").unwrap();
 
-    let mac = Store::memory_db().unwrap();
+    let mac = thread_store();
     let dev = mac.mem_device().unwrap();
     sync(&pc, &mac);
     let copy = titled(&mac, "Old chat");
@@ -935,9 +943,9 @@ fn a_thread_first_seen_in_the_other_computers_messages_is_that_computers() {
 /// on computers that take the three chains in either order, and through a rebuild.
 #[test]
 fn a_guess_never_goes_into_an_op_and_the_op_that_names_an_owner_names_it_in_any_order() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
-    let third = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
+    let third = thread_store();
     let pc_dev = pc.mem_device().unwrap();
     let mac_dev = mac.mem_device().unwrap();
     let third_dev = third.mem_device().unwrap();
@@ -971,8 +979,8 @@ fn a_guess_never_goes_into_an_op_and_the_op_that_names_an_owner_names_it_in_any_
     );
 
     // Later computers take the three chains in one order and the other.
-    let fourth = Store::memory_db().unwrap();
-    let fifth = Store::memory_db().unwrap();
+    let fourth = thread_store();
+    let fifth = thread_store();
     for s in [&pc, &mac, &third] {
         sync(s, &fourth);
     }
@@ -1009,8 +1017,8 @@ fn a_guess_never_goes_into_an_op_and_the_op_that_names_an_owner_names_it_in_any_
 fn an_owner_kept_before_guesses_were_marked_is_read_off_the_log_when_the_store_opens() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("third.db");
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
     let pc_dev = pc.mem_device().unwrap();
     let mac_dev = mac.mem_device().unwrap();
     let t = pc.create_thread("Fix the build", "claude", None).unwrap();
@@ -1020,7 +1028,7 @@ fn an_owner_kept_before_guesses_were_marked_is_read_off_the_log_when_the_store_o
         .unwrap();
     // A thread the third computer knows only from a message: its computer is on a build that logs no thread state, so no
     // op names its owner.
-    let older = Store::memory_db().unwrap();
+    let older = thread_store();
     older
         .conn
         .execute_batch(
@@ -1077,9 +1085,9 @@ fn an_owner_kept_before_guesses_were_marked_is_read_off_the_log_when_the_store_o
 /// computers that join late, taking the chains in opposite orders, and through a rebuild), each one says the PC.
 #[test]
 fn a_thread_first_seen_in_another_computers_op_is_never_this_ones() {
-    let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
-    let third = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mac = thread_store();
+    let third = thread_store();
     let pc_dev = pc.mem_device().unwrap();
     let third_dev = third.mem_device().unwrap();
     pc.conn
@@ -1107,8 +1115,8 @@ fn a_thread_first_seen_in_another_computers_op_is_never_this_ones() {
     std::thread::sleep(std::time::Duration::from_millis(5));
     pc.conn.execute_batch(super::THREADS_SCHEMA).unwrap();
 
-    let fourth = Store::memory_db().unwrap();
-    let fifth = Store::memory_db().unwrap();
+    let fourth = thread_store();
+    let fifth = thread_store();
     let all = [&pc, &mac, &third, &fourth, &fifth];
     for to in all {
         for from in all {
@@ -1211,7 +1219,7 @@ fn an_owner_pass_stopped_on_one_open_runs_on_the_next() {
 /// nothing more.
 #[test]
 fn a_facts_writer_is_read_off_its_notes_own_ops() {
-    let s = Store::memory_db().unwrap();
+    let s = thread_store();
     let plan: Vec<String> = s
         .conn
         .prepare(&format!("EXPLAIN QUERY PLAN {}", super::SOURCE_FIRST))
@@ -1232,8 +1240,8 @@ fn a_facts_writer_is_read_off_its_notes_own_ops() {
 /// member again: [`Store::drop_thread_owners`] follows the circle both ways and says the threads moved.
 #[test]
 fn a_copy_leaves_the_list_with_its_computer_and_comes_back_with_it() {
-    let pc = Store::memory_db().unwrap();
-    let mut mac = Store::memory_db().unwrap();
+    let pc = thread_store();
+    let mut mac = thread_store();
     let pc_dev = pc.mem_device().unwrap();
     let t = pc.create_thread("Fix the build", "claude", None).unwrap();
     pc.add_message(t, "user", "text", "fix it").unwrap();
@@ -1315,4 +1323,313 @@ fn a_copy_leaves_the_list_with_its_computer_and_comes_back_with_it() {
         "linked again, it did not come back"
     );
     assert_eq!(moved.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[test]
+fn pilot_uid_converges_across_two_stores_in_mem_ops() {
+    let a = thread_store();
+    let b = thread_store();
+    let shared_uid = crate::ids::PilotId::new().0;
+    let make_pilot = |id: &str| {
+        let mut p = pilot(id, "Scout");
+        p.pilot_uid = Some(shared_uid.clone());
+        p
+    };
+    a.put_teammate(&make_pilot("scout")).unwrap();
+    b.put_teammate(&make_pilot("scout")).unwrap();
+
+    let a_dev = a.mem_device().unwrap();
+    let b_dev = b.mem_device().unwrap();
+    let a_ops = a.mem_ops_since(&a_dev, 0).unwrap();
+    let b_ops = b.mem_ops_since(&b_dev, 0).unwrap();
+    let a_uid = a_ops
+        .iter()
+        .find(|o| o.kind == "pilot")
+        .map(|o| o.uid.clone())
+        .expect("a pilot op");
+    let b_uid = b_ops
+        .iter()
+        .find(|o| o.kind == "pilot")
+        .map(|o| o.uid.clone())
+        .expect("b pilot op");
+
+    assert_eq!(a_uid, b_uid);
+    assert_eq!(a_uid.len(), 32);
+    assert!(a_uid.chars().all(|c| c.is_ascii_alphanumeric()));
+    assert_eq!(
+        a_uid,
+        crate::ids::UuidV7::parse(&shared_uid)
+            .unwrap()
+            .compact_hex()
+    );
+}
+
+#[test]
+fn auto_thread_backfill_false_skips_scanning_local_threads() {
+    let s = Store::memory_db().unwrap();
+    assert!(
+        !s.auto_thread_backfill(),
+        "a fresh store does not backfill threads"
+    );
+    let _tid = s
+        .create_thread("Private before linking", "claude", None)
+        .unwrap();
+    let dev = s.mem_device().unwrap();
+    let _vec = s.mem_vector().unwrap();
+    let ops = s.mem_ops_since(&dev, 0).unwrap();
+    assert!(
+        !ops.iter().any(|o| o.kind == "thread"),
+        "threads must not auto-backfill when auto_thread_backfill is false: {ops:?}"
+    );
+
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("seq-no-thread-backfill-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let opened = Store::open(dir.join("sequence.db")).unwrap();
+    assert!(!opened.auto_thread_backfill());
+    drop(opened);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every copy here of another computer's thread, with that computer and the thread's project by its portable key, in
+/// one read: this computer's own threads are not in it, and a copy dropped from the list is not either.
+#[test]
+fn the_copies_here_name_their_computer_and_project_in_one_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("nova");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::write(
+        repo.join(".git").join("config"),
+        "[remote \"origin\"]\n\turl = git@github.com:Owner/Nova.git\n",
+    )
+    .unwrap();
+    let (mac, pc) = (thread_store(), thread_store());
+    let own = mac.create_thread("Mac fix", "claude", None).unwrap();
+    let theirs = pc
+        .create_thread_as(
+            "PC fix",
+            "codex",
+            None,
+            "chat",
+            Some(&repo.to_string_lossy()),
+        )
+        .unwrap();
+    pc.add_message(theirs, "user", "text", "go").unwrap();
+    assert!(sync(&pc, &mac) > 0);
+    let copy = titled(&mac, "PC fix");
+    let owners = mac.thread_owners().unwrap();
+    assert_eq!(owners.len(), 1, "{owners:?}");
+    let owner = &owners[&copy];
+    assert_eq!(owner.device, pc.mem_device().unwrap());
+    assert_eq!(owner.project.as_deref(), Some("git:github.com/owner/nova"));
+    assert!(!owners.contains_key(&own));
+    mac.drop_thread_owners(|_| false).unwrap();
+    mac.key_thread_owners(|_| Some("bb".into())).unwrap();
+    mac.drop_thread_owners(|k| k != "bb").unwrap();
+    assert!(
+        mac.thread_owners().unwrap().is_empty(),
+        "a dropped copy is not listed"
+    );
+}
+
+#[test]
+fn simultaneous_first_threads_stay_distinct_in_both_directions() {
+    let (a, b) = (thread_store(), thread_store());
+    let create = |s: &Store, title: &str| {
+        let id = s.create_thread(title, "codex", None).unwrap();
+        s.conn
+            .execute("UPDATE threads SET created_at=42 WHERE id=?1", [id])
+            .unwrap();
+        s.add_message(id, "user", "text", title).unwrap();
+        id
+    };
+    let left = create(&a, "Left");
+    let right = create(&b, "Right");
+    assert_eq!(left, right, "control: independent stores reused the row id");
+    let uid = |s: &Store, id: i64| s.sync_uid("thread", &id.to_string()).unwrap();
+    let (l, r) = (uid(&a, left), uid(&b, right));
+    assert_ne!(
+        l, r,
+        "different conversations may start in the same millisecond"
+    );
+    assert!(sync(&a, &b) > 0);
+    assert!(sync(&b, &a) > 0);
+    for (here, there, own, other, key) in [(&a, &b, left, "Right", &r), (&b, &a, right, "Left", &l)]
+    {
+        let copy = titled(here, other);
+        assert_ne!(copy, own);
+        assert_eq!(&uid(here, copy), key);
+        assert_eq!(&here.sync_uid("chat", &copy.to_string()).unwrap(), key);
+        let owners = here.thread_owners().unwrap();
+        assert_eq!(owners.len(), 1);
+        assert_eq!(owners[&copy].device, there.mem_device().unwrap());
+        let messages = here.messages_before(copy, i64::MAX, 10).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].body, other);
+    }
+}
+
+#[test]
+fn a_chat_note_before_the_first_message_follows_the_thread() {
+    note_before_message(false);
+}
+
+#[test]
+fn a_chat_note_before_the_first_message_follows_the_dm() {
+    note_before_message(true);
+}
+
+fn note_before_message(dm: bool) {
+    use crate::memlayers::{Layer, MemOpts, Place, Who};
+    let sender = Store::memory_db().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.db");
+    let receiver = Store::open(&path).unwrap();
+    let mut scout = pilot("scout", "Scout");
+    crate::teammates::ensure_pilot_uid(&mut scout);
+    sender.put_teammate(&scout).unwrap();
+    let who = Who::Teammate("scout".into());
+    let place = |id| Place {
+        chat: Some(id),
+        ..Place::default()
+    };
+    let thread = if dm {
+        open_dm(&sender, "scout", "Scout")
+    } else {
+        sender.create_thread("Plans", "codex", None).unwrap()
+    };
+    let note = sender
+        .mem_remember(
+            &who,
+            &place(thread),
+            Layer::Chat,
+            "Staging is blue",
+            &MemOpts::default(),
+        )
+        .unwrap();
+    sync(&sender, &receiver);
+    assert_eq!(thread_count(&receiver), 0);
+    assert!(receiver.mem_by_uid(&note.uid).unwrap().is_some());
+    let unrelated = receiver.create_thread("Other", "codex", None).unwrap();
+    sender
+        .add_message(thread, "user", "text", "Use staging")
+        .unwrap();
+    sync(&sender, &receiver);
+    let check = |s: &Store| {
+        let copy = if dm {
+            dm_of(s, "scout").unwrap()
+        } else {
+            titled(s, "Plans")
+        };
+        assert_ne!(copy, thread);
+        assert_eq!(bodies(s, copy), ["Use staging"]);
+        let recalls = |id| {
+            s.mem_recall(&who, &place(id), "staging", 1000)
+                .unwrap()
+                .picked
+                .iter()
+                .any(|p| p.entry.uid == note.uid)
+        };
+        assert!(!recalls(unrelated));
+        assert!(
+            recalls(copy),
+            "the earlier note must be recalled in the incoming chat"
+        );
+    };
+    check(&receiver);
+    drop(receiver);
+    check(&Store::open(&path).unwrap());
+}
+
+#[test]
+fn a_pilots_dm_carries_its_memory_when_both_computers_opened_it_offline() {
+    use crate::memlayers::{Layer, MemOpts, Place, Who};
+    let desktop = Store::memory_db().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mac.db");
+    let mac = Store::open(&path).unwrap();
+    let mut pilot = pilot("scout", "Scout");
+    crate::teammates::ensure_pilot_uid(&mut pilot);
+    desktop.put_teammate(&pilot).unwrap();
+    sync(&desktop, &mac);
+    let local = open_dm(&desktop, "scout", "Scout");
+    let unrelated = mac.create_thread("Scout", "codex", None).unwrap();
+    let other = open_dm(&mac, "scout", "Scout");
+    desktop
+        .add_message(local, "user", "text", "Use staging")
+        .unwrap();
+    mac.add_message(other, "user", "text", "Build it").unwrap();
+    sync(&desktop, &mac);
+    drop(mac);
+    let mac = Store::open(&path).unwrap();
+    desktop
+        .mate_remember(
+            "scout",
+            crate::matememory::GLOBAL,
+            "Use a blue staging site",
+            Some(local),
+        )
+        .unwrap();
+    let note = desktop
+        .mem_remember(
+            &Who::Teammate("scout".into()),
+            &Place {
+                chat: Some(local),
+                ..Place::default()
+            },
+            Layer::Chat,
+            "Staging is blue",
+            &MemOpts::default(),
+        )
+        .unwrap();
+    sync(&desktop, &mac);
+    sync(&mac, &desktop);
+    for (store, dm) in [(&desktop, local), (&mac, other)] {
+        let mut seen = bodies(store, dm);
+        seen.sort();
+        assert_eq!(seen, ["Build it", "Use staging"]);
+        assert_eq!(
+            store.mem_by_uid(&note.uid).unwrap().unwrap().key,
+            dm.to_string()
+        );
+    }
+    let recalls = |chat| {
+        mac.mem_recall(
+            &Who::Teammate("scout".into()),
+            &Place {
+                chat: Some(chat),
+                ..Place::default()
+            },
+            "staging",
+            1000,
+        )
+        .unwrap()
+        .picked
+        .iter()
+        .any(|p| p.entry.uid == note.uid)
+    };
+    assert!(recalls(other));
+    assert!(mac
+        .mate_recall_in("scout", None, 1000)
+        .unwrap()
+        .iter()
+        .any(|m| m.text == "Use a blue staging site"));
+    assert!(mac
+        .mem_recall(
+            &Who::Teammate("scout".into()),
+            &Place::workspace("unrelated"),
+            "staging",
+            1000
+        )
+        .is_err());
+    assert!(mac.mem_home(&Who::Teammate("unknown".into())).is_err());
+    assert!(!recalls(unrelated));
+    assert!(bodies(&mac, unrelated).is_empty());
+    let uid = desktop.thread_uid(local).unwrap().unwrap();
+    assert_eq!(mac.thread_with_uid(&uid).unwrap(), Some(other));
+    super::rebuild(&mac.conn).unwrap();
+    assert!(recalls(other));
+    assert_eq!(bodies(&mac, other).len(), 2);
 }

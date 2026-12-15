@@ -1,9 +1,0 @@
-{
-  "pages": [
-    { "id": "home", "path": "/" },
-    { "id": "signup", "path": "/signup", "new": true },
-    { "id": "about", "path": "/about" }
-  ],
-  "waitlist": { "welcomeEmail": true },
-  "locale": "en"
-}

@@ -38,8 +38,8 @@ test("the report: one annotation per failure at its file and line, and a summary
   assert.match(r.summary, /\| `nova-scenes` \| `chat::perf_tests::one_small_frame` \| test timed out \|/);
   assert.match(r.summary, /cargo nextest run -p seq-shell -E 'test\(=browser::tests::stop_ends_the_runs_page\)'/, "the command that reruns one failure");
   assert.deepEqual(report(XML.replace(/<failure[\s\S]*?<\/failure>/g, "").replace(/<failure [^>]*><\/failure>/g, "")), { annotations: [], summary: "" });
-  // A native panic's path is relative to native/, and a Windows runner writes it with backslashes.
-  const native = report(XML.replace("crates/seq-shell/src/browser.rs", "scenes\\src\\chat.rs"), { root: "native" });
-  assert.match(native.annotations[0], /^::error file=native\/scenes\/src\/chat\.rs,line=88::/);
+  // A Windows runner writes a panic's path with backslashes.
+  const win = report(XML.replace("crates/seq-shell/src/browser.rs", "crates\\seq-shell\\src\\browser.rs"));
+  assert.match(win.annotations[0], /^::error file=crates\/seq-shell\/src\/browser\.rs,line=88::/);
   assert.match(report(XML.replace("kept its page", "kept <its> page")).summary, /kept &lt;its&gt; page/, "markup in a message is shown, not rendered");
 });

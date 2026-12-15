@@ -25,18 +25,9 @@ case "$(uname -s)/$(uname -m)" in
   *) echo "release-local.sh builds the macOS release; this is $(uname -s)/$(uname -m)" >&2; exit 2 ;;
 esac
 SEQD=${SEQ_RELEASE_SEQD:-$ROOT/target/release/seqd}
-APP=${SEQ_RELEASE_APP:-$ROOT/native/target/release/sequence}
+APP=${SEQ_RELEASE_APP:-$ROOT/target/release/seq-bridge}
 NODE=${SEQ_RELEASE_NODE:-$ROOT/target/release/seq-node}
 OUT=${SEQ_RELEASE_OUT:-$ROOT/dist-release}
-# Pillow writes the app icon; the shared dev venv (scripts/setup-dev.sh) has it.
-PY=${SEQ_RELEASE_PYTHON:-}
-if [ -z "$PY" ]; then
-  for p in "$HOME/.cache/sequence-dev-venv/bin/python3" python3; do
-    if "$p" -c 'import PIL' 2>/dev/null; then PY=$p; break; fi
-  done
-fi
-[ -n "$PY" ] || { echo "no Python with Pillow (run sh scripts/setup-dev.sh)" >&2; exit 1; }
-
 if [ "$BUILD" = 1 ]; then
   export MACOSX_DEPLOYMENT_TARGET=12.0
   # `sequence --version` names the commit it was built from (scripts/install-local.sh prints it); -dirty: tracked edits too.
@@ -47,7 +38,7 @@ if [ "$BUILD" = 1 ]; then
   node scripts/verify.mjs slot -- sh -c '
     cargo build --locked --release -p sequence-daemon &&
     cargo build --locked --release -p seq-shell --features peers --bin seq-node &&
-    cargo build --locked --release --manifest-path native/Cargo.toml -p sequence'
+    cargo build --locked --release -p seq-bridge'
 fi
 for f in "$SEQD" "$APP" "$NODE"; do [ -f "$f" ] || { echo "missing $f (build it, or drop --no-build)" >&2; exit 1; }; done
 node scripts/test-switch-check.mjs "$SEQD" "$APP" "$NODE"
@@ -67,7 +58,9 @@ cp "$NODE" "$work/seq-node-$TRIPLE/seq-node"
 tar --no-xattrs --no-mac-metadata -czf "$OUT/seq-node-$TRIPLE.tar.gz" -C "$work" "seq-node-$TRIPLE"
 sum "seq-node-$TRIPLE.tar.gz"
 
-"$PY" native/tools/bundle_macos.py --binary "$APP" --seqd "$SEQD" --out "$work/app" >/dev/null
+npm ci --prefix desktop
+npm run build --prefix desktop
+node desktop/package.mjs "$work/app" "$APP" "$SEQD"
 ditto -c -k --keepParent "$work/app/Nova.app" "$OUT/Nova-$TRIPLE.zip"
 sum "Nova-$TRIPLE.zip"
 

@@ -522,7 +522,8 @@ pub async fn go(live: Arc<Live>, thread: i64) -> Result<(), String> {
         // never a quiet local run.
         let app = lv.api().ok_or("The self is still starting.")?;
         let on_device = match app.run_route(thread) {
-            crate::peers::devices::RunRoute::Device(t) => Some(*t),
+            route @ (crate::peers::devices::RunRoute::Machine(_)
+            | crate::peers::devices::RunRoute::Device(_)) => Some(route),
             crate::peers::devices::RunRoute::Unlinked => {
                 return Err("That computer is unlinked.".into());
             }
@@ -535,10 +536,23 @@ pub async fn go(live: Arc<Live>, thread: i64) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())??;
-    if let Some(d) = on_device {
-        let mode = crate::live::setup_mode(Mode::Auto, d.approval);
-        crate::peers::commands::ask_device(&live, thread, &d, &prompt, mode)?;
-        return Ok(());
+    match on_device {
+        Some(crate::peers::devices::RunRoute::Device(d)) => {
+            let mode = crate::live::setup_mode(Mode::Auto, d.approval);
+            crate::peers::commands::ask_device(&live, thread, &d, &prompt, mode)?;
+            return Ok(());
+        }
+        Some(crate::peers::devices::RunRoute::Machine(d)) => {
+            let pick = crate::peers::devices::DevicePick {
+                provider: agent,
+                model: None,
+                effort: None,
+            };
+            crate::peers::commands::ask_machine(&live, thread, &d, &prompt, Mode::Auto, pick)?;
+            return Ok(());
+        }
+        None => {}
+        _ => return Err("That computer is unavailable.".into()),
     }
     spawn_run(live, thread, agent, folder, prompt, false);
     Ok(())

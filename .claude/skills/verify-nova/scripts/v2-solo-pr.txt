@@ -1,0 +1,76 @@
+# v2-solo-pr: golden solo-founder journey in the workbench (NovaV2), fake Claude and Codex only.
+# A fresh profile, a Claude thread that splits its work into two side threads, their clocks while they run, one side
+# thread stopped from its drawer, Command Center (Control lists it as Stopped on its computer, never Run failed; then
+# Usage), and a second thread on Codex. The multi-tab Stage is not built yet (plan-gap: Phase 3, One StageController).
+# Check after the run: store.json has the stopped side thread `stopped` (not `failed`), and spawns.jsonl a codex run.
+# Run: node .claude/skills/verify-nova/verify-nova.mjs run .claude/skills/verify-nova/scripts/v2-solo-pr.txt --run v2-solo
+workbench
+connect claude
+connect codex
+theme light
+wait v2-new
+wait 800
+shot 01-new-light
+theme dark
+wait 600
+shot 01-new-dark
+theme light
+click v2-input
+type Fix the header on small screens: split the review into two threads
+click v2-go
+wait v2-stop
+wait v2-subagents
+wait 12000
+shot 02-agents-running-light
+theme dark
+wait 600
+shot 02-agents-running-dark
+theme light
+# The slow side thread (Launch docs) is still at work: open its drawer and stop it there.
+click v2-agent-1
+wait v2-drawer
+wait 800
+shot 03-drawer-light
+click v2-drawer-stop
+wait 3000
+shot 04-agent-stopped-light
+theme dark
+wait 600
+shot 04-agent-stopped-dark
+theme light
+click rail-command-center
+wait v2-space-rail-command-center
+wait cc-threads
+wait 1500
+shot 05-cc-control-light
+theme dark
+wait 600
+shot 05-cc-control-dark
+theme light
+click cc-tab-usage
+wait 1000
+shot 06-cc-usage-light
+theme dark
+wait 600
+shot 06-cc-usage-dark
+theme light
+click rail-threads
+wait v2-new-thread
+click v2-new-thread
+wait v2-new
+click v2-model
+wait v2-picker
+click v2-model-gpt-6.1-sol
+wait 500
+click v2-picker-done
+wait 500
+click v2-input
+type Open a PR for the header fix
+click v2-go
+wait v2-reading
+wait 6000
+shot 07-codex-thread-light
+theme dark
+wait 600
+shot 07-codex-thread-dark
+quit

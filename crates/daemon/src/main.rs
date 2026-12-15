@@ -325,7 +325,8 @@ async fn main() {
                     .thread(th)
                     .ok()
                     .flatten()
-                    .is_some_and(|t| sequence_core::store::ThreadStatus::Done.is(&t.status))
+                    .and_then(|t| sequence_core::store::ThreadStatus::parse(&t.status))
+                    .is_some_and(sequence_core::store::ThreadStatus::ends_retries)
                 {
                     break;
                 }

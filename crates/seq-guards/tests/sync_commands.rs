@@ -86,9 +86,15 @@ fn shell_body(name: &str) -> String {
 
 #[test]
 fn blocking_commands_are_async() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/app/src");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/seq-bridge/src");
     let mut files = vec![];
     rust_files(&root, &mut files);
+    let main = std::fs::read_to_string(root.join("main.rs"))
+        .unwrap()
+        .split_whitespace()
+        .collect::<String>();
+    assert!(main.contains("spawn_blocking(move||rpc::dispatch("));
+    assert!(!main.contains("block_on(rpc::dispatch("));
     let mut bad = vec![];
     for f in files {
         let name = f.file_name().unwrap().to_string_lossy().into_owned();

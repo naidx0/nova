@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Mode requests kept for prompts that have not arrived yet.
+/// Approval answers from linked computers held for the hub at once.
 const MAX_ASKS: usize = 256;
 /// Runs this computer asked of a linked one and still follows.
 const MAX_RUNS: usize = 64;
@@ -53,8 +53,6 @@ const MAX_READ_REPLIES: usize = 64;
 /// A held read nobody answered lapses after a day: the asker has long stopped waiting, and an old ask is not a yes.
 const HELD_READ_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_RESTORED_DEVICE_ASK_ROWS: usize = 4096;
-/// Retry the permission frame while the chat prompt waits for a response. A missing frame is always Ask.
-pub(crate) const DEVICE_MODE_RETRY_MS: i64 = 5_000;
 /// Screen frames being pulled by the asker at once.
 const MAX_FRAME_BLOBS: usize = 64;
 /// Questions one run on a linked computer may hold open here; one more is answered No at once.
@@ -97,8 +95,6 @@ pub struct DeviceAskRecord {
     pub note: Option<String>,
     #[serde(default)]
     mode: Mode,
-    #[serde(default)]
-    last_mode_at: i64,
     /// The model and effort picked for the ask, sent with its mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
@@ -118,14 +114,323 @@ pub struct DevicePick {
     pub effort: Option<String>,
 }
 
-/// On the runner: what a linked computer (`key`) asked for a prompt it is about to send: the mode, the model and effort
-/// picked there, and where it runs here.
-struct HeldAsk {
-    key: KeyId,
-    mode: Mode,
-    model: Option<String>,
-    effort: Option<String>,
-    place: DevicePlace,
+#[derive(Clone, Copy)]
+pub enum DeviceTarget<'a> {
+    Machine,
+    Continue(i64),
+    Pilot(&'a DevicePilot),
+}
+
+/// A named portable Pilot an ask invokes on a linked computer ([`Machine::device_ask_routed`]); its `id` is a
+/// canonical UUIDv7. The ask carries who it is, and the other computer never makes it up.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DevicePilot {
+    pub id: String,
+    pub name: String,
+    pub instructions: String,
+    pub skills: Vec<String>,
+    pub allowed_tools: Option<Vec<String>>,
+    /// Bounded, secret-redacted teammate memory notes carried inline on `PilotEnvelope`.
+    pub memory_slice: Vec<seq_peer::MemorySliceEntry>,
+    /// Origin thread id on the asking computer for atomic placement.
+    pub origin_thread: Option<i64>,
+}
+
+impl DevicePilot {
+    /// Build a [`DevicePilot`] from a local [`sequence_core::teammates::Teammate`] and its
+    /// bounded, secret-redacted layered memory in `store`.
+    pub fn from_teammate_and_store(
+        store: &sequence_core::Store,
+        t: &sequence_core::teammates::Teammate,
+        project: Option<&str>,
+        origin_thread: Option<i64>,
+    ) -> Self {
+        let recalled = store
+            .mate_recall_in(&t.id, project, sequence_core::matememory::PROMPT_TOKENS)
+            .unwrap_or_default();
+        let memory_slice = bounded_memory_slice(
+            recalled
+                .into_iter()
+                .map(|m| seq_peer::MemorySliceEntry {
+                    scope: m.scope,
+                    key: format!("{:020}", m.id),
+                    body: m.text,
+                })
+                .collect(),
+        );
+        Self {
+            id: t.pilot_uid.clone().unwrap_or_default(),
+            name: t.name.clone(),
+            instructions: t.pilot.instructions.clone().unwrap_or_default(),
+            skills: t.pilot.skills.clone(),
+            allowed_tools: t.tools.clone(),
+            memory_slice,
+            origin_thread,
+        }
+    }
+}
+
+fn clamp_utf8(s: &str, max: usize) -> &str {
+    let mut i = max.min(s.len());
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    &s[..i]
+}
+
+fn bounded_memory_slice(
+    entries: Vec<seq_peer::MemorySliceEntry>,
+) -> Vec<seq_peer::MemorySliceEntry> {
+    let mut out = Vec::with_capacity(entries.len().min(seq_peer::pilot::MAX_MEMORY_ENTRIES));
+    for e in entries {
+        if out.len() >= seq_peer::pilot::MAX_MEMORY_ENTRIES {
+            break;
+        }
+        let redacted = sequence_core::proof::redact(e.body.trim());
+        let body = clamp_utf8(&redacted, seq_peer::pilot::MAX_MEMORY_BODY_BYTES)
+            .trim()
+            .to_string();
+        if body.is_empty() {
+            continue;
+        }
+        let scope = if e.scope.trim().is_empty() {
+            sequence_core::matememory::GLOBAL.to_string()
+        } else {
+            e.scope.trim().to_string()
+        };
+        let key = if e.key.trim().is_empty() {
+            format!("m{}", out.len())
+        } else {
+            e.key.trim().to_string()
+        };
+        out.push(seq_peer::MemorySliceEntry { scope, key, body });
+    }
+    out
+}
+
+/// One candidate computer (local or linked) evaluated by [`select_target_machine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineCandidate {
+    /// Machine key hex (or `"local"` for this computer).
+    pub key: String,
+    pub name: String,
+    pub is_local: bool,
+    pub online: bool,
+    pub capabilities: seq_clis::MachineCapabilities,
+    /// Number of currently active runs/slots on this computer.
+    pub active_slots: u32,
+}
+
+/// What a Pilot turn requires when choosing a computer via Auto-route.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoRouteRequest {
+    /// Required CLI provider (`"claude"`, `"codex"`, `"gemini"`, ...) or ACP agent id.
+    pub provider: String,
+    /// Optional repo/folder scope matched against `capabilities.known_repos`.
+    pub repo: Option<String>,
+    /// Optional minimum free RAM in MiB.
+    pub min_ram_mb: Option<u64>,
+}
+
+/// The selected computer and the ranking signals that chose it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoRouteChoice {
+    pub key: String,
+    pub name: String,
+    pub is_local: bool,
+    pub repo_matched: bool,
+    pub ram_free_mb: u64,
+    pub active_slots: u32,
+}
+
+/// Fail-closed refusal when Auto-route cannot find a capable online computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoRouteError {
+    EmptyProvider,
+    NoCapableMachine { provider: String },
+    UnknownCapabilities { provider: String },
+}
+
+impl std::fmt::Display for AutoRouteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AutoRouteError::EmptyProvider => f.write_str("no required provider specified"),
+            AutoRouteError::NoCapableMachine { provider } => write!(
+                f,
+                "no online computer has the required CLI ({provider}) installed"
+            ),
+            AutoRouteError::UnknownCapabilities { provider } => write!(
+                f,
+                "capabilities for this computer are unknown; refusing to send {provider}"
+            ),
+        }
+    }
+}
+
+fn norm_repo(s: &str) -> String {
+    s.trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+fn repo_matches(known_repos: &[String], want_repo: &str) -> bool {
+    let want = norm_repo(want_repo);
+    if want.is_empty() {
+        return false;
+    }
+    let want_base = want.rsplit('/').next().unwrap_or(&want);
+    known_repos.iter().any(|r| {
+        let k = norm_repo(r);
+        let k_base = k.rsplit('/').next().unwrap_or(&k);
+        k == want || (!want_base.is_empty() && k_base == want_base)
+    })
+}
+
+fn has_provider(caps: &seq_clis::MachineCapabilities, provider: &str) -> bool {
+    if !caps.is_advertised() {
+        return false;
+    }
+    let want = provider.trim();
+    if want.is_empty() {
+        return false;
+    }
+    caps.installed_providers
+        .iter()
+        .chain(caps.acp_agents.iter())
+        .any(|p| p.trim().eq_ignore_ascii_case(want))
+}
+
+/// Send work to one computer. Unknown capabilities refuse, and so does a snapshot that lacks `provider`.
+pub fn route_to_target(
+    caps: &seq_clis::MachineCapabilities,
+    provider: &str,
+) -> Result<(), AutoRouteError> {
+    let provider = provider.trim();
+    if provider.is_empty() {
+        return Err(AutoRouteError::EmptyProvider);
+    }
+    if !caps.is_advertised() {
+        return Err(AutoRouteError::UnknownCapabilities {
+            provider: provider.to_string(),
+        });
+    }
+    if !has_provider(caps, provider) {
+        return Err(AutoRouteError::NoCapableMachine {
+            provider: provider.to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Deterministically select the best online computer for a Pilot turn using
+/// [`seq_clis::MachineCapabilities`]. Fails closed if no online computer has the required CLI.
+///
+/// Ranking order:
+/// 1. Repo match (`known_repos` contains `req.repo`)
+/// 2. Fewer `active_slots` (least loaded)
+/// 3. Higher `ram_free_mb`
+/// 4. Local machine preferred on tie (`is_local`)
+/// 5. Lexicographical `key` (total deterministic order)
+pub fn select_target_machine(
+    req: &AutoRouteRequest,
+    candidates: &[MachineCandidate],
+) -> Result<AutoRouteChoice, AutoRouteError> {
+    let provider = req.provider.trim();
+    if provider.is_empty() {
+        return Err(AutoRouteError::EmptyProvider);
+    }
+    let mut eligible: Vec<(&MachineCandidate, bool)> = candidates
+        .iter()
+        .filter(|c| c.online && has_provider(&c.capabilities, provider))
+        .filter(|c| {
+            req.min_ram_mb
+                .is_none_or(|min| c.capabilities.ram_free_mb >= min)
+        })
+        .map(|c| {
+            let matched = req
+                .repo
+                .as_deref()
+                .is_some_and(|r| repo_matches(&c.capabilities.known_repos, r));
+            (c, matched)
+        })
+        .collect();
+    if eligible.is_empty() {
+        return Err(AutoRouteError::NoCapableMachine {
+            provider: provider.to_string(),
+        });
+    }
+    eligible.sort_by(|(a, a_repo), (b, b_repo)| {
+        b_repo
+            .cmp(a_repo)
+            .then_with(|| a.active_slots.cmp(&b.active_slots))
+            .then_with(|| b.capabilities.ram_free_mb.cmp(&a.capabilities.ram_free_mb))
+            .then_with(|| b.is_local.cmp(&a.is_local))
+            .then_with(|| a.key.cmp(&b.key))
+    });
+    let (best, repo_matched) = eligible[0];
+    Ok(AutoRouteChoice {
+        key: best.key.clone(),
+        name: best.name.clone(),
+        is_local: best.is_local,
+        repo_matched,
+        ram_free_mb: best.capabilities.ram_free_mb,
+        active_slots: best.active_slots,
+    })
+}
+
+/// What this computer can run, as the presence heartbeat's opaque `capabilities` tokens: `provider:<id>`, `acp:<id>`,
+/// `repo:<folder name>` (a name, never a path), `os:`, `arch:`, `ram:<MiB>`. Only tokens a heartbeat validates, at most
+/// [`seq_peer::pilot::MAX_PRESENCE_CAPABILITIES`].
+pub(crate) fn capability_tokens(c: &seq_clis::MachineCapabilities) -> Vec<String> {
+    let repo = |r: &String| {
+        let n = norm_repo(r);
+        n.rsplit('/').next().unwrap_or_default().to_string()
+    };
+    let mut t: Vec<String> = [format!("os:{}", c.os), format!("arch:{}", c.arch)]
+        .into_iter()
+        .chain([format!("ram:{}", c.ram_free_mb)])
+        .chain(
+            c.installed_providers
+                .iter()
+                .map(|p| format!("provider:{p}")),
+        )
+        .chain(c.acp_agents.iter().map(|a| format!("acp:{a}")))
+        .chain(
+            c.known_repos
+                .iter()
+                .map(repo)
+                .filter(|r| !r.is_empty())
+                .map(|r| format!("repo:{r}")),
+        )
+        .filter(|x| views::plain_line(x, 160) && !x.ends_with(':'))
+        .collect();
+    t.truncate(seq_peer::pilot::MAX_PRESENCE_CAPABILITIES);
+    t
+}
+
+/// What a linked computer's heartbeat says it can run ([`capability_tokens`]); `None` when it says nothing (an older
+/// computer: its asks are not checked against a snapshot it never sent).
+pub(crate) fn capabilities_of_tokens(tokens: &[String]) -> Option<seq_clis::MachineCapabilities> {
+    let mut c = seq_clis::MachineCapabilities::unknown();
+    let mut told = false;
+    for t in tokens {
+        let Some((k, v)) = t.split_once(':') else {
+            continue;
+        };
+        told |= matches!(k, "os" | "arch" | "ram" | "provider" | "acp" | "repo");
+        match k {
+            "os" => c.os = v.into(),
+            "arch" => c.arch = v.into(),
+            "ram" => c.ram_free_mb = v.parse().unwrap_or(0),
+            "provider" => c.installed_providers.push(v.into()),
+            "acp" => c.acp_agents.push(v.into()),
+            "repo" => c.known_repos.push(v.into()),
+            _ => {}
+        }
+    }
+    c.advertised = told;
+    told.then_some(c)
 }
 
 /// The most addresses kept in memory (a person's own computers and the few being paired, not a directory).
@@ -151,6 +456,11 @@ pub struct DeviceState {
     pub(crate) addrs: BTreeMap<KeyId, seq_peer::transport::PeerAddr>,
     /// The agents this computer offers in a link's chat (`(id, name, provider)`).
     pub agents: Vec<(String, String, String)>,
+    /// Advertised [`seq_clis::MachineCapabilities`] for a linked computer. Absent means this
+    /// computer has not been told, and a send does not consult them. A stored unknown snapshot refuses.
+    peer_capabilities: BTreeMap<KeyId, seq_clis::MachineCapabilities>,
+    /// What this computer tells its linked computers it can run, on its presence heartbeat ([`capability_tokens`]).
+    local_capabilities: Option<seq_clis::MachineCapabilities>,
     /// The work folder every link's chat this computer hosts runs in, chosen here only (538); stored.
     pub folder: Option<PathBuf>,
     /// On the runner: asks in a link's chat that reached it with no usable work folder here, to fail at the next pump
@@ -168,8 +478,6 @@ pub struct DeviceState {
     read_replies: BTreeMap<String, ReadReply>,
     /// On the answerer: held reads this person allowed once, `(asker, req)`, until the store-owning layer answers.
     read_once: Vec<(KeyId, String)>,
-    /// On the runner: what a linked computer asked for each prompt id, until the prompt arrives.
-    asks: HashMap<String, HeldAsk>,
     /// On the runner: approvals a linked computer answered, checked, for the hub (`(approval id, allow)`).
     answers: Vec<(String, bool)>,
     /// On the asker: runs it asked of a linked computer, by (chat, run).
@@ -1020,6 +1328,26 @@ impl Api {
         self.peers()?.with(|m| m.link_by_account_again())
     }
 
+    /// Order-independent 6-digit SAS verification code (`"NNN NNN"`) for pairing this machine with `peer_key` (hex).
+    pub fn peer_sas_code(&self, peer_key: String) -> crate::R<String> {
+        let peer = KeyId::from_hex(&peer_key).ok_or_else(|| "not a machine key".to_string())?;
+        let p = self.peers()?;
+        p.with_quiet(|m| Ok(seq_peer::sas_code_for_keys(&m.key(), &peer)))
+    }
+
+    /// Reset dial backoffs and immediately probe degraded/kept peers after OS sleep/wake or network change.
+    /// Returns `true` when the active peer transport supports wake-redial and triggered a probe, `false` when peer
+    /// chats are not started or use a transport without redial.
+    pub fn peer_wake_redial(&self) -> crate::R<bool> {
+        let Ok(p) = self.peers() else {
+            return Ok(false);
+        };
+        if !p.running() {
+            return Ok(false);
+        }
+        p.with(|m| Ok(m.net.wake_redial()))
+    }
+
     /// 636: the questions linked computers' runs wait on here. Read without waking the pump; peer chats not started
     /// is an empty list (the runner's hold then denies).
     pub fn device_questions(&self) -> Vec<DeviceQuestion> {
@@ -1092,10 +1420,15 @@ impl Api {
             .with(|m| m.blob_fetch(&hash, &from_device, now_ms()))
     }
 
-    /// T75 Run here: the thread's next turns run on a linked computer, through its pilot there (`ask_device`); the
+    /// T75 Run here: the thread's next turns run on a linked computer by key. The
     /// thread says so in one line. `device` is the computer's key; empty undoes it: the per-chat override is cleared
     /// and the thread says it runs here again (541).
     pub fn device_run_turn(&self, device: String, thread_id: i64) -> R<Value> {
+        let linked = if device.trim().is_empty() {
+            None
+        } else {
+            self.linked_machine(&device)
+        };
         let s = self.store.lock().unwrap();
         s.thread(thread_id)
             .map_err(|e| e.to_string())?
@@ -1107,12 +1440,18 @@ impl Api {
                 .map_err(|e| e.to_string())?;
             return Ok(json!({ "thread_id": thread_id, "device": null, "name": "this computer" }));
         }
-        let t = device_pilot(&s, &device)
-            .ok_or("That computer has no Pilot here yet; pair it again.")?;
-        let name = match t.device.as_ref().map(|d| d.name.clone()) {
-            Some(n) if !n.is_empty() => n,
-            _ => t.name.clone(),
-        };
+        let name = linked
+            .map(|d| d.name)
+            .or_else(|| {
+                let t = device_pilot(&s, &device)?;
+                Some(
+                    t.device
+                        .map(|d| d.name)
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or(t.name),
+                )
+            })
+            .ok_or("That computer is unlinked.")?;
         s.set_kv(&run_on_key(thread_id), &device)
             .map_err(|e| e.to_string())?;
         s.add_message(thread_id, "agent", "note", &format!("Running on {name}"))
@@ -1122,7 +1461,7 @@ impl Api {
 
     /// New thread on a computer (new-thread plan slice 1, T3 Code's environment pick): `create_thread`, then the same
     /// `run_on` pin Run here writes, so the thread's first turn goes there. No note line: nothing moved. `device` is a
-    /// linked computer's key; none or empty is this computer. Refused, with no thread made, for a key with no Pilot here.
+    /// linked computer's key; none or empty is this computer. An unknown key is refused before creating the thread.
     /// On a linked computer `project` is a folder there (picked from its projects or folders): its runs work there.
     pub fn create_thread_on(
         &self,
@@ -1135,8 +1474,10 @@ impl Api {
     ) -> R<i64> {
         let device = device.filter(|d| !d.trim().is_empty());
         if let Some(key) = &device {
-            device_pilot(&self.store.lock().unwrap(), key)
-                .ok_or("That computer has no Pilot here yet; pair it again.")?;
+            if device_pilot(&self.store.lock().unwrap(), key).is_none() {
+                self.linked_machine(key)
+                    .ok_or("That computer is unlinked.")?;
+            }
         }
         let id = self.create_thread(title, agent, kind, project.clone(), worktree)?;
         if let Some(key) = device {
@@ -1157,33 +1498,34 @@ impl Api {
         let rows = self.devices_list()?.devices;
         let mut out = std::collections::BTreeMap::new();
         // A copy of another computer's thread is that computer's, named as Devices lists it.
-        let owned: Vec<(i64, String)> = {
-            let ui = self.ui_store();
-            let s = ui.lock().unwrap();
-            (threads.iter())
-                .filter_map(|t| Some((t.id, s.thread_owner(t.id).ok()??.device)))
-                .collect()
-        };
+        let ids: Vec<i64> = threads.iter().map(|t| t.id).collect();
+        // One read for every thread's owner and Run here pin.
+        let (owned, pins) = self.reads(move |s| {
+            let owned: Vec<(i64, String)> = (ids.iter())
+                .filter_map(|&id| Some((id, s.thread_owner(id).ok()??.device)))
+                .collect();
+            let pins: Vec<(i64, String, Option<sequence_core::teammates::Teammate>)> = (ids.iter())
+                .filter_map(|&id| {
+                    let key = s
+                        .kv(&run_on_key(id))
+                        .ok()
+                        .flatten()
+                        .filter(|k| !k.trim().is_empty())?;
+                    let pilot = device_pilot(s, &key);
+                    Some((id, key, pilot))
+                })
+                .collect();
+            Ok::<_, String>((owned, pins))
+        })?;
         for (id, device) in owned {
             if let Some(c) = self.owner_computer(&device, &rows) {
                 out.insert(id, c);
             }
         }
-        let ui = self.ui_store();
-        let s = ui.lock().unwrap();
-        for t in &threads {
-            if out.contains_key(&t.id) {
+        for (id, key, pilot) in pins {
+            if out.contains_key(&id) {
                 continue;
             }
-            let Some(key) = s
-                .kv(&run_on_key(t.id))
-                .ok()
-                .flatten()
-                .filter(|k| !k.trim().is_empty())
-            else {
-                continue;
-            };
-            let pilot = device_pilot(&s, &key);
             let row = rows.iter().find(|d| d.key == key);
             let name = row
                 .map(|d| d.name.clone())
@@ -1195,14 +1537,15 @@ impl Api {
                 .filter(|n| !n.is_empty())
                 .or_else(|| pilot.as_ref().map(|p| p.name.clone()))
                 .unwrap_or_default();
-            let online = pilot.is_some() && row.is_some_and(|d| d.online);
+            let linked = pilot.is_some() || row.is_some_and(|d| !d.this && d.pair_number.is_none());
+            let online = linked && row.is_some_and(|d| d.online);
             out.insert(
-                t.id,
+                id,
                 ThreadComputer {
                     key,
                     name,
                     online,
-                    linked: pilot.is_some(),
+                    linked,
                 },
             );
         }
@@ -1217,9 +1560,27 @@ impl Api {
         }
     }
 
-    /// The thread's Run here route (665): like `device_route`, but a pin whose Pilot row was deleted is
-    /// told apart from no pin at all, so the run path refuses it instead of quietly running here — and the
-    /// Devices menu can offer the way back (698).
+    fn linked_machine(&self, key: &str) -> Option<sequence_core::teammates::Device> {
+        self.peers()
+            .ok()?
+            .with_quiet(|m| {
+                if !m.is_linked(key) {
+                    return Ok(None);
+                }
+                Ok(m.device_list()
+                    .devices
+                    .into_iter()
+                    .find(|d| !d.this && d.key == key && d.pair_number.is_none())
+                    .map(|d| sequence_core::teammates::Device {
+                        key: d.key,
+                        name: d.name,
+                    }))
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// A pin without a legacy Pilot resolves by device key. A lost link refuses the turn.
     pub fn run_route(&self, thread_id: i64) -> RunRoute {
         let owner = self
             .store
@@ -1237,7 +1598,12 @@ impl Api {
         match s.kv(&run_on_key(thread_id)).ok().flatten() {
             Some(key) if !key.trim().is_empty() => match device_pilot(&s, &key) {
                 Some(t) => RunRoute::Device(Box::new(t)),
-                None => RunRoute::Unlinked,
+                None => {
+                    drop(s);
+                    self.linked_machine(&key)
+                        .map(RunRoute::Machine)
+                        .unwrap_or(RunRoute::Unlinked)
+                }
             },
             _ => RunRoute::Local,
         }
@@ -1247,7 +1613,11 @@ impl Api {
 impl Api {
     /// The linked computer whose memory log names itself `device` (the device circle maps it to its key), as `rows`
     /// list it; `None` while the circle does not know it.
-    fn owner_computer(&self, device: &str, rows: &[DeviceRow]) -> Option<ThreadComputer> {
+    pub(crate) fn owner_computer(
+        &self,
+        device: &str,
+        rows: &[DeviceRow],
+    ) -> Option<ThreadComputer> {
         let peers = self.live.get()?.peers.get()?.clone();
         let key = peers
             .with(|m| Ok(m.social.circle().and_then(|c| c.device_key(device))))
@@ -1286,6 +1656,8 @@ pub struct ThreadComputer {
 pub enum RunRoute {
     /// No pin: the turn runs here.
     Local,
+    /// A linked machine with no Pilot identity.
+    Machine(sequence_core::teammates::Device),
     /// Pinned to a linked computer whose Pilot row is here: the turn goes through it.
     Device(Box<sequence_core::teammates::Teammate>),
     /// Pinned to a computer whose Pilot row is gone: the turn is refused, never run here quietly.
@@ -1320,6 +1692,22 @@ pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> D
         title: s.thread(thread_id).ok().flatten().map(|t| t.title),
         folder,
     }
+}
+
+pub(crate) fn placement(
+    s: &sequence_core::Store,
+    key: &str,
+) -> Option<sequence_core::teammates::Device> {
+    device_pilot(s, key).and_then(|t| t.device).or_else(|| {
+        s.known_devices()
+            .ok()?
+            .into_iter()
+            .find(|d| d.key == key)
+            .map(|d| sequence_core::teammates::Device {
+                key: d.key,
+                name: d.name,
+            })
+    })
 }
 
 /// The pilot made for a linked computer when it paired (its `device` key).
@@ -1602,6 +1990,18 @@ impl Machine {
         Some(self.device_shown_name(&k).unwrap_or_else(|| k.short()))
     }
 
+    /// Record what `key` advertised it can run. A later ask for a provider this snapshot lacks,
+    /// or an unknown snapshot, is refused before anything is sent.
+    pub fn set_peer_capabilities(
+        &mut self,
+        key: &str,
+        caps: seq_clis::MachineCapabilities,
+    ) -> R<()> {
+        let k = key_of(key)?;
+        self.dev.peer_capabilities.insert(k, caps);
+        Ok(())
+    }
+
     pub fn set_device_agents(&mut self, agents: Vec<(String, String, String)>) {
         self.dev.agents = agents
             .into_iter()
@@ -1609,6 +2009,62 @@ impl Machine {
                 views::valid_id(id) && views::plain_line(n, 80) && views::valid_id(p)
             })
             .collect();
+        self.refresh_local_capabilities();
+    }
+
+    /// What this computer can run, from the agents it offers and its work folder, told to its linked computers on the
+    /// next heartbeat when it changed.
+    fn refresh_local_capabilities(&mut self) {
+        let mut providers: Vec<String> =
+            self.dev.agents.iter().map(|(_, _, p)| p.clone()).collect();
+        providers.sort();
+        providers.dedup();
+        let reg = sequence_core::providers::registry();
+        let acp: Vec<String> = (providers.iter())
+            .filter(|p| reg.provider(p).and_then(|r| r.acp_args()).is_some())
+            .cloned()
+            .collect();
+        let repos = self.work_folder().map(|f| f.display().to_string());
+        let caps = seq_clis::MachineCapabilities::from_parts(
+            providers,
+            acp,
+            repos,
+            seq_clis::capabilities::ram_free_mb(),
+        );
+        let changed = (self.dev.local_capabilities.as_ref())
+            .is_none_or(|old| capability_tokens(old) != capability_tokens(&caps));
+        self.dev.local_capabilities = Some(caps);
+        if changed {
+            self.presence_changed();
+        }
+    }
+
+    /// What this computer runs, as it tells its linked computers (unknown before it offered agents).
+    pub(crate) fn local_capabilities(&self) -> seq_clis::MachineCapabilities {
+        (self.dev.local_capabilities.clone()).unwrap_or_else(seq_clis::MachineCapabilities::unknown)
+    }
+
+    /// What each linked computer still linked said it runs.
+    pub(crate) fn peer_capabilities(&self) -> Vec<(KeyId, seq_clis::MachineCapabilities)> {
+        let linked = self.social.device_keys();
+        (self.dev.peer_capabilities.iter())
+            .filter(|(k, _)| linked.contains(k))
+            .map(|(k, c)| (*k, c.clone()))
+            .collect()
+    }
+
+    /// This computer's capability tokens for its heartbeat (none before it offered agents).
+    pub(crate) fn local_capability_tokens(&self) -> Vec<String> {
+        (self.dev.local_capabilities.as_ref())
+            .map(capability_tokens)
+            .unwrap_or_default()
+    }
+
+    /// A linked computer's heartbeat said what it can run.
+    pub(crate) fn note_peer_capabilities(&mut self, key: KeyId, tokens: &[String]) {
+        if let Some(caps) = capabilities_of_tokens(tokens) {
+            self.dev.peer_capabilities.insert(key, caps);
+        }
     }
 
     /// The computer-use frames folder (`<data dir>/computer`), where a device run's screen frames are read
@@ -1650,6 +2106,9 @@ impl Machine {
         self.dev.folder = Some(folder.clone());
         self.social
             .set_work_folder(Some(folder.display().to_string()));
+        if self.dev.local_capabilities.is_some() {
+            self.refresh_local_capabilities();
+        }
         self.save_devices()?;
         // Every link's chat here takes it, the ones it joined too: the other computer's asks run here as well.
         let chats: Vec<String> = (self.social.devices().iter())
@@ -1832,7 +2291,18 @@ impl Machine {
         }
         let mut ids: HashMap<(String, String), DeviceAskRecord> = HashMap::new();
         let mut sequences: HashMap<(String, u64), String> = HashMap::new();
-        for ask in asks.drain(..) {
+        for mut ask in asks.drain(..) {
+            if ask.id != format!("{}-{}", self.key().short(), ask.sequence)
+                && ask.chat_id.len() <= 128
+            {
+                if let Some(own) =
+                    self.db
+                        .host_prompt_sequence(&ask.chat_id, ask.sequence, &self.key())
+                {
+                    ask.sequence = own;
+                    self.dev.asks_dirty = true;
+                }
+            }
             if ask.id.is_empty()
                 || ask.id.len() > 128
                 || ask.run.is_empty()
@@ -2207,7 +2677,7 @@ impl Machine {
 
     /// This computer's name for linked computer `k`: the label it gave, else the name `k` told, its link's, its
     /// circle entry's.
-    fn device_shown_name(&self, k: &KeyId) -> Option<String> {
+    pub(crate) fn device_shown_name(&self, k: &KeyId) -> Option<String> {
         let link = self.social.devices().iter().find(|d| d.key == *k);
         let member = (self.social.circle()).and_then(|c| c.members().find(|m| m.key == *k));
         (self.dev.labels.iter())
@@ -3026,7 +3496,8 @@ impl Machine {
         self.dev.replies.retain(|(c, _), _| *c != chat);
         self.dev.frame_blobs.retain(|_, (c, ..)| *c != chat);
         self.dev.agents_sent.retain(|(c, _)| *c != chat);
-        self.dev.asks.retain(|_, a| a.key != *k);
+        self.forget_presence_of(k);
+        self.dev.peer_capabilities.remove(k);
         // Consent ends with the link: pairing the same computer again asks again.
         self.dev.read_grants.retain(|g| g.peer != *k);
         self.dev.read_held.retain(|h| h.from != *k);
@@ -3106,12 +3577,57 @@ impl Machine {
         place: DevicePlace,
         now: i64,
     ) -> R<Value> {
+        self.device_ask_routed(
+            key,
+            agent,
+            text,
+            mode,
+            bind,
+            project,
+            pick,
+            place,
+            DeviceTarget::Machine,
+            now,
+        )
+    }
+
+    /// The target, mode, model, effort and place travel in one signed envelope with the prompt.
+    #[allow(clippy::too_many_arguments)]
+    pub fn device_ask_routed(
+        &mut self,
+        key: &str,
+        agent: &str,
+        text: &str,
+        mode: Mode,
+        bind: Option<(i64, String)>,
+        project: Option<String>,
+        pick: Option<&DevicePick>,
+        place: DevicePlace,
+        target: DeviceTarget<'_>,
+        now: i64,
+    ) -> R<Value> {
         let k = key_of(key)?;
         let Some(link) = self.social.devices().iter().find(|d| d.key == k).cloned() else {
             return Err("unlinked".into());
         };
         if !views::valid_id(agent) || text.trim().is_empty() {
             return Err("bad_request".into());
+        }
+        // What that computer said it runs (its heartbeat): the provider of the agent asked, never the agent's id.
+        if let Some(caps) = self.dev.peer_capabilities.get(&k) {
+            let want = (pick.map(|p| p.provider.clone()).filter(|p| !p.is_empty()))
+                .or_else(|| {
+                    (self.offered_agents(&k).into_iter())
+                        .find(|a| a.id == agent && !a.provider.is_empty())
+                        .map(|a| a.provider)
+                })
+                .unwrap_or_else(|| agent.to_string());
+            route_to_target(caps, &want).map_err(|e| match e {
+                AutoRouteError::NoCapableMachine { provider } => {
+                    format!("{} does not run {provider}.", link.name)
+                }
+                e => e.to_string(),
+            })?;
         }
         let chat = self.device_chat(&k);
         let ready = self
@@ -3157,15 +3673,24 @@ impl Machine {
         {
             return Err("too many linked-computer asks are waiting".into());
         }
+        if let DeviceTarget::Continue(id) = target {
+            if bind.is_some() || !self.social.circle().is_some_and(|c| c.is_member(&k)) {
+                return Err("Only your linked computer can continue this thread.".into());
+            }
+            if self
+                .dev
+                .runs
+                .values()
+                .any(|r| r.thread == Some(id) && r.task.is_none())
+            {
+                return Err("A reply is already running on that computer.".into());
+            }
+        }
+        let bind_thread = bind.as_ref().map(|(tid, _)| *tid);
+        let envelope = self.ask_envelope(&k, agent, mode, pick, &place, target, bind_thread)?;
         // Flush earlier mutations first, so a failed ask commit can restore this exact session snapshot.
         self.persist()?;
-        let sent = self.send(
-            &chat,
-            text,
-            &[agent.to_string()],
-            Some(&json!({ "type": "prompt" })),
-            now,
-        )?;
+        let sent = self.send_pilot(&chat, text, &[agent.to_string()], envelope, now)?;
         let seq = sent["seq"]
             .as_u64()
             .or_else(|| sent["host_seq"].as_u64())
@@ -3181,9 +3706,10 @@ impl Machine {
         };
         let message_id = format!("{}-{own_seq}", self.key().short());
         let run = run_id(&message_id, agent);
-        let (thread, task) = match bind {
-            Some((t, id)) => (Some(t), Some(id)),
-            None => (None, None),
+        let (thread, task) = match (target, bind) {
+            (DeviceTarget::Continue(id), _) => (Some(id), None),
+            (_, Some((t, id))) => (Some(t), Some(id)),
+            (_, None) => (None, None),
         };
         self.dev.runs.insert(
             (chat.clone(), run.clone()),
@@ -3204,14 +3730,13 @@ impl Machine {
             recipient_name: link.name,
             project,
             chat_id: chat.clone(),
-            sequence: seq,
+            sequence: own_seq,
             thread_id: thread,
             task_id: task,
             created_at: now,
             status: DeviceAskStatus::Queued,
             note: None,
             mode,
-            last_mode_at: now,
             model: pick.and_then(|p| p.model.clone()),
             effort: pick.and_then(|p| p.effort.clone()),
             place: place.clone(),
@@ -3228,17 +3753,106 @@ impl Machine {
             self.restore_committed_member(&chat)?;
             return Err(e);
         }
-        self.social.device_ask_placed(
-            k,
-            &message_id,
-            mode,
-            pick.and_then(|p| p.model.as_deref()),
-            pick.and_then(|p| p.effort.as_deref()),
-            &place,
-        );
         self.dev.device_asks.sort_by_key(|a| a.created_at);
         self.prune_device_asks();
         Ok(json!({ "chat_id": chat, "run": run, "seq": seq, "id": message_id, "status": "queued" }))
+    }
+
+    /// The signed-envelope body of an ask to the linked computer `k`: its route, the provider of `agent` there, the
+    /// explicit model (the person's pick, else that provider's first listed: never left for the other computer to
+    /// choose), effort, mode, and the folder picked there.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_envelope(
+        &self,
+        k: &KeyId,
+        agent: &str,
+        mode: Mode,
+        pick: Option<&DevicePick>,
+        place: &DevicePlace,
+        target: DeviceTarget<'_>,
+        bind_thread: Option<i64>,
+    ) -> R<seq_peer::PilotEnvelope> {
+        use sequence_core::groupchat::{default_model, ModelAsk, Pinned};
+        // What of the place may travel: an id, one plain line, a one-line path (the envelope refuses anything else).
+        let place = place.clone().checked();
+        let provider = (self.offered_agents(k).into_iter())
+            .find(|a| a.id == agent && !a.provider.is_empty())
+            .map(|a| a.provider)
+            .or_else(|| pick.map(|p| p.provider.clone()).filter(|p| !p.is_empty()))
+            .ok_or_else(|| format!("{agent} is not an agent of that computer."))?;
+        let (model, effort) = match pick.and_then(|p| p.model.clone()) {
+            Some(m) => (m, pick.and_then(|p| p.effort.clone())),
+            None => {
+                let ask = ModelAsk {
+                    agent: Some(&provider),
+                    pinned: Pinned::AgentDefault,
+                    pilot: None,
+                    settings: None,
+                    kept: None,
+                    added: &[],
+                    shown: true,
+                };
+                let (_, m) = default_model(&ask, sequence_core::providers::registry())
+                    .ok_or_else(|| format!("no model to ask {provider} for."))?;
+                (m.model, pick.and_then(|p| p.effort.clone()).or(m.effort))
+            }
+        };
+        let (
+            route,
+            pilot_id,
+            name,
+            instructions,
+            skills,
+            allowed_tools,
+            memory_slice,
+            origin_thread,
+        ) = match target {
+            DeviceTarget::Pilot(p) => (
+                seq_peer::PilotRoute::Pilot,
+                Some(p.id.clone()),
+                p.name.clone(),
+                p.instructions.clone(),
+                p.skills.clone(),
+                p.allowed_tools.clone(),
+                bounded_memory_slice(p.memory_slice.clone()),
+                p.origin_thread.or(bind_thread),
+            ),
+            DeviceTarget::Machine | DeviceTarget::Continue(_) => (
+                if matches!(target, DeviceTarget::Continue(_)) {
+                    seq_peer::PilotRoute::Continue
+                } else {
+                    seq_peer::PilotRoute::Machine
+                },
+                None,
+                self.device_name(),
+                String::new(),
+                vec![],
+                None,
+                vec![],
+                bind_thread,
+            ),
+        };
+        Ok(seq_peer::PilotEnvelope {
+            // Bound to the chat and message when the prompt is sealed.
+            chat_id: String::new(),
+            message_id: String::new(),
+            target_key: *k,
+            route,
+            pilot_id,
+            name,
+            instructions,
+            provider,
+            model,
+            effort,
+            mode,
+            allowed_tools,
+            skills,
+            memory_slice,
+            origin_thread,
+            origin_thread_uid: place.thread,
+            origin_title: place.title,
+            work_folder: place.folder,
+        })
     }
 
     /// The earliest device-layer deadline `now` (Unix ms) still needs a pump pass for: a held pairing confirm's end,
@@ -3267,17 +3881,6 @@ impl Machine {
         if let Some(at) = super::github_link::rejoin_deadline(self, now) {
             add(at);
         }
-        let online: Vec<KeyId> = self.net.peers().into_iter().map(|p| p.key).collect();
-        for a in &self.dev.device_asks {
-            // The same guards as `retry_device_modes` and the placement: one it can never place stays past due.
-            if a.status == DeviceAskStatus::Queued
-                && KeyId::from_hex(&a.recipient_key).is_some_and(|k| {
-                    online.contains(&k) && self.social.device_ask_sendable(&k, &a.id)
-                })
-            {
-                add(a.last_mode_at + DEVICE_MODE_RETRY_MS);
-            }
-        }
         let instant = std::time::Instant::now();
         for r in self.dev.runs.values() {
             if let DeviceRunPhase::Terminal { retry_at, .. } = &r.phase {
@@ -3286,54 +3889,6 @@ impl Machine {
             }
         }
         next
-    }
-
-    pub(crate) fn retry_device_modes(&mut self, now: i64) {
-        let online: Vec<KeyId> = self.net.peers().into_iter().map(|p| p.key).collect();
-        type Due = (
-            usize,
-            KeyId,
-            String,
-            Mode,
-            Option<String>,
-            Option<String>,
-            DevicePlace,
-        );
-        let due: Vec<Due> = self
-            .dev
-            .device_asks
-            .iter()
-            .enumerate()
-            .filter_map(|(i, a)| {
-                let key = KeyId::from_hex(&a.recipient_key)?;
-                (a.status == DeviceAskStatus::Queued
-                    && online.contains(&key)
-                    && now.saturating_sub(a.last_mode_at) >= DEVICE_MODE_RETRY_MS)
-                    .then(|| {
-                        (
-                            i,
-                            key,
-                            a.id.clone(),
-                            a.mode,
-                            a.model.clone(),
-                            a.effort.clone(),
-                            a.place.clone(),
-                        )
-                    })
-            })
-            .collect();
-        for (i, key, id, mode, model, effort, place) in due {
-            let (model, effort) = (model.as_deref(), effort.as_deref());
-            if self
-                .social
-                .device_ask_placed(key, &id, mode, model, effort, &place)
-            {
-                if let Some(a) = self.dev.device_asks.get_mut(i) {
-                    a.last_mode_at = now;
-                }
-                self.dev.asks_dirty = true;
-            }
-        }
     }
 
     fn prune_device_asks(&mut self) {
@@ -3370,57 +3925,55 @@ impl Machine {
         self.prune_device_asks();
     }
 
-    /// The runner: a linked computer says which mode it asks for a prompt it is about to send, and where it runs.
-    pub(crate) fn on_device_ask(
-        &mut self,
-        key: KeyId,
-        message_id: String,
-        mode: Mode,
-        model: Option<String>,
-        effort: Option<String>,
-        place: DevicePlace,
-    ) {
-        if self.dev.asks.len() >= MAX_ASKS {
-            self.dev.asks.clear();
-        }
-        let asked = HeldAsk {
-            key,
-            mode,
-            model,
-            effort,
-            place,
-        };
-        self.dev.asks.insert(message_id, asked);
-    }
-
     /// The runner, before a prompt of the link's chat runs: from a linked computer, the mode is the stricter of what this
-    /// computer set for it and what it asked for this prompt (Ask when that did not arrive), and where it runs here
-    /// ([`DevicePlace`]: nothing asked for a prompt that is not a linked computer's). A prompt in a link's chat from a
-    /// key that is no longer linked does not run: `None`.
+    /// computer set for it and what the prompt's signed `PilotEnvelope` asks (Ask when it carries none), and where it
+    /// runs here ([`DevicePlace`]: nothing asked for a prompt that is not a linked computer's), with the verified
+    /// envelope. A prompt in a link's chat from a key that is no longer linked, or whose envelope does not verify for
+    /// this computer and message, does not run: `None`.
     pub(crate) fn device_place(
         &mut self,
         p: &mut seq_peer::prompt::PeerPrompt,
-    ) -> Option<DevicePlace> {
+    ) -> Option<(DevicePlace, Option<seq_peer::PilotEnvelope>)> {
         let Some(linked) = self.device_of_chat(&p.chat_id) else {
-            // Not a link's chat; a chat id of that shape that is not one of this computer's links stays as it is.
-            return Some(DevicePlace::default());
+            // Not a link's chat; a chat id of that shape that is not one of this computer's links stays as it is. A
+            // Pilot envelope belongs to link chats only: anywhere else it is refused, never read.
+            return p
+                .pilot_envelope
+                .is_none()
+                .then(|| (DevicePlace::default(), None));
         };
         if p.from_key == self.key() {
-            return Some(DevicePlace::default());
+            return Some((DevicePlace::default(), None));
         }
         if p.from_key != linked {
             return None;
         }
-        let (asked, model, effort, place) = match self.dev.asks.remove(&p.message_id) {
-            Some(a) if a.key == linked => (a.mode, a.model, a.effort, a.place),
-            _ => (Mode::Ask, None, None, DevicePlace::default()),
-        };
+        // The mode, model, effort and folder ride inside the signed envelope with the prompt, checked again here (a
+        // run queued before a restart is verified as it is started). A bad one, or one for another computer or message,
+        // never runs; no envelope at all is the strictest mode (Ask).
+        let pe = (p.pilot_envelope.as_ref())
+            .map(|s| s.verify_for(&linked, &self.key(), &p.chat_id, &p.message_id))
+            .transpose()
+            .ok()?;
+        let asked = pe.as_ref().map_or(Mode::Ask, |e| e.mode);
         p.settings.mode = seq_peer::roster::stricter(p.settings.mode, asked);
-        // One person's own computer: the model picked there runs here; a friend's chat never reaches this.
-        if model.is_some() {
-            (p.settings.model, p.settings.effort) = (model, effort);
+        // Where it runs (the asking thread, its title, the folder picked here) is the envelope's too: no frame on the
+        // side can arrive before or after the prompt and move it. Taken only from a computer of the person's own
+        // circle: a remote link's ask runs in the link's own thread and work folder.
+        let own = (self.social.circle()).is_some_and(|c| c.is_member(&linked));
+        let mut place = DevicePlace::default();
+        if let Some(e) = &pe {
+            // One person's own computer: the model picked there runs here; a friend's chat never reaches this.
+            (p.settings.model, p.settings.effort) = (Some(e.model.clone()), e.effort.clone());
+            if own {
+                place = DevicePlace {
+                    thread: e.origin_thread_uid.clone(),
+                    title: e.origin_title.clone(),
+                    folder: e.work_folder.clone(),
+                };
+            }
         }
-        Some(place)
+        Some((place, pe))
     }
 
     /// The folder a linked computer's prompt asked to run in here (`DevicePlace::folder`), resolved, or why it cannot
@@ -3469,6 +4022,61 @@ impl Machine {
     /// Approvals the linked computers answered, for the hub (`respond`), each once.
     pub fn take_device_answers(&mut self) -> Vec<(String, bool)> {
         std::mem::take(&mut self.dev.answers)
+    }
+
+    // The copy has no local turn. Its binding lives until the owner's receipt is committed.
+    pub(crate) fn continuation_threads(&self) -> std::collections::HashSet<i64> {
+        self.dev
+            .runs
+            .values()
+            .filter(|r| r.task.is_none())
+            .filter_map(|r| r.thread)
+            .collect()
+    }
+
+    pub(crate) fn stop_continuation(&mut self, thread: i64) -> R<()> {
+        let Some(((chat, run), r)) = self
+            .dev
+            .runs
+            .iter()
+            .find(|(_, r)| r.thread == Some(thread) && r.task.is_none())
+        else {
+            return Ok(());
+        };
+        self.request_device_stop(
+            thread,
+            &r.key.to_hex(),
+            &chat.clone(),
+            &run.clone(),
+            &r.message_id.clone(),
+        )
+    }
+
+    pub(crate) fn request_device_stop(
+        &mut self,
+        thread: i64,
+        key: &str,
+        chat: &str,
+        run: &str,
+        message: &str,
+    ) -> R<()> {
+        let peer = self
+            .device_of_chat(chat)
+            .ok_or("That computer is unlinked.")?;
+        let bound = self
+            .dev
+            .runs
+            .get(&(chat.to_owned(), run.to_owned()))
+            .is_some_and(|r| r.key == peer && r.thread == Some(thread) && r.message_id == message);
+        if !bound || peer.to_hex() != key {
+            return Err("The linked run is no longer active.".into());
+        }
+        if !self.social.device_stop(peer, chat, run, message) {
+            return Err(
+                "Could not send Stop to the linked computer. It may still be working.".into(),
+            );
+        }
+        Ok(())
     }
 
     /// The asker: answer an approval of a run it started on a linked computer (its own hub has no such question).
@@ -4002,14 +4610,21 @@ impl Machine {
                 DeviceRunPhase::Terminal { outcome, .. } => Some(outcome.clone()),
                 _ => None,
             });
-        self.device_receipt_committed_typed(chat, run, task, ok, authoritative, outcome.as_ref())
+        self.device_receipt_committed_typed(
+            chat,
+            run,
+            Some(task),
+            ok,
+            authoritative,
+            outcome.as_ref(),
+        )
     }
 
     pub(crate) fn device_receipt_committed_typed(
         &mut self,
         chat: &str,
         run: &str,
-        task: &str,
+        task: Option<&str>,
         ok: bool,
         authoritative: bool,
         outcome: Option<&PeerOutcome>,
@@ -4018,7 +4633,8 @@ impl Machine {
         let Some(r) = self.dev.runs.get(&key).cloned() else {
             return Ok(());
         };
-        if r.task.as_deref() != Some(task)
+        if r.task.as_deref() != task
+            || (task.is_none() && r.thread.is_none())
             || !matches!(&r.phase, DeviceRunPhase::Terminal { outcome: stored, .. }
                 if (stored.kind == PeerOutcomeKind::Finished) == ok && Some(stored) == outcome)
         {
@@ -4030,7 +4646,7 @@ impl Machine {
             .dev
             .device_asks
             .iter_mut()
-            .find(|a| a.task_id.as_deref() == Some(task))
+            .find(|a| a.chat_id == chat && a.run == run && a.task_id.as_deref() == task)
         {
             ask.status = match outcome.map(|o| &o.kind) {
                 Some(PeerOutcomeKind::Finished) => DeviceAskStatus::Completed,
@@ -4383,7 +4999,7 @@ fn save_frame(dir: &Path, frame: u64, png: &[u8]) -> R<String> {
 }
 
 /// `p` as the file system resolves it, without Windows' verbatim prefix; `None` when it cannot be read.
-fn real_path(p: &Path) -> Option<PathBuf> {
+pub(super) fn real_path(p: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(p)
         .ok()
         .map(|r| seq_clis::strip_verbatim(&r))
@@ -4606,6 +5222,48 @@ mod tests {
         api
     }
 
+    #[test]
+    fn peer_sas_code_is_order_independent_and_rejects_bad_keys() {
+        let net = MemNetwork::new();
+        let a = machine(&net, "Ana Ruiz");
+        let b = machine(&net, "Bo Chen");
+        let a_key = a.key();
+        let b_key = b.key();
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let api_a = api_with_peers(a, &dir_a);
+        let api_b = api_with_peers(b, &dir_b);
+
+        let ab = api_a.peer_sas_code(b_key.to_hex()).unwrap();
+        let ba = api_b.peer_sas_code(a_key.to_hex()).unwrap();
+        assert_eq!(ab, ba, "SAS code is order-independent");
+        assert_eq!(ab, seq_peer::sas_code_for_keys(&a_key, &b_key));
+        assert_eq!(ab.len(), 7, "formatted as NNN NNN");
+        assert_eq!(
+            api_a.peer_sas_code("not-a-hex-key".into()).unwrap_err(),
+            "not a machine key"
+        );
+        // MemNet does not support wake_redial, so it reports false cleanly.
+        assert!(!api_a.peer_wake_redial().unwrap());
+
+        // Without peers started, peer_sas_code errors and peer_wake_redial returns false.
+        let store = std::sync::Arc::new(sequence_core::sync::Mutex::new(
+            sequence_core::Store::memory_db().unwrap(),
+        ));
+        let hub = sequence_core::approval::ApprovalHub::new(Mode::Auto).0;
+        let off = Api {
+            store,
+            trace_db_path: None,
+            hub,
+            socket: PathBuf::new(),
+            runs: Default::default(),
+            events: std::sync::Arc::new(crate::NoEvents),
+            live: Default::default(),
+        };
+        assert!(off.peer_sas_code(b_key.to_hex()).is_err());
+        assert!(!off.peer_wake_redial().unwrap());
+    }
+
     /// The public Api flow makes a fresh device code, then runs the fake ssh with the install command. The fake exits
     /// before a pairing answer here; the pairing-number proof above covers the interactive path.
     #[test]
@@ -4714,7 +5372,7 @@ mod tests {
         let hk = home.key().to_hex();
         let lk = laptop.key();
         let chat = home.device_chat(&lk);
-        // The laptop's store: the pilot pairing made for Home (as `device_teammate` writes it), Juniper whose
+        // The laptop's store: the pilot pairing made for Home (as the old link code wrote it), Juniper whose
         // sandbox is Home, and Miso placed here.
         let store = std::sync::Arc::new(sequence_core::sync::Mutex::new(
             sequence_core::Store::memory_db().unwrap(),
@@ -4795,6 +5453,9 @@ mod tests {
         }
         let r = reached.expect("Juniper's turn never reached the link's chat");
         assert_eq!(r.chat_id, chat);
+        let env = r.envelope.as_ref().unwrap();
+        assert_eq!(env.route, seq_peer::PilotRoute::Pilot);
+        assert_eq!(env.name, "Juniper");
         assert!(r.prompt.text.contains("build it"), "{:?}", r.prompt.text);
         // Run here on a chat, then undone: the override is cleared, the note says it is back here, and the next
         // turn is local again (refused only because no claude CLI is connected in this test).
@@ -4993,6 +5654,20 @@ mod tests {
             runs.extend(home.take_runs());
         }
         assert_eq!(runs.len(), 1, "one delegate is one run there: {runs:?}");
+        let env = runs[0].envelope.as_ref().unwrap();
+        assert_eq!(env.route, seq_peer::PilotRoute::Pilot);
+        assert_eq!(env.name, "Juniper");
+        let origin =
+            h.0.store
+                .lock()
+                .unwrap()
+                .teammate("juniper")
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            env.pilot_id.as_ref().unwrap(),
+            origin.pilot_uid.as_ref().unwrap()
+        );
         let r = &runs[0];
         assert!(r.prompt.text.contains("build it"), "{:?}", r.prompt.text);
         // The work folder is stored resolved (609), so a symlinked temp root (macOS /var) differs from `dir.path()`.
@@ -5012,11 +5687,12 @@ mod tests {
         );
     }
 
-    /// Pilots work both ways: the computer that showed the code and said yes gets a Pilot for the computer that joined,
-    /// as the joiner gets one for it, and a thread it starts on that computer runs there, on the joiner's own agent,
-    /// never in the chat it hosts on itself. Control: the joiner's side was always so.
+    /// A linked computer is a Machine, never a Pilot: the computer that showed the code and said yes creates no
+    /// stand-in Pilot for the computer that joined, and can still send asks to run on the joiner's own agent (never in
+    /// the chat it hosts on itself) — both directly via `device_ask_placed` with no stand-in Pilot, and via
+    /// `create_thread_on` + `run_agent` when a legacy stand-in row is present.
     #[test]
-    fn the_computer_that_said_yes_gets_a_pilot_for_the_one_that_joined_and_runs_there() {
+    fn the_computer_that_said_yes_makes_no_stand_in_pilot_and_runs_on_the_one_that_joined() {
         let net = MemNetwork::new();
         let Pair {
             home,
@@ -5050,8 +5726,8 @@ mod tests {
         assert!(pilot(&api).is_none(), "control: none before the event");
         super::super::commands::on_device_event(&live, &peers, "peers://device", &host_said);
         assert!(
-            pilot(&api).is_some(),
-            "the computer that said yes has no Pilot for the laptop"
+            pilot(&api).is_none(),
+            "no stand-in Pilot is created for the linked computer"
         );
         // The laptop offers its own claude in the link's chat and has its work folder, as a set-up app does.
         let work = tempfile::tempdir().unwrap();
@@ -5076,6 +5752,225 @@ mod tests {
                 break;
             }
         }
+        // Without any stand-in Pilot row, a direct bare-agent ask from the host still runs on the laptop.
+        let sent = peers.with(|m| {
+            m.device_ask_placed(
+                &lk,
+                "claude",
+                "and test it",
+                Mode::Ask,
+                None,
+                None,
+                None,
+                DevicePlace::default(),
+                now,
+            )
+        });
+        assert!(sent.is_ok(), "{sent:?}");
+        let mut ran_bare = false;
+        for _ in 0..500 {
+            now += 20;
+            peers.with(|m| m.pump(now)).unwrap();
+            laptop.pump(now).unwrap();
+            if let Some(r) = laptop
+                .take_runs()
+                .into_iter()
+                .find(|r| r.prompt.text.contains("and test it"))
+            {
+                assert_eq!(
+                    r.envelope.as_ref().map(|e| e.route),
+                    Some(seq_peer::PilotRoute::Machine),
+                    "bare ask arrives with a verified Machine envelope"
+                );
+                ran_bare = true;
+                break;
+            }
+            assert!(
+                peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
+                "a bare agent ran on the host"
+            );
+        }
+        assert!(ran_bare, "the bare ask never reached the laptop");
+        assert!(
+            pilot(&api).is_none(),
+            "running an ask still creates no stand-in Pilot"
+        );
+        // The public route must work before any historical stand-in is inserted.
+        let t = (api.create_thread_on(
+            "On the laptop".into(),
+            "claude".into(),
+            Some("chat".into()),
+            None,
+            None,
+            Some(lk.clone()),
+        ))
+        .unwrap();
+        crate::rt::block_on(api.run_agent(
+            t,
+            "fresh machine".into(),
+            "claude".into(),
+            Mode::Auto,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            std::sync::Arc::new(|_| true),
+        ))
+        .unwrap();
+        let mut fresh = Vec::new();
+        for _ in 0..500 {
+            now += 20;
+            peers.with(|m| m.pump(now)).unwrap();
+            laptop.pump(now).unwrap();
+            fresh.extend(laptop.take_runs());
+        }
+        assert_eq!(fresh.len(), 1);
+        assert!(fresh[0].prompt.text.contains("fresh machine"));
+        let env = fresh[0].envelope.as_ref().unwrap();
+        assert_eq!(env.route, seq_peer::PilotRoute::Machine);
+        assert!(env.pilot_id.is_none());
+        assert!(pilot(&api).is_none());
+        assert!(peers.with(|m| Ok(m.take_runs())).unwrap().is_empty());
+        let folder = work.path().to_string_lossy().into_owned();
+        let request = |key: String| crate::v2_bridge::V2PromptRequest {
+            provider: None,
+            thread_id: None,
+            project: Some(folder.clone()),
+            machine: Some(key),
+            // A model the built-in catalog names: an unknown id falls back to whichever CLI this host has installed.
+            model: "claude-sonnet-4-6[1m]".into(),
+            effort: "high".into(),
+            text: "remote from V2".into(),
+            worktree: false,
+            permission_mode: None,
+        };
+        let before = api.list_threads().unwrap().len();
+        assert!(api.v2_send_prompt(request("Laptop".into())).is_err());
+        assert_eq!(api.list_threads().unwrap().len(), before);
+        let id = api
+            .v2_send_prompt(request(lk.clone()))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        let mut received = Vec::new();
+        for _ in 0..500 {
+            now += 20;
+            peers.with(|m| m.pump(now)).unwrap();
+            laptop.pump(now).unwrap();
+            received.extend(laptop.take_runs());
+            if received.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        assert_eq!(received.len(), 1);
+        assert_eq!(
+            received[0].project,
+            // Work folders have Windows' verbatim prefix removed after canonicalization.
+            Some(seq_clis::strip_verbatim(
+                &work.path().canonicalize().unwrap()
+            ))
+        );
+        assert!(received[0].prompt.text.contains("remote from V2"));
+        assert_eq!(api.thread_computers().unwrap()[&id].key, lk);
+        assert!(peers.with(|m| Ok(m.take_runs())).unwrap().is_empty());
+        assert!(pilot(&api).is_none());
+        api.device_run_turn(lk.clone(), id).unwrap();
+        // The same cancellation channels the executor registers, with unrelated work on that machine.
+        let registry = std::sync::Arc::new(sequence_core::runs::RunRegistry::default());
+        let register = |local: &str| {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            registry.register(local, 1, tx);
+            rx
+        };
+        let mut other_stop = register("unrelated");
+        let mut first_stop = register("first");
+        let mut second_stop = register("second");
+        laptop.bind_device_stop(&fresh[0], registry.clone(), "first");
+        let request = &fresh[0];
+        laptop.run_event(
+            &request.chat_id,
+            &request.run,
+            sequence_core::AgentEvent::Text {
+                delta: "still working".into(),
+            },
+            now,
+        );
+        for _ in 0..10 {
+            now += 20;
+            laptop.pump(now).unwrap();
+            peers.with(|m| m.pump(now)).unwrap();
+        }
+        laptop.on_device_stop(
+            laptop.key(),
+            &request.chat_id,
+            &request.run,
+            &request.prompt.message_id,
+        );
+        laptop.on_device_stop(
+            request.prompt.from_key,
+            &request.chat_id,
+            &request.run,
+            "wrong-prompt",
+        );
+        laptop.on_device_stop(
+            request.prompt.from_key,
+            "wrong-chat",
+            &request.run,
+            &request.prompt.message_id,
+        );
+        assert!(
+            first_stop.try_recv().is_err(),
+            "a mismatched request interrupted the run"
+        );
+        api.v2_stop_thread(id.to_string()).unwrap();
+        for _ in 0..100 {
+            now += 20;
+            peers.with(|m| m.pump(now)).unwrap();
+            laptop.pump(now).unwrap();
+        }
+        // A cancellation while the executor waits for a slot survives until registration.
+        laptop.bind_device_stop(&received[0], registry.clone(), "second");
+        assert!(
+            second_stop.try_recv().is_ok(),
+            "the linked executor did not receive Stop"
+        );
+        assert!(first_stop.try_recv().is_err());
+        let child = api
+            .store
+            .lock()
+            .unwrap()
+            .threads()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.parent_id == Some(t))
+            .unwrap();
+        api.v2_stop_subagent(t.to_string(), child.id.to_string())
+            .unwrap();
+        for _ in 0..100 {
+            now += 20;
+            peers.with(|m| m.pump(now)).unwrap();
+            laptop.pump(now).unwrap();
+        }
+        assert!(
+            first_stop.try_recv().is_ok(),
+            "the selected remote child did not receive Stop"
+        );
+        assert!(other_stop.try_recv().is_err());
+        assert!(registry.stop_run("unrelated"));
+        assert!(other_stop.try_recv().is_ok());
+        // A request by itself is not a terminal receipt.
+        let record = api
+            .store
+            .lock()
+            .unwrap()
+            .remote_task(&format!("remote-{}", child.id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.state, "pending");
+        // With a legacy stand-in row present, create_thread_on + run_agent also routes to the laptop, never the host.
+        legacy_stand_in(&api.store.lock().unwrap(), &lk, "Laptop");
         let t = (api.create_thread_on(
             "On the laptop".into(),
             "claude".into(),
@@ -5109,38 +6004,7 @@ mod tests {
                     peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
                     "it ran on itself too"
                 );
-                // An ask with no model picked names the agent bare; from this side it is still the laptop's.
-                let sent = peers.with(|m| {
-                    m.device_ask_placed(
-                        &lk,
-                        "claude",
-                        "and test it",
-                        Mode::Ask,
-                        None,
-                        None,
-                        None,
-                        DevicePlace::default(),
-                        now,
-                    )
-                });
-                assert!(sent.is_ok(), "{sent:?}");
-                for _ in 0..500 {
-                    now += 20;
-                    peers.with(|m| m.pump(now)).unwrap();
-                    laptop.pump(now).unwrap();
-                    if laptop
-                        .take_runs()
-                        .iter()
-                        .any(|r| r.prompt.text.contains("and test it"))
-                    {
-                        return;
-                    }
-                    assert!(
-                        peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
-                        "a bare agent ran on the host"
-                    );
-                }
-                panic!("the bare ask never reached the laptop");
+                return;
             }
             assert!(
                 peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
@@ -5205,37 +6069,51 @@ mod tests {
         assert!(api.devices_pair().is_ok(), "no host: here again");
     }
 
-    /// A link made before both sides got a Pilot gets one when the app starts ([`device_pilots`]): for a computer this
-    /// one said yes to, never for a remote, and only the first start, so a Pilot the person removes stays removed.
-    /// Control: none before.
-    ///
-    /// [`device_pilots`]: super::super::commands::device_pilots
+    /// A Pilot row from before a computer was a Machine of its own (`Teammate::device`), written as the old link code
+    /// wrote it: asks to a linked computer still go out through one that is in a store, but none is ever made.
+    fn legacy_stand_in(s: &sequence_core::Store, key: &str, name: &str) {
+        use sequence_core::teammates as tm;
+        let all = s.teammates().unwrap();
+        let draft = tm::Draft {
+            name: name.into(),
+            role: "Always-on".into(),
+            color: "#30A46C".into(),
+            agent: "claude".into(),
+            ..Default::default()
+        };
+        let mut t = tm::validate(&draft, None, &all).unwrap();
+        t.device = Some(tm::Device {
+            key: key.into(),
+            name: name.into(),
+        });
+        s.put_teammate(&t).unwrap();
+    }
+
+    /// A linked computer is a Machine, never a Pilot: its link coming up makes no stand-in Pilot on this computer
+    /// (`no-auto-device-pilot`). Control: the same event for a computer the app does know leaves one Pilot row only
+    /// when it was already there.
     #[test]
-    fn a_link_from_before_gets_its_pilot_at_start() {
-        let s = sequence_core::Store::memory_db().unwrap();
-        let link = |byte: u8, kind| DeviceLink {
-            key: KeyId([byte; 32]),
-            name: "Desk PC".into(),
-            since: T0,
-            host: true,
-            kind,
-            expires_at: None,
+    fn a_new_link_makes_no_stand_in_pilot() {
+        let net = MemNetwork::new();
+        let Pair {
+            home, laptop, dir, ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let hk = home.key().to_hex();
+        let api = std::sync::Arc::new(api_with_peers(laptop, &dir));
+        let live = api.live.get().unwrap().clone();
+        assert!(live.api.set(std::sync::Arc::downgrade(&api)).is_ok());
+        let peers = live.peers.get().cloned().unwrap();
+        let rows = || {
+            let all = api.store.lock().unwrap().teammates().unwrap();
+            all.iter().filter(|t| t.device.is_some()).count()
         };
-        let links = [link(1, DeviceKind::Computer), link(2, DeviceKind::Remote)];
-        let count = |s: &sequence_core::Store| {
-            s.teammates()
-                .unwrap()
-                .iter()
-                .filter(|t| t.device.is_some())
-                .count()
-        };
-        assert_eq!(count(&s), 0, "control");
-        super::super::commands::device_pilots(&s, &links);
-        assert_eq!(count(&s), 1, "one Pilot, for the computer only");
-        let pilot = device_pilot(&s, &KeyId([1; 32]).to_hex()).unwrap();
-        assert!(s.remove_teammate(&pilot.id).unwrap());
-        super::super::commands::device_pilots(&s, &links);
-        assert_eq!(count(&s), 0, "a removed Pilot came back at the next start");
+        assert_eq!(rows(), 0, "control");
+        let linked = json!({ "linked": true, "remote": false, "key": hk, "name": "Home" });
+        let out = super::super::commands::on_device_event(&live, &peers, "peers://device", &linked);
+        assert_eq!(out, Some(linked), "the event itself still reaches the app");
+        assert_eq!(rows(), 0, "no stand-in Pilot for the linked computer");
+        legacy_stand_in(&api.store.lock().unwrap(), &hk, "Home");
+        assert_eq!(rows(), 1, "a row from before still reads (the control)");
     }
 
     /// Two threads started on the same linked computer shared one thread and one session there: the runner kept one
@@ -5258,7 +6136,7 @@ mod tests {
         std::fs::create_dir_all(&site).unwrap();
         std::fs::create_dir_all(&app).unwrap();
         let api = api_with_peers(laptop, &dir);
-        super::super::commands::device_teammate(&api.store.lock().unwrap(), &hk, "Home").unwrap();
+        legacy_stand_in(&api.store.lock().unwrap(), &hk, "Home");
         let on_home = |title: &str, folder: &Path| {
             let f = folder.to_string_lossy().into_owned();
             let kind = Some("chat".to_string());
@@ -5459,7 +6337,7 @@ mod tests {
         let site = dir.path().join("site");
         std::fs::create_dir_all(&site).unwrap();
         let api = api_with_peers(laptop, &dir);
-        super::super::commands::device_teammate(&api.store.lock().unwrap(), &hk, "Home").unwrap();
+        legacy_stand_in(&api.store.lock().unwrap(), &hk, "Home");
         let t_site = (api.create_thread_on(
             "Site".into(),
             "claude".into(),
@@ -6648,7 +7526,14 @@ mod tests {
         };
         assert!(p
             .laptop
-            .device_receipt_committed_typed(chat, &run.run, "task-7", false, true, Some(&different))
+            .device_receipt_committed_typed(
+                chat,
+                &run.run,
+                Some("task-7"),
+                false,
+                true,
+                Some(&different)
+            )
             .is_err());
         assert!(p
             .laptop
@@ -6656,7 +7541,14 @@ mod tests {
             .runs
             .contains_key(&(chat.into(), run.run.clone())));
         p.laptop
-            .device_receipt_committed_typed(chat, &run.run, "task-7", false, true, Some(&outcome))
+            .device_receipt_committed_typed(
+                chat,
+                &run.run,
+                Some("task-7"),
+                false,
+                true,
+                Some(&outcome),
+            )
             .unwrap();
         assert!(!p.laptop.dev.runs.contains_key(&(chat.into(), run.run)));
         let persisted: Vec<DeviceAskRecord> = p.laptop.db.get("device_asks").unwrap().unwrap();
@@ -6897,7 +7789,6 @@ mod tests {
                 status: DeviceAskStatus::Queued,
                 note: None,
                 mode: Mode::Ask,
-                last_mode_at: T0,
                 model: None,
                 effort: None,
                 place: Default::default(),
@@ -6952,7 +7843,6 @@ mod tests {
                 status: DeviceAskStatus::Completed,
                 note: None,
                 mode: Mode::Ask,
-                last_mode_at: T0,
                 model: None,
                 effort: None,
                 place: Default::default(),
@@ -6972,7 +7862,6 @@ mod tests {
             status: DeviceAskStatus::Queued,
             note: None,
             mode: Mode::Ask,
-            last_mode_at: T0,
             model: None,
             effort: None,
             place: Default::default(),
@@ -7024,7 +7913,6 @@ mod tests {
                 status: DeviceAskStatus::Completed,
                 note: None,
                 mode: Mode::Ask,
-                last_mode_at: T0,
                 model: None,
                 effort: None,
                 place: Default::default(),
@@ -7264,7 +8152,14 @@ mod tests {
                 }
             );
             p.laptop
-                .device_receipt_committed_typed(chat, &run.run, &task, false, true, Some(&outcome))
+                .device_receipt_committed_typed(
+                    chat,
+                    &run.run,
+                    Some(&task),
+                    false,
+                    true,
+                    Some(&outcome),
+                )
                 .unwrap();
             assert_eq!(
                 p.laptop
@@ -9042,6 +9937,7 @@ mod tests {
                 model: None,
                 effort: None,
             },
+            pilot_envelope: None,
         };
         assert!(p.home.device_place(&mut prompt).is_some());
         assert_eq!(prompt.settings.mode, Mode::Ask, "no mode asked for it: Ask");
@@ -11296,7 +12192,10 @@ mod tests {
             ..
         } = circled();
         // Home's store holds a thread; the laptop's store takes its copy through the log, as the device sync does.
-        let home_store = sequence_core::Store::memory_db().unwrap();
+        let mut home_store = sequence_core::Store::memory_db().unwrap();
+        // The copy this test reads is a thread op in the log. Linking no longer backfills threads,
+        // so this store turns that scan on.
+        home_store.set_auto_thread_backfill(true);
         let t = home_store
             .create_thread("Fix the build", "claude", None)
             .unwrap();
@@ -11389,6 +12288,245 @@ mod tests {
             matches!(api.run_route(mine), RunRoute::Local),
             "and runs here"
         );
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_resumes_the_original_thread_only_in_its_owners_folder() {
+        continue_on_owner(false);
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_refuses_a_worktree_before_spawning_in_the_checkout() {
+        continue_on_owner(true);
+    }
+
+    fn continue_on_owner(worktree: bool) {
+        use super::super::commands::run_thread;
+
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = circled();
+        // The V2 sender stamps the real clock, as in paired_on_the_real_clock.
+        now = now.max(now_ms());
+        let folder = home.work_folder().unwrap();
+        let s = sequence_core::Store::memory_db().unwrap();
+        let original = s
+            .create_thread_as("Fix the build", "claude", None, "chat", folder.to_str())
+            .unwrap();
+        s.add_message(original, "user", "text", "first prompt")
+            .unwrap();
+        let uid = s.thread_uid(original).unwrap().unwrap();
+        let dev = s.mem_device().unwrap();
+        assert!(home.sync_bind(&dev));
+        let (api, heard) = session_app(laptop, dir.path(), vec![]);
+        let copy = {
+            let mac = api.store.lock().unwrap();
+            mac.create_thread("Fix the build", "claude", None).unwrap();
+            mac.mem_apply(&s.mem_ops_since(&dev, 0).unwrap()).unwrap();
+            mac.thread_with_uid(&uid).unwrap().unwrap()
+        };
+        assert_ne!(copy, original);
+        for _ in 0..1500 {
+            pump_pair(&api, &mut home, &mut now);
+            if api
+                .thread_computers()
+                .unwrap()
+                .get(&copy)
+                .is_some_and(|c| c.online)
+            {
+                break;
+            }
+        }
+        let reply = || crate::v2_bridge::V2PromptRequest {
+            provider: None,
+            thread_id: Some(copy.to_string()),
+            project: None,
+            machine: None,
+            model: "claude-sonnet-4-6".into(),
+            effort: "high".into(),
+            text: "continue this".into(),
+            worktree: false,
+            permission_mode: None,
+        };
+        let before = api.store.lock().unwrap().threads().unwrap().len();
+        let mut wrong_agent = reply();
+        wrong_agent.model = "gpt-5.5".into();
+        assert!(api.v2_send_prompt(wrong_agent).is_err());
+        assert_eq!(api.v2_send_prompt(reply()), Ok(copy.to_string()));
+        assert!(api.v2_send_prompt(reply()).is_err());
+        assert_eq!(api.store.lock().unwrap().threads().unwrap().len(), before);
+        let run = (0..500)
+            .find_map(|_| pump_pair(&api, &mut home, &mut now).into_iter().next())
+            .expect("the desktop received the reply");
+        assert_eq!(
+            run.envelope.as_ref().unwrap().origin_thread_uid.as_deref(),
+            Some(uid.as_str())
+        );
+        // The wire carries a peer frame. Check the exact input to the agent separately below.
+        assert_eq!(
+            super::super::runner::inner_text(&run.prompt.text),
+            "continue this"
+        );
+        assert_eq!(
+            super::super::runner::plan(&run, None).unwrap().prompt,
+            "continue this"
+        );
+        let desktop_data = tempfile::tempdir().unwrap();
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "claude".into(),
+            path: laptop_claude(desktop_data.path()),
+        };
+        let (desktop, events) = session_app(home, desktop_data.path(), vec![cli]);
+        let store = desktop.store.clone();
+        *store.lock().unwrap() = s;
+        let live = desktop.live.get().unwrap();
+        let peers = live.peers.get().unwrap().clone();
+        if worktree {
+            let separate = tempfile::tempdir().unwrap();
+            assert_ne!(separate.path(), folder);
+            assert!(store
+                .lock()
+                .unwrap()
+                .set_thread_worktree(
+                    original,
+                    Some((separate.path().to_str().unwrap(), folder.to_str().unwrap()))
+                )
+                .unwrap());
+            super::super::commands::start_run(live, peers.clone(), run);
+            assert!(pump_until(&api, &desktop, &mut now, || heard
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, _)| n == "peers://device_done")));
+            assert!(
+                !laptop_spawns(desktop_data.path()).exists(),
+                "the worktree continuation launched in the original checkout"
+            );
+            assert!(
+                heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, v)| n == "peers://device_done"
+                        && v["ok"] == false
+                        && v.to_string().contains("worktree")),
+                "no worktree refusal"
+            );
+            return;
+        }
+        let resolve = |f: &Path| run_thread(&peers, &store, &run, "claude", f);
+        assert_eq!(resolve(&folder), Ok(original));
+        assert!(resolve(tempfile::tempdir().unwrap().path()).is_err());
+        assert!(run_thread(&peers, &store, &run, "codex", &folder).is_err());
+        assert_eq!(store.lock().unwrap().threads().unwrap().len(), 1);
+        super::super::commands::start_run(live, peers.clone(), run.clone());
+        // Wait for this fake CLI turn to commit, then sync the owner's actual messages twice.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(name, _)| name == "thread://settlement")
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no terminal run: {:?}",
+                events.lock().unwrap()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(laptop_spawns(desktop_data.path()).exists());
+        for _ in 0..500 {
+            let more = peers
+                .with(|home| Ok(pump_pair(&api, home, &mut now)))
+                .unwrap();
+            assert!(more.is_empty());
+            if heard
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(name, _)| name == "peers://device_done")
+            {
+                break;
+            }
+        }
+        assert!(heard
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(name, _)| name == "peers://device_done"));
+        assert_eq!(
+            api.store
+                .lock()
+                .unwrap()
+                .messages(copy, 0, 100)
+                .unwrap()
+                .len(),
+            1,
+            "a receipt must not inject another copy of the prompt and reply"
+        );
+        let ops = store.lock().unwrap().mem_ops_since(&dev, 0).unwrap();
+        {
+            let mac = api.store.lock().unwrap();
+            mac.mem_apply(&ops).unwrap();
+            assert_eq!(mac.mem_apply(&ops).unwrap(), 0);
+            let rows = mac.messages(copy, 0, 100).unwrap();
+            let prompts: Vec<_> = rows
+                .iter()
+                .filter(|m| m.role == "user" && m.kind == "text")
+                .map(|m| m.body.as_str())
+                .collect();
+            assert_eq!(prompts, ["first prompt", "continue this"]);
+            assert!(
+                rows.iter().any(|m| m.role == "agent" && m.kind == "text"),
+                "{rows:?}"
+            );
+        }
+        // Once the receipt has landed, a follow-up can start. Stop addresses that exact turn.
+        let mut next = reply();
+        next.text = "check once more".into();
+        assert_eq!(api.v2_send_prompt(next), Ok(copy.to_string()));
+        let pending = (0..500)
+            .find_map(|_| {
+                peers
+                    .with(|home| Ok(pump_pair(&api, home, &mut now)))
+                    .unwrap()
+                    .into_iter()
+                    .next()
+            })
+            .unwrap();
+        assert_ne!(pending.run, run.run);
+        assert_eq!(
+            run_thread(&peers, &store, &pending, "claude", &folder),
+            Ok(original)
+        );
+        let registry = std::sync::Arc::new(sequence_core::runs::RunRegistry::default());
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        registry.register("follow-up", original, tx);
+        peers
+            .with(|m| {
+                m.bind_device_stop(&pending, registry.clone(), "follow-up");
+                Ok(())
+            })
+            .unwrap();
+        api.v2_stop_thread(copy.to_string()).unwrap();
+        for _ in 0..100 {
+            peers
+                .with(|home| Ok(pump_pair(&api, home, &mut now)))
+                .unwrap();
+        }
+        assert!(rx.try_recv().is_ok(), "the desktop did not receive Stop");
+        store.lock().unwrap().discard_thread(original).unwrap();
+        assert!(
+            resolve(&folder).is_err(),
+            "a missing original never creates a stand-in"
+        );
+        assert!(store.lock().unwrap().threads().unwrap().is_empty());
     }
 
     /// 978: the laptop named 17 device ids while it was a member and Home holds a chain of each, so
@@ -11666,6 +12804,433 @@ mod tests {
         .unwrap();
         s.put_teammate(&t).unwrap();
         s.create_thread("Lead", "claude", None).unwrap()
+    }
+
+    fn pump_until(api: &Api, desktop: &Api, now: &mut i64, done: impl Fn() -> bool) -> bool {
+        let live = desktop.live.get().unwrap();
+        let peers = live.peers.get().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            let runs = peers.with(|m| Ok(pump_pair(api, m, now))).unwrap();
+            for run in runs {
+                super::super::commands::start_run(live, peers.clone(), run);
+            }
+            if done() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[test]
+    fn linked_codex_stop_interrupts_the_executor_after_text() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let (api, heard) = session_app(laptop, dir.path(), vec![]);
+        let data = tempfile::tempdir().unwrap();
+        let logs = crate::live::FakeLogs::new(data.path());
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "codex".into(),
+            name: "Codex".into(),
+            path: {
+                // Only the message drives fixture actions. The peer preamble mentions "publish".
+                let mut env = logs.env();
+                env.push(("FAKE_SHOT", "1".into()));
+                env.push(("FAKE_CODEX_POLICY", "obey".into()));
+                crate::live::fake_with_env(data.path(), "fake-codex", &env)
+            },
+        };
+        let (desktop, _) = session_app(home, data.path(), vec![cli]);
+        let mut pump = |done: &dyn Fn() -> bool| pump_until(&api, &desktop, &mut now, done);
+        assert!(pump(&|| api.devices_list().unwrap().devices.iter().any(
+            |d| d.key == key && d.agents.iter().any(|a| a.provider == "codex")
+        )));
+        let req = crate::v2_bridge::V2PromptRequest {
+            provider: None,
+            thread_id: None,
+            project: Some(dir.path().to_string_lossy().into_owned()),
+            machine: Some(key),
+            // V2 resolves the provider from a listed model id.
+            model: "gpt-6-sol".into(),
+            effort: "high".into(),
+            text: "Your task: hold this turn".into(),
+            worktree: false,
+            permission_mode: None,
+        };
+        let mut restricted = req.clone();
+        restricted.permission_mode = Some("read-only".into());
+        let refused = api.v2_send_prompt(restricted);
+        assert!(
+            matches!(&refused, Err(why) if why.contains("permission mode")),
+            "linked Read only was accepted: {refused:?}"
+        );
+        assert!(api.list_threads().unwrap().is_empty());
+        assert_eq!(logs.requests("turn/start"), 0);
+
+        let tid = api.v2_send_prompt(req.clone()).unwrap();
+        assert!(
+            pump(&|| heard
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, v)| n == "thread://event" && v["event"]["type"] == "text")),
+            "no streamed text: {:?}",
+            heard.lock().unwrap()
+        );
+        api.v2_stop_thread(tid.clone()).unwrap();
+        assert!(
+            pump(&|| heard
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, v)| n == "peers://device_done" && v["outcome"]["kind"] == "stopped")),
+            "no stopped receipt after streamed text, {} interrupts, events: {:?}",
+            logs.requests("turn/interrupt"),
+            heard
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(n, _)| n == "peers://device_done" || n == "thread://event")
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(logs.requests("turn/interrupt"), 1);
+        let thread = tid;
+        api.v2_set_permission_mode(thread.clone(), req.model.clone(), "read-only".into())
+            .unwrap();
+        let follow_up = crate::v2_bridge::V2PromptRequest {
+            provider: None,
+            thread_id: Some(thread),
+            machine: None,
+            ..req
+        };
+        assert!(api
+            .v2_send_prompt(follow_up)
+            .unwrap_err()
+            .contains("permission mode"));
+        assert_eq!(logs.requests("turn/start"), 1);
+    }
+
+    #[test]
+    fn linked_stop_from_the_harness_reaches_just_the_selected_child() {
+        stop_linked_branch(true);
+    }
+
+    #[test]
+    fn linked_stop_from_v2_reaches_a_grandchild_under_a_local_child() {
+        stop_linked_branch(false);
+    }
+
+    fn stop_linked_branch(by_lead: bool) {
+        use seq_mcp::Harness;
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        let (api, _) = session_app(laptop, dir.path(), vec![]);
+        let root = session_lead(&api, &key, "Home");
+        let live = api.live.get().unwrap();
+        let parent = if by_lead {
+            root
+        } else {
+            api.store
+                .lock()
+                .unwrap()
+                .create_thread("local", "claude", Some(root))
+                .unwrap()
+        };
+        let registry = std::sync::Arc::new(sequence_core::runs::RunRegistry::default());
+        let mut start = |parent, label: &str| {
+            let device = placement(&api.store.lock().unwrap(), &key).unwrap();
+            let pick = DevicePick {
+                provider: "claude".into(),
+                model: None,
+                effort: None,
+            };
+            let (child, _) =
+                super::super::commands::ask_machine(live, parent, &device, label, Mode::Auto, pick)
+                    .unwrap();
+            let run = (0..500)
+                .find_map(|_| pump_pair(&api, &mut home, &mut now).into_iter().next())
+                .unwrap();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            registry.register(label, child, tx);
+            home.bind_device_stop(&run, registry.clone(), label);
+            (child, rx)
+        };
+        let (child, mut stopped) = start(parent, "selected");
+        let sibling_parent = if by_lead {
+            root
+        } else {
+            api.store
+                .lock()
+                .unwrap()
+                .create_thread("other lead", "claude", None)
+                .unwrap()
+        };
+        let (_, mut sibling) = start(sibling_parent, "unrelated");
+        if by_lead {
+            let caller = seq_mcp::Caller {
+                run_id: "lead".into(),
+                depth: 0,
+            };
+            live.runs
+                .lock()
+                .unwrap()
+                .insert(caller.run_id.clone(), root);
+            live.hub.set_run_mode(&caller.run_id, Mode::Auto);
+            let h = crate::live::AppHarness(live.clone());
+            crate::rt::block_on(h.thread_stop(&caller, child)).unwrap();
+        } else {
+            api.v2_stop_thread(root.to_string()).unwrap();
+        }
+        for _ in 0..100 {
+            pump_pair(&api, &mut home, &mut now);
+        }
+        assert!(sibling.try_recv().is_err());
+        assert!(registry.stop_run("unrelated"));
+        assert!(sibling.try_recv().is_ok());
+        assert!(
+            stopped.try_recv().is_ok(),
+            "Stop missed linked child {child} of {parent}"
+        );
+    }
+
+    #[test]
+    fn linked_pilots_keep_separate_conversations_on_the_same_provider() {
+        let net = MemNetwork::new();
+        let Pair {
+            home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        let (api, heard) = session_app(laptop, dir.path(), vec![]);
+        let lead = session_lead(&api, &key, "Home");
+        let data = tempfile::tempdir().unwrap();
+        let logs = crate::live::FakeLogs::new(data.path());
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "Claude".into(),
+            path: {
+                let mut env = logs.env();
+                env.push(("FAKE_SHOT", "1".into()));
+                crate::live::fake_with_env(data.path(), "fake-claude", &env)
+            },
+        };
+        let (desktop, _) = session_app(home, data.path(), vec![cli]);
+        for (id, text) in [
+            ("scout", "private-scout-marker"),
+            ("river", "river-only-task"),
+        ] {
+            let pilot = json!({"id": id, "name": id, "agent": "claude", "sandbox": "Home"});
+            api.store
+                .lock()
+                .unwrap()
+                .put_teammate(&serde_json::from_value(pilot).unwrap())
+                .unwrap();
+            let sent = api
+                .teammate_ask(lead, id.into(), format!("Your task: {text}"), Mode::Auto)
+                .unwrap();
+            assert!(
+                pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, v)| n == "peers://device_done"
+                        && v["task_id"] == sent["task_id"]
+                        && v["ok"] == true)),
+                "no successful {id} receipt: {:?}",
+                heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(n, _)| n == "peers://device_done")
+                    .collect::<Vec<_>>()
+            );
+        }
+        let prompts = logs.prompts();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts[0].contains("private-scout-marker"));
+        assert!(prompts[1].contains("river-only-task"));
+        assert!(
+            !prompts[1].contains("private-scout-marker"),
+            "River received Scout's history"
+        );
+        assert_eq!(logs.pids().len(), 2, "River reused Scout's warm session");
+        assert_eq!(
+            desktop.store.lock().unwrap().threads().unwrap().len(),
+            2,
+            "River reused Scout's stored conversation"
+        );
+    }
+
+    #[test]
+    fn linked_pilot_cap_blocks_an_over_limit_delegation() {
+        refused_linked_spend(false);
+    }
+
+    #[test]
+    fn linked_pilot_cap_blocks_a_delegation_when_spend_is_unknown() {
+        refused_linked_spend(true);
+    }
+
+    fn refused_linked_spend(unreadable: bool) {
+        let net = MemNetwork::new();
+        let pair = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let chat = pair.chat();
+        let key = pair.home.key().to_hex();
+        let (h, lead, parent) = delegating_lead(pair.laptop, &key, "Home", pair.dir.path());
+        {
+            let s = h.0.store.lock().unwrap();
+            let mut pilot = s.teammate("juniper").unwrap().unwrap();
+            pilot.pilot.spend_cap_month_usd = Some(1.0);
+            s.put_teammate(&pilot).unwrap();
+        }
+        let path = pair.dir.path().join("usage.db");
+        let why = if unreadable {
+            std::fs::write(&path, b"not a database").unwrap();
+            "Spend could not be read"
+        } else {
+            let usage = seq_usage::Usage::open(&path, jiff::tz::TimeZone::system()).unwrap();
+            assert!(usage
+                .insert_run(seq_usage::RunUsage {
+                    provider: "claude".into(),
+                    account_id: "acc".into(),
+                    session_id: "juniper-session".into(),
+                    project: "p".into(),
+                    model: "claude-sonnet-4-5".into(),
+                    ts: jiff::Timestamp::now().as_millisecond(),
+                    input: 1_000_000,
+                    output: 0,
+                    cache_write: 0,
+                    cache_read: 0,
+                    reasoning: 0,
+                    request_id: None,
+                    task_class: seq_usage::RunClass::ChatTurn,
+                })
+                .unwrap());
+            usage
+                .set_session_pilot("juniper-session", "juniper")
+                .unwrap();
+            "Juniper reached"
+        };
+        let outbox = || {
+            h.0.peers
+                .get()
+                .unwrap()
+                .with(|m| Ok(m.joined_session(&chat).unwrap().saved().outbox))
+                .unwrap()
+        };
+        let children = || {
+            h.0.store
+                .lock()
+                .unwrap()
+                .threads()
+                .unwrap()
+                .into_iter()
+                .filter(|t| t.parent_id == Some(parent))
+                .map(|t| t.id)
+                .collect::<Vec<_>>()
+        };
+        let before = (outbox(), children());
+        let result = delegate_to_juniper(&h, &lead);
+        assert!(
+            matches!(&result, Err(e) if e.contains(why)),
+            "expected {why}, got {result:?}"
+        );
+        assert!(outbox() == before.0, "a refused task entered the outbox");
+        assert_eq!(children(), before.1);
+    }
+
+    #[test]
+    fn linked_pilot_dm_signs_the_conversation_provider_model_and_effort() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        home.set_device_agents(vec![
+            ("claude".into(), "Claude".into(), "claude".into()),
+            ("codex".into(), "Codex".into(), "codex".into()),
+        ]);
+        let (api, _) = session_app(laptop, dir.path(), vec![]);
+        session_lead(&api, &key, "Home");
+        let pilot = json!({"id":"scout", "name":"Scout", "agent":"claude",
+            "model":"opus", "effort":"high", "sandbox":"Home"});
+        api.store
+            .lock()
+            .unwrap()
+            .put_teammate(&serde_json::from_value(pilot).unwrap())
+            .unwrap();
+        let dm = api.teammate_dm("scout".into(), None).unwrap()["thread_id"]
+            .as_i64()
+            .unwrap();
+        api.store
+            .lock()
+            .unwrap()
+            .turn_switch_model(dm, "codex", "gpt-6-sol", Some("low"))
+            .unwrap();
+        for _ in 0..500 {
+            pump_pair(&api, &mut home, &mut now);
+            if api
+                .devices_list()
+                .unwrap()
+                .devices
+                .iter()
+                .any(|d| d.key == key && d.agents.iter().any(|a| a.provider == "codex"))
+            {
+                break;
+            }
+        }
+        crate::rt::block_on(api.run_agent(
+            dm,
+            "check it".into(),
+            "claude".into(),
+            Mode::Ask,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("scout".into()),
+            std::sync::Arc::new(|_| true),
+        ))
+        .unwrap();
+        let run = (0..500)
+            .find_map(|_| pump_pair(&api, &mut home, &mut now).into_iter().next())
+            .unwrap();
+        let env = run.envelope.unwrap();
+        assert_eq!(env.route, seq_peer::PilotRoute::Pilot);
+        assert_eq!(
+            (
+                env.provider.as_str(),
+                env.model.as_str(),
+                env.effort.as_deref()
+            ),
+            ("codex", "gpt-6-sol", Some("low")),
+            "the signed envelope ignored the DM pick"
+        );
+        assert_eq!(run.provider, "codex");
     }
 
     /// A thread pinned to Home PC whose turn picks Codex with a model runs Codex with that model on
@@ -12394,6 +13959,143 @@ mod tests {
     }
 
     #[test]
+    fn a_host_ask_reopens_with_its_sender_sequence_even_after_member_frames() {
+        let net = MemNetwork::new();
+        let mut p = paired(&net, None);
+        let key = p.laptop.key();
+        p.laptop.set_runner(true);
+        p.laptop
+            .set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        p.laptop
+            .set_folder(&p.chat(), p.dir.path().into(), p.now)
+            .unwrap();
+        let rid = format!("codex@{}", key.short());
+        p.until("the member offered its agent", |p| {
+            p.home
+                .hosted(&p.chat())
+                .is_some_and(|s| s.roster().agent(&rid).is_some())
+        });
+        let sent = p
+            .home
+            .device_ask(
+                &key.to_hex(),
+                &rid,
+                "ship it",
+                Mode::Auto,
+                None,
+                None,
+                p.now,
+            )
+            .unwrap();
+        let mut old = p.home.dev.device_asks[0].clone();
+        let position = sent["seq"].as_u64().unwrap();
+        assert_ne!(
+            position, old.sequence,
+            "the log counts the member's frames too"
+        );
+        assert_eq!(old.id, format!("{}-{}", p.home.key().short(), old.sequence));
+        restart(&mut p.home, &net, p.now);
+        let restored = &p.home.dev.device_asks[0];
+        assert_eq!(restored.id, old.id);
+        assert_eq!(restored.status, DeviceAskStatus::UnknownAfterRestart);
+        assert!(p.home.dev.runs.is_empty(), "never replay a host ask");
+
+        // Previous builds saved the log position. Only the signed original can repair it.
+        old.sequence = position;
+        p.home
+            .db
+            .write(|tx| tx.put("device_asks", &[&old]))
+            .unwrap();
+        restart(&mut p.home, &net, p.now);
+        assert_eq!(p.home.dev.device_asks[0].id, old.id);
+        assert_ne!(p.home.dev.device_asks[0].sequence, position);
+        old.sequence += 1;
+        p.home
+            .db
+            .write(|tx| tx.put("device_asks", &[&old]))
+            .unwrap();
+        assert!(p
+            .home
+            .load_devices(p.now)
+            .unwrap_err()
+            .contains("invalid record"));
+    }
+
+    #[test]
+    fn a_member_restart_closes_the_host_ask_once_without_replaying_the_prompt() {
+        let net = MemNetwork::new();
+        let mut p = paired(&net, None);
+        let key = p.laptop.key();
+        p.laptop.set_runner(true);
+        p.laptop
+            .set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let chat = p.chat();
+        p.laptop
+            .set_folder(&chat, p.dir.path().into(), p.now)
+            .unwrap();
+        let rid = format!("codex@{}", key.short());
+        p.until("both rosters hold the offer", |p| {
+            p.home
+                .hosted(&chat)
+                .is_some_and(|s| s.roster().agent(&rid).is_some())
+                && p.laptop
+                    .joined_session(&chat)
+                    .and_then(|s| s.roster())
+                    .is_some_and(|r| r.agent(&rid).is_some())
+        });
+        let sent = p
+            .home
+            .device_ask(
+                &key.to_hex(),
+                &rid,
+                "ship it",
+                Mode::Auto,
+                Some((42, "task-42".into())),
+                None,
+                p.now,
+            )
+            .unwrap();
+        let run = sent["run"].as_str().unwrap();
+        p.run(50);
+        assert!(p.laptop.take_runs().iter().any(|r| r.run == run));
+        p.laptop.run_event(
+            &chat,
+            run,
+            AgentEvent::Text {
+                delta: "partial".into(),
+            },
+            p.now,
+        );
+        p.until("stream reached host", |p| {
+            p.home.dev.device_asks[0].status == DeviceAskStatus::Running
+        });
+        restart(&mut p.laptop, &net, p.now);
+        // This pair has no Live event consumer. The host keeps Running until the
+        // bound child store acknowledges the exact terminal receipt.
+        let receipt = |(name, d): &(String, Value)| {
+            name == "peers://device_done" && d["chat_id"] == chat && d["run"] == run
+        };
+        p.until("restart failure reached host", |p| p.eh.iter().any(receipt));
+        let event = &p.eh.iter().find(|e| receipt(e)).unwrap().1;
+        assert_eq!(event["task_id"], "task-42");
+        assert_eq!(event["authoritative"], true);
+        assert_eq!(event["ok"], false);
+        assert_eq!(p.home.dev.device_asks[0].status, DeviceAskStatus::Running);
+        p.home
+            .device_receipt_committed(&chat, run, "task-42", false, true)
+            .unwrap();
+        assert_eq!(p.home.dev.device_asks[0].status, DeviceAskStatus::Failed);
+        p.run(50);
+        assert!(p.laptop.take_runs().is_empty());
+        assert_eq!(
+            p.eh.iter()
+                .filter(|(n, d)| n == "peers://device_done" && d["run"] == run && d["ok"] == false)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn an_ask_of_a_member_offered_agent_delivers_its_result() {
         let mut p = paired(&MemNetwork::new(), None);
         let lk = p.laptop.key().to_hex();
@@ -12808,44 +14510,43 @@ mod tests {
         assert!(p.home.remote_access(&laptop).2.is_empty());
     }
 
-    /// A queued device-mode retry that `retry_device_modes` can never place (here a message id the frame refuses)
-    /// stays past due after every pass: its deadline must not be named, or the pump wakes for nothing until the ask
-    /// ends (review round 2 SHOULD-1). The deadline mirrors the placement's own guards.
+    /// A queued ask sends nothing beside its prompt (the mode and place ride in the signed envelope; there is no side
+    /// frame to send again), so it never names a pump deadline: the pump does not wake for it, sendable or not.
+    /// (Contract change: the device-mode retry this replaced woke the pump every 5 s per queued ask.)
     #[test]
-    fn device_next_deadline_skips_a_mode_retry_that_cannot_be_placed() {
+    fn device_next_deadline_names_nothing_for_a_queued_ask() {
         let net = MemNetwork::new();
         let mut p = asked(&net, None);
         let now = p.now;
         let held_end = p.laptop.dev.held[0].at + seq_peer::codes::DEVICE_TTL_MS;
         let chat = p.chat();
-        p.laptop.dev.device_asks.push(DeviceAskRecord {
-            id: "not a frame id".into(),
-            run: "r1".into(),
-            recipient_key: p.home.key().to_hex(),
-            recipient_name: "Home PC".into(),
-            project: None,
-            chat_id: chat,
-            sequence: 1,
-            thread_id: None,
-            task_id: None,
-            created_at: now - 10_000,
-            status: DeviceAskStatus::Queued,
-            note: None,
-            mode: Mode::Ask,
-            last_mode_at: now - 10_000,
-            model: None,
-            effort: None,
-            place: Default::default(),
-        });
-        p.laptop.retry_device_modes(now);
+        for id in ["not a frame id", "m1"] {
+            p.laptop.dev.device_asks.push(DeviceAskRecord {
+                id: id.into(),
+                run: "r1".into(),
+                recipient_key: p.home.key().to_hex(),
+                recipient_name: "Home PC".into(),
+                project: None,
+                chat_id: chat.clone(),
+                sequence: 1,
+                thread_id: None,
+                task_id: None,
+                created_at: now - 10_000,
+                status: DeviceAskStatus::Queued,
+                note: None,
+                mode: Mode::Ask,
+                model: None,
+                effort: None,
+                place: Default::default(),
+            });
+        }
         assert_eq!(p.laptop.device_next_deadline(now), Some(held_end));
     }
 
     /// The pump's device deadline covers what only a later pass ends: a held pairing confirm, an asked
-    /// pairing's wait, a parted computer's grace, a queued device-mode retry and a terminal receipt still
-    /// owed. Before `device_next_deadline` none of these woke the pump (review MUST5).
+    /// pairing's wait, a parted computer's grace and a terminal receipt still owed (a queued ask adds none). Before `device_next_deadline` none of these woke the pump (review MUST5).
     #[test]
-    fn device_next_deadline_covers_held_asked_parted_mode_retry_and_terminal() {
+    fn device_next_deadline_covers_held_asked_parted_and_terminal() {
         let net = MemNetwork::new();
         let mut p = asked(&net, None);
         let now = p.now;
@@ -12870,12 +14571,12 @@ mod tests {
         p.laptop.dev.parted.push((p.home.key(), now + 7_000));
         assert_eq!(p.laptop.device_next_deadline(now), Some(now + 7_000));
 
-        // A queued device-mode retry to an online computer refires every DEVICE_MODE_RETRY_MS. The ask goes to a
-        // linked computer, as every real one does (`device_ask_placed` refuses an unlinked one): until the laptop's
-        // own yes, home is not linked here, and a retry no pass can place names no deadline.
+        // A queued ask to a linked, online computer sends nothing beside its prompt, so it adds no deadline (contract
+        // change: no device-mode retry; the mode and place ride in the prompt's signed envelope).
         let home = p.home.key().to_hex();
         p.laptop.confirm_pairing(&home, true, now).unwrap();
         assert!(p.laptop.social.device_ask_sendable(&p.home.key(), "m1"));
+        let before = p.laptop.device_next_deadline(now);
         let chat = p.chat();
         p.laptop.dev.device_asks.push(DeviceAskRecord {
             id: "m1".into(),
@@ -12891,15 +14592,11 @@ mod tests {
             status: DeviceAskStatus::Queued,
             note: None,
             mode: Mode::Ask,
-            last_mode_at: now,
             model: None,
             effort: None,
             place: Default::default(),
         });
-        assert_eq!(
-            p.laptop.device_next_deadline(now),
-            Some(now + DEVICE_MODE_RETRY_MS)
-        );
+        assert_eq!(p.laptop.device_next_deadline(now), before);
 
         // A terminal receipt still owed wakes at its retry instant.
         p.laptop.dev.runs.insert(
@@ -12927,6 +14624,904 @@ mod tests {
         assert!(
             d > now && d <= now + 600,
             "the terminal retry deadline is ~now+500ms, got {d}"
+        );
+    }
+
+    fn pilot_prompt_for(
+        chat: &str,
+        message_id: &str,
+        from_key: KeyId,
+        envelope: Option<seq_peer::SignedPilotEnvelope>,
+    ) -> seq_peer::prompt::PeerPrompt {
+        seq_peer::prompt::PeerPrompt {
+            chat_id: chat.into(),
+            message_id: message_id.into(),
+            agent: "claude".into(),
+            from: "bo".into(),
+            from_name: "Bo".into(),
+            from_key,
+            billed_to: "rae".into(),
+            text: "check the build".into(),
+            hops: 0,
+            own: false,
+            chain: vec!["bo".into()],
+            origin_unknown: false,
+            root_run: String::new(),
+            settings: seq_peer::prompt::RunSettings {
+                mode: Mode::Auto,
+                model: None,
+                effort: None,
+            },
+            pilot_envelope: envelope,
+        }
+    }
+
+    fn sample_pilot_envelope(
+        chat: &str,
+        message_id: &str,
+        target_key: KeyId,
+        pilot_id: Option<String>,
+    ) -> seq_peer::PilotEnvelope {
+        seq_peer::PilotEnvelope {
+            chat_id: chat.into(),
+            message_id: message_id.into(),
+            target_key,
+            route: seq_peer::PilotRoute::Pilot,
+            pilot_id,
+            name: "Scout".into(),
+            instructions: "Check tests first.".into(),
+            provider: "claude".into(),
+            model: "claude-sonnet-4-6".into(),
+            effort: Some("high".into()),
+            mode: Mode::Ask,
+            allowed_tools: None,
+            skills: vec![],
+            memory_slice: vec![],
+            origin_thread: None,
+            origin_thread_uid: None,
+            origin_title: None,
+            work_folder: None,
+        }
+    }
+
+    /// Fail-closed shell gate: a tampered signature or modified body on `SignedPilotEnvelope` is refused by
+    /// `device_place` and dropped by `queue_runs` (one path for host and member) — never queued to run.
+    #[test]
+    fn signed_pilot_envelope_tampered_sig_never_runs() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let chat = p.chat();
+        let (lk, hk) = (p.laptop.key(), p.home.key());
+        let pilot_id =
+            sequence_core::ids::deterministic_v7(1_700_000_000_000, "pilot", "scout").to_string();
+        let env = sample_pilot_envelope(&chat, "m-tamper", hk, Some(pilot_id.clone()));
+        let valid = seq_peer::SignedPilotEnvelope::seal(p.laptop.identity(), &env).unwrap();
+
+        // Tampered signature hex byte.
+        let mut bad_sig = valid.clone();
+        let flipped = if bad_sig.sig.starts_with('0') {
+            '1'
+        } else {
+            '0'
+        };
+        bad_sig.sig.replace_range(0..1, &flipped.to_string());
+        let mut prompt = pilot_prompt_for(&chat, "m-tamper", lk, Some(bad_sig));
+        assert!(
+            p.home.device_place(&mut prompt).is_none(),
+            "tampered signature must fail device_place"
+        );
+        p.home.queue_runs(vec![prompt.clone()]);
+        p.home.queue_runs(vec![prompt]);
+        assert!(
+            p.home.take_runs().is_empty(),
+            "tampered signature must never queue a run"
+        );
+
+        // Tampered body with original signature.
+        let mut bad_body = valid.clone();
+        bad_body.body = bad_body.body.replace("\"ask\"", "\"skip\"");
+        assert_ne!(bad_body.body, valid.body, "control: body was mutated");
+        let mut prompt = pilot_prompt_for(&chat, "m-tamper", lk, Some(bad_body));
+        assert!(
+            p.home.device_place(&mut prompt).is_none(),
+            "tampered body must fail device_place"
+        );
+        p.home.queue_runs(vec![prompt.clone()]);
+        p.home.queue_runs(vec![prompt]);
+        assert!(
+            p.home.take_runs().is_empty(),
+            "tampered body must never queue a run"
+        );
+
+        // Control: the untampered signed envelope passes and reaches runner::plan with pilot_id.
+        let prompt = pilot_prompt_for(&chat, "m-tamper", lk, Some(valid));
+        p.home.queue_runs(vec![prompt]);
+        let runs = p.home.take_runs();
+        assert_eq!(runs.len(), 1, "control: valid signed envelope queues a run");
+        let plan = super::super::runner::plan(&runs[0], None).unwrap();
+        assert_eq!(plan.teammate.as_deref(), Some(pilot_id.as_str()));
+        assert_eq!(plan.mode, Mode::Ask);
+    }
+
+    /// Fail-closed shell gate: a validly signed `SignedPilotEnvelope` addressed to another computer (`target_key`)
+    /// is refused by `device_place` and dropped by `queue_runs` (one path for host and member) — never queued to run.
+    #[test]
+    fn signed_pilot_envelope_cross_target_never_runs() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let chat = p.chat();
+        let (lk, hk) = (p.laptop.key(), p.home.key());
+        let other = seq_peer::id::Identity::from_seed(&[77; 32]).key();
+        assert_ne!(other, hk);
+        let pilot_id =
+            sequence_core::ids::deterministic_v7(1_700_000_000_000, "pilot", "cross").to_string();
+
+        let wrong_target = sample_pilot_envelope(&chat, "m-cross", other, Some(pilot_id.clone()));
+        let signed =
+            seq_peer::SignedPilotEnvelope::seal(p.laptop.identity(), &wrong_target).unwrap();
+        let mut prompt = pilot_prompt_for(&chat, "m-cross", lk, Some(signed));
+        assert!(
+            p.home.device_place(&mut prompt).is_none(),
+            "envelope targeted at another machine must fail device_place"
+        );
+        p.home.queue_runs(vec![prompt.clone()]);
+        p.home.queue_runs(vec![prompt]);
+        assert!(
+            p.home.take_runs().is_empty(),
+            "cross-target envelope must never queue a run"
+        );
+
+        // Control: sealing the same envelope for `home` passes.
+        let right_target = sample_pilot_envelope(&chat, "m-cross", hk, Some(pilot_id));
+        let signed =
+            seq_peer::SignedPilotEnvelope::seal(p.laptop.identity(), &right_target).unwrap();
+        p.home
+            .queue_runs(vec![pilot_prompt_for(&chat, "m-cross", lk, Some(signed))]);
+        assert_eq!(p.home.take_runs().len(), 1, "control: right target queues");
+    }
+
+    /// Fail-closed shell gate: a `PilotRoute::Pilot` envelope whose `pilot_id` is stripped (`None`) or not a canonical
+    /// UUIDv7 is refused even with a valid ed25519 signature — both on the receiver (`device_place` / `queue_runs`)
+    /// and on the sender (`device_ask_routed`).
+    #[test]
+    fn signed_pilot_envelope_stripped_pilot_id_never_runs() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let chat = p.chat();
+        let (lk, hk) = (p.laptop.key(), p.home.key());
+
+        // Stripped pilot_id (`None`) on Pilot route, validly signed over the raw JSON body.
+        let stripped = sample_pilot_envelope(&chat, "m-strip", hk, None);
+        let body = serde_json::to_string(&stripped).unwrap();
+        let signed = seq_peer::SignedPilotEnvelope::sign_body(p.laptop.identity(), body).unwrap();
+        let mut prompt = pilot_prompt_for(&chat, "m-strip", lk, Some(signed));
+        assert!(
+            p.home.device_place(&mut prompt).is_none(),
+            "Pilot route with stripped pilot_id must fail device_place"
+        );
+        p.home.queue_runs(vec![prompt.clone()]);
+        p.home.queue_runs(vec![prompt]);
+        assert!(
+            p.home.take_runs().is_empty(),
+            "stripped pilot_id must never queue a run"
+        );
+
+        // Non-UUIDv7 pilot_id on Pilot route, validly signed over the raw JSON body.
+        let legacy = sample_pilot_envelope(&chat, "m-slug", hk, Some("scout-slug".into()));
+        let body = serde_json::to_string(&legacy).unwrap();
+        let signed = seq_peer::SignedPilotEnvelope::sign_body(p.laptop.identity(), body).unwrap();
+        let mut prompt = pilot_prompt_for(&chat, "m-slug", lk, Some(signed));
+        assert!(
+            p.home.device_place(&mut prompt).is_none(),
+            "Pilot route with non-UUIDv7 pilot_id must fail device_place"
+        );
+        p.home.queue_runs(vec![prompt.clone()]);
+        p.home.queue_runs(vec![prompt]);
+        assert!(
+            p.home.take_runs().is_empty(),
+            "non-UUIDv7 pilot_id must never queue a run"
+        );
+
+        // Sender-side refusal: `device_ask_routed` rejects a Pilot with an empty/stripped id before sending.
+        let bad_pilot = DevicePilot {
+            id: String::new(),
+            name: "Scout".into(),
+            instructions: "Check tests first.".into(),
+            skills: vec![],
+            allowed_tools: None,
+            ..Default::default()
+        };
+        let err = p.laptop.device_ask_routed(
+            &hk.to_hex(),
+            "claude",
+            "check the build",
+            Mode::Ask,
+            None,
+            None,
+            None,
+            DevicePlace::default(),
+            DeviceTarget::Pilot(&bad_pilot),
+            p.now,
+        );
+        assert!(err.is_err(), "sender must refuse a stripped pilot_id");
+        for _ in 0..30 {
+            p.now += 20;
+            p.laptop.pump(p.now).unwrap();
+            p.home.pump(p.now).unwrap();
+        }
+        assert!(
+            p.home.take_runs().is_empty(),
+            "refused ask never reaches the runner"
+        );
+
+        // Control: a canonical UUIDv7 pilot_id on Pilot route passes end-to-end.
+        let pilot_id =
+            sequence_core::ids::deterministic_v7(1_700_000_000_000, "pilot", "valid").to_string();
+        let good = sample_pilot_envelope(&chat, "m-good", hk, Some(pilot_id.clone()));
+        let signed = seq_peer::SignedPilotEnvelope::seal(p.laptop.identity(), &good).unwrap();
+        p.home
+            .queue_runs(vec![pilot_prompt_for(&chat, "m-good", lk, Some(signed))]);
+        let runs = p.home.take_runs();
+        assert_eq!(runs.len(), 1, "control: valid UUIDv7 pilot_id queues");
+        assert_eq!(
+            runs[0]
+                .envelope
+                .as_ref()
+                .and_then(|e| e.pilot_id.as_deref()),
+            Some(pilot_id.as_str())
+        );
+    }
+
+    /// `queue_runs` is one path for the host and a member (`RemotePilot`): which session a prompt's chat lives in
+    /// decides the roster and the card it opens, never a flag the caller carries. A run saved before the chat moved
+    /// (or a caller that names the wrong side) still runs, on whichever side holds the chat now.
+    #[test]
+    fn queue_runs_host_and_member_run_through_one_path() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let chat = p.chat();
+        let (lk, hk) = (p.laptop.key(), p.home.key());
+        assert!(p.home.hosted(&chat).is_some(), "home hosts the link's chat");
+        assert!(
+            p.laptop.joined_session(&chat).is_some(),
+            "the laptop is a member"
+        );
+        let pilot_id =
+            sequence_core::ids::deterministic_v7(1_700_000_000_000, "pilot", "sym").to_string();
+
+        // Laptop -> home (member asks the host): the host takes it on its own roster.
+        let env = sample_pilot_envelope(&chat, "m-sym-1", hk, Some(pilot_id.clone()));
+        let signed = seq_peer::SignedPilotEnvelope::seal(p.laptop.identity(), &env).unwrap();
+        p.home
+            .queue_runs(vec![pilot_prompt_for(&chat, "m-sym-1", lk, Some(signed))]);
+        let runs = p.home.take_runs();
+        assert_eq!(runs.len(), 1, "the host runs the member's ask");
+        assert!(runs[0].hosted, "a run in a chat hosted here is the host's");
+        assert_eq!(runs[0].provider, "claude");
+
+        // Home -> laptop (host asks a member): the member takes it the same way, on its copy of the roster, in the
+        // work folder its own person chose there.
+        let laptop_dir = tempfile::tempdir().unwrap();
+        p.laptop
+            .choose_device_folder(laptop_dir.path().to_path_buf(), p.now)
+            .unwrap();
+        let env = sample_pilot_envelope(&chat, "m-sym-2", lk, Some(pilot_id.clone()));
+        let signed = seq_peer::SignedPilotEnvelope::seal(p.home.identity(), &env).unwrap();
+        p.laptop
+            .queue_runs(vec![pilot_prompt_for(&chat, "m-sym-2", hk, Some(signed))]);
+        let runs = p.laptop.take_runs();
+        assert_eq!(runs.len(), 1, "the member runs the host's ask");
+        assert!(
+            !runs[0].hosted,
+            "a run in a chat joined here is the member's"
+        );
+        assert_eq!(runs[0].provider, "claude");
+        assert_eq!(
+            runs[0]
+                .envelope
+                .as_ref()
+                .and_then(|e| e.pilot_id.as_deref()),
+            Some(pilot_id.as_str())
+        );
+    }
+
+    /// Where an ask runs (its thread, title and folder) rides only in the signed envelope with its prompt. Two asks
+    /// interleaved with side frames that arrive out of order (the old `DeviceAsk` place, sent after the prompt) never
+    /// move a run: A's prompt arrives before any frame for it, and a stale frame naming another thread for B arrives
+    /// before B's prompt. Each runs where its own envelope says.
+    #[test]
+    fn interleaved_asks_run_where_their_envelopes_say_never_where_a_side_frame_says() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let chat = p.chat();
+        let (lk, hk) = (p.laptop.key(), p.home.key());
+        let side = |p: &mut Pair, id: &str, thread: &str, title: &str| {
+            let raw = serde_json::to_vec(&seq_peer::social::SocialFrame::DeviceAsk {
+                message_id: id.into(),
+                mode: Mode::Skip,
+                model: Some("stale-model".into()),
+                effort: None,
+                place: DevicePlace {
+                    thread: Some(thread.into()),
+                    title: Some(title.into()),
+                    folder: None,
+                },
+            })
+            .unwrap();
+            p.home.social.handle(lk, &raw, p.now);
+            p.now += 20;
+            p.home.pump(p.now).unwrap();
+        };
+        let ask = |p: &Pair, id: &str, thread: &str, title: &str| {
+            let env = seq_peer::PilotEnvelope {
+                route: seq_peer::PilotRoute::Machine,
+                pilot_id: None,
+                origin_thread_uid: Some(thread.into()),
+                origin_title: Some(title.into()),
+                ..sample_pilot_envelope(&chat, id, hk, None)
+            };
+            let signed = seq_peer::SignedPilotEnvelope::seal(p.laptop.identity(), &env).unwrap();
+            pilot_prompt_for(&chat, id, lk, Some(signed))
+        };
+        // B's stale frame lands first, naming another thread; A's prompt arrives before any frame for A.
+        side(&mut p, "m-race-b", "ab12-stale", "Stale");
+        let a = ask(&p, "m-race-a", "ab12-ta", "Alpha");
+        p.home.queue_runs(vec![a]);
+        // A's own frame arrives late, after its run was queued; then B's prompt.
+        side(&mut p, "m-race-a", "ab12-late", "Late");
+        let b = ask(&p, "m-race-b", "ab12-tb", "Beta");
+        p.home.queue_runs(vec![b]);
+        let runs = p.home.take_runs();
+        let at = |id: &str| {
+            let r = (runs.iter().find(|r| r.prompt.message_id == id)).expect(id);
+            (
+                r.place.thread.clone(),
+                r.place.title.clone(),
+                r.prompt.settings.mode,
+            )
+        };
+        assert_eq!(
+            at("m-race-a"),
+            (Some("ab12-ta".into()), Some("Alpha".into()), Mode::Ask),
+            "A runs in its own thread though its prompt beat any frame"
+        );
+        assert_eq!(
+            at("m-race-b"),
+            (Some("ab12-tb".into()), Some("Beta".into()), Mode::Ask),
+            "B runs where its envelope says, not where a stale frame said"
+        );
+    }
+
+    /// A Pilot run queued on home from the laptop: its run id and the Pilot's id.
+    fn queued_pilot_run(p: &mut Pair, msg: &str) -> (String, String) {
+        let chat = p.chat();
+        let (lk, hk) = (p.laptop.key(), p.home.key());
+        let pilot_id =
+            sequence_core::ids::deterministic_v7(1_700_000_000_000, "pilot", msg).to_string();
+        let env = sample_pilot_envelope(&chat, msg, hk, Some(pilot_id.clone()));
+        let signed = seq_peer::SignedPilotEnvelope::seal(p.laptop.identity(), &env).unwrap();
+        p.home
+            .queue_runs(vec![pilot_prompt_for(&chat, msg, lk, Some(signed))]);
+        let runs = p.home.take_runs();
+        assert_eq!(runs.len(), 1, "the Pilot run queued");
+        (runs[0].run.clone(), pilot_id)
+    }
+
+    /// What the laptop last heard of home's live Pilot runs, as `(pilot, status)`.
+    fn heard(p: &Pair) -> Vec<(String, seq_peer::RunPresenceStatus)> {
+        let home = p.home.presence_device_id();
+        (p.laptop.live_runs_of(&home).into_iter())
+            .map(|r| (r.pilot_id, r.status))
+            .collect()
+    }
+
+    /// A Pilot run's presence follows the run: working, needs you while an approval waits, working again once it is
+    /// answered, then idle (or failed) once when it ends, and then it leaves the heartbeat. Before, every run said
+    /// working forever and the list only grew.
+    #[test]
+    fn presence_follows_a_pilot_run_to_its_end_and_then_leaves() {
+        use seq_peer::RunPresenceStatus as S;
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let chat = p.chat();
+        let (run, pilot) = queued_pilot_run(&mut p, "m-pres-1");
+        p.until("working is heard", |p| {
+            heard(p) == vec![(pilot.clone(), S::Working)]
+        });
+        let ask = AgentEvent::Approval {
+            id: "ap1".into(),
+            label: "run the tests".into(),
+            tool: "Bash".into(),
+            input: Value::Null,
+        };
+        p.home.run_event(&chat, &run, ask, p.now);
+        p.until("needs you is heard", |p| {
+            heard(p) == vec![(pilot.clone(), S::NeedsYou)]
+        });
+        let answered = AgentEvent::ApprovalResolved {
+            id: "ap1".into(),
+            decision: sequence_core::approval::Decision::Allow,
+        };
+        p.home.run_event(&chat, &run, answered, p.now);
+        p.until("working again", |p| {
+            heard(p) == vec![(pilot.clone(), S::Working)]
+        });
+        p.home.run_done(&chat, &run, p.now);
+        p.until("idle is heard once", |p| {
+            heard(p) == vec![(pilot.clone(), S::Idle)]
+        });
+        p.until("then it leaves", |p| heard(p).is_empty());
+
+        let (run, pilot) = queued_pilot_run(&mut p, "m-pres-2");
+        p.until("the next run works", |p| {
+            heard(p) == vec![(pilot.clone(), S::Working)]
+        });
+        p.home.fail_run(&chat, &run, "the agent stopped", p.now);
+        p.until("failed is heard", |p| {
+            heard(p) == vec![(pilot.clone(), S::Failed)]
+        });
+        p.until("and it leaves too", |p| heard(p).is_empty());
+    }
+
+    /// More finished runs than one heartbeat may carry never stop presence: what ended is told once and dropped.
+    #[test]
+    fn presence_keeps_going_past_the_heartbeats_cap_of_runs() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let chat = p.chat();
+        for i in 0..=seq_peer::pilot::MAX_PRESENCE_ACTIVE_RUNS {
+            let (run, _) = queued_pilot_run(&mut p, &format!("m-cap-{i}"));
+            p.home.run_done(&chat, &run, p.now);
+        }
+        let (_, last) = queued_pilot_run(&mut p, "m-cap-last");
+        p.until("the newest run is still heard", |p| {
+            heard(p) == vec![(last.clone(), seq_peer::RunPresenceStatus::Working)]
+        });
+    }
+
+    /// Presence is taken only from a linked computer, about itself: the heartbeat's `device_id` must be the sealed
+    /// sender's own key. A linked computer cannot speak for another, and a key that is not linked is not heard.
+    #[test]
+    fn presence_is_heard_only_from_a_linked_computer_about_itself() {
+        let net = MemNetwork::new();
+        let mut p = paired(&net, Some(Mode::Auto));
+        let mut eve = machine(&net, "Eve");
+        let (hk, lk) = (p.home.key(), p.laptop.key());
+        let beat = |device: &str, pilot: &str| -> Vec<u8> {
+            seq_peer::PresenceEvent {
+                device_id: device.into(),
+                capabilities: vec![],
+                active_runs: vec![seq_peer::LiveRunPresence {
+                    pilot_id: pilot.into(),
+                    room_id: "room".into(),
+                    status: seq_peer::RunPresenceStatus::Working,
+                    step: None,
+                }],
+            }
+            .encode_wire()
+            .unwrap()
+        };
+        let eve_hex = eve.presence_device_id();
+        let pump_all = |p: &mut Pair, eve: &mut Machine| {
+            for _ in 0..20 {
+                p.run(1);
+                eve.pump(p.now).unwrap();
+            }
+        };
+        eve.go_online().unwrap();
+        // The laptop speaks for Eve, and Eve (not linked) speaks for the laptop and for herself.
+        p.laptop
+            .send_presence_raw(hk, beat(&eve_hex, "spoofed-by-laptop"));
+        eve.send_presence_raw(hk, beat(&lk.to_hex(), "spoofed-by-eve"));
+        eve.send_presence_raw(hk, beat(&eve_hex, "eve-herself"));
+        pump_all(&mut p, &mut eve);
+        // Control: the laptop about itself is heard.
+        p.laptop.send_presence_raw(hk, beat(&lk.to_hex(), "honest"));
+        p.until("the laptop's own heartbeat is heard", |p| {
+            p.home
+                .live_runs_of(&lk.to_hex())
+                .iter()
+                .any(|r| r.pilot_id == "honest")
+        });
+        pump_all(&mut p, &mut eve);
+        let laptop_runs = p.home.live_runs_of(&lk.to_hex());
+        assert!(
+            laptop_runs.iter().all(|r| r.pilot_id == "honest"),
+            "Eve never writes the laptop's runs: {laptop_runs:?}"
+        );
+        assert!(
+            p.home.live_runs_of(&eve_hex).is_empty(),
+            "nobody writes Eve's: not the laptop, not an unlinked Eve"
+        );
+        // Unlinking forgets what the computer said.
+        p.home.unlink(&lk.to_hex(), p.now).unwrap();
+        assert!(p.home.live_runs_of(&lk.to_hex()).is_empty());
+    }
+
+    /// A computer's heartbeat tells its linked computers what it can run (the agent CLIs it offers), so an ask for a
+    /// provider it does not run is refused before anything is sent (`route_to_target`). Taken only from that
+    /// computer about itself, and forgotten when the link ends.
+    #[test]
+    fn a_heartbeat_carries_what_the_computer_can_run() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let hk = p.home.key();
+        p.home.set_device_agents(vec![(
+            "claude".into(),
+            "Claude Code".into(),
+            "claude".into(),
+        )]);
+        p.until("the laptop knows what home runs", |p| {
+            p.laptop.dev.peer_capabilities.contains_key(&hk)
+        });
+        let caps = p.laptop.dev.peer_capabilities[&hk].clone();
+        assert!(caps.is_advertised());
+        assert_eq!(caps.installed_providers, vec!["claude".to_string()]);
+        assert_eq!(caps.os, std::env::consts::OS);
+        assert!(route_to_target(&caps, "claude").is_ok());
+        assert_eq!(
+            route_to_target(&caps, "codex").unwrap_err(),
+            AutoRouteError::NoCapableMachine {
+                provider: "codex".into()
+            }
+        );
+        // A computer that offers nothing says so: no provider runs there.
+        p.home.set_device_agents(vec![]);
+        p.until("the laptop hears home runs nothing now", |p| {
+            p.laptop.dev.peer_capabilities[&hk]
+                .installed_providers
+                .is_empty()
+        });
+        p.laptop.unlink(&hk.to_hex(), p.now).unwrap();
+        assert!(!p.laptop.dev.peer_capabilities.contains_key(&hk));
+    }
+
+    /// Auto-route picks among this computer and the linked computers that told what they run: only one that runs the
+    /// provider, the less loaded first (a Pilot run working here counts), and none at all fails closed.
+    #[test]
+    fn auto_route_picks_from_what_the_computers_said_they_run() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let lk = p.laptop.key();
+        let agent = |id: &str| (id.to_string(), id.to_string(), id.to_string());
+        p.home.set_device_agents(vec![agent("claude")]);
+        p.laptop
+            .set_device_agents(vec![agent("claude"), agent("codex")]);
+        p.until("home knows what the laptop runs", |p| {
+            p.home.dev.peer_capabilities.contains_key(&lk)
+        });
+        let req = |provider: &str| AutoRouteRequest {
+            provider: provider.into(),
+            repo: None,
+            min_ram_mb: None,
+        };
+        let codex = p.home.auto_route(&req("codex")).unwrap();
+        assert_eq!(
+            (codex.key.as_str(), codex.is_local),
+            (lk.to_hex().as_str(), false)
+        );
+        assert_eq!(
+            p.home.auto_route(&req("gemini")).unwrap_err(),
+            AutoRouteError::NoCapableMachine {
+                provider: "gemini".into()
+            }
+        );
+        // A Pilot run working here makes this computer the more loaded one: claude goes to the laptop.
+        queued_pilot_run(&mut p, "m-route-1");
+        let claude = p.home.auto_route(&req("claude")).unwrap();
+        assert_eq!(claude.key, lk.to_hex(), "{claude:?}");
+        // Once the laptop's link ends, only this computer is left.
+        p.home.unlink(&lk.to_hex(), p.now).unwrap();
+        let alone = p.home.auto_route(&req("claude")).unwrap();
+        assert!(alone.is_local, "{alone:?}");
+        assert!(p.home.auto_route(&req("codex")).is_err());
+    }
+
+    /// Where a Pilot is working right now, on every computer: this one's own runs and what linked computers said.
+    #[test]
+    fn a_pilots_live_runs_are_listed_across_computers() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let (_, pilot) = queued_pilot_run(&mut p, "m-where-1");
+        let home = p.home.presence_device_id();
+        p.until("the laptop hears it", |p| {
+            !p.laptop.live_runs_of(&home).is_empty()
+        });
+        let there = p.laptop.live_runs_of_pilot(&pilot);
+        assert_eq!(there.len(), 1, "{there:?}");
+        assert_eq!(there[0].0, home);
+        assert_eq!(there[0].1.status, seq_peer::RunPresenceStatus::Working);
+        let here = p.home.live_runs_of_pilot(&pilot);
+        assert_eq!(here.len(), 1, "{here:?}");
+        assert_eq!(here[0].0, home, "this computer's own run, under its own id");
+        assert!(p
+            .laptop
+            .live_runs_of_pilot("0193a8b2-0000-7000-8000-00000000ffff")
+            .is_empty());
+    }
+
+    #[test]
+    fn ask_envelope_populates_bounded_memory_slice_and_origin_thread_round_trip() {
+        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let hk = p.home.key();
+        let store = sequence_core::Store::memory_db().unwrap();
+        let pilot_uid =
+            sequence_core::ids::deterministic_v7(1_700_000_000_000, "pilot", "scout-mem")
+                .to_string();
+        let mut mate = sequence_core::teammates::validate(
+            &sequence_core::teammates::Draft {
+                name: "Scout".into(),
+                role: "architecture".into(),
+                color: "#0A84FF".into(),
+                agent: "claude".into(),
+                ..Default::default()
+            },
+            None,
+            &[],
+        )
+        .unwrap();
+        mate.pilot_uid = Some(pilot_uid.clone());
+        mate.pilot.instructions = Some("Audit contract drift.".into());
+        store.put_teammate(&mate).unwrap();
+        store
+            .mate_remember(
+                &mate.id,
+                sequence_core::matememory::GLOBAL,
+                "Prefer concise file and line citations.",
+                None,
+            )
+            .unwrap();
+        let proj_scope = sequence_core::matememory::project_scope(Some("/work/nova")).unwrap();
+        store
+            .mate_remember(
+                &mate.id,
+                &proj_scope,
+                "Check CORE-API.md before changing JSON shapes.",
+                None,
+            )
+            .unwrap();
+
+        let dp = DevicePilot::from_teammate_and_store(&store, &mate, Some("/work/nova"), Some(42));
+        assert_eq!(dp.memory_slice.len(), 2);
+        assert_eq!(dp.origin_thread, Some(42));
+
+        let sent = p
+            .laptop
+            .device_ask_routed(
+                &hk.to_hex(),
+                "claude",
+                "audit the latest diff",
+                Mode::Auto,
+                Some((42, "task-42".into())),
+                Some("/work/nova".into()),
+                None,
+                DevicePlace::default(),
+                DeviceTarget::Pilot(&dp),
+                p.now,
+            )
+            .expect("device_ask_routed succeeds with populated memory_slice and origin_thread");
+        assert_eq!(sent["status"], "queued");
+
+        for _ in 0..40 {
+            p.now += 20;
+            p.laptop.pump(p.now).unwrap();
+            p.home.pump(p.now).unwrap();
+        }
+        let runs = p.home.take_runs();
+        assert_eq!(runs.len(), 1);
+        let env = runs[0].envelope.as_ref().expect("verified PilotEnvelope");
+        assert_eq!(env.pilot_id.as_deref(), Some(pilot_uid.as_str()));
+        assert_eq!(env.origin_thread, Some(42));
+        assert_eq!(env.memory_slice.len(), 2);
+        assert!(env
+            .memory_slice
+            .iter()
+            .any(|m| m.body.contains("Prefer concise file and line citations.")));
+        assert!(env
+            .memory_slice
+            .iter()
+            .any(|m| m.body.contains("Check CORE-API.md")));
+    }
+
+    #[test]
+    fn auto_route_selects_by_provider_repo_slots_ram_and_refuses_missing_cli() {
+        let caps = |provs: &[&str], acp: &[&str], repos: &[&str], ram: u64| {
+            seq_clis::MachineCapabilities::from_parts(
+                provs.iter().copied(),
+                acp.iter().copied(),
+                repos.iter().copied(),
+                ram,
+            )
+        };
+        let mac = MachineCandidate {
+            key: "local".into(),
+            name: "MacBook".into(),
+            is_local: true,
+            online: true,
+            capabilities: caps(&["claude"], &[], &["/Users/dev/other"], 8192),
+            active_slots: 1,
+        };
+        let linux = MachineCandidate {
+            key: "11".repeat(32),
+            name: "linux-01".into(),
+            is_local: false,
+            online: true,
+            capabilities: caps(&["claude", "codex"], &["gemini"], &["/work/nova"], 32768),
+            active_slots: 0,
+        };
+        let offline_box = MachineCandidate {
+            key: "22".repeat(32),
+            name: "gpu-offline".into(),
+            is_local: false,
+            online: false,
+            capabilities: caps(&["claude", "codex"], &[], &["/work/nova"], 65536),
+            active_slots: 0,
+        };
+
+        // 1. Repo match + provider match picks linux-01 over local MacBook and ignores offline box.
+        let choice = select_target_machine(
+            &AutoRouteRequest {
+                provider: "claude".into(),
+                repo: Some("/work/nova".into()),
+                min_ram_mb: None,
+            },
+            &[mac.clone(), linux.clone(), offline_box.clone()],
+        )
+        .unwrap();
+        assert_eq!(choice.name, "linux-01");
+        assert!(choice.repo_matched);
+
+        // 2. ACP agent match works too.
+        let acp_choice = select_target_machine(
+            &AutoRouteRequest {
+                provider: "gemini".into(),
+                repo: None,
+                min_ram_mb: None,
+            },
+            &[mac.clone(), linux.clone()],
+        )
+        .unwrap();
+        assert_eq!(acp_choice.name, "linux-01");
+
+        // 3. Slot load and RAM tie-breaking (fewer active_slots wins; on equal slots, higher RAM wins;
+        //    on equal RAM and slots, local wins).
+        let busy_high_ram = MachineCandidate {
+            key: "33".repeat(32),
+            name: "busy-big".into(),
+            is_local: false,
+            online: true,
+            capabilities: caps(&["claude"], &[], &["/work/nova"], 65536),
+            active_slots: 2,
+        };
+        let idle_low_ram = MachineCandidate {
+            key: "44".repeat(32),
+            name: "idle-small".into(),
+            is_local: false,
+            online: true,
+            capabilities: caps(&["claude"], &[], &["/work/nova"], 4096),
+            active_slots: 0,
+        };
+        let slot_win = select_target_machine(
+            &AutoRouteRequest {
+                provider: "claude".into(),
+                repo: Some("/work/nova".into()),
+                min_ram_mb: None,
+            },
+            &[busy_high_ram, idle_low_ram.clone()],
+        )
+        .unwrap();
+        assert_eq!(slot_win.name, "idle-small");
+
+        let local_tie = MachineCandidate {
+            key: "local".into(),
+            name: "This Mac".into(),
+            is_local: true,
+            online: true,
+            capabilities: caps(&["claude"], &[], &["/work/nova"], 4096),
+            active_slots: 0,
+        };
+        let tie_win = select_target_machine(
+            &AutoRouteRequest {
+                provider: "claude".into(),
+                repo: Some("/work/nova".into()),
+                min_ram_mb: None,
+            },
+            &[idle_low_ram, local_tie],
+        )
+        .unwrap();
+        assert!(tie_win.is_local);
+
+        // 4. Fail closed if no online machine has the required CLI.
+        let err = select_target_machine(
+            &AutoRouteRequest {
+                provider: "opencode".into(),
+                repo: Some("/work/nova".into()),
+                min_ram_mb: None,
+            },
+            &[mac, linux, offline_box],
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            AutoRouteError::NoCapableMachine {
+                provider: "opencode".into()
+            }
+        );
+    }
+
+    #[test]
+    fn sending_work_is_refused_when_capabilities_lack_the_provider_or_are_unknown() {
+        let codex = seq_clis::MachineCapabilities::from_parts(
+            ["codex"],
+            std::iter::empty::<&str>(),
+            ["/work/nova"],
+            2048,
+        );
+        assert_eq!(
+            route_to_target(&codex, "claude").unwrap_err(),
+            AutoRouteError::NoCapableMachine {
+                provider: "claude".into()
+            }
+        );
+        assert_eq!(
+            route_to_target(&seq_clis::MachineCapabilities::unknown(), "claude").unwrap_err(),
+            AutoRouteError::UnknownCapabilities {
+                provider: "claude".into()
+            }
+        );
+        assert!(route_to_target(&codex, "codex").is_ok());
+        let only_unknown = MachineCandidate {
+            key: "local".into(),
+            name: "This Mac".into(),
+            is_local: true,
+            online: true,
+            capabilities: seq_clis::MachineCapabilities::unknown(),
+            active_slots: 0,
+        };
+        assert_eq!(
+            select_target_machine(
+                &AutoRouteRequest {
+                    provider: "claude".into(),
+                    repo: None,
+                    min_ram_mb: None,
+                },
+                &[only_unknown],
+            )
+            .unwrap_err(),
+            AutoRouteError::NoCapableMachine {
+                provider: "claude".into()
+            }
+        );
+
+        let mut p = paired(&MemNetwork::new(), None);
+        let lk = p.laptop.key().to_hex();
+        p.until("the link's chat is up", |p| {
+            p.home.hosted(&p.chat()).is_some()
+        });
+        p.home
+            .set_peer_capabilities(
+                &lk,
+                seq_clis::MachineCapabilities::from_parts(
+                    ["codex"],
+                    std::iter::empty::<&str>(),
+                    std::iter::empty::<&str>(),
+                    2048,
+                ),
+            )
+            .unwrap();
+        let missing = p
+            .home
+            .device_ask(&lk, "claude", "hi", Mode::Auto, None, None, p.now)
+            .unwrap_err();
+        assert!(
+            missing.contains("claude"),
+            "a target without the provider must refuse: {missing}"
+        );
+        p.home
+            .set_peer_capabilities(&lk, seq_clis::MachineCapabilities::unknown())
+            .unwrap();
+        let unknown = p
+            .home
+            .device_ask(&lk, "claude", "hi", Mode::Auto, None, None, p.now)
+            .unwrap_err();
+        assert!(
+            unknown.contains("unknown"),
+            "unknown capabilities must refuse: {unknown}"
+        );
+        p.run(4);
+        assert!(
+            p.laptop.take_runs().is_empty(),
+            "a refused ask must not start a run"
         );
     }
 }

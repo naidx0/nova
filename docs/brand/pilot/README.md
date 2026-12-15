@@ -13,7 +13,7 @@ Packaged 2026-11-06 from the approved art in `research-personality-proposals`. T
 | **THINKING** | B-think | `states/thinking/` | In-app thinking indicator. |
 | **SEARCHING** | C-listen | `states/searching/` | In-app searching indicator. C reads a bit "mad" and might later suit a fail or long-loop state. That is **not** mapped here; do not map it to failure on your own. |
 
-`extras/` has all six eye options (A/B/C × listen/think) as tile and mark SVG plus PNG at 32/64/256/1024. They are optional and are not canonical states. `extras/C-listen` is the same art as SEARCHING, and `extras/B-think` is the same art as THINKING.
+Run the generators below to recreate optional review art in `extras/`. The canonical states above are tracked separately.
 
 ## Colors
 - Ink (slices): `#343648`
@@ -60,11 +60,11 @@ Packaged 2026-11-06 from the approved art in `research-personality-proposals`. T
 ```
 pip install cairosvg pillow
 python3 src/build.py     # rebuilds states/, extras/, platform/, validation-build.json
-python3 src/contact.py   # rebuilds contact-sheet.png and validation-alpha.json
+python3 src/contact.py   # generates local review sheets and validation-alpha.json
 ```
 `src/pilot.py` holds all the geometry, eyes, pixel bitmaps and the palette. It depends on nothing outside this folder.
 
 ## Provenance
 - Geometry: the Pilot "three angled pill slices in a circle" family (from the 2026-11-04 marks/tokens mockups). The approved parameters are -45° angle, slice widths 52/76/52, pitch 76, circle radius 110.
 - Eyes: research-personality-proposals A (sculpted pill), B (hand-cut), C (optical lid), each with listen and think states.
-- `contact-sheet.png` shows default/thinking/searching tiles, the optical sizes at 1×, and the transparent mark on light and dark backgrounds plus navbar mockups. `src/_review-small-zoom.png` is a nearest-neighbour diagnostic only.
+- `contact-sheet.png` is generated locally and shows default/thinking/searching tiles, the optical sizes at 1×, and the transparent mark on light and dark backgrounds plus navbar mockups. `src/_review-small-zoom.png` is a nearest-neighbour diagnostic only.

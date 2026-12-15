@@ -1,0 +1,602 @@
+import React from "react";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { renderToStaticMarkup } from "react-dom/server";
+
+// The pages import a stylesheet and logo files, which only the bundler reads:
+// here each is an empty module. The bridge the app talks to is a stub that
+// answers nothing, so every query stays loading.
+register(
+  "data:text/javascript," +
+    encodeURIComponent(
+      'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; return next(url, context); }',
+    ),
+);
+const g = globalThis as any;
+g.window = g;
+g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+
+const pages = await import("../src/pages");
+const quota = await import("../src/quota");
+const roster = await import("../src/roster");
+const bots = (await import("../src/bots.json", { with: { type: "json" } })).default;
+
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+// A rolling figure (Number Flow) renders on the server as its plain-text
+// fallback, or, once its chunk is in, as an element labelled with the figure.
+const shows = (html: string, text: string) => html.includes(">" + text + "<") || html.includes('aria-label="' + text + '"');
+
+test("pace: the tick is the share of the window gone, and the line says what that means", () => {
+  const now = 1_000 * DAY;
+  const week = { label: "Weekly", window_mins: 7 * 24 * 60 };
+  const half = { ...week, resets_at: now + 3.5 * DAY };
+  const on = quota.pace({ ...half, used_pct: 50 }, now);
+  assert.equal(on.k, "on");
+  assert.equal(on.tick, 50);
+  assert.equal(on.line, "On pace");
+  const ahead = quota.pace({ ...half, used_pct: 80 }, now);
+  assert.equal(ahead.k, "ahead");
+  assert.equal(ahead.line, "Above pace");
+  const under = quota.pace({ ...half, used_pct: 20 }, now);
+  assert.equal(under.k, "under");
+  assert.equal(under.line, "Behind pace");
+  assert.equal(quota.pace({ ...half, used_pct: 100 }, now).k, "out");
+  // No window length: no tick, never a guessed pace.
+  const unknown = quota.pace({ label: "Session", used_pct: 40, resets_at: now + HOUR }, now);
+  assert.equal(unknown.k, "unknown");
+  assert.equal(unknown.tick, undefined);
+  assert.equal(unknown.line, "Resets in 1h 0m");
+});
+
+test("a plan window draws its pace tick and warns when ahead", () => {
+  const now = 1_000 * DAY;
+  const html = renderToStaticMarkup(
+    <quota.PlanWindow
+      now={now}
+      w={{ label: "Session", used_pct: 80, window_mins: 300, resets_at: now + 150 * 60000 }}
+    />,
+  );
+  assert.match(html, /class="um is-ahead"/);
+  assert.match(html, /left:50\.0%/);
+  assert.match(html, /80%/);
+  const flat = renderToStaticMarkup(<quota.PlanWindow now={now} w={{ label: "Credits", used_pct: 10 }} />);
+  assert.doesNotMatch(flat, /left:/);
+});
+
+// Limits now show actual use only, including at the edges of a window.
+test("pace stays neutral within five points and never extrapolates expired readings", () => {
+  const w = { window_mins: 60, resets_at: HOUR };
+  for (const used_pct of [45, 50, 55]) assert.equal(quota.pace({ ...w, used_pct }, HOUR / 2).line, "On pace");
+  assert.equal(quota.pace({ ...w, used_pct: 56 }, HOUR / 2).line, "Above pace");
+  assert.equal(quota.pace({ ...w, used_pct: 44 }, HOUR / 2).line, "Behind pace");
+  assert.equal(quota.pace({ ...w, used_pct: 44 }, HOUR).tick, undefined);
+});
+
+test("the context meter marks where the CLI compacts", () => {
+  assert.equal(quota.compactAt("claude", 200_000), 167_000);
+  assert.equal(quota.compactAt("claude@ab12cd34", 1_000_000), 967_000);
+  assert.equal(quota.compactAt("codex", 400_000), 360_000);
+  assert.equal(quota.compactAt("gemini", 1_000_000), undefined);
+  assert.equal(quota.compactAt("gemini", 1_000_000, 700_000), 700_000);
+  const footer = renderToStaticMarkup(
+    <quota.Footer limits={[]} provider="claude" detail={{ context_used: 50_000, context_max: 200_000 }} open={() => {}} />,
+  );
+  assert.match(footer, /Context 25% used\. Compacts at 84%/);
+  assert.equal(footer.match(/class=" mark"|class="on mark"/g)?.length, 1);
+  const other = renderToStaticMarkup(
+    <quota.Footer limits={[]} provider="gemini" detail={{ context_used: 10, context_max: 100 }} open={() => {}} />,
+  );
+  assert.doesNotMatch(other, /Compacts|mark/);
+});
+
+const summary = {
+  daily: Array.from({ length: 90 }, (_, i) => (i === 89 ? 300 : 100)),
+  daily_models: Array.from({ length: 90 }, (_, i) =>
+    i === 89 ? { "claude-opus-5-5": 200, "gpt-5.5": 100 } : { "claude-opus-5-5": 60, "gpt-5.5": 40 },
+  ),
+  d7: {
+    since: 0,
+    tokens: 900,
+    usd: 12.5,
+    unpriced_tokens: 0,
+    models: [{ model: "claude-opus-5-5", usd: 10 }],
+    providers: [
+      { provider: "claude", tokens: 560, usd: 10 },
+      { provider: "codex", tokens: 340, usd: 2.5 },
+    ],
+  },
+  d30: { since: 0, tokens: 3200, usd: null, unpriced_tokens: 3200, providers: [{ provider: "claude", tokens: 3200, usd: null }] },
+  d90: { since: 0, tokens: 9000, usd: 1, unpriced_tokens: 0, providers: [] },
+};
+
+test("usage model: what each range shows, and an unpriced range is never $0", () => {
+  const day = pages.usageModel(summary, 1);
+  assert.equal(day.tokens, 300);
+  assert.equal(day.providers, null);
+  assert.equal(day.usd, null);
+  assert.deepEqual(day.models.map((m) => m.id), ["claude-opus-5-5", "gpt-5.5"]);
+  const week = pages.usageModel(summary, 7);
+  assert.equal(week.tokens, 900);
+  assert.equal(week.usd, 12.5);
+  assert.equal(week.series.length, 7);
+  assert.equal(week.providers![0].costShare, 0.8);
+  assert.equal(week.totals.cached, undefined);
+  const month = pages.usageModel(summary, 30);
+  assert.equal(month.usd, null);
+  assert.equal(month.providers![0].costShare, null);
+});
+
+test("Usage is Tokens and Limits: cost rides with the tokens, the waffle stands alone, never $0", () => {
+  // Providers can report a token count without a breakdown. Skip the empty section.
+  const sparse = renderToStaticMarkup(<pages.Usage usage={{ summary, limits: [] }} />);
+  assert.doesNotMatch(sparse, />Totals<|Not reported yet/);
+  const partial = { ...summary, d7: { ...summary.d7, input: 700, output: 200 } };
+  const html = renderToStaticMarkup(<pages.Usage usage={{ summary: partial, limits: [] }} />);
+  assert.match(html, />Totals</);
+  assert.ok(shows(html, "700"));
+  for (const name of ["24h", "7d", "30d", "90d", "Tokens", "Limits"])
+    assert.match(html, new RegExp(">" + name + "</button>"));
+  assert.doesNotMatch(html, />Cost<\/button>/);
+  assert.match(html, /aria-pressed="true"[^>]*>7d</);
+  // With no plan limits reported, it opens on Tokens.
+  assert.match(html, /aria-pressed="true"[^>]*>Tokens</);
+  assert.ok(shows(html, "900"), "the hero is the range's processed tokens");
+  assert.ok(shows(html, "$12.50"), "the priced estimate rides under it");
+  assert.match(html, /API estimate/);
+  assert.match(html, /62\.2% \/ \$10\.00/);
+  assert.doesNotMatch(html, /Running total|Even rate|class="plot"|Tokens by type/);
+  assert.match(html, /class="waffle/);
+  for (const name of ["Processed tokens", "Cached input", "Uncached input", "Output", "Cache savings", "Breakdown"])
+    assert.match(html, new RegExp(name));
+  // A priced model shows its cost; one with no price says so, never $0.
+  assert.match(html, /<th class="num">Cost<\/th>/);
+  assert.match(html, /<td class="num">\$10\.00<\/td>/);
+  assert.match(html, /<td class="num muted">Unpriced<\/td>/);
+  assert.match(html, /title="Not reported yet">—</);
+  assert.match(html, /Opus 5\.5/);
+  assert.doesNotMatch(html, /\$0\.00/);
+  assert.ok(!html.includes(String.fromCharCode(183)), "no middle dot");
+  // A plan that reports a window opens the page on Limits, where the range has no say.
+  const now = Date.now();
+  const plan = { provider: "claude", account_id: "a", windows: [{ label: "Weekly", used_pct: 30, window_mins: 10080, resets_at: now + 3.5 * DAY }] };
+  const limits = renderToStaticMarkup(<pages.Usage usage={{ summary, limits: [plan] }} />);
+  assert.match(limits, /aria-pressed="true"[^>]*>Limits</);
+  assert.doesNotMatch(limits, /aria-label="Range"/);
+});
+
+test("Limits: pace ticks for reported windows, a quiet line for an account with none", () => {
+  const now = Date.now();
+  const html = renderToStaticMarkup(
+    <pages.Limits
+      limits={[
+        {
+          provider: "claude",
+          account_id: "a",
+          account_label: "Work",
+          plan: "Max",
+          windows: [{ id: "w", label: "Weekly", used_pct: 30, window_mins: 10080, resets_at: now + 3.5 * DAY }],
+        },
+        { provider: "devin", account_id: "b", account_label: "Team", windows: [] },
+      ]}
+    />,
+  );
+  assert.match(html, /Add account/);
+  assert.match(html, /class="um is-under"/);
+  assert.match(html, /Behind pace/);
+  assert.match(html, /Weekly: 30% used/);
+  assert.doesNotMatch(html, /class="burn"|at reset|The tick marks/);
+  assert.match(html, /Devin reports no plan limits for this account\./);
+  const none = renderToStaticMarkup(<pages.Limits limits={[]} />);
+  assert.match(none, /Add account/);
+  assert.match(none, /No plan limits reported/);
+  // No window draws a tick, so nothing explains one.
+  const quiet = renderToStaticMarkup(<pages.Limits limits={[{ provider: "devin", account_id: "b", windows: [] }]} />);
+  assert.doesNotMatch(quiet, /The tick marks even pace/);
+});
+
+test("an artifact always previews as something: whole pages, no browser margin, never a blank frame", () => {
+  const fragment = pages.previewOf({ language: "html" }, "<h1>Hi</h1>");
+  assert.ok("html" in fragment);
+  assert.match(fragment.html, /^<!doctype html><html><head><meta charset="utf-8">/);
+  assert.match(fragment.html, /<style>html,body\{margin:0\}<\/style><\/head><body><h1>Hi<\/h1>/);
+  const page = pages.framedHtml('<html><head><title>Site</title></head><body><p>x</p></body></html>');
+  assert.match(page, /<head><style>html,body\{margin:0\}<\/style><title>Site/);
+  const spa = pages.framedHtml('<!doctype html><html><head></head><body><div id="root"></div><script type="module" src="/assets/index.js"></script></body></html>');
+  assert.match(spa, /builds itself from its project/);
+  assert.match(spa, /\/assets\/index\.js/);
+  const cdn = pages.framedHtml('<body><div id="app"></div><script src="https://cdn.example/app.js"></script></body>');
+  assert.doesNotMatch(cdn, /builds itself/);
+  // Stored as code, but the content is a page: it renders.
+  assert.ok("html" in pages.previewOf({ kind: "code", language: "text" }, "<!DOCTYPE html><p>site</p>"));
+  const svg = pages.previewOf({ kind: "code", language: "svg", title: "Logo" }, '<?xml version="1.0"?><svg viewBox="0 0 1 1"></svg>');
+  assert.ok("html" in svg && /<svg viewBox/.test(svg.html) && !/<\?xml/.test(svg.html));
+  const md = pages.previewOf({ language: "markdown" }, "# Notes");
+  assert.deepEqual(md, { markdown: "# Notes" });
+  assert.equal(pages.artifactType({ kind: "code", path: "site/index.htm" }), "HTML");
+  assert.equal(pages.artifactType({ kind: "code", language: "svg" }), "SVG");
+  assert.equal(pages.artifactType({ kind: "image", title: "hero.png" }), "Image");
+});
+
+test("Pilot marks: every busy Pilot moves, and one that finishes is happy for its hops, then rests", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(roster.moodOf("reading"), "working");
+  assert.equal(roster.moodOf("thinking"), "thinking");
+  assert.equal(roster.moodOf("error"), "waiting");
+  assert.equal(roster.moodOf("done"), "idle");
+  const busy = ["a", "b", "c", "d", "g"].map((id) => ({ id, state: "working" }));
+  roster.syncPilots(busy.concat([{ id: "e", state: "waiting" }]));
+  // No cap: the fourth and fifth working Pilots move like the first.
+  assert.deepEqual(["a", "b", "c", "d", "g", "e", "f"].map(roster.moodFor), ["working", "working", "working", "working", "working", "waiting", "idle"]);
+  assert.match(renderToStaticMarkup(<roster.Bot id="g" />), /data-mood="working"/);
+  const waiting = renderToStaticMarkup(<roster.Bot id="e" size={20} />);
+  assert.match(waiting, /class="botCue"/);
+  // Sized via CSS custom property so seq-guards scene_sizes stays clean.
+  assert.match(waiting, /--mark-size:20px/);
+  assert.match(renderToStaticMarkup(<roster.Bot id="a" state="idle" />), /data-mood="idle"/);
+  // "a" reports done and the rest drop out of the status: all five finished, so all hop; "e" only stopped waiting.
+  roster.syncPilots([{ id: "a", state: "done" }]);
+  assert.deepEqual(["a", "b", "g", "e"].map(roster.moodFor), ["happy", "happy", "happy", "idle"]);
+  const happy = renderToStaticMarkup(<roster.Bot id="a" />);
+  assert.match(happy, /data-mood="happy"/);
+  assert.equal(happy.match(/class="botArc"/g)?.length, 2, "happy eyes are two arcs");
+  assert.doesNotMatch(happy, /<rect/);
+  // A Pilot busy again before its hops end is busy; the rest settle when the hops are done.
+  roster.syncPilots([{ id: "b", state: "thinking" }]);
+  assert.equal(roster.moodFor("b"), "thinking");
+  assert.equal(roster.moodFor("a"), "happy");
+  t.mock.timers.tick(roster.HAPPY_MS);
+  assert.deepEqual(["a", "b", "c"].map(roster.moodFor), ["idle", "thinking", "idle"]);
+  roster.syncPilots([]);
+  t.mock.timers.tick(roster.HAPPY_MS);
+  assert.equal(roster.moodFor("b"), "idle");
+});
+
+test("search ranks as cmdk does: letters in order, word starts, and an item's other words", async () => {
+  await roster.loadScore();
+  const models = [
+    { id: "gpt-5.5", label: "GPT 5.5" },
+    { id: "claude-opus-5-5", label: "Opus 5.5" },
+    { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+    { id: "haiku", label: "Haiku 5.5" },
+  ];
+  const words = (m: { id: string; label: string }) => [m.label, m.id];
+  assert.deepEqual(roster.rank(models, "  ", words), models, "an empty query keeps the order");
+  assert.equal(roster.rank(models, "op", words)[0].label, "Opus 5.5");
+  assert.equal(roster.rank(models, "snt", words)[0].label, "Sonnet 5.5");
+  assert.deepEqual(roster.rank(models, "claude", words).map((m) => m.label).sort(), ["Opus 5.5", "Sonnet 5.5"]);
+  assert.deepEqual(roster.rank(models, "zzz", words), []);
+});
+
+test("a long model list opens on a search field; a short one does not", () => {
+  const model = (i: number) => ({ id: "m" + i, name: "Model " + i, efforts: [], recommended: "" });
+  const long = { id: "opencode", name: "OpenCode", models: Array.from({ length: roster.SEARCH_FROM }, (_, i) => model(i)) };
+  const menu = (provider: object) =>
+    renderToStaticMarkup(<roster.ModelEffortMenu provider={provider as any} change={() => {}} close={() => {}} className="pilotModels" />);
+  assert.match(menu(long), /<input type="search" class="menuSearch"[^>]*aria-label="Search models"/);
+  assert.doesNotMatch(menu({ ...long, models: long.models.slice(1) }), /Search models/);
+});
+
+test("a menu dropped from a button anchors Floating UI to the button, a context menu to the pointer", async () => {
+  const menu = await import("../src/menu");
+  const button = { getBoundingClientRect: () => ({ x: 10, y: 20, width: 30, height: 24, left: 10, top: 20, right: 40, bottom: 44 }) };
+  const at = menu.under(button as any);
+  assert.deepEqual(at, { x: 40, y: 48, end: true, rect: { x: 10, y: 20, width: 30, height: 24 } });
+  assert.deepEqual(menu.anchorAt(at).getBoundingClientRect(), { x: 10, y: 20, width: 30, height: 24, left: 10, top: 20, right: 40, bottom: 44 });
+  const pointer = menu.anchorAt({ x: 5, y: 6 }).getBoundingClientRect();
+  assert.deepEqual(pointer, { x: 5, y: 6, width: 0, height: 0, left: 5, top: 6, right: 5, bottom: 6 });
+});
+
+test("the shape set is the friendly ten, and role presets fit the store's 48 characters", () => {
+  assert.deepEqual(
+    bots.shapes.map((s: { id: string }) => s.id),
+    ["lozenge", "orb", "block", "diamond", "hexagon", "octagon", "capsule", "pentagon", "prism", "chevron"],
+  );
+  for (const s of bots.shapes) {
+    const xy = [...s.d.matchAll(/[\d.]+/g)].map((m) => Number(m[0]));
+    assert.ok(Math.min(...xy) >= 8 && Math.max(...xy) <= 92, s.id + " leaves the 8..92 band");
+    assert.ok(s.eye > 30 && s.eye < 70, s.id + " eyes off the body");
+  }
+  for (const r of roster.roles) assert.ok(r.role.length <= 48, r.name);
+  assert.equal(roster.handleOf("  Docs Keeper "), "docs");
+});
+
+test("a routine is one clock or one event, never under five minutes", () => {
+  const fields = { minutes: 2, time: "09:30", weekdays: true, event: "ci_failed" };
+  assert.deepEqual(pages.routineOf("every", fields), { every_minutes: 5 });
+  assert.deepEqual(pages.routineOf("at", fields), { at: { time: "09:30", weekdays: [1, 2, 3, 4, 5] } });
+  assert.deepEqual(pages.routineOf("at", { ...fields, weekdays: false }), { at: { time: "09:30", weekdays: [] } });
+  assert.deepEqual(pages.routineOf("on", fields), { on: "ci_failed" });
+});
+
+test("who has access opens to Agents first and folds Pilots under their own heading", () => {
+  const flip = () => {};
+  const props = {
+    name: "GitHub",
+    toggle: flip,
+    agents: [
+      { id: "claude", name: "Claude", on: true, flip },
+      { id: "codex", name: "Codex", on: false, flip },
+    ],
+    pilots: [{ id: "scout", name: "Scout", on: true, flip }],
+    ready: true,
+  };
+  const shut = renderToStaticMarkup(<pages.WhoHasAccess {...props} open={false} />);
+  assert.match(shut, /Who has access/);
+  assert.match(shut, /1 of 2 agents, 1 of 1 Pilots/);
+  assert.doesNotMatch(shut, /GitHub for Claude/);
+  const open = renderToStaticMarkup(<pages.WhoHasAccess {...props} open />);
+  assert.match(open, /GitHub for Claude/);
+  assert.match(open, /aria-expanded="false"[^>]*>.*<b>Pilots<\/b>/);
+  assert.doesNotMatch(open, /GitHub for Scout/);
+});
+
+const home = {
+  workbench: { threads: [] },
+  projects: [],
+  pending: [],
+  spaces: [{ id: "s", name: "Studio" }],
+  channels: [{ id: "n7", title: "launch", topic: "release" }],
+  pilots: [
+    { id: "scout", name: "Scout", role: "Finds the facts first", agent: "claude", model: "default" },
+    { id: "docs", name: "Docs Keeper", role: "Reviews the work", agent: "claude" },
+  ],
+};
+const providers = [
+  {
+    id: "claude",
+    name: "Claude",
+    plan: "",
+    models: [{ id: "default", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], recommended: "high" }],
+  },
+];
+const station = (over: Record<string, unknown>) =>
+  renderToStaticMarkup(
+    <pages.Station
+      home={home as any}
+      providers={providers}
+      selectSpace={() => {}}
+      go={() => {}}
+      rev={0}
+      refresh={() => {}}
+      model="default"
+      provider="claude"
+      machines={[]}
+      page="Pilots"
+      edit=""
+      form={() => {}}
+      messagePilot={async () => {}}
+      open={() => {}}
+      activity={{ status: [{ id: "scout", state: "working", task: "Reading the diff" }], usage: { scout: { runs: 3, tokens: 9000 } }, outputs: {}, threads: [] }}
+      {...over}
+    />,
+  );
+
+test("the Pilots and Channels page: clear New buttons, # tiles and a menu on every row", () => {
+  const html = station({});
+  assert.match(html, />New Pilot</);
+  assert.match(html, />New channel</);
+  assert.match(html, /class="chTile"/);
+  assert.match(html, /aria-label="Scout options"/);
+  assert.match(html, /aria-label="#launch options"/);
+  assert.match(html, /Reading the diff/);
+  assert.match(html, /3 runs this week/);
+  assert.doesNotMatch(html, /tokens/i);
+});
+
+test("a Pilot's details: one model and effort pill, no unexplained token meter", () => {
+  const html = station({ page: "Thread", compact: true, visible: true, pilot: home.pilots[0] });
+  assert.match(html, /aria-label="Model and effort"/);
+  assert.match(html, /Opus 5\.5/);
+  assert.match(html, /class="meLevel">High</);
+  assert.match(html, /This week <b>3 runs<\/b>/);
+  assert.doesNotMatch(html, /tokens/i);
+  assert.doesNotMatch(html, /aria-label="Pilot effort"/);
+});
+
+test("New Pilot is three short steps with a live card; Edit shows them all", () => {
+  const create = station({ edit: "Create Pilot" });
+  assert.match(create, /aria-label="Step 1 of 3"/);
+  assert.match(create, /<legend>Name it<\/legend>/);
+  assert.doesNotMatch(create, /<legend>Give it a job<\/legend>/);
+  assert.match(create, />Continue</);
+  assert.match(create, /aria-label="Preview"/);
+  const edit = station({ edit: "Edit Pilot", pilot: home.pilots[1] });
+  for (const field of ["Pilot access", "Pilot shape", "Pilot color", "Model and effort"])
+    assert.ok(edit.includes('aria-label="' + field + '"'), field);
+  assert.match(edit, /Edit Docs Keeper/);
+  for (const step of ["Name it", "Give it a job", "Pick its model"]) assert.match(edit, new RegExp("<legend>" + step));
+  assert.match(edit, />Save</);
+  assert.match(edit, /People call it @docs in any channel\./);
+  // theme.css's .count is the floating badge; the role counter stays under its field.
+  assert.match(edit, /class="muted roleCount">16 of 48</);
+  assert.doesNotMatch(edit, /class="muted count"/);
+});
+
+test("the model menu names each model as the composer does, so two Opus entries stay apart", () => {
+  const provider = {
+    id: "claude",
+    name: "Claude Code",
+    models: [
+      { id: "default", label: "Opus 5.5 (default)", efforts: ["low", "high"], recommended: "high" },
+      { id: "opus", name: "Opus 5.5", efforts: ["low", "high"], recommended: "high" },
+    ],
+  };
+  const html = renderToStaticMarkup(
+    <roster.ModelEffortMenu provider={provider as any} model={provider.models[1] as any} change={() => {}} close={() => {}} className="pilotModels" />,
+  );
+  assert.match(html, />Opus 5\.5 \(default\)</);
+  assert.match(html, />Opus 5\.5</);
+});
+
+test("Delete and Clear memory ask first, in a danger tone", () => {
+  const del = station({ edit: "Delete Pilot", pilot: home.pilots[0] });
+  assert.match(del, /Delete Scout\?/);
+  assert.match(del, /class="primary danger"[^>]*>Delete Pilot</);
+  const reset = station({ edit: "Reset Pilot", pilot: home.pilots[0] });
+  assert.match(reset, /Scout forgets what it has learned/);
+  const topic = station({ edit: "Edit channel", channel: home.channels[0] });
+  assert.match(topic, /What #launch is for/);
+});
+
+test("Add a routine: who, what, and when with presets, Save over Cancel", () => {
+  const html = station({ page: "Routines", edit: "Add routine" });
+  assert.match(html, /Add a routine/);
+  for (const name of ["On a schedule", "At a time", "On an event", "15 min", "Hourly", "Every 4 hours"])
+    assert.match(html, new RegExp(">" + name + "<"));
+  assert.match(html, /Runs every hour\./);
+  assert.match(html, /class="dialogFoot"><button[^>]*>Cancel<\/button><button class="primary"[^>]*>Create routine</);
+});
+
+const fleet = await import("../src/connect");
+const { connect } = await import("../src/api");
+const peer = {
+  key: "peer", name: "Build host", this: false, state: "Active", online: true,
+  transport: "Direct P2P", rtt_ms: 14, os: "linux", providers: ["codex"],
+  fingerprint: "F2A 19B",
+} satisfies import("../src/api").ConnectMachine;
+
+test("Connect offers three sign-ins, the headless command and a copyable device challenge", () => {
+  const html = renderToStaticMarkup(<pages.SignIn />);
+  for (const name of ["Sign in with GitHub", "Google", "Email"])
+    assert.ok(html.includes(name));
+  const code = renderToStaticMarkup(<pages.DeviceCode challenge={{
+    provider: "github", verification_uri: "https://github.com/login/device",
+    user_code: "ABCD-EFGH", interval: 5, expires_in: 60,
+  }} />);
+  assert.match(code, /https:\/\/github.com\/login\/device/);
+  assert.match(code, /ABCD-EFGH/);
+  assert.match(code, /Copy code/);
+  assert.match(renderToStaticMarkup(<pages.Headless />), /seq-bridge connect/);
+});
+
+// Admit takes the code typed from the new computer's screen, never the row's: test/connect_ui.test.tsx.
+
+test("Revoke confirms the selected computer and only submits from the danger dialog", async (t) => {
+  const revoke = t.mock.method(connect, "revoke", async () => ({}));
+  const dialog = pages.RevokeDialog({ machine: peer, close() {}, changed() {} });
+  assert.match(renderToStaticMarkup(dialog), /Build host/);
+  assert.equal(dialog.props.tone, "danger");
+  dialog.props.close();
+  assert.equal(revoke.mock.callCount(), 0);
+  await dialog.props.submit();
+  assert.deepEqual(revoke.mock.calls[0].arguments, [peer.key]);
+});
+
+test("Continue on sends the thread to an online active peer only", async (t) => {
+  const handoff = t.mock.method(connect, "handoff", async () => ({ thread: "98" }));
+  const targets = fleet.destinations([peer, { ...peer, this: true }, { ...peer, online: false },
+    { ...peer, state: "Pending" }, { ...peer, state: "Revoked" }]);
+  assert.deepEqual(targets, [peer]);
+  const item = fleet.HandoffItem({ machine: peer, thread: "42", begin() {}, done() {}, fail: assert.fail });
+  await item.props.onClick();
+  assert.deepEqual(handoff.mock.calls[0].arguments, ["peer", "42"]);
+});
+
+test("preview uses the thread owner key, keeps the route and never falls back to local on failure", async (t) => {
+  const forward = t.mock.method(connect, "port_forward", async () => ({ url: "http://127.0.0.1:56422" }));
+  const mesh = { projects: [{ threads: [
+    { thread_id: "1", this_machine: true, machine_key: "here" },
+    { thread_id: "2", this_machine: false, machine_key: peer.key },
+  ] }] };
+  const url = "http://localhost:4321//docs?a=1#intro";
+  assert.equal(await fleet.previewUrl("http://localhost:4321", "1", mesh), "http://localhost:4321");
+  assert.equal(await fleet.previewUrl(url, "1", mesh), url);
+  assert.equal(forward.mock.callCount(), 0);
+  assert.equal(await fleet.previewUrl(url, "2", mesh), "http://127.0.0.1:56422//docs?a=1#intro");
+  assert.deepEqual(forward.mock.calls[0].arguments, ["peer", 4321]);
+  await assert.rejects(fleet.previewUrl(url, "missing", mesh));
+  forward.mock.mockImplementation(async () => { throw Error("Offline"); });
+  await assert.rejects(fleet.previewUrl(url, "2", mesh), /Offline/);
+});
+
+test("Google callback only accepts its own browser origin and retires after one response", async (t) => {
+  const { createRequire } = await import("node:module");
+  const { googleLogin } = createRequire(import.meta.url)("../google.cjs");
+  let open!: (url: string) => void;
+  const opened = new Promise<string>((resolve) => { open = resolve; });
+  const flow = googleLogin("sample.apps.googleusercontent.com", open, 0);
+  t.after(() => flow.cancel());
+  const url = new URL(await opened);
+  const page = await fetch(url);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /accounts\.google\.com\/gsi\/client/);
+  const post = (origin: string) => fetch(url, {
+    method: "POST", headers: { origin, "content-type": "text/plain" }, body: "example",
+  });
+  assert.equal((await post("https://example.invalid")).status, 403);
+  assert.equal((await post(url.origin)).status, 200);
+  assert.equal(await flow.result, "example");
+  await assert.rejects(fetch(url));
+});
+
+test("only a new thread selects a computer or creates a worktree", () => {
+  assert.deepEqual(fleet.promptLocation(undefined, "/project", "vm", false),
+    { project: "/project", machine: "vm", worktree: false });
+  assert.deepEqual(fleet.promptLocation(undefined, "/project", "local", true),
+    { project: "/project", machine: "local", worktree: true });
+  assert.deepEqual(fleet.promptLocation("42", "/project", "vm", true),
+    { thread_id: "42", worktree: false });
+});
+
+// The drawer form is gone by request: where the chat cannot stay centred beside Overview, Overview is one line under
+// the chat box (OverviewBar, covered in ui.test.tsx), so the panel has a single form.
+test("Overview beside the chat is one panel with no drawer form", async () => {
+  const { Overview } = await import("../src/workbench");
+  const props = {
+    thread: { id: "1" }, machine: "This computer", branch: "main", changes: [], agents: [], pending: [], plans: [],
+    open: () => {}, close: () => {},
+  };
+  const beside = renderToStaticMarkup(<Overview {...props} />);
+  assert.match(beside, /^<aside class="overview enter" aria-label="Overview">/);
+  assert.doesNotMatch(beside, /float|docked/);
+  assert.match(beside, /Plan Usage/);
+});
+
+test("Control separates channel conversations from code and shows the latest change", () => {
+  const thread = { id: "9", title: "Build logs", workspace: "Studio", branch: "fix/log", machine_name: "Builder",
+    status: "Done", diff_add: 15, diff_del: 3, last_at_ms: DAY };
+  const html = station({ page: "Control", home: { ...home, workbench: { threads: [thread, { ...thread, id: "7", title: "launch" }] } } });
+  for (const word of ["Build logs", "Studio", "fix/log", "Builder", "+15", "−3", new Date(DAY).toISOString(), "Channels", ">#launch<"])
+    assert.ok(html.includes(word), word);
+  assert.equal(html.match(/>#?launch</g)?.length, 1);
+});
+
+test("Pilot marks use saved presets across sizes and keep permission out of appearance edits", () => {
+  const mark = { family: "lines", lines: 3, angle: 0, seed: 12, bot: { preset: "prism" }, colour: 2 };
+  const pilot = { ...home.pilots[0], permission: "full_autonomy", mark };
+  roster.syncMarks([pilot]);
+  for (const size of [18, 40, 88]) {
+    const html = renderToStaticMarkup(<roster.Bot id={pilot.id} size={size} />);
+    assert.ok(html.includes(bots.shapes.find(s => s.id === "prism")!.d));
+    assert.match(html, /bot color2/);
+  }
+  assert.deepEqual(roster.profilePatch(pilot, pilot.permission, mark), {});
+  assert.deepEqual(roster.profilePatch(pilot, pilot.permission, { ...mark, colour: 1 }), { mark: { ...mark, colour: 1 } });
+  assert.deepEqual(roster.profilePatch(pilot, "ask_first", mark), { permission: "ask_first" });
+  roster.syncMarks([]);
+});
+
+test("Pilot picker folds older Claude models and uses the composer slider with reported levels", () => {
+  const model = providers[0].models[0];
+  const provider = { ...providers[0], models: [model, { ...model, id: "claude-opus-4-6", name: "Opus 4.6" }] };
+  const picker = () => renderToStaticMarkup(<roster.ModelEffortMenu provider={provider} model={model}
+    change={() => {}} close={() => {}} className="pilotModels" />);
+  const html = picker();
+  assert.match(html, /Older Claude models/);
+  assert.doesNotMatch(html, /Opus 4.6|Fast/);
+  assert.match(html, /class="effortTrack"/);
+  provider.models.push({ ...model, id: "fast", name: "Opus Fast" });
+  assert.match(picker(), /Opus Fast/);
+});
+
+test("Machines shows transport, latency, provider and active runs with the online indicator", () => {
+  const host = { ...peer, connection: peer, providers: [{ id: "codex" }], running: [{ thread_id: "9", title: "Build" }], queued: 0 };
+  const html = renderToStaticMarkup(<fleet.ConnectContext.Provider value={{} as any}>
+    <pages.Station {...{ home, providers, machines: [host], page: "Machines" } as any} />
+  </fleet.ConnectContext.Provider>);
+  for (const word of ["machineState green", "Build host", "Linux", "Direct P2P", "14 ms", "Active runs", "Codex", "Build"])
+    assert.ok(html.includes(word), word);
+});

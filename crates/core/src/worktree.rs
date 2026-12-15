@@ -357,18 +357,22 @@ pub fn branch_prefix(setting: &str) -> String {
 }
 
 /// The branch checked out in the worktree that holds `dir` (or a folder under it), read from git's own files with no
-/// process: `None` for a folder outside a linked worktree, or a detached HEAD.
+/// process: `None` for a folder outside a Git checkout, or a detached HEAD.
 pub fn branch_at(dir: &Path) -> Option<String> {
     let dot = dir
         .ancestors()
         .map(|d| d.join(".git"))
         .find(|g| g.exists())?;
-    let link = std::fs::read_to_string(&dot).ok()?;
-    let gitdir = PathBuf::from(link.trim().strip_prefix("gitdir:")?.trim());
-    let gitdir = if gitdir.is_absolute() {
-        gitdir
+    let gitdir = if dot.is_dir() {
+        dot
     } else {
-        dot.parent()?.join(gitdir)
+        let link = std::fs::read_to_string(&dot).ok()?;
+        let gitdir = PathBuf::from(link.trim().strip_prefix("gitdir:")?.trim());
+        if gitdir.is_absolute() {
+            gitdir
+        } else {
+            dot.parent()?.join(gitdir)
+        }
     };
     let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
     head.trim()
@@ -1530,6 +1534,10 @@ pub fn url_host(url: &str) -> Option<String> {
 /// Why gh work in `repo` is refused: its `origin` host is switched off in Settings, Source control (T3 Code's
 /// per-host on/off). `None` when it may run.
 fn gh_off_for(repo: &Path, gh_off: &[String]) -> Option<String> {
+    // No host turned off: the answer is none, without starting `git` for the origin.
+    if gh_off.is_empty() {
+        return None;
+    }
     let host = origin_host(repo)?;
     gh_off
         .iter()
@@ -1631,8 +1639,13 @@ pub struct PrStatus {
     pub url: String,
     /// The branch the request is from.
     pub head: String,
+    /// The reviewed commit. Older CLI responses without it cannot be merged.
+    pub head_sha: String,
     /// The branch the request wants into.
     pub base: String,
+    /// Older gh replies can omit line counts. Preserve the distinction from a measured zero.
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
     /// Checks as (all, failed, pending); the rest passed.
     pub checks: (usize, usize, usize),
     /// One row per check `gh` reported (`statusCheckRollup`), in its order.
@@ -1647,6 +1660,12 @@ pub struct PrStatus {
     pub created_at: String,
     /// The request's body, unchecked length (the UI caps it).
     pub body: String,
+    /// Who opened it (`pr list` only; empty from `pr view`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    /// When it last changed, ISO 8601 (`pr list` only; empty from `pr view`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub updated_at: String,
 }
 
 /// Read one pull request's state: `gh pr view <url>` when `url` is known, else the PR `repo`'s checked-out branch is
@@ -1667,7 +1686,7 @@ pub fn pr_status(
         out if out.success() => {}
         _ => return Err("gh is not signed in".into()),
     }
-    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,createdAt,headRefName,baseRefName,reviewDecision,latestReviews,statusCheckRollup,body";
+    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,additions,deletions,createdAt,headRefName,headRefOid,baseRefName,reviewDecision,latestReviews,statusCheckRollup,body";
     let mut args = vec!["pr", "view"];
     if let Some(u) = url {
         args.push(u);
@@ -1684,6 +1703,62 @@ pub fn pr_status(
     }
     let v: serde_json::Value =
         crate::json_from_slice(&out.stdout).map_err(|e| format!("gh answered unreadably: {e}"))?;
+    Ok(pr_of_json(&v))
+}
+
+/// The open pull requests of the repository `repo` is in (`gh pr list`), newest first, at most 50: what a station
+/// across the person's projects lists. Errors in plain words, as `pr_status` says them.
+pub fn pr_list(
+    repo: &Path,
+    path: &std::ffi::OsStr,
+    gh_off: &[String],
+) -> Result<Vec<PrStatus>, String> {
+    pr_list_signed(repo, path, gh_off, |bin| gh_signed_in(bin, repo, path))
+}
+
+/// [`pr_list`] with `signed_in` saying whether `gh auth status` passes for the `gh` found on `path`: a caller that lists
+/// often can keep that answer instead of starting `gh` for it on every list.
+pub fn pr_list_signed(
+    repo: &Path,
+    path: &std::ffi::OsStr,
+    gh_off: &[String],
+    signed_in: impl FnOnce(&Path) -> Result<bool, String>,
+) -> Result<Vec<PrStatus>, String> {
+    if let Some(why) = gh_off_for(repo, gh_off) {
+        return Err(why);
+    }
+    let Some(bin) = gh_bin(path) else {
+        return Err("gh is not installed".into());
+    };
+    if !signed_in(&bin)? {
+        return Err("gh is not signed in".into());
+    }
+    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,additions,deletions,createdAt,updatedAt,author,headRefName,baseRefName,reviewDecision,latestReviews,statusCheckRollup";
+    let out = gh_at(
+        &bin,
+        repo,
+        path,
+        &[
+            "pr", "list", "--state", "open", "--limit", "50", "--json", FIELDS,
+        ],
+    )?;
+    if !out.success() {
+        return Err(format!("gh could not list pull requests: {}", said(&out)));
+    }
+    let v: serde_json::Value =
+        crate::json_from_slice(&out.stdout).map_err(|e| format!("gh answered unreadably: {e}"))?;
+    Ok(v.as_array()
+        .map(|rows| rows.iter().map(pr_of_json).collect())
+        .unwrap_or_default())
+}
+
+/// Whether `gh auth status` passes for `bin` run in `dir`: gh's own status command, never its token.
+pub fn gh_signed_in(bin: &Path, dir: &Path, path: &std::ffi::OsStr) -> Result<bool, String> {
+    Ok(gh_at(bin, dir, path, &["auth", "status"])?.success())
+}
+
+/// One pull request from `gh`'s `--json` answer (`pr view` or a `pr list` row).
+fn pr_of_json(v: &serde_json::Value) -> PrStatus {
     let str_at = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     let state = if v["isDraft"].as_bool().unwrap_or(false) && v["state"] == "OPEN" {
         "draft"
@@ -1732,13 +1807,16 @@ pub fn pr_status(
                 .collect()
         })
         .unwrap_or_default();
-    Ok(PrStatus {
+    PrStatus {
         state: state.into(),
         number: v["number"].as_u64().unwrap_or_default(),
         title: str_at("title"),
         url: str_at("url"),
         head: str_at("headRefName"),
+        head_sha: str_at("headRefOid"),
         base: str_at("baseRefName"),
+        additions: v["additions"].as_u64(),
+        deletions: v["deletions"].as_u64(),
         checks,
         check_rows,
         mergeable: str_at("mergeable"),
@@ -1746,7 +1824,44 @@ pub fn pr_status(
         reviews,
         created_at: str_at("createdAt"),
         body: str_at("body"),
-    })
+        author: v["author"]["login"].as_str().unwrap_or_default().into(),
+        updated_at: str_at("updatedAt"),
+    }
+}
+
+/// Merge only the hosted request the person reviewed. The server also checks the SHA,
+/// so a push between the status read and the merge cannot land unreviewed changes.
+pub fn pr_merge(
+    repo: &Path,
+    url: &str,
+    head: &str,
+    base: &str,
+    path: &std::ffi::OsStr,
+    gh_off: &[String],
+) -> Result<(), String> {
+    if !url.starts_with("https://")
+        || base.is_empty()
+        || head.len() != 40
+        || !head.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("Refresh the pull request before merging.".into());
+    }
+    let pr = pr_status(repo, Some(url), path, gh_off)?;
+    if pr.url != url || pr.state != "open" || pr.head_sha != head || pr.base != base {
+        return Err("The pull request changed. Refresh and review it again.".into());
+    }
+    let bin = gh_bin(path).ok_or("gh is not installed")?;
+    let out = gh_at(
+        &bin,
+        repo,
+        path,
+        &["pr", "merge", url, "--merge", "--match-head-commit", head],
+    )?;
+    if out.success() {
+        Ok(())
+    } else {
+        Err(format!("GitHub refused the merge: {}", said(&out)))
+    }
 }
 
 /// Mark the draft pull request at `url` ready for review (`gh pr ready <url>`), run in `repo`. Errors in plain
@@ -1882,4 +1997,16 @@ fn check_state(c: &serde_json::Value) -> &'static str {
     } else {
         "pending"
     }
+}
+
+#[test]
+fn pull_request_line_counts_keep_missing_distinct_from_zero() {
+    use serde_json::json;
+    let row = pr_of_json(&json!({"additions": 43, "deletions": 0}));
+    let wire = json!(row);
+    assert_eq!(wire["additions"], 43);
+    assert_eq!(wire["deletions"], 0);
+    let older = json!(pr_of_json(&json!({"deletions": -1})));
+    assert!(older["additions"].is_null());
+    assert!(older["deletions"].is_null());
 }

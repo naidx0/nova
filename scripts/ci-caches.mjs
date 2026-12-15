@@ -8,7 +8,7 @@
 // 10 GB: past it GitHub evicts whatever was read longest ago, which took main's newest macOS target while its readers
 // sat in the runner queue, and every pull request then built cold. Only main saves these (ci.yml), and after each of
 // its runs this deletes all but the newest entry of each family, so the total stays near one run's worth. A family nothing
-// saves any more (the Linux native target) loses every entry.
+// saves any more (every target of the retired GPUI app, `native-`) loses every entry.
 // rust-cache's registry entries end in an environment hash and a lock-file hash, so a new toolchain or lock file leaves
 // the old one behind: of those too, main keeps the newest per job. It touches nothing else, and never a pull request's entries.
 import { spawnSync } from "node:child_process";
@@ -18,9 +18,9 @@ import { fileURLToPath } from "node:url";
 export const MAIN = "refs/heads/main";
 /** A target-dir key as ci.yml writes it: `<family>-<run id>-<attempt>`. The family holds the job, the OS and the lock
  *  file's hash. */
-const KEY = /^((?:rust|native)-.+)-\d+-\d+$/;
-/** Families nothing saves any more: main keeps none of their entries. The Linux app is built by hand, cold (linux-app.yml). */
-const RETIRED = /^native-Linux-/;
+const KEY = /^((?:rust|electron|native)-.+)-\d+-\d+$/;
+/** Families nothing saves any more: main keeps none of their entries. The GPUI app's targets (`native-`) went with it. */
+const RETIRED = /^native-/;
 /** A rust-cache registry key: `v0-rust-<job>-<os>-<arch>-<env hash>-<lock hash>`. The family is the job, OS and arch. */
 const REGISTRY = /^(v0-rust-.+)-[0-9a-f]{8}-[0-9a-f]{8}$/;
 const familyOf = (key) => (KEY.exec(key) ?? REGISTRY.exec(key))?.[1];

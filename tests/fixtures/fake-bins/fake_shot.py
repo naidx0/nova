@@ -5,7 +5,20 @@ A turn is one or two tool steps, then a short answer that fits what was asked. `
 the prompt Nova built around them; `turn` picks the steps and the answer. Nothing is read, run or written: the steps are
 only announced. Each fake says them in its own CLI's wire shape, and reports a believable context size with the turn.
 """
-import os, re
+import json, os, re
+
+def pilot_receipt(prompt, provider):
+    """Echo the actual selection. Outside shot mode expose the prompt too, to test history and recall."""
+    _, marker, raw = prompt.rpartition("\nPilot context: ")
+    if not marker:
+        return None
+    try:
+        picks, _ = json.JSONDecoder().raw_decode(raw)
+        receipt = "\n".join(f"{p['label']} — {p['content'][:100].strip()}" for p in picks)
+    except (ValueError, TypeError, KeyError):
+        return None
+    return f"Received by {provider}:\n{receipt}" + ("" if on() else f"\n{prompt}")
+
 
 def on():
     return bool(os.environ.get("FAKE_SHOT"))

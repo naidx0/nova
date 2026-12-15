@@ -107,9 +107,7 @@ fn planted_cases() {
 #[test]
 fn no_bots_engine_and_no_new_writers() {
     let mut files = vec![];
-    for d in ["crates", "native"] {
-        sources(&root().join(d), &mut files);
-    }
+    sources(&root().join("crates"), &mut files);
     let mut bad = vec![];
     for f in files {
         let rel = f

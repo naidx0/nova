@@ -1,6 +1,6 @@
 //! `run_bounded`: a timeout and an output cap, and the whole process tree ends with the command. The commands are
 //! Python so the same tests run on Windows (job object) and Unix (process group).
-use sequence_core::process::{run_bounded, run_bounded_input};
+use sequence_core::process::{run_bounded, run_bounded_input, run_bounded_until};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -68,6 +68,44 @@ fn a_command_that_hangs_is_killed_at_its_timeout_with_its_children() {
     for pid in pids.split_whitespace() {
         assert!(!alive(pid), "child {pid} survived its parent's timeout");
     }
+}
+
+/// A command told to stop ends at once with everything it started, as at its deadline: a read whose asker is gone
+/// leaves nothing running (on Windows a running command's folder cannot be deleted).
+#[test]
+fn a_command_told_to_stop_ends_at_once_with_its_children() {
+    // The command says when its children run; it is told to stop only then.
+    let dir = tempfile::tempdir().unwrap();
+    let up = dir.path().join("stop-up");
+    let c = py(&format!(
+        "{SLEEPER}; a, b = s(), s(); print(a.pid, b.pid, flush=True); open(r'{}', 'w').close(); a.wait()",
+        up.display()
+    ));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let told = stop.clone();
+    let seen = up.clone();
+    std::thread::spawn(move || {
+        let t = Instant::now();
+        while !seen.exists() && t.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        told.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    let t = Instant::now();
+    let out = run_bounded_until(c, Duration::from_secs(60), 1 << 20, &stop).unwrap();
+    assert!(
+        t.elapsed() < Duration::from_secs(10),
+        "stopped, not run to its deadline: {:?}",
+        t.elapsed()
+    );
+    assert!(!out.success(), "a stopped command is not a success");
+    std::thread::sleep(Duration::from_millis(200));
+    let pids = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(pids.split_whitespace().count(), 2, "{pids:?}");
+    for pid in pids.split_whitespace() {
+        assert!(!alive(pid), "child {pid} survived the stop");
+    }
+    let _ = std::fs::remove_file(&up);
 }
 
 #[test]
@@ -189,7 +227,8 @@ fn a_command_that_never_reads_its_stdin_is_still_killed_at_its_timeout() {
 #[test]
 fn a_command_that_closes_its_pipes_before_it_exits_returns_its_status() {
     let c = py(
-        "import os, sys, time; sys.stdout.write('hi\\n'); sys.stdout.flush(); \
+        // The bytes go straight to the pipe: Windows' text-mode stdout would write the line break as CRLF.
+        "import os, sys, time; os.write(1, b'hi\\n'); \
          os.close(1); os.close(2); time.sleep(0.05); sys.exit(7)",
     );
     let out = run_bounded(c, Duration::from_secs(5), 1 << 20).unwrap();

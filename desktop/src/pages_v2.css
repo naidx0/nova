@@ -1,0 +1,1179 @@
+/* Pages v2: Usage tabs and pace, Pilot marks in motion, the Pilots and
+   Channels roster, menus, sheets and dialogs. Tokens only, from theme.css.
+   This file loads before theme.css (roster.tsx is imported first), so a rule
+   that restyles one of theme.css's own selectors carries :root to win. */
+
+/* ---------- Pilot marks ---------- */
+/* No Pilot colour sits near violet: violet is Needs you. */
+.bot.color0 {
+  color: var(--u2);
+}
+/* The body hops from its feet; roster.tsx runs every mood's motion as Web
+   Animations (motion.ts), so reduced motion holds each mark at its rest pose
+   and low power steps it. A waiting Pilot rests tilted, its cue dot up. */
+.bot {
+  border-radius: 0;
+  overflow: visible;
+  transform-origin: 50% 88%;
+}
+.bot[data-mood="waiting"] {
+  transform: rotate(6deg);
+}
+.botLook,
+.botLids {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.botArc {
+  fill: none;
+  stroke: var(--bg);
+  stroke-width: 3.2px;
+  stroke-linecap: round;
+}
+.botCue {
+  fill: var(--plan);
+  stroke: var(--bg);
+  stroke-width: 3px;
+}
+
+/* ---------- Channel tile ---------- */
+.chTile {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--r-sm);
+  background: var(--s1);
+  color: var(--t2);
+}
+.chTile svg {
+  width: 16px;
+  height: 16px;
+}
+header .chTile {
+  width: 24px;
+  height: 24px;
+}
+
+/* ---------- Workspace sidebar, Round 18's rows ---------- */
+:root .workspaceList > .wide {
+  gap: 10px;
+  min-height: 42px;
+  padding: 7px 10px;
+  margin: 2px 0;
+  border-radius: var(--r-row);
+  color: var(--t1);
+  font-weight: 500;
+}
+:root .workspaceList > .wide:first-child {
+  min-height: 40px;
+}
+:root .workspaceList > .wide:first-child > svg {
+  width: 28px;
+  height: 28px;
+  padding: 6px;
+  border-radius: var(--r-sm);
+  background: var(--s1);
+  color: var(--t2);
+}
+:root .workspaceList > .wide[aria-pressed="true"] {
+  background: var(--s2);
+}
+:root .workspaceList .line {
+  min-height: 30px;
+  margin: 14px 0 2px;
+  padding: 0 2px 0 8px;
+}
+:root .workspaceList h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t1);
+}
+:root .workspaceList .line button {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  color: var(--t3);
+}
+:root .workspaceList .line button:not(:disabled):hover {
+  color: var(--t1);
+}
+:root .workspaceList .line button svg {
+  width: 14px;
+  height: 14px;
+}
+:root .workspaceList .pilotLink .bot {
+  width: 30px;
+  height: 30px;
+}
+:root .workspaceList .pilotLink small {
+  font-size: 12.5px;
+  color: var(--t3);
+}
+
+/* ---------- Meter threshold tick ---------- */
+.meter i.mark {
+  position: relative;
+}
+.meter i.mark::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  top: -3px;
+  bottom: -3px;
+  width: 1px;
+  background: var(--t1);
+}
+
+/* ---------- Segmented controls ---------- */
+.segs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-ctl);
+  background: var(--s1);
+  max-width: 100%;
+}
+:root .segs button {
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: var(--r-sm);
+  font-size: 12.5px;
+  font-weight: 450;
+  color: var(--t2);
+}
+:root .segs button[aria-pressed="true"] {
+  background: var(--bg);
+  color: var(--t1);
+  font-weight: 500;
+  box-shadow: 0 0 0 1px var(--line2);
+}
+
+/* ---------- Usage ---------- */
+.usageBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.usageBar h2 {
+  margin-right: auto;
+}
+.usageControls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.usageTop {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+.usageHero > strong {
+  display: block;
+  font-size: 40px;
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+}
+.usageHero > strong.muted {
+  color: var(--t3);
+}
+.usageHero > small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+/* Rolling figures (Number Flow) keep tabular digits, so a change never shifts
+   the figures beside it. */
+.fig {
+  font-variant-numeric: tabular-nums;
+}
+.usageCost {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.usageCost b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+}
+.shares {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+.share {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: baseline;
+}
+.shareName b {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--t1);
+}
+.shareName small {
+  display: block;
+  font-size: 12px;
+  color: var(--t3);
+}
+.shareValue {
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t1);
+}
+.shareBar {
+  grid-column: 1 / -1;
+  height: 3px;
+  border-radius: var(--pill);
+  background: var(--s2);
+  overflow: hidden;
+}
+.shareBar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--t1);
+}
+:root .usage .daily {
+  margin: 0;
+  min-width: 0;
+}
+.shareGrid {
+  display: grid;
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 12px;
+}
+.shareGrid i {
+  aspect-ratio: 1;
+  border-radius: 1px;
+  background: var(--s1);
+}
+.totals {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+}
+.totals span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.totals b {
+  display: block;
+  margin-top: 4px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--t1);
+}
+:root .totals b.muted {
+  color: var(--t3);
+  font-weight: 500;
+}
+.breakdown {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.breakdown th {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--t3);
+}
+.breakdown td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--t1);
+}
+.breakdown .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.breakdown .rank {
+  width: 32px;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+:root .breakdown td.muted {
+  color: var(--t3);
+}
+.modelCell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 360px;
+  font-weight: 500;
+}
+.modelCell i {
+  display: block;
+  height: 2px;
+  border-radius: var(--pill);
+}
+
+/* ---------- Plan limits and pace ---------- */
+.limitActions {
+  margin-bottom: 20px;
+}
+.limitActions > button {
+  margin-left: auto;
+}
+.limitGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+}
+.limitCard {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 14px 16px 12px;
+  border-radius: var(--r-card);
+  background: var(--card18);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.limitHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+.limitHead b {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.limitHead .muted {
+  flex: 1;
+  font-size: 12.5px;
+}
+.um {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 30px;
+  font-size: 13px;
+}
+.um-l {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t1);
+}
+.um-b {
+  position: relative;
+  height: 4px;
+  border-radius: var(--pill);
+  background: var(--s2);
+}
+.um-b > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--t2);
+}
+.um-b > b {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--t1);
+}
+.um.is-ahead .um-b > i,
+.um.is-out .um-b > i {
+  background: var(--warn);
+}
+.um-f {
+  text-align: right;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t2);
+}
+.um-p {
+  grid-column: 2 / -1;
+  margin: -2px 0 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--t3);
+}
+.um.is-ahead .um-p,
+.um.is-out .um-p {
+  color: var(--warn);
+}
+.limitCard .um {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding-block: 12px;
+}
+.limitCard .um-b {
+  grid-area: 2 / 1 / 3 / -1;
+  height: 16px;
+  border-radius: 5px;
+}
+.limitCard .um-b > b {
+  top: -3px;
+  height: 22px;
+  box-shadow: 0 0 0 1px var(--card18);
+}
+.limitCard .um-f {
+  grid-area: 1 / 2;
+  font-size: var(--f14);
+  font-weight: 600;
+  color: var(--t1);
+}
+.limitCard .um-p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+:root .usage :is(.usageHero > small, .usageCost, .totals span, .legend, .limitStamp, .limitMuted),
+:root .limitCard .um:is(.is-on, .is-under, .is-unknown) .um-p,
+:root .station :is(.muted, .pilotMeta, .pilotPreview > span, .pilotPreview dt, .chOpen small) {
+  color: var(--t2);
+}
+.usage .totals {
+  gap: 20px;
+  padding-block: 8px 16px;
+}
+.limitMuted {
+  padding: 6px 0;
+  font-size: 12.5px;
+}
+.limitStamp {
+  display: flex;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--t3);
+}
+:root .limitCard .more {
+  align-self: flex-start;
+  min-height: 26px;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--t3);
+}
+.limitCard .more[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.planBreakdown .um {
+  grid-template-columns: 72px minmax(0, 1fr) 36px;
+  min-width: 260px;
+}
+
+/* ---------- Pilots and Channels ---------- */
+.roster {
+  display: flex;
+  flex-direction: column;
+}
+.rosterHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+.rosterGroup {
+  margin-top: 24px;
+}
+.grpH {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin-bottom: 8px;
+  padding-left: 2px;
+  font-size: 12.5px;
+  color: var(--t2);
+}
+.grpH b {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--t1);
+}
+.grpN {
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+:root .grpH input[type="search"] {
+  max-width: 240px;
+  min-height: 28px;
+  margin-left: 8px;
+  font-size: 12.5px;
+}
+:root .grpAdd {
+  margin-left: auto;
+  min-height: 28px;
+  padding: 0 11px 0 8px;
+  gap: 4px;
+  border-radius: var(--pill);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-size: 12.5px;
+  color: var(--t1);
+}
+.grpAdd svg {
+  width: 14px;
+  height: 14px;
+}
+.rosterEmpty {
+  padding: 4px 2px 8px;
+  font-size: 13px;
+}
+.pilotGrid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 264px), 1fr));
+}
+.pilotTile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--r-card);
+  background: var(--card18);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow var(--t-hover) var(--easeout);
+}
+.pilotTile:hover {
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+:root .pilotOpen {
+  width: 100%;
+  gap: 12px;
+  padding: 14px 44px 12px 14px;
+  border-radius: var(--r-card) var(--r-card) 0 0;
+  text-align: left;
+  color: var(--t1);
+}
+:root .pilotOpen:not(:disabled):hover {
+  background: transparent;
+}
+.pilotOpen b {
+  font-weight: 550;
+}
+.pilotOpen small,
+.chOpen small {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--t3);
+}
+.pilotMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--t3);
+}
+:root .rowMore {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
+  color: var(--t3);
+  opacity: 1;
+}
+:root .profile .rowMore {
+  position: static;
+  opacity: 1;
+}
+.chRow {
+  position: relative;
+}
+:root .chOpen {
+  width: 100%;
+  min-height: 46px;
+  gap: 10px;
+  padding: 7px 44px 7px 10px;
+  border-radius: var(--r-row);
+  text-align: left;
+  color: var(--t1);
+}
+:root .chRow .rowMore {
+  top: 9px;
+}
+
+/* ---------- Menus ---------- */
+:root .menu.floating {
+  min-width: 224px;
+  transform-origin: top left;
+}
+:root .menu.modelEffortMenu {
+  min-width: 260px;
+  max-height: min(440px, 70vh);
+}
+/* A long model list scrolls under the effort row, which stays in reach. */
+:root .menu:is(.modelEffortMenu, .pilotModels) .effortControl {
+  position: sticky;
+  bottom: -4px;
+  margin: 4px -4px -4px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--pop);
+}
+.sheetStep > .segs {
+  justify-self: start;
+}
+/* A long model list opens on a search field, ranked as cmdk ranks. */
+:root .menu .menuSearch {
+  width: calc(100% - 8px);
+  min-height: 30px;
+  margin: 2px 4px 6px;
+  font-size: 12.5px;
+}
+.menuEmpty {
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+:root .menu .item.danger,
+:root .menu .item.danger > svg {
+  color: var(--del-text);
+}
+:root .modelEffort {
+  gap: 6px;
+  color: var(--t1);
+}
+.modelEffort b {
+  font-weight: 500;
+}
+.meLevel {
+  color: var(--t3);
+  font-weight: 400;
+}
+
+/* ---------- Who has access ---------- */
+.access {
+  margin: 8px -16px -12px;
+  border-top: 1px solid var(--line);
+}
+:root .accessSummary {
+  width: 100%;
+  min-height: 44px;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 0 0 var(--r-card) var(--r-card);
+  color: var(--t1);
+}
+:root .accessSummary[aria-expanded="true"] {
+  border-radius: 0;
+}
+.accessSummary .muted {
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.accessSummary svg,
+.accessHead svg {
+  color: var(--t3);
+  transition: transform var(--t-menu) var(--soft);
+}
+.accessSummary[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.accessBody {
+  padding: 0 16px 8px;
+}
+:root .accessHead {
+  width: 100%;
+  min-height: 32px;
+  gap: 6px;
+  padding: 6px 4px;
+  font-size: 12.5px;
+  color: var(--t2);
+}
+.accessHead b {
+  font-weight: 500;
+  color: var(--t1);
+}
+.accessHead svg {
+  width: 14px;
+  height: 14px;
+}
+.accessHead[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.accessRows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 24px;
+  padding: 0 4px 8px 24px;
+}
+:root .accessRows .line {
+  min-height: 36px;
+}
+
+/* ---------- Dialogs and sheets ---------- */
+.dialogFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+:root button.primary.danger,
+:root button.primary.danger:hover {
+  background: var(--del-text);
+  color: var(--bg);
+}
+:root button.primary.danger:disabled {
+  background: var(--s2);
+  color: var(--quiet);
+}
+.sheetStep {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 14px 0 6px;
+  padding: 0;
+  border: 0;
+}
+.sheetStep legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--t1);
+}
+:root .sheetStep > input,
+:root .sheetStep > textarea {
+  width: 100%;
+  font: inherit;
+  resize: none;
+}
+.sheetStep .roleCount {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+.stepper {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.stepper li {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--t3);
+}
+.stepper li::before {
+  content: "";
+  height: 3px;
+  border-radius: var(--pill);
+  background: var(--s2);
+  transition: background-color var(--t-menu) var(--easeout);
+}
+.stepper li[aria-current="step"],
+.stepper li[data-done] {
+  color: var(--t1);
+}
+.stepper li[aria-current="step"]::before,
+.stepper li[data-done]::before {
+  background: var(--t1);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+:root .chips > button,
+:root .dialog .chipInput,
+:root .pickRow > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 12px;
+  border-radius: var(--pill);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 450;
+  color: var(--t2);
+}
+:root .chips > button[aria-pressed="true"],
+:root .chips > button[aria-checked="true"],
+:root .dialog .chipInput[data-on] {
+  background: var(--t1);
+  color: var(--bg);
+  box-shadow: none;
+}
+:root .chipInput input {
+  width: 56px;
+  min-height: 22px;
+  padding: 2px 6px;
+  text-align: right;
+}
+:root .chips input[type="time"] {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: var(--pill);
+}
+:root .pickRow > button {
+  padding-left: 6px;
+}
+:root .pickRow > button[aria-checked="true"] {
+  background: var(--s2);
+  color: var(--t1);
+  box-shadow: inset 0 0 0 1.5px var(--t1);
+}
+.pickRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pickedPilot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--t1);
+  font-weight: 500;
+}
+:root .dialog.routineSheet {
+  width: min(560px, 94vw);
+  padding: 24px 28px;
+}
+:root .dialog.pilotSheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  width: min(760px, 94vw);
+  max-height: min(700px, 92vh);
+  padding: 0;
+  overflow: hidden;
+}
+.dialog .pilotAccess, .pilotLook, .pilotLook > div, .effortControl h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dialog .pilotAccess {
+  margin: 6px 0;
+}
+.pilotSheet .dialogFoot {
+  margin-top: 16px;
+  padding-top: 12px;
+}
+.pilotLook {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.pilotLook > div {
+  display: grid;
+  grid-template-columns: repeat(5, auto);
+  gap: 4px;
+}
+:root .pilotLook button {
+  justify-content: center;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: var(--r-row);
+}
+.pilotLook button[aria-pressed="true"] {
+  background: var(--s2);
+  box-shadow: inset 0 0 0 1px var(--t2);
+}
+.pilotLook i {
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  border-radius: var(--pill);
+}
+.effortControl h4 {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.sheetMain {
+  min-width: 0;
+  padding: 24px 28px;
+  overflow: auto;
+}
+.pilotPreview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 36px 24px 24px;
+  border-left: 1px solid var(--line);
+  background: var(--bg2);
+  text-align: center;
+}
+.pilotPreview .bot {
+  margin-bottom: 10px;
+}
+.pilotPreview > b {
+  max-width: 100%;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--t1);
+}
+.pilotPreview > span {
+  min-height: 2.8em;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.pilotPreview dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  width: 100%;
+  margin: 12px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  text-align: left;
+}
+.pilotPreview dt {
+  color: var(--t3);
+}
+.pilotPreview dd {
+  margin: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--t1);
+}
+.artThumb {
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  min-height: 7rem;
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--t3);
+  font-size: 12px;
+}
+.artThumb svg {
+  width: 28px;
+  height: 28px;
+}
+
+@media (max-width: 1100px) {
+  .usageTop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  :root .dialog.pilotSheet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pilotPreview {
+    display: none;
+  }
+  .accessRows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+svg.bot[style*="--mark-size"] {
+  width: var(--mark-size);
+  height: var(--mark-size);
+}
+
+.station .controlThread {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.station .channelHeading {
+  margin-block: 24px 8px;
+}
+.machineState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.machineState::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: var(--pill);
+  background: currentColor;
+}
+
+/* Computers and Machines share the same account, identity and telemetry rows. */
+.connectPanel, .connectSign, .connectCard {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  font-size: var(--f13);
+  font-variant-numeric: tabular-nums;
+}
+.connectPanel {
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
+  margin-top: 16px;
+  gap: 16px;
+}
+.connectSign, .connectCard {
+  background: var(--card18);
+  border: 1px solid var(--line);
+  padding: 16px;
+  border-radius: var(--r-card);
+  grid-template-columns: minmax(0, 1fr);
+}
+.connectSign > b, .connectCard b {
+  font-size: var(--f14);
+  font-weight: 550;
+}
+.connectActions, .connectStats, .connectHeadless, .connectIdentity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.connectPanel p, .connectStats, .connectIdentity, .connectServer, .connectCard {
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.connectCard b, .connectIdentity code {
+  color: var(--t1);
+}
+.connectIcon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  aspect-ratio: 1;
+  border-radius: var(--r-row);
+  background: var(--s2);
+}
+.connectStats {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  gap: 20px;
+}
+.connectStats b {
+  font-size: inherit;
+}
+.connectIdentity {
+  flex: 1;
+  gap: 12px;
+}
+.connectState {
+  font-weight: 550;
+}
+.connectState.Pending {
+  color: var(--plan);
+}
+.connectState.Revoked {
+  color: var(--del-text);
+}
+.connectState.Active {
+  color: var(--add-text);
+}
+.connectHeadless {
+  justify-content: space-between;
+  padding: 4px 0;
+}
+.connectAdmit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.connectAdmit input {
+  font-family: var(--mono);
+  width: 30ch;
+  min-width: 0;
+}
+.connectPanel code, .connectToast code {
+  font-family: var(--mono);
+  font-weight: 500;
+  user-select: text;
+}
+button.connectCopy {
+  padding: 8px 12px;
+  border-radius: var(--r-row);
+  background: var(--s1);
+  color: var(--t1);
+  gap: 12px;
+}
+.connectCopy:hover {
+  background: var(--s2);
+}
+.connectServer {
+  overflow-wrap: anywhere;
+}
+.connectServer summary {
+  cursor: pointer;
+}
+.connectServer form {
+  margin-top: 8px;
+}
+.connectServer input {
+  flex: 1;
+}
+button.connectUrl {
+  color: var(--plan);
+  text-decoration: underline;
+}
+
+.connectPanel .connectCard {
+  gap: 16px;
+  padding: 20px;
+}
+@container (min-width: 540px) {
+  .connectPanel .connectCard:has(.connectIdentity) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .connectCard > :first-child, .connectCard > .connectStats, .connectCard > button {
+    grid-column: 1 / -1;
+  }
+  .connectCard:has(.connectIdentity) > .connectProviders {
+    justify-content: flex-end;
+    grid-column: 2;
+    grid-row: 2;
+    max-width: 42cqi;
+  }
+}
+
+/* The composer's plan and context meters print their figure beside the cells. */
+:root footer :is(.footMeters, .context) .fig {
+  color: var(--t2);
+}

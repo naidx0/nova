@@ -348,6 +348,13 @@ struct AppRig {
     _asks: UnboundedReceiver<ApprovalRequest>,
 }
 
+impl Drop for AppRig {
+    fn drop(&mut self) {
+        // The pump retains Live. Run the app's exit hook before Tokio waits on Windows pipe reads.
+        self.live.close_sessions();
+    }
+}
+
 fn app_rig(data: &Path, home: &Path, socket_dir: &Path) -> AppRig {
     let (hub, asks) = ApprovalHub::new(Mode::Auto);
     let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
@@ -484,6 +491,8 @@ fn peered_apps<T>(root: &Tmp, prepare: impl FnOnce(&PeerPc, &PeerPc) -> T) -> (P
 async fn peered_machines_run_claude_on_their_own_accounts_with_no_credential_crossover() {
     let _serial = ENV.lock().await;
     let root = Tmp::new("flow");
+    let launches = root.0.join("claude-pids");
+    let _launches = EnvVar::set("FAKE_LAUNCHES", &launches);
     let (
         PeeredApps {
             alice_peer,
@@ -710,6 +719,34 @@ async fn peered_machines_run_claude_on_their_own_accounts_with_no_credential_cro
             "config path {} crossed the peer wire",
             path.display()
         );
+    }
+
+    // The local runtime must not shut down with a pipe reader waiting on a warm Claude.
+    let pids: Vec<u32> = std::fs::read_to_string(launches)
+        .unwrap()
+        .lines()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    let running = || {
+        pids.iter()
+            .copied()
+            .any(sequence_core::process::pid_running)
+    };
+    assert!(running(), "a real fake Claude was still warm at teardown");
+    let apps = [Arc::downgrade(&alice.live), Arc::downgrade(&studio.live)];
+    drop((alice, studio));
+    let stopped = tokio::time::timeout(Duration::from_secs(3), async {
+        while running() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    if stopped.is_err() {
+        // Even a failing regression must release the reader before Tokio shuts down.
+        for live in apps.iter().filter_map(std::sync::Weak::upgrade) {
+            live.close_sessions();
+        }
+        panic!("fake Claude outlived the paired apps: {pids:?}");
     }
 }
 

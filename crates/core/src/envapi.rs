@@ -205,13 +205,17 @@ pub struct EnvMessages {
 }
 
 /// One thread of a computer's shell: what the person's other computers show of it without opening it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellThread {
     pub uid: String,
     pub title: String,
     /// `running`, `queued`, `waiting`, `idle`, `done`, `failed`, ...
     pub status: String,
     pub updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pilot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_uid: Option<String>,
 }
 
 /// A question a run on this computer waits on the person for.
@@ -374,11 +378,21 @@ pub fn shell(store: &Store, waiting: &[(i64, ShellApproval)]) -> Result<EnvShell
             continue;
         }
         if let Some(uid) = store.thread_uid(t.id).map_err(ApiError::invalid)? {
+            let pilot_id = store
+                .thread_teammate(t.id)
+                .map(|m| m.pilot_uid.unwrap_or(m.id));
+            let room_uid = store
+                .room_by_thread_id(t.id)
+                .ok()
+                .flatten()
+                .map(|r| r.room_uid);
             threads.push(ShellThread {
                 uid,
                 title: clip(&t.title, SHELL_TEXT_MAX),
                 status: clip(&t.status, SHELL_WORD_MAX),
                 updated_at: t.updated_at,
+                pilot_id: pilot_id.map(|p| clip(&p, SHELL_WORD_MAX)),
+                room_uid: room_uid.map(|r| clip(&r, SHELL_WORD_MAX)),
             });
         }
     }

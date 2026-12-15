@@ -30,7 +30,7 @@ will get, and writes only when the plan is confirmed. In the app, **Settings > P
 
 `nova_team` is the format version and comes first. A file from a newer version is refused. Pilots are sorted by name
 and channels name their Pilots by those names, so the same team always writes the same bytes. A routine wakes every
-`every_minutes`, `on` an event (`app_start` or `thread_done`, nothing else) or `at` a time of day, and `"paused": true`
+`every_minutes`, `on` an event (`app_start`, `thread_done`, `pr_opened`, `ci_failed`, `error_spike` or `new_email`, nothing else) or `at` a time of day, and `"paused": true`
 is required: a team's routines arrive paused.
 
 ## What a Pilot carries
@@ -53,7 +53,7 @@ Generated from `teamfile::FIELDS`; a test fails when a field of a stored Pilot i
 | `routine` | yes | always paused in the file and where it lands |
 | `routine.prompt` | yes |  |
 | `routine.every_minutes` | yes |  |
-| `routine.on` | yes | app_start or thread_done, nothing else |
+| `routine.on` | yes | app_start, thread_done, pr_opened, ci_failed, error_spike or new_email, nothing else |
 | `routine.at` | yes |  |
 | `routine.at.time` | yes |  |
 | `routine.at.weekdays` | yes |  |
@@ -66,6 +66,7 @@ Generated from `teamfile::FIELDS`; a test fails when a field of a stored Pilot i
 | `approval` | no | access: the importing profile's own choice applies |
 | `tools` | yes | by name; a connector's tool only when the importing profile has that connector |
 | `created_at` | no | set where it lands |
+| `pilot_uid` | no | portable identity across your computers |
 | `mark` | no | its drawn look, picked again where it lands |
 | `permission` | no | access: the importing profile's own choice applies |
 | `ask_before` | no | access: the importing profile's own choice applies |
@@ -78,7 +79,7 @@ Generated from `teamfile::FIELDS`; a test fails when a field of a stored Pilot i
 | `voice.cite` | yes |  |
 | `voice.asks` | yes |  |
 | `voice.tone` | yes |  |
-| `instructions` | yes | shown in full before the import is confirmed |
+| `instructions` | yes | at most 4000 characters (600 before; an older file reads unchanged); shown in full before the import is confirmed |
 | `done_when` | yes |  |
 | `rules` | yes |  |
 | `memory` | no | what it may remember |

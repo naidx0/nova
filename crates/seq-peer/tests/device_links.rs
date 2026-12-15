@@ -841,6 +841,27 @@ fn a_stored_link_with_no_kind_reads_as_a_computer() {
     assert_eq!(r2, r);
 }
 
+/// A device ask frame as an older computer sends it (the app sends none now: its place and pick ride in the prompt's
+/// signed envelope), raw over the sealed session, so the receiver's checks are what is tested.
+fn raw_ask(
+    m: &mut Machine,
+    to: seq_peer::id::KeyId,
+    id: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    place: &DevicePlace,
+) -> bool {
+    let raw = serde_json::to_vec(&SocialFrame::DeviceAsk {
+        message_id: id.into(),
+        mode: Mode::Auto,
+        model: model.map(String::from),
+        effort: effort.map(String::from),
+        place: place.clone(),
+    })
+    .unwrap();
+    m.t.send(&seq_peer::transport::Route::Peer(to), raw).is_ok()
+}
+
 /// A linked computer's ask carries the model and effort its person picked; a name that is not a
 /// short id travels as none, and an older computer's frame with neither still reads.
 #[test]
@@ -849,16 +870,24 @@ fn a_device_ask_carries_the_picked_model_and_effort() {
     let (mut home, mut laptop) = pair(&hub);
     settle(&mut [&mut home, &mut laptop], T0 + 2);
     home.s.take_events();
-    assert!(laptop.s.device_ask_with(
-        home.id.key(),
+    let none = DevicePlace::default();
+    let to = home.id.key();
+    assert!(raw_ask(
+        &mut laptop,
+        to,
         "ab12-4",
-        Mode::Auto,
         Some("gpt-5.5"),
-        Some("high")
+        Some("high"),
+        &none
     ));
-    assert!(laptop
-        .s
-        .device_ask_with(home.id.key(), "ab12-5", Mode::Auto, Some("rm -rf /"), None));
+    assert!(raw_ask(
+        &mut laptop,
+        to,
+        "ab12-5",
+        Some("rm -rf /"),
+        None,
+        &none
+    ));
     settle(&mut [&mut home, &mut laptop], T0 + 3);
     let ev = home.s.take_events();
     let pick = |want: &str| {
@@ -909,9 +938,8 @@ fn a_device_ask_carries_its_thread_and_the_folder_picked_there() {
         title: Some("two\nlines".into()),
         folder: Some("/home/me\n/site".into()),
     };
-    let ask = |m: &mut Machine, to, id: &str, place: &DevicePlace| {
-        m.s.device_ask_placed(to, id, Mode::Auto, None, None, place)
-    };
+    let ask =
+        |m: &mut Machine, to, id: &str, place: &DevicePlace| raw_ask(m, to, id, None, None, place);
     let to = home.id.key();
     assert!(ask(&mut laptop, to, "ab12-6", &place));
     assert!(ask(&mut laptop, to, "ab12-7", &bad));
@@ -956,9 +984,14 @@ fn a_remote_links_ask_is_never_placed() {
         folder: Some("/home/me/site".into()),
     };
     // The page links home as a computer, so it can send a place: home decides what it honours.
-    assert!(phone
-        .s
-        .device_ask_placed(home.id.key(), "ab12-9", Mode::Auto, None, None, &place));
+    assert!(raw_ask(
+        &mut phone,
+        home.id.key(),
+        "ab12-9",
+        None,
+        None,
+        &place
+    ));
     settle(&mut [&mut home, &mut phone], T0 + 2);
     let ev = home.s.take_events();
     let got = ev.iter().find_map(|e| match e {

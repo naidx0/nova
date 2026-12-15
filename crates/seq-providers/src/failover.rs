@@ -140,6 +140,10 @@ const REPEATED_FAILURES: usize = 12;
 /// to a task that delivers them once the consumer reads again, so a consumer that stops reading never holds the drive.
 pub const DELIVERY_GRACE: Duration = Duration::from_secs(2);
 
+/// How long the turn waits for an agent to take its interrupt before it ends anyway; ending closes the session, which
+/// kills its process tree. A CLI stuck in a command can stop reading its input, and an app-server can stop answering.
+pub const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
+
 /// Events kept for a stalled consumer before further non-terminal ones are dropped; Done, Error and Exit are always kept.
 const DEFERRED_CAP: usize = 4096;
 
@@ -894,6 +898,11 @@ async fn open_next(
     Next::None
 }
 
+/// Ask the agent to stop its turn, waiting at most [`INTERRUPT_GRACE`]: the caller ends the turn either way.
+async fn interrupt(s: &mut dyn Session) {
+    let _ = tokio::time::timeout(INTERRUPT_GRACE, s.interrupt()).await;
+}
+
 /// Send the final Exit, then hand anything a stalled consumer has not taken yet (the Exit included) to the delivery task.
 async fn emit_exit(out: &mut Out<'_>, started: Instant, code: i32, stopped: bool) {
     let _ = out
@@ -953,12 +962,12 @@ async fn turn(
     loop {
         let ev = tokio::select! {
             biased;
-            _ = &mut *stop => { *outcome = Outcome::Stopped; let _ = s.interrupt().await; return End::Finished; }
+            _ = &mut *stop => { *outcome = Outcome::Stopped; interrupt(s).await; return End::Finished; }
             _ = tokio::time::sleep(quiet_deadline) => {
                 let message = format!("{} produced no activity for {} seconds; the turn was stopped.", agent_label(agent), quiet_deadline.as_secs());
                 *outcome = Outcome::Failed(message.clone());
                 let _ = out.send(AgentEvent::Error { message }).await;
-                let _ = s.interrupt().await;
+                interrupt(s).await;
                 return End::Finished;
             }
             _ = next_limit(limits) => continue,
@@ -1012,7 +1021,7 @@ async fn turn(
         if let Some(message) = repeated_failures.observe(&ev) {
             *outcome = Outcome::Failed(message.clone());
             let _ = out.send(AgentEvent::Error { message }).await;
-            let _ = s.interrupt().await;
+            interrupt(s).await;
             return End::Finished;
         }
         completion.observe(&ev);
@@ -1041,11 +1050,11 @@ async fn turn(
         if let Some(service) = service_failed {
             let _ = out.send(ev).await;
             let next = tokio::select! {
-                _ = &mut *stop => { *outcome = Outcome::Stopped; let _ = s.interrupt().await; return End::Finished; }
+                _ = &mut *stop => { *outcome = Outcome::Stopped; interrupt(s).await; return End::Finished; }
                 next = host.service_agents(&service, agent) => next,
             };
             if pick_next(agent, tried, &next).is_some() {
-                let _ = s.interrupt().await;
+                interrupt(s).await;
                 return End::Limit {
                     message: format!("{service} failed through {}.", agent_label(agent)),
                     why: Why::Service,
@@ -1071,8 +1080,8 @@ async fn turn(
                 let (d, why) = tokio::select! {
                     _ = &mut *stop => {
                         *outcome = Outcome::Stopped;
-                        let _ = s.respond(&id, Decision::Deny).await;
-                        let _ = s.interrupt().await;
+                        let _ = tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny)).await;
+                        interrupt(s).await;
                         return End::Finished;
                     }
                     d = host.approve_why(&tool, input) => d,
@@ -1091,7 +1100,7 @@ async fn turn(
                     let deadline = host.settle_deadline();
                     let settled = tokio::select! {
                         biased;
-                        _ = &mut *stop => { *outcome = Outcome::Stopped; let _ = s.interrupt().await; return End::Finished; }
+                        _ = &mut *stop => { *outcome = Outcome::Stopped; interrupt(s).await; return End::Finished; }
                         done = tokio::time::timeout(deadline, host.settle_open_tasks()) => done,
                     };
                     next = match settled {
@@ -1116,7 +1125,7 @@ async fn turn(
                         biased;
                         _ = &mut *stop => {
                             *outcome = Outcome::Stopped;
-                            let _ = s.interrupt().await;
+                            interrupt(s).await;
                             return End::Finished;
                         }
                         result = s.prompt(&next) => result,
@@ -1136,7 +1145,7 @@ async fn turn(
                     DoneSend::Sent | DoneSend::Closed => {}
                     DoneSend::Stopped => {
                         *outcome = Outcome::Stopped;
-                        let _ = s.interrupt().await;
+                        interrupt(s).await;
                         return End::Finished;
                     }
                 }
@@ -1179,7 +1188,7 @@ async fn turn(
                 };
                 if enabled {
                     let next = tokio::select! {
-                        _ = &mut *stop => { *outcome = Outcome::Stopped; let _ = s.interrupt().await; return End::Finished; }
+                        _ = &mut *stop => { *outcome = Outcome::Stopped; interrupt(s).await; return End::Finished; }
                         next = host.candidates(agent) => next,
                     };
                     if pick_next(agent, tried, &next).is_some() || host.pauses() {
@@ -1503,6 +1512,85 @@ mod continuation_stop_tests {
         }
         assert_eq!(done_count, 0, "stopped continuation must suppress Done");
         assert_eq!(exits, vec![Some(ExitTermination::Stopped)]);
+    }
+
+    /// A CLI that stopped reading its input (stuck in a command): the interrupt is never taken.
+    struct DeafSession {
+        events: mpsc::Receiver<AgentEvent>,
+        _keep: mpsc::Sender<AgentEvent>,
+        prompted: std::sync::Arc<Notify>,
+        closed: std::sync::Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl Session for DeafSession {
+        fn id(&self) -> Option<String> {
+            None
+        }
+        fn events(&mut self) -> &mut mpsc::Receiver<AgentEvent> {
+            &mut self.events
+        }
+        async fn prompt(&mut self, _text: &str) -> crate::Result<()> {
+            self.prompted.notify_one();
+            Ok(())
+        }
+        async fn steer(&mut self, _text: &str) -> crate::Result<()> {
+            Ok(())
+        }
+        async fn interrupt(&mut self) -> crate::Result<()> {
+            std::future::pending().await
+        }
+        async fn respond(&mut self, _id: &str, _decision: Decision) -> crate::Result<()> {
+            Ok(())
+        }
+        async fn fork(&mut self) -> crate::Result<String> {
+            Ok("unused".into())
+        }
+        async fn close(&mut self) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_ends_the_turn_and_closes_the_session_when_the_interrupt_is_never_taken() {
+        let (keep, events) = mpsc::channel(4);
+        let prompted = std::sync::Arc::new(Notify::new());
+        let closed = std::sync::Arc::new(AtomicBool::new(false));
+        let session = Box::new(DeafSession {
+            events,
+            _keep: keep,
+            prompted: prompted.clone(),
+            closed: closed.clone(),
+        });
+        let (out, mut events) = mpsc::channel(16);
+        let (stop_tx, mut stop) = oneshot::channel();
+        let run = tokio::spawn(async move {
+            drive_outcome(&SettlingHost, session, "agent", "go", None, &out, &mut stop).await
+        });
+        tokio::time::timeout(Duration::from_secs(1), prompted.notified())
+            .await
+            .expect("the turn was prompted");
+        stop_tx.send(()).unwrap();
+        let (_text, outcome) = tokio::time::timeout(INTERRUPT_GRACE + Duration::from_secs(3), run)
+            .await
+            .expect("Stop ends the turn though the interrupt is never taken")
+            .unwrap();
+        assert_eq!(outcome, Outcome::Stopped);
+        assert!(closed.load(Ordering::SeqCst), "the session was closed");
+        let mut last = None;
+        while let Ok(event) = events.try_recv() {
+            last = Some(event);
+        }
+        assert!(
+            matches!(
+                last,
+                Some(AgentEvent::Exit {
+                    termination: Some(ExitTermination::Stopped),
+                    ..
+                })
+            ),
+            "{last:?}"
+        );
     }
 }
 

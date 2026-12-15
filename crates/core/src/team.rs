@@ -180,13 +180,20 @@ pub struct TeamTranscript {
 /// A side thread's title: the task's first sentence or line, at most 48 characters. A longer one ends on a whole
 /// word and an ellipsis (a single word longer than the room is cut).
 pub fn title_of(prompt: &str) -> String {
-    const MAX: usize = 48;
-    let first = prompt.split(['.', '\n']).next().unwrap_or(prompt);
-    if first.chars().count() <= MAX {
-        return first.to_string();
+    task_excerpt(prompt.split(['.', '\n']).next().unwrap_or(prompt), 48)
+}
+
+/// Keep the end of a task title or report readable when it exceeds its character budget.
+pub fn task_excerpt(text: &str, limit: usize) -> String {
+    if limit == 0 {
+        return String::new();
     }
-    let head: String = first.chars().take(MAX - 1).collect();
-    let whole = first.chars().nth(MAX - 1).is_some_and(char::is_whitespace);
+    if text.chars().nth(limit).is_none() {
+        return text.to_string();
+    }
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(limit - 1).collect();
+    let whole = chars.next().is_some_and(char::is_whitespace);
     let cut = match head.rfind(char::is_whitespace) {
         _ if whole => head.trim_end(),
         Some(at) if !head[..at].trim_end().is_empty() => head[..at].trim_end(),
@@ -295,6 +302,7 @@ fn status_word(raw: &str) -> &'static str {
         "queued" => "queued",
         "running" | "waiting" | "wait" | "run" => "running",
         "failed" | "error" => "failed",
+        "stopped" => "stopped",
         _ => "done",
     }
 }

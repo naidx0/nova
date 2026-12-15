@@ -8,6 +8,12 @@ mod api_surface;
 mod bots_engine_gone;
 #[path = "bounded_io.rs"]
 mod bounded_io;
+#[path = "bridge_session.rs"]
+mod bridge_session;
+#[path = "conpty_orphans.rs"]
+mod conpty_orphans;
+#[path = "desktop.rs"]
+mod desktop;
 #[path = "duration_literals.rs"]
 mod duration_literals;
 #[path = "fake_bin_wrappers.rs"]
@@ -42,6 +48,8 @@ mod no_doc_tests;
 mod no_middle_dot;
 #[path = "no_person.rs"]
 mod no_person;
+#[path = "no_store_lock_on_ui_thread.rs"]
+mod no_store_lock_on_ui_thread;
 #[path = "no_tauri.rs"]
 mod no_tauri;
 #[path = "no_token_reads.rs"]

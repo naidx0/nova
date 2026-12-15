@@ -10,16 +10,7 @@
 use std::path::{Path, PathBuf};
 
 /// Lines allowed to name the removed glyph: (file suffix, the whole trimmed line).
-const ALLOWED: [(&str, &str); 2] = [
-    (
-        "native/kit/src/icons.rs",
-        "assert_eq!(path(\"cube\"), None);",
-    ),
-    (
-        "native/scenes/src/pages/automations/data.rs",
-        "\"cube\" => Some(\"sandbox\"),",
-    ),
-];
+const ALLOWED: [(&str, &str); 0] = [];
 
 fn hits(dir: &Path, out: &mut Vec<(PathBuf, usize, String)>, skip: &[&str]) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -35,7 +26,10 @@ fn hits(dir: &Path, out: &mut Vec<(PathBuf, usize, String)>, skip: &[&str]) {
             if !skip.contains(&name.as_str()) {
                 hits(&p, out, skip);
             }
-        } else if p.extension().is_some_and(|x| x == "rs") {
+        } else if p
+            .extension()
+            .is_some_and(|x| x == "rs" || x == "tsx" || x == "ts")
+        {
             let Ok(s) = std::fs::read_to_string(&p) else {
                 continue;
             };
@@ -67,7 +61,7 @@ fn no_surface_can_draw_the_cube() {
         "the sandbox glyph keeps the 001 grid box"
     );
     let mut found = vec![];
-    hits(&root.join("native"), &mut found, &["vendor", "target"]);
+    hits(&root.join("desktop/src"), &mut found, &["vendor", "target"]);
     assert!(
         found.is_empty(),
         "a surface can still draw the cube: {found:?}"
@@ -92,11 +86,12 @@ fn the_scan_catches_a_cube() {
         "a planted surface fallback must fail the scan"
     );
     std::fs::remove_dir_all(&tmp).unwrap();
-    // The kit assertion the scan allows really is the negative control.
-    let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/kit/src/icons.rs");
-    let s = std::fs::read_to_string(kit).unwrap();
-    assert!(
-        s.lines().any(|l| l.trim() == ALLOWED[0].1),
-        "icons.rs lost the path(\"cube\") negative control"
-    );
+    let src = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/src/main.tsx"),
+    )
+    .unwrap();
+    // The renderer imports Phosphor paths through its local icon module.
+    assert!(src.contains(r#"from "./icons""#) && !src.contains("BoxIcon"));
+    let icons = super::desktop::read("desktop/src/icons.tsx");
+    assert!(icons.contains("glyph(") && !icons.contains("BoxIcon") && !icons.contains("CubeIcon"));
 }

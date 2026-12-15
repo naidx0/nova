@@ -1,0 +1,609 @@
+// Run after cargo build -p seq-bridge -p sequence-daemon and npm ci --prefix desktop.
+import { makeWorld } from "../../../.claude/skills/verify-nova/verify-nova.mjs";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { mkdtempSync, rmSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const WebSocket = createRequire(
+  new URL("../../../desktop/package.json", import.meta.url),
+)("ws");
+async function session(t, registry = "") {
+  const world = mkdtempSync(join(tmpdir(), "nova-ws-"));
+  const project = join(world, "Studio");
+  const env = makeWorld(
+    { world, evidence: join(world, "proof") },
+    { env: [] },
+    fileURLToPath(import.meta.url),
+  );
+  env.SEQUENCE_ID_URL = registry;
+  const child = spawn(resolve("target/debug/seq-bridge"), [], {
+    env,
+    windowsHide: true,
+  });
+  const done = once(child, "exit");
+  let socket;
+  t.after(async () => {
+    socket?.terminate();
+    child.stdin.end();
+    const watchdog = setTimeout(() => child.kill(), 5000);
+    const [code] = await done;
+    clearTimeout(watchdog);
+    rmSync(world, { recursive: true, force: true, maxRetries: 5 });
+    assert.equal(code, 0);
+  });
+  const nonce = randomBytes(32).toString("hex");
+  const lines = createInterface({ input: child.stdout });
+  child.stdin.write(nonce + "\n");
+  const [port] = await once(lines, "line");
+  socket = new WebSocket("ws://127.0.0.1:" + port, {
+    headers: { Authorization: "Bearer " + nonce },
+  });
+  await once(socket, "open");
+  let serial = 0;
+  const pending = new Map(),
+    events = [],
+    unasked = [];
+  socket.on("message", (bytes) => {
+    const { method, params, id, result, error } = JSON.parse(bytes);
+    if (method === "event") events.push(params);
+    else if (!pending.has(id)) unasked.push({ id, error });
+    else {
+      const { resolve, reject } = pending.get(id);
+      pending.delete(id);
+      if (error) reject(new Error(error.message));
+      else resolve(result);
+    }
+  });
+  function call(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = ++serial;
+      pending.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    });
+  }
+  await call("project", { path: project, name: "Studio" });
+  return { call, project, events, socket, unasked };
+}
+
+test(
+  "a frame that is no request is answered and the engine reads on",
+  { timeout: 30000 },
+  async (t) => {
+    const { call, socket, unasked } = await session(t);
+    socket.send("not json");
+    socket.send(JSON.stringify({ jsonrpc: "2.0", method: "home" }));
+    socket.send(JSON.stringify({ jsonrpc: "2.0", id: 9999, params: {} }));
+    assert.ok(await call("settings"));
+    for (let i = 0; i < 100 && unasked.length < 3; i++) await delay(20);
+    assert.deepEqual(
+      unasked.map((r) => [r.id, r.error.code]),
+      [
+        [null, -32700],
+        [null, -32600],
+        [9999, -32600],
+      ],
+    );
+  },
+);
+
+test(
+  "a development engine opens nothing without its own throwaway profile",
+  { timeout: 30000 },
+  async (t) => {
+    const world = mkdtempSync(join(tmpdir(), "nova-ws-"));
+    const other = mkdtempSync(join(tmpdir(), "nova-other-"));
+    t.after(() => {
+      for (const dir of [world, other])
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    });
+    const env = makeWorld(
+      { world, evidence: join(world, "proof") },
+      { env: [] },
+      fileURLToPath(import.meta.url),
+    );
+    for (const [name, change] of [
+      ["no profile", (e) => delete e.SEQUENCE_DEBUG_PROFILE && delete e.SEQUENCE_DATA],
+      ["data outside the profile", (e) => (e.SEQUENCE_DATA = join(other, "data"))],
+      ["home outside the profile", (e) => (e.HOME = e.USERPROFILE = other)],
+    ]) {
+      const launch = { ...env };
+      change(launch);
+      const child = spawn(resolve("target/debug/seq-bridge"), [], {
+        env: launch,
+        windowsHide: true,
+      });
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      const done = once(child, "exit");
+      const nonce = randomBytes(32).toString("hex");
+      child.stdin.write(nonce + "\n");
+      const [port] = await once(createInterface({ input: child.stdout }), "line");
+      const socket = new WebSocket("ws://127.0.0.1:" + port, {
+        headers: { Authorization: "Bearer " + nonce },
+      });
+      socket.on("error", () => {});
+      const [code] = await done;
+      socket.terminate();
+      assert.equal(code, 1, name);
+      assert.match(stderr, /SEQUENCE_DEBUG_PROFILE/, name);
+    }
+    assert.deepEqual(readdirSync(other), [], "nothing was written outside the profile");
+  },
+);
+
+test(
+  "authenticated interactive shell preserves state, resizes, streams and closes",
+  { timeout: 30000 },
+  async (t) => {
+    const { call, project, events } = await session(t);
+    const id = "interactive";
+    const scope = { id, project, cols: 80, rows: 24 };
+    await call("terminal.open", scope);
+    await assert.rejects(call("terminal.open", scope), /already/);
+    await assert.rejects(
+      call("terminal.resize", { id, cols: 0, rows: 23 }),
+      /size/,
+    );
+    await call("terminal.resize", { id, cols: 101, rows: 31 });
+    const write = (data) => call("terminal.write", { id, data });
+    const win = process.platform === "win32";
+    // ConPTY asks for the initial cursor position. Reply as a VT terminal does.
+    if (win) {
+      for (
+        let i = 0;
+        i < 100 && !events.some((e) => e.payload?.data === "\x1b[6n");
+        i++
+      )
+        await delay(20);
+      await write("\x1b[1;1R");
+    }
+    await write(win ? "set PROBE=nova\r" : "PROBE=nova\r");
+    await write(
+      win
+        ? "echo %PROBE%-ready & cd & mode con\r"
+        : "echo $PROBE-ready; pwd; stty size\r",
+    );
+    const output = () =>
+      events
+        .filter((e) => e.topic === "terminal://data" && e.payload.id === id)
+        .map((e) => e.payload.data)
+        .join("")
+        .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "");
+    for (let i = 0; i < 200 && !/101/.test(output()); i++) await delay(50);
+    assert.match(output(), /nova-ready/);
+    assert.match(output(), /Studio/);
+    assert.match(output(), /101/);
+    assert.match(output(), /31/);
+    await call("terminal.close", { id });
+    await assert.rejects(write("echo bad\r"), /closed/);
+    await call("terminal.open", { ...scope, id: "second" });
+    if (win) await call("terminal.write", { id: "second", data: "\x1b[1;1R" });
+    await call("terminal.write", { id: "second", data: "exit\r" });
+    for (
+      let i = 0;
+      i < 100 &&
+      !events.some(
+        (e) => e.topic === "terminal://exit" && e.payload.id === "second",
+      );
+      i++
+    )
+      await delay(50);
+    assert.ok(
+      events.some(
+        (e) => e.topic === "terminal://exit" && e.payload.id === "second",
+      ),
+    );
+    await call("terminal.open", { ...scope, id: "disconnect" });
+  },
+);
+
+test(
+  "desktop settings and engine collections round trip",
+  { timeout: 30000 },
+  async (t) => {
+    const { call, project, events } = await session(t);
+    const patch = {
+      theme: "dark",
+      lowPower: true,
+      stars: ["mock/model"],
+      keybinds: { search: "Ctrl+K" },
+      modes: { claude: "plan", codex: "read-only" },
+    };
+    await call("settings.save", { patch });
+    await call("settings.save", { patch: { wrap: false } });
+    assert.deepEqual(await call("settings"), { ...patch, wrap: false });
+    assert.ok(events.some((e) => e.topic === "settings://changed"));
+    await assert.rejects(call("settings.save", { patch: { wrap: "maybe" } }));
+    await assert.rejects(call("settings.save", { patch: { modes: { claude: 1 } } }));
+    await assert.rejects(call("settings.save", { patch: { modes: "plan" } }));
+    assert.ok(Array.isArray((await call("usage")).meters));
+    assert.equal((await call("prs")).folders, 0);
+    assert.equal(await call("branch", { project }), null);
+    for (const method of [
+      "artifacts",
+      "plugins",
+      "skills",
+      "provider_status",
+      "asks",
+    ])
+      assert.ok(Array.isArray(await call(method)));
+    assert.equal(typeof (await call("models")).providers[0].id, "string");
+    assert.ok(Array.isArray((await call("memory")).notes));
+    assert.ok(Array.isArray(await call("audit")));
+    assert.ok(Array.isArray((await call("routines")).pilots));
+    assert.ok(
+      (
+        await call("search", {
+          query: "Sett",
+          commands: ["Settings", "Open"],
+          project,
+        })
+      ).commands.includes("Settings"),
+    );
+    await assert.rejects(
+      call("answer", { thread: "1", id: "expired", decision: "allow" }),
+      /expired/,
+    );
+  },
+);
+
+test(
+  "thread naming and file changes come from a real fake-provider turn",
+  { timeout: 30000 },
+  async (t) => {
+    const { call, project } = await session(t);
+    const model = (await call("models")).providers.find(
+      (p) => p.id === "claude",
+    ).models[0];
+    const thread = await call("send", {
+      project,
+      provider: "claude",
+      model: model.id,
+      effort: model.recommended || model.efforts[0] || "",
+      text: 'Can you fix the footer?\nTOOL Edit {"file_path":"footer.ts","old_string":"a","new_string":"b"}',
+    });
+    assert.equal(
+      (await call("thread", { thread })).row.title,
+      "Fix the footer",
+    );
+    let rows;
+    for (let i = 0; i < 100; i++) {
+      rows = await call("turnChanges", { thread });
+      if (rows.some((r) => r.files.some((f) => f.name === "footer.ts"))) break;
+      await delay(100);
+    }
+    assert.ok(rows.some((r) => r.files.some((f) => f.name === "footer.ts")));
+  },
+);
+
+test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {
+  const { call, project } = await session(t);
+  const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
+  const send = (text, thread) => call("send", {
+    project, provider: "claude", model: model.id, thread_id: thread,
+    effort: model.recommended || model.efforts[0] || "", text,
+  });
+  // 60 deltas 50 ms apart: a turn of 3 s. The fake reads its interrupt only between turns, so the steer is sent
+  // when this one ends; a real CLI ends it at the interrupt.
+  const thread = await send("STREAM 60 50");
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 100 && (await status()) !== "running"; i++) await delay(50);
+  assert.equal(await status(), "running");
+  await send("Steer: use the blue button", thread);
+  const said = async () => JSON.stringify((await call("detail", { thread })).messages);
+  for (let i = 0; i < 150 && !(await said()).includes("Steer: use the blue button"); i++) await delay(100);
+  assert.match(await said(), /Steer: use the blue button/, "the steer ran as the next turn");
+  assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), [], "nothing is left queued");
+});
+
+test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
+  const { call, project } = await session(t);
+  const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
+  const send = (text, thread) => call("send", {
+    project, provider: "claude", model: model.id, thread_id: thread,
+    effort: model.recommended || model.efforts[0] || "", text,
+  });
+  const thread = await send("STREAM 60 50");
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 100 && (await status()) !== "running"; i++) await delay(50);
+  assert.equal(await status(), "running");
+  // Both are queued and steered by their own rows: neither claims the other's, and neither is left behind.
+  await Promise.all([send("Same words", thread), send("Same words", thread)]);
+  const asked = async () =>
+    (await call("detail", { thread })).messages.filter((m) => m.role === "user" && m.body.includes("Same words")).length;
+  for (let i = 0; i < 300 && (await asked()) < 2; i++) await delay(100);
+  assert.equal(await asked(), 2, "each message ran as a turn of its own");
+  for (let i = 0; i < 100 && (await call("queue_list", { thread_id: Number(thread) })).length; i++) await delay(100);
+  assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), [], "nothing is left queued");
+  await delay(1000);
+  assert.equal(await asked(), 2, "and neither ran twice");
+});
+
+test("Stop ends a turn whose CLI is stuck in a command and never answers the interrupt", { timeout: 40000 }, async (t) => {
+  const { call, project, events } = await session(t);
+  const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
+  const thread = await call("send", {
+    project, provider: "claude", model: model.id,
+    effort: model.recommended || model.efforts[0] || "", text: "STUCK",
+  });
+  const status = async () => (await call("thread", { thread })).row.status;
+  const said = () => events.some((e) => e.topic === "thread://event" && String(e.payload?.thread_id) === thread
+    && e.payload.event?.type === "step");
+  for (let i = 0; i < 200 && !said(); i++) await delay(50);
+  assert.ok(said(), "the turn is inside its command");
+  await call("stop", { thread });
+  const stopped = () => events.some((e) => e.topic === "thread://event" && String(e.payload?.thread_id) === thread
+    && e.payload.event?.type === "exit" && e.payload.event.termination === "stopped");
+  for (let i = 0; i < 100 && !stopped(); i++) await delay(50);
+  assert.ok(stopped(), "the views hear a stopped exit within 5 s");
+  for (let i = 0; i < 100 && (await status()) === "running"; i++) await delay(50);
+  assert.notEqual(await status(), "running", "the thread is not left running");
+});
+
+test("new threads use the model title, survive archive and preserve manual names", async (t) => {
+  const { call, events, project } = await session(t);
+  const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
+  const send = (text) => call("send", {
+    project, provider: "claude", model: model.id,
+    effort: model.recommended || model.efforts[0] || "", text,
+  });
+  const thread = await send("Hello, can you fix the login redirect on the settings page");
+  const renamed = () => events.some((e) =>
+    e.topic === "thread://renamed" && String(e.payload.thread_id) === thread &&
+    e.payload.title === "Fix login redirect settings");
+  for (let i = 0; i < 100 && !renamed(); i++) await delay(50);
+  assert.ok(renamed());
+  const title = "Fix login redirect settings";
+  assert.equal((await call("thread", { thread })).row.title, title);
+  await call("action", { thread, action: "Archive" });
+  assert.deepEqual(await call("archived_threads"), [{ id: thread, title }]);
+  assert.equal(await call("restore_thread", { thread }), true);
+  assert.deepEqual(await call("archived_threads"), []);
+  await assert.rejects(call("always_allow", { thread, id: "expired" }), /expired/);
+  const second = await send("Can you test the settings page on mobile?");
+  await call("action", { thread: second, action: { Rename: "Manual name" } });
+  await delay(1000);
+  assert.equal((await call("thread", { thread: second })).row.title, "Manual name");
+});
+
+test("skill edits round-trip paused instructions and refuse stale or unlisted files", async (t) => {
+  const { call, project } = await session(t);
+  const { dir } = await call("skill_create", {
+    name: "Review patch", description: "Check a patch", scope: "project", project,
+  });
+  const spec = { project, dir, scope: "project" };
+  await call("skill_set_enabled", { ...spec, enabled: false });
+  const previous = await call("skill_text", spec);
+  const text = previous.replace("Write the steps the agent should follow here.", "Review the diff.");
+  assert.notEqual(previous, text);
+  await call("skill_save", { ...spec, previous, text });
+  assert.equal(await call("skill_text", spec), text);
+  await assert.rejects(call("skill_save", { ...spec, previous, text }), /changed/);
+  await assert.rejects(call("skill_text", { ...spec, dir: ".." }));
+  await assert.rejects(call("skill_save", { ...spec, scope: "sequence", previous, text }));
+  const linked = join(project, ".claude", "skills", "linked");
+  symlinkSync(join(project, ".claude", "skills-off", dir), linked,
+    process.platform === "win32" ? "junction" : "dir");
+  await assert.rejects(call("skill_text", { ...spec, dir: "linked" }));
+  await call("skill_remove", spec);
+  await assert.rejects(call("skill_text", spec));
+});
+
+test("channel roster keeps pending invitations separate from joined Pilots", async (t) => {
+  const { call, events } = await session(t);
+  const chat_id = "n" + (await call("channel", { name: "Studio" }));
+  const members = () => call("chat_members", { chat_id });
+  assert.deepEqual(
+    (await members()).map((m) => m.id),
+    ["me"],
+  );
+  assert.equal(
+    await call("chat_add_teammate", { chat_id, teammate_id: "missing" }),
+    null,
+  );
+  const pilot = await call("pilot", {
+    draft: { name: "Editor", agent: "claude", role: "Proofreader" },
+  });
+  const added = await call("chat_add_teammate", {
+    chat_id,
+    teammate_id: pilot.id,
+  });
+  assert.equal(added.kind, "agent");
+  assert.equal(added.name, "Editor");
+  assert.deepEqual((await call("detail", { thread: chat_id.slice(1) })).members, await members());
+  const notified = () =>
+    events.some(
+      (e) => e.topic === "chats://members" && e.payload.chat_id === chat_id,
+    );
+  for (let i = 0; i < 100 && !notified(); i++) await delay(10);
+  assert.ok(notified());
+  await call("chat_invite_person", {
+    chat_id,
+    member: { id: "guest", name: "Guest", kind: "person" },
+  });
+  const waiting = await call("chat_invites", { chat_id });
+  assert.deepEqual(
+    waiting.map((invite) => invite.member_id),
+    ["guest"],
+  );
+  assert.deepEqual(
+    (await members()).map((m) => m.id).sort(),
+    ["me", added.id].sort(),
+  );
+});
+
+test("every desktop IPC method has a TypeScript contract and a Rust handler", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const handlers = (code) =>
+    new Set(
+      [
+        ...code.matchAll(
+          /^        ("[\w.]+"(?: \| "[\w.]+")*)[ \n]+(?:if .+ )?=>/gm,
+        ),
+      ].flatMap((m) => m[1].split(" | ").map(JSON.parse)),
+    );
+  const contracts = (code) =>
+    new Set([...code.matchAll(/^  "?([\w.]+)"?:\s*\[/gm)].map((m) => m[1]));
+  assert.deepEqual(
+    handlers('        "one" | "two" => {}\n            "inner" => 42'),
+    new Set(["one", "two"]),
+  );
+  assert.deepEqual(
+    contracts('  "terminal.open": [NoArgs,null];\n    other: []'),
+    new Set(["terminal.open"]),
+  );
+  const rpc = read("../../../desktop/src/api.ts")
+    .split("export interface DesktopRpc {")[1]
+    .split("\n}")[0];
+  const rust = ["rpc", "engine", "terminal"]
+    .map((name) => read("../src/" + name + ".rs"))
+    .join("\n");
+  assert.deepEqual(contracts(rpc), handlers(rust));
+});
+
+test("the Connect contract is typed and dispatched", async (t) => {
+  const api = readFileSync("desktop/src/api.ts", "utf8");
+  const { call } = await session(t);
+  assert.equal((await call("connect.status")).signed_in, false);
+  assert.deepEqual(await call("connect.machines"), []);
+  await assert.rejects(call("connect.port_forward", {key:"invalid", port:80}), /port|machine|sign in/i);
+  await assert.rejects(call("connect.admit", {key:"invalid", code:"0000 0000 0000 0000 0000 0000"}), /key|code|sign in/i);
+  await assert.rejects(call("connect.revoke", { key: "invalid" }), /key/i);
+  await assert.rejects(call("connect.handoff", {key:"invalid", thread:"1"}), /key|computer|sign in/i);
+  for (const name of ["status", "signin_start", "signin_poll", "machines", "admit", "revoke", "port_forward", "handoff"]) {
+    assert.ok(api.includes('"connect.' + name + '"'), name);
+  }
+});
+
+async function pendingRegistry(t, maxReads = Infinity) {
+  const { createServer } = await import("node:http");
+  const { generateKeyPairSync, createPublicKey, verify } = await import("node:crypto");
+  const grant = randomBytes(32).toString("hex");
+  const sessionId = randomBytes(32).toString("hex");
+  const nonce = randomBytes(32).toString("hex");
+  const person = { id: "p-test", email: "inbox@example.com", created_at: 1 };
+  const key = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex");
+  // Another computer waiting too: its code is on its own screen, never in this one's rows.
+  const other = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex");
+  const rows = [{ key, name: "Air", state: "active", attested_at: 1, added_at: 1, person_id: person.id },
+    { key: other, name: "Mini", state: "pending", attested_at: 1, added_at: 1, person_id: person.id }];
+  let reads = 0;
+  let signed = false;
+  const server = createServer(async (req, res) => {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    const body = JSON.parse(data || "{}");
+    const send = (v, code = 200) => { res.writeHead(code); res.end(JSON.stringify(v)); };
+    if (req.url === "/v1/signin/google/client") return send({ client_id: "app" });
+    if (req.url === "/v1/signin/code" && body.email === person.email) return send({}, 204);
+    if (req.url === "/v1/signin" && body.email === person.email && body.code === grant)
+      return send({ person, session: sessionId });
+    if (req.url === "/v1/signin/google" && body.credential === grant)
+      return send({ person, session: sessionId });
+    if (req.url === "/v1/signin/github/device")
+      return send({ user_code: "ABCD-EFGH", verification_uri: "https://github.com/login/device", device_code: grant, interval: 1, expires_in: 90 });
+    if (req.url === "/v1/signin/github/poll" && body.device_code === grant)
+      return send({ person, session: sessionId });
+    if (req.headers.authorization !== "Bearer " + sessionId) return send({}, 401);
+    if (req.url === "/v1/session") return ++reads <= maxReads ? send({ person, machine: null }) : send({}, 401);
+    if (req.url === "/v1/nonce" && body.purpose === "register") return send({ nonce });
+    if (req.url === "/v1/machines" && req.method === "GET") return send({ machines: rows });
+    if (req.url === "/v1/machines" && req.method === "POST") {
+      const a = body.attestation;
+      const pub = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(a.key, "hex").toString("base64url") }, format: "jwk" });
+      const fields = [person.id, a.key, a.name, a.at, "register", nonce].join("\0");
+      signed = verify(null, Buffer.from("seq-id/v2/machine\n" + fields), pub, Buffer.from(a.sig, "hex"));
+      rows.push({ ...rows[0], key: a.key, name: a.name, state: "pending" });
+      return send(rows.at(-1));
+    }
+    send({}, 400);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  return {
+    url: "http://127.0.0.1:" + server.address().port,
+    grant, sessionId, nonce, person,
+    signed: () => signed,
+    reads: () => reads,
+  };
+}
+
+for (const provider of ["github", "google", "email"]) {
+  test("Connect enrolls a pending computer over " + provider, { timeout: 20000 }, async (t) => {
+    const registry = await pendingRegistry(t);
+    const { call, events } = await session(t, registry.url);
+    const { grant, sessionId, person } = registry;
+    const params = provider === "email" ? { provider, email: person.email } : { provider };
+    const challenge = await call("connect.signin_start", params);
+    assert.equal(challenge.provider, provider);
+    if (provider === "github") {
+      assert.equal((await call("connect.signin_poll")).pending, true);
+      await delay(1050);
+    }
+    const input = provider === "google" ? { credential: grant } : provider === "email" ? { code: grant } : {};
+    const result = await call("connect.signin_poll", input);
+    assert.equal(result.pending, false);
+    assert.ok(registry.signed());
+    assert.equal(result.status.machine.state, "Pending");
+    assert.equal(result.status.person.email, person.email);
+    assert.equal(result.status.bound, false);
+    assert.equal(result.status.online_count, 0);
+    const fleet = await call("connect.machines");
+    assert.equal(fleet.length, 3);
+    // This computer shows its 96-bit code; the other waiting computer's row carries none to click through.
+    const mine = fleet.find((m) => m.this);
+    assert.match(mine.fingerprint, /^([0-9a-f]{4} ){5}[0-9a-f]{4}$/);
+    assert.equal(result.status.machine.fingerprint, mine.fingerprint);
+    assert.ok(!("fingerprint" in fleet.find((m) => m.name === "Mini")));
+    assert.match(fleet.find((m) => m.name === "Air").fingerprint, /^([0-9a-f]{4} ){5}[0-9a-f]{4}$/);
+    const { key, fingerprint } = mine;
+    // A wrong, short or missing code fails closed before the registry is asked anything.
+    const wrong = (fingerprint[0] === "0" ? "1" : "0") + fingerprint.slice(1);
+    const reads = registry.reads();
+    for (const code of [wrong, fingerprint.slice(0, 14), ""])
+      await assert.rejects(call("connect.admit", { key, code }), /code/i);
+    await assert.rejects(call("connect.admit", { key }), /code/i);
+    assert.equal(registry.reads(), reads);
+    // The right code, however it was typed, passes the check and reaches admission, which this pending
+    // computer cannot give.
+    await assert.rejects(call("connect.admit", { key, code: fingerprint.replaceAll(" ", "").toUpperCase() }),
+      /active computer/);
+    const visible = JSON.stringify({ challenge, result, fleet, events });
+    assert.ok(![grant, sessionId, registry.nonce].some((v) => visible.includes(v)));
+  });
+}
+
+test("headless Connect registers a fresh proof and stops when the pending session ends", { timeout: 20000 }, async (t) => {
+  const world = mkdtempSync(join(tmpdir(), "nova-connect-"));
+  const env = makeWorld({ world, evidence: join(world, "proof") }, { env: [] }, fileURLToPath(import.meta.url));
+  const registry = await pendingRegistry(t, 1);
+  const { grant, sessionId, nonce } = registry;
+  env.SEQUENCE_ID_URL = registry.url;
+  const child = spawn(resolve("target/debug/seq-bridge"), ["connect"], { env, windowsHide: true });
+  t.after(() => {
+    child.kill();
+    rmSync(world, { recursive: true, force: true, maxRetries: 5 });
+  });
+  let output = "";
+  for (const pipe of [child.stdout, child.stderr]) pipe.on("data", (b) => { output += b; });
+  const [code] = await once(child, "close");
+  assert.equal(code, 1);
+  assert.ok(registry.signed());
+  assert.equal(registry.reads(), 2);
+  assert.match(output, /github.com\/login\/device and enter ABCD-EFGH/);
+  assert.match(output, /Verification code: ([0-9a-f]{4} ){5}[0-9a-f]{4}\n/);
+  assert.match(output, /type this code on a computer this account already trusts/);
+  assert.match(output, /Waiting for approval/);
+  assert.doesNotMatch(output, /Serving sealed/);
+  assert.ok(![grant, sessionId, nonce].some((value) => output.includes(value)));
+});

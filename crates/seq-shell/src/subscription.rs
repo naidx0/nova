@@ -534,12 +534,7 @@ impl Api {
                 reason: Some("The app is still starting.".into()),
             });
         };
-        let existing = self
-            .ui_store()
-            .lock()
-            .unwrap()
-            .connectors()
-            .map_err(crate::e)?;
+        let existing = self.reads(|s| s.connectors().map_err(crate::e))?;
         let (hosted_rows, why) = hosted(&live).await;
         let mut out: Vec<SubConnector> = hosted_rows
             .into_iter()

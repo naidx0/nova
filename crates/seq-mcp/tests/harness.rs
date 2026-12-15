@@ -4104,8 +4104,19 @@ async fn seqd_harness_stops_the_leads_own_working_side_thread() {
         json!({"task_id": task, "timeout_ms": 10_000}),
     )
     .await;
-    assert_eq!(r["status"], "failed", "{r}");
-    assert!(r.to_string().contains("stopped"), "{r}");
+    // Changed contract (lane K2): a stop is neither done nor failed; the lead hears `stopped` and that it stopped it.
+    assert_eq!(r["status"], "stopped", "{r}");
+    assert!(
+        r["result"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("You stopped it"),
+        "{r}"
+    );
+    assert!(!r.to_string().contains("failed"), "{r}");
+    let (ok, v) = call(&lead, "thread", json!({"action": "list"})).await;
+    assert!(ok, "{v}");
+    assert!(v.to_string().contains("\"status\":\"stopped\""), "{v}");
     assert!(
         started.elapsed() < std::time::Duration::from_secs(5),
         "{:?}",

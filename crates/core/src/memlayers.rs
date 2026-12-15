@@ -577,7 +577,8 @@ impl Store {
         Ok(())
     }
 
-    /// Where a teammate or a bot lives: `Ok(None)` for a cross-workspace bot; an error when it was never recorded.
+    /// A registered Pilot without a local assignment has personal memory but no workspace membership.
+    /// An unregistered identity still needs an explicit home record.
     pub fn mem_home(&self, who: &Who) -> Result<Option<String>, String> {
         let row: Option<Option<String>> = self
             .conn
@@ -588,7 +589,20 @@ impl Store {
             )
             .optional()
             .map_err(db)?;
-        row.ok_or_else(|| format!("{} {} has no home recorded.", who.kind(), who.id()))
+        if let Some(home) = row {
+            return Ok(home);
+        }
+        if let Who::Teammate(id) = who {
+            if self
+                .conn
+                .prepare_cached("SELECT 1 FROM teammates WHERE id=?1")
+                .and_then(|mut s| s.exists([id]))
+                .map_err(db)?
+            {
+                return Ok(None);
+            }
+        }
+        Err(format!("{} {} has no home recorded.", who.kind(), who.id()))
     }
 
     /// Whether person `p` may add to and change workspace `ws`'s shared memory: a member who may run Pilots there, not a
@@ -1911,7 +1925,10 @@ mod dream;
 pub(crate) use dream::{migrate as dream_migrate, SCHEMA as DREAM_SCHEMA};
 pub use dream::{Dream, DreamAsk, DreamItem, DreamSettings, ASK_LEAD, ASK_NOTES, UNUSED_DAYS};
 pub(crate) mod oplog;
-pub use oplog::{project_key, Head, Logged, MemOp, Provenance, SignedHead, ThreadOwner};
+pub use oplog::{
+    git_remote_identity, project_key, project_repo, Head, Logged, MemOp, Provenance, SignedHead,
+    ThreadOwner,
+};
 mod snapshot;
 pub use snapshot::{SigCheck, SignedSnapshot, Snapshot, Trust, SNAPSHOT_EVERY};
 mod page;

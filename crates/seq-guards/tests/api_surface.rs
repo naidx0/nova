@@ -1,11 +1,11 @@
 //! Guard for docs/design/architect-review.md section 2D (issue 550): every public `Api` method
-//! has a caller and every emitted event topic has a native reader; the exceptions are the two
+//! has a caller and every emitted event topic has a desktop reader; the exceptions are the two
 //! committed lists below and they only shrink. A method is a `pub fn`/`pub async fn` in an
 //! `impl Api` or `impl crate::Api` block of seq-shell's src. A caller is `.name(` or `::name(`
-//! in product code of native/ (vendor and tests excluded), seq-shell, daemon or seq-mcp. A
+//! in product code of the bridge (vendor and tests excluded), seq-shell, daemon or seq-mcp. A
 //! topic is a `scheme://path` literal in the first argument of `emit`/`send` (a leading `self`
 //! shifts it to the second) or inside a `const`/`static` in seq-shell or core product code. A
-//! reader names it in native product code, exactly or through a `starts_with` prefix.
+//! reader names it in desktop product code, exactly or through a `starts_with` prefix.
 //! `#[cfg(test)]` items, `tests/` dirs and `#![cfg(test)]` files are not product code.
 //! Counts at filing: 275 Api methods, 96 uncalled; 79 emitted topics, 26 unread.
 use std::collections::BTreeSet;
@@ -15,101 +15,14 @@ const CFG: &str = "#[cfg(test)]";
 const SKIP_DIRS: [&str; 5] = ["tests", "target", "node_modules", ".git", "vendor"];
 const SUFFIX: [&str; 5] = [".into()", ".to_string()", ".to_owned()", ".as_str()", "&"];
 
+// The provider keychain is outside the desktop contract. Native self-relaunch would
+// restart the bridge without its Electron parent or authenticated socket.
 const UNCALLED: &[&str] = &[
-    "agent_settings_get",
-    "asks",
-    "auto_route",
-    "chat_add_member",
-    "chat_create",
-    "chat_invite_answer",
-    "chat_invite_cancel",
-    "chat_invite_person",
-    "chat_invite_resend",
-    "chat_set_role",
-    "chat_set_topic",
-    "cli_versions",
-    "connectors_strict_set",
-    "control_run_mate",
-    "custom_presets",
-    "device_route",
-    "doc_comment",
-    "doc_comment_resolve",
-    "doc_comments",
-    "doc_create",
-    "doc_edit",
-    "team_remove",
-    "team_set_role",
-    "sheet_create",
-    "sheet_delete",
-    "sheet_insert",
-    "sheet_read",
-    "sheet_set",
-    "slides_comment",
-    "slides_create",
-    "slides_read",
-    "team_start",
-    "file_preview",
-    "group_add_teammate",
-    "handoff_messages",
-    "history_sources",
-    "list_artifacts",
-    "members_list",
-    "memory_forget",
-    "memory_restore",
-    "project_add",
-    "project_failover_get",
-    "project_failover_order_get",
-    "project_failover_order_set",
-    "project_failover_set",
-    "project_remove",
-    "proof_for_doc",
-    "proof_output",
-    "recall_memory",
-    "routine_approval_page",
-    "routine_approvals",
-    "rules_files",
-    "rules_save",
-    "session_start",
-    "skill_set_enabled",
-    "skills_list",
-    "slash_parse",
-    "subscription_connect",
-    "subscription_connectors",
-    "subscription_import_status",
-    "teammate_memory_clear",
-    "teammate_memory_remove",
-    "teammates_agents_list",
-    "thread_settle_summary",
-    "tickets_file",
-    "update_download",
-    "workspace_link_repo",
-    "worktree_list",
-    "usage_by_person",
+    "antigravity_use_keychain",
+    "update_restart_later",
+    "update_restart_now",
 ];
-const UNREAD: &[&str] = &[
-    "accounts://status",
-    "automation://run",
-    "blobs://changed",
-    "blobs://failed",
-    "cli://update",
-    "clis://update_available",
-    "clis://update_failed",
-    "clis://update_progress",
-    "clis://update_skipped",
-    "clis://updated",
-    "oauth://done",
-    "routines://approval",
-    "routines://run",
-    "routines://status",
-    "teammates://memory",
-    "thread://agent_slot",
-    "thread://handoff",
-    "thread://pr_watch",
-    "thread://resumed",
-    "update://progress",
-    "usage://limit_hit",
-    "usage://threshold",
-];
+const UNREAD: &[&str] = &[];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -613,7 +526,7 @@ fn api_methods_have_a_caller_or_are_listed() {
     assert!(!methods.is_empty());
     let mut callers = String::new();
     for d in [
-        "native",
+        "crates/seq-bridge/src",
         "crates/seq-shell/src",
         "crates/daemon/src",
         "crates/seq-mcp/src",
@@ -646,10 +559,24 @@ fn emitted_topics_have_a_reader_or_are_listed() {
     assert!(!emitted.is_empty());
     let mut exact = BTreeSet::new();
     let mut prefixes = vec![];
-    for v in views(&root().join("native")) {
+    for v in views(&root().join("crates/seq-bridge/src")) {
         let (e, p) = readers(&v);
         exact.extend(e);
         prefixes.extend(p);
+    }
+    for source in super::desktop::sources() {
+        let compact = super::desktop::compact(&source);
+        for topic in &emitted {
+            if compact.contains(&format!("topic==={topic:?}")) {
+                exact.insert(topic.clone());
+            }
+            if let Some((scheme, _)) = topic.split_once("://") {
+                let prefix = format!("{scheme}://");
+                if compact.contains(&format!("topic.startsWith({prefix:?})")) {
+                    prefixes.push(prefix);
+                }
+            }
+        }
     }
     let unread: BTreeSet<String> = emitted
         .iter()

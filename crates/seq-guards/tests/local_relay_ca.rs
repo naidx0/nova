@@ -90,13 +90,22 @@ fn the_relay_root_option_does_not_compile_without_debug_assertions() {
 /// set comes from git, never from chosen folders. These guards' own tests are left out: their plants name what they
 /// scan for.
 fn files(ending: &str) -> Vec<(String, String)> {
-    let r = root();
+    files_in(&root(), ending)
+}
+
+fn git_in(r: &Path) -> Command {
     let mut cmd = Command::new("git");
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
-    let out = cmd
-        .arg("-C")
-        .arg(&r)
+    cmd.env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .current_dir(r);
+    cmd
+}
+
+fn files_in(r: &Path, ending: &str) -> Vec<(String, String)> {
+    let out = git_in(r)
         .args([
             "ls-files",
             "-z",
@@ -324,35 +333,31 @@ fn the_manifest_scan_finds_a_planted_feature() {
     }
 }
 
-/// The manifests come from git, not from chosen folders: one outside crates/ and native/ (the perf probe, an
-/// optimised build of the app) is read, and a feature planted in it is caught.
+/// Exercise Git discovery outside the workspace without depending on any particular tool shipping.
 #[test]
 fn the_manifest_scan_reads_every_manifest_in_the_repository() {
-    const PROBE: &str = "tools/perf/probe/Cargo.toml";
-    let all = files("Cargo.toml");
-    assert!(
-        all.iter().any(|(m, _)| m == PROBE),
-        "the scan reads every manifest, {PROBE} among them; it read {:?}",
-        all.iter().map(|(m, _)| m).collect::<Vec<_>>()
-    );
-    let planted: Vec<(String, String)> = all
-        .into_iter()
-        .map(|(m, t)| {
-            let t = if m == PROBE {
-                format!(
-                    "{t}\n[dependencies.seq-peer]\npath = \"x\"\nfeatures = [\"local-relay-ca\"]\n"
-                )
-            } else {
-                t
-            };
-            (m, t)
-        })
-        .collect();
+    let dir = std::env::temp_dir().join(format!("seq-guard-manifests-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let git = |args: &[&str]| assert!(git_in(&dir).args(args).status().unwrap().success());
+    git(&["init", "-q"]);
+    let probe = "tools/standalone/Cargo.toml";
+    let path = dir.join(probe);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "[workspace]\n").unwrap();
+    let clean = files_in(&dir, "Cargo.toml");
+    std::fs::write(
+        &path,
+        "[dependencies.seq-peer]\npath = \"x\"\nfeatures = [\"local-relay-ca\"]\n",
+    )
+    .unwrap();
+    git(&["add", "--", probe]);
+    let planted = files_in(&dir, "Cargo.toml");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(clean, [(probe.to_string(), "[workspace]\n".to_string())]);
+    assert!(manifest_problems(&clean).is_empty());
     let bad = manifest_problems(&planted);
-    assert!(
-        bad.iter().any(|l| l.starts_with(&format!("{PROBE}: "))),
-        "a feature planted in {PROBE} is caught: {bad:?}"
-    );
+    assert_eq!(bad.len(), 1);
+    assert!(bad[0].starts_with(&format!("{probe}: ")), "{bad:?}");
 }
 
 /// Tables of a profile that builds like a release (`release`, `bench`, or one that inherits from either, at any
@@ -400,16 +405,10 @@ fn release_debug_assertions(text: &str) -> Vec<String> {
 
 #[test]
 fn no_release_like_profile_turns_debug_assertions_on() {
-    let r = root();
-    for file in [
-        "Cargo.toml",
-        "native/Cargo.toml",
-        ".cargo/config.toml",
-        "native/.cargo/config.toml",
-    ] {
-        let Ok(text) = std::fs::read_to_string(r.join(file)) else {
-            continue;
-        };
+    for (file, text) in files("Cargo.toml")
+        .into_iter()
+        .chain(files(".cargo/config.toml"))
+    {
         let bad = release_debug_assertions(&text);
         assert!(
             bad.is_empty(),

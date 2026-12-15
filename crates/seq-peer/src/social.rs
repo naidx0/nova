@@ -350,8 +350,9 @@ pub enum SocialFrame {
         entries: Vec<Signed>,
     },
     /// From a linked computer only (17d, slice 3): the permission mode the person is in on that computer for the prompt
-    /// `message_id` it is about to send into the link's chat. The runner takes the stricter of this and the mode it set
-    /// for that computer, so it can only tighten a run (a late or missing one reads as Ask).
+    /// `message_id` it is about to send into the link's chat. An older computer's side frame: the app sends none and
+    /// reads nothing from it (it could arrive before or after its prompt); the mode, model and place ride in the
+    /// prompt's signed [`crate::pilot::PilotEnvelope`]. Still checked and parsed so an older frame reads.
     DeviceAsk {
         message_id: String,
         mode: sequence_core::approval::Mode,
@@ -365,6 +366,12 @@ pub enum SocialFrame {
         /// older computer: the link's own thread and work folder.
         #[serde(default, skip_serializing_if = "DevicePlace::is_none")]
         place: DevicePlace,
+    },
+    /// A request to interrupt one prompt on the linked executor. No terminal outcome is implied.
+    DeviceStop {
+        chat_id: String,
+        run: String,
+        message_id: String,
     },
     /// From a linked computer only: its person's answer to approval `id` of run `run` in the link's chat, a run that
     /// computer started. The runner checks all of that before its own hub takes it.
@@ -639,6 +646,12 @@ pub enum SocialEvent {
         model: Option<String>,
         effort: Option<String>,
         place: DevicePlace,
+    },
+    DeviceStop {
+        key: KeyId,
+        chat_id: String,
+        run: String,
+        message_id: String,
     },
     /// A linked computer answers an approval (see [`SocialFrame::DeviceAnswer`]); not checked against runs here.
     DeviceAnswer {
@@ -1528,43 +1541,14 @@ impl Social {
         }
     }
 
-    /// Tell the linked computer `to` the mode this person is in for the prompt `message_id` (false: not linked).
+    /// Tell the linked computer `to` the mode this person is in for the prompt `message_id` (false: not linked). The app
+    /// sends none: the mode, model and place ride in the prompt's signed `PilotEnvelope`, where nothing can race them.
+    /// Kept for the link's frame rules, which take it from a linked computer or remote and nobody else.
     pub fn device_ask(
         &mut self,
         to: KeyId,
         message_id: &str,
         mode: sequence_core::approval::Mode,
-    ) -> bool {
-        self.device_ask_with(to, message_id, mode, None, None)
-    }
-
-    /// [`Social::device_ask`] with the model and effort picked for the prompt (each a short id, or left out).
-    pub fn device_ask_with(
-        &mut self,
-        to: KeyId,
-        message_id: &str,
-        mode: sequence_core::approval::Mode,
-        model: Option<&str>,
-        effort: Option<&str>,
-    ) -> bool {
-        self.device_ask_placed(to, message_id, mode, model, effort, &DevicePlace::default())
-    }
-
-    /// Whether [`Social::device_ask_placed`] takes an ask for `to` with `message_id`: a linked computer that is not a
-    /// remote, and an id the frame allows.
-    pub fn device_ask_sendable(&self, to: &KeyId, message_id: &str) -> bool {
-        self.is_device(to) && !self.is_remote(to) && device_id_ok(message_id)
-    }
-
-    /// [`Social::device_ask_with`] with where the prompt runs there ([`DevicePlace`]).
-    pub fn device_ask_placed(
-        &mut self,
-        to: KeyId,
-        message_id: &str,
-        mode: sequence_core::approval::Mode,
-        model: Option<&str>,
-        effort: Option<&str>,
-        place: &DevicePlace,
     ) -> bool {
         if !self.device_ask_sendable(&to, message_id) {
             return false;
@@ -1572,17 +1556,42 @@ impl Social {
         let f = SocialFrame::DeviceAsk {
             message_id: message_id.into(),
             mode,
-            model: model.filter(|m| pick_ok(m)).map(String::from),
-            effort: effort.filter(|e| pick_ok(e)).map(String::from),
-            place: place.clone().checked(),
+            model: None,
+            effort: None,
+            place: DevicePlace::default(),
         };
         self.queue(to, &f);
         true
     }
 
+    /// Whether [`Social::device_ask`] takes an ask for `to` with `message_id`: a linked computer that is not a
+    /// remote, and an id the frame allows.
+    pub fn device_ask_sendable(&self, to: &KeyId, message_id: &str) -> bool {
+        self.is_device(to) && !self.is_remote(to) && device_id_ok(message_id)
+    }
+
     /// Whether a frame for `to` leaves now: it is online and the outbox has room (else `queue` drops it unsent).
     pub fn can_send(&self, to: &KeyId) -> bool {
         self.online.contains(to) && self.out.len() < OUT_QUEUE
+    }
+
+    pub fn device_stop(&mut self, to: KeyId, chat: &str, run: &str, message: &str) -> bool {
+        if !self.is_device(&to)
+            || self.is_remote(&to)
+            || ![chat, run, message].iter().all(|v| device_id_ok(v))
+            || !self.can_send(&to)
+        {
+            return false;
+        }
+        self.queue(
+            to,
+            &SocialFrame::DeviceStop {
+                chat_id: chat.into(),
+                run: run.into(),
+                message_id: message.into(),
+            },
+        );
+        true
     }
 
     /// Answer an approval of a run this computer started on the linked computer `to` (false: not linked, a bad id, or
@@ -1909,6 +1918,10 @@ impl Social {
             LinkEvent::PeerDown(k) => {
                 self.online.remove(&k);
                 self.went_down(k);
+            }
+            // Dial failed but frames are retained: still not online for sends that need a live path.
+            LinkEvent::PeerDegraded(k) => {
+                self.online.remove(&k);
             }
             LinkEvent::Down => {
                 for k in std::mem::take(&mut self.online) {
@@ -2306,6 +2319,26 @@ impl Social {
                     } else {
                         DevicePlace::default()
                     },
+                });
+            }
+            SocialFrame::DeviceStop {
+                chat_id,
+                run,
+                message_id,
+            } => {
+                if !self.is_device(&from)
+                    || ![&chat_id, &run, &message_id]
+                        .iter()
+                        .all(|v| device_id_ok(v))
+                {
+                    self.events.push(drop("not a linked computer"));
+                    return;
+                }
+                self.events.push(SocialEvent::DeviceStop {
+                    key: from,
+                    chat_id,
+                    run,
+                    message_id,
                 });
             }
             SocialFrame::DeviceAnswer {

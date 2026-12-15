@@ -2504,9 +2504,12 @@ mod oplog {
         let wb = b.create_workspace("Team", "ann").unwrap().id;
         b.create_thread("other", "claude", None).unwrap();
         let tb = b.create_thread("pricing", "claude", None).unwrap();
+        // New threads already own both keys. Bind the copy as sync does on receipt.
+        let chat = a.sync_uid("chat", &ta.to_string()).unwrap();
+        crate::memlayers::oplog::bind_thread(&b.conn, tb, &chat).unwrap();
+        assert_eq!(b.thread_with_uid(&chat).unwrap(), Some(tb));
         for (kind, here, there) in [
             ("workspace", wa.clone(), wb.clone()),
-            ("chat", ta.to_string(), tb.to_string()),
             ("captain", "helper".into(), "watcher".to_string()),
         ] {
             let uid = a.sync_uid(kind, &here).unwrap();
@@ -2645,6 +2648,41 @@ mod oplog {
         assert_eq!(project_key(&spelled), k);
         assert_ne!(project_key(&d.join("Other").to_string_lossy()), k);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// One repository however its remote is spelled (ssh, https with a user, port or `.git`, scp-like), and the
+    /// repository of a project key whatever folder inside it. Another repository, or no URL, is not it.
+    #[test]
+    fn a_git_remote_in_every_spelling_is_one_repository() {
+        use crate::memlayers::{git_remote_identity, project_repo};
+        for url in [
+            "git@github.com:Owner/Nova.git",
+            "https://github.com/owner/nova",
+            "https://user:pw@GitHub.com:443/owner/nova.git/",
+            "ssh://git@github.com:22/owner/nova",
+            "git@github.com:owner/nova",
+        ] {
+            assert_eq!(
+                git_remote_identity(url).as_deref(),
+                Some("github.com/owner/nova"),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            git_remote_identity("git@github.com:owner/other.git").as_deref(),
+            Some("github.com/owner/other")
+        );
+        assert_eq!(git_remote_identity("not a url"), None);
+        assert_eq!(git_remote_identity(""), None);
+        assert_eq!(
+            project_repo("git:github.com/owner/nova#crates/core"),
+            "git:github.com/owner/nova"
+        );
+        assert_eq!(
+            project_repo("git:github.com/owner/nova"),
+            "git:github.com/owner/nova"
+        );
+        assert_eq!(project_repo("path:0123abcd"), "path:0123abcd");
     }
 
     #[test]

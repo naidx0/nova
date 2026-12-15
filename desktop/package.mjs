@@ -1,0 +1,53 @@
+// Stage only the runtime, the production renderer, its IPC adapter and the Rust pair.
+import {
+  cpSync,
+  mkdirSync,
+  renameSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import executable from "electron";
+
+const [out, bridge, daemon] = process.argv.slice(2);
+if (!out || !bridge || !daemon)
+  throw Error("Provide a staging directory, bridge and daemon");
+const src = dirname(fileURLToPath(import.meta.url));
+const mac = process.platform === "darwin";
+const win = process.platform === "win32";
+const stage = resolve(out);
+const suffix = win ? ".exe" : "";
+const base = mac ? join(stage, "Nova.app", "Contents") : stage;
+const bin = mac ? join(base, "MacOS") : base;
+const resources = join(base, mac ? "Resources" : "resources", "app");
+const copy = (from, to) =>
+  cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+if (existsSync(resources)) throw Error("Choose a fresh staging directory");
+if (mac) {
+  copy(resolve(dirname(executable), "..", ".."), join(stage, "Nova.app"));
+  const plist = join(base, "Info.plist");
+  for (const [key, value] of Object.entries({
+    CFBundleName: "Nova",
+    CFBundleIdentifier: "app.sequence.next",
+    CFBundleDisplayName: "Nova",
+    CFBundleExecutable: "sequence",
+  }))
+    execFileSync("plutil", ["-replace", key, "-string", value, plist], {
+      windowsHide: true,
+    });
+} else copy(dirname(executable), stage);
+renameSync(
+  join(bin, mac ? "Electron" : "electron" + suffix),
+  join(bin, "sequence" + suffix),
+);
+copy(bridge, join(bin, "seq-bridge" + suffix));
+copy(daemon, join(bin, "seqd" + suffix));
+mkdirSync(resources, { recursive: true });
+for (const f of ["main.cjs", "preload.cjs", "google.cjs", "dist", "node_modules/ws"])
+  copy(join(src, f), join(resources, f));
+writeFileSync(
+  join(resources, "package.json"),
+  JSON.stringify({ name: "nova", productName: "Nova", main: "main.cjs" }),
+);

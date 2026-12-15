@@ -306,6 +306,7 @@ fn chat_frame(id: &Identity, chat: &str, seq: u64, from: &str, text: &str) -> Ve
             run: None,
             chain: vec![],
             attribution: vec![],
+            pilot_envelope: None,
         },
     };
     SignedEnvelope::seal(id, &p).unwrap().to_bytes()

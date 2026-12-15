@@ -306,7 +306,7 @@ test("worker reports simplicity red before the gate", () => {
 
 
 test("UI product paths pass product-change check", () => {
-  for (const [file, expected] of [["native/scenes/src/view.rs", false], ["native/kit/src/view.rs", false], ["docs/x.md", true]]) {
+  for (const [file, expected] of [["desktop/src/view.tsx", false], ["site/src/view.tsx", false], ["docs/x.md", true]]) {
     const r = landingRepo();
     git(r.candidate, "update-ref", "refs/remotes/origin/main", r.base);
     const target = path.join(r.candidate, file);

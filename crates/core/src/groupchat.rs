@@ -310,6 +310,15 @@ impl Store {
         Ok(id)
     }
 
+    /// A channel and its first member must become visible together.
+    pub fn create_channel(&self, title: &str, owner: &str) -> Result<String, TurnError> {
+        let tx = crate::store::Savepoint::new(&self.conn, "new_channel")?;
+        let thread = self.create_thread_as(title, "", None, "project", None)?;
+        let chat = self.add_thread_person(thread, "me", owner)?;
+        tx.release()?;
+        Ok(chat)
+    }
+
     /// Add a person to the chat a thread backs.
     pub fn add_thread_person(
         &self,
@@ -341,6 +350,28 @@ impl Store {
             AgentOrigin::AddedBy { by: by.into() },
         );
         self.add_chat_member(&chat, &m)?;
+        Ok(Some(m))
+    }
+
+    /// Adds Pilot `teammate_id` to chat `chat_id` (a channel, or any chat with no thread to post a joined line in) and
+    /// logs the join in the chat's room ([`Store::log_pilot_join`]). `None` when the store holds no such teammate.
+    pub fn add_chat_teammate(
+        &self,
+        chat_id: &str,
+        teammate_id: &str,
+        by: &str,
+    ) -> Result<Option<ChatMember>, TurnError> {
+        let Some(t) = self.find_teammate(teammate_id) else {
+            return Ok(None);
+        };
+        let m = ChatMember::agent(
+            &mate_member_id(&t.id),
+            &t.name,
+            &t.agent,
+            AgentOrigin::AddedBy { by: by.into() },
+        );
+        self.add_chat_member(chat_id, &m)?;
+        self.log_pilot_join(chat_id, &m.id, &m.name, by)?;
         Ok(Some(m))
     }
 
@@ -429,6 +460,7 @@ impl Store {
         if kind == "text" {
             self.notify_mention(thread_id, id, body, author);
         }
+        self.message_written(thread_id, true);
         Ok(id)
     }
 
@@ -3169,6 +3201,29 @@ pub enum Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_channel_and_owner_are_one_write() {
+        let s = Store::memory_db().unwrap();
+        s.conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse_member BEFORE INSERT ON chat_members
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        assert!(s.create_channel("Launch", "Owner").is_err());
+        assert!(s.threads().unwrap().is_empty());
+        assert!(s.chats().unwrap().is_empty());
+        s.conn.execute_batch("DROP TRIGGER refuse_member").unwrap();
+        let chat = s.create_channel("Launch", "Owner").unwrap();
+        let thread = s.threads().unwrap().remove(0);
+        assert_eq!(thread.kind, "project");
+        assert_eq!(chat, chat_id_of(thread.id));
+        let members = s.chat_members(&chat).unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].id, "me");
+        assert_eq!(members[0].name, "Owner");
+    }
 
     /// Someone else's words in a thread are a line or prompt whose author is not the person (`me`, or none) and not one
     /// of its chat's agents: a friend kept as a person member, or an author the chat does not list.

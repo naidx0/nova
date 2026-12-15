@@ -1,0 +1,33 @@
+[package]
+name = "seq-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+seq-shell = { path = "../seq-shell", features=["peers"] }
+sequence-core = { path="../core" }
+seq-clis = { path="../seq-clis" }
+seq-mcp = { path="../seq-mcp" }
+serde_json.workspace = true
+jiff.workspace = true
+tokio.workspace = true
+async-channel = "2"
+dirs = "7"
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", features=["sink"] }
+
+seq-vault = { path = "../seq-vault" }
+seq-usage = { path="../seq-usage" }
+seq-accounts = { path="../seq-accounts" }
+notify = "8.2"
+portable-pty = "0.9"
+serde = { workspace = true, features = ["derive"] }
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+seq-vault = { path = "../seq-vault", features = ["testing"] }
+getrandom = "0.4"

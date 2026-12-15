@@ -34,7 +34,7 @@ export function run(command, args) {
 }
 
 // Each workspace has its own lock file and its own deny.toml, so each gets its own cargo deny run.
-const DENY_RUNS = [["root", []], ["native", ["--manifest-path", "native/Cargo.toml"]]];
+const DENY_RUNS = [["root", []], ["bridge", ["--manifest-path", "crates/seq-bridge/Cargo.toml"]]];
 
 export function main(runTool = run, argv = process.argv) {
   const macheteRun = runTool("cargo-machete", []);

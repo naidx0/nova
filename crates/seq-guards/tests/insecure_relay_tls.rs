@@ -54,7 +54,6 @@ fn enabled_outside_dev(text: &str, defines: bool) -> Vec<String> {
 fn no_shipped_build_turns_on_insecure_relay_tls() {
     let mut all = vec![];
     manifests(&root().join("crates"), &mut all);
-    manifests(&root().join("native"), &mut all);
     assert!(all.len() > 10, "the scan found {} manifests", all.len());
     let mut bad = vec![];
     for m in &all {

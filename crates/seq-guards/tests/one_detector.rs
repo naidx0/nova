@@ -1,7 +1,7 @@
 //! One detector (Provider doctor, slice 1): every place the app looks for an agent CLI goes through `seq_clis`
 //! (`seq_clis::detect`, `seq_clis::app_path`: the login shell's PATH plus the install folders a Finder-launched app
 //! lacks). A bare lookup on the process PATH a GUI launcher handed down misses Homebrew, npm and ~/.local/bin.
-//! Scanned in the crates' and the native app's sources; `seq-clis` itself and `core/src/detect.rs` (the lookup `seq_clis` calls) are the
+//! Scanned in the crates' sources; `seq-clis` itself and `core/src/detect.rs` (the lookup `seq_clis` calls) are the
 //! detector.
 use std::path::{Path, PathBuf};
 
@@ -47,7 +47,6 @@ fn scan(dir: &Path, hits: &mut Vec<String>) {
 fn every_detection_goes_through_seq_clis() {
     let mut hits = vec![];
     scan(&root().join("crates"), &mut hits);
-    scan(&root().join("native"), &mut hits);
     // The lookup on the raw process PATH is gone from core, so an import of it cannot come back either.
     let core = std::fs::read_to_string(root().join("crates/core/src/detect.rs")).unwrap();
     let flat: String = core.split_whitespace().collect();

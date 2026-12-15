@@ -220,7 +220,7 @@ fn every_fake_bin_path_carries_the_cmd_wrapper() {
         );
     }
     let mut files = Vec::new();
-    for dir in ["crates", "native", "tests"] {
+    for dir in ["crates", "tests"] {
         rust_files(&repo.join(dir), &mut files);
     }
     let mut checked = Vec::new();

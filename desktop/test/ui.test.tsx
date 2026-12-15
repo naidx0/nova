@@ -1,0 +1,683 @@
+import React from "react";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { register } from "node:module";
+import type { Data } from "../src/api";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ProjectMark, patterns, tones, toneName, Ring, Wave, Dots, Ping, Shimmer, reels } from "../src/icons";
+import {
+  Message,
+  Steps,
+  turnReply,
+  storedText,
+  title,
+  shortCount,
+  loadMarkdown,
+  browserUrl,
+  fileUrl,
+  batch,
+  group,
+  parseStep,
+  traceGroups,
+  looked,
+  stepRows,
+  VIRTUAL_AFTER,
+  Log,
+  endsStream,
+} from "../src/message";
+// The app loads the Markdown renderer after its first paint; these render replies once it has.
+await loadMarkdown();
+test("a stopped turn's exit ends its live reply, as done and error do", () => {
+  // A Stop ends the turn with `exit` alone (no `done`): a live reply left open kept the thread Working and its Stop
+  // button on screen after the turn had ended.
+  assert.ok(endsStream({ type: "exit", termination: "stopped" }));
+  assert.ok(endsStream({ type: "done", summary: "" }));
+  assert.ok(endsStream({ type: "error", message: "x" }));
+  assert.ok(!endsStream({ type: "text", delta: "hi" }));
+  assert.ok(!endsStream({ type: "step" }));
+  assert.ok(!endsStream(undefined));
+});
+test("short titles and usage", () => {
+  assert.ok(title("Please " + "change this ".repeat(20)).length <= 56);
+  assert.equal(shortCount(12500), "12.5K");
+});
+test("GFM and untrusted markup, only user prompts fold", () => {
+  const body =
+    "**result**\n\n|Path|\n|---|\n|a|\n\n<script>bad()</script>\n\n" +
+    "hello ".repeat(300);
+  const html = renderToStaticMarkup(<Message text={body} user={false} />);
+  assert.match(html, /<strong>result<\/strong>/);
+  assert.match(html, /<table>/);
+  assert.doesNotMatch(html, /<script>|Show more/);
+  assert.match(renderToStaticMarkup(<Message text={body} user />), /Show more/);
+});
+
+test("persisted agent events render markdown without the JSON envelope", () => {
+  const delta = "**result**\n\n- one\n- two";
+  const text = storedText({
+    role: "assistant",
+    kind: "text",
+    body: JSON.stringify({ type: "text", delta }),
+  });
+  assert.equal(text, delta);
+  assert.equal(
+    storedText({ role: "user", kind: "text", body: '{"delta":"code"}' }),
+    '{"delta":"code"}',
+  );
+});
+
+test("live deltas supersede the partial store snapshot and stay contiguous when replayed", () => {
+  const row = (delta: string) => ({
+    role: "assistant",
+    kind: "text",
+    body: JSON.stringify({ type: "text", delta }),
+  });
+  const saved = [{ role: "user", body: "Hi" }, row("**one"), row(" two**")];
+  assert.deepEqual(turnReply(saved, "**one two** three"), [
+    "**one two** three",
+  ]);
+  assert.deepEqual(turnReply(saved, ""), ["**one two**"]);
+  assert.deepEqual(turnReply([row("A"), { kind: "step" }, row("B")], ""), [
+    "A",
+    "B",
+  ]);
+});
+
+import { Quota, Footer } from "../src/quota";
+test("plan meters distinguish unreported limits from measured zero and scope the footer", () => {
+  const limits = [
+    {
+      account_id: "one",
+      provider: "claude",
+      windows: [
+        { label: "Session", used_pct: 0 },
+        { label: "Weekly", used_pct: 62 },
+      ],
+    },
+    {
+      account_id: "two",
+      provider: "codex",
+      windows: [{ label: "Session", used_pct: 84 }],
+    },
+  ];
+  const open = () => {};
+  const rail = renderToStaticMarkup(<Quota limits={limits} open={open} />);
+  assert.match(rail, /<span>Session 0% used<\/span><span>Weekly 62% used<\/span>/);
+  assert.match(rail, /Session 0%/);
+  assert.match(rail, /Weekly 62%/);
+  assert.match(rail, /Session 84%/);
+  assert.doesNotMatch(rail, /tokens/i);
+  const footer = renderToStaticMarkup(
+    <Footer
+      limits={limits}
+      provider="claude"
+      detail={{ context_used: 25, context_max: 100 }}
+      open={open}
+    />,
+  );
+  assert.match(footer, /62%/);
+  assert.match(footer, /Context 25%/);
+  assert.doesNotMatch(footer, /84%/);
+  const unknown = renderToStaticMarkup(<Quota limits={[]} open={open} />);
+  assert.match(unknown, /unavailable/i);
+  assert.doesNotMatch(unknown, /0%/);
+});
+
+test("only live replies and unfinished steps carry motion", () => {
+  for (const live of [true, false]) {
+    const reply = renderToStaticMarkup(<Message user={false} text="Streaming" streaming={live} />);
+    const steps = renderToStaticMarkup(<Steps rows={["Reading"]} seconds={3} active={live} />);
+    assert.equal(reply.includes("streaming"), live);
+    assert.equal(steps.includes("shimmer"), live);
+    assert.equal(steps.includes("Worked for"), !live);
+  }
+});
+
+test("a streaming reply re-parses only its last block, and its blocks draw what the whole reply draws", async () => {
+  const { blocks, default: Reply } = await import("../src/markdown");
+  const Markdown = (await import("react-markdown")).default;
+  const gfm = (await import("remark-gfm")).default;
+  const whole = (text: string) =>
+    renderToStaticMarkup(<Markdown skipHtml remarkPlugins={[gfm]} components={{
+      pre: ({ children }) => <div className="code"><pre>{children}</pre></div>,
+      a: ({ href, children }) => <a href={href} title={href}>{children}</a>,
+    }}>{text}</Markdown>);
+  const samples = [
+    "Intro with **bold** and `code`.\n\n## Part 1\n\n- one\n- two\n\n- loose three\n\n1. first\n\n2. second\n\nAfter the list.",
+    "```ts\nconst a = 1\n\n\nconst b = 2\n```\n\nText after the fence.\n\n~~~\nx\n\ny\n~~~",
+    "Para\n\n    indented code\n\n    more indented\n\n> quote one\n\n> quote two\n\n|A|B|\n|-|-|\n|1|2|",
+    "See [the docs][d] here.\n\nMore text.\n\n[d]: https://example.com",
+    "- item\n\n  continued in the item\n\nNext paragraph\n* * *\nEnd",
+  ];
+  for (const text of samples) {
+    // The copy button aside, the only difference is the newline text between two top-level blocks, which draws nothing.
+    const strip = (h: string) => h.replace(/<button[^>]*>.*?<\/button>/g, "").replace(/>\n</g, "><");
+    assert.equal(strip(renderToStaticMarkup(<Reply text={text} />)), strip(whole(text)), text);
+  }
+  // While a reply streams, every block but the last is the same string from one frame to the next.
+  const reply = samples[0] + "\n\n" + samples[1];
+  let last: string[] = [];
+  for (let n = 1; n <= reply.length; n++) {
+    const now = blocks(reply.slice(0, n));
+    for (let k = 0; k < Math.min(last.length, now.length) - 1; k++) assert.equal(now[k], last[k]);
+    last = now;
+  }
+  assert.equal(last.length, 6, "the reply splits into its blocks");
+});
+
+test("the address bar adds the scheme a person would mean", () => {
+  assert.equal(browserUrl("localhost:4321"), "http://localhost:4321");
+  assert.equal(browserUrl("127.0.0.1:8080/docs"), "http://127.0.0.1:8080/docs");
+  assert.equal(browserUrl(":3000"), "http://localhost:3000");
+  assert.equal(browserUrl("5173"), "http://localhost:5173");
+  assert.equal(browserUrl("192.168.1.20:8000"), "http://192.168.1.20:8000");
+  assert.equal(browserUrl("example.com/a"), "https://example.com/a");
+  assert.equal(browserUrl("http://example.com"), "http://example.com");
+  assert.equal(browserUrl("  "), "");
+});
+
+test("a picture a step read resolves to a local file and never to a network share", () => {
+  assert.equal(fileUrl("C:\\Users\\me\\imgs\\s 0.png"), "file:///C:/Users/me/imgs/s%200.png");
+  assert.equal(fileUrl("imgs/a#chart.png", "C:\\proj\\app"), "file:///C:/proj/app/imgs/a%23chart.png");
+  assert.equal(fileUrl("/tmp/pic.png"), "file:///tmp/pic.png");
+  assert.equal(fileUrl("\\\\server\\share\\x.png"), undefined);
+  assert.equal(fileUrl("//server/share/x.png", "C:/p"), undefined);
+  assert.equal(fileUrl("relative.png"), undefined);
+  const live = renderToStaticMarkup(<Steps rows={["Read  imgs/s0.png"]} seconds={1} active root="C:/site" />);
+  assert.match(live, /<img class="stepPicture" src="file:\/\/\/C:\/site\/imgs\/s0.png"/);
+  const text = renderToStaticMarkup(<Steps rows={["Read  notes.md"]} seconds={1} active root="C:/site" />);
+  assert.doesNotMatch(text, /<img/);
+});
+
+test("reads and searches in a row fold into one counted line; edits, commands and failures never fold", () => {
+  const steps = group(["Read  a.ts", "Searched  src", "Read  b.ts", "Read  c.ts", "Ran  npm test", "Ran  npm run build",
+    "Edited  a.ts  +2 -1", "Edited  b.ts  +1 -0", "Read  d.ts"].map(parseStep));
+  const items = batch(steps);
+  assert.deepEqual(items.map((i) => ("steps" in i ? "fold " + i.steps.length : i.verb)),
+    ["fold 4", "Ran", "Ran", "Edited", "Edited", "Read"], "one read alone keeps its line");
+  assert.equal(looked((items[0] as { steps: typeof steps }).steps), "Read 3 files and searched once");
+  // A failed read stands alone, and splits the reads around it.
+  const failed = batch(group([{ text: "Read  a.ts" }, { text: "Read  gone.ts", failed: true }, { text: "Read  b.ts" }]
+    .map((r) => ({ ...parseStep(r.text), failed: r.failed }))));
+  assert.equal(failed.length, 3);
+  assert.ok(failed.every((i) => !("steps" in i)));
+  // A thought never folds into a run of looking.
+  assert.equal(batch(group(["Read  a", "Thinking about it.", "Read  b"].map(parseStep))).length, 3);
+  const done = renderToStaticMarkup(<Steps rows={[{ text: "Ran  cargo test", failed: true }]} seconds={2} />);
+  assert.match(done, /Worked for 2s/);
+  assert.equal(stepRows([
+    { role: "assistant", kind: "step", body: JSON.stringify({ type: "step", label: "Ran", target: "cargo test", status: "failed" }) },
+    { role: "assistant", kind: "step", body: JSON.stringify({ type: "step", label: "Read", target: "a.ts", status: "done" }) },
+    { role: "assistant", kind: "error", body: "exit 1" },
+  ]).map((r) => typeof r === "string" ? r : r.failed).join(), "true,false,true");
+});
+
+test("a repeated command is one line with how many of its runs failed", () => {
+  const [step] = group([{ text: "Ran  cargo test", failed: true }, { text: "Ran  cargo test" }, { text: "Ran  cargo test" }]
+    .map((r) => ({ ...parseStep(r.text), failed: r.failed, failures: r.failed ? 1 : undefined })));
+  assert.equal(step.n, 3);
+  assert.equal(step.failures, 1);
+  const row = renderToStaticMarkup(<Steps rows={["Edited  x  +1 -0", { text: "Ran  cargo test", failed: true },
+    "Ran  cargo test", "Ran  cargo test"]} seconds={1} active />);
+  assert.match(row, /data-failed="true"/);
+  assert.match(row, /<em>3 times<\/em><em class="bad">1 failed<\/em>/);
+  assert.match(block(".steps .step[data-failed] .verb,\n.steps .aside .bad"), /color: var\(--bad18\)/);
+});
+
+test("a turn of thousands of steps draws only the lines in view, in a list of its full height", () => {
+  const rows = Array.from({ length: 400 }, (_, i) => (i % 2 ? "Ran  step " + i : "Edited  f" + i + ".ts  +1 -0"));
+  const html = renderToStaticMarkup(<Steps rows={rows} seconds={600} />);
+  assert.match(html, /Worked for 10m 0s/);
+  assert.ok(VIRTUAL_AFTER <= 100);
+  assert.match(block(".longList"), /height: var\(--total\)/);
+  assert.match(block(".longList > .longRow"), /transform: translateY\(var\(--at\)\)/);
+});
+
+test("a long run's Traces draw only the lines in view, in a timeline of its full height; a short run draws them all", async () => {
+  const row = (id: number, kind: string, body: string, at: number) =>
+    ({ id, kind, role: kind === "user" ? "user" : "assistant", body, created_at: at });
+  const run = (steps: number) =>
+    [row(1, "user", "Fix it", 0), ...Array.from({ length: steps }, (_, i) => row(i + 2, "step", "Ran  step " + i, 1000 + 100 * i))];
+  const spans = (html: string) => html.match(/<details class="span"/g)?.length ?? 0;
+  const short = renderToStaticMarkup(<bench.Traces rows={run(5)} />);
+  assert.match(short, /<div class="traceList"><div class="traceHead">/);
+  assert.equal(spans(short), 5);
+  const { loadVirtual } = await import("../src/message");
+  const long = run(400);
+  const early = renderToStaticMarkup(<bench.Traces rows={long} />);
+  assert.ok(spans(early) < VIRTUAL_AFTER, "before the virtualizer is in, the first lines only: " + spans(early));
+  await loadVirtual();
+  const html = renderToStaticMarkup(<bench.Traces rows={long} />);
+  assert.match(html, /<div class="traceList longList" style="--total:10426px">/, "the turn's head and 400 spans at 26px");
+  assert.ok(spans(html) < VIRTUAL_AFTER, "no more lines than are in view: " + spans(html));
+});
+
+test("a live thought streams its latest words under the line", () => {
+  const html = renderToStaticMarkup(<Steps rows={["Weighing the layout.\n\nThe overview should dock below."]} seconds={2} active />);
+  assert.match(html, /class="liveThought">Weighing the layout\.\n\nThe overview should dock below\.</);
+  assert.match(html, /shimmer/);
+});
+
+test("a trace span lasts until the next one in its turn", () => {
+  const row = (id: number, kind: string, body: string, at: number) => ({ id, kind, role: kind === "user" ? "user" : "assistant", body, created_at: at });
+  const [g] = traceGroups([
+    row(1, "user", "Fix it", 1000),
+    row(2, "step", "Ran  npm test", 1500),
+    row(3, "error", "exit 1", 4000),
+    row(4, "text", "Done.", 6000),
+  ]);
+  assert.deepEqual(g.spans.map((s) => [s.label, s.at, s.end, !!s.error]), [
+    ["Ran", 1500, 4000, false],
+    ["Error", 4000, 6000, true],
+    ["Reply", 6000, 6000, false],
+  ]);
+});
+
+test("a web link in a reply keeps its address for the Browser tool", () => {
+  const html = renderToStaticMarkup(<Message user={false} text="The dev server is running at http://localhost:4321." />);
+  assert.match(html, /<a href="http:\/\/localhost:4321" title="http:\/\/localhost:4321">http:\/\/localhost:4321<\/a>/);
+});
+
+// The window's own parts render here without a window: its stylesheet and logo are empty modules, and the bridge
+// answers nothing.
+register(
+  "data:text/javascript," +
+    encodeURIComponent(
+      'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; return next(url, context); }',
+    ),
+);
+const g = globalThis as any;
+g.window = g;
+g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+const app = await import("../src/main");
+const bench = await import("../src/workbench");
+const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+// The declarations of the first rule whose selector is exactly `selector`.
+const rule = (selector: string) => {
+  const at = css.indexOf("\n" + selector + " {\n");
+  assert.ok(at >= 0, selector);
+  return css.slice(at, css.indexOf("\n}", at));
+};
+const px = (block: string, prop: string) => Number(block.match(new RegExp("\\n\\s*" + prop + ":\\s*(\\d+)px"))?.[1]);
+const none = () => {};
+const access = {
+  provider: "claude",
+  selected: "plan",
+  default: "default",
+  modes: [
+    { id: "default", label: "Ask", detail: "Asks before it edits or runs anything", kind: "ask" },
+    { id: "plan", label: "Plan", detail: "Reads and plans, changes nothing", kind: "plan" },
+    { id: "bypassPermissions", label: "Bypass", detail: "Never asks", kind: "full" },
+  ],
+};
+
+test("the permission mode sits beside effort's bolt in the picker, and opens the provider's modes there", () => {
+  const head = renderToStaticMarkup(
+    <app.PickHead level="High" model="Opus" mode={access.modes[1]} modes={false} showModes={none} list={none} />,
+  );
+  assert.match(
+    head,
+    /^<div class="pickHead"><span class="pickLead"><span class="pickIcon" aria-hidden="true"><svg[^]*?<\/svg><\/span><button[^>]*class="pickMode" data-kind="plan" aria-label="Permissions: Plan" aria-pressed="false"/,
+  );
+  assert.match(head, /class="modeGlyph" data-kind="plan"/);
+  assert.match(head, /title="Plan \(Shift\+Tab\)"/);
+  // Reset is off at the recommended level; with no modes (a CLI without them, or a chat) only the bolt shows.
+  assert.match(head, /<button class="pickReset"[^>]*disabled=""/);
+  const bare = renderToStaticMarkup(<app.PickHead level="High" model="Opus" modes={false} showModes={none} list={none} />);
+  assert.doesNotMatch(bare, /class="pickMode"|Permissions/);
+  const slots = renderToStaticMarkup(<app.ModeSlots access={access} current={access.modes[1]} pick={none} step={none} />);
+  assert.match(slots, /^<div class="modeSlots" role="radiogroup" aria-label="Permissions">/);
+  assert.deepEqual([...slots.matchAll(/role="radio" data-kind="(\w+)" aria-checked="(\w+)"/g)].map((m) => m[1] + ":" + m[2]),
+    ["ask:false", "plan:true", "full:false"]);
+  assert.deepEqual([...slots.matchAll(/<span class="truncate">([^<]+)<\/span>/g)].map((m) => m[1]), ["Ask", "Plan", "Bypass"]);
+});
+
+test("the effort slider is a tall pill track under a round knob that overhangs it above and below", () => {
+  const slider = renderToStaticMarkup(<app.Effort levels={["low", "medium", "high"]} value="medium" pick={none} />);
+  assert.match(slider, /role="radiogroup" aria-label="Effort"/);
+  assert.match(slider, /--i:1;--n:3/);
+  assert.equal([...slider.matchAll(/role="radio"/g)].length, 3);
+  assert.match(slider, /<span class="knob" aria-hidden="true"><\/span>/);
+  const track = rule(".effortTrack");
+  const [height, knob] = [px(track, "height"), px(track, "--knob-size")];
+  assert.ok(height >= 26 && height <= 28, "track " + height);
+  assert.ok(knob >= 32 && knob <= 34 && knob > height, "knob " + knob);
+});
+
+test("the transcript column is exactly as wide as the composer, and the strip under it lines up with its buttons", () => {
+  // The transcript reserves a scrollbar gutter on both edges; it reaches out past them so its column, not its gutters,
+  // spans the composer's width.
+  const transcript = rule(".transcript");
+  const pull = -Number(transcript.match(/\n\s*margin-inline:\s*(-\d+)px/)?.[1]);
+  const pad = Number(transcript.match(/\n\s*padding:\s*\d+px (\d+)px/)?.[1]);
+  assert.match(transcript, /scrollbar-gutter: stable both-edges/);
+  assert.equal(pull, pad + px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
+  // One inset: the composer's buttons sit --cz-in from its edge, and the strip's first glyph and last figure the same.
+  assert.ok(px(rule(".composerArea"), "--cz-in") > 0);
+  assert.match(rule(".chat:not(.new) .composer"), /\n\s*padding: var\(--cz-in\);/);
+  assert.match(rule(".composeBar"), /\n\s*padding: 0 var\(--cz-in\);/);
+  const strip = rule("footer");
+  assert.match(strip, /\n\s*padding: 0;/, "the strip adds no inset of its own");
+  assert.match(rule("footer > :is(button, .context)"), /\n\s*padding: 0 var\(--cz-in\);/);
+  const gap = px(strip, "margin-top");
+  assert.ok(gap >= 6 && gap <= 8, "the strip sits 6 to 8px under the composer, not " + gap);
+});
+
+test("the reply sets on whole-pixel lines, and a step that settles rises in on the compositor", () => {
+  const reply = rule("article");
+  const lineHeight = Number(reply.match(/\n\s*line-height:\s*([\d.]+);/)?.[1]);
+  const size = px(reply, "font-size");
+  assert.ok(size >= 14 && size <= 15, "reply size " + size);
+  assert.ok(lineHeight >= 1.55 && lineHeight <= 1.6, "line height " + lineHeight);
+  assert.ok(Number.isInteger(size * lineHeight), size * lineHeight + "px lines");
+  assert.match(rule(".steps.live > .step:not(.now)"), /animation: enter var\(--t-menu\) var\(--easeout\)/);
+  const enter = css.slice(css.indexOf("@keyframes enter {"), css.indexOf("\n}", css.indexOf("@keyframes enter {")));
+  assert.deepEqual([...enter.matchAll(/\n\s*([a-z-]+):/g)].map((m) => m[1]).sort(), ["opacity", "transform"]);
+});
+
+test("where the chat has no room beside it, Overview is a drawer that slides away when shut; its figures roll", () => {
+  const changes = [
+    { name: "src/navigation.ts", add: 2, del: 1 },
+    { name: "src/navigation.test.ts", add: 3, del: 0 },
+  ];
+  const plans = [{ provider: "claude", windows: [{ label: "Session", used_pct: 12 }, { label: "Weekly", used_pct: 62 }] }];
+  const props = {
+    thread: {}, machine: "This computer", branch: "feature/titles", changes: changes as any, agents: [], pending: [],
+    plans, detail: { context_used: 25, context_max: 100 }, open: none, close: none,
+  };
+  const beside = renderToStaticMarkup(<bench.Overview {...props} />);
+  assert.match(beside, /^<aside class="overview enter" aria-label="Overview">/);
+  assert.match(beside, /title="Minimize overview"/);
+  const shut = renderToStaticMarkup(<bench.Overview {...props} drawer={{ open: false, hover: none }} />);
+  assert.match(shut, /^<aside class="overview" aria-label="Overview" data-drawer="shut" inert=""/, "a shut drawer takes no focus");
+  const open = renderToStaticMarkup(<bench.Overview {...props} drawer={{ open: true, hover: none }} />);
+  assert.match(open, /^<aside class="overview" aria-label="Overview" data-drawer="open">/);
+  assert.match(open, /title="Close overview"/);
+  assert.ok(open.indexOf("feature/titles") < open.indexOf("This computer"), "the branch leads the environment");
+  assert.match(open, /Window[^]*?25%[^]*?Session[^]*?12%[^]*?Weekly[^]*?62%/);
+  assert.match(rule(".overview[data-drawer]"), /transition: transform var\(--t-drawer\) var\(--drawer\)/);
+  const away = rule('.overview[data-drawer="shut"]');
+  assert.match(away, /transform: translateX\(calc\(100% \+ 16px\)\)/);
+  assert.match(away, /visibility 0s var\(--t-drawer\)/, "hidden only once it has slid away");
+  assert.match(css, /--drawer: cubic-bezier\(0\.32, 0\.72, 0, 1\);/);
+  assert.doesNotMatch(css, /\.ovBar|:has\(\.overview\)/, "nothing narrows or moves the column for Overview");
+  assert.match(rule(".usageRow > :last-child"), /tabular-nums/);
+});
+
+test("sixteen distinct project marks and ten tones, each a token with its own light and dark ink", () => {
+  assert.deepEqual(patterns, ["ring", "diamond", "hex", "triangle", "grid", "slash", "node", "orbit",
+    "cube", "bolt", "compass", "layers", "spark", "prism", "wave", "bracket"]);
+  const drawn = patterns.map((p) => renderToStaticMarkup(<ProjectMark pattern={p} tone={tones[0]} />).replace(/ data-kind="\w+"/, ""));
+  assert.equal(new Set(drawn).size, 16);
+  assert.ok(tones.length >= 8 && tones.length <= 10);
+  const light = css.slice(css.indexOf("\n:root {"), css.indexOf("\n}", css.indexOf("\n:root {")));
+  const dark = rule(':root[data-theme="dark"]');
+  for (const theme of [light, dark]) {
+    const inks = tones.map((t) => theme.match(new RegExp("\\n\\s*" + t + ":\\s*(#[0-9a-f]{6});"))?.[1]);
+    assert.ok(inks.every(Boolean), "every tone has an ink in both themes");
+    assert.equal(new Set(inks).size, tones.length, "no two tones share an ink");
+  }
+  assert.equal(toneName("--mark-azure"), "Azure");
+  assert.match(renderToStaticMarkup(<ProjectMark pattern="bracket" tone="--mark-jade" />), /style="--mark:var\(--mark-jade\)"/);
+});
+
+// The block of a rule anywhere in the sheet, nested in an at-rule or not: from its selector line to its closing brace.
+const block = (selector: string) => {
+  const at = css.search(new RegExp("\\n\\s*" + selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{\\n"));
+  assert.ok(at >= 0, selector);
+  return css.slice(at, css.indexOf("}", at));
+};
+
+test("the live glyphs are dot-matrix reels: whole-pixel dots, distinct frames, at most 12.5 frames a second", () => {
+  for (const [name, reel] of Object.entries(reels)) {
+    assert.ok(reel.frames.length >= 6, name);
+    assert.ok(reel.frames.every((f) => f.length === 16 && f.every((v) => v >= 0.14 && v <= 1)), name + " dims to a ghost, never off");
+    assert.equal(new Set(reel.frames.map((f) => f.join())).size, reel.frames.length, name + " has no repeated frame");
+    assert.ok(reel.tick >= 80, name + " steps every " + reel.tick + "ms");
+  }
+  const ring = renderToStaticMarkup(<Ring />);
+  assert.match(ring, /^<span class="spin spn-ring" aria-hidden="true"><i class="reel"><svg viewBox="0 0 14 168" shape-rendering="crispEdges"/);
+  const dots = [...ring.matchAll(/<rect x="(\d+)" y="(\d+)" width="2" height="2"/g)].map((m) => [+m[1], +m[2]]);
+  assert.equal(dots.length, 16 * reels.orbit.frames.length);
+  assert.ok(dots.every(([x, y]) => x % 4 === 0 && (y % 14) % 4 === 0 && x <= 12), "every dot on the 4px grid");
+  for (const [Glyph, kind] of [[Wave, "wave"], [Dots, "dots"], [Ping, "ping"]] as const)
+    assert.match(renderToStaticMarkup(<Glyph />), new RegExp('^<span class="spin ' + kind + '"'));
+  assert.match(renderToStaticMarkup(<Ring still />), /^<span class="spin rest"/);
+  const reel = block(".spin > i.reel > svg");
+  assert.match(reel, /width: 14px/);
+  assert.match(block(".spin"), /overflow: hidden/);
+});
+
+test("the shimmer is a soft 72px band of neutral ink, 30 steps over 2.4s, said once", () => {
+  const html = renderToStaticMarkup(<Shimmer text="Working" />);
+  assert.equal(html.replace(/<[^>]+>/g, ""), "Working", "the words are said once");
+  assert.match(html, /<span class="glint" aria-hidden="true"><i data-text="Working"><\/i><i data-text="Working"><\/i><\/span>/);
+  const shimmer = block(".shimmer");
+  assert.match(shimmer, /--band: 72px/);
+  assert.match(shimmer, /--sweep: 2400ms/);
+  assert.match(shimmer, /color: var\(--t1\)/, "held still, the words take the peak ink");
+  assert.match(block('[data-motion="full"] .shimmer'), /color: var\(--t2\)/);
+  assert.match(block(".glint > i::after"), /color: var\(--t1\)/);
+  const band = css.slice(css.indexOf("/* The one line happening now shimmers"), css.indexOf(".paint0 {"));
+  assert.doesNotMatch(band, /--sky|--plan|--avatar|#[0-9a-f]{3,6}\b|hsl|oklch/i, "no hue in the band");
+  assert.match(band, /0\.12\) 30%, rgb\(0 0 0 \/ 0\.55\) 70%/, "T3's soft stops");
+});
+
+test("a loop that steps itself keeps its steps in low power, and others step on the shared 50ms grid", async () => {
+  const { loop, setMotion } = await import("../src/motion");
+  const made: Data[] = [];
+  const target = { animate: (_: unknown, timing: Data) => (made.push(timing), { startTime: 0, cancel() {}, effect: { updateTiming() {} } }) };
+  g.document = { documentElement: { dataset: {} }, timeline: { currentTime: 0 } };
+  try {
+    for (const low of [false, true]) {
+      setMotion(low);
+      const stop = loop([
+        { target: target as unknown as Element, keyframes: [], duration: 960, easing: "steps(12)" },
+        { target: target as unknown as Element, keyframes: [], duration: 1000 },
+      ]);
+      const [reel, plain] = made.splice(0);
+      assert.equal(reel.easing, "steps(12)");
+      assert.equal(plain.easing, low ? "steps(20)" : "linear");
+      stop();
+    }
+  } finally {
+    delete g.document;
+  }
+});
+
+test("a row's state comes from the live run and when the thread was last seen, never from a stored flag", () => {
+  const t = (status: string, last_at_ms = 2000) => ({ status, last_at_ms });
+  assert.equal(app.rowState(t("Done"), true, 0), "NeedsYou", "a question outranks everything");
+  assert.equal(app.rowState(t("Working"), false, 9999), "Working", "a live run shows however recently it was seen");
+  assert.equal(app.rowState(t("Waiting"), false, 9999), "Waiting");
+  for (const end of ["Done", "Failed", "Stopped"]) {
+    assert.equal(app.rowState(t(end), false, 1000), end, end + " after the last look");
+    assert.equal(app.rowState(t(end), false, 2000), "Idle", end + " already seen");
+    assert.equal(app.rowState(t(end), false, 1000, true), "Idle", "the open thread is being seen");
+  }
+  assert.equal(app.rowState({ status: "Done" }, false), "Idle", "no time, nothing new");
+  const now = 1_800_000_000_000;
+  assert.deepEqual(
+    [30e3, 9 * 60e3, 2 * 3600e3 + 1, 26 * 3600e3].map((back) => app.ago(now - back, now)),
+    ["now", "9m", "2h", "1d"],
+  );
+  assert.equal(app.ago(undefined, now), "now");
+});
+
+test("a notice stays two seconds and a quarter-second a word, at most fifteen", async () => {
+  const { toastTime, Toasts, loadToasts } = await import("../src/message");
+  assert.equal(toastTime("Settled", "Fix the login bug"), 2000 + 240 * 5);
+  assert.equal(toastTime("Archived", undefined), 2240);
+  assert.equal(toastTime("word ".repeat(200)), 15000);
+  assert.equal(renderToStaticMarkup(<Toasts theme="dark" />), "", "nothing draws before the toaster has loaded");
+  await loadToasts();
+  assert.match(renderToStaticMarkup(<Toasts theme="dark" />), /^<section aria-label="Notifications/);
+  for (const name of [".toast", ".toastIcon", ".toastNote", ".toastAction"])
+    assert.match(rule(name), /var\(--/, name + " wears the kit's tokens");
+});
+
+test("@ mentions and Looking Glass rank as cmdk ranks, and match plainly until its scorer is in", async () => {
+  const paths = ["docs/navigation.md", "src/navigation.ts", "src/nav/vitals.ts", "README.md"];
+  const words = (p: string) => [p.split("/").at(-1)!, p];
+  assert.deepEqual(app.ranked(paths, "navigation", words), ["docs/navigation.md", "src/navigation.ts"]);
+  assert.deepEqual(app.ranked(paths, "navts", words), [], "no letters-in-order match before the scorer is in");
+  assert.equal(app.ranked(paths, " ", words), paths, "nothing typed keeps the list's order");
+  const { loadScore } = await import("../src/roster");
+  await loadScore();
+  const fuzzy = app.ranked(paths, "navts", words);
+  assert.equal(fuzzy[0], "src/navigation.ts", "letters in order rank the closest name first: " + fuzzy);
+  assert.ok(!fuzzy.includes("README.md"));
+  assert.match(block(".search [cmdk-item][data-selected=\"true\"]"), /background: var\(--s1\)/);
+});
+
+test("a turn shows one chip per file it made, and two files sharing a title say their file names", async () => {
+  const { artifactsByTurn, chipLabel } = await import("../src/message");
+  const a = (id: number, title: string, path: string, turn_id: number | null = 5) => ({ id, turn_id, title, path, kind: "file" });
+  const turns = artifactsByTurn([
+    a(1, "next", "site/next.html"),
+    a(2, "Drive", "src/drive/Drive.tsx"),
+    a(3, "next", "site/next.html"),
+    a(4, "Drive", "src/drive/Drive.tsx"),
+    a(5, "next", "src/next.tsx"),
+    a(6, "Loose", "x.md", null),
+    a(7, "next", "site/next.html", 9),
+  ]);
+  const five = turns.get(5)!;
+  assert.deepEqual(five.map((x) => x.id), [3, 4, 5], "a file written again is its newest version, in its first place");
+  assert.deepEqual(five.map((x) => chipLabel(x, five)), ["next.html", "Drive", "next.tsx"]);
+  assert.deepEqual(turns.get(9)!.map((x) => chipLabel(x, turns.get(9)!)), ["next"], "another turn keeps its own chip");
+  assert.equal([...turns.keys()].length, 2, "an artifact of no turn makes no chip");
+});
+
+test("the live line says what the turn is doing now and how long it has run, ticking", async () => {
+  const { liveVerb, Working } = await import("../src/message");
+  const step = (label: string) => ({ role: "agent", kind: "step", body: JSON.stringify({ type: "step", label }) });
+  const said = { role: "agent", kind: "text", body: JSON.stringify({ type: "text", delta: "Done." }) };
+  const user = { role: "user", kind: "text", body: "Go" };
+  assert.equal(liveVerb([user]), "Thinking", "nothing yet");
+  assert.equal(liveVerb([user, step("Read  src/a.ts")]), "Reading");
+  assert.equal(liveVerb([user, said, step("Ran  npm test")]), "Running", "a step after the reply's words");
+  assert.equal(liveVerb([user, step("Edited  a.ts"), said]), "Writing");
+  assert.equal(liveVerb([user, { role: "agent", kind: "thinking", body: "{}" }]), "Thinking");
+  assert.equal(liveVerb([step("Read  old.ts"), user]), "Thinking", "an earlier turn's step is not this one's");
+  const html = renderToStaticMarkup(<Working since={Date.now() - 112_000} verb="Reading" />);
+  assert.match(html, /^<div class="working">/);
+  assert.match(html, /Reading/);
+  assert.match(html, /<span class="elapsed num">1m 52s<\/span>/);
+});
+
+test("a provider's older models are the ones a major release behind its newest; names with no version stay", () => {
+  const m = (id: string, label: string) => ({ id, name: id, label, efforts: [] });
+  const claude = [
+    m("default", "Opus 5.5 (default)"), m("opus", "Opus"), m("fable", "Fable"),
+    m("claude-opus-4-8", "Opus 4.8"), m("claude-sonnet-4-6[1m]", "Sonnet 4.6 1M"), m("claude-haiku-4-5", "Haiku 4.5"),
+  ];
+  assert.deepEqual([...app.olderModels(claude)], ["claude-opus-4-8", "claude-sonnet-4-6[1m]", "claude-haiku-4-5"]);
+  const codex = [m("gpt-6.1-sol", "GPT-6.1 Sol"), m("gpt-6-luna", "GPT-6 Luna")];
+  assert.equal(app.olderModels(codex).size, 0, "6.1 and 6 are one generation");
+  assert.equal(app.olderModels([m("auto", "Cursor Auto")]).size, 0);
+  assert.match(css, /\.menu\.picker \{\n  animation: pick var\(--fast\) var\(--easeout\);/, "the picker opens in 120ms, ease-out");
+  assert.doesNotMatch(css.slice(css.indexOf("@keyframes pick")).split("}\n}")[0], /blur/, "with no blur");
+});
+
+test("the Browser's native page steps aside while any menu, list, dialog or mask is open, for every page at once", () => {
+  assert.equal(bench.OVERLAYS, '.menu:not(.suggest), .mask, [role="dialog"], [role="listbox"], [cmdk-dialog]');
+  let open = false;
+  let fire = () => {};
+  const observed: unknown[] = [];
+  g.document = { body: {}, querySelector: (s: string) => (s === bench.OVERLAYS && open ? {} : null) };
+  g.MutationObserver = class {
+    constructor(f: () => void) { fire = f; }
+    observe(target: unknown) { observed.push(target); }
+    disconnect() {}
+  };
+  try {
+    const heard = [0, 0];
+    const stops = [0, 1].map((i) => bench.watchOverlay(() => heard[i]++));
+    assert.equal(observed.length, 1, "one watch for every page");
+    assert.equal(bench.overlayOpen(), false);
+    open = true;
+    fire();
+    assert.equal(bench.overlayOpen(), true);
+    assert.deepEqual(heard, [1, 1], "both pages hear a menu open");
+    open = false;
+    fire();
+    assert.deepEqual(heard, [2, 2]);
+    stops.forEach((s) => s());
+  } finally {
+    delete g.document;
+    delete g.MutationObserver;
+  }
+});
+
+test("what the agent says between its steps reads inside the work log, and only its last words stand as the reply", async () => {
+  const { workLog, Log } = await import("../src/message");
+  let id = 0;
+  const said = (delta: string) => ({ id: ++id, role: "assistant", kind: "text", body: JSON.stringify({ type: "text", delta }), created_at: id * 1000 });
+  const step = (label: string, target: string) =>
+    ({ id: ++id, role: "assistant", kind: "step", body: JSON.stringify({ type: "step", label, target }), created_at: id * 1000 });
+  const turn = [
+    { id: ++id, role: "user", kind: "text", body: "Build the landing page", created_at: 0 },
+    said("Setting up: new worktree off main."),
+    step("Ran", "git worktree add"),
+    said("Now the entry page and the main component."),
+    step("Edited", "site/next.tsx"),
+    said("Build is clean. Running the site test suite."),
+    step("Ran", "npm test"),
+    said("I've built the new landing page."),
+  ] as unknown as Data[];
+  const narration = ["Setting up: new worktree off main.", "Now the entry page and the main component.",
+    "Build is clean. Running the site test suite."];
+  const { log, reply } = workLog(turn, "");
+  assert.deepEqual(reply, ["I've built the new landing page."], "only the final reply stands in the transcript");
+  const closed = renderToStaticMarkup(<Steps rows={log} seconds={112} />);
+  assert.match(closed, /Worked for 1m 52s/);
+  assert.match(closed, /Edited 1 file, ran 2 commands/);
+  for (const words of narration) assert.ok(!closed.includes(words), "folded away: " + words);
+  const opened = renderToStaticMarkup(<Log rows={log} />);
+  const at = [...narration, "npm test"].map((words) => opened.indexOf(words));
+  assert.ok(at.every((n) => n >= 0), "every narration opens out of the log: " + at);
+  assert.ok(opened.indexOf("git worktree add") < at[1] && opened.indexOf("site/next.tsx") < at[2], "in its place among the steps");
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "in the order it was said");
+  assert.ok(!opened.includes("I've built"), "the reply is not repeated in the log");
+  // While the turn runs, its latest words sit in the live block above the step it is on, never in the transcript.
+  const running = workLog(turn.slice(0, -1), "", { active: true });
+  assert.deepEqual(running.reply, []);
+  const live = renderToStaticMarkup(<Steps rows={running.log} seconds={9} active />);
+  assert.match(live, /Build is clean/);
+  assert.ok(!live.includes("Setting up"), "older words fold with the older steps");
+  // Words streaming after the last step are the reply, even before the store has them.
+  assert.deepEqual(workLog(turn.slice(0, -1), narration.join("") + "I've built", { active: true }).reply, ["I've built"]);
+  // A finished turn that ended on a step keeps its last words as the reply.
+  assert.deepEqual(workLog(turn.slice(0, -1), "").reply, ["Build is clean. Running the site test suite."]);
+  // A channel keeps every reply in the open.
+  assert.equal(workLog(turn, "", { channel: true }).reply.length, 4);
+  assert.match(block(".steps .said"), /color: var\(--t2\)/);
+});
+
+test("a code file a turn edited makes no chip: Files changed already lists it, so only pages and docs do", async () => {
+  const { artifactsByTurn } = await import("../src/message");
+  const a = (id: number, title: string, path: string, kind: string) => ({ id, turn_id: 5, title, path, kind });
+  const turn = artifactsByTurn([
+    a(1, "next", "site/next.tsx", "code"),
+    a(2, "Drive", "src/drive/Drive.tsx", "code"),
+    a(3, "next", "site/next.html", "html"),
+    a(4, "Notes", "docs/notes.md", "markdown"),
+    a(5, "Chart", "", "svg"),
+  ]).get(5)!;
+  assert.deepEqual(turn.map((x) => x.id), [3, 4, 5]);
+  assert.equal(artifactsByTurn([a(1, "next", "site/next.tsx", "code")]).size, 0, "a turn of code edits has no chip row");
+});
+
+test("a thought in the work log wears the brain, and a live thought's older lines decay as it streams", () => {
+  const brain = /<path d="M248,124a56\.11/;
+  const done = renderToStaticMarkup(<Steps rows={["Weighing the layout.", "Read  a.ts", "Weighing it again."]} seconds={4} />);
+  const opened = renderToStaticMarkup(<Log rows={["Weighing the layout."]} />);
+  assert.match(opened, brain, "a finished thought's row");
+  assert.doesNotMatch(done, brain, "the closed log draws no rows");
+  const live = renderToStaticMarkup(<Steps rows={["Weighing the layout."]} seconds={1} active />);
+  assert.match(live, /class="liveThought"/);
+  assert.match(block(".steps .liveThought"), /mask-image: linear-gradient\(transparent, color-mix\(in srgb, currentColor 30%, transparent\) 35%, currentColor 80%\)/);
+});

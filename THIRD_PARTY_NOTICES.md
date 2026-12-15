@@ -7,7 +7,7 @@ are reproduced here as required.
 
 The Pilot bot marks (`native/kit/src/marks/bot_marks.rs`,
 `native/kit/src/marks/bot_motion.rs`) port the mascot silhouettes and the
-mood-pose motion of [open-bot-avatar](https://github.com/DomScholz/open-bot-avatar)
+mood-pose motion of [open-bot-avatar](https://github.com/DominikScholz/open-bot-avatar)
 by Dominik Scholz, licensed under the MIT License. The source bodies also live
 in `assets/marks/bodies/` (license: `assets/marks/bodies/LICENSE`). The body
 Pilots' states port its marks, eyes and ribbons (`native/kit/src/marks/body.rs`,

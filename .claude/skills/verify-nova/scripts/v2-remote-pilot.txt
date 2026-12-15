@@ -1,0 +1,53 @@
+# v2-remote-pilot: golden remote-Pilot pair journey, computer 1 (fake Claude only).
+# Its second computer is v2-pair-2.txt, on the same relay and fake GitHub (a short real root on macOS):
+#   VERIFY_NOVA_ROOT=<root> node .claude/skills/verify-nova/verify-nova.mjs pair \
+#     .claude/skills/verify-nova/scripts/v2-remote-pilot.txt \
+#     .claude/skills/verify-nova/scripts/v2-pair-2.txt --run v2-remote
+# Proof floor also covered by crates/seq-shell/tests/two_computers.rs (zero device Pilots, Scout identity).
+# Expect after link: zero auto device stand-in Pilots, Scout keeps pilot_uid / instructions / model across machines.
+theme light
+relays $RELAY
+github fake_ana
+wait 5000
+folder Studio
+open settings:devices
+wait 45000
+wait device-1-account
+wait 1000
+shot 01-linked-light
+theme dark
+wait 500
+shot 02-linked-dark
+theme light
+# Pilots list after link: must show no synthetic device Pilot rows (store.json check after the run).
+open settings:pilots
+wait new-pilot
+wait 500
+shot 03-pilots-after-link-light
+theme dark
+wait 500
+shot 04-pilots-after-link-dark
+theme light
+pilot Scout
+wait 1000
+open dm:scout
+wait 500
+shot 05-scout-dm-light
+# Ask Scout for two pages. The multi-tab Stage is not built yet (plan-gap: Phase 3, One StageController); the DM is
+# where the answer shows.
+type Show two pages: a launch plan and a checklist
+send
+wait 9000
+shot 06-scout-pages-light
+theme dark
+wait 500
+shot 07-scout-pages-dark
+theme light
+open settings:devices
+wait 500
+shot 08-devices-status-light
+theme dark
+wait 500
+shot 09-devices-status-dark
+wait 60000
+quit

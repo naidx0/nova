@@ -532,7 +532,7 @@ impl LocalHarness {
         }
         Some(done)
     }
-    /// How many delegated tasks ended done, and how many failed (for a report).
+    /// How many delegated tasks ended done, and how many failed (for a report). A stopped task is neither.
     pub fn task_counts(&self) -> (usize, usize) {
         use crate::TaskStatus;
         let tasks = self.tasks.lock().unwrap();
@@ -541,7 +541,7 @@ impl LocalHarness {
             match rx.borrow().status {
                 TaskStatus::Done => done += 1,
                 TaskStatus::Failed => failed += 1,
-                TaskStatus::Running => {}
+                TaskStatus::Running | TaskStatus::Stopped => {}
             }
         }
         (done, failed)
@@ -763,8 +763,8 @@ impl LocalHarness {
                     biased;
                     () = stop.notified() => {
                         let _ = session.interrupt().await;
-                        text = "stopped by the lead".into();
-                        status = TaskStatus::Failed;
+                        text = "You stopped it before it finished.".into();
+                        status = TaskStatus::Stopped;
                         break;
                     }
                     ev = session.events().recv() => ev,
@@ -845,10 +845,10 @@ impl LocalHarness {
                 let s = me.store.lock().unwrap();
                 let _ = s.set_status(
                     thread,
-                    if status == TaskStatus::Done {
-                        "done"
-                    } else {
-                        "failed"
+                    match status {
+                        TaskStatus::Done => "done",
+                        TaskStatus::Stopped => "stopped",
+                        TaskStatus::Running | TaskStatus::Failed => "failed",
                     },
                 );
                 if let Ok(r) = sequence_core::runs::report_to_parent(

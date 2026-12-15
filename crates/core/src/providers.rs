@@ -104,7 +104,10 @@ fn acp_option_args(p: &mut Provider) {
 /// the real program installed on this computer. A test profile's registry, so a walk on fakes never runs a real agent.
 fn on_path_only(mut reg: Registry) -> Registry {
     for p in &mut reg.providers {
-        p.bin.retain(|b| !Path::new(b).is_absolute());
+        // A rooted path with no drive (`/Applications/...`) is not `is_absolute` on Windows, yet detection reads it as
+        // a full path there (`detect::candidates`): it goes too.
+        p.bin
+            .retain(|b| !Path::new(b).is_absolute() && !Path::new(b).has_root());
     }
     reg
 }

@@ -1098,13 +1098,11 @@ impl Api {
     pub fn agent_tools(&self, agent: String) -> R<Vec<AgentServer>> {
         listen(self);
         // The UI's read-only connection: an agent holding the writer does not stall the page.
-        let (all, held) = {
-            let ui = self.ui_store();
-            let s = ui.lock().unwrap();
+        let (all, held) = self.reads(|s| {
             let all = s.connectors().map_err(e)?;
-            let held = limits(&s, &all);
-            (all, held)
-        };
+            let held = limits(s, &all);
+            Ok::<_, String>((all, held))
+        })?;
         let brought = self.brought(env_var(THROUGH_CLAUDE).is_some());
         agent_servers(&all, &held, &Vault, &brought, &agent)
     }
@@ -1594,6 +1592,54 @@ pub async fn post_sign_in(
     }
     posted
 }
+
+/// Item 10: the Setup Cards (`connectors::setup_cards`) of the Pilot run `run_id` runs as (`ApprovalHub::run_pilot_id`),
+/// posted into its chat when its turn starts: one per connector it declared it needs and lacks. A card is posted once
+/// per chat, Pilot and what is missing, so every turn does not repeat it; what changes (a scope granted, the row
+/// installed) posts the new state. How many were posted. A run that is no Pilot's, or whose Pilot cannot be read,
+/// posts none.
+pub async fn post_setup_cards(
+    hub: &sequence_core::approval::ApprovalHub,
+    store: &Arc<Mutex<sequence_core::Store>>,
+    run_id: &str,
+    thread_id: i64,
+) -> usize {
+    let Some(pilot) = hub.run_pilot_id(run_id) else {
+        return 0;
+    };
+    let cards = cx::setup_cards(&store.lock().unwrap_or_else(|e| e.into_inner()), &pilot)
+        .unwrap_or_default();
+    let mut posted = 0;
+    for card in cards {
+        let sequence_core::event::AgentEvent::Widget { data, .. } = &card else {
+            continue;
+        };
+        let key = format!("{thread_id}\n{pilot}\n{data}");
+        {
+            let mut shown = SETUP_SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+            if shown.len() >= CONNECT_SHOWN_CAP {
+                shown.clear();
+            }
+            if !shown.insert(key.clone()) {
+                continue;
+            }
+        }
+        match hub.post(run_id, card).await {
+            true => posted += 1,
+            false => {
+                SETUP_SHOWN
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&key);
+            }
+        }
+    }
+    posted
+}
+
+/// The Setup Cards already posted, as `thread\npilot\ncard data`.
+static SETUP_SHOWN: LazyLock<Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
 
 /// Forgets the Connect cards shown on a run (it ended) or for a connector (a sign-in or new token landed, or it went),
 /// so the next call that still needs one shows a card again.

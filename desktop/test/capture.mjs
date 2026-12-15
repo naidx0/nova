@@ -1,0 +1,948 @@
+import { chromium } from "playwright-core";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+// product-copy: begin
+import { makeWorld } from "../../.claude/skills/verify-nova/verify-nova.mjs";
+// product-copy: end
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  existsSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { crc32, deflateSync } from "node:zlib";
+import { join, resolve, dirname, delimiter } from "node:path";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+import executablePath from "electron";
+import { memory } from "./memory.mjs";
+const world = mkdtempSync(join(tmpdir(), "client-")),
+  evidence = resolve("../target/proof/desktop");
+mkdirSync(evidence, { recursive: true });
+const project = join(world, "Studio");
+// A small grey picture, for a step that reads one.
+function png(width, height) {
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length);
+    head.write(type, 4);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])));
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, 0x80)]);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(Buffer.concat(Array(height).fill(row)))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+const reply = join(world, "reply.md");
+const env = makeWorld(
+  { world, evidence },
+  { env: ["FAKE_REPLY_MS=50"], reply },
+  fileURLToPath(import.meta.url),
+);
+env.PATH +=
+  delimiter +
+  dirname(
+    execFileSync(
+      process.platform === "win32" ? "where.exe" : "which",
+      ["git"],
+      { encoding: "utf8" },
+    ).split(/\r?\n/)[0],
+  );
+env.GIT_CONFIG_NOSYSTEM = "1";
+env.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : "/dev/null";
+env.HTTP_PROXY = env.HTTPS_PROXY = "http://127.0.0.1:1";
+env.NO_PROXY = "localhost,127.0.0.1";
+const git = (...a) => execFileSync("git", a, { env, cwd: project });
+git("init", "-q");
+const filename = join(project, "navigation.ts");
+writeFileSync(
+  filename,
+  "export function pageTitle(section: string) {\n  return section\n}\n",
+);
+git("add", "--", "navigation.ts");
+git(
+  "-c",
+  "user.name=Test",
+  "-c",
+  "user.email=test@example.com",
+  "commit",
+  "-qm",
+  "Initial navigation",
+);
+writeFileSync(
+  reply,
+  "Updated **page titles** to include the workspace name. Empty sections now fall back to `Studio`.\n\n- Kept the section name first for quick scanning.\n- Added a test for the empty state.\n\n```ts\nconst name = section.trim()\nreturn name ? name + ' / Studio' : 'Studio'\n```\n\nThe preview runs at http://localhost:4321.",
+);
+const logs = join(world, "home", ".claude", "projects", "studio");
+mkdirSync(logs, { recursive: true });
+writeFileSync(
+  join(logs, "history.jsonl"),
+  Array.from({ length: 30 }, (_, i) =>
+    ["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"]
+      .map((model, series) =>
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "studio",
+          timestamp: new Date(Date.now() - 86400000 * i).toISOString(),
+          message: {
+            id: "msg_" + i + "_" + series,
+            role: "assistant",
+            model,
+            usage: {
+              input_tokens: Math.round(
+                (8000 + ((i * 6521) % 22000)) / (1 + series),
+              ),
+              output_tokens: 3000 + i * 34,
+            },
+          },
+        }),
+      )
+      .join("\n"),
+  ).join("\n") + "\n",
+);
+const exe = process.argv[2] ? resolve(process.argv[2]) : executablePath;
+const child = spawn(
+  exe,
+  [
+    "--disable-background-networking",
+    "--no-proxy-server",
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=0",
+    ...(process.argv[2] ? [] : ["."]),
+  ],
+  { env, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] },
+);
+const exited = once(child, "exit");
+let app, page;
+try {
+  const lines = createInterface({ input: child.stderr });
+  const url = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("No browser endpoint")), 20000);
+    lines.on("line", (line) => {
+      const match = line.match(
+        /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/\S+)/,
+      );
+      if (match) {
+        clearTimeout(timer);
+        resolve(match[1]);
+      }
+    });
+  });
+  app = await chromium.connectOverCDP(url);
+  const context = app.contexts()[0];
+  page =
+    context.pages()[0] ||
+    (await context.waitForEvent("page", { timeout: 15000 }));
+  page.setDefaultTimeout(12000);
+  page.on("pageerror", (error) => console.error(error.message));
+  const call = (method, params) =>
+    page.evaluate(
+      ([method, p]) => window.nova.call(method, p),
+      [method, params],
+    );
+  const click = (t) => page.getByTitle(t, { exact: true }).first().click();
+  const btn = (t) =>
+    page.getByRole("button", { name: t, exact: true }).first().click();
+  // The avatar opens the account popover; its Appearance segment sets the theme.
+  const setTheme = async (theme) => {
+    await click("Account");
+    await page
+      .locator(".profileMenu")
+      .getByRole("button", { name: theme[0].toUpperCase() + theme.slice(1), exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+  };
+  const snap = async (name) => {
+    for (const theme of ["light", "dark"]) {
+      if ((await page.locator("html").getAttribute("data-theme")) !== theme)
+        await setTheme(theme);
+      await page.waitForTimeout(600);
+      assert.equal(
+        await page.locator("html").getAttribute("data-theme"),
+        theme,
+      );
+      if (name === "permissions" && !(await page.locator(".modeSlots").isVisible())) {
+        if (!(await page.locator(".picker").isVisible())) await page.locator(".model").click();
+        await page.locator(".picker .pickMode").click();
+        await page.locator(".modeSlots").waitFor();
+        await page.waitForTimeout(550);
+      }
+      if (name === "overview-drawer" && !(await page.locator('.overview[data-drawer="open"]').count())) {
+        await btn("Overview");
+        await page.locator('.overview[data-drawer="open"]').waitFor();
+        await page.waitForTimeout(550);
+      }
+      if ((name === "picker" || name === "models") && !(await page.locator(".picker").isVisible())) {
+        await page.locator(".model").click();
+        await page.locator(".effortTrack").waitFor();
+        if (name === "models") {
+          await page.locator(".pickModel").click();
+          await page.getByText("Favorites", { exact: true }).waitFor();
+        }
+        await page.waitForTimeout(550);
+      }
+      await page.mouse.move(0, 0);
+      await page.screenshot({
+        path: join(evidence, "shots", name + "-" + theme + ".png"),
+      });
+    }
+  };
+  await page.waitForSelector("textarea");
+  const { providers } = await call("models");
+  const claude = providers.find((p) => p.id === "claude");
+  const model = claude.models[0].id;
+  await call("project", { path: project, name: "Studio" });
+  await call("account", { provider: "claude", label: "Studio", model });
+  await call("pilot", {
+    draft: { name: "Pico", role: "Design engineer", agent: "claude", model },
+  });
+  await call("pilot", {
+    draft: { name: "Ember", role: "Code review", agent: "claude", model },
+  });
+  await click("Refresh");
+  // Pilots belong in Workspace. Threads must never show them or empty shelves.
+  await page.locator(".setup").getByText("Studio").waitFor();
+  assert.doesNotMatch(
+    await page.locator(".sidebar").innerText(),
+    /Pico|Ember|Pilots|Pinned|Active|Settled/,
+  );
+  assert.doesNotMatch(
+    await page.locator(".usageMeter").innerText(),
+    /[KMB]|tokens/,
+  );
+  // New Thread hides the Context meter until an active thread exists.
+  assert.equal(await page.locator(".context").count(), 0);
+  assert.equal(
+    await page.locator("textarea").getAttribute("placeholder"),
+    "Describe a task or ask a question\u2026",
+  );
+  await snap("new");
+  assert.equal(await page.locator(".model i").count(), 0);
+  await click("Add");
+  await btn("Mention a file");
+  assert.match(await page.locator("textarea").inputValue(), /@$/);
+  await page.locator(".suggest [role=group]").first().waitFor();
+  await snap("mentions");
+  // Theme switches move focus to the account trigger.
+  await page.locator("textarea").press("Tab");
+  assert.match(await page.locator("textarea").inputValue(), /@.+ /);
+  await page.locator("textarea").fill("");
+  // The picker opens on effort; the model's name opens the full list, and a pick there comes back to effort.
+  await page.locator(".model").click();
+  await page.locator(".pickModel").click();
+  await click("Favorite model");
+  await page.getByText("Favorites", { exact: true }).waitFor();
+  await snap("models");
+  await page.keyboard.press("Escape");
+  await page.locator(".model").click();
+  await page.locator(".effortTrack").waitFor();
+  const effortGroup = page.getByRole("radiogroup", { name: "Effort" });
+  const tiers = effortGroup.getByRole("radio");
+  assert.deepEqual(
+    await tiers.evaluateAll((radios) => radios.map((r) => r.getAttribute("aria-label"))),
+    ["Low", "Medium", "High", "Max", "Ultracode"],
+  );
+  await tiers.last().click();
+  assert.equal(await tiers.last().getAttribute("aria-checked"), "true");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await effortGroup.locator(":focus").getAttribute("aria-label"), "Max");
+  assert.equal(await tiers.nth(3).getAttribute("aria-checked"), "true");
+  assert.equal((await call("models")).defaults.default.effort, "xhigh");
+  // The knob drags: from the first stop across to the last.
+  const track = await page.locator(".effortTrack").boundingBox();
+  await page.mouse.move(track.x + 17, track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width - 6, track.y + track.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(async () => (await window.nova.call("models")).defaults.default.effort === "max");
+  await tiers.nth(1).click();
+  // A substantial slider: a 26 to 28px pill track under a round 32 to 34px knob that overhangs it above and below,
+  // resting on the checked stop. A pressed knob swells a little, so it is measured once it has settled.
+  await page.waitForFunction(() => !document.querySelector(".effortTrack[data-drag]") &&
+    !document.querySelector(".effortTrack .knob").getAnimations().length);
+  const [knob, rail, dot] = [
+    await page.locator(".effortTrack .knob").boundingBox(),
+    await page.locator(".effortTrack").boundingBox(),
+    await tiers.nth(1).boundingBox(),
+  ];
+  assert.ok(rail.height >= 26 && rail.height <= 28, "track " + rail.height);
+  assert.ok(knob.height >= 32 && knob.height <= 34 && knob.width === knob.height, "knob " + knob.width + "x" + knob.height);
+  assert.ok(knob.y < rail.y && knob.y + knob.height > rail.y + rail.height, "the knob overhangs both edges");
+  assert.ok(Math.abs(knob.x + knob.width / 2 - (dot.x + dot.width / 2)) <= 1, "the knob rests on its stop");
+  // The permission mode is a glyph beside effort's bolt in the picker, never on the chat box.
+  const trigger = page.locator(".picker .pickHead .pickLead .pickMode");
+  const resting = await trigger.getAttribute("aria-label");
+  assert.match(resting, /^Permissions: /);
+  assert.equal(await page.locator(".composeBar [aria-label^=Permissions], .composeBar .modePick").count(), 0);
+  await snap("picker");
+  await page.keyboard.press("Escape");
+  await page.locator(".picker").waitFor({ state: "detached" });
+  // Shift+Tab in the chat box opens the picker on the provider's own modes, one slot each; there it steps.
+  await page.locator("textarea").press("Shift+Tab");
+  const modes = page.getByRole("radiogroup", { name: "Permissions" }).getByRole("radio");
+  await modes.first().waitFor();
+  assert.ok(await page.locator(".picker .modeSlots").isVisible());
+  assert.equal(await page.locator(".picker .effortTrack").count(), 0, "the modes take the slider's place");
+  assert.deepEqual(
+    await modes.evaluateAll((r) => r.map((m) => m.querySelector(".itemText span").textContent)),
+    ["Ask", "Accept edits", "Plan", "Auto", "Bypass"],
+  );
+  const was = await modes.evaluateAll((r) => r.findIndex((m) => m.getAttribute("aria-checked") === "true"));
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-checked")), "true");
+  await page.keyboard.press("Shift+Tab");
+  await page.waitForFunction((at) =>
+    [...document.querySelectorAll(".modeSlots [role=radio]")].findIndex((m) => m.getAttribute("aria-checked") === "true") !== at, was);
+  assert.notEqual(await trigger.getAttribute("aria-label"), resting);
+  // The pick is kept for Claude in the engine's settings and this window's, so a new thread on Claude starts there.
+  const kept = (await call("settings")).modes?.claude;
+  assert.ok(kept, "the mode is kept for the provider");
+  assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem("appearance"))).modes.claude, kept);
+  await snap("permissions");
+  // Put the resting mode back for the sends below: a pick folds the modes away and hands focus to the glyph.
+  await modes.nth(was).click();
+  await page.locator(".modeSlots").waitFor({ state: "detached" });
+  await page.locator(".picker .effortTrack").waitFor();
+  assert.equal(await trigger.getAttribute("aria-label"), resting);
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("pickMode")), true);
+  await page.keyboard.press("Escape");
+  await page.locator(".picker").waitFor({ state: "detached" });
+  await page
+    .locator("textarea")
+    .fill(
+      "Update page titles to include the workspace name and add an empty state test.",
+    );
+  if (process.env.NOVA_FRAME_PROBE) {
+    await page.evaluate(() => {
+      window.probe = [];
+      const frame = (t) => {
+        window.probe.push(t);
+        window.frame = requestAnimationFrame(frame);
+      };
+      window.frame = requestAnimationFrame(frame);
+    });
+  }
+  await click("Send");
+  await page.waitForFunction(
+    () => document.querySelectorAll("article li").length >= 2,
+  );
+  await page.locator(".streaming").waitFor();
+  await page.screenshot({ path: join(evidence, "shots", "live.png") });
+  // The shimmer sweeps: both its windows and the copy inside each run.
+  assert.equal(await page.locator(".working .glint").evaluate((el) =>
+    el.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length), 4);
+  // Every loader in view moves, however many show one: no cap on rows.
+  const loaders = await page.evaluate(() =>
+    [...document.querySelectorAll(".spin:not(.rest)")].filter((s) => s.offsetWidth).map((s) =>
+      s.getAnimations({ subtree: true }).some((a) => a.playState === "running")));
+  assert.ok(loaders.length > 0 && loaders.every(Boolean), "every visible loader runs: " + loaders);
+  const selectionDuringStream = await page.evaluate(async () => {
+    if (document.querySelectorAll("article").length !== 1)
+      throw Error("Duplicate live reply");
+    const article = document.querySelector("article");
+    const range = document.createRange();
+    range.setStartBefore(article.querySelector("p"));
+    // Select through the beginning of an in-progress list, leaving the tail free to grow.
+    range.setEnd(article.querySelector("li").firstChild, 4);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const start = selection.toString(),
+      length = article.innerText.length;
+    const limit = performance.now() + 2000;
+    while (article.innerText.length === length && performance.now() < limit)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    const end = selection.toString();
+    selection.removeAllRanges();
+    return { start, end, grew: article.innerText.length > length };
+  });
+  assert.equal(
+    await page.locator("article strong").first().innerText(),
+    "page titles",
+  );
+  assert.match(selectionDuringStream.start, /Updated page titles[\s\S]+Kept/);
+  assert.equal(selectionDuringStream.end, selectionDuringStream.start);
+  assert.ok(selectionDuringStream.grew);
+  writeFileSync(
+    filename,
+    "export function pageTitle(section: string) {\n  const name = section.trim()\n  return name ? name + ' / Studio' : 'Studio'\n}\n",
+  );
+  writeFileSync(
+    join(project, "navigation.test.ts"),
+    "import { pageTitle } from './navigation'\n\nconsole.assert(pageTitle('') === 'Studio')\n",
+  );
+  await click("Refresh");
+  // The turn above made this an active thread, so its Context meter shows (only New Thread hides it).
+  await page.locator(".context").waitFor();
+  await btn("Review");
+  if (process.env.NOVA_FRAME_PROBE) {
+    const times = await page.evaluate(() => {
+      cancelAnimationFrame(window.frame);
+      return window.probe;
+    });
+    assert.ok(times.length > 2);
+    const ms = times.at(-1) - times[0];
+    const gaps = times
+      .slice(1)
+      .map((v, i) => v - times[i])
+      .sort((a, b) => a - b);
+    console.log(
+      "Visible coding turn",
+      JSON.stringify({
+        frames: times.length,
+        ms,
+        fps: Math.round((1000 * gaps.length) / ms),
+        p95Ms: gaps[Math.floor(gaps.length * 0.95)],
+      }),
+    );
+  }
+  await page.locator(".cm-editor").first().waitFor();
+  await page.getByTitle("Copy code").waitFor();
+  assert.doesNotMatch(
+    await page.locator(".transcript").innerText(),
+    /"delta":/,
+  );
+  await page.locator(".working").waitFor({ state: "detached" });
+  assert.equal(await page.locator(".streaming, .shimmer").count(), 0);
+  const row = page.locator(".threadLink").first();
+  assert.equal(await row.evaluate((el) => el.offsetHeight), 80);
+  // The open thread never says Done: a turn that ends while it is open is already seen. (Done is a check in a ring,
+  // on a thread that finished while another was open; checked below.)
+  assert.equal(await page.locator(".threadRow[data-current=true] .Done").count(), 0);
+  await snap("coding");
+  // The sidebar's edge follows the pointer, and on release settles on the nearest of 232, 304 and 440px, kept for
+  // next time.
+  const edge = page.locator('[role=separator][aria-label="Sidebar width"]');
+  const sideWidth = () => page.locator(".sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  const dragEdge = async (by) => {
+    const b = await edge.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + 240);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + by, b.y + 240, { steps: 8 });
+    assert.equal(await sideWidth(), Math.round(b.x - 52 + by), "the edge follows the pointer 1:1 while dragged");
+    await page.mouse.up();
+    await page.waitForTimeout(700);
+  };
+  assert.equal(await sideWidth(), 304);
+  await dragEdge(-40);
+  assert.equal(await sideWidth(), 232, "264px settles on 232");
+  await dragEdge(150);
+  assert.equal(await sideWidth(), 440, "382px settles on 440");
+  assert.equal(await page.evaluate(() => localStorage.getItem("sidebarWidth")), "440");
+  await dragEdge(-130);
+  assert.equal(await sideWidth(), 304, "310px settles on 304");
+  // Settle slides the row out and says so in the one toaster, dressed as the kit's popover; Undo puts it back.
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    const mine = page.locator(".threadRow[data-current=true]");
+    await mine.hover();
+    await mine.getByTitle("Settle", { exact: true }).click();
+    const toast = page.locator(".toast").filter({ hasText: "Settled" });
+    await toast.waitFor();
+    // A pointer on the stack holds it.
+    await toast.hover();
+    // The Settled shelf starts shut, so the row leaves the list.
+    await mine.waitFor({ state: "detached" });
+    assert.ok(await toast.evaluate((el) => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.background = "var(--pop)";
+      const pop = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return getComputedStyle(el).backgroundColor === pop;
+    }), "the toast wears --pop");
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: join(evidence, "shots", "toast-" + theme + ".png") });
+    await toast.getByRole("button", { name: "Undo", exact: true }).click();
+    await mine.waitFor();
+  }
+  // The usage card: a bar per window with its pace tick. A click pins it; Open Usage is a choice inside it.
+  await page.locator(".usageMeter").hover();
+  await page.locator(".usagePop").waitFor();
+  await page.waitForTimeout(500);
+  await page.screenshot({
+    path: join(evidence, "shots", "quota-tooltip.png"),
+  });
+  assert.match(await page.locator(".usagePop").innerText(), /Session\s+\d+%/);
+  assert.ok((await page.locator(".usagePop .gaugeBar").count()) >= 1);
+  await page.locator(".usageMeter").click();
+  await page.mouse.move(700, 400);
+  await page.waitForTimeout(450);
+  assert.ok(await page.locator(".usagePop").isVisible(), "a click pins the usage card");
+  assert.equal(await page.locator("textarea").getAttribute("placeholder"), "Send a follow-up\u2026");
+  await page.locator(".usageMeter").click();
+  await page.mouse.move(700, 400);
+  await page.locator(".usagePop").waitFor({ state: "detached" });
+  // A project's mark opens a picker of ten tones and sixteen marks, kept for next time.
+  await page.locator(".threadRow .markPick").first().click();
+  const markMenu = page.locator(".markMenu");
+  assert.equal(await markMenu.getByRole("radiogroup", { name: "Tone" }).getByRole("radio").count(), 10);
+  assert.equal(await markMenu.getByRole("radiogroup", { name: "Pattern" }).getByRole("radio").count(), 16);
+  await markMenu.getByRole("radio", { name: "Azure", exact: true }).click();
+  await markMenu.getByRole("radio", { name: "cube", exact: true }).click();
+  assert.deepEqual(
+    await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("projectMarks")))[0]),
+    { tone: "--mark-azure", pattern: "cube" },
+  );
+  // Marks are thin vector strokes, never a grid of pixel blocks, and each tone is a real ink in this theme.
+  await page.locator(".threadRow .markPick .projectMark[data-kind=cube] path.face").waitFor();
+  assert.equal(await page.locator(".projectMark rect").count(), 0);
+  const inks = await markMenu.locator("[aria-label=Tone] i").evaluateAll((swatches) =>
+    swatches.map((i) => getComputedStyle(i).backgroundColor));
+  assert.equal(new Set(inks).size, 10, "ten distinct tones: " + inks.join(" "));
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(evidence, "shots", "marks.png") });
+  await page.keyboard.press("Escape");
+  const selected = await page
+    .locator("article")
+    .last()
+    .evaluate((article) => {
+      const range = document.createRange();
+      range.setStartBefore(article.querySelector("p"));
+      range.setEndAfter(article.querySelector("li"));
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return selection.toString();
+    });
+  assert.match(selected, /Updated page titles[\s\S]+Kept the section/);
+  const preview = (spec) =>
+    page.evaluate((preview) => window.nova.preview(preview), spec);
+  const rect = { x: 20, y: 50, width: 300, height: 250 };
+  await assert.rejects(
+    preview({ url: "file:///untrusted", rect }),
+    /Only HTTP/,
+  );
+  await preview({ html: "<h1>Preview</h1>", rect });
+  const cdp = await app.newBrowserCDPSession();
+  const { targetInfos } = await cdp.send("Target.getTargets");
+  const previewInfo = targetInfos.find((t) =>
+    t.url.startsWith("data:text/html"),
+  );
+  const main = targetInfos.find((t) => t.url.startsWith("file:"));
+  assert.ok(previewInfo && main);
+  assert.notEqual(previewInfo.browserContextId, main.browserContextId);
+  // A sandboxed WebContentsView has its own browser context outside Playwright's pages.
+  const { sessionId } = await cdp.send("Target.attachToTarget", {
+    targetId: previewInfo.targetId,
+    flatten: false,
+  });
+  const answer = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("No preview DOM")), 5000);
+    cdp.on("Target.receivedMessageFromTarget", (event) => {
+      if (event.sessionId !== sessionId) return;
+      const msg = JSON.parse(event.message);
+      if (msg.id === 1) {
+        clearTimeout(timer);
+        resolve(msg.result.result.value);
+      }
+    });
+  });
+  // product-copy: begin
+  const expression =
+    "new Promise(resolve=>{const read=()=>resolve([document.body.innerText,typeof window.nova,typeof window.require,typeof window.process]);if(document.readyState==='complete') read();else window.addEventListener('load',read,{once:true})})";
+  // product-copy: end
+  await cdp.send("Target.sendMessageToTarget", {
+    sessionId,
+    message: JSON.stringify({
+      id: 1,
+      method: "Runtime.evaluate",
+      params: { expression, awaitPromise: true, returnByValue: true },
+    }),
+  });
+  assert.deepEqual(await answer, [
+    "Preview",
+    "undefined",
+    "undefined",
+    "undefined",
+  ]);
+  await cdp.send("Target.detachFromTarget", { sessionId });
+  await cdp.detach();
+  await preview(null);
+  // Pages shown one after another share one session, wiped between them: a session per page was never freed.
+  const before = memory(child.pid).types.browser;
+  for (let n = 0; n < 40; n++) await preview({ html: "<p>" + n + "</p>", rect });
+  await preview(null);
+  const growth = memory(child.pid).types.browser - before;
+  assert.ok(growth < 12, "40 previews kept " + growth.toFixed(1) + " MB");
+  const layout = async (name) => {
+    await page.getByRole("combobox", { name: "Diff layout" }).click();
+    await page.getByRole("option", { name, exact: true }).click();
+  };
+  await layout("Split");
+  await page.locator(".cm-mergeView").first().waitFor();
+  await layout("Unified");
+  assert.equal(await page.locator(".changeIndex button").count(), 2);
+  // A localhost link in a reply opens beside the chat in the Browser tab, next to the tab already open.
+  await page.locator("article a", { hasText: "http://localhost:4321" }).click();
+  await page.getByRole("tab", { name: /Browser/ }).waitFor();
+  assert.equal(await page.getByLabel("Address").inputValue(), "http://localhost:4321");
+  assert.equal(await page.getByRole("tab").count(), 2);
+  await page.getByLabel("Address").fill("127.0.0.1:5173/docs");
+  const address = (url) =>
+    page.waitForFunction((url) => document.querySelector("[aria-label=Address]")?.value === url, url);
+  await page.getByLabel("Address").press("Enter");
+  await address("http://127.0.0.1:5173/docs");
+  await click("Back");
+  await address("http://localhost:4321");
+  await snap("browser");
+  // + opens another tool as a tab.
+  await click("Open a tool");
+  await page.locator(".toolMenu").getByRole("button", { name: "Traces" }).click();
+  await page.locator(".telemetry").waitFor();
+  await snap("traces");
+  await click("Open a tool");
+  await page.locator(".toolMenu").getByRole("button", { name: "Files" }).click();
+  await page.locator(".benchPane[data-tool=Files]").getByTitle("navigation.ts", { exact: true }).click();
+  const source = page.locator(".benchPane[data-tool=Files] .cm-content");
+  await source.click();
+  await page.keyboard.type("// note\n");
+  assert.equal(await page.locator(".saveState").innerText(), "Edited");
+  // CodeMirror's Mod-s is Command+S on macOS and Ctrl+S elsewhere.
+  await page.keyboard.press("ControlOrMeta+s");
+  await page.locator(".saveState[data-state=failed], .saveState[data-state=saved]").waitFor();
+  await snap("files");
+  assert.equal(await page.getByRole("tab").count(), 4);
+  await click("Close tools");
+  await btn("Tools");
+  await btn("Terminal");
+  await page.waitForFunction(() =>
+    document.activeElement?.classList.contains("xterm-helper-textarea"),
+  );
+  await page.keyboard.type("echo terminal-ready-check");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(".xterm-rows")
+        ?.textContent.split("terminal-ready-check").length >= 3,
+  );
+  await click("Close tools");
+  // Overview never moves the chat box off centre: a drawer over the chat's right edge at ordinary widths, beside the
+  // full column where the window has room. The footer line shows the branch, never the computer.
+  const centres = () =>
+    page.evaluate(() => {
+      const box = (q) => document.querySelector(q).getBoundingClientRect();
+      const w = box(".workspace"), c = box(".composer");
+      return [Math.round(w.left + w.width / 2), Math.round(c.left + c.width / 2), Math.round(c.width)];
+    });
+  const foot = page.locator(".composerArea footer");
+  assert.match(await foot.locator(".branch").innerText(), /^[\w./-]+$/, "the footer leads with the branch");
+  assert.doesNotMatch(await foot.innerText(), /This computer/, "and never the computer");
+  const [room, box, width] = await centres();
+  assert.ok(Math.abs(room - box) <= 2, "chat box centred before Overview: " + room + " " + box);
+  await btn("Overview");
+  await page.locator('.overview[data-drawer="open"]').waitFor();
+  await page.waitForTimeout(550);
+  const drawn = await page.evaluate(() => {
+    const o = document.querySelector(".overview").getBoundingClientRect(),
+      c = document.querySelector(".center").getBoundingClientRect();
+    return { right: Math.round(c.right - o.right), top: Math.round(o.top - c.top), width: Math.round(o.width) };
+  });
+  assert.deepEqual(drawn, { right: 8, top: 8, width: 264 }, "the drawer rests 8px inside the chat's right edge");
+  assert.deepEqual(await centres(), [room, box, width], "the drawer moves nothing under it");
+  assert.equal(await foot.count(), 1, "the footer stays under a drawer");
+  await snap("overview-drawer");
+  await page.keyboard.press("Escape");
+  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+  await page.locator(".tb[data-overview]").hover();
+  await page.locator('.overview[data-drawer="open"]').waitFor();
+  await page.mouse.move(400, 500);
+  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+  const wide = await page.context().newCDPSession(page);
+  const height = await page.evaluate(() => innerHeight);
+  await wide.send("Emulation.setDeviceMetricsOverride", { width: 1760, height, deviceScaleFactor: 0, mobile: false });
+  await page.locator(".overview").waitFor({ state: "detached" });
+  const [, , wideWidth] = await centres();
+  await btn("Overview");
+  await page.locator(".center .overview:not([data-drawer])").waitFor();
+  const [room2, box2, width2] = await centres();
+  assert.ok(Math.abs(room2 - box2) <= 2, "chat box centred beside Overview: " + room2 + " " + box2);
+  assert.equal(width2, wideWidth, "the column keeps its full width beside Overview");
+  assert.ok(await page.evaluate(() =>
+    document.querySelector(".overview").getBoundingClientRect().left >=
+      document.querySelector(".composer").getBoundingClientRect().right), "Overview clears the chat box");
+  assert.equal(await foot.count(), 0);
+  assert.doesNotMatch(await page.locator(".overview").innerText(), /Tools/);
+  assert.match(await page.locator(".overview").innerText(), /Plan Usage/);
+  assert.ok(await page.locator(".overview .meter").evaluateAll((meters) =>
+    meters.length >= 2 && meters.every((m) => m.children.length > 1 &&
+      [...m.children].every((i) => i.offsetWidth > 0 && i.offsetWidth === i.offsetHeight))));
+  await snap("overview");
+  await btn("Overview");
+  await foot.waitFor();
+  await wide.send("Emulation.clearDeviceMetricsOverride");
+  await wide.detach();
+  // Looking Glass (Ctrl+K) is cmdk: letters in order find a file, and arrows move the lit row.
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    await page.keyboard.press("Control+k");
+    const glass = page.locator("[cmdk-root]");
+    await glass.locator("[cmdk-input]").waitFor();
+    await page.keyboard.type("navts");
+    const lit = glass.locator("[cmdk-item][data-selected=true]");
+    await lit.waitFor();
+    const files = glass.locator("[cmdk-group]").filter({ has: page.locator("[cmdk-group-heading]", { hasText: "Files" }) });
+    assert.match(await files.locator("[cmdk-item]").first().innerText(), /navigation/);
+    const first = await lit.innerText();
+    await page.keyboard.press("ArrowDown");
+    assert.notEqual(await lit.innerText(), first, "the arrow moves the lit row");
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(evidence, "shots", "search-" + theme + ".png") });
+    await page.keyboard.press("Escape");
+    await glass.waitFor({ state: "detached" });
+  }
+  await page.locator("textarea").fill("/");
+  await page.locator(".suggest").waitFor();
+  assert.ok(await page.locator(".suggest [role=group]").count() > 1);
+  await snap("commands");
+  await page.locator("textarea").press("ArrowUp");
+  await page.locator(".suggest [aria-selected=true]").waitFor();
+  assert.equal(await page.locator(".suggest [role=option]").last().getAttribute("aria-selected"), "true");
+  await page.locator("textarea").fill("");
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    await click("Account");
+    await page.locator(".profileMenu").waitFor();
+    assert.equal(await page.locator(".profileMenu [aria-label=Usage] small").count(), 0);
+    await page.waitForTimeout(300);
+    await page.screenshot({
+      path: join(evidence, "shots", "profile-" + theme + ".png"),
+    });
+    await page.keyboard.press("Escape");
+  }
+  // A thread that finishes while another is open keeps its Done, a check in a ring, until it is opened; a picture
+  // its run read shows under that step.
+  const picture = join(project, "shot.png");
+  writeFileSync(picture, png(48, 32));
+  await call("send", {
+    project, machine: "local", worktree: false, provider: "claude", model, effort: "medium",
+    text: "Look at the screenshot\nTOOL Read " + JSON.stringify({ file_path: picture }),
+  });
+  await click("Refresh");
+  const unseen = page.locator(".threadRow:not([data-current=true])", { has: page.locator(".status.Done") });
+  await unseen.first().waitFor({ timeout: 20000 });
+  assert.match(await unseen.first().locator(".status.Done path").getAttribute("d"), /M232,128A104/);
+  const opened = await unseen.first().locator(".rowTitle").innerText();
+  await unseen.first().locator(".threadLink").click();
+  await page.locator(".threadRow[data-current=true] .rowTitle").getByText(opened, { exact: true }).waitFor();
+  assert.equal(await page.locator(".threadRow[data-current=true] .Done").count(), 0);
+  await page.locator(".steps .head").first().click();
+  await page.locator(".stepPicture").waitFor();
+  assert.equal(await page.locator(".stepPicture").evaluate((img) => img.complete && img.naturalWidth), 48);
+  await snap("picture");
+  await click("Workspace");
+  await snap("activity");
+  await page.locator(".sidebar").getByText("Pico", { exact: true }).waitFor();
+  await page.locator(".sidebar").getByText("Pico", { exact: true }).click();
+  await page.locator(".profile").waitFor();
+  assert.equal(
+    await page.locator(".transcript .changed").count(),
+    0,
+    "A new Pilot chat must not inherit a coding thread's edits",
+  );
+  await btn("Task");
+  assert.equal(await page.getByRole("button", { name: "Task", exact: true }).getAttribute("aria-pressed"), "true");
+  await btn("Task");
+  writeFileSync(reply, "The title change is in place. I also checked the empty state.");
+  await page.locator("textarea").fill("How did the navigation review go?");
+  await click("Send");
+  await page.getByText(/I also checked the empty state/).waitFor();
+  await page.locator(".working").waitFor({ state: "detached" });
+  await snap("pilots");
+  await page.locator(".composer .model").click();
+  const alternate = claude.models.find((m) => m.id !== model);
+  await page.locator(".pilotModels").getByRole("button", {
+    name: alternate.label || alternate.name, exact: true,
+  }).click();
+  await page.waitForFunction(async (id) =>
+    (await window.nova.call("home")).pilots.find((p) => p.name === "Pico").model === id,
+    alternate.id,
+  );
+  assert.equal(
+    await page.locator(".transcript .changed").count(),
+    0,
+    "No coding diff after Workspace data settles",
+  );
+  await call("channel", { name: "Design", project });
+  await click("Refresh");
+  await page.locator(".workspaceList").getByText("Design", { exact: true }).click();
+  await page.locator("textarea").fill("The navigation changes are ready for review.");
+  await click("Send");
+  await page.locator(".transcript .prompt").waitFor();
+  await snap("channel");
+  await btn("Task");
+  await page.locator(".composer .model").waitFor();
+  await btn("Task");
+  await click("Command Center");
+  await snap("control");
+  await btn("Machines");
+  await snap("machines");
+  await btn("Memory & Audit");
+  await snap("memory");
+  await btn("PRs");
+  await snap("prs");
+  assert.ok(
+    !(await page.locator(".station").innerText()).includes(
+      world.replaceAll("\\", "/"),
+    ),
+    "PR notes show the repo name only",
+  );
+  assert.ok(
+    !(await page.locator(".station").innerText()).includes(world),
+    "PR notes do not expose absolute paths",
+  );
+  await click("Artifacts");
+  await snap("artifacts");
+  await click("Customize");
+  await snap("connectors");
+  for (const tab of ["Plugins", "Skills", "Routines"]) {
+    await btn(tab);
+    await snap(tab.toLowerCase());
+  }
+  // The rail's meter pins its card; the Usage page is the card's Open Usage. It opens on Limits where a plan reports
+  // any; Tokens keeps a range per period.
+  await click("Usage");
+  await page.locator(".usagePop .usageOpen").click();
+  await page.locator(".usage").waitFor();
+  await snap("usage");
+  await page.locator(".usage [aria-label='Usage view']").getByRole("button", { name: "Tokens", exact: true }).click();
+  await page.locator(".usageTop").waitFor();
+  const range = page.locator(".usage [aria-label=Range]");
+  for (const r of ["30d", "90d"]) {
+    await range.getByRole("button", { name: r, exact: true }).click();
+    await page.waitForTimeout(400);
+    assert.equal(await range.locator("[aria-pressed=true]").innerText(), r);
+    await snap("usage-" + r);
+  }
+  await range.getByRole("button", { name: "7d", exact: true }).click();
+  await page.mouse.move(0, 0);
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    await click("Settings");
+    await page.waitForTimeout(600);
+    assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+    await page.screenshot({
+      path: join(evidence, "shots", "settings-" + theme + ".png"),
+    });
+    assert.equal(await page.locator(".sheet nav button").count(), 7);
+    await btn("Approvals");
+    await page.getByLabel("Thread access").waitFor();
+    await page.waitForTimeout(600);
+    await page.screenshot({
+      path: join(evidence, "shots", "approvals-" + theme + ".png"),
+    });
+    for (const name of [
+      "General",
+      "Providers",
+      "Computers & Mesh",
+      "Pilots",
+      "Keybinds",
+    ]) {
+      await page
+        .locator(".sheet nav")
+        .getByRole("button", { name, exact: true })
+        .click();
+      await page.waitForTimeout(550);
+      if (name === "General")
+        assert.match(await page.locator(".sheet").innerText(), /1 project\b/);
+      await page.screenshot({
+        path: join(
+          evidence,
+          "shots",
+          name.split(" ")[0].toLowerCase() + "-settings-" + theme + ".png",
+        ),
+      });
+    }
+    await click("Close settings");
+  }
+  await click("Threads");
+  await page.locator(".threadRow .threadLink").first().click();
+  assert.doesNotMatch(
+    await page.locator(".sidebar").innerText(),
+    /Pico|Ember|Pilots/,
+  );
+  await page.locator("textarea").fill("NARRATE ASK");
+  await click("Send");
+  await page.getByText("Which runtime should the brief assume?").waitFor();
+  const pending = (await call("home")).pending;
+  assert.equal(pending.length, 1);
+  const { id, thread_id } = pending[0].item;
+  assert.ok(thread_id);
+  await assert.rejects(
+    call("answer", { thread: String(thread_id + 1), id, decision: "deny" }),
+    /Question expired/,
+  );
+  assert.equal((await call("home")).pending.length, 1);
+  assert.equal(await page.locator(".transcript .shimmer, .transcript .streaming").count(), 0);
+  await snap("question");
+  await page.getByLabel("Python", { exact: true }).check();
+  await btn("Send answers");
+  await page.locator(".approval").waitFor({ state: "detached" });
+  assert.equal((await call("home")).pending.length, 0);
+  await page.locator(".working").waitFor({ state: "detached" });
+  // Both Task controls open a separate thread. Normal sends above stay in their chats.
+  for (const name of ["Pico", "Design"]) {
+    await click("Workspace");
+    await page.locator(".workspaceList").getByText(name, { exact: true }).click();
+    await btn("Task");
+    const draft = "Check navigation for " + name;
+    await page.locator("textarea").fill(draft);
+    await click("Start task");
+    await page.locator(".transcript .prompt").getByText(draft).waitFor();
+    await page.locator(".threadRow[data-current=true]").getByText(new RegExp(name, "i")).waitFor();
+    await page.locator(".transcript article").first().waitFor();
+    await page.locator(".working").waitFor({ state: "detached" });
+  }
+  assert.ok(existsSync(join(evidence, "spawns.jsonl")));
+  console.log("Verified isolated Electron session", evidence);
+} catch (err) {
+  console.error(String(err));
+  if (page && !page.isClosed()) {
+    console.error((await page.locator("body").innerText()).slice(0, 900));
+    await page.screenshot({ path: join(evidence, "failure.png") });
+  }
+  throw err;
+} finally {
+  let watchdog;
+  try {
+    // Let CDP detach before the last window closes on Windows.
+    if (page && !page.isClosed())
+      await page.evaluate(() => {
+        setTimeout(() => window.close(), 350);
+      });
+    await app?.close();
+    const [code] = await Promise.race([
+      exited,
+      new Promise((_, reject) => {
+        watchdog = setTimeout(
+          () => reject(Error("Desktop shutdown timed out")),
+          10000,
+        );
+      }),
+    ]);
+    assert.equal(code, 0);
+  } finally {
+    clearTimeout(watchdog);
+    child.stderr.destroy();
+    if (child.exitCode === null) child.kill();
+    rmSync(world, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 400,
+    });
+  }
+}

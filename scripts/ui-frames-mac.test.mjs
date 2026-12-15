@@ -19,9 +19,14 @@ test("ui-frames-mac.sh refuses a worktree that does not exist", () => {
   assert.notEqual(r.status, 0);
 });
 
-test("ui-frames-mac.sh seeds an already-onboarded profile and never touches the person's data", () => {
-  const text = fs.readFileSync(SCRIPT, "utf8");
-  assert.match(text, /onboarded.*true/, "the throwaway profile is marked onboarded");
-  assert.match(text, /SEQUENCE_DATA=\$W\/profile\/data/, "the app's data dir is the throwaway one");
-  assert.match(text, /env -i /, "the app starts with a clean environment");
+test("ui-frames-mac.sh measures the real renderer inside the fake profile", () => {
+  const script=fs.readFileSync(SCRIPT,"utf8");
+  assert.match(script,/NOVA_FRAME_PROBE=1 node scripts\/desktop-check.mjs/);
+  const capture=fs.readFileSync(path.resolve(path.dirname(SCRIPT),"../../desktop/test/capture.mjs"),"utf8");
+  assert.match(capture,/makeWorld\(/);
+  assert.match(capture,/mkdtempSync\(/);
+  assert.match(capture,/requestAnimationFrame\(frame\)/);
+  assert.match(capture,/spawn\(\s*exe,/);
+  assert.match(capture,/chromium\.connectOverCDP\(/);
+  assert.doesNotMatch(capture,/env:\s*process.env\b/);
 });

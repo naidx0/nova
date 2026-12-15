@@ -347,6 +347,7 @@ fn shell_of(uid: &str, seq: u64) -> ShellItem {
             title: "Fix the form".into(),
             status: "running".into(),
             updated_at: 0,
+            ..Default::default()
         }],
         ..ShellItem::default()
     }
@@ -720,4 +721,185 @@ fn a_stale_copy_drops_over_the_channel_only_for_the_old_host() {
         Some(HostState::Retired { host: studio.key })
     );
     assert_eq!(state(&studio), Some(HostState::Active));
+}
+
+#[test]
+fn connect_requires_both_admissions_and_transfers_a_thread_and_loopback_bytes() {
+    use crate::peers::connect;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    let net = MemNetwork::new();
+    let (a, b) = (pc("Air", &net), pc("Studio", &net));
+    circle(&[&a, &b]);
+    let _there = start(&b);
+    let _here = start(&a);
+    let api = api_of(&a);
+    let key = b.key.to_hex();
+    let id = {
+        let store = a.store.lock().unwrap();
+        let id = store.create_thread("project", "pilot", None).unwrap();
+        store.add_message(id, "user", "text", "carry me").unwrap();
+        store
+            .add_message(id, "assistant", "text", "answer")
+            .unwrap();
+        store
+            .add_text_events(id, &["streamed".into(), " x".repeat(70000)])
+            .unwrap();
+        id
+    };
+    assert!(connect::handoff(&api, &key, id).is_err());
+    a.peers.connect.update(&[b.key]);
+    assert!(connect::handoff(&api, &key, id).is_err());
+    b.peers.connect.update(&[a.key]);
+    let info = connect::info(&api, b.key).unwrap();
+    assert_eq!(info["os"], std::env::consts::OS);
+    assert!(info["rtt_ms"].is_u64() && info["providers"].is_array());
+    let reply = connect::handoff(&api, &key, id).unwrap();
+    let tid = reply["thread"].as_str().unwrap().parse::<i64>().unwrap();
+    assert_eq!(
+        b.store.lock().unwrap().messages(tid, 0, 10).unwrap()[1].body,
+        "answer"
+    );
+    let rows = b.store.lock().unwrap().messages(tid, 0, 10).unwrap();
+    assert!(rows
+        .iter()
+        .any(|m| m.role == "agent" && m.body.contains("streamed") && m.body.len() > 128 * 1024));
+    assert_eq!(connect::handoff(&api, &key, id).unwrap(), reply);
+    assert!(connect::port_forward(&api, &key, 80).is_err());
+    let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = service.local_addr().unwrap().port();
+    // A port the serving computer never announced as a preview is not reachable, though it listens: the forward is
+    // refused with the reason, and a client that skips asking is refused at the stream itself.
+    let why = connect::port_forward(&api, &key, port).unwrap_err();
+    assert!(why.contains("not a preview"), "{why}");
+    let env = a.peers.env().unwrap();
+    let refused = env
+        .call(b.key, "connect.open", json!({ "port": port }), WAIT)
+        .unwrap_err();
+    assert!(
+        refused.message.contains("not a preview"),
+        "{}",
+        refused.message
+    );
+    service.set_nonblocking(true).unwrap();
+    assert!(
+        service.accept().is_err(),
+        "the unannounced port was reached"
+    );
+    service.set_nonblocking(false).unwrap();
+    announce(&b, port);
+    let url = connect::port_forward(&api, &key, port).unwrap();
+    let mut browser = TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap();
+    browser.set_read_timeout(Some(WAIT)).unwrap();
+    browser.write_all(b"ping").unwrap();
+    let (mut server, _) = service.accept().unwrap();
+    server.set_read_timeout(Some(WAIT)).unwrap();
+    let mut buf = [0; 4];
+    server.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"ping");
+    server.write_all(b"pong").unwrap();
+    browser.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"pong");
+    b.peers.connect.update(&[]);
+    assert!(connect::handoff(&api, &key, id).is_err());
+    assert_eq!(browser.read(&mut buf).unwrap(), 0);
+}
+
+/// A thread on `pc` announces a dev server on `port`, as an agent's `App:` line does: the computer's preview list.
+fn announce(pc: &Pc, port: u16) {
+    let store = pc.store.lock().unwrap();
+    let id = store.create_thread("app", "pilot", None).unwrap();
+    store
+        .set_kv(
+            &crate::live::app_url_key(id),
+            &format!("http://localhost:{port}/"),
+        )
+        .unwrap();
+}
+
+/// An idle preview stream asks the other computer less and less often, down to about once a second, and the first
+/// bytes either way bring it back to full speed.
+#[test]
+fn an_idle_preview_stream_backs_off_and_wakes_on_data() {
+    use crate::peers::connect;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Instant;
+    let net = MemNetwork::new();
+    let (a, b) = (pc("Air", &net), pc("Studio", &net));
+    circle(&[&a, &b]);
+    let _there = start(&b);
+    let _here = start(&a);
+    a.peers.connect.update(&[b.key]);
+    b.peers.connect.update(&[a.key]);
+    let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = service.local_addr().unwrap().port();
+    announce(&b, port);
+    let url = connect::port_forward(&api_of(&a), &b.key.to_hex(), port).unwrap();
+    let mut browser = TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap();
+    browser.set_read_timeout(Some(WAIT)).unwrap();
+    browser.write_all(b"ping").unwrap();
+    let (mut server, _) = service.accept().unwrap();
+    server.set_read_timeout(Some(WAIT)).unwrap();
+    let mut buf = [0; 4];
+    server.read_exact(&mut buf).unwrap();
+    let before = b.peers.connect.io_answered();
+    std::thread::sleep(Duration::from_secs(2)); // wait: the forward polls a real idle socket on its own clock
+    let idle = b.peers.connect.io_answered() - before;
+    assert!(idle <= 8, "an idle stream asked {idle} times in 2 s");
+    let sent = Instant::now();
+    server.write_all(b"pong").unwrap();
+    browser.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"pong");
+    assert!(
+        sent.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        sent.elapsed()
+    );
+    let sent = Instant::now();
+    browser.write_all(b"more").unwrap();
+    server.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"more");
+    assert!(
+        sent.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        sent.elapsed()
+    );
+}
+
+/// The desktop answers calls in parallel: two threads handed from one computer to another at once both arrive.
+#[test]
+fn two_handoffs_from_one_computer_at_once_both_arrive() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let net = MemNetwork::new();
+    let (a, b) = (pc("Air", &net), pc("Studio", &net));
+    circle(&[&a, &b]);
+    let _there = start(&b);
+    let _here = start(&a);
+    a.peers.connect.update(&[b.key]);
+    b.peers.connect.update(&[a.key]);
+    const PART: usize = 128 * 1024;
+    let snapshot = |title: &str| {
+        let lines = json!([["user", "x".repeat(PART)]]);
+        serde_json::to_vec(&json!({"source":1,"title":title,"agent":"pilot","lines":lines}))
+            .unwrap()
+    };
+    let take = |data: &[u8], i: usize| {
+        let end = ((i + 1) * PART).min(data.len());
+        let part = json!({"hash":seq_peer::id::sha256_hex(&[data]),"offset":i * PART,
+            "bytes":STANDARD.encode(&data[i * PART..end]),"last":end == data.len()});
+        let env = a.peers.env().unwrap();
+        env.call(b.key, "connect.take", part, seq_peer::env::TIMEOUT)
+            .map_err(|r| r.message)
+    };
+    let (one, two) = (snapshot("one"), snapshot("two"));
+    take(&one, 0).unwrap();
+    take(&two, 0).unwrap();
+    let first = take(&one, 1).unwrap();
+    let second = take(&two, 1).unwrap();
+    let titles = [&first, &second].map(|r| {
+        let id = r["thread"].as_str().unwrap().parse::<i64>().unwrap();
+        b.store.lock().unwrap().thread(id).unwrap().unwrap().title
+    });
+    assert_eq!(titles, ["one", "two"]);
 }

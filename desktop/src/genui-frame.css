@@ -1,0 +1,74 @@
+/* An inline visual's own document. The host hands it Nova's tokens; nothing here comes from the visual. */
+[hidden] { display: none !important; }
+/* The document never scrolls: it would keep a scrollbar from its first, shorter height. Past the 1200px cap the root
+   scrolls inside itself. */
+html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+html {
+  color: var(--t1);
+  font: var(--f13) / 1.5 var(--sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+#root {
+  display: flow-root;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px 14px;
+  height: auto;
+  min-height: 0;
+  max-height: 1200px;
+  overflow-y: auto;
+}
+#root > :first-child { margin-top: 0; }
+#root > :last-child { margin-bottom: 0; }
+section, div { box-sizing: border-box; }
+p { margin: 0 0 8px; }
+h3, h4 { margin: 0 0 8px; font-size: var(--f14); font-weight: 600; letter-spacing: -0.01em; }
+h4 { font-size: var(--f13); }
+small, .muted { color: var(--t2); }
+small { font-size: var(--f12); }
+strong { font-weight: 600; }
+code { font: var(--f12) / 1.5 var(--mono); }
+ul, ol { margin: 0 0 8px; padding-left: 18px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+table { border-collapse: collapse; width: 100%; margin: 0 0 8px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--t2); font-weight: 500; font-size: var(--f12); }
+details { margin: 0 0 8px; }
+summary { cursor: pointer; color: var(--t2); }
+label { display: inline-flex; align-items: center; gap: 8px; color: var(--t2); margin: 0 12px 8px 0; }
+input[type="range"] { accent-color: var(--plan); width: 160px; }
+input[type="checkbox"] { accent-color: var(--plan); }
+select {
+  font: inherit;
+  color: var(--t1);
+  background: var(--s1);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-ctl);
+  padding: 2px 6px;
+}
+output, td, th, .num, text { font-variant-numeric: tabular-nums; }
+output { color: var(--t1); font-weight: 600; }
+.stack { display: flex; flex-direction: column; gap: 8px; }
+.row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.metric { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.num { font-family: var(--mono); }
+svg { display: block; width: 100%; height: auto; overflow: visible; color: var(--t2); margin: 0 0 8px; }
+svg text { fill: var(--t2); font-size: 10px; font-family: var(--sans); }
+svg line, svg polyline, svg path, svg polygon, svg rect, svg circle, svg ellipse { vector-effect: non-scaling-stroke; }
+.fill-none { fill: none; } .stroke-none { stroke: none; }
+.fill-currentColor { fill: currentColor; } .stroke-currentColor { stroke: currentColor; }
+.fill-chart-1 { fill: var(--chart-1); } .stroke-chart-1 { stroke: var(--chart-1); }
+.fill-chart-2 { fill: var(--chart-2); } .stroke-chart-2 { stroke: var(--chart-2); }
+.fill-chart-3 { fill: var(--chart-3); } .stroke-chart-3 { stroke: var(--chart-3); }
+.fill-chart-4 { fill: var(--chart-4); } .stroke-chart-4 { stroke: var(--chart-4); }
+.fill-chart-5 { fill: var(--chart-5); } .stroke-chart-5 { stroke: var(--chart-5); }
+.fill-chart-6 { fill: var(--chart-6); } .stroke-chart-6 { stroke: var(--chart-6); }
+.fill-t1 { fill: var(--t1); } .stroke-t1 { stroke: var(--t1); }
+.fill-t2 { fill: var(--t2); } .stroke-t2 { stroke: var(--t2); }
+.fill-t3 { fill: var(--t3); } .stroke-t3 { stroke: var(--t3); }
+.fill-line { fill: var(--line2); } .stroke-line { stroke: var(--line2); }
+.fill-bg { fill: var(--bg); } .stroke-bg { stroke: var(--bg); }
+.fill-s1 { fill: var(--s1); } .stroke-s1 { stroke: var(--s1); }
+.fill-s2 { fill: var(--s2); } .stroke-s2 { stroke: var(--s2); }

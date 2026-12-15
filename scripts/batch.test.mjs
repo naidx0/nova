@@ -63,22 +63,22 @@ test("--jobs is capped at the heavy-job limit of 3; zero or junk is a usage erro
 });
 
 test("a child's verify report gives its verdict, head and each big check's result; checks it did not run are left out", () => {
-  const r = parseVerifyReport(verifyReport({ verdict: "FAIL", checks: { "rust tests": "02 pass", "native tests": "03 FAIL", "guards": "cached (green at 2026-10-30T20-00-00)", "script tests": "not run (see notes)", "clippy": "not in this run (--checks big)" } }));
+  const r = parseVerifyReport(verifyReport({ verdict: "FAIL", checks: { "rust tests": "02 pass", "desktop tests": "03 FAIL", "guards": "cached (green at 2026-10-30T20-00-00)", "script tests": "not run (see notes)", "clippy": "not in this run (--checks big)" } }));
   assert.equal(r.passed, false);
   assert.equal(r.head, "a".repeat(40));
-  assert.deepEqual(r.checks, [{ check: "rust tests", result: "pass" }, { check: "native tests", result: "FAIL" }, { check: "guards", result: "cached" }, { check: "script tests", result: "not run" }]);
-  assert.deepEqual(r.failed, ["native tests"]);
+  assert.deepEqual(r.checks, [{ check: "rust tests", result: "pass" }, { check: "desktop tests", result: "FAIL" }, { check: "guards", result: "cached" }, { check: "script tests", result: "not run" }]);
+  assert.deepEqual(r.failed, ["desktop tests"]);
   // A failure no check owns (the planner, the runner) is named by its failing step.
   const p = parseVerifyReport(verifyReport({ verdict: "FAIL", checks: { "script tests": "not run (see notes)" } }));
   assert.deepEqual(p.failed, ["script tests"]);
   assert.equal(parseVerifyReport("# Something else\n"), null);
-  // The workspace Rust test and the native app's are deferred to the batch, not run in the lane.
-  assert.deepEqual(BIG_CHECKS, ["rust tests", "native tests"]);
+  // The workspace Rust test and the desktop app's are deferred to the batch, not run in the lane.
+  assert.deepEqual(BIG_CHECKS, ["rust tests", "desktop tests"]);
 });
 
 test("a result lands on its own ticket: a failure in checking, gates or review is sent back; a pass in checking moves to gates; nothing else moves", () => {
-  const fail = { ticket: 12, result: "fail", failed: ["rust tests", "native tests"] }, pass = { ticket: 11, result: "pass", failed: [] };
-  for (const s of ["checking", "gates", "review"]) assert.deepEqual(ticketRecord(fail, s, "Batch 3").args, ["ticket", "fail", "12", "--reason", "Batch 3: rust tests, native tests failed", "--link", "batch=Batch 3", "--by", "batch"]);
+  const fail = { ticket: 12, result: "fail", failed: ["rust tests", "desktop tests"] }, pass = { ticket: 11, result: "pass", failed: [] };
+  for (const s of ["checking", "gates", "review"]) assert.deepEqual(ticketRecord(fail, s, "Batch 3").args, ["ticket", "fail", "12", "--reason", "Batch 3: rust tests, desktop tests failed", "--link", "batch=Batch 3", "--by", "batch"]);
   assert.deepEqual(ticketRecord(pass, "checking", "Batch 3").args, ["ticket", "move", "11", "gates", "--note", "Batch 3 passed", "--link", "batch=Batch 3", "--by", "batch"]);
   // Negative controls: no ticket, a run that never finished, and statuses the line does not allow from here.
   assert.equal(ticketRecord({ ticket: null, result: "pass" }, null, "B").args, null);

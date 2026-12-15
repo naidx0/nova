@@ -276,6 +276,13 @@ impl Store {
                         Some(&scope.pilot),
                     )
                     .map_err(err)?;
+                if let Err(e) = self.log_pilot_post(scope.thread_id, id, &scope.pilot, text.trim())
+                {
+                    eprintln!(
+                        "sequence: thread {}: post not in the room log: {e}",
+                        scope.thread_id
+                    );
+                }
                 (id, "posted")
             }
             Post::Card {

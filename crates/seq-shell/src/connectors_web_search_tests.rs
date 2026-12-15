@@ -2050,7 +2050,7 @@ fn agent_tools_answers_while_a_run_holds_the_writer_store() {
     std::fs::create_dir_all(&dir).unwrap();
     let store = Arc::new(Mutex::new(Store::open(dir.join("store.db")).unwrap()));
     let app = app_with_engine(&dir, store.clone(), Arc::new(crate::NoEvents));
-    let _ = app.ui_store();
+    let _ = app.store_reads();
     let (held_tx, held_rx) = std::sync::mpsc::channel();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let holder = {

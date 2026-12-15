@@ -357,11 +357,29 @@ fn notice_misses(file: &str, source: &str) -> Vec<String> {
     misses
 }
 
+/// `files` read and keyed by their path from `root`, without the ones that build only for tests (a `#[cfg(test)] mod`
+/// declares them, as `live.rs` does its `tests`): the same cut the unwrap ratchet makes.
+fn product_sources(root: &Path, files: &[PathBuf]) -> BTreeMap<String, String> {
+    let src: BTreeMap<String, String> = files
+        .iter()
+        .map(|f| {
+            let rel = f
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            (rel, std::fs::read_to_string(f).unwrap())
+        })
+        .collect();
+    let test = crate::guards::test_only_files(&src);
+    src.into_iter().filter(|(p, _)| !test.contains(p)).collect()
+}
+
 #[test]
 fn a_vendor_agent_starts_through_one_door() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = vec![];
-    for dir in ["crates/seq-shell/src", "crates/daemon/src", "native"] {
+    for dir in ["crates/seq-shell/src", "crates/daemon/src"] {
         rust_files(&root.join(dir), &mut files);
     }
     assert!(files.len() > 20, "no app sources found");
@@ -369,14 +387,12 @@ fn a_vendor_agent_starts_through_one_door() {
         files.contains(&root.join("crates/daemon/src/main.rs")),
         "crates/daemon is not being scanned"
     );
+    assert!(
+        files.contains(&root.join("crates/seq-shell/src/live/tests/resume.rs")),
+        "live's test files are not being read"
+    );
     let (mut session, mut one_shot, mut judged) = (vec![], BTreeMap::new(), BTreeMap::new());
-    for f in &files {
-        let rel = f
-            .strip_prefix(&root)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
-        let source = std::fs::read_to_string(f).unwrap();
+    for (rel, source) in product_sources(&root, &files) {
         for (call, n) in sites(&source, &[SESSION_START]) {
             session.push((rel.clone(), call, n));
         }
@@ -427,16 +443,13 @@ fn every_harnessed_provider_session_start_carries_the_environment_notice() {
     for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
         rust_files(&entry.path().join("src"), &mut files);
     }
-    rust_files(&root.join("native"), &mut files);
     assert!(files.len() > 100, "no product sources found");
+    assert!(
+        files.contains(&root.join("crates/seq-shell/src/live/tests/models.rs")),
+        "live's test files are not being read"
+    );
     let (mut opens, mut misses, mut seen) = (0, vec![], vec![]);
-    for f in &files {
-        let rel = f
-            .strip_prefix(&root)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
-        let source = std::fs::read_to_string(f).unwrap();
+    for (rel, source) in product_sources(&root, &files) {
         if !source.contains(PROVIDER_OPEN) {
             continue;
         }

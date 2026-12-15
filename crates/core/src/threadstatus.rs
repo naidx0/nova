@@ -6,6 +6,8 @@ pub enum ThreadStatus {
     Waiting,
     Done,
     Failed,
+    /// The person (or its lead) stopped the run before it finished: neither done nor failed.
+    Stopped,
 }
 
 impl ThreadStatus {
@@ -17,6 +19,7 @@ impl ThreadStatus {
             Self::Waiting => "waiting",
             Self::Done => "done",
             Self::Failed => "failed",
+            Self::Stopped => "stopped",
         }
     }
 
@@ -28,12 +31,18 @@ impl ThreadStatus {
             "waiting" => Some(Self::Waiting),
             "done" => Some(Self::Done),
             "failed" => Some(Self::Failed),
+            "stopped" => Some(Self::Stopped),
             _ => None,
         }
     }
 
     pub fn is_working(self) -> bool {
         matches!(self, Self::Queued | Self::Running | Self::Waiting)
+    }
+
+    /// A run that ended this way is not tried again by a retry policy: it finished, or someone stopped it.
+    pub fn ends_retries(self) -> bool {
+        matches!(self, Self::Done | Self::Stopped)
     }
 
     /// `s` holds this status's stored text: `ThreadStatus::Done.is(&t.status)` is `t.status == "done"`.
@@ -52,6 +61,8 @@ pub fn status_move(from: ThreadStatus, to: ThreadStatus) -> bool {
                 | (Idle | Queued | Running, Waiting)
                 | (Idle | Queued | Running | Waiting | Done | Failed, Done)
                 | (Idle | Queued | Running | Waiting | Done, Failed)
+                | (Stopped, Queued | Running | Done | Failed)
+                | (Idle | Queued | Running | Waiting | Done, Stopped)
         )
 }
 

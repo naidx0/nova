@@ -566,7 +566,7 @@ pub fn plan_limits_from(
 }
 
 /// Every window of each account ([`read`]), in the usage contract.
-/// [`Api::usage_events`] over `accounts` (the usage set) and an open `usage.db`.
+/// The rows since `since` (epoch ms) of `accounts` (the usage set) only, oldest first, from an open `usage.db`.
 pub fn usage_events_from(
     accounts: &[Account],
     usage: &seq_usage::Usage,
@@ -604,50 +604,53 @@ pub fn account_limits_from(
 }
 
 impl Api {
-    /// The enabled accounts (`limits_probe::usage_accounts`) and `usage.db`, opened read only (`None` before it exists).
-    fn usage_read(&self) -> R<(Vec<Account>, Option<seq_usage::Usage>)> {
-        let db = db(self)?;
-        let data = match self.live.get() {
-            Some(l) => l.data.clone(),
-            None => crate::live::data_dir(),
+    /// `f` given the enabled accounts (`limits_probe::usage_accounts`) and `usage.db` read only (`None` before it
+    /// exists). With the run engine started, the file stays open between reads ([`seq_usage::Reader`]).
+    pub(crate) fn usage_read<T>(
+        &self,
+        f: impl FnOnce(&[Account], Option<&seq_usage::Usage>) -> R<T>,
+    ) -> R<T> {
+        let (data, listed) = match self.live.get() {
+            Some(l) => (l.data.clone(), l.accounts_list()),
+            None => (crate::live::data_dir(), db(self)?.list().map_err(e)),
         };
-        let accounts = crate::limits_probe::usage_accounts(&data, db.list().map_err(e)?);
-        let path = data.join("usage.db");
-        let usage = path
-            .exists()
-            .then(|| seq_usage::Usage::open_read_only(&path, jiff::tz::TimeZone::system()).ok())
-            .flatten();
-        Ok((accounts, usage))
-    }
-
-    /// The usage rows since `since` (epoch ms) of the usage set's accounts only, oldest first: what Cost and Tokens
-    /// count, so they show the accounts Limits shows (Cost and Tokens must show the same data). A row read
-    /// under an id no enabled account holds (an old `default`, a removed account, a provider turned off) is not counted.
-    /// No file yet: none.
-    pub fn usage_events(&self, since: i64) -> R<Vec<seq_usage::UsageEvent>> {
-        let (accounts, usage) = self.usage_read()?;
-        usage.map_or(Ok(vec![]), |u| usage_events_from(&accounts, &u, since))
+        let accounts = crate::limits_probe::usage_accounts(&data, listed?);
+        match self.live.get() {
+            Some(l) => f(&accounts, l.usage_reader.lock().map_err(e)?.get()),
+            None => {
+                let path = data.join("usage.db");
+                let usage = path
+                    .exists()
+                    .then(|| {
+                        seq_usage::Usage::open_read_only(&path, jiff::tz::TimeZone::system()).ok()
+                    })
+                    .flatten();
+                f(&accounts, usage.as_ref())
+            }
+        }
     }
 
     /// The latest plan limit per account, read from `usage.db` (read only). No file yet: every account is `None`.
     pub fn plan_limits(&self) -> R<Vec<AccountPlanLimit>> {
-        let (accounts, usage) = self.usage_read()?;
-        Ok(plan_limits_from(
-            &accounts,
-            usage.as_ref(),
-            jiff::Timestamp::now().as_millisecond(),
-        ))
+        self.usage_read(|accounts, usage| {
+            Ok(plan_limits_from(
+                accounts,
+                usage,
+                jiff::Timestamp::now().as_millisecond(),
+            ))
+        })
     }
 
     /// Every window of every enabled account, read from `usage.db` (read only): the Usage page's Limits view. No file
     /// yet: every account is unknown, never read.
     pub fn account_limits(&self) -> R<Vec<AccountLimits>> {
-        let (accounts, usage) = self.usage_read()?;
-        Ok(account_limits_from(
-            &accounts,
-            usage.as_ref(),
-            jiff::Timestamp::now().as_millisecond(),
-        ))
+        self.usage_read(|accounts, usage| {
+            Ok(account_limits_from(
+                accounts,
+                usage,
+                jiff::Timestamp::now().as_millisecond(),
+            ))
+        })
     }
 }
 
@@ -663,6 +666,17 @@ mod tests {
         Accounts::open(d.join("data"), d.join("home"))
             .unwrap()
             .with_store(Box::new(seq_vault::MemStore::default()))
+    }
+
+    #[test]
+    fn codex_cli_default_is_stored_without_a_model_override() {
+        let db = open("codex-default");
+        let a = use_default(&db, "codex", "Codex", "default").unwrap();
+        assert_eq!(db.get(&a.id).unwrap().model.as_deref(), Some("default"));
+        assert!(db.cli_args(&a.id).unwrap().is_empty());
+
+        db.set_model(&a.id, "gpt-6.1-sol").unwrap();
+        assert_eq!(db.cli_args(&a.id).unwrap(), ["-c", "model=gpt-6.1-sol"]);
     }
 
     /// Save in Add provider must never say "Could not save the provider" (as it did for Devin and Antigravity).

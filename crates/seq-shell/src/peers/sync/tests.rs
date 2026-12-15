@@ -204,6 +204,29 @@ fn a_note_remembered_on_one_computer_appears_on_the_other_on_events_only() {
     assert!(kept.heads.get(&b.device()).is_some_and(|h| !h.is_empty()));
 }
 
+/// A fresh store leaves thread backfill off, so the log a device link offers has no `thread` op.
+/// This is the same `Store::open` a linked computer uses (`Pc::new`); `mem_ops_since` is the read
+/// the device sync makes.
+#[test]
+fn linking_a_device_adds_no_thread_mem_ops() {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("seq-link-no-thread-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = Store::open(dir.join("sequence.db")).unwrap();
+    assert!(!s.auto_thread_backfill());
+    s.create_thread("Private before linking", "claude", None)
+        .unwrap();
+    let dev = s.mem_device().unwrap();
+    let ops = s.mem_ops_since(&dev, 0).unwrap();
+    assert!(
+        !ops.iter().any(|o| o.kind == "thread"),
+        "linking would offer a thread op: {ops:?}"
+    );
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A thread made on one computer is held on the other with the key of the computer that owns it, as the circle names
 /// that computer's device.
 #[test]
@@ -212,7 +235,10 @@ fn a_thread_from_the_other_computer_keeps_that_computers_key() {
     let (a, b) = (Pc::new("own-a", mem(&net)), Pc::new("own-b", mem(&net)));
     circle(&[&a, &b]);
     {
-        let s = a.store.lock().unwrap();
+        let mut s = a.store.lock().unwrap();
+        // The owner key is carried on the thread op. Linking no longer backfills threads, so this
+        // store turns that scan on.
+        s.set_auto_thread_backfill(true);
         let t = s.create_thread("Fix the build", "claude", None).unwrap();
         s.add_message(t, "user", "text", "fix it").unwrap();
     }
@@ -248,7 +274,10 @@ fn a_removed_computer_s_threads_leave_and_come_back_when_it_links_again() {
     let (a, b) = (Pc::new("drop-a", mem(&net)), Pc::new("drop-b", mem(&net)));
     circle(&[&a, &b]);
     for (pc, title) in [(&a, "On the laptop"), (&b, "On the studio")] {
-        let s = pc.store.lock().unwrap();
+        let mut s = pc.store.lock().unwrap();
+        // These threads are supposed to travel and come back after a removal. Linking no longer
+        // backfills threads, so each store turns that scan on.
+        s.set_auto_thread_backfill(true);
         let t = s.create_thread(title, "claude", None).unwrap();
         s.add_message(t, "user", "text", "hello").unwrap();
     }

@@ -5,14 +5,13 @@
 // `shell` is the remote command that reads the script on stdin. On a Windows PC that is WSL Linux, not Windows: Linux takes the same
 // unix code paths as macOS (cfg(unix)), where native Windows takes others and goes red on lints macOS never sees.
 // It fetches the head and base commits from this Mac, runs the same `verify.mjs touched --base`, and sends its report back. The
-// report is kept here word for word, and a PASS is recorded as tree-green, so the push that follows reuses it. Native changes never go
-// there: the native suite proves the macOS app, and running it on Windows would check less.
+// report is kept here word for word, and a PASS is recorded as tree-green, so the push that follows reuses it.
 // The other way round (Nov 25 2026, the PC's lanes gate on the Mac): a Windows PC names the Mac with
 //   { "name": "mac", "ssh": "devuser@192.0.2.20", "sshBin": "C:/Program Files/Git/usr/bin/ssh.exe", "shell": "bash -l -s",
-//     "dir": "~/dev/wt-gate-runner", "send": "bundle", "native": true }
+//     "dir": "~/dev/wt-gate-runner", "send": "bundle" }
 // `send: "bundle"` ships the commits inside the script as a git bundle, because a Mac over ssh can neither reach the PC's repository
-// (Windows' ssh shell mangles its path) nor GitHub (its Keychain is locked outside the desktop session). `native` says the runner is a
-// Mac, so the whole gate, native tests included, goes there. `sshBin`: Windows' own ssh.exe hangs on a piped stdin; Git's does not.
+// (Windows' ssh shell mangles its path) nor GitHub (its Keychain is locked outside the desktop session). `sshBin`: Windows' own
+// ssh.exe hangs on a piped stdin; Git's does not.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,14 +27,6 @@ export function readRemote(file = path.join(process.env.VERIFY_HEAVY_HOME ?? pat
     const has = (k) => typeof c[k] === "string" && c[k];
     return ["name", "ssh", "shell", "dir"].every(has) && (has("fetch") || c.send === "bundle") ? c : null;
   } catch { return null; }
-}
-
-/** How a touched gate of these changed files splits across the two machines (Nov 23 2026: 2 to 7 minutes per check): "whole" goes to
- *  the runner; "split" sends every check but the native tests there while the Mac, the only machine that proves the macOS app, runs the
- *  native tests at the same time. */
-export function remotePlan(files, cfg = null) {
-  if (cfg?.native) return "whole";
-  return files.some((f) => f.replaceAll("\\", "/").startsWith("native/")) ? "split" : "whole";
 }
 
 /** The refs the Mac's repository holds for the runner to fetch: a head with no ref (a merge commit made to gate a PR) is not something

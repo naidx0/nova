@@ -1320,7 +1320,7 @@ pub struct ShowArgs {
 
 /// The data each `show` card takes (polish 1.5): given on demand (`kind: "help"`, an unknown kind, a wrong shape) instead
 /// of in every request's tool list. One line per `sequence_core::artifacts::SHOW_KINDS` kind.
-pub const SHOW_CARDS: [(&str, &str); 13] = [
+pub const SHOW_CARDS: [(&str, &str); 14] = [
     ("stats", "{items:[{k,v,d?,bars:number[]}]}"),
     ("table", "{cols:string[],rows:string[][]}"),
     (
@@ -1363,6 +1363,10 @@ pub const SHOW_CARDS: [(&str, &str); 13] = [
     (
         "setting",
         "{title?,workspace?,items:[{key,label?,note?,proposed?,quote?}]}: renders live interactive Settings controls (toggles, pickers, theme/accent, or a setting quote with a jump to Settings) right inside the chat so the person can flip them on or off immediately.",
+    ),
+    (
+        "inline",
+        "{v:1,title,html,height?}: a small visual inside your reply; give the conclusion in words too. html is one <section> of section, div, p, h3, h4, strong, em, small, code, span, ul, ol, li, table parts, details, summary, label, input type=range|checkbox, select/option (numeric values), output data-calc=\"postfix of numbers, control names, + - * / min max\" data-digits=0-4, data-when=\"name=number\", class stack|row|grid2|metric|muted|num, and svg (viewBox, aria-label) of g, title, text, line, rect, circle, ellipse, polyline, polygon, path with numeric geometry and fill/stroke chart-1..6|t1|t2|t3|line|none|currentColor. No script, style, link, image or URL: anything else shows as source. A ```nova-ui fence in the reply is the same card.",
     ),
 ];
 
@@ -2027,7 +2031,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "List the sub-agent threads you started, earlier sessions too. Returns [{thread_id, agent, model, title, status: queued|running|done|failed}]."
+        description = "List the sub-agent threads you started, earlier sessions too. Returns [{thread_id, agent, model, title, status: queued|running|done|failed|stopped}]."
     )]
     async fn threads(&self) -> Result<CallToolResult, McpError> {
         match self.harness.threads(&self.caller).await {
@@ -2504,7 +2508,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "A card: stats, trend, compare, rows, table, explorer, chart, checklist, links, sources, page, voice_start, setting; help gives shapes."
+        description = "A card: stats, trend, compare, rows, table, explorer, chart, checklist, links, sources, page, voice_start, setting, inline; help gives shapes."
     )]
     async fn show(&self, Parameters(a): Parameters<ShowArgs>) -> Result<CallToolResult, McpError> {
         if a.kind.trim() == "help" {
@@ -2966,7 +2970,34 @@ pub fn claude_mcp_config_with_env(config: &str, env: &[(&str, &str)]) -> String 
 /// do not isolate a run from hostile processes running as the same user.
 pub struct ClaudeMcpConfigFile(std::path::PathBuf);
 
+/// The private config dirs this process made and has not removed: swept at exit, so one a session still holds then
+/// (a warm CLI at the app's quit or a test's end, whose guard never drops) never leaves its run secret behind.
+static LIVE_CONFIGS: sequence_core::sync::Mutex<Vec<std::path::PathBuf>> =
+    sequence_core::sync::Mutex::new(Vec::new());
+
+extern "C" fn sweep_live_configs() {
+    let dirs = LIVE_CONFIGS
+        .lock()
+        .map(|mut live| std::mem::take(&mut *live))
+        .unwrap_or_default();
+    for dir in dirs {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 impl ClaudeMcpConfigFile {
+    /// Guards the dir that holds `path`: removed when the guard drops, or at exit while it is still held.
+    fn new(path: std::path::PathBuf) -> Self {
+        static AT_EXIT: std::sync::Once = std::sync::Once::new();
+        AT_EXIT.call_once(|| unsafe {
+            libc::atexit(sweep_live_configs);
+        });
+        if let (Some(dir), Ok(mut live)) = (path.parent(), LIVE_CONFIGS.lock()) {
+            live.push(dir.to_path_buf());
+        }
+        Self(path)
+    }
+
     pub fn path(&self) -> &std::path::Path {
         &self.0
     }
@@ -2974,7 +3005,11 @@ impl ClaudeMcpConfigFile {
 
 impl Drop for ClaudeMcpConfigFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(self.0.parent().unwrap_or(std::path::Path::new("")));
+        let dir = self.0.parent().unwrap_or(std::path::Path::new(""));
+        let _ = std::fs::remove_dir_all(dir);
+        if let Ok(mut live) = LIVE_CONFIGS.lock() {
+            live.retain(|d| d != dir);
+        }
     }
 }
 
@@ -3017,7 +3052,7 @@ pub fn create_claude_mcp_config_file(
         let mut builder = std::fs::DirBuilder::new();
         builder.mode(0o700).create(&dir)?;
         let path = dir.join("config.json");
-        let guard = ClaudeMcpConfigFile(path.clone());
+        let guard = ClaudeMcpConfigFile::new(path.clone());
         let mut value: serde_json::Value =
             crate::json_from_str(config_json).map_err(std::io::Error::other)?;
         let seq = value
@@ -3079,6 +3114,55 @@ mod private_config_tests {
         let dir = file.path().parent().unwrap().to_path_buf();
         drop(file);
         assert!(!dir.exists());
+    }
+
+    /// A config still held when its process exits (a warm Claude session at the app's quit or a test's end, whose
+    /// guard never drops) is removed at exit too: its run secret never stays in the temp folder (`seq-mcp-*` dirs,
+    /// 1,187 on the Mac and 435 on the PC, Dec 11 2026).
+    #[test]
+    fn a_config_still_held_when_its_process_exits_is_removed() {
+        if let Some(note) = std::env::var_os("SEQ_MCP_HELD_CONFIG_NOTE") {
+            // The child: one config held past exit, as a session that is never dropped holds it.
+            let file =
+                create_claude_mcp_config_file(&claude_mcp_config("seqd", "sock", "run-id", 0), "s")
+                    .unwrap();
+            std::fs::write(
+                note,
+                file.path().parent().unwrap().to_string_lossy().as_bytes(),
+            )
+            .unwrap();
+            std::mem::forget(file);
+            return;
+        }
+        let notes = tempfile::tempdir().unwrap();
+        let note = notes.path().join("dir.txt");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        sequence_core::process::hide_console(&mut child);
+        let status = child
+            .args([
+                "private_config_tests::a_config_still_held_when_its_process_exits_is_removed",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("SEQ_MCP_HELD_CONFIG_NOTE", &note)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status:?}");
+        let dir = std::path::PathBuf::from(std::fs::read_to_string(&note).unwrap());
+        assert!(
+            dir.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("seq-mcp-")),
+            "{}",
+            dir.display()
+        );
+        let outlived = dir.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            !outlived,
+            "the config outlived its process: {}",
+            dir.display()
+        );
     }
 
     /// Connector wrappers keep the scoped secret their launch env carried; the private config never widens it to the
@@ -3286,7 +3370,7 @@ fn create_claude_mcp_config_file_windows(
         return Err(std::io::Error::other(error));
     }
     let path = dir.join("config.json");
-    let guard = ClaudeMcpConfigFile(path.clone());
+    let guard = ClaudeMcpConfigFile::new(path.clone());
     let path_w: Vec<u16> = OsStr::new(&path).encode_wide().chain(Some(0)).collect();
     let handle = unsafe {
         CreateFileW(

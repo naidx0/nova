@@ -10,15 +10,15 @@ const LOCK = "677613f0d4f67f487f880603f226041fc08236d84049e4a76ccbc48ca3e059c4";
 
 test("of each target-dir family on main, all but the newest entry is stale", () => {
   const caches = [
-    c(1, `native-Windows-${LOCK}-46766845137-1`, "2026-12-01T23:33:39Z"),
-    c(2, `native-Windows-${LOCK}-46771242171-1`, "2026-12-01T23:49:22Z"),
-    c(3, `native-Windows-${LOCK}-46771242171-2`, "2026-12-01T23:59:00Z"),
+    c(1, `electron-Windows-${LOCK}-46766845137-1`, "2026-12-01T23:33:39Z"),
+    c(2, `electron-Windows-${LOCK}-46771242171-1`, "2026-12-01T23:49:22Z"),
+    c(3, `electron-Windows-${LOCK}-46771242171-2`, "2026-12-01T23:59:00Z"),
     c(4, `rust-Linux-98d7-46766845137-1`, "2026-12-01T23:15:18Z"),
     c(5, `rust-Linux-98d7-46771242171-1`, "2026-12-01T23:40:32Z"),
     c(6, `rust-macos-98d7-46766845137-1`, "2026-12-01T23:17:36Z"),
-    c(7, `native-macOS-${LOCK}-46766845137-1`, "2026-12-01T23:32:07Z"),
+    c(7, `electron-macOS-${LOCK}-46766845137-1`, "2026-12-01T23:32:07Z"),
     // Another lock file is another family: its dependencies differ.
-    c(8, `native-macOS-0000-46700000000-1`, "2026-11-30T10:00:00Z"),
+    c(8, `electron-macOS-0000-46700000000-1`, "2026-11-30T10:00:00Z"),
   ];
   assert.deepEqual(stale(caches).map((x) => x.id).sort(), [1, 2, 4]);
   assert.deepEqual(stale([...caches].reverse()).map((x) => x.id).sort(), [1, 2, 4], "whatever order GitHub lists them in");
@@ -27,15 +27,15 @@ test("of each target-dir family on main, all but the newest entry is stale", () 
 
 test("planted: a pull request's entries and any other key are never stale", () => {
   const keep = [
-    c(1, `native-Windows-${LOCK}-46769743297-1`, "2026-12-01T23:47:17Z", "refs/pull/42/merge"),
-    c(2, `native-Windows-${LOCK}-46769743297-2`, "2026-12-01T23:48:17Z", "refs/pull/42/merge"),
+    c(1, `electron-Windows-${LOCK}-46769743297-1`, "2026-12-01T23:47:17Z", "refs/pull/42/merge"),
+    c(2, `electron-Windows-${LOCK}-46769743297-2`, "2026-12-01T23:48:17Z", "refs/pull/42/merge"),
     c(3, "v0-rust-lint-Linux-x64-0c0b627b-32521bff", "2026-12-01T17:49:29Z", "refs/pull/42/merge"),
     c(4, "v0-rust-lint-Linux-x64-148a8ee9-32521bff", "2026-12-01T23:11:19Z", "refs/pull/42/merge"),
     c(12, "v0-rust-lint-Linux-x64-no-hashes", "2026-12-01T10:00:00Z"),
     c(13, "v0-rust-lint-Linux-x64-no-hashes", "2026-12-01T11:00:00Z"),
     c(5, "gitleaks-cache-8.30.1-linux-x64", "2026-12-01T17:46:03Z"),
-    c(6, "native-Windows-no-run-id", "2026-12-01T10:00:00Z"),
-    c(7, "native-Windows-no-run-id", "2026-12-01T11:00:00Z"),
+    c(6, "electron-Windows-no-run-id", "2026-12-01T10:00:00Z"),
+    c(7, "electron-Windows-no-run-id", "2026-12-01T11:00:00Z"),
     c(8, `other-Linux-${LOCK}-1-1`, "2026-12-01T10:00:00Z"),
     c(9, `other-Linux-${LOCK}-2-1`, "2026-12-01T11:00:00Z"),
   ];
@@ -45,17 +45,18 @@ test("planted: a pull request's entries and any other key are never stale", () =
   assert.deepEqual(stale(both).map((x) => x.id), [10]);
 });
 
-// Nothing saves a Linux native target any more (the Linux app is built by hand, cold): main's entries of that family go,
-// the newest too. The root workspace's Linux target (`rust-Linux-`) still serves the root tests.
-test("main keeps no Linux native target: every entry of that family is stale, and only that family", () => {
+// Nothing saves a GPUI app target any more (the native/ workspace is gone): main's entries of every `native-` family go, the
+// newest too. The Electron desktop's targets (`electron-`) and the root workspace's (`rust-`) are kept as before.
+test("main keeps no target of the retired native app: every native- entry is stale, and only those", () => {
   const caches = [
     c(1, `native-Linux-${LOCK}-47219700491-1`, "2026-12-03T22:52:59Z"),
-    c(2, `native-Linux-${LOCK}-47100000000-1`, "2026-12-03T10:00:00Z"),
-    c(3, `native-Windows-${LOCK}-47219700491-1`, "2026-12-03T22:59:42Z"),
+    c(2, `native-Windows-${LOCK}-47100000000-1`, "2026-12-03T10:00:00Z"),
+    c(3, `native-macOS-${LOCK}-47219700491-1`, "2026-12-03T22:59:42Z"),
     c(4, `rust-Linux-98d7-47219700491-1`, "2026-12-03T22:50:00Z"),
-    c(5, `native-Linux-${LOCK}-47219700491-1`, "2026-12-03T22:52:59Z", "refs/pull/42/merge"),
+    c(5, `electron-Windows-${LOCK}-47219700491-1`, "2026-12-03T22:59:42Z"),
+    c(6, `native-Windows-${LOCK}-47219700491-1`, "2026-12-03T22:52:59Z", "refs/pull/42/merge"),
   ];
-  assert.deepEqual(stale(caches).map((x) => x.id).sort(), [1, 2]);
+  assert.deepEqual(stale(caches).map((x) => x.id).sort(), [1, 2, 3]);
 });
 
 // rust-cache keeps the cargo registry under `v0-rust-<job>-<os>-<arch>-<env hash>-<lock hash>`. A new toolchain or lock file

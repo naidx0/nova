@@ -1,0 +1,17 @@
+const { contextBridge, ipcRenderer } = require("electron");
+contextBridge.exposeInMainWorld("nova", {
+  call: (method, params = {}) => ipcRenderer.invoke("rpc", method, params),
+  folder: (project) => ipcRenderer.invoke("folder", project),
+  preview: (spec) => ipcRenderer.invoke("preview", spec),
+  googleSignin: (client) => ipcRenderer.invoke("googleSignin", client),
+  cancelGoogle: () => ipcRenderer.invoke("cancelGoogle"),
+  openExternal: (url) => ipcRenderer.invoke("openExternal", url),
+  listen: (fn) => {
+    const event = (_, data) => fn(data);
+    const offline = () => fn({ topic: "offline" });
+    ipcRenderer.on("event", event).on("offline", offline);
+    return () => {
+      ipcRenderer.off("event", event).off("offline", offline);
+    };
+  },
+});

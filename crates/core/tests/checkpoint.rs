@@ -420,7 +420,11 @@ fn a_checkpoint_runs_six_git_processes_even_when_it_drops_the_oldest() {
     let d = &t.0;
     plant_checkpoints(d, "1", KEEP);
     write(d, "a.txt", "two\n");
-    let log = d.with_extension("trace2.json");
+    // Beside the repository in the temp folder as Windows names it: `Tmp` canonicalizes to a `\\?\` path there, and Git for
+    // Windows writes no trace to a target named that way, so the count read zero.
+    let log = std::env::temp_dir()
+        .join(d.file_name().unwrap())
+        .with_extension("trace2.json");
     let _ = std::fs::remove_file(&log);
     // Each test runs in its own process under nextest; under `cargo test` the folder filter keeps others out.
     std::env::set_var("GIT_TRACE2_EVENT", &log);

@@ -21,7 +21,7 @@ The app `run_agent` channel emits approval events as `{ "type": "approval", "id"
 
 **No Always allow.** Full auto keeps no rule: no card offers "Always allow", and an `allow_always` answer is a yes for that call only. The `approval_rules` table an older build filled is left as it is and never read.
 
-**No mode picker.** Full auto offers no permission choice: no chat access level, no Shift+Tab cycle, no per-agent level (`set_mode`, `agent_modes`, `agent_mode_get` and `agent_mode_set` are gone), no per-Pilot Auto or Ask first (a Pilot is Read only or not), no "Always ask before" words or Home guardrails, and no admin mode cap: a `WorkspacePolicy` holds only `allowed_agents`. Old stored values still read and change nothing: an agent settings file's `permission`, an `agent.mode.<kind>` key, a Pilot's `act_then_tell` or `ask_first`, its `ask_before` words, the guardrails, and a workspace policy row's `highest_mode`, which is dropped on read. A workspace has no mode or rules of its own either: Settings, Workspaces draws no Permissions row and no Rules card, a chat's settings card no Permission control, the app setting `rules` is gone and a workspace's `permission` is refused (an older build's stored ones read as Main's and change nothing), a folder's own run policy (`project_policies`, its ceiling and ask-before words) is no longer read, and no run start pins a workspace to the run (`workspace_rules::pin_workspace`, `set_run_workspace_policy` and `set_run_workspace_access` are gone); `workspace_rules::agent_barred` still refuses an agent the admins do not list, and a workspace or policy that cannot be read, before a run starts. The internal `approval::Mode` stays: it still carries a friend's run (a peer chat member's mode) and the read-only holds.
+**No mode picker of Nova's own.** Full auto offers no permission choice of Nova's: no chat access level, no per-agent level (`set_mode`, `agent_modes`, `agent_mode_get` and `agent_mode_set` are gone), no per-Pilot Auto or Ask first (a Pilot is Read only or not), no "Always ask before" words or Home guardrails, and no admin mode cap: a `WorkspacePolicy` holds only `allowed_agents`. Old stored values still read and change nothing: an agent settings file's `permission`, an `agent.mode.<kind>` key, a Pilot's `act_then_tell` or `ask_first`, its `ask_before` words, the guardrails, and a workspace policy row's `highest_mode`, which is dropped on read. A workspace has no mode or rules of its own either: Settings, Workspaces draws no Permissions row and no Rules card, a chat's settings card no Permission control, the app setting `rules` is gone and a workspace's `permission` is refused (an older build's stored ones read as Main's and change nothing), a folder's own run policy (`project_policies`, its ceiling and ask-before words) is no longer read, and no run start pins a workspace to the run (`workspace_rules::pin_workspace`, `set_run_workspace_policy` and `set_run_workspace_access` are gone); `workspace_rules::agent_barred` still refuses an agent the admins do not list, and a workspace or policy that cannot be read, before a run starts. The internal `approval::Mode` stays: it still carries a friend's run (a peer chat member's mode) and the read-only holds. The one mode a person picks is the agent CLI's own, in the NovaV2 composer (Shift+Tab cycles it as the CLI does): see Composer permission modes.
 
 `approval_terms { approvalId }` returns `{ once: string or null }` or `null` when no such card waits (`ApprovalHub::always_terms`): `once` is the line the card shows under its question, why a yes covers that call only (`approval::ONCE_*`); `null` for a card asked with no reason given. The card offers Approve and Decline only, in a peer chat too.
 
@@ -218,7 +218,7 @@ is Stop. Enter submits or queues; Shift+Enter inserts a newline. The reference s
 
 `AgentEvent::Exit` carries `code` (integer or null), `duration_ms`, `stderr_tail`, and an optional `termination` (`"stopped"` or `"unexpected"`). Explicit `stopped` marks an intentional Stop; `unexpected` marks an unknown or abnormal end, including an exit without an OS code. A code alone does not identify intent. The optional field is omitted for older or unclassified events, which retain their legacy interpretation in each consumer. Readers must tolerate the absent field. Newer peers preserve the reason; older peers can parse the event but may not interpret the reason.
 
-Storage schema 20 adds a nullable `remote_tasks.terminal_outcome`. New linked-computer receipts preserve completed, failed, and stopped identity so repeated matching receipts remain idempotent and conflicting terminal outcomes are rejected. Legacy rows retain a null outcome and their prior coarse state. Stopped remote child threads have status `done`, while their stored turn outcome remains `stopped` and their coarse remote state remains `failed`.
+Storage schema 20 adds a nullable `remote_tasks.terminal_outcome`. New linked-computer receipts preserve completed, failed, and stopped identity so repeated matching receipts remain idempotent and conflicting terminal outcomes are rejected. Legacy rows retain a null outcome and their prior coarse state. Stopped remote child threads have status `stopped` (their own status, never `done` or `failed`), while their stored turn outcome remains `stopped` and their coarse remote state remains `failed`. A local side thread that was stopped (its own Stop, its lead's, `v2_stop_subagent` or `v2_stop_thread`) ends `stopped` too, and so does a top-level thread the person stops: a turn whose `exit` carries `termination: stopped` stores its thread `stopped` (`Store::record_event`, `record_run_event_id`), never `done`; a group member's stopped turn and a `seqd brief` run that was stopped do the same. A stopped thread is neither finished nor failed: Home's `recent` lists it as `stopped`, `done_today` and a workspace's `completed` do not count it (its spend and tokens still count), a merge it left waits in `merges`, a timed resume on it lapses (`turns_due`), and `seqd run` does not retry it. Its lead's `await` reads it as `stopped` (Delegation, "Stop"), and NovaV2's `v2_thread_detail` counts it as stopped, never done: each `subagents` row carries `stopped` and `failed`, and `subagent_counts { total, running, done, stopped, failed }` counts every subagent once, so the lead's header reads "3 agents, 2 done, 1 stopped".
 
 ## Failover (cross-agent, v4)
 
@@ -453,6 +453,155 @@ the command line only. The UI picks an account's rows out of the full answer.
 | `usage_release_chat` (v2) | `{ thread_id }` | `bool` |
 
 Events: `usage://ingested` (`{ count }`), `usage://limits` (`LimitSnapshot`), `usage://threshold` (`{ account_id, window, pct: 80 \| 95 \| 100 }`), v2 `usage://limit_hit` (`LimitHit`).
+
+## Command Center stations (`seq_shell::v2_bridge::stations`, NovaV2)
+
+The data each Command Center station draws, one snapshot per station, read off the UI thread through the store's read
+owner (`Api::reads`). Serialized with serde's default (field names as written).
+
+- `v2_fleet_snapshot` -> `{machines: [{key, name, this, online, transport: "local"|"direct"|"relay"|"ssh", form,
+  seen_at, capabilities: {installed_providers, acp_agents, known_repos, os, arch, ram_free_mb, advertised} | null,
+  running: [{thread_id: string | null, title, status: "Working"|"Waiting"|"NeedsYou", pilot: string | null}],
+  queued}], online}`. A linked computer that never sent capabilities is `null`: it runs nothing. `running` holds this
+  store's top-level threads placed on that computer (`room_summary.host_device_id`, none: this computer) and, for a
+  linked computer, the working and needs-you Pilot runs its heartbeat told of (`thread_id: null`).
+- `v2_github_snapshot` -> `{prs: [{repo, number, title, url, author, state: "open"|"draft", head, base, additions,
+  deletions, checks_total, checks_failed, checks_pending, failing, review, mergeable, updated_at, thread_id}], notes: [{folder, error}],
+  folders}`. The additions and deletions count changed lines. Missing counts are null.
+  `failing` holds the failing checks' names in `gh`'s order. One
+  `gh pr list --state open --limit 50 --json ...` (`sequence_core::worktree::pr_list`, the same `gh` lookup, sign-in
+  check and GitHub-off hosts as `thread_pr_status`) per canonical Git root, up to 12. Non-repositories are skipped.
+  Rows are deduplicated by URL, newest `updated_at` first. `review` and `mergeable` are GitHub's words (`APPROVED`,
+  `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, empty). A folder `gh` cannot list is a note (`gh is not installed`, `gh is
+  not signed in`, `GitHub is off for <host> ...`); `gh is not installed` ends the pass. `gh` keeps its own sign-in.
+  A folder's Git root and a root's passing `gh auth status` are kept for 60 seconds, so a read starts `gh pr list`
+  alone. A failed sign-in check is never kept, a failed list forgets its root's, and `v2_github_forget` forgets all.
+- `v2_usage_snapshot` -> `{d7, d30, d90, daily, daily_models}`. The `daily` array holds 90 rolling 24-hour token totals, oldest first. Each matching `daily_models` entry maps model IDs to token counts across accounts, with `Unspecified` for a blank ID and an empty map for idle days.
+  All ranges exclude future events. The three period fields each hold a `seq_usage::cost_rollup` of `usage_events`: `{since, tokens, usd:
+  number | null, unpriced_rows, unpriced_tokens, unpriced_models, providers: [{provider, tokens, usd: number | null,
+  unpriced_tokens}]}`. `usd` sums priced rows only and is `null` when none is priced: a model with no price is counted
+  in `unpriced_*`, never as $0.
+- `v2_memory_snapshot` -> `{notes: [MemoryItem], by_scope: [[scope, count]], docs: [DocItem]}`: every scope's notes
+  newest first (at most 200) and `docs_list("recent", 100)`.
+
+## The line under the chat box (`seq_shell::v2_bridge`, NovaV2)
+
+`v2_thread_detail` carries what that line draws besides the computer (the workbench row's `machine_name`, or
+`machine_by_thread` for a side thread): `context_used` and `context_max`, the thread's context meter
+(`Store::thread_context`: the `context_tokens` and `context_window` of its last `usage` event that named both; with
+none yet, both values are zero and no context meter is shown), and `limits: [{provider, window: "five_hour"|"weekly"|"monthly"|"other", used_permille}]`,
+the plan limits of the thread's agent's provider (the agent id up to `@`, `:`, `-` or `/`), one per account that
+reported one, in `plan_limits` order: its tightest current window's use in thousandths, 0 to 1000. No percentage text:
+the view draws a bar of `used_permille / 1000`. `usage_label` and `usage_pct` (every provider's tightest) stay for
+older views.
+
+The new-thread computer picker passes a linked device key and the folder on that device. Machine
+requests carry no Pilot identity. A named Pilot keeps its stable UID, instructions, model and tool
+limits on the link. Stop sends a `DeviceStop` request over the device link. The receiver checks
+the sending key, chat, run and prompt ID before signalling its own executor. Only the terminal
+receipt changes the recorded outcome. Both computers need support for this frame.
+Only a local roster handle resolves to a local teammate. Read-only Pilots and
+Pilots with custom approval words stay local until the remote protocol can enforce those limits.
+
+## Threads on every computer (`seq_shell::v2_bridge::mesh`, NovaV2)
+
+`v2_thread_action(thread_id, action)` accepts `Pin`, `Unpin`, `Rename(title)`, `Settle`, `Unsettle` or `Archive`.
+Settling preserves pin and activity time. Unsettling returns a pinned thread to Pinned and other threads to their project.
+
+`v2_mesh_threads` -> `{projects: [V2MeshProject], machines: [{key, name, this, online, live_runs, projects:
+[V2MeshProject]}]}`, where `V2MeshProject` is `{id, name, remote: string | null, threads: [{thread_id, title, status,
+machine_key, machine_name, this_machine, updated_at}]}` and `status` is a `V2ThreadStatus`. The v2 sidebar's
+top-level threads (not archived, not `member` or `handoff`) on every one of the person's computers, from what the mesh
+already syncs; call it off the UI thread (store reads go through the read owner, folders' git remotes are read on the
+blocking pool).
+
+- A thread's computer: a copy of another computer's thread (`Store::thread_owners`) is its owner's, by its machine key
+  (`key`, else the log's `device` id); else the computer `room_summary.host_device_id` names; else this computer. A
+  computer Devices does not list is added as `Another computer`, offline.
+- A thread's project is its repository: `project_repo` of its folder's `project_key` here, or of the copy's synced
+  `project`. One git repository is one project on every computer, whatever its remote's spelling or the folder's
+  path, so `projects` holds one `nova` with this computer's and the linked computers' threads, each naming its
+  computer. `id` is `git:host/owner/repo`, `path:<hash>` (a folder with no remote: one per folder) or empty (no
+  folder). `name` is the repository's last path part, a folder's name here, `Folder on <computer>` for another
+  computer's folder with no remote, or `No project`; `remote` is `host/owner/repo` for a git project.
+- `machines` is Machine / Project: this computer first, the linked ones in Devices order, then unlisted ones; each with
+  only its own threads by the same projects. `live_runs` counts a linked computer's working and needs-you Pilot runs
+  from its heartbeat (`0` for this one and while peer chats are off).
+- Order: threads newest `updated_at` first; projects by their newest thread, `No project` last.
+
+## Composer permission modes (`seq_shell::v2_bridge`, NovaV2)
+
+The composer's mode chooser lists the modes of the agent the thread's model runs on, in that CLI's own words: Shift+Tab
+opens it and then cycles them in the CLI's own order (`seq_providers::modes::provider_modes`). Nova adds no mode of its own: each default
+is the CLI's full-auto mode, and a pick reaches the run through the CLI's own flag or call (`modes::apply`, applied in
+`Live::open_with` to the thread's own chat runs; a Pilot's member run and a friend's run keep theirs). A warm session runs
+in the mode it started in, so a new pick opens a new one that resumes the same conversation.
+
+| Agent | Modes, in cycle order (`id`: label) | Default | How a pick reaches the run |
+|---|---|---|---|
+| Claude Code | `default`: Ask, `acceptEdits`: Accept edits, `plan`: Plan, `auto`: Auto, `bypassPermissions`: Bypass | `bypassPermissions` | `--permission-mode <id>` |
+| Codex | `read-only`: Read only, `auto`: Auto, `full-access`: Full access | `full-access` | `thread/start` and `thread/resume` `approvalPolicy` and `sandbox` (`codex::policy_for`) |
+| An ACP agent | the `availableModes` its last `session/new` or `session/load` answer listed on this computer; before its first run, the list the models cache keeps for its CLI version (`models.json` `modes`, written by model discovery and by the probe), else one probe (`modes::probe_acp`: `initialize` and one `session/new`, no prompt, then the agent is stopped), asked at most once per agent per app process; none when its answer lists none | its `currentModeId` then | `session/set_mode` once its answer lists the mode |
+| Pi | none | | |
+
+```jsonc
+// V2PermissionModes: v2_permission_modes(thread_id: string | null, model: string) -> V2PermissionModes | null
+{ "provider": "claude",
+  "modes": [{ "id": "plan", "label": "Plan", "detail": "Reads and plans, changes nothing",
+              "kind": "ask" | "edits" | "plan" | "auto" | "read_only" | "full" | "other" }],
+  "default": "bypassPermissions",
+  "selected": "plan" }                 // the thread's pick when it is this agent's, else `default`
+```
+
+- `v2_permission_modes(thread_id, model)`: the agent is the one `model` names (a provider id or one of its models), else
+  the thread's own; `null` when it offers none. Read off the UI thread. An unknown thread is `thread {id} not found`.
+- `v2_set_permission_mode(thread_id, model, mode) -> ()`: keeps `mode` for the thread with its agent
+  (`Store::set_thread_permission_mode`, the `thread.permission_mode.<id>` key); its next run starts in it. A mode the
+  agent does not offer is `<agent> has no permission mode called <mode>.` and changes nothing.
+- `Api::start_pilot_task(pilot, folder, draft, picks, accepted) -> thread_id` starts a local coding turn from a Pilot DM.
+  The selected folder must exist. The first prompt uses up to twelve recent DM text rows plus the draft.
+  The callback `accepted()` fires once the request and card commit, before waiting for an agent slot.
+  Pass an empty list for a plain draft. A task accepts the same explicit selections
+  as `run_pilot_context`. Invalid material refuses the task before creation. Only labels are stored on
+  the request in the DM and coding thread. The snapshot goes to the first provider turn only.
+  The thread inherits the conversation's effective model and effort and the Pilot's permission. The DM
+  saves a nonempty draft as ordinary user text just before the agent message of kind `pilot_task`
+  whose body is `{title, thread_uid}`. A context-only task adds no user message. A linked copy resolves
+  the portable thread UID for Open and never receives Stop authority from the card. Older title-only
+  cards keep their original local binding. A coding thread's `pilot_task_status` row carries its first
+  outcome (`done`, `failed` or `stopped`) to linked copies. Until then the copy shows “On linked computer”.
+  The first run's saved settlement supplies one
+  Pilot-authored text reply in the DM. Stopped, failed and unconfirmed runs report that outcome instead.
+  The request and reply sync as ordinary DM text. A linked copy has no pending return to process.
+- `V2PromptRequest.provider` is an optional provider ID. The workbench sends it with the selected model.
+  A pair missing from the live registry is rejected before starting a run. Older callers can omit the provider.
+- `v2_send_prompt`'s `V2PromptRequest.permission_mode: string | null` (default `null`): kept for the thread before its
+  run starts, checked as above. A refused mode makes no thread. Linked computers accept only the provider's default
+  permission mode. A non-default pick, including one saved for a pinned thread, refuses the send before dispatch.
+
+### Default model for new threads (`v2_bridge::defaults`)
+
+Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`): never in Settings' Main
+`default_model`, which joins the device log and keeps no effort. Every call runs off the UI thread and resolves against
+`Api::list_models()`, the list the picker shows.
+
+```jsonc
+// V2ModelDefaults: v2_model_defaults() -> V2ModelDefaults
+{ "default": { "provider": "claude", "model": "opus", "effort": "high" } | null,  // null: none made here
+  "efforts": { "claude/opus": "high", "codex/gpt-6-sol": "low" } }              // last effort per provider/model
+```
+
+- `v2_model_defaults()`: a kept default whose model the provider no longer offers reads as that provider's first model
+  (the first provider's first model when the provider is gone too), at the kept effort when that model takes it, else its
+  `recommended`. Never `null` once a default was made and any provider lists a model.
+- `v2_set_default_model(provider, model, effort) -> V2ModelDefaults`: makes it the default and remembers `effort` for that
+  model. A model the provider does not offer is `<provider> offers no model called <model>.`; an effort the registry does
+  not name, or one the model does not list when it lists any, is `<model> has no effort called <effort>.`; nothing is
+  written.
+- `v2_set_model_effort(provider, model, effort) -> ()`: remembers `effort` for that model, refused the same way.
+- `v2_send_prompt`: a new thread whose `model` is blank starts on the default's provider and model, at its effort when
+  `effort` is blank too; with no default kept the agent is picked as before. A blank `effort` with a named model runs at
+  the one last remembered for it. An open thread naming no model keeps its own.
 
 ## CLI updates (`seq-clis`)
 
@@ -738,7 +887,7 @@ Members of a group chat are people or agents. Who pays for an agent's tokens is 
 
 | App command | args | returns |
 |---|---|---|
-| `list_threads` | | `Thread[]` (`{ id, title, agent, status, parent_id, updated_at, kind, project, topic, archived, pinned, preview }` (`archived` bool, schema 7; `pinned` bool, schema 35), newest activity first (ties by id); kind "chat" \| "project" \| "member" \| "automation" \| "handoff" (v9, below); project is the folder path or null; status "idle" \| "queued" \| "running" \| "waiting" \| "done" \| "failed", see "Threads a closed app left working" below) |
+| `list_threads` | | `Thread[]` (`{ id, title, agent, status, parent_id, updated_at, kind, project, topic, archived, pinned, preview }` (`archived` bool, schema 7; `pinned` bool, schema 35), newest activity first (ties by id); kind "chat" \| "project" \| "member" \| "automation" \| "handoff" (v9, below); project is the folder path or null; status "idle" \| "queued" \| "running" \| "waiting" \| "done" \| "failed" \| "stopped" (a side thread or an automation that was stopped), see "Threads a closed app left working" below) |
 | `create_thread` (v9) | `{ title, agent, kind?, project?, worktree? }` | thread id. `kind` defaults to "chat"; "project" is an orchestrator session (a lead that plans and starts side threads with `delegate`), "member" one agent's runs inside a group chat, "automation" an unattended run, "handoff" a Pilot's handoff exchange (a child of the channel, made by the group turn). Any other kind is an error and nothing is written. `project` is the folder (empty means none). `worktree` (the composer's Local / New worktree pick) records the thread's worktree intent when `project` is a git repository with a commit: its worktree is made on the first turn (below), and the thread's turns and the worktree actions apply to it. For any other folder `worktree` does nothing. |
 | `thread_set_archived` | `{ thread_id, archived }` | `bool`. Archive or restore a stored thread; false if it is unknown. |
 | `thread_set_project` (v9) | `{ thread_id, project? }` | `bool`. The folder a chat moved to before its first message. |
@@ -751,7 +900,7 @@ Members of a group chat are people or agents. Who pays for an agent's tokens is 
 | `project_remove` (v9) | `{ id }` | `ProjectRow[]` after the removal. The folder and its chats are untouched. |
 | `audit_log` | `{ limit? }` (default 20) | `AuditRow[]` |
 | `chats_list` | | `Chat[]` |
-| `thread_messages` (v6) | `{ thread_id, limit? }` (default 2000) | `Message[]` oldest first, and the NEWEST `limit` messages when the thread has more (`Store::messages(thread, 0, n)`; with a cursor `after_id > 0` it pages forward as before): `{ id, thread_id, role, kind, body, created_at, run_id? }`. `run_id` is the turn that wrote the row (its run's id from `run_messages`; a prompt several runs answered names the first by id), absent for a row no run wrote (a thread tool's row, an older writer's); a reader groups a turn's work by it, and a `step` body's own `id` is the agent's call id (Claude's `tool_use` id, Codex's item id, ACP's `toolCallId`). `role` "user" bodies are the prompt text; "agent" bodies are the `AgentEvent` JSON whose `type` is `kind` (text, step, approval, approval_resolved, error, widget, failover, done; v11 also `who`, the agent a mentioned turn ran on, which is a marker and not an `AgentEvent`). The Overview opens a stored thread with it. |
+| `thread_messages` (v6) | `{ thread_id, limit? }` (default 2000) | `Message[]` oldest first, and the NEWEST `limit` messages when the thread has more (`Store::messages(thread, 0, n)`; with a cursor `after_id > 0` it pages forward as before): `{ id, thread_id, role, kind, body, created_at, run_id? }`. `run_id` is the turn that wrote the row (its run's id from `run_messages`; a prompt several runs answered names the first by id), absent for a row no run wrote (a thread tool's row, an older writer's); a reader groups a turn's work by it, and a `step` body's own `id` is the agent's call id (Claude's `tool_use` id, Codex's item id, ACP's `toolCallId`). `role` "user" bodies are the prompt text; "agent" bodies are the `AgentEvent` JSON whose `type` is `kind` (text, thinking, step, approval, approval_resolved, error, widget, failover, done; v11 also `who`, the agent a mentioned turn ran on, which is a marker and not an `AgentEvent`). Direct turns keep `{"type":"thinking","text":"..."}` deltas in order with the reply. Shared rooms omit member thinking. The Overview opens a stored thread with it. |
 | `chat_create` | `{ id, title }` | `null` (no-op when the id exists) |
 | `chat_add_member` | `{ chat_id, member: ChatMember }` | `null` (the same id replaces the member in place; an id already used by a member of the other kind is an error, so a person typing "Claude" cannot overwrite the agent or take its bill. A stored kind other than person or agent reads back as an agent with no origin, i.e. unattributed) |
 | `chat_members` | `{ chat_id }` | `ChatMember[]` in join order |
@@ -824,6 +973,23 @@ Widget kinds (`AgentEvent::Widget { kind, data }`, rendered by `app/ui/src/widge
 page the native Browser panel shows as that run's tab; `text` a read's page, `src` a screenshot's data URL, `label` what a
 click on a ref clicked) and
 (v11) `links` (`{ title?, items: [{ label, href, note? }] }`, `href` http or https, opened in the system browser, or an in-app address (`sequence_core::applink`): `sequence://settings/<page slug>` `sequence://setting/<key>` (a `SETTING_CARD_KEYS` key or `tool.<slug>`), which opens that Settings page in the app when the person presses it, or `sequence://thread/<id>` (a stored thread, opened as its DM or thread); a card shown in a chat (the run is bound to a thread) may also name `sequence://ticket/<id>`, `sequence://page/<key>` or `sequence://file/<path>` (relative, inside the thread's project, no `..`), which open beside that thread (slice 7c); any other `sequence://` address is refused).
+`inline` (`{ v: 1, title, html, height? }`, an inline visual inside the reply: exactly those keys, `title` 1 to 120 UTF-8
+bytes, `html` at most 32 KiB, `height` an integer 80 to 2000 (CSS pixels, a first reservation), and no `action`;
+`artifacts::check_inline`). The desktop app (`desktop/src/inline_compile.ts`) compiles `html` to a typed scene of a
+small subset: one `section` of `section, div, p, h3, h4, strong, em, small, code, span, ul, ol, li, table, thead, tbody,
+tr, th, td, details, summary, label, br, hr`, controls `input type=range|checkbox`, `select` with numeric `option`
+values and `output data-calc` (postfix over numbers, control names and `+ - * / min max`, 64 tokens, `data-digits` 0 to
+4), `data-when="name=number"` groups, `class` from `stack row grid2 metric muted num`, and `svg` (numeric `viewBox`,
+`aria-label`) of `g, title, text, tspan, line, rect, circle, ellipse, polyline, polygon, path` with numeric geometry and
+`fill`/`stroke` from `none currentColor chart-1..6 t1 t2 t3 line bg s1 s2`. No script, style, event attribute, link,
+image, URL, entity beyond the built-in ones, or unit; depth 24, 512 nodes, 16 attributes a node, 16 controls, 2,048
+points. Anything else shows as its escaped source with the reason and line. The scene is drawn in an iframe with
+`sandbox="allow-scripts"` (opaque origin) whose one script, `desktop/src/genui-frame.js`, runs by its SHA-256 hash (the
+page's policy gains that hash at build time, `desktop/vite.config.ts`; a srcdoc frame needs no frame source); the frame's own policy
+denies every load. The host sends it the scene, Nova's theme tokens and the two packaged fonts over one
+`MessagePort`; the frame answers only `{v: 1, op: "size", seq, h}` (clamped 80 to 1200) or `{v: 1, op: "failed",
+reason}`. A reply's `nova-ui` (or `html-live`) code fence, at the start of its line in an agent's own
+reply, is the same card once its closing line is complete; a prompt, a step's narration or a preview shows it as code.
 Unknown kinds render nothing.
 
 UI rule: the New chat sheet picks the folder, then the agents (the first leads) and people. One
@@ -881,7 +1047,7 @@ what was left out named with the `offset` that reads it (below, under Harness to
 moved `HARNESS_CONTRACT_VERSION` to 3. Over the socket `thread_read` carries `offset` (absent reads as 0), served by
 `Harness::thread_read_page`; a harness that cannot page refuses an `offset` past 0.
 
-**Environment notice**. One short text every agent is told once per session, the same content for every driver (`seq_mcp::run_instructions`): the tools note, then `sequence_core::whereami::tools_block` (who the agent is by the thread's kind: "a Pilot" in a chat, "the agent of a coding thread" in a project thread, "an agent in a thread", "an agent on an unattended run"; Sequence Nova is a desktop app; this computer and its OS; the project folder; answer in plain prose; one `GUIDE` line of when to use each harness tool the run lists: `artifact` (make a page, `open: true` shows it beside the chat), `delegate` (a sub-agent in its own coding thread the person can open; `thread_child` opens an empty thread and nothing runs in it), `show`, `approval_ask`; every other listed tool by name), then the rules and the where-you-are card above. It is built from `seq_mcp::served_names` (the one list `tools/list` also reads), so it names exactly the tools the run lists and cannot go stale: `tests/whereami.rs` pins every `GUIDE` name to a served tool. Channels: Claude reads it as the `seq` server's MCP `instructions` (the host's `Caps` are asked at `initialize` so the list is the run's); Codex as `developerInstructions` on `thread/start` and `thread/resume` (`SessionSpec::instructions`); an ACP agent gets the stable part in front of the first prompt of a session it did not resume, with the rules and card through `SessionSpec::where_block` — the whole block once per session, then a changed card alone. A page the Pilot makes with `artifact {open: true}` opens in the app on `thread://open`: the app moves a person who is on that thread's page to its pane (`native/scenes/src/nova.rs`). `artifact` with an absolute `.html` path as its `id` shows that page from disk in Nova's own Preview: read and kept as an html artifact keyed by that path (the key the run's own write of it has), then opened as `open: true` would; an absolute path that is not an `.html` file is refused with what to fix.
+**Environment notice**. One short text every agent is told once per session, the same content for every driver (`seq_mcp::run_instructions`): the tools note, then `sequence_core::whereami::tools_block` (who the agent is by the thread's kind: "a Pilot" in a chat, "the agent of a coding thread" in a project thread, "an agent in a thread", "an agent on an unattended run"; Sequence Nova is a desktop app; this computer and its OS; the project folder; answer in plain prose; one `GUIDE` line of when to use each harness tool the run lists: `artifact` (make a page, `open: true` shows it beside the chat), `delegate` (a sub-agent in its own coding thread the person can open; `thread_child` opens an empty thread and nothing runs in it), `show`, `approval_ask`; every other listed tool by name), then the rules and the where-you-are card above. It is built from `seq_mcp::served_names` (the one list `tools/list` also reads), so it names exactly the tools the run lists and cannot go stale: `tests/whereami.rs` pins every `GUIDE` name to a served tool. Channels: Claude reads it as the `seq` server's MCP `instructions` (the host's `Caps` are asked at `initialize` so the list is the run's); Codex as `developerInstructions` on `thread/start` and `thread/resume` (`SessionSpec::instructions`); an ACP agent gets the stable part in front of the first prompt of a session it did not resume, with the rules and card through `SessionSpec::where_block` — the whole block once per session, then a changed card alone. A page the Pilot makes with `artifact {open: true}` opens in the app on `thread://open` (and `room://open_artifact`, by room and artifact id): the app moves a person who is on that thread's page to its pane (`native/scenes/src/nova.rs`). `artifact` with an absolute `.html` path as its `id` shows that page from disk in Nova's own Preview: read and kept as an html artifact keyed by that path (the key the run's own write of it has), then opened as `open: true` would; an absolute path that is not an `.html` file is refused with what to fix.
 
 **`repo` contract.** Read-only answers the run's own checkout states: `commands` serves `docs/commands.json` (every command mirrors AGENTS.md, checked by a seq-mcp test), `affected {paths}` runs `node scripts/touched.mjs --json` in the checkout and answers `{rules, selected, skipped}`. Replies stay under 2 KB. The checkout is the nearest ancestor of the run folder holding `scripts/touched.mjs`; no checkout above it, an unknown action, missing `paths`, or a non repo-relative path (`..`, absolute, `:`) is refused. Nothing is written. `affected` runs code from the checkout, so a run held to reads (`Caps::read_only`, `approval::seq_call_read`) is served `commands` alone: its listing names only that action and drops `paths`, and a call asking anything else is refused like any write.
 
@@ -995,7 +1161,7 @@ person is not at is an error result. A read only run's list has no `request_tool
 // -> { "id": "sequence-landing-page", "version": 2, "title": "Sequence landing page", "kind": "html" }
 
 // show: one generated-UI card in the chat; kind is one of stats, table, explorer, chart, checklist, links, sources,
-// page, voice_start, setting and data is that card's shape (Widget kinds above). artifacts::check_widget refuses a card
+// page, voice_start, setting, inline and data is that card's shape (Widget kinds above). artifacts::check_widget refuses a card
 // its renderer could not draw. `setting` takes {title?, workspace?, items: [{key, label?, note?, proposed?, quote?}]}
 // and renders live Settings controls (switches, pickers, quotes with Settings links) inline in the thread.
 // Polish 1.5: the shapes are not in the tool list. { "kind": "help" } -> { "cards": { "<kind>": "<shape>", ... } }
@@ -1071,11 +1237,13 @@ person's own paired computer) is the one exception: its agent starts in its own 
 |---|---|---|---|
 | The person's own | `--permission-mode bypassPermissions` | `never` | `danger-full-access` |
 | A friend's (`asks`) | `--permission-mode default`; `--setting-sources=`, so no settings file loads; in its `--settings`, `disableAllHooks`, `autoMemoryEnabled: false`, an `autoMemoryDirectory` in its own folder, and Nova's deny rules on the person's memory folders (`Read` and `Edit` of `<config home>/agent-memory/**` and `<config home>/projects/*/memory/**`); `--strict-mcp-config` with Nova's harness alone (`live::configure_connectors`); an environment cut to an allow-list (`proc::FRIEND_ENV`) plus the account's sign-in variables, with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and its temp folder (`CLAUDE_CODE_TMPDIR`, `TMPDIR`, `TEMP`, `TMP`) in its own folder | refused | refused |
+| The person's own, with a mode picked in the composer (`modes::apply`) | `--permission-mode default`, `acceptEdits`, `plan` or `auto` | Read only: `on-request`; Auto: `on-request` | Read only: `read-only`; Auto: `workspace-write` |
 | One that only reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes) | its shell and edit tools in `--disallowedTools`; `--strict-mcp-config`, so only the servers Nova dispatches load (a user-configured write-capable MCP server cannot run its writes under bypassPermissions; strict shapes the session identity, so a read only turn never warms a writable session) | as above | `read-only` |
 
 Claude keeps `--permission-prompt-tool stdio` in every run: the agent's questions (AskUserQuestion, which asks under bypass
 too) reach the person through it. In the person's own run, Claude's own deny rules and hooks, and Codex's exec-policy rules, still hold. Nova sets no
-mode on an ACP agent or Pi; their own settings decide what they ask (`codex::policy_for`, `claude::transport_args_for`). An agent that cannot
+mode on an ACP agent or Pi unless the person picked one of the agent's own (an ACP agent's advertised modes, set with
+`session/set_mode`); their own settings decide what they ask (`codex::policy_for`, `claude::transport_args_for`). An agent that cannot
 hold a run's limits is refused it before it starts (`seq_providers::refusal_for`): Pi, which has no permission prompts, a friend's run and a run
 that only reads; Codex and an ACP agent, a friend's run, which the person's own rules, hooks or settings could answer unasked.
 
@@ -1242,10 +1410,10 @@ by Codex". Three causes, three fixes:
   (`app_kv` key `child_cap:<thread>`). A setup's `seq-max-agents` (1 to 20, `Profile.max_agents`; `seq-max-depth`, 1 to 4, `Profile.max_depth`, is parsed only) is stored as `profile_cap:<thread>`; the cap in force is the lower of the two. A `thread_message` resume counts as a child and is refused the same way. The refusal reads `child-agent budget reached (N): capacity_exhausted, do not retry; await a running child first`. A person-started teammate or routine can still queue behind a free slot. The check and the new thread are one step under the store lock, so parallel `delegate` calls cannot pass the cap together. Nothing in production writes `child_cap:<thread>` or `profile_cap:<thread>` yet (`set_child_cap`, `set_profile_cap` and `LocalHarness::set_profile_cap` are test-only), so the cap in force is `TEAM_LIMIT`.
   A CLI that cannot start ends its thread `failed` with the reason in the thread and in `await`; nothing looks like it is still working.
   Stop reaches queued threads too: a queued thread stopped by its own id or through its lead never starts, also after its
-  slot frees or the lead runs again; it ends `done` with "Stopped before it started." (an `exit` event, and `await`).
+  slot frees or the lead runs again; it ends `stopped` with "Stopped before it started." and who stopped it (an `exit` event, and `await`).
 - **The lead can reach its team.** Harness tool `thread` (polish 1.5; the four tools it merged, `threads`, `thread_read`,
   `thread_message` and `thread_archive`, are still answered with the same JSON but no run lists them): `{action: "list"}`
-  (`[{thread_id, agent, model, title, status: queued|running|done|failed}]`), `{action: "read", thread_id, limit?, offset?}` (the thread
+  (`[{thread_id, agent, model, title, status: queued|running|done|failed|stopped}]`), `{action: "read", thread_id, limit?, offset?}` (the thread
   and the newest lines, oldest first, `role` `lead`|`agent`, past the newest `offset` lines; C1c: the page spends one
   `RESULT_BODY_MAX` (32 KiB) budget newest first on each line's JSON as sent, escapes and row included
   (`connectors::cap_items`): a line that does not fit is left whole for the next page, and only a first line over the
@@ -1260,8 +1428,10 @@ by Codex". Three causes, three fixes:
   `{parent, thread_id, task_id, prompt, queued}` tells the UI a lead started a new turn in a side thread.
 - **Stop.** Harness tool `thread` `{action: "stop", thread_id}` ends one of the lead's side threads while it
   works, as the person's Stop does: its runs, what it delegated however deep, and its warm CLI session; returns the thread
-  as the list shows it. A thread that is not the lead's is refused. `seqd`'s harness stops the turn at once and `await` reports
-  it failed with "stopped by the lead". Socket op `thread_stop` `{caller, thread_id}`.
+  as the list shows it. A thread that is not the lead's is refused. `await` reports a stopped side thread `stopped`, never
+  `failed`, and its result says who stopped it: "You stopped it before it finished." after this tool (in the app and in
+  `seqd`'s harness, which stops the turn at once), "The person stopped it before it finished." after the person's Stop
+  (`runs::ChildStops::stopped_by_lead`). Socket op `thread_stop` `{caller, thread_id}`.
 - **A run someone else started.** A run a friend's or guest's prompt started in a shared channel (the seat its turn was
   given; a paired computer's run is the person's own and is not asked), lists and reads the channel's coding threads as the owner's run
   does, and diffs a worktree, but every write into that work first asks on the owner's approval card: `thread` `message`, `stop`
@@ -1278,7 +1448,7 @@ by Codex". Three causes, three fixes:
   through, so the owner sees one card, the named one. The owner's own run is not asked by the harness, and its CLI check is unchanged.
 - **Archive.** Harness tool `thread` `{action: "archive", thread_id, archived?}` (default true; false restores) archives
   one of the lead's finished side threads and returns the thread as the list shows it (`archived: true` is present only when set).
-  Polish 1.5: once `await` returns a `done` result, the server archives that side thread (a failed one stays in view, as the idle
+  Polish 1.5: once `await` returns a `done` result, the server archives that side thread (a failed or stopped one stays in view, as the idle
   archive leaves it); a message brings it back. A thread
   that is still working (`queued`, `running`) or not the lead's is refused. The flag is `threads.archived` (schema version 7,
   `INTEGER NOT NULL DEFAULT 0`, added to older files on open), listed by `list_threads` as `archived`. Event `thread://archived`
@@ -1297,12 +1467,13 @@ by Codex". Three causes, three fixes:
 - **A reply keeps the thread's model.** A turn the person types in a side thread (`run_agent` on a thread with a parent) runs
   on the model and effort in the thread's `model` marker (`team::reply_model`), not the model the thread composer sends (the agent's
   default); a side thread started with no model asked, and every other thread, run on what `run_agent` was given.
-- **Honest attribution.** `await` returns `{task_id, status, level?, meta?, result, thread_id, agent, model, artifacts}`: the side thread, the agent and
+- **Honest attribution.** `await` returns `{task_id, status, level?, meta?, result, thread_id, agent, model, artifacts}` (`status`:
+  `running`, `done`, `failed` or `stopped`, `runs::TaskStatus`; the continuation line names the same word): the side thread, the agent and
   model label that made the result, and the titles of the pages and documents it published (also copied into the lead's thread by
   `report_to_parent`, with a `report` marker that carries agent and model for the lead's chat to show next to the logo).
 - **An id outlives the app.** A side thread's task id names its thread, and a later turn of that thread (`message`) keeps it, so
   after the app closed and started again `await` still answers, from the store, for one of the caller's own side threads
-  (`AppHarness::stored_task`): `done` with the `report` its lead got (`runs::stored_report`), or `failed` with why its turn ended
+  (`AppHarness::stored_task`): `done` (or `stopped`, for a thread whose turn was stopped) with the `report` its lead got (`runs::stored_report`), or `failed` with why its turn ended
   without one (`runs::last_error`, e.g. "This run ended when the app closed."), its last words, and, for a thread of this
   computer, that `message` goes on with it. A linked computer's result that arrives after the restart settles its task when
   it names the peer, chat, run and prompt the task was bound to before the restart (`Store::finish_late_remote_task`, then the
@@ -1402,11 +1573,11 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   is the person's choice to drop uncommitted changes; without it they are refused as for the harness tool. All refuse
   commit, merge and discard while the thread is still working. No commit command: the lead's tool commits.
 - **Pull requests**: `worktree_ship` stores the PR it opened on the session (`threads.pr`, `pr_state` "open") and
-  sends `thread://worktree` `action:"ship"` with `pr`. `thread_pr_status {thread_id}` reads it back through
-  `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, head, base, checks: [all, failed,
+  sends `thread://worktree` `action:"ship"` with `pr`. The desktop PR button uses `pr_merge(thread_id, url, head_sha, base)` for the hosted request. It refuses a changed target and passes the reviewed commit to GitHub. Local `worktree_merge` stays separate. `thread_pr_status {thread_id}` reads it back through
+  `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, head, head_sha, base, checks: [all, failed,
   pending], check_rows: [{name, state: pass|fail|pending}] (one row per check run or status context in
   `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is `pending`), mergeable,
-  review, created_at, body}`; `{state:"none"}` when the session has no repo or gh reports no
+  review, created_at, body}` (`author` and `updated_at` are filled only by a `pr list` row); `{state:"none"}` when the session has no repo or gh reports no
   request, `{state:"unknown", why}` when gh cannot answer (not installed, signed out). A good read lands in
   `threads.pr_state` (and back-fills `pr`), emitting `action:"ship"` with `pr_state` only when the state changed;
   a read of `merged` or `closed` settles the thread (`status: "done"`, `thread://done` `{thread_id, pr_state}`) once
@@ -1596,7 +1767,7 @@ and role at the top of its prompt.
   "name": "Juniper", "role": "Release manager", "job": "Watch releases and summarize what needs attention.", "color": "#5E5CE6", "head": "square" | "rounded" | "circle" | "hexagon" | "octagon" | "diamond" | "triangle",   // an unknown head reads as "square"
   "agent": "claude", "model": "default", "effort": null,
   "routing": null,                 // when a lead should hand it work; not in the form; the lead's prompt uses it, else the role
-  "routine": { "every_minutes": 60, "on": "app_start" | "thread_done" | null, "prompt": "Check CI", "enabled": true, "project": "C:/src/app",
+  "routine": { "every_minutes": 60, "on": "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email" | null, "prompt": "Check CI", "enabled": true, "project": "C:/src/app",
                "at": { "time": "09:00", "weekdays": [1,2,3,4,5], "since": 1792854916987 } },
                                    // `at` (ticket 92) is optional: a local time of day, 0 = Sunday to 6 = Saturday, empty `weekdays` =
                                    // every day; written only when set, so an older row reads with no `at` and runs as it did. Not
@@ -1611,6 +1782,7 @@ and role at the top of its prompt.
                                    // Typed shared routine profile; each field is stored without changing BotDef or execution.
                                    // The older single `routine` remains alongside this list for serialization compatibility.
   "tools": ["Read", "Grep"],        // optional; absent/null means no limit. An empty list is a Problem on save; an older stored empty list loads as absent and is reported by teammates::Store::teammate_problems.
+  "pilot_uid": "018f6b3a-7c2e-7b1a-8d4e-0a1b2c3d4e5f",  // hyphenated UUIDv7 (`ids::PilotId`); omitted when absent (`skip_serializing_if`). `teammates::validate` mints one for a new profile and, on edit, keeps whatever the stored profile already has, malformed included. `ensure_pilot_uid` is the repair: a value `ids::is_valid_uuid_v7` accepts stays, anything else is replaced with `PilotId::new()`. Nothing on store open calls it, and schema 55 does not backfill old rows (`legacy_pilot_id` is unused by migrate). The memory op log's portable id for a Pilot (`sync_uids` legacy pilot kind, `oplog::uid_of`) is this value's 32-character compact hex only when that Pilot has no `sync_uids` row yet and the profile JSON parses as UUIDv7; a row already stored is kept, and a profile with no valid `pilot_uid` gets `legacy_pilot_id(id)`'s compact hex (the Pilot's id is the same on every computer, so the uid is too). A `.nova-team.json` export drops the field (`teamfile::Carry::Out`, `file_pilot`).
   "device": { "key": "<64 lowercase hex machine key>", "name": "Home PC" },   // absent here: it runs on this computer.
                                    // A device teammate is refused by teammate_ask, delegate and routines until linking is
                                    // built (docs/PEER-CHATS-PLAN.md 17d); written only when set, so older builds keep it in extra
@@ -1625,7 +1797,7 @@ and role at the top of its prompt.
 // one over 32 characters, a first word an agent or the viewer answers to (claude, codex, gemini, opencode, cursor, grok, me,
 // auto, everyone, sequence) or another teammate already has, a colour that is not #RRGGBB, an agent Sequence cannot run, a
 // model or effort `providers::delegate_args` refuses.
-// RoutineRun (store table `routine_runs`): { id, teammate, trigger: "every" | "app_start" | "thread_done", status: "running" |
+// RoutineRun (store table `routine_runs`): { id, teammate, trigger: "every" | "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email", status: "running" |
 //   "done" | "failed" | "skipped", thread_id, note, started_at, ended_at }
 ```
 
@@ -1674,7 +1846,13 @@ and role at the top of its prompt.
   preset's brief when the role names one) and the other teammates; `thread_message` keeps it. `thread://spawned` gains
   `teammate: { id, name, role, color, head }` (null otherwise).
 - **Routines** run while the app is open. Each minute an interval routine that is due
-  runs; `app_start` fires 20 s after the app starts, `thread_done` when a side thread that is not a routine's own finishes;
+  runs; `app_start` fires 20 s after the app starts, `thread_done` when a side thread that is not a routine's own finishes,
+  `pr_opened` when a thread's Ship opens a pull request, `ci_failed` when a read of a thread's pull request
+  (`thread_pr_status`) sees failing checks and the read before it in this process saw none (`routines::note_checks`, once
+  per edge); `error_spike` and `new_email` (and the two above, from elsewhere) are told through
+  `Api::routine_trigger(event)`, which passes only those four (`routines::TOLD_EVENTS`) and refuses anything else,
+  `app_start` and `thread_done` included. `teammates::ROUTINE_EVENTS` is the closed set: another word is refused when set
+  ("A routine cannot wake on {e}.") and a stored one a newer build wrote never fires;
   two event runs of one teammate are at least 5 minutes apart. A run is a side thread of the teammate's own chat (made on its
   first run, in the routine's folder; its id is `app_kv` `teammate.<id>.home`), judged unattended (an ask is declined), with a
   run record that ends with the thread. `routines://run` `{ teammate, status, home?, thread_id?, note? }` tells the UI.
@@ -1730,6 +1908,18 @@ leaves DM threads out: a DM is reached through its teammate's row.
 | `save_attachment` | raw request body = the file bytes; header `x-name` = the file name (the app sends it with every character outside `A-Za-z0-9._ -` replaced by `_`) | the saved path as a string. The file is written to `<data dir>/attachments/<epoch ms>-<safe name>` (`<epoch ms>-<n>-<safe name>` when that name is taken: a file is never overwritten), at most 25 MB; attachments older than 30 days are deleted on each save (and only the newest 500 are kept); the name never contains a separator or a leading dot. The UI names the path to the agent as `@path`. |
 | `list_skills` | `{ project? }` | `string[]`: the folder names of the skills under `<project>/.claude/skills` (`project` is the folder the UI names; absent or not a folder means the working directory) and `~/.claude/skills` (a folder with a `SKILL.md`), sorted, without duplicates; the same listing as `skills_list` (one implementation), with the home folder from `USERPROFILE` on Windows and `HOME` elsewhere. Only the `SKILL.md` header is read. |
 
+
+A Workspace Pilot DM can include up to eight explicit picks. These are typed local inputs to
+`run_pilot_context`, never paths or ids parsed from the prompt. A picked turn uses the Pilot's normal
+provider, model, permissions, history and memory. Nova appends a single
+`Pilot context: ` line containing a JSON array of `{label, content}` strings. A file contributes UTF-8
+or `base64:` followed by its bytes encoded in base64. A folder contributes visible files with relative
+names, excluding generated folders. A local coding thread or earlier conversation contributes its
+user and assistant text only. Private DMs, shared conversations and child threads are ineligible.
+The entire turn is refused on a link, an unreadable file, a file over 100,000 bytes, or more than
+256,000 bytes of encoded context. Picking adds only the snapshot and grants no additional tool or
+filesystem access. The stored DM message retains display labels using
+the existing `Attached file: ` convention. These labels never grant access or trigger another read.
 
 The Claude mapper (`seq-providers/src/claude.rs`, `map_line`) changed shape in the same wave: only `system/init` opens a session (the other `system` subtypes carry no chat content and produce no event); a `tool_use` is a `step` with `status: "running"` and `id` (the `tool_use` id, optional on the wire) that its `tool_result` finishes with the same `id`, `label` and `target` (`status: "failed"` when `is_error`, with `detail` set to the first line of the tool output that says why, past a bare `Exit code N`, and `"failed"` when the output is empty); `Edit`, `MultiEdit` and `Write` steps carry `added` and `removed`; sub-agent text (`parent_tool_use_id` set) is not forwarded; `usage.context_window` is the largest `modelUsage[*].contextWindow` of the `result` line. `label` is a sentence start ("Ran", "Read", "Used skill", "Delegated"), `target` is what it acted on and is empty when the tool has none. Every tool reads as a sentence: the native `Artifact` tool is "Published artifact", "Updated artifact" (with a `url`), "Read artifact", "Listed artifacts", "Deleted artifact" and so on, with the page title (or the file name without folder and extension) as `target`; an MCP tool `mcp__<server>__<tool>` is the tool name in past tense plus the server ("Got design context in Figma", "Created issue in Linear"; a name with no known verb is "Used <name>"), its `target` the first plain input among `title`, `name`, `query`, `subject`, `path`, `file_path`, `url`, `uri`, `key`, `channel`; the harness server `seq` keeps its own phrases ("Recalled", "Remembered", "Started a thread"); a tool the mapper does not know is "Used <Name>".
 
@@ -1843,6 +2033,13 @@ when it is absent or not a folder (the same default as `project_failover_*`). Ta
 // Not stored.
 // `thread://open` `{thread_id, surface, key, version}`: a Pilot's `artifact {open: true}` asks the thread's
 // pane to show what it just published; `surface` is a pane key (`preview` for a page, `outputs` for the rest). Not stored.
+// `room://open_artifact` `{room_id, artifact_id, thread_id, surface, key, version}`: the same open, sent right after
+// `thread://open` when the thread has a room. `room_id` is that thread's `rooms.room_uid`; `artifact_id` is
+// `rooms::stage_artifact_id(room_id, key)`, the id an `artifact` Stage tab keeps in `room_stage_tabs.artifact_id`, so a
+// listener finds or adds the tab by it. `thread://open` still goes for the listeners that read it. The app's listener
+// (`Nova::open_artifact`, native/scenes/src/nova.rs) opens the page beside the conversation on screen (the thread's
+// own, or its parent's for a sub-thread) in the tab whose `artifact_id` matches, or adds that tab; `thread://open` then
+// only moves a coding thread to its pane. Not stored.
 // Fix turns: when a finished turn's settle checks fail or time out, the thread's agent
 // is sent the next turn, stamped `Team checks`, in Ask mode, queued behind a working thread: each failed check's name,
 // exit code and the last 1,500 bytes of its output, and "Fix the cause, then run the check again. Do not skip, disable or
@@ -2939,6 +3136,21 @@ definitions, RESEARCH-harness-performance.md section 8).
   rights. Codex and ACP agents may ask their own question for a connector tool too (their MCP approvals are not mapped to the
   `mcp__seqc_` pass-through yet), so a call there can be asked twice.
 
+### A Pilot's Setup Card (`connectors::SETUP_KIND`, item 10)
+
+A Pilot declares the connectors it needs in its profile (`required_connectors`: `{ slug, scopes, always_ask_tools }`,
+`connectors::pilot_required_connectors`). When its turn starts (`Live::drive_with`, right after the run's chat is
+attached), `seq_shell::connectors::post_setup_cards(hub, store, run, thread)` posts one `AgentEvent::Widget` of kind
+`connector_setup` per connector `connectors::pilot_missing_connectors` says it lacks (`connectors::setup_cards`, in the
+order declared): `data` is `{ pilot, pilot_name, slug, name, connector, needs_install, not_enabled_for_pilot,
+missing_scopes, always_ask_tools }`, where `connector` is the installed row's id or `null`, `name` the row's name else the
+slug, and `missing_scopes` the scopes (`read`, `draft`, `write`, `send`) the row's grant lacks (all asked for when it is not
+installed). The card carries no link (1140): its Connect installs from the app's own catalogue by `slug`, or calls
+`Api::pilot_grant_connector(pilot, connector, scopes)` for an installed row (`connectors::pilot_grant_connector`: switched
+on for `teammate:<pilot>`, each scope granted, "Never ask for sends" never turned on). The same card is posted once per
+chat, Pilot and content (process-local); a changed state posts the new card. A run that is no Pilot's posts none. The
+Pilot's prompt names the same connectors in section 4 ("Missing required connectors (show a Setup Card before using)").
+
 ### Gmail into memory (`crates/seq-shell/src/gmail_import.rs`, Settings > Import)
 
 The person's own mail becomes notes in their own memory, read through a connector whose server has Gmail's tools
@@ -3074,6 +3286,7 @@ the error as JSON text (`{"code":..., "detail"|"message":...}`); the page can `J
 | `members_remove` | `project, by, member_id` | `Member` |
 | `teammates_agents_list` | `project` | `SharedAgent[]` |
 | `group_add_teammate` | `thread_id, teammate_id, by` | `ChatMember \| null` |
+| `chat_add_teammate` | `chat_id, teammate_id, by?` (default `me`) | `ChatMember \| null`: the Pilot joins the chat (a channel) and its room logs a `join` |
 | `group_chat_turn` | `chat_id, thread_id, from, text, to, emit` | `Reply[]` (`{member_id, name, message_id, body, prompt}`); each teammate's reply starts on the Session engine, judged by the hub, on the thread's account (#547; the headless `AgentSpec::for_cli` run and `Api::group_turn` are gone from the group chat); the store lock is not held while it runs (`groupchat::chat_turn_run`) |
 ### Invites into a chat
 
@@ -3130,7 +3343,7 @@ workspace (the same visibility rule as `Store::workspace_overview`). Pure read: 
 `MetricsRow` is `{ id, label, spend_micro_usd, tokens, runs, completed, failed, approvals_held, refusals }`:
 `id` a member or Pilot id ("" on `totals`), `label` its display name, `spend_micro_usd` priced spend in millionths
 of a US dollar (unpriced usage adds nothing, never $0), `tokens` every prompt and output token of its usage events inside the window, priced or not, `runs` the workspace's threads touched inside the window with
-`completed`/`failed` of their outcomes, `approvals_held` still-pending questions of its threads, `refusals` approval
+`completed`/`failed` of their outcomes (a `stopped` run is neither), `approvals_held` still-pending questions of its threads, `refusals` approval
 asks answered `deny` inside the window. `members` is the whole roster (the reader sees no other members, none hidden),
 `pilots` only Pilots with activity or a held question, `totals` sums the member rows. `unattributed_tokens` is the window's usage tokens on the workspace's threads, counted apart from the rows, minus `totals.tokens`: 0 when every unit is attributed to a member (and a Pilot's run also to its Pilot). Each `usage_events` row keeps `prompt_tokens` (fresh, cached and cache-write), `cache_read_tokens` and `output_tokens` from the provider's report; rows from before keep 0.
 
@@ -3189,7 +3402,7 @@ item's `data.last_run` keeps `{thread_id, at}`. App commands: `control_assign_ma
 ## Walk-away run, outcomes and peer reads
 
 - `seqd brief <file.md> [--project <dir>] [--agent claude] [--program <path>] [--program-for agent=path] [--hold-minutes N] [--report <out.md>] [--in-thread]`: a real session (stream-json or app-server) with the harness tools (delegate, await, memory), the turn guard and held approvals. A brief of at most 4 KB travels in the prompt ("Your brief (from P):" then its text), so the agent spends no call reading it; a longer one is named by path ("Your brief is at P. Read it first..."), so a whole plan fits. A question nobody answers within the hold (default 10 minutes) is denied, the lead's and its helpers' alike. With `--in-thread` the lead's `seq` server also carries the thread's scope env, the surface an app run gets (for Codex and ACP the `seq` server is injected at all, which a plain brief does not do); the flag is the bench's app-surface arm. The report says `Outcome: finished | failed: why | stopped by a usage limit: why | stopped before it finished`, `Sub-agents: N done, M not done`, `Needs you: nothing | K question(s)` with each, then what the agent said.
-- `seq_providers::failover::drive_outcome` returns `(reply, Outcome)` with `Outcome = Finished | Failed(why) | Limit(why) | Stopped`; `drive` keeps returning the text. The event stream still ends in `Exit { code: 0 }` for a limit, a crash and a Stop, so only the outcome tells them apart. A side thread that did not finish reaches its lead as `failed` with the reason, never as `done` with an empty result.
+- `seq_providers::failover::drive_outcome` returns `(reply, Outcome)` with `Outcome = Finished | Failed(why) | Limit(why) | Stopped`; `drive` keeps returning the text. The event stream still ends in `Exit { code: 0 }` for a limit, a crash and a Stop, so only the outcome tells them apart. A side thread that failed or hit a limit reaches its lead as `failed` with the reason, never as `done` with an empty result; one that was stopped reaches it as `stopped` (`runs::TaskStatus::Stopped`), saying whether the person or the lead stopped it.
 - In the app a lead's turn is never held for the tasks it delegated: its reply ends, the lead is idle and a message the person sends or queued runs at once; once the tasks still running have all settled, their results (`runs::continuation`) are the lead's next turn, from `Sub-threads` (`live::LEAD_WAKE_WHO`), started when the lead is idle or queued behind the person's messages. `seqd brief` keeps the hold below.
 - The turn guard waits for delegated tasks at most `Host::settle_deadline()` (default 30 minutes); then the lead is told they are still running (`runs::still_running`) and may check, message or stop them. The reminder counts against `MAX_CONTINUE`. Stop wins over the wait and over a pending approval: the question is answered Deny, the CLI is interrupted, and a dropped question leaves no pending id.
 - `ApprovalHub::set_run_root(run, folder)`: a peer run reads (Read, Grep, Glob) without a question only inside that folder (`.` and `..` resolved by name); anywhere else, or with no folder set, a read is a question. Peer turns get none of the owner's memory notes. An unattended chat run is held (`set_run_held`, 10 minutes) instead of waiting for ever.
@@ -3209,6 +3422,7 @@ The hub reads no shell command. Nova has no command classifier: no read, write o
 - **Project checks are the one place a command's content is read, and they grant nothing.** `proof::is_project_check(command)` says whether a command the agent ran is a check of its change: every part is the project's own test or build runner (`proof::test_or_build`) or a no-op, with every argument known and on a relative path that stays in the run's folder, and no part writes a file. It reads the command as POSIX shell and as PowerShell (`pwsh -Command` by the script it runs, `-EncodedCommand` and `-File` never). The completion gate counts a finished one, passed or failed, as evidence for the Trace page (`proof.rs`); no permission decision calls it.
 - **`ApprovalHub::set_run_root(run, folder)` records the run's folder (`run_root`) for the harness; the hub's decision no longer reads it.** A friend's run asks for a read inside the folder as it does for any call; the harness's thread tools check the folder for a friend's work (`friend_may_work_in`). Peer turns get none of the owner's memory notes. An unattended chat run is held (`set_run_held`, 10 minutes) instead of waiting for ever.
 - **A Pilot's `ask_before` words hold nothing.** `pilots::apply(hub, run, t)` calls `ApprovalHub::set_run_pilot(run, read_only, ask_before)`; a second call and a child's inherited limits (`inherit_run`) only add. Only `read_only` (`permission: read_only`, or a permission this build does not know) is read: it refuses as above. The words are kept on the run and nothing asks on them, since the table that keyed them (`approval::ASK_BEFORE_CALLS`) and the command classes it read are gone.
+- **A Pilot's connector call its profile says asks every time reaches the owner (`ApprovalHub::pilot_ask`).** `pilots::apply` also records the run's Pilot (`set_run_pilot_id`, read back by `run_pilot_id`; a child keeps its lead's). At the connector door (`AppHarness::approve_why`), after the stored row's grant allows the call, a Pilot run's call goes to `pilot_ask` instead of `request_why` when `connectors::pilot_tool_requires_approval(row, tool, pilot)` is true (a `send` scope call on a row that asks for sends, a merge tool when the Pilot asks before `merge`, a tool in the Pilot's `required_connectors[].always_ask_tools`), or when the Pilot cannot be read. `pilot_ask`: an unseated run is denied (`Refusal::Unseated`); a read only run is refused as any write (`only_reads`); full autonomy (`run_on_its_own`, or an effective `Skip`) is judged by `request_why` as any call (B15); `Seat::Unattended` is denied with `Refusal::ModeForbids(NobodyAtRun)`; every other seat gets one card whose yes covers this call only (`ONCE_WORD`; "Always allow" keeps no rule), and a `Declining` run is refused as it is for any ask. `docs/formal/Approvals.tla` models it as the `pilotSend` call (`PilotSendNeverRunsUnasked`, `PilotSendCardsWhenSomeoneCanAnswer`).
 - **A denial nobody answered says how to carry on.** `ApprovalHub::request_why(run, tool, input)` is `request` plus the text for the agent when a call is denied because nobody answered (a held run's question, a friend's ask or the agent's own question that waited out its hold, or one nobody could be asked): `Refusal::timed_out(label).message()`, which for a call named "this" is `approval::NOBODY_TO_ASK`, "Nobody can approve this now, so it did not run. Make file changes inside the project with your Edit or Write tools, run tests with the project's own test command, and carry on with the task." A no the person gave keeps no text. The failover driver asks `Host::approve_why` (default: `approve`, no text) and answers with `Session::respond_with(id, decision, message)` (default: `respond`); Claude sends the text as its permission answer's `message` instead of "Rejected by the user", and `seqd brief` supplies it. Codex and ACP answers carry no message, so they are unchanged. The text is sent only on that denial, never in a prompt or tool list.
 - **A setup's tool list (a teammate's `tools`) is passed to the CLI, never checked again by the hub.** `ApprovalHub::set_run_setup_tools(run, setup, tools)` keeps the list for the spawn: the agent's own permissions hold it to the list, so Nova adds no refusal of its own (no deny for a tool outside it, `browser` and `computer` in `request_tools` and the harness computer tool included); an absent or empty list is no limit of its own, and a list set over an inherited one (a child of a restricted lead) keeps only the tools in both, by case-insensitive name; lists with nothing in common allow no tool. At spawn the same list (`ApprovalHub::run_setup_tools`, `SessionSpec::setup_tools`) goes to the CLI: Claude gets `--disallowedTools` naming every built-in tool the list leaves out (never `--allowedTools`, which only skips a prompt), so Read, Grep and Glob cannot run unlisted; Codex runs in its `read-only` sandbox when the list names no tool that writes (`Bash`, `shell`, `exec`, `local_shell`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `apply_patch`), where Codex itself refuses a write; a list that names one runs with the run's own sandbox, since Codex cannot let edits through and keep commands out. Under full auto the list does not hold a Claude run's MCP tools. The setup is applied on the delegated child spawn, the resume of a side thread, every turn in a teammate's side thread or direct message (`start_turn` finds the teammate from the thread). A thread with a `teammate` marker whose teammate cannot be loaded (deleted, or a profile this build cannot parse) fails closed: the run is held to the tool list `(no tool)`, never run with no list (`apply_thread_setup`); no card text names it. Not enforced on these paths: the tool list for a teammate on another computer (`ask_device` sends a mode only), `seqd brief` (BriefHost never sets a setup), and Codex `thread/fork` (it sends the thread id only, so the fork keeps the source thread's own settings).
 
@@ -3330,7 +3544,7 @@ The orchestrator files and moves every ticket in a database of its own (`SEQUENC
 
 One count of what waits for the person, read by the Home strip, the sidebar and the away toast. Counts only, never content.
 
-- `Store::waiting(now_ms) -> Waiting` is `{ chats, tickets, findings, approvals, merges, total }`. `chats`: threads waiting on an answer (not automation threads, not archived, and not one whose routine question is counted under `approvals`). `tickets`: the factory's needs-you items (`factory_view(...).needs`). `findings`: automations whose latest settled run (`completed`, `failed`, `stopped`) failed within 7 days. `approvals`: routine questions (`held_approvals`, `pending`) held at least 2 minutes. `merges` (schema 37): finished side threads (status `done`) that still have their worktree, waiting to be merged; the list behind every count is `waiting_list` ("Home and Factory back ends for the Pilots redesign"). `Store::waiting_local` leaves `tickets` 0 and `Waiting::with_tickets(n)` sets them, for a factory kept in another store.
+- `Store::waiting(now_ms) -> Waiting` is `{ chats, tickets, findings, approvals, merges, total }`. `chats`: threads waiting on an answer (not automation threads, not archived, and not one whose routine question is counted under `approvals`). `tickets`: the factory's needs-you items (`factory_view(...).needs`). `findings`: automations whose latest settled run (`completed`, `failed`, `stopped`) failed within 7 days. `approvals`: routine questions (`held_approvals`, `pending`) held at least 2 minutes. `merges` (schema 37): finished or stopped side threads (status `done` or `stopped`) that still have their worktree, waiting to be merged; the list behind every count is `waiting_list` ("Home and Factory back ends for the Pilots redesign"). `Store::waiting_local` leaves `tickets` 0 and `Waiting::with_tickets(n)` sets them, for a factory kept in another store.
 - App command `waiting_count() -> Waiting` (ACL `allow-waiting-count`). A watcher in the app reads the same query every 15 seconds and emits `waiting://changed` with the new `Waiting` only when it differs from the last read; a failed read keeps the last count. The window reads once at start and then listens, so no widget polls.
 
 - The away toast (`tauri-plugin-notification`, Rust side only; `app/src-tauri/src/waiting.rs`): the same watcher raises one OS notification, titled with the product name and saying only `1 thing needs you` or `N things need you`. The text is built from the count alone. It goes only while the main window is hidden, minimised or unfocused, only when the count rose, and at most once every 15 minutes; a rise inside that window is held and sent with the count then. It goes through the `Notifier` trait, so tests use a fake and never raise a real toast.
@@ -3503,7 +3717,12 @@ command to its own call with the same name and arguments. A refusal is `{ code, 
 the event name a shell emits: `Pilots` -> `pilots://status` (read `pilots_status` again), `Unread { thread_id }` ->
 `thread://unread`, `Goal { thread_id }` -> `goal://changed`, `Queue { thread_id }` -> `queue://changed`, `Threads` ->
 `threads://synced` (threads, messages or thread state came from another of the person's computers: read the thread
-list and an open thread again).
+list and an open thread again), `Messages { thread_id }` -> `thread://messages` (a message row in that thread committed
+here: read the sidebar again). Message writes are coalesced so a stream never tells once a token: a streamed text piece
+(`add_text_events`, `add_run_text_events`, a run's `text` event, an `add_message` of a text event) tells only when the
+last tell is `changes::MESSAGE_TELL_WINDOW` (16 ms) old and otherwise waits; every other row (a whole line, a step, a
+turn's `done` or `exit`, a group-chat line, a remote receipt) tells at once, and first tells a waiting piece of another
+thread. A turn's end therefore always tells, after its reply is folded. No hook set costs nothing.
 
 ### Pilots: profile fields, pause, defaults (`sequence_core::pilots`)
 
@@ -3513,7 +3732,14 @@ stored in the same JSON row: an older row reads with none of them, and an older 
 ```jsonc
 { "mark": { "family": "lines" | "circle" | "square" | "hexagon" | "triangle" | "diamond" | "pentagon" | "octagon",
             "lines": 3, "angle": -45, "seed": 7,       // lines 2 to 8, angle -90 to 90; read as stored, checked when set
-            "colour": 14 },                            // optional palette index; absent: the seed's own colour
+            "colour": 14,                              // optional palette index; absent: the seed's own colour
+            "ascii_preset": "hex-grid",                // optional OXYN preset id: 1 to 32 of a-z, 0-9, -
+            "bot": { "preset": "hexagon",              // optional open-bot-avatar body: one of pilots::BOT_PRESETS (the
+                                                       // kit's orb block diamond hexagon octagon capsule pentagon prism
+                                                       // chevron lozenge; a stored retired "burst" still saves and draws
+                                                       // as the cog), or instead "body_path" (M L C Q Z, absolute,
+                                                       // on the 100x100 grid, <= 2048 bytes) with "eyes" [[x,y,r],[x,y,r]]
+                     "mood": "idle" } },               // optional: idle | working | needs_you | offline (BOT_MOODS)
   "permission": "act_then_tell" | "ask_first" | "read_only",   // sets `approval`: act_then_tell Auto, the others Ask;
                                                        // a value this build does not know reads as read_only (fail closed)
   "ask_before": ["email", "merge", "spend"],           // deduplicated
@@ -3524,7 +3750,7 @@ stored in the same JSON row: an older row reads with none of them, and an older 
   "voice": { "reply_words": 80, "cite": true, "asks": "decide_and_note" | "ask_when_unclear", "tone": ["plain"] },
                                                        // reply_words 20 to 300, at most 4 tone words; unset parts
                                                        // take the role's defaults (`group::ROLE_DEFAULTS`)
-  "instructions": "Prefer small diffs.",               // 1 to 600 characters
+  "instructions": "Prefer small diffs.",               // 1 to 4000 characters (pilots::MAX_INSTRUCTIONS_CHARS)
   "done_when": "the tests ran green after the last change.",  // 1 to 280; unset: the role's done-when
   "rules": ["Never push."],                            // at most 10 lines of 1 to 200 characters
   "memory": { "read": ["own" | "workspace" | "person_by_grant"], "write": "unreviewed" | "off" },
@@ -3538,13 +3764,27 @@ stored in the same JSON row: an older row reads with none of them, and an older 
 A paused pilot starts no new work: `pilots::may_start(t)` refuses it ("Ada is paused."), group chat turns skip it
 (`groupchat::group_turn`), and the shell checks it before a routine, an ask or a `delegate` with `teammate`.
 
-**Profile block.** `pilots::profile_block(t, skills)` is what a Pilot's every run starts with, inside `<sequence>` and
-before the memory block, in this order: who it is, its job (else its role's brief), voice, what done means (else its
-role's), a line when it is read only, instructions and rules, the skills it can open (names and descriptions from
-`skills`, the `skills::list_with_builtins(project, home)` list; never bodies) and what it asks before
-(`pilots::ask_before`: its own words, then push, publish and delete, which every Pilot asks before). The same profile
-gives the same bytes, at most 1,024 (`PROFILE_BLOCK_MAX`): skill names are kept, the instructions and rules take the room
-after them, descriptions what is left.
+**Profile block.** `pilots::profile_block(t, skills)` is what a Pilot's every run starts with, inside `<sequence>`: the
+canonical 8-section template `pilot_prompt::assemble_body` (pilot-system-v2 3.2) of its profile alone, the same
+assembler a remote Pilot ask uses (`assemble`, which adds the `<sequence pilot_uid handle route mode>` tag). Sections, as
+headings `## 1.` to `## 8.`: 1 Identity & Role (`You are {name}, a Pilot in Sequence Nova. People and other Pilots call
+you @{handle_of(name)}.`, `Role:`, `Job:` its job else its role's brief); 2 Voice & Definition of Done (voice, `Done
+means:` its done_when else its role's); 3 Instructions & Workspace Rules (instructions, `Workspace rules:` one `- ` line
+each, `Active workspace: | Repo/Folder:` when the turn has a folder, the where-you-are line); 4 Capabilities, Tools &
+Skills (its tool list else "All tools allowed by active permission mode", connected MCP servers, missing required
+connectors, skills by name and description from `skills::list_with_builtins(project, home)`, never bodies); 5 Bounded
+Memory Slice (its own notes, then how to keep new ones, or that writes are off; on a guest run that owner memory is not
+pre-injected); 6 Workspace Roster (other Pilots, not linked computers, when there are any); 7 Remote Execution Constraints
+(remote asks only); 8 Fail-Closed Approval & Guest Security Rules (the ceiling: its permission's mode, else its approval,
+else auto; the read only constraint; the Full access or Ask first line; `Ask the owner before:` its `pilots::ask_before`
+words outside skip; a guest run's rules). Text a person wrote escapes `<` as `&lt;` and drops Unicode tag characters. The
+same profile gives the same bytes, at most 4,096 (`PROFILE_BLOCK_MAX`), cut by `pilot_prompt::fit_within`: the
+instructions first, then the skill descriptions, then the rules; identity, voice and section 8 never.
+`pilots::pilot_brief(t, skills, memories, roster, connected, missing, folder, guest)` is a local turn's whole brief:
+that fitted profile with sections 5 and 6 filled and the turn's connectors (`connectors::for_run`) and missing ones
+(`connectors::pilot_missing_connectors`); the shell's `teammates::brief_with_memory` calls it. A warm turn's one line is
+the first line that is not a heading (the identity line). `context::PERSONA_PREAMBLE_MAX_BYTES` is 12,288 so the
+largest brief reaches the turn whole, section 8 included.
 
 **Export.** `pilots::export(t)` is the Pilot as `.claude/agents/<id>.md`, which Claude Code runs as a sub-agent and
 `profiles::parse` reads back byte for byte: `name` (its id), `description` (its job, else its role's brief), `tools` (its
@@ -3803,7 +4043,7 @@ One read draws the whole overview, without a call per card. "Today" is from loca
   "waiting": WaitingItem[],                          // as waiting_list
   "usage": { "today_usd": 9.4, "month_usd": 184.0, "unpriced_tokens": 0 } | null,
   "recent": [{ "kind": "run" | "ticket", "id": 31, "title": "Invoice PDF footer",
-               "outcome": "done" | "failed" | "merged", "at": 1792999000000 }] }   // newest 8 finished
+               "outcome": "done" | "failed" | "stopped" | "merged", "at": 1792999000000 }] }   // newest 8 finished
 ```
 
 Goals take a due date through the chat section's `goal_set` (`due_at`: epoch ms; `null` clears; absent keeps it); a
@@ -3813,8 +4053,8 @@ goal's JSON carries `due_at`.
 
 The list is the rows behind the `waiting_count` count, read by the same SQL, so the badge and the list cannot disagree:
 `approval` and `chat` items are `chats`, `routine` is `approvals`, `decision` is `proposals`, `ticket` is `tickets`,
-`finding` is `findings`, and the new `merge` is `merges` (`Waiting` gains `merges`, in `total`): a finished side thread
-(status `done`) that still has its worktree, so its work was neither merged nor discarded.
+`finding` is `findings`, and the new `merge` is `merges` (`Waiting` gains `merges`, in `total`): a finished or stopped side
+thread (status `done` or `stopped`) that still has its worktree, so its work was neither merged nor discarded.
 
 The native Home (636) puts a linked computer's open questions (`device_questions`) above these rows, oldest first, with
 `deny` then `allow`, answered through `device_question_answer` (only `allow` is a Yes, only `deny` a No, any other word
@@ -4026,6 +4266,17 @@ cloud). A placement that resolves to nothing — the linked computer's teammate 
 a sandbox here — refuses on the run path (`pilot_place` is `not_found`, saying the place is not connected and to
 run here or reconnect), never running on this computer instead.
 
+Auto-route (`sandboxes::AUTO`, `"auto"` in any case, as a pilot's `sandbox` or the defaults'): `pilot_place` returns
+`auto` (no sandbox row lists the pilot, and no added sandbox may take the name: `invalid`). The shell resolves it for
+each turn with `peers::commands::auto_place(live, t, project)`: provider `providers::agent_for(t.agent, t.model)`, repo
+the chat's (or routine's) project folder, candidates this computer (`Live::detected` CLIs as a
+`MachineCapabilities` snapshot) and the linked computers that said what they run (`Machine::auto_route_with`; without
+peer chats only this computer). This computer picked runs the turn here; a linked computer picked sends it to that
+computer's Pilot (`device_pilot`) as a pinned placement does; none qualifying refuses the turn with
+`AutoRouteError`'s message before any side thread is made. The doors: `teammate_ask`, a chat turn's teammate
+(`Api::run_agent`), the harness `delegate` with a teammate, and a routine run (recorded `failed` with that message). Not a
+`Teammate.device` value: `device` stays a linked computer's own Pilot row.
+
 Sandboxes the person adds (`sandbox_add`) come after the linked computers, in the order added; their id is the name
 given (a pilot who names one, in any case, runs there). What the person adds or sets is one JSON list in `app_kv`
 ("sandboxes", no table): an added sandbox, or for a listed one (this computer, a linked computer, a named one) only its
@@ -4047,6 +4298,8 @@ is `needs_setup` (this computer too); Set up passing makes it `ready`. Every wri
   "restartable": true,             // its runner restarts here (this computer's run engine: kind local)
   "added": false }                 // the person added it: it takes a new name and Remove takes it away
 ```
+
+Known computers recorded on this store are a JSON list in `app_kv` `devices.known` (`KnownDevice` `{ key, name }`). `sandboxes_list` includes each as `device:<key>`. The field rules are "Portable ids" at the end of this file.
 
 | Command | args | returns |
 |---|---|---|
@@ -4364,9 +4617,27 @@ bot's note). `seq` is gap-free per device; `hlc` is milliseconds shifted left 16
 operation the device had seen; `hash` is SHA-256 over `seq-sync/v1/op` and the other fields (the body through
 `body_hash`) and `prev_hash` is the device's previous `hash`; `parent` is the hash of the note's newest create or edit
 when it was written. `body` is the note after the change in portable ids: workspace, chat and Pilot uids (`sync_uids`,
-made on first use), a project as `git:<host>/<path>` (plus `#<path inside>`) from its git remote, else `path:<32 hex>`.
+made on first use and derived, never random; see "Portable sync uids" below), a project as `git:<host>/<path>` (plus `#<path inside>`) from its git remote, else `path:<32 hex>`.
 A purge cuts the note's earlier bodies to `{ version, by, at }`. A `local_only` note logs to the `local` chain, never
 offered. Schema 40 writes the log of an older store from its `mem_history`.
+
+**Portable sync uids.** `oplog::uid_of(kind, local)` returns the stored `sync_uids` row when there is one (a uid an
+older build minted at random stays, so ops other computers hold still name the record). Otherwise it derives the uid
+from the record and stores it, 32 lowercase hex digits, so two computers that hold the same record derive the same one:
+
+- project: `git:<host>/<path>` or `path:<32 hex>` (as before).
+- a Pilot (kind `oplog::PILOT_KIND`, the stored name from before the rename): the profile's `pilot_uid` as compact hex, else `legacy_pilot_id(id)`.
+- pref: `deterministic_uuid("pref", key)`.
+- A new local thread reserves its initial room ID in compact hex for chat memory. The thread takes that same
+  ID on first sync use. Creating or listing an empty thread does not publish it to the live shell. A received copy keeps the
+  sender's thread ID for both. This identity stays fixed even when a peer chat later shares a room. Legacy rows
+  without a mapping still derive it from `legacy_thread_room_id(thread id, threads.created_at)`.
+- workspace: `deterministic_uuid("workspace", id + "\n" + workspaces.created_at)`.
+- a record not held here, or any other kind: `deterministic_uuid(kind, sync.device + "\n" + local)`, stable here and
+  never another computer's.
+
+Tests: `memlayers::oplog::uid_tests` (two devices derive the same uid for the same record, different records keep
+different uids, a stored uid is kept on upgrade).
 
 The same chain carries the person's other state, each kind folded by its own rule:
 
@@ -4376,7 +4647,9 @@ The same chain carries the person's other state, each kind folded by its own rul
   when it has one, else this thread becomes it), so both computers read one conversation. A reply still streaming joins
   only once it is folded into one row (`coalesce_reply`, before the event that ends it); one any later row ended (a
   person's message written while it streamed, another writer's piece) is folded before the log takes it, so the log
-  carries each reply as the one message its live events said. A fold works even when search has already indexed the reply's first rows:
+  carries each reply as the one message its live events said. A run logs the folded reply and its ending event
+  in the same transaction. That commit wakes device sync even if nobody sends another message.
+  A fold works even when search has already indexed the reply's first rows:
   it rewrites the entry that holds them (the one that starts at the newest text row at or before the reply's first),
   and an error's entry in between stays as it was. An imported thread's messages never travel: each has a uid of its
   own from its import, names it here only and waits for nothing (an older build's imported lines take theirs, once, as
@@ -4397,7 +4670,10 @@ The same chain carries the person's other state, each kind folded by its own rul
 - `thread` (uid: the thread's): `{ title, agent, kind, topic, created_at, settled_at, color, pinned, archived, parent,
   dm }`, the thread as the person sees it; the newest op of a thread wins. `parent` is its parent's uid (a side thread
   keeps the parent it was made under), `dm` as in `msg` (a plain copy of a DM an older build made folds into the
-  Pilot's DM). A trigger marks a thread changed here (`sync_threads_dirty`) and the next `mem_vector`, `mem_ops_since`
+  Pilot's DM). When two computers opened the same Pilot's DM independently, each keeps its outgoing ID. The other
+  ID resolves to the same local conversation for messages, thread lookup and chat memory, including after restart.
+  A registered Pilot without a local workspace can recall its personal notes in that DM. This grants no workspace membership.
+  A trigger marks a thread changed here (`sync_threads_dirty`) and the next `mem_vector`, `mem_ops_since`
   or `mem_apply` logs it; a fold unmarks what it changed, so taking a change never echoes it back. Its run status,
   folder, workspace and worktree stay on their computer, and deleting a thread does not travel. `origin` is the device
   id of the computer that owns the thread and `project` its project's portable key (`project_key`: the git remote, never
@@ -4422,7 +4698,8 @@ The same chain carries the person's other state, each kind folded by its own rul
   kept while the owner stays that device; null until the circle names it. seq-shell's `run_route` reads it as
   `RunRoute::Elsewhere(name)`: the thread list names that computer (`thread_computers`, by the device circle's id) and a
   turn sent in the copy is refused, "This thread runs on <name>. Continue it there.", never started here with no
-  folder.
+  folder. `Store::thread_owners()` gives every copy still in the thread list (`dropped` null) as `{ id: ThreadOwner }`
+  in one read.
 - `pref` (uid: the document's): `{ key, patch }`, a settings write minus the keys that name the machine.
 - `pilot` (uid: the Pilot's): `{ id, profile }`, the Pilot's profile minus where it runs; no profile is a removal.
 
@@ -4439,6 +4716,11 @@ The same chain carries the person's other state, each kind folded by its own rul
   signature `check` (`seq_peer::id::verify`) does not accept.
 - `Store::sync_uid(kind, local)`: the portable id of a `workspace`, `chat` or `pilot`, or the key of a `project`
   folder (`memlayers::project_key`).
+- `memlayers::git_remote_identity(url)`: a git remote as the repository it names, `host/owner/repo` in lower case:
+  `git@github.com:Owner/Nova.git`, `https://github.com/owner/nova`, `https://user:pw@GitHub.com:443/owner/nova.git/`
+  and `ssh://git@github.com:22/owner/nova` are all `github.com/owner/nova`; `None` for text naming no repository.
+  `project_key` builds its `git:` keys with it (origin first, else the first remote). `memlayers::project_repo(key)` is
+  a key's repository: `git:host/owner/repo#inner` is `git:host/owner/repo`, a `path:` key stays as it is.
 
 - `Store::on_mem_ops(hook)`: `hook` runs after each commit on the store's connection that wrote `mem_ops` or marked a
   thread changed (a change here, or operations taken from another device), never for a rolled-back change or a write
@@ -4686,15 +4968,26 @@ the new host or with a join code); a `Pending` join code already submitted to th
 the old host's maker card and is declined rather than moved (and open codes live in memory only, so a crash before
 hand-off drops them like any restart).
 
+**Continue a synced coding thread.** A V2 reply to a copy targets the online owner from the device circle.
+The signed `continue` route requires the original thread UID and carries no folder override or Pilot. The owner
+resolves its own top-level coding thread in the link's chosen work folder and uses its original provider.
+A missing, archived, imported, delegated or differently owned thread cannot create a replacement. The requester
+uses Ask and the default provider permission mode. A verified continuation records the person's original words
+without the group-chat instructions. The owner's synced messages supply the history once. A continuation binds
+the local copy directly, without a child task. A second send is refused until the receipt settles the first.
+Both computers need this route. Starting a new pinned thread still uses the machine route.
+
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
-in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an
-optional `place` (`seq_peer::social::DevicePlace`): `thread`, the asking thread's portable id (`Store::sync_uid("thread",
-id)`); `title`, its title; `folder`, a path on the computer that runs it, sent only for a thread started there (New on a
-computer: `create_thread_on` with a `device` keeps the folder picked there under `run_on_folder:<thread id>` as that
-computer's key and the path, tab-separated, and sends it to that computer only). Each part is checked when sent and when
-taken (an id; one plain line of at most 200 characters; a one-line path) and travels as none otherwise; no place sends
-no field, and a frame without one reads as none. A place is taken only from a member of the person's device circle, the
-computers the env channel answers: a remote link's ask runs as one with none. The computer that runs it keeps one store thread per asking thread
+in the folder it was started in there. A device ask's place (`seq_peer::social::DevicePlace`) rides inside the
+prompt's signed `PilotEnvelope`, never on a frame of its own: `origin_thread_uid`, the asking thread's portable id
+(`Store::sync_uid("thread", id)`); `origin_title`, its title; `work_folder`, a path on the computer that runs it, sent
+only for a thread started there (New on a computer: `create_thread_on` with a `device` keeps the folder picked there
+under `run_on_folder:<thread id>` as that computer's key and the path, tab-separated, and sends it to that computer
+only). The sender keeps only the parts that pass (an id; one plain line of at most 200 characters; a one-line path), and
+the envelope refuses any other. A place is taken only from a member of the person's device circle, the computers the env
+channel answers: a remote link's ask runs as one with none. `SocialFrame::DeviceAsk` is an older computer's side frame:
+it is still checked and parsed, but the app sends none and reads nothing from it (it could arrive before or after its
+prompt and move the run). The computer that runs it keeps one store thread per asking thread
 (the peer state's `threads` key `chat/agent/<thread uid>`, titled as on the asking computer; with no `thread`, the link's
 one thread `chat/agent`), so each keeps its own conversation and session. One link has at most 256 such threads open
 here at once (`MAX_ASKED_THREADS`, as many as the asks held at once): one archived here gives its place back, and one
@@ -4840,9 +5133,9 @@ its machine key — the same `machine` key peer chats use — so a computer has 
 | `account_status` | `{}` | `AccountStatus`; a dead session is dropped locally and reads signed-out |
 | `account_signin_start` | `{ email }` | `null`; the registry mails a six-digit code (10 min, 5 tries) |
 | `account_signin_finish` | `{ email, code }` | `AccountStatus`; also registers this computer's attestation, admits it when it is the account's first, and binds the session when the machine is active |
-| `account_admit` | `{ key }` (64-hex machine key) | `AccountStatus`; needs a session bound to an already-active machine |
-| `account_revoke` | `{ key }` | `AccountStatus`; same trust rule, and never the machine the session sits on |
-| `account_signout` | `{}` | `null`; every session and machine of the account dies server-side, and the local token is dropped either way |
+| `account_admit` | `{ key, code }` (64-hex machine key; `code` as typed from the new computer's screen) | `AccountStatus`; refused before any registry call unless `code` is that key's 96-bit fingerprint (case, spaces and dashes aside); needs a session bound to an already-active machine |
+| `account_revoke` | `{ key }` | `AccountStatus`; same trust rule plus this computer's fresh signature over the removal, and never the machine the session sits on |
+| `account_signout` | `{}` | `null`; every session ends server-side and machine trust is preserved, and the local token is dropped either way |
 
 Event `account://changed` (an `AccountStatus`) after every change. A pending machine keeps polling `account_status`:
 once a trusted computer admits it, the next status binds its session (a fresh attestation), so it may admit the next
@@ -4855,8 +5148,322 @@ refetched at most once a minute), `iss`/`aud`/`exp`/`email_verified`, and hands 
 the answer is `{ person, session }` like the code flow's.
 
 `POST /v1/nonce` issues one single-use attestation nonce as `{ nonce, expires_at }` for a `purpose` of `signin`,
-`signin/google`, `register` or `bind`. A bearer session binds it to that session's person; without a session the body
+`signin/google`, `register`, `admit`, `revoke`, `relay` or `bind`. A bearer session binds it to that session's person; without a session the body
 is `{ email, purpose }`, and an unknown email receives a nonce bound to nobody. v2 attestations sign
 `seq-id/v2/machine` with the person, key, name, time, purpose and nonce; the consuming route atomically consumes the
 nonce exactly once. v1 attestations remain parseable during the deprecation window and are refused after
 `ATTEST_V1_UNTIL_MS` (2026-12-17 00:00 UTC).
+
+## Nova Connect
+
+Use `seq-bridge connect` for a foreground peer on a headless machine. Set `SEQUENCE_ID_URL` to a registry
+over HTTPS (HTTP only on loopback). The machine needs an OS credential store and curl. Use the same registry
+and relay configuration on both computers. A signed-in computer resumes its session. Otherwise the command
+prints the GitHub URL and user code, then `Verification code: xxxx xxxx xxxx xxxx xxxx xxxx`, the code to type on
+a trusted computer. The listener runs after admission and exits when the session expires, is revoked or cannot be
+checked.
+
+Configure the registry with `--github-client-id ID` or `GITHUB_CLIENT_ID` and enable Device Flow in the GitHub
+OAuth app. Device Flow is the only GitHub sign-in: there is no OAuth code route and no client secret. Only a
+verified primary email from GitHub identifies a person.
+
+The registry serves each connection as its own task. Registry calls take turns on its one database connection; the
+sign-ins that wait on GitHub or Google (`/v1/signin/github/device`, `/v1/signin/github/poll`, `/v1/signin/google`)
+wait outside that turn, so a slow or flooded provider stalls no other call. Each client may start 20 of them a
+minute and 8 run at once; past that the answer is 429 `{error}`. Behind a proxy on the same host the client is the
+last address in `X-Forwarded-For`. Each GitHub request gives up after 3 s to connect and 6 s in all.
+
+| Registry call | Input | Response |
+|---|---|---|
+| POST `/v1/signin/github/device` | `{}` | `{verification_uri, user_code, device_code, expires_in, interval}`, seconds |
+| POST `/v1/signin/github/poll` | `{device_code}` | `{pending:true, interval:number or null}` or `{person,session}`. Retain the last interval on null. Denial and expiry return 400. |
+| GET `/v1/signin/google/client` | none | `{client_id}` for Google Identity Services |
+| POST `/v1/machines` | `{attestation}` with a fresh register nonce | pending machine |
+| POST `/v1/machines/admit` | `{key,circle?,attestation}` | active machine |
+| POST `/v1/machines/revoke` | `{key,attestation}` with a revoke nonce | 204 |
+| POST `/v1/machines/relay` | `{attestation}` with a relay nonce and the configured relay index as name | 204 |
+
+Registration, relay hints and admission require v2 even during the v1 migration. The signed name for admission
+is `seq_id::admission_digest(key,circle)`, a SHA-256 commitment to the complete key and signed circle. Only
+an active key matching the session can sign. The first computer may sign for itself with no circle while nothing
+is active; first is the earliest registration renewed within `seq_id::FIRST_CLAIM_MS` (ten minutes), so a first
+computer lost before it admitted itself stops holding the place and the next computer to sign in becomes first.
+Bind after admission with a separate nonce. Removal is signed the same way: the name is
+`seq_id::revocation_digest(key)` and only the active key the session is bound to can sign it, never for itself.
+The human check before an admission is the new computer's 96-bit `KeyId::fingerprint`, six groups of four
+lowercase hex characters: that computer shows it, the person types it on the approver, and every admit entry
+point compares the typed code with the key's (`account::check_code`) before it asks the registry. A relay hint is a one-based index into the local list (0 for none). No address is accepted from
+the registry. Device and access credentials stay out of desktop responses.
+
+| Desktop RPC | Params | Result |
+|---|---|---|
+| `connect.status` | `{}` | `ConnectStatus` |
+| `connect.signin_start` | `{provider:"github"}`, `{provider:"google"}` or `{provider:"email",email}` | provider plus GitHub `verification_uri,user_code,interval,expires_in`, Google `client_id`, or just the email provider |
+| `connect.signin_poll` | GitHub `{}`, Google `{credential}` (ID token), email `{code}` | `{pending:true,interval}` in seconds or `{pending:false,status:ConnectStatus}` |
+| `connect.machines` | `{}` | `ConnectMachine[]` |
+| `connect.admit` | `{key,code}`, `code` as typed from the new computer's screen | `ConnectStatus`; a code that is not that key's fingerprint is refused before the registry is asked |
+| `connect.revoke` | `{key}` | `ConnectStatus` after unlink and renewal of the sealed sync and environment sessions |
+| `connect.port_forward` | `{key,port}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<id>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
+| `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
+
+`ConnectStatus` carries `signed_in`, `bound`, nullable `person` and `machine`, `pending` machine rows for an
+approver, and `online_count` including this computer. While waiting for admission, refresh status every two
+seconds. Signing in and becoming active are separate steps. The desktop sends `connect://status` on background
+refreshes. Each `ConnectMachine` carries `key,name,this,fingerprint,online,state,transport,os,providers,rtt_ms`,
+except that another computer's pending row has no `fingerprint`: its code is read off that computer.
+State is Active, Pending or Revoked. Transport is Direct P2P or Relay when known. The fleet call probes online
+computers over the sealed channel for OS, providers and round-trip time in milliseconds. Unknown measurements
+are null and unknown providers are an empty list.
+
+Both preview and handoff require current admission and circle membership on each end. A preview stream asks the
+serving computer for bytes every 10 ms while either side sends, and five times less often each quiet round down to
+once a second; the browser's next bytes wake it at once. Handoff copies a
+continuable snapshot of the title, agent and user/assistant text to a new local thread, keeping the source.
+Retries of the same snapshot reuse the destination. Up to 10,000 source rows and 8 MiB of serialized transcript
+are supported. Provider sessions, tool records, worktree files and git changes stay on the source.
+
+## Portable ids (UUIDv7, pilot_uid, known devices)
+
+Frozen shapes. The room tables below are the schema 55 contract.
+
+**UUIDv7** (`sequence_core::ids`). `UuidV7` is 16 bytes, RFC 9562 layout: 48-bit Unix milliseconds, version nibble 7, variant bits `10`. `new_id`, `UuidV7::now_v7` and `Ids::new_id` mint a monotonic one. `to_hyphenated` is 36 lowercase characters (`8-4-4-4-12`). `compact_hex` is 32 lowercase hex digits. `UuidV7::parse` accepts either form. `parse_v7` and `is_valid_uuid_v7` also require version 7 and variant `10xx`. `is_valid_uuid` checks the hyphenated layout and hex digits only. Serde writes `UuidV7` as the hyphenated string and reads it with `parse` (a hyphenated UUID that is not version 7 still deserializes). `RoomId`, `PilotId`, `ArtifactId` and `DeviceId` are transparent strings: `new` stores `to_hyphenated`, and `parse` accepts hyphenated or compact hex and stores the hyphenated form. `Ids::room`, `pilot`, `artifact` and `device` mint those. `deterministic_v7(ts_ms, namespace, key)` and `deterministic_uuid(namespace, key)` are the stable derivations. `legacy_thread_room_id(thread_id, created_at_ms)` and `legacy_pilot_id(handle_or_id)` wrap those. Migrate does not call `legacy_pilot_id`.
+
+```jsonc
+// UuidV7, RoomId, PilotId, ArtifactId, DeviceId on the wire: one hyphenated string
+"018f6b3a-7c2e-7b1a-8d4e-0a1b2c3d4e5f"
+```
+
+**`pilot_uid`.** Optional field on the `Teammate` profile JSON ("AI teammates and routines"). Hyphenated UUIDv7. Omitted when absent. `teammates::validate` mints `PilotId::new()` for a new profile and, on edit, keeps the stored value, malformed included. `ensure_pilot_uid` keeps a value `is_valid_uuid_v7` accepts and replaces anything else with `PilotId::new()`. Store open does not call it, and schema migration does not backfill old rows. The memory op log's portable id for a Pilot (`sync_uids` legacy pilot kind, `oplog::uid_of`) is that value's 32-character compact hex only when the Pilot has no `sync_uids` row yet and the profile JSON parses as UUIDv7. A row already stored is kept. A profile with no valid `pilot_uid` gets `legacy_pilot_id(id)`'s compact hex. A `.nova-team.json` export drops the field (`teamfile` `Carry::Out`). Message uids stay `lower(hex(randomblob(16)))`.
+
+**Known devices** (`sequence_core::sandboxes`). One JSON list in `app_kv` at `devices.known` (`KNOWN_DEVICES_KEY`). No table.
+
+```jsonc
+// KnownDevice[]
+[{ "key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "name": "Studio Mac" }]
+```
+
+`name` defaults to `""` when absent. `Store::known_devices` reads the list, or `[]` when the key is missing or the JSON does not parse. `record_known_device(key, name)` trims both, refuses an empty key, updates `name` on a matching key only when the new name is non-empty, and otherwise appends. `remove_known_device(key)` drops an exact key match and returns whether a row went. Both writes emit `sandboxes://changed` (`Change::Sandboxes`). `sandboxes_list` shows each non-empty key as a device sandbox whose id is `device:` plus the key and whose display name is `name`, or the key when `name` is empty. A Pilot `device` (`{ key, name }`, key 64 lowercase hex) is unioned into that same list. `KnownDevice.key` is not a `DeviceId` and is not checked as UUIDv7.
+
+**Rooms (schema 55, stage tabs 56).** `sequence_core::store::SCHEMA_VERSION` is **56**. `store::migrate` runs `rooms::SCHEMA_V55` and `rooms::backfill_conn` when `user_version` is below 55, and `rooms::stage_tabs_v56` when it is below 56. Every open runs `rooms::TRIGGERS_V55` and then `rooms::ensure_v55_side`. When `room_members`, `room_events`, `room_summary`, `idx_room_events_room_seq`, `rooms_updated`, every summary trigger, and a `room_summary` row for every `rooms` row are already present, that step only reads and does not take a write lock. Otherwise it creates the side tables with `CREATE TABLE IF NOT EXISTS`, installs their triggers, and inserts a `room_summary` row for every `rooms` row that lacks one. A store already stamped 55 gains those tables on the next open. `rooms` is not dropped or rebuilt. `room_stage_tabs` is rebuilt once, at 56 (below).
+
+The key is `rooms.room_uid` (hyphenated UUIDv7). `rooms.thread_id` is the legacy `threads.id`. There is no `room_id`, `legacy_thread_id` or `legacy_peer_chat_id` column. Title, project, branch and archive stay on `threads`. `room_stage_tabs.tab_key` is the tab key. It is not `tab_id`.
+
+```sql
+CREATE TABLE IF NOT EXISTS rooms(
+  room_uid TEXT PRIMARY KEY,
+  thread_id INTEGER UNIQUE REFERENCES threads(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  host_device_id TEXT,
+  origin_device_id TEXT,
+  settled_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rooms_kind ON rooms(kind, updated_at DESC);
+CREATE INDEX IF NOT EXISTS rooms_settled ON rooms(settled_at) WHERE settled_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rooms_updated ON rooms(updated_at DESC, room_uid);
+CREATE TABLE IF NOT EXISTS room_stage_tabs(
+  room_uid TEXT NOT NULL REFERENCES rooms(room_uid) ON DELETE CASCADE,
+  tab_key TEXT NOT NULL,
+  tab_kind TEXT NOT NULL CHECK(tab_kind IN ('changes','files','terminal','browser','preview','plan','side_chat','traces','artifact')),
+  artifact_id TEXT,
+  title TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(room_uid, tab_key)
+);
+CREATE TABLE IF NOT EXISTS room_members(
+  room_uid TEXT NOT NULL REFERENCES rooms(room_uid) ON DELETE CASCADE,
+  member_kind TEXT NOT NULL CHECK(member_kind IN ('person','pilot','agent')),
+  member_id TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN ('owner','member','guest')),
+  added_by TEXT,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY(room_uid, member_kind, member_id)
+);
+CREATE TABLE IF NOT EXISTS room_events(
+  event_id TEXT PRIMARY KEY,
+  room_uid TEXT NOT NULL REFERENCES rooms(room_uid) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  author_kind TEXT NOT NULL,
+  author_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE(room_uid, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_room_events_room_seq ON room_events(room_uid, seq);
+CREATE TABLE IF NOT EXISTS room_summary(
+  room_uid TEXT PRIMARY KEY REFERENCES rooms(room_uid) ON DELETE CASCADE,
+  state TEXT NOT NULL DEFAULT 'idle',
+  last_preview TEXT NOT NULL DEFAULT '',
+  unread_count INTEGER NOT NULL DEFAULT 0,
+  waiting_count INTEGER NOT NULL DEFAULT 0,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  active_pilot_id TEXT,
+  diff_added INTEGER NOT NULL DEFAULT 0,
+  diff_removed INTEGER NOT NULL DEFAULT 0,
+  pr_number INTEGER,
+  pr_state TEXT,
+  subagent_count INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+```
+
+`RoomKind` is `code_thread`, `channel`, `pilot_dm`, `person_dm`.
+
+**Stage tabs (schema 56).** `rooms::STAGE_TABS_V56` is the table above. `tab_kind` is one of `rooms::STAGE_TAB_KINDS`
+(`changes`, `files`, `terminal`, `browser`, `preview`, `plan`, `side_chat`, `traces`, `artifact`); the check refuses
+anything else, so `save_room_stage_tabs` with another kind is an error and the tabs stored before stay. `artifact_id` is
+the artifact an `artifact` tab shows: `rooms::stage_artifact_id(room_uid, key)`, a hyphenated UUIDv7 derived from
+`deterministic_uuid("artifact", room_uid + "\n" + key)`, so the same room and artifact key give the same id on every
+computer. `room_uid` is the room of the thread that holds the artifact: a `tab_key` of `<thread id>:<key>` (a
+sub-thread's page shown beside its parent) is keyed by that thread's room, any other `tab_key` by the tab's own room.
+`save_room_stage_tabs` keeps a given `artifact_id` and derives one for an `artifact` tab saved without; other kinds
+store null. `StageTabRecord` JSON gains `artifact_id` (omitted when null).
+
+```jsonc
+// StageTabRecord
+{ "tab_key": "plan", "tab_kind": "artifact", "artifact_id": "0190f3c2-5b1d-7e4a-9c3b-2d1e0f9a8b7c",
+  "title": "Plan", "position": 0, "active": true }
+```
+
+Upgrade from 55 (`rooms::stage_tabs_v56`): the old table is renamed, the new one made, every row copied with its key,
+title, position and active flag, a `tab_kind` outside the list (an older build's `page` or `html`) stored as
+`artifact`, then each `artifact` row given its derived `artifact_id`. A table that already has `artifact_id` is left as
+it is. Test: `rooms::tests::a_v55_store_upgrades_stage_tabs_to_v56`.
+
+`seq_shell::stage::StageController<T>` owns a room's open tabs in the app: their order, the one in front, `open`
+(a tab whose `artifact_id`, else whose `tab_key`, is already open comes forward with the new contents; anything else is
+added at the end), `focus`, `close` (the front tab closing hands the front to the tab now at its place, else the last;
+any other close keeps the front tab in front), `reorder` (the front tab stays in front), and `save` / `load` over
+`room_stage_tabs` (rows in tab order with `position` 0.., `active` on the front tab; a tab of a kind outside
+`STAGE_TAB_KINDS`, such as a pull request, stays in memory and is not written; on load a row whose artifact is gone is
+left out and, with no row in front, the last tab is). `stage::artifact_id(store, thread, key)` is the id
+`room://open_artifact` carries. A conversation's Page tabs and the v2 Tools split each keep one; a conversation's view
+loads its room's tabs when it is made and saves them on every change. Backfill of `rooms` from `threads` is unchanged: `room_uid` is `legacy_thread_room_id(thread_id, created_at)`.
+
+`threads_rooms_au` still copies `channel`, `settled_at` and `updated_at` onto `rooms`. `threads_rooms_ad` still deletes the room for a deleted thread. Deleting a room cascades `room_stage_tabs`, `room_members`, `room_events` and `room_summary`.
+
+Inserting a room inserts one `room_summary` row computed from its thread. A message, approval, artifact or thread write that happens before that row exists does not invent one: an import writes its lines first, and the room insert computes the summary from them. After the row exists, triggers keep it current:
+
+- `state` is `settled` when `threads.settled_at` is set, otherwise `threads.status`, otherwise `idle`.
+- `last_preview` is the newest `kind='text'` body, cut to 140 characters. A body `{"type":"text","delta":"..."}` contributes the delta.
+- `unread_count` counts `text` rows with `id` above `thread_seen.last_seen_id` (0 when the thread has no seen row). It skips the person's own words (`role='user'` and author null or `me`). It also skips a row that continues the previous unread `text` from the same non-user author with no `exit` between them. A `thread_seen` write recomputes the count. An imported session is marked seen, so the count stays 0 once the room exists.
+- `waiting_count` is how many `held_approvals` for the thread have `state='pending'`.
+- `failed_count` is 1 when `threads.status` is `failed`, otherwise 0.
+- `active_pilot_id` is the newest `kind='teammate'` message's `pilot_uid`, or its `id` when `pilot_uid` is absent.
+- `diff_added` and `diff_removed` are the sums of `artifacts.added` and `artifacts.removed` for the thread.
+- `pr_number` is the integer after `/pull/` in `threads.pr`, or the whole value when that value is digits. `pr_state` is `threads.pr_state`, and a blank is stored as null.
+- `subagent_count` is how many `threads` rows have this room's `thread_id` as `parent_id`.
+
+`summary.updated_at` moves on those writes. `list_room_summaries` orders by `rooms.updated_at` (the activity `threads_rooms_au` copies), then `room_uid`.
+
+`Store::list_room_summaries` is one `SELECT` of `rooms AS r INDEXED BY rooms_updated JOIN room_summary`. It does not write and it does not query per room. `Store::backfill_room_summaries` inserts rows only for rooms that lack one. `Store::add_room_member` trims ids, refuses an empty id or a kind other than `person`, `pilot` or `agent`, and replaces the role on conflict. `Store::append_room_event` assigns the next `seq` for that room in one transaction. `Store::append_room_event_once` does that only when no event in the room already has `payload_json.message_id` equal to the given text id. The payload must be JSON and its `message_id` string must be that same id. A repeat returns no new row. `Store::room_member_role(room_uid, member_kind, member_id)` reads the primary key. It returns `None` for a blank id, a kind other than those three, a missing row, or a stored role outside `owner`, `member` and `guest`. `None` denies. `allows_room_write` is false for `None` and for `Guest`, and true for `Owner` and `Member`.
+
+An owner send and an invite write that log. `Store::log_owner_thread_message(thread_id, text)` resolves the thread's room with `resolve_or_create_room` and inserts one `room_events` row: `kind` `message`, `author_kind` `person`, `author_id` the message author or `me` when the author is blank. `payload_json` is `{"message_id","text"}` and `message_id` is that `messages.id` as text. The same id again inserts nothing. A missing thread, a blank text, or no matching `role='user'` `kind='text'` row inserts nothing. `share_human_message` calls this before it forwards the line. `Store::log_chat_invite(chat_id, member_id, name, invited_by)` resolves the room and inserts one `room_members` row (`person`, `guest`, `added_by` the inviter) and one `room_events` row (`kind` `invite`). A chat id `n<thread id>` whose thread exists uses that thread's room. Every other id uses `peer_chat_room_uid` (`deterministic_uuid("peer-chat", chat_id)`), `thread_id` null, `kind` `channel`. The invite's `message_id` is `invite:` plus the member id. The same invite again inserts nothing. `invite_chat_person` and `invite_to_chat` call this. Accepting the invite (`answer_chat_invite`) sets that row's role to `member` and does not add an event or a second member. `Store::room_events` returns one room's events in `seq` order. `Store::room_member_rows` returns its members ordered by kind, then id.
+
+A Pilot added to a chat writes that log too. `Store::add_chat_teammate(chat_id, teammate_id, by)` adds the teammate as an agent member `mate:<id>` (origin added by `by`) and calls `Store::log_pilot_join(chat_id, member_id, name, by)`, which resolves the room as `log_chat_invite` does and inserts one `room_members` row (`pilot`, `member`, `added_by` `by`) and one `room_events` row: `kind` `join`, `author_kind` `person`, `author_id` `by`, `payload_json` `{"message_id","member_id","name"}` with `message_id` `join:` plus the member id. The same join again inserts nothing; a teammate the store does not hold adds nothing. `Api::chat_add_teammate` calls it; the v2 room's Add person or Pilot does.
+
+A friend's delivered line writes that log too. `Store::log_peer_chat_message(chat_id, host_seq, from, text)` resolves the chat's room the way `log_chat_invite` does (`n<thread id>` uses the thread's room, any other id the peer-chat room) and inserts one `room_events` row: `kind` `message`, `author_kind` `person`, `author_id` `from` (the sender's roster person id). `payload_json` is `{"message_id","host_seq","text"}` and `message_id` is `peer:` plus the host sequence. The same id again inserts nothing. A blank text inserts nothing; a blank chat or sender is an error. The peer pump's notification sink (`peer_notice_sink`) calls it for every person-to-person line it notifies about, so a line this machine sent itself, and a side-thread line, write nothing here.
+
+A Pilot's finished reply writes that log too. `Store::log_pilot_reply(thread_id)` takes the thread's newest `role='agent'` `kind='text'` row newer than its newest `role='user'` `kind='text'` row, and the words `last_answer` reads for it, and inserts one `room_events` row in the thread's room: `kind` `message`, `author_kind` `pilot`, `author_id` the row's `author` (a Pilot kept in a room, `mate:<id>`) or else the thread's `agent`. `payload_json` is `{"message_id","text"}` and `message_id` is `reply:` plus that row's `messages.id`; a fold keeps a reply's newest row, so a replayed turn end, a second call or a reopened store inserts nothing. No agent words since the prompt, or only blanks, insert nothing (never the turn before). The store calls it where a turn ends: a run's `done` or `exit` (`record_event`, `record_run_event_id`), a kept Pilot's `done` (`keep_event_by`) and a remote task's receipt (`finish_remote_task`, `finish_late_remote_task`). A line a Pilot posts with its thread tool (`tool_thread_post`, `role='assistant'`) is logged the same way under that Pilot, keyed by its own row. A failed log write is printed and the turn goes on.
+
+`Store::import_peer_chat(chat_id, members)` inserts that peer-chat room when it is missing and upserts each member. A second call adds no room and no member. `PeerDb::import_into_rooms` reads every `peers.db` `chats` row and calls it, and returns how many rooms that call inserted. A second call returns 0. `Store::open` does not call it; the app's peer pump (`spawn_pump`) calls it once when it starts, under the peers lock and then the store lock, so every saved chat is a room by the time the pump runs. A store that cannot be locked skips the import until the next start. A saved roster that is not JSON still gets the room and no members. A person with role `owner` is `owner`. `admin` and `member` are `member`. Any other person role is `guest`. An agent whose id starts with `mate:` or `tm:` is a `pilot`. Any other `kind` `agent` is an `agent`. Both are role `member`. Any other agent kind is skipped.
+
+`Store::open`, `Store::open_read_only` and `Store::memory_db` set `auto_thread_backfill` false. `open` and `memory_db` persist that through `set_auto_thread_backfill` before any import, as `app_kv` `sync.auto_thread_backfill` (`"1"` on, anything else including a missing key off). `thread_pending_with` does not scan local threads into `mem_ops` while the flag is false. `set_auto_thread_backfill(true)` turns the scan back on.
+
+```jsonc
+// RoomSummaryRow (sequence_core::rooms). thread_id is present and null when the room has no thread.
+// host_device_id, origin_device_id, settled_at, active_pilot_id, pr_number and pr_state are omitted when null.
+// kind is RoomKind (snake_case). updated_at is rooms.updated_at. summary_updated_at is room_summary.updated_at.
+{ "room_uid": "018f6b3a-7c2e-7b1a-8d4e-0a1b2c3d4e5f", "thread_id": 12, "kind": "code_thread",
+  "created_at": 1792600000000, "updated_at": 1792600001000, "state": "idle",
+  "last_preview": "Hello room", "unread_count": 1, "waiting_count": 0, "failed_count": 0,
+  "active_pilot_id": "018f6b3a-7c2e-7b1a-8d4e-0a1b2c3d4e5f", "diff_added": 3, "diff_removed": 1,
+  "pr_number": 42, "pr_state": "open", "subagent_count": 0, "summary_updated_at": 1792600001000 }
+// RoomRole is owner, member or guest. A member row's role is that string.
+{ "room_uid": "018f6b3a-7c2e-7b1a-8d4e-0a1b2c3d4e5f", "member_kind": "person", "member_id": "ana",
+  "role": "guest", "added_by": "me", "added_at": 1792600001000 }
+// RoomEventRecord. payload_json is a string. message_id is text so a retry finds the same row.
+{ "event_id": "018f6b3a-7c2e-7b1a-8d4e-0a1b2c3d4e5f", "room_uid": "018f6b3a-7c2e-7b1a-8d4e-0a1b2c3d4e5f",
+  "seq": 1, "author_kind": "person", "author_id": "me", "kind": "message",
+  "payload_json": "{\"message_id\":\"42\",\"text\":\"hello\"}", "created_at": 1792600001000 }
+```
+
+**`SignedPilotEnvelope`, `PilotEnvelope` and presence** (`seq_peer::pilot`, re-exported from `seq_peer`). A remote Pilot or Machine run rides as an optional typed `pilot_envelope` field on `Frame::Chat` (device-circle `MessageKind::Prompt` frames only; refused with `Refusal::BadPilotEnvelope` on the host and dropped with `MemberEvent::Dropped` on members for any other kind or failed check) and is propagated onto `PeerPrompt.pilot_envelope` by `prompt::route_mentions` only after `verify_for` succeeds for the local machine's key. `Frame::Chat::run` (`Option<RunSettings>`) remains unconditionally refused (`Refusal::HostSettings`).
+
+`SignedPilotEnvelope` signs `b"seq-peer/v1/pilot-envelope\n" || body.as_bytes()` with strict ed25519 (`ed25519_dalek::VerifyingKey::verify_strict` via `seq_peer::id::verify`) before JSON deserialization (`v == 1`, `body.len() <= 65536`, `sig` 128 lowercase hex chars, duplicate JSON object keys rejected). `signer` must equal the outer `SignedEnvelope.key`. Inside `body`, `chat_id` must match `env.chat_id`, `message_id` must match `env.id`, and `target_key` must match the executing machine's `KeyId` (and every mentioned chat agent must run on `target_key`). `PilotRoute` is `snake_case` (`pilot`, `machine`): `pilot` requires a canonical lowercase 36-char RFC 9562 UUIDv7 `pilot_id`; `machine` requires `pilot_id` to be absent. `name` is 1..=80 chars with no control or Unicode tag chars (`U+E0000..=U+E007F`); `provider` and `model` are non-empty; `instructions <= 32768` bytes; `memory_slice <= 64` entries with non-empty bodies `<= 4096` bytes; `skills <= 32`; `allowed_tools <= 64`; `origin_thread_uid` is a frame id (`device_id_ok`); `origin_title` is one plain line of at most 200 chars; no text field may contain Unicode tag chars. `mode` is `sequence_core::approval::Mode` (`ask`, `edits`, `auto`, `skip`). Optional fields and empty `skills` / `memory_slice` / `capabilities` / `active_runs` are omitted. `RunPresenceStatus` is `snake_case`: `working`, `needs_you`, `failed`, `idle`.
+
+```jsonc
+// SignedPilotEnvelope on Frame::Chat::pilot_envelope and PeerPrompt::pilot_envelope (omitted when None).
+{ "v": 1,
+  "signer": "<64 lowercase hex ed25519 KeyId>",
+  "sig": "<128 lowercase hex strict ed25519 sig over \"seq-peer/v1/pilot-envelope\\n\" || body>",
+  "body": "<exact UTF-8 JSON string of PilotEnvelope>" }
+// PilotEnvelope (serialized inside SignedPilotEnvelope.body).
+{ "chat_id": "chat-1", "message_id": "m-1", "target_key": "<64 lowercase hex ed25519 KeyId>",
+  "route": "pilot", "pilot_id": "0193a8b2-0000-7000-8000-000000000001",
+  "name": "Scout", "instructions": "Be brief.", "provider": "claude",
+  "model": "claude-sonnet-4-6", "effort": "high", "mode": "auto",
+  "allowed_tools": ["Read", "Bash"], "skills": ["review"],
+  "memory_slice": [{ "scope": "project", "key": "tone", "body": "direct" }],
+  "origin_thread": 42, "origin_thread_uid": "ab12-t1", "origin_title": "Fix the site",
+  "work_folder": "/tmp/nova" }
+// MemorySliceEntry is scope, key, body only (all non-empty; no secrets).
+// PresenceEvent. capabilities is Vec<String> (opaque tokens). It is not MachineCapabilities.
+{ "device_id": "01234567-89ab-7cde-8f01-23456789abce",
+  "capabilities": ["claude", "ram:8192"],
+  "active_runs": [{ "pilot_id": "01234567-89ab-7cde-8f01-23456789abcd",
+                    "room_id": "01234567-89ab-7cde-8f01-23456789abcf",
+                    "status": "needs_you", "step": "awaiting approval" }] }
+```
+
+The object above is a valid `PresenceEvent`. The heartbeat `Machine::broadcast_presence` sends is narrower. `note_live_pilot(pilot_id, room_id, step)` keeps one `LiveRunPresence` with `status` `working` when a probe event with that run passes `validate`, and drops the run when it would not. `device_id` on the send is `presence_device_id`, the machine's peer key as hex, not a UUIDv7. `capabilities` on that send says what this computer runs, as tokens (`devices::capability_tokens`): `os:<os>`, `arch:<arch>`, `ram:<free MiB>`, `provider:<id>` for each provider of the agents it offers in a link's chat (`set_device_agents`), `acp:<id>` for those that start over ACP, and `repo:<folder name>` for its work folder (a name, never a path); empty until it offers agents. A heartbeat goes to linked computers that are online, when what it carries changed and at least every 30 s while it has capabilities. `encode_wire` is UTF-8 JSON after `validate`. Each linked device key gets those bytes on the presence channel. A send that fails for any peer leaves `presence_dirty` set. `recv_presence` stores `active_runs` under the sender's `device_id`, and only from a linked computer about itself: the sealed sender's key must be a device key here and equal `device_id` (hex), else the heartbeat is dropped; a link that ends forgets what it said. `live_runs_of(device_id)` returns that list, or an empty list when that device has not been heard. `RunPresenceStatus` is `working`, `needs_you`, `failed`, `idle`. A noted Pilot run follows its run: `needs_you` while an approval of it waits, `working` once none waits, and `idle` (or `failed`, when its outcome failed or its answer was refused) when it ends. An ended run is sent once and then dropped from the list, and the list is held to `MAX_PRESENCE_ACTIVE_RUNS` (ended runs go first, then the oldest).
+
+`route_to_target(caps, provider)` (`seq_shell::peers::devices`) refuses before a send. `AutoRouteError::EmptyProvider` is `no required provider specified`. `UnknownCapabilities` is `capabilities for this computer are unknown; refusing to send {provider}` when `MachineCapabilities::is_advertised` is false. `NoCapableMachine` is `no online computer has the required CLI ({provider}) installed` when neither `installed_providers` nor `acp_agents` has that name, compared case-insensitively. A heartbeat with capability tokens from a linked computer about itself is stored in `peer_capabilities` (`capabilities_of_tokens`, `advertised: true`); one with none leaves what is stored, and a link that ends forgets it. `device_ask_routed` calls `route_to_target` only when that computer's snapshot is in `peer_capabilities`, for the provider picked, else the provider of the agent asked (never an agent id); `NoCapableMachine` reads `{computer} does not run {provider}.` `select_target_machine` returns `NoCapableMachine` when no online candidate passes `has_provider`. `Machine::auto_route(req)` calls it with this computer (`key` `"local"`, its own capabilities, `active_slots` its runs now) and each still-linked computer whose heartbeat said what it runs (`key` its hex, online when connected now, `active_slots` its `working` and `needs_you` Pilot runs); a computer that never told is not a candidate. A Pilot placed Auto calls it on every turn (`auto_place`, see Sandboxes); `auto_route(req)` is `auto_route_with(req, local_capabilities())`. `Machine::live_runs_of_pilot(pilot_id)` lists `(device_id, LiveRunPresence)` for that Pilot: this computer's own runs under its own `presence_device_id`, then what linked computers said. `capabilities` on `PresenceEvent` stays `Vec<String>`. It is not a `MachineCapabilities` value.
+
+## Electron transport
+
+The desktop parent starts seq-bridge and supplies a fresh 32-byte random value encoded as hex over stdin.
+The first stdout line is an ephemeral IPv4 loopback port. Only one WebSocket upgrade at / is accepted.
+It requires the matching Authorization bearer value and no Origin header. The parent holds both pipes
+open and terminates the process on window close. Neither the renderer nor a preview receives the value.
+
+The parent sends JSON-RPC 2.0 requests with a numeric id, a method and an object of params. A reply
+carries the same id and either result or an error with code -32000 and message. Live notifications
+have method event and params containing topic and payload. The transport adapts existing shell commands
+in crates/seq-bridge/src/rpc.rs. The answer method requires
+both the thread and the pending request id. Only a reply with validated answers can complete a vendor
+question affirmatively. Declining uses deny. Previews and folder selection are separate Electron IPC calls.
+
+The desktop contract is the `DesktopRpc` map in `desktop/src/api.ts`. Its entries pair the
+parameter object with the response type. The bridge test checks the names against the Rust dispatchers.
+Methods named after shell functions use their Rust parameter names. Existing desktop operations such as `detail`
+use a string `thread` while shell operations take numeric `thread_id`.
+
+- `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
+  preference and key bindings. Model defaults and per-thread permissions use the engine's own validated setters.
+- `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
+  its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
+  `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.
+- `prs({refresh?})` is `v2_github_snapshot`. `refresh: true` runs `v2_github_forget` first, so Git and `gh`'s sign-in
+  are asked again.
+- `accounts://connect` and `connectors://sign_in` carry an id and progress step. A code login takes a matching
+  provider on submit or cancel. `answer` binds each decision to the pending id and thread. Vendor replies require
+  validated fields. A once-only card cannot grant an ongoing permission.
+- `chat_members({chat_id})` returns joined members. `chat_invites({chat_id})` returns pending invitations, or
+  all pending invitations when the id is omitted. `chat_add_teammate({chat_id,teammate_id})` returns the added
+  Pilot member or null for a missing Pilot. `chats://members` and `chats://invites` identify the changed chat by
+  `chat_id`. These calls take the full chat id including the leading `n` for thread-backed channels.
+- `branch` reads the selected worktree or project and returns null for detached or missing HEAD.
+  `turnChanges` groups edit targets by prompt message id. Counts come from steps. Missing counts for the latest
+  turn can use the matching current Git diffstat, marked `source: "worktree"`. Unrelated dirty paths are excluded.
+  `artifacts` lists the latest outputs across threads or one thread's page. `artifact({id})` reopens the content.
+- `terminal.open` takes a unique id, cols, rows and a stored project or thread. A thread's worktree wins.
+  `terminal.write` takes id and UTF-8 data. `terminal.resize` takes id, cols and rows. Each dimension is 1 to 1000.
+  The client subscribes before opening, processes VT control sequences and replies to cursor queries.
+  `terminal://data` streams id and data. `terminal://exit` identifies the ended session. `terminal.close` takes
+  the id. Losing the authenticated socket or parent pipe closes all sessions. On Windows each shell runs in its own
+  kill-on-close job: closing its session or ending the bridge ends everything it started, detached processes
+  included. A shell that cannot be put in its job is ended and the open fails.

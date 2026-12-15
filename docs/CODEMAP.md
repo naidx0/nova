@@ -10,14 +10,14 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 |---|---|
 | `.cargo/` | cargo configuration for the workspace |
 | `.claude/` | Claude Code skills for this repo (procedures for verification, UI parity, Rust workflow and the rest) and the nine factory agent profiles in agents/ |
-| `.config/` | cargo-nextest settings for the root workspace (no retries; timing tests run alone); native/.config/ is the native workspace's |
+| `.config/` | cargo-nextest settings for the root workspace (no retries; timing tests run alone) |
 | `.github/` | CI and release workflows |
 | `app/` | retired Tauri shell: only the app/ui npm manifest stubs remain (hosted-Pages install compat, #387) |
-| `assets/` | icons and brand marks shared by the native app (native/kit embeds them with include_bytes) |
+| `assets/` | icons and brand marks shared by the desktop app |
 | `crates/` | the Rust workspace members, one folder per crate |
 | `deploy/` | deployable services that are not the app: the hosted member relay Worker (`deploy/member-relay`), and the mailbox Worker template a person deploys to their own Cloudflare account (`deploy/mailbox`); nothing here is deployed without the owner |
+| `desktop/` | Electron parent, isolated preload, React screens and the desktop launch tests |
 | `docs/` | plans, the core contract, research, handoffs and the ledger; start at docs/INDEX.md |
-| `native/` | Sequence Nova, the GPUI native app: its own cargo workspace (app, data, kit, scenes, shell, surfaces, tools) over core and seq-shell |
 | `scripts/` | verification, benchmark, packaging and installer scripts (Node, PowerShell, sh) |
 | `site-nova/` | the Nova site and its /app/ web demo, built from the app UI source |
 | `site/` | the marketing site (trysequence.app), Vite and React |
@@ -31,6 +31,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/` | sequence-core: events, runner, approvals, store, memory, context, groups; pure Rust, no Tauri |
 | `crates/daemon/` | seqd, the headless sidecar: run, mcp, mcp-approve, brief, connector-run, gate-hook, ticket, JSON subcommands |
 | `crates/seq-accounts/` | accounts per provider with isolated config homes, thread pins and sign-in status |
+| `crates/seq-bridge/` | Private loopback JSON-RPC server and event stream for the desktop parent |
 | `crates/seq-clis/` | agent CLI detection, latest versions, updates with rollback and pin |
 | `crates/seq-corpus-net/` | the sealed corpus channel between computers: per-key access grants (all or named ACL tags), budget-capped search answers merged across hosts, paged document reads |
 | `crates/seq-guards/` | tests that scan the tree for repo rules (no middle dot, no token reads, ToS lint, no network in seqd); no dependencies |
@@ -41,7 +42,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/` | peer group chats: signed envelopes, roles, sealing, codes, friends, transports (WebSocket, iroh) |
 | `crates/seq-providers/` | provider sessions for agent CLIs: Claude stream-json, Codex app-server, Pi RPC and ACP drivers, failover, model discovery |
 | `crates/seq-relay/` | seq-relay, the self-hostable WebSocket relay for peer chats; stores nothing |
-| `crates/seq-shell/` | the app's logic behind its windows: the Api the Tauri and GPUI shells call, their Events, the runtime; no Tauri |
+| `crates/seq-shell/` | desktop engine API, events and runtime used by the Rust bridge |
 | `crates/seq-sync/` | device sync of the memory op log between a person's computers: version vectors, signed chain heads, batches over the circle's sync channel; no network code of its own |
 | `crates/seq-usage/` | usage and limits from the CLIs' own logs: incremental ingest, 5 h blocks, pricing, rollups, habits |
 | `crates/seq-vault/` | this machine's own secrets in the OS credential store, never a file |
@@ -63,7 +64,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/canvas.rs` | the Canvas: one surface per project holding notes, files, images, apps and artifacts in the person's order |
 | `crates/core/src/changes.rs` | the store's change hook: what changed for the chat screens and the event a shell emits for it |
 | `crates/core/src/chatapi.rs` | the chat back ends as JSON commands (`seqd chat`): one name and argument object in, JSON or `{ code, message }` out |
-| `crates/core/src/chatinvites.rs` | invites into a chat: an invited person is not a member until they accept |
+| `crates/core/src/chatinvites.rs` | invites into a chat: an invited person is not a chat member until they accept, and the invite writes one room guest and one room event |
 | `crates/core/src/checkpoint.rs` | a coding thread's checkpoints: the folder's files saved at each turn's start under private refs (50 kept), listed and put back |
 | `crates/core/src/compact.rs` | rule-based compaction of the history a fresh vendor session gets |
 | `crates/core/src/connectors.rs` | the person's own MCP servers (connectors): one registry for every agent |
@@ -96,6 +97,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/history_import.rs` | Claude Code's and Codex's past sessions (ticket 836): only their transcript names in their own session folders are listed and read (bounded streams, never a credential file or a link), into a title, a start time and redacted turn text; what is not the documented shape is skipped and reported |
 | `crates/core/src/home.rs` | Home's overview in one read: what runs and finished today, spend, open goals by due date, pilots at work, what waits, newest results |
 | `crates/core/src/homeapi.rs` | the Home and Factory back ends as JSON commands (`seqd home`), over the app store, the factory store and the spend |
+| `crates/core/src/ids.rs` | portable RFC 9562 UUIDv7 generators, parsers, newtypes (RoomId, PilotId, ArtifactId, DeviceId), and RoomKind classification |
 | `crates/core/src/inbox.rs` | durable inbox for handoffs between the agents of one chat |
 | `crates/core/src/ipc.rs` | local IPC between seqd mcp and the process that owns the harness (Unix socket, or TCP plus token on Windows) |
 | `crates/core/src/legacy.rs` | the pre-rename names accepted for one grace release: old command names, JSON keys and scope prefixes mapped to their pilot forms |
@@ -118,6 +120,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/notify.rs` | notifications made from what the store records (a pilot done, a failed run, a question, a mention), routes, quiet hours and the read mark |
 | `crates/core/src/people.rs` | people versus teammates, how far each one reaches, and when a person last reached this machine (applied envelopes, live peer keys) |
 | `crates/core/src/pilot_morning.rs` | the "Takes initiative" Bot card's read: a pilot's newest run that began without a person message, its last reply and the threads it spawned |
+| `crates/core/src/pilot_prompt.rs` | unified deterministic 8-section `<sequence>` system prompt assembler shared by local and remote Pilot turns |
 | `crates/core/src/pilots.rs` | pilots (AI teammates in the redesign): mark, permission, ask-before, sandbox, spend cap, skills, pause, defaults for new ones |
 | `crates/core/src/places.rs` | places: the repo and files each live run touches, decayed; feeds the chat lanes |
 | `crates/core/src/privacy.rs` | privacy settings, setup progress, a zip export of the person's own data, and a reset of every settings document |
@@ -132,6 +135,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/receipt.rs` | a run's receipt from its run log: tool calls by name, connector calls by scope, provider switches, files written |
 | `crates/core/src/refusal.rs` | the tool-boundary refusal kinds in one table: each says what happened naming the refused thing, then what to do next (who can change it, where) |
 | `crates/core/src/resume.rs` | native continuation of a thread's last vendor session instead of replaying history |
+| `crates/core/src/rooms.rs` | canonical Schema v55 rooms registry, triggers, legacy thread backfill, host transfer, stage tabs, the send and invite log, and peer-chat import |
 | `crates/core/src/router.rs` | Auto: which agent, model and effort answer a turn |
 | `crates/core/src/runfolder.rs` | the folder an agent run may use: refuses the data folder and any folder that holds Sequence's own settings, and gives group turns a default folder |
 | `crates/core/src/runlog.rs` | append-only JSONL per thread: user, assistant, tool_call, tool_result and provider_switch, with blobs, redaction, crash recovery, FTS5 search, a linear-scan fallback and continue-by-retrieval |
@@ -156,6 +160,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/store.rs` | SQLite store (WAL): threads, messages, notes, usage, approval rules and the migrations (schema 28) |
 | `crates/core/src/sync.rs` | `Mutex`, `RwLock` and `Condvar` a panic cannot poison, std's API; every crate on core uses them (seq-guards `poison_free_locks`) |
 | `crates/core/src/team.rs` | a lead's team: the side threads it started with delegate, listed, read and messaged |
+| `crates/core/src/team_packs.rs` | built-in token-free starter Team Packs (`engineering`, `founder-gtm`) installable through `.nova-team.json` |
 | `crates/core/src/teamfile.rs` | a team in one file: export Pilots, their channels and paused routines, read a stranger's file, import it in one transaction |
 | `crates/core/src/teamfile_tests.rs` | team file tests: every field placed, every text field scanned, a stop halfway leaves nothing, the round trip is byte for byte |
 | `crates/core/src/teammates.rs` | AI teammate profiles (name, role, colour, head shape, model) that a chat treats like people |
@@ -190,11 +195,25 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 |---|---|
 | `crates/seq-accounts/src/oauth.rs` | browser sign-in: loopback OAuth with PKCE, the OAUTH provider table, key kept in the credential store; `oauth/mcp.rs`, an HTTP connector's MCP authorization |
 
+## crates/seq-bridge/src: modules
+
+| Path | Owns |
+|---|---|
+| `crates/seq-bridge/src/boot.rs` | Profile selection, single instance, store startup and shell services |
+| `crates/seq-bridge/src/connect.rs` | Headless enrollment and the Connect RPCs for sign-in, admissions, fleet, previews and handoff |
+| `crates/seq-bridge/src/engine.rs` | Allowlist of named engine operations and the arguments each takes over IPC |
+| `crates/seq-bridge/src/files.rs` | Scoped project reads, working tree comparison and command execution |
+| `crates/seq-bridge/src/rpc.rs` | Desktop commands translated to the shell API |
+| `crates/seq-bridge/src/terminal.rs` | Terminal PTYs, one owner per socket so a blocked paste never holds up resize or close |
+| `crates/seq-bridge/src/usage_watch.rs` | Watch local usage files and notify the desktop of updated rollups |
+| `crates/seq-bridge/src/views.rs` | Settings, usage meters, machines and search views assembled for the desktop |
+
 ## crates/seq-clis/src: modules
 
 | Path | Owns |
 |---|---|
 | `crates/seq-clis/src/antigravity.rs` | Antigravity's release manifest: target matrix, SHA-512 asset validation, managed install and inspection |
+| `crates/seq-clis/src/capabilities.rs` | cached machine capability snapshot for device-mesh routing: installed CLIs, ACP agents, known repos, OS/arch and free RAM |
 | `crates/seq-clis/src/codex_managed.rs` | Codex's managed fallback release: npm latest version, GitHub checksum manifest, archive layout validation, install and removal |
 | `crates/seq-clis/src/job.rs` | CLI updates as a background job: cached latest versions, per-tool policy, a gate on live runs |
 | `crates/seq-clis/src/managed.rs` | managed CLI install primitives: real-directory checks, size-capped downloads, staging, checksums, locking, atomic activation and rollback |
@@ -217,6 +236,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | Path | Owns |
 |---|---|
 | `crates/seq-idd/src/claims.rs` | Google sign-in for the registry: checks a Google ID token (RS256, iss/aud/exp/verified email) against the JWKS over curl, one refetch a minute |
+| `crates/seq-idd/src/github.rs` | GitHub device and OAuth grant exchange and verified primary email |
 | `crates/seq-idd/src/mail.rs` | how codes reach an inbox: `sendmail -t` (the self-hoster's MTA, no provider account) and a log mailer for development |
 | `crates/seq-idd/src/server.rs` | the HTTP surface: one JSON call per connection, Bearer sessions, 400/401/404 statuses, sequential requests so the store needs no lock |
 
@@ -253,11 +273,13 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/src/local_relay_ca.rs` | the `local-relay-ca` feature's release gate: a debug build may trust a run's own relay root (examples/local_relay), never a release one |
 | `crates/seq-peer/src/mailbox.rs` | a person's own mailbox (protocol `seq-mailbox/1`, Worker in deploy/mailbox): the signed allow list, sealed drops, pickup signatures and the socket's messages |
 | `crates/seq-peer/src/member.rs` | a member's machine: talks to the host, keeps an outbox, applies the host's log, runs its own agents |
+| `crates/seq-peer/src/pilot.rs` | wire types for portable remote Pilots and live presence (`PilotEnvelope`, `PresenceEvent`, `MemorySliceEntry`) |
 | `crates/seq-peer/src/policy.rs` | inbound policy: what a machine does with a peer's request before any agent sees it |
 | `crates/seq-peer/src/portmap.rs` | NAT-PMP and PCP port mapping for the iroh transport (off unless the person turns it on) |
 | `crates/seq-peer/src/prompt.rs` | the one place a peer's message becomes a prompt for a local agent |
 | `crates/seq-peer/src/provider.rs` | extension point for agents that live in a cloud subscription rather than on a member's machine |
 | `crates/seq-peer/src/qr.rs` | the QR code of a device code's link (version 3, error correction L, byte mode) so another device can scan it |
+| `crates/seq-peer/src/queue.rs` | durable bounded per-peer outbound ring buffer (append-only JSONL, FIFO flush on reconnect, quarantine on corrupt files) |
 | `crates/seq-peer/src/read.rs` | remote reads of another computer's own memory (MEMORY-SYNC S10): member-signed wants ride the sealed link, replies build only under a signed grant, fail closed |
 | `crates/seq-peer/src/recovery.rs` | the paper recovery key: a code shown once whose key may only add a new computer to the device circle; nothing of it is stored |
 | `crates/seq-peer/src/roster.rs` | members, roles and the rules for changing them |
@@ -267,6 +289,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/src/stream.rs` | streaming one agent run's events to remote members |
 | `crates/seq-peer/src/team.rs` | team workspaces shared between machines |
 | `crates/seq-peer/src/transport.rs` | the Transport trait: opaque signed frames over any carrier that can drop or repeat but not forge |
+| `crates/seq-peer/src/tunnel.rs` | fail-closed length-prefixed loopback preview tunnel framing, `LoopbackGuard` (`127.0.0.1`, ports >= 1024, auth-gated), and live remote coding thread delta envelopes |
 | `crates/seq-peer/src/wire.rs` | the wire: a signed envelope around one frame |
 | `crates/seq-peer/src/workspace.rs` | keeping a shared project's branches honest: each machine publishes its checkout's state |
 | `crates/seq-peer/src/ws.rs` | WebSocket client transport to a seq-relay (feature ws, wss with feature tls) |
@@ -285,6 +308,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-providers/src/failover.rs` | drives one turn and, when the project allows it, moves the thread to another agent at a usage limit |
 | `crates/seq-providers/src/local.rs` | models installed for Ollama and LM Studio: one 2 s GET on the local port, empty with reason not running when closed |
 | `crates/seq-providers/src/models.rs` | model discovery: asks each installed CLI which models it offers |
+| `crates/seq-providers/src/modes.rs` | the permission modes each agent CLI offers, as data: ids in the CLI's own words, the full-auto default, and how a pick reaches the run |
 | `crates/seq-providers/src/ollama_summary.rs` | the corpus's model summarizer over Ollama's generate endpoint: summary and gloss from a local model, none when unavailable so `Or` falls back to the extractive writer |
 | `crates/seq-providers/src/pi.rs` | Pi over `pi --mode rpc`: newline JSON commands, streaming events, model and thinking selection, cancellation and forks |
 | `crates/seq-providers/src/probe.rs` | the provider status probe's common rules after T3's snapshotProbe: 4 s and 10 s limits, SIGTERM then kill, 8 MiB caps, `MISE_OFFLINE`, version only from exit 0 |
@@ -304,7 +328,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 
 | Path | Owns |
 |---|---|
-| `crates/seq-shell/src/account.rs` | the Sequence account client: emailed-code sign-in to a seq-idd registry, machine attestation, session token in the credential store, admit/revoke/status commands |
+| `crates/seq-shell/src/account.rs` | the Sequence account client: GitHub, Google and emailed-code sign-in to a seq-idd registry, machine attestation, session token in the credential store, admit/revoke/status commands |
 | `crates/seq-shell/src/accounts.rs` | Settings > Providers accounts: list, add (CLI sign-in, key, proxy), remove, set the default, the CLI sign-in |
 | `crates/seq-shell/src/agents.rs` | agent settings: how Auto chooses, edits to Auto's table (agent-settings.json), an agent's failover order |
 | `crates/seq-shell/src/alwayson.rs` | Always-on: Start at login through the Run key, a LaunchAgent plist (macOS) or an XDG autostart entry (Linux), and Keep awake holding the power request (Windows; `caffeinate`, `systemd-inhibit`) while a linked computer or a run needs it |
@@ -336,24 +360,24 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/first_run.rs` | first run's back end: the providers found on this computer (arriving picked), the plan when known, and the shown-once flag |
 | `crates/seq-shell/src/flows.rs` | connect, usage and CLI-update screens wired to core through seqd |
 | `crates/seq-shell/src/github_app.rs` | the Nova GitHub App sign-in (device flow, after T3 Code): the session in the OS credential store only, and the token Nova's gh runs for github.com use |
+| `crates/seq-shell/src/github_import.rs` | a GitHub repository into a workspace on the GitHub sign-in: the account's repositories, a clone with the sign-in for that run only, its memory note |
 | `crates/seq-shell/src/gitwatch.rs` | git triggers while the app is open: an OS file watcher on each automation's repository refs, one run per change |
+| `crates/seq-shell/src/gmail_import.rs` | Gmail into memory through a person-added MCP server with Gmail's tools: count a pick, then import each mail as an unverified note; the import run reads under its own Read grant |
 | `crates/seq-shell/src/home.rs` | Home and Factory: thin Api methods over core's Home commands, run as `seqd home` runs them |
 | `crates/seq-shell/src/instance.rs` | one app on a store at a time: a lock file in the store folder, plus the older app's single-instance guard on the person's own store |
 | `crates/seq-shell/src/leave.rs` | Leave this: the composer's message as a walk-away brief in its own worktree, Auto with the ten-minute hold, plan first and its yes |
 | `crates/seq-shell/src/limits_probe.rs` | asks each Claude, Codex and Antigravity CLI for its plan limits at launch, every 5 minutes and when Usage opens, and stores the limits or why there are none |
-| `crates/seq-shell/src/live.rs` | live agent runs on provider sessions, with the harness MCP server on the app's IPC endpoint; the data and home folders, runs in flight per agent |
+| `crates/seq-shell/src/live.rs` | live agent runs on provider sessions, with the harness MCP server on the app's IPC endpoint; the data and home folders, runs in flight per agent. Its modules in `live/`: `children` side threads, delegated children and forks; `remote` work handed to another computer; `worktree` folders, worktrees, shipping, pull requests and the poll loops; `pump` the event pump, usage rows and the failover host; `harness` the harness tools' answers; `seats` setup ceilings and what a run may read; `sessions` opening a session and its spec, warm sessions and resume identity; `failover` accounts and failover; `tools` tool switches and connector launches; `members` group chat members; `tests` its tests, one module per area |
 | `crates/seq-shell/src/login_pty.rs` | Claude's sign-in on a terminal of its own (its prompt needs one): finds the paste-the-code prompt, takes the code the person pastes and never logs, stores or repeats it |
 | `crates/seq-shell/src/login_pty_windows.rs` | Claude's pasted-code sign-in through Windows ConPTY: hidden pipes, a pseudo-console process, output reading and handle cleanup |
 | `crates/seq-shell/src/mcp_import.rs` | read-only import of MCP servers from the Claude, Codex and Cursor config files |
 | `crates/seq-shell/src/mem_repeats.rs` | a Pilot's repeated memory search in one run answered from the first, with no second request row; any write forgets them |
 | `crates/seq-shell/src/memsources.rs` | asks the switched-on memory sources over MCP HTTP for a turn (a short wait, errors to stderr, secrets from the vault) and sends new notes to a source set to save |
 | `crates/seq-shell/src/naming.rs` | names a chat after its first turn with a cheap model, in an empty folder |
-| `crates/seq-shell/src/github_import.rs` | a GitHub repository into a workspace on the GitHub sign-in: the account's repositories, a clone with the sign-in for that run only, its memory note |
-| `crates/seq-shell/src/gmail_import.rs` | Gmail into memory through a person-added MCP server with Gmail's tools: count a pick, then import each mail as an unverified note; the import run reads under its own Read grant |
 | `crates/seq-shell/src/new_project.rs` | new projects: clone a repository into an empty folder, or a new folder with git, a README and a first commit |
-| `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the app's back end without GPUI, linking by device code and a typed yes, or by the GitHub account (`--github`) |
+| `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the headless engine, linking by device code and a typed yes, or by the GitHub account (`--github`) |
 | `crates/seq-shell/src/oauth.rs` | oauth_start, oauth_finish (sends oauth://done) and oauth_cancel for Settings > Providers |
-| `crates/seq-shell/src/peers/` | peer chats: store, vault glue, the network behind a trait, the commands and the pump that turns their events into the Api's events |
+| `crates/seq-shell/src/peers/` | Connect previews and handoff in `connect.rs`, peer chats: store, vault glue, the network behind a trait, the commands and the pump that turns their events into the Api's events |
 | `crates/seq-shell/src/pilot_morning_tests.rs` | the "Takes initiative" card's Api tests: no run means `None`, the newest self-started run wins, a person's run does not count, results cap and map, unknown slug is `None` |
 | `crates/seq-shell/src/pr_watch.rs` | watching a thread's pull request until green or merged: one note per verdict change, fix turns for a red check or a conflict (three at most) |
 | `crates/seq-shell/src/provider_env.rs` | a provider's own environment variables (Settings, Providers): names and plain values on the device's store, a secret's value in the OS credential store only, added to each session it starts |
@@ -367,18 +391,21 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/sessions.rs` | warm CLI sessions kept between a thread's turns |
 | `crates/seq-shell/src/settlement.rs` | end-of-turn settle checks (opted-in gates only) |
 | `crates/seq-shell/src/sheets.rs` | shared sheets: a grid of row and column ids and cells keyed by them, in a shared doc's Yrs state, so concurrent edits converge |
-| `crates/seq-shell/src/sidebar.rs` | the Api over the sidebar layout: read it, set it, pin and unpin a row; sends settings://changed |
+| `crates/seq-shell/src/sidebar.rs` | the Api over the sidebar layout: read it, set it, pin and unpin a row; sends settings://changed; the `SidebarSnapshot` the store's read owner builds |
 | `crates/seq-shell/src/slides.rs` | shared slides: a PDF shared in a chat as a read-only deck, its comments pinned to spots on its pages |
+| `crates/seq-shell/src/stage.rs` | `StageController`: a room's open Stage tabs (open, focus, close, reorder) and their rows in `room_stage_tabs` |
+| `crates/seq-shell/src/store_actor.rs` | `StoreActor`: one thread owns the UI's read connection; typed asks, reads that may borrow, the sidebar kept as an `Arc` until the store's change mark moves |
 | `crates/seq-shell/src/subscription.rs` | Plugins' subscription connectors: detect via the CLI's own `mcp list` (claude.ai-hosted) plus the Codex/Cursor config scan, connect into the connectors store, headless-CLI import into the company corpus |
 | `crates/seq-shell/src/team.rs` | project members, shared AI teammates, group chats with teammates, session location commands |
 | `crates/seq-shell/src/teammates.rs` | AI teammate commands: the People page, messages to a teammate, routines |
 | `crates/seq-shell/src/teamrelay.rs` | member invites and accepts through the hosted relay: contact cards, the relay URL, sealed transport and polling |
-| `crates/seq-shell/src/through_agents.rs` | Gmail, Google Drive, Google Calendar and Slack through the person's agents (Settings > Tools): which agents have each (Claude Code's `mcp list`, Codex's `config.toml`) in the person's saved order, Connect's pick, Remove through the agent's own CLI, and the run-time routing that moves a turn to the next agent that has a service |
 | `crates/seq-shell/src/thread_sessions.rs` | `Api::session_start` (J7: a new session on this computer or, targeted at a linked device of the person's own, through `ask_device` on that computer), `Api::thread_sessions` and `Api::session_prompt` (J1): the lead thread's session rows, and a prompt to a session by id queued behind a working one or resumed as an idle one's next turn |
+| `crates/seq-shell/src/through_agents.rs` | Gmail, Google Drive, Google Calendar and Slack through the person's agents (Settings > Tools): which agents have each (Claude Code's `mcp list`, Codex's `config.toml`) in the person's saved order, Connect's pick, Remove through the agent's own CLI, and the run-time routing that moves a turn to the next agent that has a service |
 | `crates/seq-shell/src/trace.rs` | the Trace page commands: documents a thread wrote, one document's trace, kept step output |
 | `crates/seq-shell/src/turn.rs` | one agent turn the way every caller starts one: folder, role, the recorded message, failover, the settle, automation runs, worktree calls |
 | `crates/seq-shell/src/update.rs` | the app updating itself: the release feed check, a manifest taken only when Nova's release key signed it (anything else refuses the check), the verified download, the staged update and its swap on the next start, only when the starting build would take it |
 | `crates/seq-shell/src/usage_people.rs` | shared usage: each run stamped with who asked its prompt, and `usage_by_person`, who ran what on whose plan |
+| `crates/seq-shell/src/v2_bridge.rs` | off-thread real-data bridge for `NovaV2`: workbench snapshot, thread detail, live composer prompt submission (`v2_send_prompt`), live process/server projection (`v2_live_processes`), stop (`v2_stop_thread`, `v2_stop_subagent`) and sidebar thread actions (`v2_thread_action`) |
 | `crates/seq-shell/src/workspaces.rs` | workspace commands: many projects and repos; invites cover the linked ones |
 
 ## crates/seq-usage/src: modules
@@ -405,7 +432,6 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 
 | Path | Owns |
 |---|---|
-| `scripts/api-ui-map.py` | which app API methods the native UI calls, by screen area |
 | `scripts/audit-gate.mjs` | dependency audits for CI: report every finding, fail only on high or critical |
 | `scripts/authorship.mjs` | the pre-push authorship step: refuses co-author trailers, agent attribution lines and agent authors; `fix` rewrites them |
 | `scripts/batch.mjs` | batched big checks: queue branches and run their ui e2e, layout audit and kit scenes as one labelled batch |
@@ -421,7 +447,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/check-footprint.mjs` | fails when the release seqd binary is over its size budget |
 | `scripts/ci-apt.sh` | CI only: installs the Ubuntu packages a job names: the list and a download each tried twice under a limit (the second download keeps what the first fetched), then an offline install once; every call as root under timeout with a kill after the grace, and one sentence per phase saying what each try did |
 | `scripts/ci-caches.mjs` | CI only: after each CI run of main, deletes main's older cached target dirs and rust-cache registries so each family keeps one entry and the repository stays under GitHub's 10 GB cache cap |
-| `scripts/ci-changes.mjs` | CI only: says whether a pull request reaches the native app, its macOS-only code, the root workspace on macOS and on Windows (its crates and what those link, by cargo metadata, the files their sources name, and the sources under a macOS or Windows cfg), the site, the fidelity scorer and the formal specs (their folders and the paths their sources name), so one that does not skips those jobs; and the `checks` verdict over every job's result |
+| `scripts/ci-changes.mjs` | CI only: says whether a pull request reaches the Electron desktop, the root workspace on macOS and on Windows (its crates and what those link, by cargo metadata, the files their sources name, and the sources under a macOS or Windows cfg), the site and the formal specs (their folders and the paths their sources name), so one that does not skips those jobs; and the `checks` verdict over every job's result |
 | `scripts/ci-mtimes.mjs` | CI only: stamps the commit a cached cargo target dir was built from and dates back unchanged sources; also removes disabled incremental output and resets a target over its byte cap so it rebuilds cold |
 | `scripts/ci-summary.mjs` | the newest verify report, failures first, for a CI run's summary page |
 | `scripts/ci-test-report.mjs` | CI only: the failed tests of a nextest JUnit report as annotations naming each one and a summary table with the command that reruns it |
@@ -429,20 +455,20 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/core-captures.sh` | runs seqd's JSON subcommands against fixtures and saves shots/core-*.txt |
 | `scripts/deps-baseline.txt` | the dependency baseline deps-check.mjs compares against |
 | `scripts/deps-check.mjs` | compares cargo machete and cargo deny findings with the committed dependency baseline |
+| `scripts/desktop-check.mjs` | Build the renderer and engine, run component tests and capture isolated Electron sessions |
 | `scripts/diff-comments.mjs` | warn-only check on a branch diff: work-tracking references in code comments, and over 25% comment lines in a file with 40 or more added lines |
 | `scripts/evals/` | evals report (report.mjs: memory, brain and behaviour evals in one docs/EVALS.md) the rules eval (rules/: fixture, team rules and their checkers, arms none, prose, buried, hook), and the LongMemEval answer eval (lme/: arms none, plain, dated over `crates/core/examples/longmemeval.rs --dump`) |
 | `scripts/factory-flow.py` | the factory queue worker: merges main into a branch, formats it, gates it, and lands it on main when no new test is red |
 | `scripts/flaky.json` | the list of known flaky tests with reason, owner, date and status |
 | `scripts/flaky.mjs` | reads the flaky list: which failures of a step may be retried once, and how |
 | `scripts/formal-check.mjs` | runs the TLA+ specs in docs/formal through TLC and builds the Lean proofs; nightly or manual |
-| `scripts/gate-fast.sh` | the fast gate for native UI work: build the app, then only the tests of the modules the branch touched |
 | `scripts/gate-stats.mjs` | summarizes verify ledger.jsonl: red rate, red minutes, first-gate-red branches, first failing checks, and model breakdown |
 | `scripts/harness-bytes.mjs` | what Nova adds to every model request: the seq tool list, MCP instructions and the preamble |
 | `scripts/hooks/` | `pre-push`, the hook setup-dev installs over hk's: runs hk's pre-push steps (authorship, public: about a second) with Homebrew on PATH; `commit-msg` |
-| `scripts/install-node.sh` | the one-paste server setup: picks the seq-node build for the OS and CPU, checks its SHA-256, installs it with no root, links with `--join <code>` and the typed yes, then keeps it running (systemd, launchd or a background process) |
-| `scripts/install.ps1` | the one-paste Windows install from naidx0/nova (`irm .../install.ps1 \| iex`): checks the zip's SHA-256, puts sequence.exe and seqd.exe in %LOCALAPPDATA%\Programs\SequenceNova, adds Nova to the Start menu and opens it; `-Fresh` lists Nova's own data, asks once and removes only that |
-| `scripts/install.sh` | the one-paste Mac install from naidx0/nova: downloads Nova-aarch64-apple-darwin.zip, checks its SHA-256 before unpacking, needs seqd in the app, replaces only a Nova in ~/Applications and opens it; `--fresh` lists Nova's own data, asks once and removes only that |
 | `scripts/install-local.sh` | installs this Mac's own build from dist-release/ through install.sh, fails naming any other app with the id app.sequence.next that Spotlight finds, and prints the installed binary's build commit |
+| `scripts/install-node.sh` | the one-paste server setup: picks the seq-node build for the OS and CPU, checks its SHA-256, installs it with no root, links with `--join <code>` and the typed yes, then keeps it running (systemd, launchd or a background process) |
+| `scripts/install.ps1` | the one-paste Windows install from naidx0/nova (`irm .../install.ps1 \/ iex`): checks the zip's SHA-256, puts sequence.exe and seqd.exe in %LOCALAPPDATA%\Programs\SequenceNova, adds Nova to the Start menu and opens it; `-Fresh` lists Nova's own data, asks once and removes only that |
+| `scripts/install.sh` | the one-paste Mac install from naidx0/nova: downloads Nova-aarch64-apple-darwin.zip, checks its SHA-256 before unpacking, needs seqd in the app, replaces only a Nova in ~/Applications and opens it; `--fresh` lists Nova's own data, asks once and removes only that |
 | `scripts/keychain-probe.mjs` | macOS: runs a cargo test command with the Keychain's entry points intercepted (answered, never reached) and fails on any call, naming the test; `--self-test` proves a call is caught |
 | `scripts/known-reds.txt` | tests main already fails, which the CI judge (factory-flow.py --judge) accepts |
 | `scripts/lint-traps.mjs` | the advisory pre-push step: reads the Rust lines a diff adds for what CI's clippy and -D warnings fail (8 parameters, `&[x.clone()]`, a forwarding closure, a lock guard across .await, ScrollWheelEvent, an item after the tests module, `x % 3 == 0` on an unsigned, a type over clippy's complexity score, a #[cfg(test)] above a source scan's cut); no cargo; `--strict` exits 1 |
@@ -452,30 +478,30 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/net-proof.sh` | proves the peer loop between two IP networks over iroh with relays off (Linux, root) |
 | `scripts/poison-free-locks.mjs` | moves every crate on core from std's `Mutex`, `RwLock` and `Condvar` to `sequence_core::sync` (imports and paths only) |
 | `scripts/pr-shape.mjs` | CI only (pr.yml): a pull request's title is `type(scope): what changes` and its body has the template's sections in order, filled in, with no attribution footer |
-| `scripts/pr-shots.mjs` | CI only: a pull request's screenshots. Reads the `shots` block of its body, renders each scene and real-app script at the base and the head, light and dark, and (from the workflow that never runs the pull request's code) stores the PNGs at refs/shots/pr-<n> and keeps the one comment; checks that a scene's tiles agree (`seam`) |
 | `scripts/precheck.mjs` | checks new units have documented purposes before commit |
 | `scripts/prune-targets.mjs` | deletes cargo target dirs nobody needs (dry run by default) |
-| `scripts/push-refs.mjs` | what a push makes public, for the pre-push steps: the commits its refs add that no remote holds |
 | `scripts/public-audit.mjs` | what must not reach a public mirror, from tracked files: fails on a real key or private key (test fixtures are counted), lists home paths, non-test emails, internal notes and files over 5 MB; `--push` is the pre-push step: a key or a real name in the commits a push adds fails |
+| `scripts/push-refs.mjs` | what a push makes public, for the pre-push steps: the commits its refs add that no remote holds |
 | `scripts/relay-clients.mjs` | connects N authenticated clients to a seq-relay room for the relay measurement |
+| `scripts/release-key.mjs` | the one command that makes Nova's release key: the seed goes to the keychain tool's standard input only, the public key is printed for RELEASE_KEYS once the item's comment shows the keychain holds it (docs/SIGNING.md) |
 | `scripts/release-linux-node.sh` | adds the Linux servers' seq-node (aarch64 and x86_64 musl) to a local release, built in Docker on the Mac, each with a checksum |
 | `scripts/release-local.sh` | the Mac release built on this machine: builds seqd, seq-node and the app in a slot, checks the size cap, and packs release.yml's archives with checksums into dist-release/ |
-| `scripts/release-key.mjs` | the one command that makes Nova's release key: the seed goes to the keychain tool's standard input only, the public key is printed for RELEASE_KEYS once the item's comment shows the keychain holds it (docs/SIGNING.md) |
 | `scripts/release.mjs` | one command packs a Nova release for naidx0/nova: the Mac archives, the Windows pair built on the PC over ssh, nova.json (what the updater reads) signed with the keychain's release key, checksums, installers and notes in dist-release/; refuses what its own build would refuse, prints the one `gh release create` command and never publishes |
 | `scripts/remote-gate.mjs` | second gate runner: every eligible touched gate goes over ssh to another machine first (WSL Linux on the PC); native changes stay here |
 | `scripts/render-captures.mjs` | renders shots/core-*.txt to PNG with headless Chrome |
 | `scripts/repomap.mjs` | writes .sequence/map.md and map-index.json: defs and imports per file, most-imported first, at 1k/4k/16k token budgets |
+| `scripts/sccache-rustc.sh` | rustc wrapper for sccache: hides target-local cargo variables so cold target dirs share compile cache keys |
 | `scripts/setup-dev.sh` | macOS/Linux: makes `.venv-dev` (PyYAML, Pillow pinned) and builds seqd once, so the script tests run; installs the hk hooks and the pre-push |
 | `scripts/setup-windows.ps1` | checks a Windows machine, installs what is missing, builds the sidecar and the app |
 | `scripts/sidecar-lib.mjs` | the cargo target directory logic shared by the sidecar script |
 | `scripts/stress-lib.mjs` | pure helpers of the stress harness: statistics, tables, long-chat generator, budgets |
-| `scripts/test-switch-check.mjs` | release only: fails when a packed binary carries a debug-only switch, seq-vault's test switch or seq-peer's `local-relay-ca` (each marker string read from its own source) |
 | `scripts/test-install-node.sh` | proves install-node.sh in Docker: builds the static seq-node, serves it as a release would, installs and runs it on Alpine, Debian, Ubuntu and Fedora, and checks each refusal (bad checksum, unknown CPU, no downloader, no terminal) |
+| `scripts/test-switch-check.mjs` | release only: fails when a packed binary carries a debug-only switch, seq-vault's test switch or seq-peer's `local-relay-ca` (each marker string read from its own source) |
 | `scripts/tool-usage.mjs` | which tools Pilots call, from the store and run logs, split into chat and coding threads; read-only |
 | `scripts/touched.mjs` | plans which checks a set of changed paths needs (the rules of verify touched) |
 | `scripts/train.mjs` | local merge train: merges ready branches in one persistent warm worktree, gates together, bisects reds, lands via PR |
 | `scripts/two-computers-check.mjs` | the two-machines device-link check: drives one node on each computer through link, approve, sync out, sync back and relay-only, and prints PASS or the failing step |
 | `scripts/two-friends-check.mjs` | the two-people friend check: two people on two computers add each other by friend code, chat both ways and share a workspace relay-only (friend, approve, chat out, chat back, workspace, relay-only), and prints PASS or the failing step |
-| `scripts/sccache-rustc.sh` | rustc wrapper for sccache: hides target-local cargo variables so cold target dirs share compile cache keys |
+| `scripts/v2-checks.mjs` | fast Nova v2 architectural guardrails (run --strict by its script test in ci.yml), including contract token parity against desktop/src/theme.css |
 | `scripts/verify-cache.mjs` | result cache for verify touched: skips a check whose inputs are unchanged since a green run |
 | `scripts/verify.mjs` | the one runner for the verification layers: fast, ui, rust, real, touched, batch, all |

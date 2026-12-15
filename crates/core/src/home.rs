@@ -159,16 +159,20 @@ impl Store {
     fn recent(&self, factory: &Store) -> rusqlite::Result<Vec<Recent>> {
         let max = RECENT_MAX as i64;
         let mut out = self.rows(
-            "SELECT id,title,status,updated_at FROM threads WHERE status IN ('done','failed') \
+            "SELECT id,title,status,updated_at FROM threads WHERE status IN ('done','failed','stopped') \
              ORDER BY updated_at DESC, id DESC LIMIT ?1",
             [max],
             |r| {
-                let done = r.get::<_, String>(2)? == "done";
+                let status = r.get::<_, String>(2)?;
                 Ok(Recent {
                     kind: "run",
                     id: r.get(0)?,
                     title: r.get(1)?,
-                    outcome: if done { "done" } else { "failed" },
+                    outcome: match status.as_str() {
+                        "done" => "done",
+                        "stopped" => "stopped",
+                        _ => "failed",
+                    },
                     at: r.get(3)?,
                 })
             },
@@ -359,6 +363,23 @@ mod tests {
         }
         assert!(o.recent.windows(2).all(|p| p[0].at >= p[1].at));
         assert_eq!(o.usage.map(|u| u.today_usd), Some(2.5));
+    }
+
+    /// A run the person stopped is a recent run that reads `stopped`, neither done nor failed (lane K2).
+    #[test]
+    fn a_stopped_run_is_recent_as_stopped() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("Halted refactor", "claude", None).unwrap();
+        s.set_status(t, "running").unwrap();
+        s.set_status(t, "stopped").unwrap();
+        let recent = s.recent(&s).unwrap();
+        assert_eq!(
+            recent
+                .iter()
+                .map(|r| (r.title.as_str(), r.outcome))
+                .collect::<Vec<_>>(),
+            [("Halted refactor", "stopped")]
+        );
     }
 
     #[test]

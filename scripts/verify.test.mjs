@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { testCheckout, recordHold, longJob, holdKey, LONG_HOLD_S, lightEnv, heavyHeld, holdTarget, cargoTests, cargoIncomplete, cargoTestCheck, cargoTestFacts, nextestSummary, nodeTests, sceneCompare, unexpectedScenes, packagesFor, listeners, portHolder, NOT_PROVED, main, wantCheck, needsHeavySlot, clippyNote, flagError, stepClass, deriveTimeouts, LIMIT_FLOOR_MS, LIMIT_CEIL_MS, warmTarget, nativeTarget, pruneTargets, reclaimSlots, withSccache, cargoTestStart, redRerunCommands, pruneStaleObjects, healStaleOutputs, healTarget, claimReportId, healPool, Run, testCommand, classifyReds, knownRedFile, readKnownRed, recordKnownRed, waitForRam, vmStatAvailableMb, freeRamMb, MIN_FREE_MB, baseRunEnv, stepTimeouts, treeKey, pathsHash, readLedger, appendLedger, runClass, classifyRuns, statsFor, statsMain, samePass, warnIdentical, ledgerEntry, withDevVenv, runTiers, finish, awakeTimer, nextestReds, redFilter, redRunArgs, lastReds, liveReds, repeatReds, nativeWarm } from "./verify.mjs";
+import { testCheckout, recordHold, longJob, holdKey, LONG_HOLD_S, lightEnv, heavyHeld, holdTarget, cargoTests, cargoIncomplete, cargoTestCheck, cargoTestFacts, nextestSummary, nodeTests, sceneCompare, unexpectedScenes, packagesFor, listeners, portHolder, NOT_PROVED, main, wantCheck, needsHeavySlot, clippyNote, flagError, stepClass, deriveTimeouts, LIMIT_FLOOR_MS, LIMIT_CEIL_MS, warmTarget, pruneTargets, reclaimSlots, withSccache, cargoTestStart, redRerunCommands, pruneStaleObjects, healStaleOutputs, healTarget, claimReportId, healPool, Run, testCommand, classifyReds, knownRedFile, readKnownRed, recordKnownRed, waitForRam, vmStatAvailableMb, freeRamMb, MIN_FREE_MB, baseRunEnv, stepTimeouts, treeKey, pathsHash, readLedger, appendLedger, runClass, classifyRuns, statsFor, statsMain, samePass, warnIdentical, ledgerEntry, withDevVenv, runTiers, finish, awakeTimer, nextestReds, redFilter, redRunArgs, lastReds, liveReds, repeatReds } from "./verify.mjs";
 import { BIG_CHECKS } from "./batch.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
@@ -53,10 +53,10 @@ test("NOT_PROVED covers every mode main runs", () => {
   for (const m of ["touched", "fast", "rust", "all"]) assert.ok(NOT_PROVED[m]?.length, m);
 });
 
-test("BIG_CHECKS is the two cargo test workspaces", () => {
-  // The workspace Rust test and the native app's are the slowest steps a touched run selects; lanes defer them to a
+test("BIG_CHECKS is the Rust workspace tests and the desktop check", () => {
+  // The workspace Rust test and the desktop app's are the slowest steps a touched run selects; lanes defer them to a
   // batch so a gate is the fast checks only.
-  assert.deepEqual(BIG_CHECKS, ["rust tests", "native tests"]);
+  assert.deepEqual(BIG_CHECKS, ["rust tests", "desktop tests"]);
 });
 
 test("wantCheck selects small and big correctly", () => {
@@ -67,7 +67,7 @@ test("wantCheck selects small and big correctly", () => {
 });
 
 test("touched leaves clippy out on darwin (CI runs it); linux, win32 and --clippy keep it", () => {
-  for (const which of ["all", "small", "no-native"]) {
+  for (const which of ["all", "small"]) {
     assert.equal(wantCheck(which, { platform: "darwin" })("clippy"), false, `darwin ${which}`);
     for (const platform of ["linux", "win32"]) assert.equal(wantCheck(which, { platform })("clippy"), true, `${platform} ${which}`);
     assert.equal(wantCheck(which, { platform: "darwin", clippy: true })("clippy"), true, `darwin --clippy ${which}`);
@@ -75,7 +75,7 @@ test("touched leaves clippy out on darwin (CI runs it); linux, win32 and --clipp
   // Negative control: darwin drops clippy only, every other check stays.
   for (const c of ["fmt", "guards", "script tests", "rust tests"]) assert.equal(wantCheck("all", { platform: "darwin" })(c), true, c);
   // A selected clippy is not a heavy-slot reason on darwin; on linux it is.
-  const plan = { run: { fmtAll: false, guards: false, native: false }, selected: { clippy: "x" } };
+  const plan = { run: { fmtAll: false, guards: false, desktop: false }, selected: { clippy: "x" } };
   assert.equal(needsHeavySlot(plan, {}, "darwin"), false);
   assert.equal(needsHeavySlot(plan, { clippy: true }, "darwin"), true);
   assert.equal(needsHeavySlot(plan, {}, "linux"), true);
@@ -113,15 +113,15 @@ test("deriveTimeouts clamps to floor and ceiling", () => {
   assert.equal(t.size > 0 || typeof t === "object", true);
 });
 
-test("warmTarget and nativeTarget derive distinct dirs", () => {
-  const w = warmTarget({}), n = nativeTarget({});
+test("the warm gate and desktop check use distinct dirs", () => {
+  const w = warmTarget({}), n = path.resolve("target");
   assert.notEqual(w.dir, n);
   assert.ok(typeof w.dir === "string" && typeof n === "string");
 });
 
-test("VERIFY_TARGET_BASE moves the default warm and native target roots, and an explicit target still wins", () => {
+test("VERIFY_TARGET_BASE moves warm slots and an explicit target still wins", () => {
   const base = tmp("persistent-verify-targets-"), env = { VERIFY_TARGET_BASE: base };
-  const w = warmTarget(env, { root: process.cwd() }).dir, n = nativeTarget(env, { root: process.cwd() });
+  const w = warmTarget(env, { root: process.cwd() }).dir, n = warmTarget(env, { slot: 2 }).dir;
   assert.equal(path.dirname(w), base, "a runner whose /tmp vanishes can keep its warm target under its cache");
   assert.equal(path.dirname(n), base);
   assert.equal(warmTarget({ ...env, CARGO_TARGET_DIR: "/explicit-target" }, { root: process.cwd() }).dir, "/explicit-target", "negative control: the explicit target still wins");
@@ -187,7 +187,7 @@ test("--base is pinned to its commit before the queue, so a main that moves whil
 test("a fresh target dir is marked with its worktree on first use, so the prune can drop it once the worktree is gone", () => {
   const base = tmp("verify-targets-");
   const root = tmp("lane-");
-  const w = warmTarget({}, { base, root }).dir, n = nativeTarget({}, { base, root });
+  const w = warmTarget({}, { base, root }).dir, n = warmTarget({}, { base, root, slot: 73 }).dir;
   for (const d of [w, n]) assert.equal(fs.readFileSync(path.join(d, ".verify-worktree"), "utf8"), path.resolve(root), `${d} is marked before cargo makes it`);
   assert.deepEqual(pruneTargets({ base }), [], "a live worktree's dirs stay");
   fs.rmSync(root, { recursive: true, force: true });
@@ -262,7 +262,7 @@ test("two gates in the same second get two reports: the second takes <stamp>-2, 
 
 test("a pool gate heals the pool's own target dirs first, whatever verify.mjs the gated head carries", () => {
   const base = tmp("verify-targets-"), pool = tmp("pool-slot2-"), said = [];
-  const native = nativeTarget({}, { base, root: pool });
+  const native = path.join(pool, "target");
   const { hex } = staleCache(true, native);
   const healed = healPool(pool, 2, { env: {}, base, say: (m) => said.push(m) });
   assert.deepEqual(healed.map((h) => [h.dir, h.crate]), [[native, "libsqlite3-sys"]]);
@@ -303,7 +303,7 @@ test("verify slot clears stale debug objects from its cargo target before it run
   const cargo = path.join(lane, "bin", "cargo");
   assert.deepEqual(slotTargets([cargo, "build", "--manifest-path", "native/Cargo.toml"], { cwd: lane, env: {} }), [path.join(lane, "native", "target"), path.join(lane, "target")]);
   assert.deepEqual(slotTargets([cargo, "test", "--manifest-path=native/Cargo.toml"], { cwd: lane, env: {} }), [path.join(lane, "native", "target"), path.join(lane, "target")]);
-  assert.deepEqual(slotTargets([cargo, "test", "-p", "seq-shell"], { cwd: lane, env: {} }), [path.join(lane, "target"), path.join(lane, "native", "target")]);
+  assert.deepEqual(slotTargets([cargo, "test", "-p", "seq-shell"], { cwd: lane, env: {} }), [path.join(lane, "target")], "no manifest: the worktree's own target");
   // As cargo reads it: resolved against the working dir, so on Windows a rooted path gains the drive.
   assert.deepEqual(slotTargets([cargo, "test"], { cwd: lane, env: { CARGO_TARGET_DIR: "/elsewhere/t" } }), [path.resolve(lane, "/elsewhere/t")], "an explicit target dir is the only one cargo writes");
   assert.deepEqual(slotTargets([process.execPath, "-e", ""], { cwd: lane, env: {} }), [], "not cargo: nothing to prune");
@@ -470,7 +470,7 @@ test("verify slot clears a crate's caches and retries once when ld cannot link i
 
 test("healTarget and healPool prune stale *.rcgu.o files before cargo runs", () => {
   const base = tmp("verify-targets-"), pool = tmp("pool-slot1-"), said = [];
-  const native = nativeTarget({}, { base, root: pool });
+  const native = path.join(pool, "target");
   const deps = path.join(native, "debug", "deps");
   fs.mkdirSync(deps, { recursive: true });
   fs.writeFileSync(path.join(deps, "nova_scenes-aaaaaaaaaaaaaaaa.cgu.rcgu.o"), "x".repeat(100));
@@ -992,14 +992,14 @@ async function retry816(stepArgs, stepEnv, retryLog, exit = 0, { timedOut = fals
   await retryFlaky(r, s, "cargo", dir, [entry816], "2026-11-11", dir, retryVia(stepArgs, { env: stepEnv }));
   return { s, calls };
 }
-const NATIVE816 = ["test", "--manifest-path", "native/Cargo.toml", "-j", "4", "--no-fail-fast"];
+const NATIVE816 = ["test", "--manifest-path", "fixture/Cargo.toml", "-j", "4", "--no-fail-fast"];
 const manifestOf = (a) => a[a.indexOf("--manifest-path") + 1];
 
 test("816: a listed native flake retries with the native step's --manifest-path and target dir, and passes", async () => {
   const { s, calls } = await retry816(NATIVE816, { CARGO_TARGET_DIR: "/native-target" }, pass816);
   assert.equal(calls.length, 1, "one retry");
   const a = calls[0].args, m = a.indexOf("--manifest-path");
-  assert.ok(m >= 0 && a[m + 1] === "native/Cargo.toml", `the retry names the native manifest: ${a.join(" ")}`);
+  assert.ok(m >= 0 && a[m + 1] === "fixture/Cargo.toml", `the retry names the native manifest: ${a.join(" ")}`);
   assert.equal(a[a.indexOf("-p") + 1], "nova-scenes");
   assert.ok(m < a.indexOf("--"), "the manifest is a cargo flag, not a test-binary argument");
   assert.deepEqual(a.slice(a.indexOf("--")), ["--", "--exact", F816], "the retry runs that one test, by its exact name");
@@ -1007,8 +1007,8 @@ test("816: a listed native flake retries with the native step's --manifest-path 
   assert.equal(s.ok, true, s.why);
   assert.ok(s.facts.some((f) => /flaky: .*failed, then passed alone/.test(f)));
   // The --manifest-path=<p> spelling names the same workspace.
-  const eq = await retry816(["test", "--manifest-path=native/Cargo.toml", "--no-fail-fast"], {}, pass816);
-  assert.equal(manifestOf(eq.calls[0].args), "native/Cargo.toml", eq.calls[0].args.join(" "));
+  const eq = await retry816(["test", "--manifest-path=fixture/Cargo.toml", "--no-fail-fast"], {}, pass816);
+  assert.equal(manifestOf(eq.calls[0].args), "fixture/Cargo.toml", eq.calls[0].args.join(" "));
 });
 
 test("816: Run.step hands the native step's manifest and env to its retry", async (t) => {
@@ -1025,7 +1025,7 @@ test("816: Run.step hands the native step's manifest and env to its retry", asyn
   const s = await Run.prototype.step.call(fake, "native tests", "cargo", NATIVE816, { env: { CARGO_TARGET_DIR: "/native-target" }, retry: "cargo" });
   t.mock.timers.reset(); t.mock.restoreAll();
   assert.equal(calls.length, 2, `the step, then one retry: ${s.facts.join(" | ")}`);
-  assert.equal(manifestOf(calls[1].args), "native/Cargo.toml", calls[1].args.join(" "));
+  assert.equal(manifestOf(calls[1].args), "fixture/Cargo.toml", calls[1].args.join(" "));
   assert.equal(calls[1].args[calls[1].args.indexOf("-p") + 1], "nova-scenes");
   assert.equal(calls[1].env.CARGO_TARGET_DIR, "/native-target", "the retry runs in the step's target dir");
   assert.equal(s.ok, true, `${s.why} | ${s.facts.join(" | ")}`);
@@ -1078,7 +1078,7 @@ test("816 control: a root-workspace flake retries without --manifest-path, in th
   assert.ok(!again.s.facts.some((f) => /could not run/.test(f)));
 });
 
-// Ticket 830: a red test of the native step (native/Cargo.toml, several packages) or of the "rust tests" step is run alone on the
+// Ticket 830: a red test of the native step (fixture/Cargo.toml, several packages) or of the "rust tests" step is run alone on the
 // base and labelled, as the guards step's reds are. The step goes through Run.step (run1 stubbed with a planted cargo log), then
 // classifyReds with a recording `run`: nothing is spawned but git, on a throwaway repository with one commit.
 const RED_KIT = "button::tests::a_press_draws_the_pressed_fill", RED_MENU = "opening_a_dropdown_redraws_the_layer_not_the_page";
@@ -1113,7 +1113,7 @@ async function classify830(name, stepArgs, stepOpts, stepLog, answers, flaky = n
   };
   return { r, s, calls, dir, root, run, wt: path.join(reports, "cache", "red-base-t830") };
 }
-const nativeStep830 = (dir) => ["native tests", NATIVE816, { env: { CARGO_TARGET_DIR: nativeTarget({ CARGO_NATIVE_TARGET_DIR: path.join(dir, "target-slot2-native") }) }, rerun: { kind: "cargo" } }];
+const nativeStep830 = (dir) => ["native tests", NATIVE816, { env: { CARGO_TARGET_DIR: path.join(dir, "target-slot2-native") }, rerun: { kind: "cargo" } }];
 
 test("cargoFailurePackages reads the package of a nextest failure from its binary id", async () => {
   const { cargoFailurePackages, cargoTests } = await import("./verify.mjs");
@@ -1145,15 +1145,15 @@ test("830: Run.step and classifyReds run a red native test alone on the base, in
   const c = await classify830(name, args, opts, native830, [exact830(RED_KIT, "FAILED"), exact830(RED_MENU, "ok")]);
   await classifyReds(c.r, { root: c.root, run: c.run });
   assert.equal(c.calls.length, 2, "one base run per red test");
-  assert.deepEqual(c.calls[0].args, ["nextest", "run", "--manifest-path", "native/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-kit", "-E", redFilter([{ pkg: "nova-kit", bin: null, test: RED_KIT }])]);
-  assert.deepEqual(c.calls[1].args, ["nextest", "run", "--manifest-path", "native/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-scenes", "-E", redFilter([{ pkg: "nova-scenes", bin: null, test: RED_MENU }])]);
+  assert.deepEqual(c.calls[0].args, ["nextest", "run", "--manifest-path", "fixture/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-kit", "-E", redFilter([{ pkg: "nova-kit", bin: null, test: RED_KIT }])]);
+  assert.deepEqual(c.calls[1].args, ["nextest", "run", "--manifest-path", "fixture/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-scenes", "-E", redFilter([{ pkg: "nova-scenes", bin: null, test: RED_MENU }])]);
   for (const x of c.calls) {
     assert.equal(x.cmd, "cargo");
-    assert.equal(x.cwd, c.wt, "at the root of the base worktree, where native/Cargo.toml resolves");
+    assert.equal(x.cwd, c.wt, "at the root of the base worktree, where fixture/Cargo.toml resolves");
     assert.ok(x.cwdThere, "the base worktree was there for the run");
     assert.equal(x.env.CARGO_TARGET_DIR, `${native}-base`, "the native target + -base: never the gate's, never the root one");
   }
-  assert.ok(native.endsWith("target-slot2-native"), "CARGO_NATIVE_TARGET_DIR is the native target");
+  assert.ok(native.endsWith("target-slot2-native"), "the fixture carries a separate target");
   assert.ok(!fs.existsSync(`${native}-base`), "the -base target dir is removed afterwards");
   assert.ok(!fs.existsSync(c.wt), "and the base worktree");
   assert.deepEqual(c.s.facts.slice(-2), [`already red on base: ${RED_KIT}`, `new red: ${RED_MENU} (passes on the base)`]);
@@ -1231,7 +1231,7 @@ test("830: a listed flaky or quarantined red gets no base run; only the unlisted
     const c = await classify830(name, args, opts, native830, [exact830(RED_MENU, "ok")], [listed830(RED_KIT, status)]);
     await classifyReds(c.r, { root: c.root, run: c.run });
     assert.equal(c.calls.length, 1, `${status}: exactly one base command`);
-    assert.deepEqual(c.calls[0].args, ["nextest", "run", "--manifest-path", "native/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-scenes", "-E", redFilter([{ pkg: "nova-scenes", bin: null, test: RED_MENU }])]);
+    assert.deepEqual(c.calls[0].args, ["nextest", "run", "--manifest-path", "fixture/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-scenes", "-E", redFilter([{ pkg: "nova-scenes", bin: null, test: RED_MENU }])]);
     assert.deepEqual(c.r.baseReds.map((x) => x.name), [RED_MENU]);
     assert.ok(!c.s.facts.some((f) => f.includes(`base: ${RED_KIT}`)), "the listed red gets no base label");
     assert.ok(c.s.facts.includes("not run on the base: 1 failing test(s) listed in scripts/flaky.json"), c.s.facts.join(" | "));
@@ -1464,20 +1464,20 @@ test("testCommand finds each workspace member's own workspace, from the manifest
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const members = (ws) => fs.readFileSync(path.join(repo, ws, "Cargo.toml"), "utf8").match(/^members\s*=\s*\[([^\]]*)\]/m)[1].match(/"([^"]+)"/g).map((m) => path.join(ws, m.slice(1, -1)));
   const pkgOf = (dir) => fs.readFileSync(path.join(repo, dir, "Cargo.toml"), "utf8").match(/^name\s*=\s*"([^"]+)"/m)[1];
-  const all = [...members(".").map((d) => [pkgOf(d), null]), ...members("native").map((d) => [pkgOf(d), "native/Cargo.toml"])];
-  assert.ok(all.length > 10 && all.some(([p]) => p === "nova-scenes") && all.some(([p]) => p === "sequence-core"), "the set is read, not listed");
+  const all = [...members(".").map((d) => [pkgOf(d), null]), ];
+  assert.ok(all.length > 10 && all.some(([p]) => p === "seq-bridge") && all.some(([p]) => p === "sequence-core"), "the set is read, not listed");
   for (const [pkg, manifest] of all) {
     const c = testCommand(pkg, [], { root: repo });
     assert.equal(c.cmd, "cargo", pkg);
     assert.deepEqual(c.args, ["nextest", "run", ...(manifest ? ["--manifest-path", manifest] : []), "-p", pkg, "--no-fail-fast"], pkg);
   }
-  assert.deepEqual(testCommand("nova-scenes", ["a_b", "c"], { root: repo }).args.slice(-2), ["-E", "test(a_b) | test(c)"]);
+  assert.deepEqual(testCommand("seq-bridge", ["a_b", "c"], { root: repo }).args.slice(-2), ["-E", "test(a_b) | test(c)"]);
   // A named test runs even when the profile leaves it to the nightly (.config/nextest.toml default-filter); no name keeps the filter.
-  assert.deepEqual(testCommand("nova-scenes", ["a_b"], { root: repo }).args.slice(-3), ["--ignore-default-filter", "-E", "test(a_b)"]);
-  assert.ok(!testCommand("nova-scenes", [], { root: repo }).args.includes("--ignore-default-filter"));
-  const bad = testCommand("nova-scene", [], { root: repo });
+  assert.deepEqual(testCommand("seq-bridge", ["a_b"], { root: repo }).args.slice(-3), ["--ignore-default-filter", "-E", "test(a_b)"]);
+  assert.ok(!testCommand("seq-bridge", [], { root: repo }).args.includes("--ignore-default-filter"));
+  const bad = testCommand("seq-bridg", [], { root: repo });
   assert.equal(bad.cmd, undefined);
-  assert.match(bad.error, /no workspace member is named nova-scene; did you mean nova-scenes/);
+  assert.match(bad.error, /no workspace member is named seq-bridg; did you mean seq-bridge/);
 });
 
 test("verify test runs the resolved command in the light slot and forwards its exit code", { skip: process.platform === "win32" && "a POSIX shell script stands in for cargo" }, async () => {
@@ -1487,10 +1487,10 @@ test("verify test runs the resolved command in the light slot and forwards its e
   const saved = { VERIFY_HEAVY: process.env.VERIFY_HEAVY, VERIFY_HOLDS_SLOT: process.env.VERIFY_HOLDS_SLOT, PATH: process.env.PATH };
   process.env.VERIFY_HEAVY = dir; delete process.env.VERIFY_HOLDS_SLOT; process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
   try {
-    assert.equal(await main(["test", "nova-scenes", "the_name"]), 3);
+    assert.equal(await main(["test", "seq-bridge", "the_name"]), 3);
     const seen = fs.readFileSync(out, "utf8").trim().split("\n");
   assert.ok(seen[1].endsWith("scripts/sccache-rustc.sh"), seen[1]);
-  assert.deepEqual([seen[0], ...seen.slice(2)], ["1", "nextest", "run", "--manifest-path", "native/Cargo.toml", "-p", "nova-scenes", "--no-fail-fast", "--ignore-default-filter", "-E", "test(the_name)"]);
+  assert.deepEqual([seen[0], ...seen.slice(2)], ["1", "nextest", "run", "-p", "seq-bridge", "--no-fail-fast", "--ignore-default-filter", "-E", "test(the_name)"]);
     assert.deepEqual(fs.readdirSync(dir).filter((n) => /^(slot|light)\d/.test(n)), [], "slot released");
     assert.equal(await main(["test", "no-such-package"]), 64);
   } finally {
@@ -1588,8 +1588,8 @@ test("classifyReds targets --lib or --test <bin> when the failing step log came 
   ].join("\n");
   const c = await classify830(name, args, opts, nxLog, [exact830(RED_KIT, "FAILED"), exact830(RED_MENU, "ok")]);
   await classifyReds(c.r, { root: c.root, run: c.run });
-  assert.deepEqual(c.calls[0].args, ["nextest", "run", "--manifest-path", "native/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-kit", "-E", redFilter([{ pkg: "nova-kit", bin: null, test: RED_KIT }])]);
-  assert.deepEqual(c.calls[1].args, ["nextest", "run", "--manifest-path", "native/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-scenes", "-E", redFilter([{ pkg: "nova-scenes", bin: "menu_open", test: RED_MENU }])]);
+  assert.deepEqual(c.calls[0].args, ["nextest", "run", "--manifest-path", "fixture/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-kit", "-E", redFilter([{ pkg: "nova-kit", bin: null, test: RED_KIT }])]);
+  assert.deepEqual(c.calls[1].args, ["nextest", "run", "--manifest-path", "fixture/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-scenes", "-E", redFilter([{ pkg: "nova-scenes", bin: "menu_open", test: RED_MENU }])]);
 });
 
 test("classifyReds short-circuits on a ledger-verified green base and batches multi-failure cargo reruns per binary", async () => {
@@ -1606,7 +1606,7 @@ test("classifyReds short-circuits on a ledger-verified green base and batches mu
   const c1 = await classify830(name, args, opts, nxLog, [batchOut]);
   await classifyReds(c1.r, { root: c1.root, run: c1.run });
   assert.equal(c1.calls.length, 1, "two failures in the same package/binary share one base invocation");
-  assert.deepEqual(c1.calls[0].args, ["nextest", "run", "--manifest-path", "native/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-scenes", "-E", redFilter([{ pkg: "nova-scenes", bin: null, test: "pages::a::one" }, { pkg: "nova-scenes", bin: null, test: "pages::b::two" }])]);
+  assert.deepEqual(c1.calls[0].args, ["nextest", "run", "--manifest-path", "fixture/Cargo.toml", "--no-fail-fast", "--no-tests=warn", "-p", "nova-scenes", "-E", redFilter([{ pkg: "nova-scenes", bin: null, test: "pages::a::one" }, { pkg: "nova-scenes", bin: null, test: "pages::b::two" }])]);
   assert.deepEqual(c1.r.baseReds.map((x) => [x.name, x.verdict]), [["pages::a::one", "new red"], ["pages::b::two", "already red on base"]]);
   // 2. Known-green base in ledger.jsonl: 0 base commands and 0 worktrees created.
   const c2 = await classify830(name, args, opts, nxLog, ["throw"]);
@@ -1664,9 +1664,9 @@ test("nextestReds reads each red test with its package and binary once; redFilte
   assert.deepEqual(nextestReds(log.split("\n")[0]), [], "a green log has no reds");
 });
 
-test("lastReds reads the branch's last failed gate only, split into crates and native; a pass after it clears it", () => {
+test("lastReds reads the branch's last failed gate only, its crate reds; a pass after it clears it", () => {
   const logs = {
-    "/r/a/logs": { "05-cargo-test-seq-shell.log": "  FAIL [ 0.1s] (1/2) seq-shell tests::doc", "06-native-tests.log": "  FAIL [ 2.0s] (1/2) nova-scenes::integration settings_real::saves", "base-01-x.log": "  FAIL [ 0.1s] (1/1) seq-shell tests::not_mine" },
+    "/r/a/logs": { "05-cargo-test-seq-shell.log": "  FAIL [ 0.1s] (1/2) seq-shell tests::doc", "base-01-x.log": "  FAIL [ 0.1s] (1/1) seq-shell tests::not_mine" },
     "/r/b/logs": { "05-cargo-test-seq-peer.log": "  FAIL [ 0.1s] (1/2) seq-peer other" },
   };
   // The fakes key on POSIX paths; lastReds joins with the platform's separator (a backslash on the PC).
@@ -1674,23 +1674,21 @@ test("lastReds reads the branch's last failed gate only, split into crates and n
   const e = (branch, verdict, report, mode = "touched") => ({ branch, verdict, report, mode });
   const got = lastReds([e("feat/x", "pass", "/r/z.md"), e("feat/x", "fail", "/r/a.md"), e("feat/y", "fail", "/r/b.md")], "feat/x", opts);
   assert.deepEqual(got.crates, [{ pkg: "seq-shell", bin: null, test: "tests::doc" }], "base re-run logs are not the branch's reds");
-  assert.deepEqual(got.native, [{ pkg: "nova-scenes", bin: "integration", test: "settings_real::saves" }]);
   assert.equal(lastReds([e("feat/x", "fail", "/r/a.md"), e("feat/x", "pass", "/r/z.md")], "feat/x", opts), null, "green since: nothing to re-run");
   assert.equal(lastReds([], "feat/x", opts), null);
   assert.equal(lastReds([e("feat/x", "fail", "/r/a.md", "fast")], "feat/x", opts), null, "only gates count");
 });
 
 test("liveReds leaves a quarantined test out of the preflight's re-run: a quarantined entry never blocks (ticket 97)", () => {
-  const last = { report: "/r/a.md", crates: [{ pkg: "sequence-daemon", bin: "daemon_suite", test: "watch::slow" }, { pkg: "seq-shell", bin: null, test: "tests::doc" }], native: [{ pkg: "nova-scenes", bin: "integration", test: "settings_real::saves" }] };
+  const last = { report: "/r/a.md", crates: [{ pkg: "sequence-daemon", bin: "daemon_suite", test: "watch::slow" }, { pkg: "seq-shell", bin: null, test: "tests::doc" }] };
   const entries = [
     { kind: "cargo", package: "sequence-daemon", name: "watch::slow", status: "quarantined", ticket: "t", date: "2026-11-30" },
-    { kind: "cargo", package: "nova-scenes", name: "settings_real::saves", status: "open", date: "2026-11-30", expires: "2026-12-07" },
+    { kind: "cargo", package: "seq-shell", name: "tests::doc", status: "open", date: "2026-11-30", expires: "2026-12-07" },
     { kind: "cargo", package: "seq-peer", name: "tests::doc", status: "quarantined", ticket: "t", date: "2026-11-30" },
     { kind: "node", file: "scripts/x.test.mjs", name: "tests::doc", status: "quarantined", ticket: "t", date: "2026-11-30" },
   ];
   const got = liveReds(last, entries);
-  assert.deepEqual(got.crates, [{ pkg: "seq-shell", bin: null, test: "tests::doc" }], "the quarantined daemon test is left out; a same-named entry of another package or kind does not match");
-  assert.deepEqual(got.native, last.native, "an open entry is still re-run");
+  assert.deepEqual(got.crates, [{ pkg: "seq-shell", bin: null, test: "tests::doc" }], "the quarantined daemon test is left out; an open entry is still re-run; a same-named entry of another package or kind does not match");
   assert.deepEqual(got.quarantined, ["sequence-daemon watch::slow"]);
   assert.equal(got.report, "/r/a.md");
   assert.equal(liveReds(null, entries), null);
@@ -1705,19 +1703,19 @@ test("repeatReds names a test red at both of the branch's last two failed gates,
   assert.deepEqual(repeatReds([e("/r/1.md")], "feat/x", opts), [], "one strike is not two");
 });
 
-test("a preflight report names what it did not prove: the Rust and native test runs, then all that touched does not prove", () => {
-  assert.match(NOT_PROVED.preflight[0], /Rust and native test runs/);
+test("a preflight report names what it did not prove: the Rust and desktop test runs, then all that touched does not prove", () => {
+  assert.match(NOT_PROVED.preflight[0], /Rust and desktop test runs/);
   assert.deepEqual(NOT_PROVED.preflight.slice(1), NOT_PROVED.touched);
 });
 
 test("needsHeavySlot skips the queue only when no cargo step is selected (clippy and guards still queue)", async () => {
   const { needsHeavySlot } = await import("./verify.mjs");
-  const base = { run: { fmtAll: false, guards: false, native: false, siteTests: true, tools: true }, selected: { "site tests": "site" } };
+  const base = { run: { fmtAll: false, guards: false, desktop: false, siteTests: true, tools: true }, selected: { "site tests": "site" } };
   assert.equal(needsHeavySlot(base), false, "non-cargo checks skip the heavy slot");
   assert.equal(needsHeavySlot({ run: { ...base.run, guards: true }, selected: { guards: "docs" } }), true, "guards still queues");
   // Platform pinned: on the Mac clippy is not run, so it is no queue reason there (the darwin test above).
   assert.equal(needsHeavySlot({ run: base.run, selected: { clippy: "crates" } }, {}, "linux"), true, "clippy still queues");
-  assert.equal(needsHeavySlot({ run: { ...base.run, native: true }, selected: { "native tests": "native" } }), true, "native still queues");
+  assert.equal(needsHeavySlot({ run: { ...base.run, desktop: true }, selected: { "desktop tests": "desktop" } }), true, "the desktop tests still queue");
   assert.equal(needsHeavySlot({ run: base.run, selected: { "rust tests": "crates" } }, { "defer-big": true }), false, "deferred rust tests alone skip slot");
   assert.equal(needsHeavySlot(null), true, "missing plan fails closed to heavy slot");
 });
@@ -1836,14 +1834,14 @@ test("a gate warns when the disk is under 60 GiB and names the biggest target di
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "disk-targets-")), wt = fs.mkdtempSync(path.join(os.tmpdir(), "disk-wt-"));
   for (const d of ["target-native-aaaaaaaa", "target-gate-bbbbbbbb", "not-a-target"]) fs.mkdirSync(path.join(base, d));
   fs.writeFileSync(path.join(base, "target-native-aaaaaaaa", ".verify-worktree"), "/gone/wt-old");
-  fs.mkdirSync(path.join(wt, "native", "target"), { recursive: true });
+  fs.mkdirSync(path.join(wt, "target"), { recursive: true });
   const dirs = () => targetDirs({ base, worktrees: () => [wt] });
-  assert.deepEqual(dirs().map((d) => path.basename(path.dirname(d.dir)) + "/" + path.basename(d.dir)).sort(), [`${path.basename(base)}/target-gate-bbbbbbbb`, `${path.basename(base)}/target-native-aaaaaaaa`, "native/target"].sort());
+  assert.deepEqual(dirs().map((d) => path.basename(path.dirname(d.dir)) + "/" + path.basename(d.dir)).sort(), [`${path.basename(base)}/target-gate-bbbbbbbb`, `${path.basename(base)}/target-native-aaaaaaaa`, `${path.basename(wt)}/target`].sort());
   const sizes = { "target-native-aaaaaaaa": 145, "target-gate-bbbbbbbb": 3, target: 40 };
   const sizeGb = (d) => sizes[path.basename(d)];
   const w = diskWarning({ free: 54, dirs, sizeGb });
   assert.match(w, /54 GiB free, under 60 GiB/);
-  const order = ["target-native-aaaaaaaa 145 GiB", `${path.join("native", "target")} 40 GiB`, "target-gate-bbbbbbbb 3 GiB"].map((x) => w.indexOf(x));
+  const order = ["target-native-aaaaaaaa 145 GiB", `${path.join(path.basename(wt), "target")} 40 GiB`, "target-gate-bbbbbbbb 3 GiB"].map((x) => w.indexOf(x));
   assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `largest first: ${w}`);
   assert.match(w, /\(\/gone\/wt-old, gone\)/, "a dead lane's dir says its worktree is gone");
   // Negative controls: with room (or no reading) it is silent and never sizes a dir.
@@ -2105,16 +2103,52 @@ test("verify slot's first line says a queued job may wait 10 to 20 minutes and m
   assert.match(r.stdout.split("\n")[0], /^verify slot: .*10 to 20 minutes.*30 minute timeout/);
 });
 
-test("nativeWarm: a native target with a build of every red package is warm; a missing dir or package is cold", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-warm-"));
-  try {
-    assert.equal(nativeWarm(dir, ["nova-scenes"]), false, "no build at all");
-    fs.mkdirSync(path.join(dir, "debug", "deps"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "debug", "deps", "nova_scenes-0a1b2c3d"), "");
-    assert.equal(nativeWarm(dir, ["nova-scenes", "nova-scenes"]), true);
-    assert.equal(nativeWarm(dir, ["nova-scenes", "nova-kit"]), false, "one package not built");
-    assert.equal(nativeWarm(dir, ["nova-scene"]), false, "a prefix of another name does not count");
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+test("desktop-check rebuilds the checkout bridge even for a warm gate with a different target", (t) => {
+  const root = tmp("desktop check ");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, "scripts"));
+  fs.copyFileSync(new URL("./desktop-check.mjs", import.meta.url), path.join(root, "scripts/desktop-check.mjs"));
+  // Stub only subprocesses. The real driver must build where both the host and bridge tests read.
+  fs.writeFileSync(path.join(root, "run.mjs"), [
+    'import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module";',
+    'import fs from "node:fs"; import path from "node:path";',
+    'cp.spawnSync = (bin, args, opts) => {',
+    '  const dir = path.resolve(opts.cwd, (opts.env ?? process.env).CARGO_TARGET_DIR || "target");',
+    '  if (bin === "cargo" && args.includes("seq-bridge")) {',
+    '    fs.mkdirSync(path.join(dir, "debug"), { recursive: true });',
+    '    fs.writeFileSync(path.join(dir, "debug/seq-bridge"), "fresh");',
+    '  }',
+    '  if (args.join(" ").match(/desktop\\.mjs|capture/)) console.log(fs.readFileSync("target/debug/seq-bridge", "utf8"));',
+    '  return { status: 0 };',
+    '}; syncBuiltinESMExports(); await import("./scripts/desktop-check.mjs");',
+  ].join("\n"));
+  for (const stale of [false, true]) {
+    if (stale) fs.writeFileSync(path.join(root, "target/debug/seq-bridge"), "stale");
+    const r = spawnSync(process.execPath, ["run.mjs"], {
+      cwd: root, env: { ...process.env, CARGO_TARGET_DIR: "warm" }, encoding: "utf8", windowsHide: true,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.stdout.trim().split(/\r?\n/), ["fresh", "fresh"]);
+  }
+});
+
+test("the desktop check runs with the checkout target", async () => {
+  const { desktopCheck } = await import("./verify.mjs");
+  const env = { CARGO_TARGET_DIR: "warm" };
+  const calls = [];
+  await desktopCheck({ env, step: (...args) => calls.push(args) }, "desktop tests");
+  assert.equal(calls.length, 1);
+  const [, cmd, args, options] = calls[0];
+  assert.equal(cmd, process.execPath);
+  assert.deepEqual(args, ["scripts/desktop-check.mjs"]);
+  assert.equal(options.env.CARGO_TARGET_DIR, fileURLToPath(new URL("../target", import.meta.url)));
+  assert.equal(env.CARGO_TARGET_DIR, "warm");
+});
+
+test("the Windows launcher builds where the host and packager load the Rust binaries", () => {
+  const launcher = fs.readFileSync(new URL("../Nova-Electron.cmd", import.meta.url), "utf8");
+  assert.match(launcher, /set "CARGO_TARGET_DIR=%~dp0target"[\r\n]+cargo build --locked/);
+  assert.match(launcher, /package -- .*"%CARGO_TARGET_DIR%\\release\\seq-bridge\.exe" "%CARGO_TARGET_DIR%\\release\\seqd\.exe"/);
 });
 
 test("a light job caps its nextest threads at its cargo share while another slot is held, and keeps every core alone", () => {
@@ -2349,13 +2383,13 @@ test("one line, two machines: 6 jobs and 7 free workers (3 Mac, 4 PC) all start 
   assert.equal(got.length, 3); assert.equal(waiting, 3);
 });
 
-test("a native named test routes to a PC worker; a dirty tree, a script or VERIFY_NO_REMOTE stays on the Mac", async () => {
+test("a bridge named test routes to a PC worker; a dirty tree, a script or VERIFY_NO_REMOTE stays on the Mac", async () => {
   const { pcOffer, testCommand, takeGateSlot } = await import("./verify.mjs");
-  const c = testCommand("nova-scenes", ["a_channel_is_renamed_in_details"]), cmd = [c.cmd, ...c.args];
-  assert.ok(cmd.includes("--manifest-path"), "a native package");
+  const c = testCommand("seq-bridge", ["ipc_requires_credential_and_no_web_origin"]), cmd = [c.cmd, ...c.args];
+  assert.ok(cmd.includes("seq-bridge") && !cmd.includes("--manifest-path"), "a root workspace package");
   const home = tmp("gate-pc-offer-"), cfg = { name: "pc", ssh: "x", shell: "bash", dir: "~/gate-runner", fetch: "ssh://m@h" }, clean = () => ({ code: 0, out: "" });
   const offer = pcOffer(cmd, "/w", { cfg, env: {}, home, status: clean });
-  assert.ok(offer, "a clean native named run is offered the PC");
+  assert.ok(offer, "a clean bridge named run is offered the PC");
   assert.equal(offer.slots(), 4);
   fs.mkdirSync(path.join(home, "remote-pc"));
   assert.equal(offer.slots(), 2, "a gate on the PC leaves two workers for lane runs");
@@ -2366,7 +2400,7 @@ test("a native named test routes to a PC worker; a dirty tree, a script or VERIF
   assert.equal(pcOffer(cmd, "/w", { cfg, env: { VERIFY_NO_REMOTE: "1" }, home, status: clean }), null);
   assert.equal(pcOffer(cmd, "/w", { cfg: null, env: {}, home, status: clean }), null);
   // A queue home with no remote.json (every test's throwaway VERIFY_HEAVY) never reaches the real PC: the preflight of e6ddc8811 sent
-  // this file's `verify test nova-scenes the_name` to desktop-pc00001, because readRemote read the real home.
+  // this file's `verify test seq-bridge the_name` to desktop-pc00001, because readRemote read the real home.
   assert.equal(pcOffer(cmd, "/w", { env: {}, home: tmp("gate-no-runner-"), status: clean }), null);
   fs.writeFileSync(path.join(home, "remote.json"), JSON.stringify(cfg));
   assert.ok(pcOffer(cmd, "/w", { env: {}, home, status: clean }), "positive control: the home's own remote.json is read");
@@ -2381,7 +2415,7 @@ test("lightPriority: a command whose past holds took a minute or less goes first
 });
 
 test("longJob: past holds over 5 min or a script go to the heavy pool; short cargo runs keep the light slots", () => {
-  const nova = ["cargo", "nextest", "run", "--manifest-path", "native/Cargo.toml", "-p", "nova-scenes", "--no-fail-fast"];
+  const nova = ["cargo", "nextest", "run", "--manifest-path", "fixture/Cargo.toml", "-p", "nova-scenes", "--no-fail-fast"];
   const row = (cmd, held, code = 0) => ({ cmd: holdKey(cmd), held, code });
   assert.equal(longJob(nova, { rows: [row(nova, 481), row(nova, 400), row(nova, 69)], env: {} }), true, "median 400 s");
   assert.equal(longJob(nova, { rows: [row(nova, 15), row(nova, 22), row(nova, 481)], env: {} }), false, "median 22 s");

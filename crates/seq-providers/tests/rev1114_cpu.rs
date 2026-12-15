@@ -88,22 +88,52 @@ fn texts(evs: &[AgentEvent]) -> Vec<String> {
         .collect()
 }
 
-/// This process's CPU time in ms (user + system), from `ps`.
+/// This process's CPU time in ms (user + kernel).
+///
+/// Windows has no `ps` executable, so `Command::new("ps")` returned `NotFound` and both tests
+/// panicked here before the backpressure assertions. The same clock is `GetProcessTimes`
+/// (kernel + user, in 100 ns ticks). A failed read panics: returning 0 would pass `cpu < 400`
+/// without a measurement. Unix still reads `ps -o time=`.
 fn cpu_ms() -> u64 {
-    let mut ps = std::process::Command::new("ps");
-    sequence_core::process::hide_console(&mut ps);
-    let out = ps
-        .args(["-o", "time=", "-p", &std::process::id().to_string()])
-        .output()
-        .unwrap();
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    // [[dd-]hh:]mm:ss.cc
-    let (rest, frac) = s.split_once('.').unwrap_or((&s, "0"));
-    let mut secs = 0u64;
-    for part in rest.split(':') {
-        secs = secs * 60 + part.trim().parse::<u64>().unwrap_or(0);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        // SAFETY: the current-process pseudo-handle (not closed) and four FILETIMEs owned here.
+        unsafe {
+            let mut created = FILETIME::default();
+            let mut exited = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+            let ok = GetProcessTimes(
+                GetCurrentProcess(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            );
+            assert!(ok != 0, "GetProcessTimes failed");
+            let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+            (ticks(kernel) + ticks(user)) / 10_000
+        }
     }
-    secs * 1000 + frac.parse::<u64>().unwrap_or(0) * 10
+    #[cfg(not(windows))]
+    {
+        let mut ps = std::process::Command::new("ps");
+        sequence_core::process::hide_console(&mut ps);
+        let out = ps
+            .args(["-o", "time=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        // [[dd-]hh:]mm:ss.cc
+        let (rest, frac) = s.split_once('.').unwrap_or((&s, "0"));
+        let mut secs = 0u64;
+        for part in rest.split(':') {
+            secs = secs * 60 + part.trim().parse::<u64>().unwrap_or(0);
+        }
+        secs * 1000 + frac.parse::<u64>().unwrap_or(0) * 10
+    }
 }
 
 /// Serialises the CPU windows below: each test reads process-wide CPU time.

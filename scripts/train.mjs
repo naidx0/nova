@@ -24,12 +24,12 @@ const sh = (cmd, args, opts = {}) => {
   return { code: r.status ?? 1, out: (r.stdout ?? "").trim(), err: (r.stderr ?? r.error?.message ?? "").trim() };
 };
 
-/** Default persistent integrator worktree: one stable path so warmTarget and nativeTarget stay warm across trains. */
+/** Default persistent integrator worktree: one stable path so warmTarget stays warm across trains. */
 export const defaultTrainWorktree = () => process.env.VERIFY_TRAIN_WORKTREE ?? (WIN ? "C:/dev/wt-train" : path.join(os.homedir(), "dev", "wt-train"));
 
-/** Order candidate branches: base-red fix/* first, then fast non-native, then heavy native (stable within each tier). */
+/** Order candidate branches: base-red fix/* first, then the rest (stable within each tier). */
 export function orderBranches(candidates) {
-  const rank = (c) => (/^fix\/.*red/i.test(c.branch) ? 0 : c.native ? 2 : 1);
+  const rank = (c) => (/^fix\/.*red/i.test(c.branch) ? 0 : 1);
   return candidates.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).map((x) => x.c);
 }
 
@@ -71,16 +71,16 @@ export function mergeInOrder(wt, base, branches, runGit = (args) => sh("git", ["
 
 /** The lanes whose files a red check's log names: a repo path it prints, or the package of a red nextest test. */
 export function blame(text, lanes, packages) {
-  const paths = new Set(text.match(/\b(?:crates|native|scripts|docs|tests|tools|site|site-nova)\/[\w.\/-]+\.\w+/g) ?? []);
+  const paths = new Set(text.match(/\b(?:crates|desktop|scripts|docs|tests|tools|site|site-nova)\/[\w.\/-]+\.\w+/g) ?? []);
   const dirs = new Set();
   for (const m of text.matchAll(/^\s*(?:FAIL|SIGABRT|SIGSEGV|TIMEOUT)\b(?:.*?\))?\s+(\S+)\s+\S+/gm)) if (packages[m[1]]) dirs.add(packages[m[1]]);
   return Object.entries(lanes).filter(([, files]) => files.some((f) => paths.has(f) || [...dirs].some((d) => f.startsWith(`${d}/`)))).map(([l]) => l).sort();
 }
 
-/** Every cargo package's name and its dir under crates/ and native/. */
+/** Every cargo package's name and its dir under crates/. */
 function packageDirs(root) {
   const out = {};
-  for (const top of ["crates", "native"]) {
+  for (const top of ["crates"]) {
     let kids = []; try { kids = fs.readdirSync(path.join(root, top)); } catch { continue; }
     for (const k of kids) {
       let text = ""; try { text = fs.readFileSync(path.join(root, top, k, "Cargo.toml"), "utf8"); } catch { continue; }
@@ -178,8 +178,7 @@ export function discoverCandidates(root, base = "origin/main") {
     const count = Number(sh("git", ["-C", root, "rev-list", "--count", `${base}..${branch}`]).out || 0);
     if (!count) continue;
     const files = sh("git", ["-C", root, "diff", "--name-only", `${base}...${branch}`]).out.split("\n").filter(Boolean);
-    const native = files.some((f) => f.startsWith("native/"));
-    out.push({ branch, count, files: files.length, native });
+    out.push({ branch, count, files: files.length });
   }
   return orderBranches(out);
 }
@@ -193,7 +192,6 @@ function ensureWorktree(root, wt, base) {
     const cache = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache");
     const links = [
       [path.join(wt, ".venv-dev"), process.env.SEQ_DEV_VENV ?? path.join(cache, "sequence-dev-venv")],
-      [path.join(wt, "tools", "fidelity", ".venv"), process.env.SEQ_FIDELITY_VENV ?? path.join(cache, "sequence-fidelity-venv")],
     ];
     for (const [dst, src] of links) if (!fs.existsSync(dst) && fs.existsSync(src)) try { fs.symlinkSync(src, dst); } catch {}
   }
@@ -237,10 +235,10 @@ export async function trainMain(argv, root = ROOT) {
   const all = discoverCandidates(root, base);
   if (cmd === "status") {
     if (!all.length) { console.log("train: 0 local branches ahead of origin/main"); return 0; }
-    console.log("| Branch | Commits | Files | Kind | Authorship |\n|---|---:|---:|---|---|");
+    console.log("| Branch | Commits | Files | Authorship |\n|---|---:|---:|---|");
     for (const c of all) {
       const auth = authorshipCheck(root, base, c.branch) ? "FAIL" : "ok";
-      console.log(`| ${c.branch} | ${c.count} | ${c.files} | ${c.native ? "native" : "fast"} | ${auth} |`);
+      console.log(`| ${c.branch} | ${c.count} | ${c.files} | ${auth} |`);
     }
     return 0;
   }

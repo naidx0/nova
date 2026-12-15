@@ -82,7 +82,7 @@ test("the whole-gate key ignores a merged change outside the selected inputs and
     changed: ["crates/a/src/lib.rs"],
     rules: [{ path: "crates/a/src/lib.rs", rule: "rust-crate" }],
     selected: { clippy: ["crate"], "rust tests": ["crate"] },
-    run: { fmt: ["crates/a/src/lib.rs"], fmtAll: false, clippy: new Set(["a"]), test: new Set(["a"]), depCheck: false, guards: false, scriptTests: false, scripts: new Set(), formal: false, siteTests: false, tools: false, fidelity: false, native: false },
+    run: { fmt: ["crates/a/src/lib.rs"], fmtAll: false, clippy: new Set(["a"]), test: new Set(["a"]), depCheck: false, guards: false, scriptTests: false, scripts: new Set(), formal: false, siteTests: false, tools: false, desktop: false },
     inputs: { rust: ["crates", "Cargo.lock"], scripts: ["scripts"], site: ["site"] },
   };
   const tools = { node: "v1", cargo: "c1", rustc: "r1" };
@@ -95,12 +95,12 @@ test("the whole-gate key ignores a merged change outside the selected inputs and
   git("checkout", "-q", "--", ".");
 });
 
-test("the native whole-gate key closes over linked crates, brand files, fixtures and script-test reads", () => {
-  const root = path.join(tmp, "native-closure-repo");
+test("the desktop whole-gate key closes over the linked crates, brand files, fixtures and script-test reads", () => {
+  const root = path.join(tmp, "desktop-closure-repo");
   fs.mkdirSync(root, { recursive: true });
   const git2 = (...args) => { const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true, env: ENV }); assert.equal(r.status, 0, `${args.join(" ")}: ${r.stderr}`); return r.stdout; };
   const write = (rel, text) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
-  write("crates/a/Cargo.toml", '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2021"\n');
+  write("crates/a/Cargo.toml", '[package]\nname = "seq-bridge"\nversion = "0.1.0"\nedition = "2021"\n');
   write("crates/a/src/lib.rs", "pub fn a() {}\n");
   write("crates/c/Cargo.toml", '[package]\nname = "c"\nversion = "0.1.0"\nedition = "2021"\n');
   write("crates/c/src/lib.rs", "pub fn c() {}\n");
@@ -112,9 +112,9 @@ test("the native whole-gate key closes over linked crates, brand files, fixtures
   write(".github/workflows/x.yml", "on: push\n");
   write("assets/icons/x.svg", "<svg/>\n");
   write("tools/perf/probe/x.rs", "fn x() {}\n");
-  write("native/Cargo.toml", '[workspace]\nmembers = ["data"]\n');
-  write("native/data/Cargo.toml", '[package]\nname = "nova-data"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\na = { path = "../../crates/a" }\n');
-  write("native/data/src/lib.rs", 'static TOKENS: &str = include_str!("../../../docs/brand/concepts/good-company/tokens.json");\n');
+  write("crates/d/Cargo.toml", '[package]\nname = "sequence-daemon"\nversion = "0.1.0"\nedition = "2021"\n');
+  write("crates/d/src/main.rs", "fn main() {}\n");
+  write("desktop/src/app.tsx", "export {};\n");
   write("docs/brand/concepts/good-company/tokens.json", "{}\n");
   write("tests/fixtures/fake-bins/fake-claude", "#!/bin/sh\n");
   write("scripts/helper.mjs", "export const x = 1;\n");
@@ -122,35 +122,36 @@ test("the native whole-gate key closes over linked crates, brand files, fixtures
   write("docs/x.md", "unrelated\n");
   git2("init", "-q", "-b", "main"); git2("add", "-A"); git2("-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
   const manifest = path.join(root, "crates/a/Cargo.toml");
-  const meta = { workspace_root: root, workspace_members: ["a", "b", "c", "g"], packages: [
-    { id: "a", name: "a", manifest_path: manifest, dependencies: [{ name: "c" }] },
+  const meta = { workspace_root: root, workspace_members: ["a", "b", "c", "d", "g"], packages: [
+    { id: "a", name: "seq-bridge", manifest_path: manifest, dependencies: [{ name: "c" }] },
     { id: "b", name: "b", manifest_path: path.join(root, "crates/b/Cargo.toml"), dependencies: [] },
     { id: "c", name: "c", manifest_path: path.join(root, "crates/c/Cargo.toml"), dependencies: [] },
+    { id: "d", name: "sequence-daemon", manifest_path: path.join(root, "crates/d/Cargo.toml"), dependencies: [] },
     { id: "g", name: "seq-guards", manifest_path: path.join(root, "crates/g/Cargo.toml"), dependencies: [] },
   ] };
   const inputs = buildContext(root, { meta }).inputs();
   const tools = { node: "v1", cargo: "c1", rustc: "r1" };
-  const nativePlan = {
-    changed: ["native/data/src/lib.rs"], selected: { "native tests": ["native"] },
-    run: { native: true, nativeAll: true, fmt: [], clippy: new Set(), test: new Set(), scripts: new Set() }, inputs,
+  const desktopPlan = {
+    changed: ["desktop/src/app.tsx"], selected: { "desktop tests": ["desktop"] },
+    run: { desktop: true, fmt: [], clippy: new Set(), test: new Set(), scripts: new Set() }, inputs,
   };
   const scriptPlan = {
     changed: ["scripts/helper.mjs"], selected: { "script tests": ["imports helper"] },
-    run: { scriptTests: true, scripts: new Set(["scripts/x.test.mjs"]), fmt: [], clippy: new Set(), test: new Set(), native: false }, inputs,
+    run: { scriptTests: true, scripts: new Set(["scripts/x.test.mjs"]), fmt: [], clippy: new Set(), test: new Set(), desktop: false }, inputs,
   };
   const rustPlan = {
     changed: ["crates/a/src/lib.rs"], selected: { clippy: ["crate"], "rust tests": ["crate"] },
-    run: { fmt: [], clippy: new Set(["a"]), test: new Set(["a"]), scripts: new Set(), native: false }, inputs,
+    run: { fmt: [], clippy: new Set(["seq-bridge"]), test: new Set(["seq-bridge"]), scripts: new Set(), desktop: false }, inputs,
   };
   const guardPlan = {
     changed: ["AGENTS.md"], selected: { guards: ["guard scan"] },
-    run: { guards: true, fmt: [], clippy: new Set(), test: new Set(), scripts: new Set(), native: false }, inputs,
+    run: { guards: true, fmt: [], clippy: new Set(), test: new Set(), scripts: new Set(), desktop: false }, inputs,
   };
   const guardKey = gateInputKey(root, guardPlan, { tools });
-  const nativeKey = gateInputKey(root, nativePlan, { tools });
+  const desktopKey = gateInputKey(root, desktopPlan, { tools });
   const scriptKey = gateInputKey(root, scriptPlan, { tools });
   const rustKey = gateInputKey(root, rustPlan, { tools });
-  assert.ok(gateCacheInputs(nativePlan).some((p) => p.startsWith("crates/a")), `native inputs: ${gateCacheInputs(nativePlan)}`);
+  assert.ok(gateCacheInputs(desktopPlan).some((p) => p.startsWith("crates/a")), `desktop inputs: ${gateCacheInputs(desktopPlan)}`);
   const keyAfter = (rel, text, plan, before) => {
     const f = path.join(root, rel), old = fs.readFileSync(f, "utf8");
     fs.writeFileSync(f, text);
@@ -158,12 +159,14 @@ test("the native whole-gate key closes over linked crates, brand files, fixtures
     fs.writeFileSync(f, old);
     assert.notEqual(key, before, `${rel} is an input`);
   };
-  keyAfter("crates/a/src/lib.rs", "pub fn a() { let _ = 1; }\n", nativePlan, nativeKey);
+  keyAfter("crates/a/src/lib.rs", "pub fn a() { let _ = 1; }\n", desktopPlan, desktopKey);
   keyAfter("crates/a/src/lib.rs", "pub fn a() { let _ = 2; }\n", rustPlan, rustKey);
   keyAfter("crates/c/src/lib.rs", "pub fn c() { let _ = 1; }\n", rustPlan, rustKey);
-  keyAfter("crates/c/src/lib.rs", "pub fn c() { let _ = 2; }\n", nativePlan, nativeKey);
-  keyAfter("docs/brand/concepts/good-company/tokens.json", '{"x":1}\n', nativePlan, nativeKey);
-  keyAfter("tests/fixtures/fake-bins/fake-claude", "#!/bin/sh\nexit 1\n", nativePlan, nativeKey);
+  keyAfter("crates/c/src/lib.rs", "pub fn c() { let _ = 2; }\n", desktopPlan, desktopKey);
+  keyAfter("crates/d/src/main.rs", "fn main() { let _ = 1; }\n", desktopPlan, desktopKey);
+  keyAfter("desktop/src/app.tsx", "export const x = 1;\n", desktopPlan, desktopKey);
+  keyAfter("docs/brand/concepts/good-company/tokens.json", '{"x":1}\n', desktopPlan, desktopKey);
+  keyAfter("tests/fixtures/fake-bins/fake-claude", "#!/bin/sh\nexit 1\n", desktopPlan, desktopKey);
   keyAfter("scripts/helper.mjs", "export const x = 2;\n", scriptPlan, scriptKey);
   keyAfter("AGENTS.md", "agents changed\n", guardPlan, guardKey);
   keyAfter(".github/workflows/x.yml", "on: pull_request\n", guardPlan, guardKey);
@@ -171,7 +174,7 @@ test("the native whole-gate key closes over linked crates, brand files, fixtures
   keyAfter("tools/perf/probe/x.rs", "fn x() { let _ = 1; }\n", guardPlan, guardKey);
   const before = fs.readFileSync(path.join(root, "docs/x.md"), "utf8");
   fs.writeFileSync(path.join(root, "docs/x.md"), "still unrelated\n");
-  assert.equal(gateInputKey(root, nativePlan, { tools }), nativeKey, "an unrelated doc stays outside the native inputs");
+  assert.equal(gateInputKey(root, desktopPlan, { tools }), desktopKey, "an unrelated doc stays outside the desktop inputs");
   fs.writeFileSync(path.join(root, "docs/x.md"), before);
   const b = path.join(root, "crates/b/src/lib.rs"), oldB = fs.readFileSync(b, "utf8");
   fs.writeFileSync(b, "pub fn b() { let _ = 1; }\n");

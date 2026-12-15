@@ -86,7 +86,7 @@ fn folder_name(url: &str) -> Option<String> {
 }
 
 /// A new project's name as its folder name: one folder, no path.
-fn plain_name(name: &str) -> R<String> {
+pub fn plain_name(name: &str) -> R<String> {
     let n = name.trim();
     if n.is_empty() {
         return Err("Give the project a name.".into());

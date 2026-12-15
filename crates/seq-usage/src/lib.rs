@@ -1260,6 +1260,121 @@ pub fn by_agent<E: EvFields>(evs: &[E]) -> Vec<AgentRow> {
     v
 }
 
+/// One usage row as [`Usage::each_event`] reads it: what a summary counts, borrowed from the database.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EventRef<'a> {
+    pub ts: i64,
+    pub provider: &'a str,
+    pub account_id: &'a str,
+    pub model: &'a str,
+    /// [`UsageEvent::tokens`].
+    pub tokens: u64,
+    /// Priced on read when the row was not, as [`Usage::events`] does.
+    pub cost_usd: Option<f64>,
+}
+
+/// One provider's share of a [`CostRollup`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderCost {
+    pub provider: String,
+    pub tokens: u64,
+    /// API-equivalent dollars of its priced rows; `None` when none is priced (never $0 for the unknown).
+    pub usd: Option<f64>,
+    pub unpriced_tokens: u64,
+}
+
+/// One period's tokens and API-equivalent dollars, the Command Center's Usage and cost station. Rows whose model has
+/// no price are counted beside the dollars (`unpriced_*`), never in them as $0.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CostRollup {
+    /// The period's start, epoch ms.
+    pub since: i64,
+    pub tokens: u64,
+    /// `None` when no row of the period is priced.
+    pub usd: Option<f64>,
+    pub unpriced_rows: usize,
+    pub unpriced_tokens: u64,
+    /// The models with no price, sorted.
+    pub unpriced_models: Vec<String>,
+    /// Largest by tokens first.
+    pub providers: Vec<ProviderCost>,
+}
+
+/// [`CostRollup`] of the rows at or after `since`.
+pub fn cost_rollup(evs: &[UsageEvent], since: i64) -> CostRollup {
+    let mut tally = CostTally::new(since);
+    for e in evs.iter().filter(|e| e.ts >= since) {
+        tally.add(&e.provider, &e.model, e.tokens(), e.cost_usd);
+    }
+    tally.finish()
+}
+
+/// A [`CostRollup`] taken a row at a time, in the rows' order, from rows that need not be held.
+#[derive(Debug, Default)]
+pub struct CostTally {
+    r: CostRollup,
+    models: std::collections::BTreeSet<String>,
+}
+
+impl CostTally {
+    pub fn new(since: i64) -> Self {
+        CostTally {
+            r: CostRollup {
+                since,
+                ..CostRollup::default()
+            },
+            models: Default::default(),
+        }
+    }
+
+    /// The period's start: the caller adds only rows at or after it.
+    pub fn since(&self) -> i64 {
+        self.r.since
+    }
+
+    pub fn add(&mut self, provider: &str, model: &str, tokens: u64, cost_usd: Option<f64>) {
+        let r = &mut self.r;
+        let add = |usd: &mut Option<f64>, c: f64| *usd = Some(usd.unwrap_or(0.0) + c);
+        r.tokens += tokens;
+        let at = match r.providers.iter().position(|p| p.provider == provider) {
+            Some(i) => i,
+            None => {
+                r.providers.push(ProviderCost {
+                    provider: provider.to_owned(),
+                    tokens: 0,
+                    usd: None,
+                    unpriced_tokens: 0,
+                });
+                r.providers.len() - 1
+            }
+        };
+        let p = &mut r.providers[at];
+        p.tokens += tokens;
+        match cost_usd {
+            Some(c) => {
+                add(&mut r.usd, c);
+                add(&mut p.usd, c);
+            }
+            None => {
+                r.unpriced_rows += 1;
+                r.unpriced_tokens += tokens;
+                p.unpriced_tokens += tokens;
+                if !self.models.contains(model) {
+                    self.models.insert(model.to_owned());
+                }
+            }
+        }
+    }
+
+    pub fn finish(self) -> CostRollup {
+        let mut r = self.r;
+        r.unpriced_models = self.models.into_iter().collect();
+        r.providers
+            .sort_by(|a, b| b.tokens.cmp(&a.tokens).then(a.provider.cmp(&b.provider)));
+        r
+    }
+}
+
 /// Whether a class of the matrix has been measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1362,7 +1477,10 @@ CREATE TABLE IF NOT EXISTS usage_events(id INTEGER PRIMARY KEY, provider TEXT NO
   session_id TEXT, project TEXT, model TEXT NOT NULL, ts INTEGER NOT NULL, day TEXT NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, cache_write INTEGER NOT NULL, cache_read INTEGER NOT NULL,
   reasoning INTEGER NOT NULL, cost_usd REAL, cost_source TEXT NOT NULL, dedupe_key TEXT NOT NULL UNIQUE);
-CREATE INDEX IF NOT EXISTS usage_events_ts ON usage_events(ts);
+-- Every column `Usage::each_event` reads, after `ts`: the Usage view's 90 days are read from this index alone (200k rows,
+-- 119 ms through a plain `ts` index and a row lookup each). It serves every `ts` range the plain index served.
+CREATE INDEX IF NOT EXISTS usage_events_ts_cover ON usage_events(ts, provider, account_id, model, input, output,
+  cache_write, cache_read, cost_usd);
 CREATE TABLE IF NOT EXISTS limit_snapshots(provider TEXT NOT NULL, account_id TEXT NOT NULL, window_kind TEXT NOT NULL,
   used_pct REAL NOT NULL, resets_at INTEGER, source TEXT NOT NULL, observed_at INTEGER NOT NULL,
   via TEXT, note TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT '',
@@ -1450,6 +1568,13 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
             db.execute_batch(&format!("ALTER TABLE usage_events ADD COLUMN {ddl}"))?;
         }
     }
+    // `usage_events_ts_cover` (SCHEMA) replaces the plain `ts` index an older build made, and makes again if it opens the file.
+    let plain_ts = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='usage_events_ts'")?
+        .exists([])?;
+    if plain_ts {
+        db.execute_batch("DROP INDEX usage_events_ts")?;
+    }
     // The cross-feed duplicate check looks rows up by request id or by session and time.
     db.execute_batch(
         "CREATE INDEX IF NOT EXISTS usage_events_request ON usage_events(request_id);
@@ -1519,6 +1644,40 @@ pub struct Usage {
     db: Connection,
     tz: jiff::tz::TimeZone,
     data_dir: Option<PathBuf>,
+}
+
+/// `usage.db` held open for reading across calls: the Usage view reads its 90 days (some 200k rows for a heavy account)
+/// on every open, and a fresh connection starts with no pages cached. Each read checks the file is still the one
+/// open, and reopens it when it was removed or replaced.
+pub struct Reader {
+    path: PathBuf,
+    tz: jiff::tz::TimeZone,
+    open: Option<((Option<std::time::SystemTime>, i64), Usage)>,
+}
+
+impl Reader {
+    pub fn new(path: impl Into<PathBuf>, tz: jiff::tz::TimeZone) -> Self {
+        Reader {
+            path: path.into(),
+            tz,
+            open: None,
+        }
+    }
+
+    /// The database at `path`, `None` while there is no file there or it cannot be opened (the next read tries again).
+    pub fn get(&mut self) -> Option<&Usage> {
+        let Ok(m) = std::fs::metadata(&self.path) else {
+            self.open = None;
+            return None;
+        };
+        let id = (m.created().ok(), inode(&m));
+        if self.open.as_ref().is_none_or(|(held, _)| *held != id) {
+            self.open = Usage::open_reader(&self.path, self.tz.clone())
+                .ok()
+                .map(|u| (id, u));
+        }
+        self.open.as_ref().map(|(_, u)| u)
+    }
 }
 
 #[cfg(unix)]
@@ -1701,6 +1860,21 @@ impl Usage {
         }
         let db = Connection::open_with_flags(uri, flags)?;
         db.busy_timeout(Duration::from_secs(5))?;
+        Ok(Usage {
+            db,
+            tz,
+            data_dir: path.parent().map(Path::to_path_buf),
+        })
+    }
+    /// A read-only connection to keep open beside a live writer: never `immutable`, so every later commit is read.
+    /// Its reads come through the OS's file cache (mmap) and a page cache big enough for 90 days of a heavy account's
+    /// rows, so a repeated read copies no page it already has.
+    fn open_reader(path: &Path, tz: jiff::tz::TimeZone) -> Result<Self> {
+        let flags =
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let db = Connection::open_with_flags(path, flags)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA mmap_size=268435456; PRAGMA cache_size=-32768;")?;
         Ok(Usage {
             db,
             tz,
@@ -2623,6 +2797,40 @@ impl Usage {
         // once the snapshot knows its model, with the same formula ingest uses (the stored row is
         // left as it was). A model the snapshot still does not know stays unpriced, never $0.
         Ok(v.into_iter().map(price_on_read).collect())
+    }
+
+    /// Each row since `since`, oldest first, as [`Usage::events`] reads and prices it, borrowed instead of copied out:
+    /// the Usage view's 90 days of a heavy account are some 200k rows, read again on every open.
+    pub fn each_event(&self, since: i64, mut f: impl FnMut(EventRef<'_>)) -> Result<()> {
+        let mut st = self.db.prepare_cached(
+            "SELECT ts,provider,account_id,model,input,output,cache_write,cache_read,cost_usd FROM usage_events
+             WHERE ts>=?1 ORDER BY ts",
+        )?;
+        let mut rows = st.query(params![since])?;
+        while let Some(r) = rows.next()? {
+            let text = |i| {
+                let v = r.get_ref(i)?;
+                v.as_str().map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(i, v.data_type(), Box::new(e))
+                })
+            };
+            let count = |i| r.get::<_, i64>(i).map(|n| n as u64);
+            let (input, output, cache_write, cache_read) =
+                (count(4)?, count(5)?, count(6)?, count(7)?);
+            let model = text(3)?;
+            let cost_usd = r
+                .get::<_, Option<f64>>(8)?
+                .or_else(|| pricing::cost(model, input, output, cache_write, cache_read));
+            f(EventRef {
+                ts: r.get(0)?,
+                provider: text(1)?,
+                account_id: text(2)?,
+                model,
+                tokens: input + output + cache_write + cache_read,
+                cost_usd,
+            });
+        }
+        Ok(())
     }
 
     /// Newest snapshot per (provider, account, window). A snapshot whose `resets_at` is at or before

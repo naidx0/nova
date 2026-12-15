@@ -75,23 +75,28 @@ try {
   Fetch $asset (Join-Path $tmp $asset)
   Fetch "$asset.sha256" (Join-Path $tmp "$asset.sha256")
   $want = ((Get-Content -Raw (Join-Path $tmp "$asset.sha256")).Trim() -split '\s+')[0].ToLowerInvariant()
-  $got = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $asset)).Hash.ToLowerInvariant()
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $archive = [IO.File]::OpenRead((Join-Path $tmp $asset))
+  try {
+    $got = [BitConverter]::ToString($sha.ComputeHash($archive)).Replace('-', '').ToLowerInvariant()
+  } finally {
+    $archive.Dispose()
+    $sha.Dispose()
+  }
   if (-not $want -or $want -ne $got) { Fail 'the download does not match its checksum; nothing was installed' }
 
   $unpacked = Join-Path $tmp 'unpacked'
-  Expand-Archive -LiteralPath (Join-Path $tmp $asset) -DestinationPath $unpacked
-  foreach ($exe in 'sequence.exe', 'seqd.exe') {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $tmp $asset), $unpacked)
+  foreach ($exe in 'sequence.exe', 'seqd.exe', 'seq-bridge.exe', 'resources/app/main.cjs') {
     if (-not (Test-Path -LiteralPath (Join-Path $unpacked $exe))) { Fail "the download is not a whole Nova (no $exe)" }
   }
 
   $full = [IO.Path]::GetFullPath($Prefix)
-  $running = Get-Process sequence, seqd -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($full, [StringComparison]::OrdinalIgnoreCase) }
+  $running = Get-Process sequence, seqd, seq-bridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($full, [StringComparison]::OrdinalIgnoreCase) }
   if ($running) { $running | Stop-Process -Force; Start-Sleep -Seconds 1 }
   New-Item -ItemType Directory -Force $Prefix | Out-Null
-  foreach ($exe in 'sequence.exe', 'seqd.exe') {
-    Copy-Item -LiteralPath (Join-Path $unpacked $exe) (Join-Path $Prefix $exe) -Force
-    Remove-Item -LiteralPath (Join-Path $Prefix "$exe.old") -Force -ErrorAction SilentlyContinue
-  }
+  Get-ChildItem -LiteralPath $unpacked -Force | Copy-Item -Destination $Prefix -Recurse -Force
 
   New-Item -ItemType Directory -Force $StartMenu | Out-Null
   $shell = New-Object -ComObject WScript.Shell

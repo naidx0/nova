@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
-import { gateRefs, makeBundle, readRemote, remotePlan, remoteScript, splitOutput, REPORT_MARK, REDS_MARK } from "./remote-gate.mjs";
-import { remoteDecision, lastReds, wantCheck, claimRunner, waitForRunner, macIdle } from "./verify.mjs";
+import { gateRefs, makeBundle, readRemote, remoteScript, splitOutput, REPORT_MARK, REDS_MARK } from "./remote-gate.mjs";
+import { remoteDecision, lastReds, claimRunner, waitForRunner, macIdle } from "./verify.mjs";
 
 const cfg = { name: "pc", ssh: "u@h", shell: "wsl -e bash -l -s", dir: "~/gate-runner", fetch: "ssh://me@mac" };
 
@@ -22,15 +22,8 @@ test("readRemote takes a whole config and refuses one that lacks a field or does
   assert.equal(readRemote(path.join(d, "none.json")), null);
 });
 
-test("a gate with native changes splits: the native tests stay on the Mac, every other check goes to the runner at once", () => {
-  assert.equal(remotePlan(["crates/core/src/a.rs", "native/scenes/src/x.rs"]), "split");
-  assert.equal(remotePlan(["native\\kit\\src\\y.rs"]), "split");
-  assert.equal(remotePlan(["crates/core/src/a.rs", "scripts/verify.mjs", "docs/x.md"]), "whole");
-  // The runner is Linux (WSL): clippy runs there; the Mac leaves it to CI, so pin the platform of each side.
-  const here = wantCheck("native", { platform: "darwin" }), there = wantCheck("no-native", { platform: "linux" });
-  for (const c of ["fmt", "clippy", "guards", "rust tests", "script tests", "native tests"]) assert.notEqual(here(c), there(c), `${c} runs on exactly one machine`);
-  assert.ok(here("native tests") && !there("native tests"));
-  assert.match(remoteScript({ cfg, repo: "/r/.git", head: "a1", base: "b2", checks: "no-native" }), /gate="node scripts\/verify\.mjs touched --base b2 --checks no-native"/);
+test("the runner's gate keeps the checks and the cache flag it was sent with", () => {
+  assert.match(remoteScript({ cfg, repo: "/r/.git", head: "a1", base: "b2", checks: "small" }), /gate="node scripts\/verify\.mjs touched --base b2 --checks small"/);
   assert.match(remoteScript({ cfg, repo: "/r/.git", head: "a1", base: "b2", noCache: true }), /gate="node scripts\/verify\.mjs touched --base b2 --no-cache"/, "a no-cache gate stays no-cache on the runner");
   assert.doesNotMatch(remoteScript({ cfg, repo: "/r/.git", head: "a1", base: "b2" }), /--no-cache/, "negative control: an ordinary remote gate keeps its result cache");
 });
@@ -200,7 +193,7 @@ test("claimRunner: two gates racing to take over a stale holder folder end with 
 });
 
 // The PC gates on the Mac (Nov 25 2026): the commits travel inside the script as a bundle, and the Mac runs the whole gate.
-const mac = { name: "mac", ssh: "u@mac", sshBin: "C:/Program Files/Git/usr/bin/ssh.exe", shell: "bash -l -s", dir: "~/dev/wt-gate-runner", send: "bundle", native: true };
+const mac = { name: "mac", ssh: "u@mac", sshBin: "C:/Program Files/Git/usr/bin/ssh.exe", shell: "bash -l -s", dir: "~/dev/wt-gate-runner", send: "bundle" };
 
 test("a runner the commits are sent to needs no fetch URL; one with neither is refused", () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "remote-"));
@@ -212,13 +205,6 @@ test("a runner the commits are sent to needs no fetch URL; one with neither is r
   assert.equal(readRemote(f), null);
   fs.writeFileSync(f, JSON.stringify({ ...mac, send: "push" }));
   assert.equal(readRemote(f), null, "only a bundle is a way to send");
-});
-
-test("a Mac runner takes the whole gate, native tests too; a Linux one still splits", () => {
-  const files = ["crates/core/src/a.rs", "native/scenes/src/x.rs"];
-  assert.equal(remotePlan(files, mac), "whole");
-  assert.equal(remotePlan(files, cfg), "split");
-  assert.equal(remotePlan(files), "split");
 });
 
 test("a runner never sends the gate on: VERIFY_NO_REMOTE is set before the gate runs, for either kind of runner", () => {

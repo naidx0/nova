@@ -30,6 +30,9 @@ function serve(dir, { sum } = {}) {
   mkdirSync(build, { recursive: true });
   writeFileSync(path.join(build, "sequence.exe"), "app");
   writeFileSync(path.join(build, "seqd.exe"), "seqd");
+  writeFileSync(path.join(build, "seq-bridge.exe"), "bridge");
+  mkdirSync(path.join(build,"resources/app"),{recursive:true});
+  writeFileSync(path.join(build,"resources/app/main.cjs"), "glass");
   const www = path.join(dir, "www");
   mkdirSync(www, { recursive: true });
   const zip = path.join(www, asset);
@@ -64,6 +67,8 @@ test("install.ps1 installs both exes per user and adds a Start menu shortcut", {
     const prefix = path.join(dir, "Programs", "SequenceNova");
     assert.equal(readFileSync(path.join(prefix, "sequence.exe"), "utf8"), "app");
     assert.equal(readFileSync(path.join(prefix, "seqd.exe"), "utf8"), "seqd");
+    assert.equal(readFileSync(path.join(prefix, "seq-bridge.exe"), "utf8"), "bridge");
+    assert.equal(readFileSync(path.join(prefix,"resources/app/main.cjs"),"utf8"),"glass");
     assert.ok(existsSync(path.join(dir, "StartMenu", "Nova.lnk")), "the Start menu shortcut");
     assert.equal(run(dir, serve(dir), profile(dir)).status, 0, "a second run replaces its own install");
   } finally { rmSync(dir, { recursive: true, force: true }); }

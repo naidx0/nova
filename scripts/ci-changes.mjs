@@ -6,17 +6,16 @@
 //                                                       them to $GITHUB_OUTPUT
 //   node scripts/ci-changes.mjs verdict                 exit 0 when every job in $NEEDS passed (see `verdict`)
 //
-//   native    the native app's jobs on macOS and Windows: the whole native workspace
+//   electron  the Electron desktop's jobs on macOS and Windows: desktop/, the bridge and seqd it launches, and what they read
 //   desktop   the root workspace's tests and clippy on macOS: the whole root workspace, its macOS-only part
-//   desktop-tests, native-tests  the nextest filter the macOS test step runs (osTests, nativeTests on a pull request; all() otherwise)
+//   desktop-tests  the nextest filter the macOS test step runs (osTests on a pull request; all() otherwise)
 //   windows-root  the root workspace's tests and clippy on Windows: the whole root workspace, its Windows-only part
 //   site      the site's build and tests: site/ and site-nova/
-//   fidelity  the fidelity scorer's tests: tools/fidelity/
 //   formal    the TLA+ specs and the Lean proof: docs/formal/, the script that checks them, and the state machines
 //             the specs model (FORMAL_PATHS)
 //
 // Nothing here is a hand-kept list beyond each answer's own folders. What a job reads is derived from the tree:
-//   - for an answer that is not Rust (site, fidelity, formal): its folders, and every tracked path their sources name;
+//   - for an answer that is not Rust (site, formal): its folders, and every tracked path their sources name;
 //   - its crates (cargo metadata, no network): the workspace's members or the named package, and every crate they
 //     link, followed through path dependencies. Dev-dependencies count for the crates whose tests run, and not for the
 //     crates below them. A whole workspace also counts everything in its folder;
@@ -30,16 +29,14 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildContext, nativeFilter, plan } from "./touched.mjs";
-
 /** What each answer is about: a whole workspace, or the named packages of one. The workflow contract test holds the
- *  jobs to these (the native jobs build the manifest; the desktop job tests and lints the root workspace). */
+ *  jobs to these (the Electron jobs build the bridge and seqd and the renderer in desktop/; the desktop job tests and
+ *  lints the root workspace). `extra`: what the Electron jobs read beside those crates. */
 export const TARGETS = {
-  native: { manifest: "native/Cargo.toml" },
+  electron: { manifest: "Cargo.toml", packages: ["seq-bridge", "sequence-daemon"], extra: ["desktop", "Nova-Electron.cmd", "docs/brand", "docs/design/v2", "assets", "tests/fixtures", ".claude/skills/verify-nova", "scripts/desktop-check.mjs"] },
   desktop: { manifest: "Cargo.toml", mac: true },
   "windows-root": { manifest: "Cargo.toml", win: true },
   site: { dirs: ["site", "site-nova"] },
-  fidelity: { dirs: ["tools/fidelity"] },
   formal: { dirs: ["docs/formal", "scripts/formal-check.mjs"], also: "FORMAL_PATHS" },
 };
 /** What the formal checks read or model: the specs and their script, and the state machines the specs model, whose
@@ -195,7 +192,7 @@ export function inputs(repo, target) {
   for (const m of c.members) sources.set(m, [...tracked].filter((f) => under(m, f) && rust(f)));
   for (const d of c.crates) if (!sources.has(d)) sources.set(d, [...tracked].filter((f) => (under(`${d}/src`, f) || f === `${d}/build.rs`) && rust(f)));
   const named = namedPaths(repo, tracked, dirs, sources);
-  return { ...c, named, paths: [...new Set([...dirs, ...c.files, ...named, WORKFLOWS, ...scripts])].sort() };
+  return { ...c, named, paths: [...new Set([...dirs, ...(target.extra ?? []), ...c.files, ...named, WORKFLOWS, ...scripts])].sort() };
 }
 
 /** The changed files that reach a target's jobs. */
@@ -337,15 +334,6 @@ export function osTests(repo, target, hits) {
   return names.size ? [...names].sort().map((n) => `package(=${n}) | rdeps(=${n})`).join(" | ") : "all()";
 }
 
-/** The nextest filter for a pull request's native tests on macOS: when every file that reaches the app (`hits`) is under
- *  native/, the selection `node scripts/verify.mjs touched` runs (scripts/touched.mjs nativeFilter); a root crate, a
- *  workflow, a native manifest or lock file, or nothing to go on runs every test. Main runs every test. */
-export function nativeTests(repo, hits) {
-  if (!hits.length || hits.some((f) => !under("native", f))) return "all()";
-  const meta = JSON.parse(run("cargo", ["metadata", "--no-deps", "--format-version", "1"], repo));
-  return nativeFilter(plan(hits, buildContext(repo, { meta })).run) ?? "all()";
-}
-
 /** The `checks` verdict over the workflow's `needs` context: every job passed. A job in `skippable` (job -> the
  *  changes job's answer that decides it) may be skipped instead, and only when the changes job itself passed and that
  *  answer is "false". */
@@ -356,8 +344,8 @@ export function verdict(needs, skippable) {
   return { ok: Object.keys(needs).length > 0 && bad.length === 0, bad: bad.map(([job, n]) => `${job} ${n.result}`) };
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [cmd, base, head] = process.argv.slice(2);
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) runCli(process.argv.slice(2));
+export function runCli([cmd,base,head], targets=TARGETS) {
   if (cmd === "verdict") {
     const needs = JSON.parse(process.env.NEEDS || "{}");
     // SKIPPABLE: "<job>:<answer> ..."
@@ -376,9 +364,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   if (base && head) {
     try { changed = run("git", ["diff", "--name-only", "-z", "--no-renames", base, head], repo).split("\0").filter(Boolean); } catch (e) { noDiff = `could not tell (${String(e.message).trim().split("\n")[0]})`; }
   }
-  for (const [name, target] of Object.entries(TARGETS)) {
-    // The two macOS test jobs also get the filter their test step runs.
-    const select = target.mac && target.manifest === "Cargo.toml" ? (h) => osTests(repo, target, h) : name === "native" ? (h) => nativeTests(repo, h) : null;
+  for (const [name, target] of Object.entries(targets)) {
+    // The macOS root job also gets the filter its test step runs.
+    const select = target.mac && target.manifest === "Cargo.toml" ? (h) => osTests(repo, target, h) : null;
     let reached = true, why = `${noDiff}: the job runs`, tests = "all()";
     if (changed) {
       try {

@@ -92,6 +92,8 @@ pub struct StreamSnapshot {
     pub stream_broke: bool,
 }
 
+/// A restarted runner starts beyond any batch from the interrupted process.
+pub(crate) const RESUMED_SEQ: u64 = 1 << 32;
 /// Silence after which a sender goes back to the last acknowledged batch.
 pub const RESEND_MS: i64 = 400;
 /// Largest text piece in one event; longer deltas are split.
@@ -321,12 +323,12 @@ impl Streamer {
     /// The stream of a run that was live when the app closed: it goes on past every batch the earlier one could have
     /// cut, so a receiver that saw any of them takes what follows as a snapshot.
     pub fn resumed(mut self) -> Streamer {
-        self.next_seq = 1 << 32;
+        self.next_seq = RESUMED_SEQ;
         self.single = self.single.map(|_| self.next_seq - 1);
         self
     }
     pub fn is_resumed(&self) -> bool {
-        self.next_seq >= 1 << 32
+        self.next_seq >= RESUMED_SEQ
     }
 
     pub fn run(&self) -> &str {

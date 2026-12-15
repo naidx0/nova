@@ -1,4 +1,4 @@
-# Release, run by hand (releases are published with scripts/release.mjs, so a tag starts nothing): build the native app (sequence, GPUI) and seqd for Windows and macOS, pack each pair
+# Release, run by hand (releases are published with scripts/release.mjs, so a tag starts nothing): build the desktop app and seqd for Windows and macOS, pack each pair
 # into an archive with a checksum, build seq-node (the windowless server) for Linux and macOS with install-node.sh, and
 # attach the archives to a GitHub release. Linux stays build-in-progress (the site
 # says so).
@@ -38,7 +38,7 @@ jobs:
           targets: ${{ matrix.triple }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: native -> target
+          workspaces: . -> target
       # Shipped binaries carry the build paths of panics and locations: the runner's checkout, its cargo registry and its
       # toolchain. Remap them to nova, cargo and rust (smaller binaries, no build-machine user name). Set here and not in
       # .cargo/config.toml so test builds and their caches stay as they were. RUSTFLAGS replaces the config's
@@ -49,29 +49,31 @@ jobs:
           flags="--remap-path-prefix=$GITHUB_WORKSPACE=nova --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$(rustc --print sysroot)=rust"
           if [ "$RUNNER_OS" = Windows ]; then flags="-Clinker-flavor=lld-link $flags"; fi
           echo "RUSTFLAGS=$flags" >> "$GITHUB_ENV"
-      - name: seqd and the native app
+      - name: build the renderer
+        run: npm ci --prefix desktop && npm run build --prefix desktop
+      - name: seqd and the bridge
         shell: bash
         run: |
           cargo build --locked --release --target ${{ matrix.triple }} -p sequence-daemon
-          cargo build --locked --release --manifest-path native/Cargo.toml --target ${{ matrix.triple }} -p sequence
+          cargo build --locked --release --target ${{ matrix.triple }} -p seq-bridge
       # A shipped binary never has seq-vault's test switch (a dev-dependency feature that keeps secrets in a throwaway store).
       - name: no test switch in the binaries
         shell: bash
         run: |
           ext=""; if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
-          node scripts/test-switch-check.mjs "target/${{ matrix.triple }}/release/seqd$ext" "native/target/${{ matrix.triple }}/release/sequence$ext"
+          node scripts/test-switch-check.mjs "target/${{ matrix.triple }}/release/seqd$ext" "target/${{ matrix.triple }}/release/seq-bridge$ext"
       # The app size against 24 MiB, reported only (scripts/check-footprint.mjs --app: performance
       # over size). Node is preinstalled on the macOS runner image.
       - name: App size report (macOS)
         if: matrix.triple == 'aarch64-apple-darwin'
         shell: bash
-        run: node scripts/check-footprint.mjs --app "native/target/${{ matrix.triple }}/release/sequence"
+        run: node scripts/check-footprint.mjs --app "target/${{ matrix.triple }}/release/seq-bridge"
       - name: Pack
         shell: bash
         run: |
           mkdir -p dist-release/sequence-${{ matrix.triple }}
           ext=""; if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
-          cp "target/${{ matrix.triple }}/release/seqd$ext" "native/target/${{ matrix.triple }}/release/sequence$ext" dist-release/sequence-${{ matrix.triple }}/
+          node desktop/package.mjs dist-release/sequence-${{ matrix.triple }} "target/${{ matrix.triple }}/release/seq-bridge$ext" "target/${{ matrix.triple }}/release/seqd$ext"
           cd dist-release
           tar -czf "sequence-${{ matrix.triple }}.tar.gz" "sequence-${{ matrix.triple }}"
           # Git Bash on the Windows runner has sha256sum and no shasum; the macOS runner has shasum.

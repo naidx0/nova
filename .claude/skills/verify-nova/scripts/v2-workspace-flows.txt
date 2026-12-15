@@ -1,0 +1,72 @@
+# v2-workspace-flows: the live workbench (NovaV2) on a fresh profile. The new thread cockpit, its Project menu, a
+# folder opened from disk (`pick folder` answers the system's dialog), a repository cloned from a local bare
+# repository into a new folder, the sidebar by project, and a thread sent in the clone.
+# $FIXTURE is a folder the run makes first, holding `notes/` (a plain folder), `atlas.git` (a bare repository with
+# one commit) and `code/` (where the clone lands); git must be on the run's PATH. features/v2-workspace-flows.md
+# has the commands.
+workbench
+connect claude
+theme light
+wait v2-new
+wait 800
+shot 01-new-light
+theme dark
+wait 600
+shot 01-new-dark
+theme light
+click v2-setup-project
+wait v2-project-menu
+wait 600
+shot 02-project-menu-light
+theme dark
+wait 600
+shot 02-project-menu-dark
+theme light
+pick folder $FIXTURE/notes
+click v2-project-open
+wait v2-section-0
+wait 800
+shot 03-folder-linked-light
+click v2-setup-project
+wait v2-project-menu
+click v2-project-clone
+wait v2-clone
+wait 600
+shot 04-clone-card-light
+theme dark
+wait 600
+shot 04-clone-card-dark
+theme light
+click v2-clone-go
+wait v2-clone-error
+wait 600
+shot 05-clone-refused-light
+pick folder $FIXTURE/code
+click v2-clone-change
+click v2-clone-source
+type $FIXTURE/atlas.git
+wait 600
+shot 06-clone-typed-light
+click v2-clone-go
+wait v2-section-1
+wait 1500
+shot 07-cloned-light
+theme dark
+wait 600
+shot 07-cloned-dark
+theme light
+click v2-setup-project
+wait v2-project-menu
+wait 600
+shot 08-menu-two-folders-light
+click v2-project-1
+click v2-input
+type Say hello from the clone
+click v2-go
+wait v2-reading
+wait 6000
+shot 09-thread-in-clone-light
+theme dark
+wait 600
+shot 09-thread-in-clone-dark
+quit

@@ -1,0 +1,160 @@
+import { memo, useContext, useMemo, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import gfm from "remark-gfm";
+import { Check, Copy } from "./icons";
+import { Follow, Pending, Visual, visualFence } from "./message";
+import { reasons, titleOf } from "./inline_ui";
+function Code({ children }: React.PropsWithChildren) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [copied, set] = useState(false);
+  return (
+    <div className="code">
+      <button
+        title="Copy code"
+        onClick={async () => {
+          await navigator.clipboard.writeText(ref.current!.innerText);
+          set(true);
+          setTimeout(() => set(false), 1500);
+        }}
+      >
+        {copied ? <Check /> : <Copy />}
+      </button>
+      <pre ref={ref}>{children}</pre>
+    </div>
+  );
+}
+// A web link opens in the Browser tool, a local dev server included; any other link goes nowhere.
+function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }>) {
+  const follow = useContext(Follow);
+  return (
+    <a
+      href={href}
+      title={href}
+      onClick={(e) => {
+        e.preventDefault();
+        if (/^https?:\/\//i.test(href)) follow(href);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+const plugins = [gfm],
+  components = {
+    pre: Code,
+    a: Link,
+    img: ({ alt }: { alt?: string }) => <span>{alt}</span>,
+  };
+// A reply is drawn block by block so that, while it streams, only its last block is parsed again each frame: the
+// blocks before it keep their text, so React skips them and their DOM (and any selection in it) is left alone.
+// A blank line splits two blocks only where the next line cannot continue the one before (indented text, a list
+// marker or a digit that may become one), never inside a fence. Reference definitions and raw HTML can reach across
+// blank lines, so a reply with either outside its fences is drawn whole; markup inside a fence is only code.
+const whole = /^ {0,3}(?:<|\[[^\]]+\]:)/m;
+const fenceMark = (line: string) => /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+const closes = (line: string, fence: string) => {
+  const mark = fenceMark(line);
+  return !!mark && mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length).trim();
+};
+export function blocks(text: string): string[] {
+  const lines = text.split("\n"),
+    out: string[] = [],
+    prose: string[] = [];
+  let start = 0,
+    fence = "";
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const mark = fenceMark(line);
+    if (fence) {
+      if (closes(line, fence)) fence = "";
+      continue;
+    }
+    if (i > start && !lines[i - 1].trim() && /^[^\s\-*+\d]/.test(line)) {
+      out.push(lines.slice(start, i).join("\n"));
+      start = i;
+    }
+    if (mark) fence = mark;
+    else prose.push(line);
+  }
+  out.push(lines.slice(start).join("\n"));
+  return whole.test(prose.join("\n")) ? [text] : out;
+}
+// A block's visual fences, split out of its prose. A fence is a visual once its closing line is complete: followed by
+// more of the reply, or the reply has finished. Until then it is pending; a finished reply that never closed it
+// shows it as code. An opener still being written is ordinary text until its line ends.
+export type Piece = { text: string } | { ui: string; state: "closed" | "pending" | "unclosed"; fence: string };
+export function pieces(block: string, last: boolean, streaming: boolean): Piece[] {
+  const lines = block.split("\n"),
+    out: Piece[] = [];
+  const open = (i: number) => !(last && streaming && i === lines.length - 1);
+  let start = 0,
+    fence = "",
+    ui = -1;
+  const prose = (end: number) => {
+    const text = lines.slice(start, end).join("\n");
+    if (text.trim()) out.push({ text });
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (fence) {
+      if (!closes(line, fence)) continue;
+      if (ui >= 0) {
+        const body = lines.slice(ui + 1, i).join("\n");
+        prose(ui);
+        if (!open(i)) {
+          out.push({ ui: body, state: "pending", fence: lines.slice(ui).join("\n") });
+          return out;
+        }
+        out.push({ ui: body, state: "closed", fence: lines.slice(ui, i + 1).join("\n") });
+        start = i + 1;
+      }
+      fence = "";
+      ui = -1;
+      continue;
+    }
+    const mark = fenceMark(line);
+    if (!mark) continue;
+    fence = mark;
+    if (visualFence.test(line) && /^[`~]/.test(line) && open(i)) ui = i;
+  }
+  if (ui >= 0) {
+    prose(ui);
+    out.push({ ui: lines.slice(ui + 1).join("\n"), state: streaming ? "pending" : "unclosed", fence: lines.slice(ui).join("\n") });
+    return out;
+  }
+  prose(lines.length);
+  return out;
+}
+const Block = memo(function Block({ text }: { text: string }) {
+  return (
+    <Markdown skipHtml remarkPlugins={plugins} components={components}>
+      {text}
+    </Markdown>
+  );
+});
+// A fence's visual: its source never changes once it closed, so the card keeps its frame and its controls' values.
+const Fence = memo(function Fence({ source }: { source: string }) {
+  const data = useMemo(() => ({ v: 1 as const, title: titleOf(source), html: source }), [source]);
+  return <Visual data={data} />;
+});
+export default function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
+  const list = blocks(text);
+  if (!inline) return list.map((b, i) => <Block key={i} text={b} />);
+  // Keys stay block and piece, so a visual that starts in the last block leaves every block before it alone.
+  return list.flatMap((b, i) =>
+    pieces(b, i === list.length - 1, streaming).map((p, j) =>
+      "text" in p ? (
+        <Block key={i + ":" + j} text={p.text} />
+      ) : p.state === "closed" ? (
+        <Fence key={i + ":" + j} source={p.ui} />
+      ) : p.state === "pending" ? (
+        <Pending key={i + ":" + j} />
+      ) : (
+        <div key={i + ":" + j}>
+          <p className="genuiReason" role="status">{reasons.unclosed}</p>
+          <Block text={p.fence} />
+        </div>
+      ),
+    ),
+  );
+}

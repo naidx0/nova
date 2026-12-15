@@ -18,8 +18,8 @@ pub struct IrohNet {
 }
 
 /// The endpoint's options for the machine `key` from the person's settings: the most private that still works unless
-/// they chose more.
-pub fn options(key: &KeyId, s: &PeersSettings) -> IrohOptions {
+/// they chose more. `outbox` is the profile-scoped directory for the durable per-peer outbound queue.
+pub fn options(key: &KeyId, s: &PeersSettings, outbox: std::path::PathBuf) -> IrohOptions {
     IrohOptions {
         relays: match &s.relays {
             RelaysSetting::Public => Relays::Public,
@@ -31,13 +31,14 @@ pub fn options(key: &KeyId, s: &PeersSettings) -> IrohOptions {
         accept_strangers: false,
         port_mapping: s.port_mapping,
         ports: seq_peer::iroh::home_ports(key).to_vec(),
+        outbox_dir: Some(outbox),
         ..IrohOptions::default()
     }
 }
 
 impl IrohNet {
-    pub fn start(id: &Identity, s: &PeersSettings) -> R<IrohNet> {
-        IrohNet::start_tuned(id, s, |_| {})
+    pub fn start(id: &Identity, s: &PeersSettings, outbox: &std::path::Path) -> R<IrohNet> {
+        IrohNet::start_tuned(id, s, outbox, |_| {})
     }
 
     /// [`IrohNet::start`] with `tune` seeing the options first (seq-node's hook), so every start reads a debug run's
@@ -45,10 +46,11 @@ impl IrohNet {
     pub fn start_tuned(
         id: &Identity,
         s: &PeersSettings,
+        outbox: &std::path::Path,
         tune: impl FnOnce(&mut IrohOptions),
     ) -> R<IrohNet> {
         s.check()?;
-        let mut o = options(&id.key(), s);
+        let mut o = options(&id.key(), s, outbox.to_path_buf());
         tune(&mut o);
         // A debug run's relay on this machine: only its root is trusted (seq-peer refuses it for any relay that is not
         // on loopback), and the endpoint binds loopback alone.
@@ -58,6 +60,8 @@ impl IrohNet {
             std::env::var_os(seq_vault::DEBUG_PROFILE_VAR).as_deref(),
         )? {
             Some(root) => IrohOptions {
+                // A private relay cut must also cut the link when both apps share a host.
+                relay_only: o.relay_only || std::env::var_os("SEQUENCE_TEST_RELAY_ONLY").is_some(),
                 relay_ca_der: vec![root],
                 bind: Some(std::net::SocketAddr::from((
                     std::net::Ipv4Addr::LOCALHOST,
@@ -77,6 +81,21 @@ impl IrohNet {
             node: IrohNode::start(id, o)?,
             relays_on,
         })
+    }
+
+    /// Snapshot of LAN peers currently discovered via mDNS (empty when disabled).
+    pub fn nearby_peers(&self) -> Vec<seq_peer::iroh::NearbyPeer> {
+        self.node.nearby_peers()
+    }
+
+    /// Reset dial backoffs and immediately probe degraded/kept peers after OS sleep/wake or Wi-Fi roam.
+    pub fn wake_redial(&self) {
+        self.node.wake_redial()
+    }
+
+    /// Order-independent 6-digit SAS verification code (`"NNN NNN"`) for pairing with `peer`.
+    pub fn sas_code_for(&self, peer: &KeyId) -> String {
+        seq_peer::id::sas_code_for_keys(&self.node.key(), peer)
     }
 }
 
@@ -103,6 +122,10 @@ impl Net for IrohNet {
     }
     fn wake(&self) -> Option<Wake> {
         Some(self.node.wake())
+    }
+    fn wake_redial(&self) -> bool {
+        self.node.wake_redial();
+        true
     }
     fn addr(&self) -> Option<PeerAddr> {
         self.node.addr()
@@ -207,15 +230,22 @@ mod tests {
     #[test]
     fn the_endpoint_asks_for_its_keys_own_port_on_every_start() {
         let key = Identity::from_seed(&[3; 32]).key();
-        let o = options(&key, &PeersSettings::default());
+        let outbox = std::path::PathBuf::from("profile/peers/outbox");
+        let o = options(&key, &PeersSettings::default(), outbox.clone());
         assert_eq!(o.ports, seq_peer::iroh::home_ports(&key).to_vec());
         assert_eq!(o.bind, None, "on every interface");
+        assert_eq!(
+            o.outbox_dir,
+            Some(outbox),
+            "the durable outbox lives inside the profile's peers folder"
+        );
     }
 
     #[test]
     fn the_default_options_are_the_most_private_that_still_connect_friends() {
         let key = Identity::from_seed(&[3; 32]).key();
-        let o = options(&key, &PeersSettings::default());
+        let outbox = std::path::PathBuf::from("profile/peers/outbox");
+        let o = options(&key, &PeersSettings::default(), outbox.clone());
         assert_eq!(o.relays, Relays::Public);
         assert!(!o.lan_discovery && !o.dns_discovery && !o.accept_strangers);
         assert!(
@@ -228,6 +258,7 @@ mod tests {
                 port_mapping: true,
                 ..PeersSettings::default()
             },
+            outbox.clone(),
         );
         assert!(on.port_mapping && !on.accept_strangers);
         let off = options(
@@ -236,7 +267,115 @@ mod tests {
                 relays: RelaysSetting::Off,
                 ..PeersSettings::default()
             },
+            outbox,
         );
         assert_eq!(off.relays, Relays::Off);
+    }
+
+    #[test]
+    fn iroh_net_starts_cleanly_with_default_lan_discovery_enabled() {
+        let id = Identity::from_seed(&[9; 32]);
+        let opts = IrohOptions {
+            relays: Relays::Off,
+            bind: Some("127.0.0.1:0".parse().unwrap()),
+            ..IrohOptions::default()
+        };
+        assert!(
+            opts.lan_discovery,
+            "IrohOptions::default() enables lan_discovery"
+        );
+        let net = IrohNet::with_options(&id, opts).expect("IrohNet starts with lan_discovery");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while net.status() != LinkStatus::Online && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(net.status(), LinkStatus::Online, "{:?}", net.last_error());
+    }
+
+    #[test]
+    fn iroh_net_exposes_nearby_peers_wake_redial_and_sas() {
+        let id = Identity::from_seed(&[10; 32]);
+        let peer = Identity::from_seed(&[11; 32]).key();
+        let opts = IrohOptions {
+            relays: Relays::Off,
+            bind: Some("127.0.0.1:0".parse().unwrap()),
+            lan_discovery: false,
+            dns_discovery: false,
+            ..IrohOptions::default()
+        };
+        let net = IrohNet::with_options(&id, opts).expect("IrohNet starts");
+        assert!(net.nearby_peers().is_empty());
+        assert_eq!(
+            net.sas_code_for(&peer),
+            seq_peer::id::sas_code_for_keys(&id.key(), &peer)
+        );
+        net.wake_redial();
+        assert!(<IrohNet as Net>::wake_redial(&net));
+    }
+
+    #[test]
+    fn iroh_net_api_peer_sas_code_and_wake_redial() {
+        let dir = tempfile::tempdir().unwrap();
+        let peer_dir = dir.path().join("peers");
+        let vault = crate::peers::testing::MemVault::default();
+        let factory: super::super::machine::NetFactory = Box::new(|id, _| {
+            let opts = IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                lan_discovery: false,
+                dns_discovery: false,
+                ..IrohOptions::default()
+            };
+            Ok(Box::new(IrohNet::with_options(id, opts)?) as Box<dyn Net>)
+        });
+        let mut m = super::super::machine::Machine::open(
+            &peer_dir,
+            &vault,
+            "Ana Ruiz",
+            factory,
+            1_700_000_000_000,
+        )
+        .expect("Machine opens with IrohNet");
+        // Machine starts offline until acknowledged, at which point it invokes `factory` to start IrohNet.
+        m.acknowledge(1_700_000_000_000)
+            .expect("Machine starts IrohNet on acknowledge");
+        let my_key = m.key();
+        let peer = Identity::from_seed(&[12; 32]).key();
+
+        let store = std::sync::Arc::new(sequence_core::sync::Mutex::new(
+            sequence_core::Store::memory_db().unwrap(),
+        ));
+        let hub = sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto).0;
+        let live = crate::live::Live::new_in(
+            store.clone(),
+            hub.clone(),
+            Default::default(),
+            std::path::PathBuf::new(),
+            std::path::PathBuf::new(),
+            std::sync::Arc::new(crate::NoEvents),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            Box::new(Vec::new),
+        );
+        assert!(live
+            .peers
+            .set(std::sync::Arc::new(super::super::commands::PeersApp::on(m)))
+            .is_ok());
+        let api = crate::Api {
+            store,
+            trace_db_path: None,
+            hub,
+            socket: std::path::PathBuf::new(),
+            runs: Default::default(),
+            events: std::sync::Arc::new(crate::NoEvents),
+            live: Default::default(),
+        };
+        assert!(api.live.set(live).is_ok());
+
+        assert_eq!(
+            api.peer_sas_code(peer.to_hex()).unwrap(),
+            seq_peer::sas_code_for_keys(&my_key, &peer)
+        );
+        assert!(api.peer_wake_redial().unwrap());
     }
 }

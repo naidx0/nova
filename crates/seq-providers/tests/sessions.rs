@@ -970,6 +970,61 @@ async fn acp_fork_is_refused_when_the_agent_does_not_advertise_it() {
     s.close().await;
 }
 
+#[tokio::test]
+async fn acp_refused_config_model_stops_the_session() {
+    let d = tempdir::Dir::new("acp-refuse");
+    let acct = acp_account(
+        &d,
+        &[("FAKE_ACP_CONFIG", "1"), ("FAKE_ACP_REJECT_MODEL", "1")],
+    );
+    let mut spec = SessionSpec::new(bin("fake-acp"), acct);
+    spec.args = vec!["seq-acp:model=swe-max".into()];
+    assert!(acp::AcpSession::start(spec).await.is_err());
+}
+
+#[tokio::test]
+async fn acp_legacy_model_is_confirmed_before_prompting() {
+    for (id, reject, ok) in [
+        ("deep-2", false, true),
+        ("fast-1", false, true),
+        ("missing", false, false),
+        ("deep-2", true, false),
+    ] {
+        let d = tempdir::Dir::new("acp-model");
+        let set = d.0.join("selected");
+        let mut env = vec![
+            ("FAKE_ACP_MODELS", "1"),
+            ("FAKE_ACP_SET", set.to_str().unwrap()),
+        ];
+        if reject {
+            env.push(("FAKE_ACP_REJECT_MODEL", "1"));
+        }
+        let mut spec = SessionSpec::new(bin("fake-acp"), acp_account(&d, &env));
+        spec.args = vec![format!("seq-acp:model={id}")];
+        let started = acp::AcpSession::start(spec).await;
+        assert_eq!(started.is_ok(), ok, "{id} reject={reject}");
+        if let Ok(mut session) = started {
+            let events = until(&mut session, |e| matches!(e, AgentEvent::Session { .. })).await;
+            let expected = if id == "deep-2" { "Deep 2" } else { "Fast 1" };
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, AgentEvent::Session {model, ..} if model == expected)),
+                "{events:?}"
+            );
+            session.close().await;
+        }
+        if id == "deep-2" {
+            assert_eq!(
+                std::fs::read_to_string(set).unwrap().trim(),
+                r#"{"modelId": "deep-2"}"#
+            );
+        } else {
+            assert!(!set.exists());
+        }
+    }
+}
+
 /// A provider's `modelArgs`/`effortArgs` may name an ACP config option (`seq-acp:model=` /
 /// `seq-acp:effort=`): the run's model and effort asks go over the wire as `session/set_config_option`
 /// where the agent advertised a select listing them, the applied model names the session, and the
@@ -2070,6 +2125,64 @@ async fn an_acp_agent_that_crashes_mid_stream_emits_one_exit_with_its_stderr_tai
         exits[0].contains("Invalid API key"),
         "the Exit carries why the agent died: {:?}",
         exits[0]
+    );
+    s.close().await;
+}
+
+/// When steer's cancel-drain times out, an orphaned cancelled prompt must not surface (or apply) a
+/// late tool approval. fake-acp's `hold-ignore` ignores cancel, waits past the drain, then asks.
+#[tokio::test]
+async fn acp_steer_drain_timeout_does_not_surface_late_approvals_from_cancelled_prompt() {
+    // Short drain so this hits the timeout path without waiting the production 10 s.
+    std::env::set_var("SEQ_ACP_CANCEL_DRAIN_MS", "200");
+    let d = tempdir::Dir::new("acp-drain-timeout");
+    let mut s = acp::AcpSession::start(SessionSpec::new(
+        bin("fake-acp"),
+        acp_account(&d, &[("FAKE_ACP_HOLD_IGNORE", "0.5")]),
+    ))
+    .await
+    .unwrap();
+
+    s.prompt("hold-ignore").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.steer("use rebase").await.unwrap();
+
+    let mut evs = Vec::new();
+    let mut saw_late = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let ev = match tokio::time::timeout(left, s.events().recv()).await {
+            Ok(Some(ev)) => ev,
+            _ => break,
+        };
+        if let AgentEvent::Approval { id, label, .. } = &ev {
+            if label.contains("late-orphan") {
+                saw_late = true;
+                // Unblock the stuck fake so the steered prompt can run; the assertion still fails.
+                let id = id.clone();
+                let _ = s.respond(&id, Decision::Deny).await;
+            }
+        }
+        let done = is_done(&ev);
+        evs.push(ev);
+        if done {
+            break;
+        }
+    }
+
+    assert!(
+        !saw_late,
+        "cancelled prompt must not surface a late approval after drain timeout: {evs:?}"
+    );
+    assert!(
+        evs.iter().any(is_done),
+        "steered turn should finish: {evs:?}"
+    );
+    assert!(
+        text(&evs).contains("got: use rebase"),
+        "steered prompt should run: {}",
+        text(&evs)
     );
     s.close().await;
 }

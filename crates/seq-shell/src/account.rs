@@ -12,7 +12,7 @@ pub use seq_peer::id::Identity;
 use seq_peer::id::{self, KeyId, KeyVault, MACHINE_KEY_LABEL};
 use sequence_core::Store;
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The `app_kv` key for the registry's URL (`SEQUENCE_ID_URL` wins over it).
 pub const URL_KEY: &str = "account.id_url";
@@ -44,9 +44,11 @@ impl IdHttp for CurlId {
         body: Option<&serde_json::Value>,
     ) -> Result<(u16, String), String> {
         let data = body.map(|b| b.to_string());
-        let mut c = Command::new("curl");
+        let mut c = seq_accounts::oauth::curl_command()?;
         c.args([
+            "-q",
             "-sS",
+            "--globoff",
             "--max-time",
             "15",
             "-X",
@@ -56,38 +58,36 @@ impl IdHttp for CurlId {
             "-H",
             "Accept: application/json",
         ]);
+        // Keep the session and provider credentials out of argv and curl's default configuration.
+        let mut config = String::new();
         if let Some(t) = token {
-            c.args(["-H", &format!("Authorization: Bearer {t}")]);
+            if !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Invalid session".into());
+            }
+            config.push_str(&format!("header = \"Authorization: Bearer {t}\"\n"));
         }
-        if data.is_some() {
-            c.args([
-                "-H",
-                "Content-Type: application/json",
-                "--data-binary",
-                "@-",
-            ]);
+        if let Some(d) = data {
+            c.args(["-H", "Content-Type: application/json"]);
+            let escaped = d.replace('\\', "\\\\").replace('"', "\\\"");
+            config.push_str(&format!("data-raw = \"{escaped}\"\n"));
         }
-        c.arg("--url")
-            .arg(url)
-            .stdin(if data.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
+        c.args(["--config", "-", "--url", url])
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        sequence_core::process::hide_console(&mut c);
         let mut child = c
             .spawn()
             .map_err(|e| format!("could not start curl: {e}"))?;
-        if let (Some(mut i), Some(d)) = (child.stdin.take(), data.as_ref()) {
-            let _ = i.write_all(d.as_bytes());
+        if let Some(mut i) = child.stdin.take() {
+            let _ = i.write_all(config.as_bytes());
         }
         let mut out = Vec::new();
         if let Some(o) = child.stdout.take() {
             let _ = o.take(64 * 1024 + 8).read_to_end(&mut out);
         }
-        let _ = child.wait();
+        if !child.wait().map_err(e)?.success() || out.is_empty() {
+            return Err("the account server did not answer".into());
+        }
         let cut = out.iter().rposition(|&b| b == b'\n').unwrap_or(0);
         let code: u16 = String::from_utf8_lossy(&out[cut + 1..])
             .trim()
@@ -195,6 +195,13 @@ fn base(store: &Store) -> R<String> {
     Ok(u.trim_end_matches('/').to_string())
 }
 
+/// Settings' registry URL changed (or cleared): a session read from the old registry grants nothing more.
+pub fn switch_registry(store: &Store, url: &str, peers: Option<&Peers>) -> R<()> {
+    set_url(store, url)?;
+    invalidate(peers);
+    Ok(())
+}
+
 /// Set (or, empty, clear) the registry URL; checked by the connectors' https-except-loopback rule.
 pub fn set_url(store: &Store, url: &str) -> R<()> {
     let u = url.trim();
@@ -263,11 +270,24 @@ fn nonce(
 }
 
 fn att(person_id: &str, me: &Identity, nonce: &str, purpose: AttestPurpose) -> Attestation {
-    let (key, name, at) = (
-        me.key(),
+    signed(
+        person_id,
+        me,
+        nonce,
+        purpose,
         crate::peers::devices::default_device_name(),
-        seq_id::now(),
-    );
+    )
+}
+
+fn signed(
+    person_id: &str,
+    me: &Identity,
+    nonce: &str,
+    purpose: AttestPurpose,
+    name: String,
+) -> Attestation {
+    let key = me.key();
+    let at = seq_id::now();
     Attestation {
         key: key.to_hex(),
         name: name.clone(),
@@ -277,6 +297,40 @@ fn att(person_id: &str, me: &Identity, nonce: &str, purpose: AttestPurpose) -> A
         ))),
         nonce: Some(nonce.into()),
         purpose: Some(purpose),
+    }
+}
+
+/// Each peer runtime's Connect generation. Signing out, changing the registry, an unauthorized answer and a credential
+/// store that cannot be read each end it at once, clearing the allowlist under the same lock; a status read publishes
+/// its allowlist only while the generation it started under still holds. So a read still in flight never admits a
+/// computer again once the session it read for has ended.
+static GENERATIONS: sequence_core::sync::Mutex<
+    Vec<(std::sync::Weak<crate::peers::commands::PeersApp>, u64)>,
+> = sequence_core::sync::Mutex::new(Vec::new());
+
+fn generation<T>(p: &Peers, f: impl FnOnce(&mut u64) -> T) -> T {
+    let mut all = GENERATIONS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(w, _)| w.strong_count() > 0);
+    let at = match all
+        .iter()
+        .position(|(w, _)| std::ptr::eq(w.as_ptr(), std::sync::Arc::as_ptr(p)))
+    {
+        Some(at) => at,
+        None => {
+            all.push((std::sync::Arc::downgrade(p), 0));
+            all.len() - 1
+        }
+    };
+    f(&mut all[at].1)
+}
+
+/// End this computer's Connect session: nobody stays admitted, and no status read already started may admit anyone.
+pub fn invalidate(peers: Option<&Peers>) {
+    if let Some(p) = peers {
+        generation(p, |g| {
+            *g += 1;
+            p.connect.update(&[]);
+        });
     }
 }
 
@@ -298,18 +352,21 @@ pub fn status(
     http: &dyn IdHttp,
     peers: Option<&Peers>,
 ) -> R<AccountStatus> {
+    let started = peers.map(|p| generation(p, |g| *g));
     let Some(b) = id_url(store)
         .filter(|u| seq_http_bridge::url_allowed(u).is_ok())
         .map(|u| u.trim_end_matches('/').to_string())
     else {
         return Ok(unsigned(store));
     };
-    let Some(t) = token(secrets)? else {
+    // A session that cannot be read admits nobody until it can.
+    let Some(t) = token(secrets).inspect_err(|_| invalidate(peers))? else {
         return Ok(unsigned(store));
     };
     let v = match call(http, "GET", &format!("{b}/v1/session"), Some(&t), None) {
         Reply::Ok(v) => v,
         Reply::Unauthorized => {
+            invalidate(peers);
             drop_token(secrets);
             return Ok(unsigned(store));
         }
@@ -320,6 +377,7 @@ pub fn status(
         match call(http, "GET", &format!("{b}/v1/machines"), Some(&t), None) {
             Reply::Ok(v) => serde_json::from_value(v["machines"].clone()).map_err(e)?,
             Reply::Unauthorized => {
+                invalidate(peers);
                 drop_token(secrets);
                 return Ok(unsigned(store));
             }
@@ -329,7 +387,9 @@ pub fn status(
     let mine = me
         .as_ref()
         .and_then(|id| machines.iter().find(|m| m.key == id.key()).cloned());
-    let mut bound = !v["machine"].is_null();
+    let mut bound = mine
+        .as_ref()
+        .is_some_and(|m| m.state == MachineState::Active && v["machine"] == m.key.to_hex());
     if !bound && matches!(&mine, Some(m) if m.state == MachineState::Active) {
         if let Some(me) = &me {
             if let Ok(n) = nonce(http, &b, Some(&t), None, AttestPurpose::Bind) {
@@ -342,17 +402,36 @@ pub fn status(
                         Some(&t),
                         Some(&serde_json::json!({"attestation": a})),
                     ),
-                    Reply::Ok(_)
+                    Reply::Ok(bound) if bound["machine"] == me.key().to_hex()
                 );
             }
         }
     }
     let mut devices = vec![];
     if let Some(p) = peers.filter(|p| p.running()) {
+        let allowed = machines
+            .iter()
+            .filter(|m| bound && m.state == MachineState::Active)
+            .map(|m| m.key)
+            .collect::<Vec<_>>();
+        // Only for the session and registry it read: a sign-out, a registry change or a lost session since it
+        // started means this answer grants nothing, and the account is read again.
+        let same_registry = id_url(store).is_some_and(|u| u.trim_end_matches('/') == b);
+        let current = same_registry
+            && generation(p, |g| {
+                let current = started == Some(*g);
+                if current {
+                    p.connect.update(&allowed);
+                }
+                current
+            });
+        if !current {
+            return Err("The account changed while it was read. Try again.".into());
+        }
         let now = now_ms();
         if let Some(m) = &mine {
             match m.state {
-                MachineState::Active => {
+                MachineState::Active if bound => {
                     if let Some(circle) = &m.circle {
                         // The account's word, applied to the device circle; a bad blob does not break status.
                         let _ = p.with(|machine| machine.account_take_circle(circle, now));
@@ -361,7 +440,41 @@ pub fn status(
                 MachineState::Revoked => {
                     let _ = p.with(|machine| machine.account_dropped());
                 }
-                MachineState::Pending => {}
+                MachineState::Active | MachineState::Pending => {}
+            }
+        }
+        if let (true, Some(me), Some(mine)) = (bound, me.as_ref(), mine.as_ref()) {
+            let hint = p.with_quiet(|m| {
+                let relays = m.net.relay_list();
+                let members = m.answering_keys();
+                for row in &machines {
+                    if row.state != MachineState::Active
+                        || !members.contains(&row.key)
+                        || row.relay_hint == 0
+                    {
+                        continue;
+                    }
+                    if let Some(relay) = relays.get(usize::from(row.relay_hint) - 1) {
+                        let mut addr = m.dev.addrs.get(&row.key).cloned().unwrap_or_default();
+                        if addr.relay.as_ref() != Some(&relay.url) {
+                            addr.relay = Some(relay.url.clone());
+                            m.learn_addr(row.key, addr);
+                            m.net.keep(row.key);
+                        }
+                    }
+                }
+                Ok(m.net.relay_hint())
+            })?;
+            if hint != 0 && hint != mine.relay_hint {
+                let n = nonce(http, &b, Some(&t), None, AttestPurpose::Relay)?;
+                let a = signed(&person.id, me, &n, AttestPurpose::Relay, hint.to_string());
+                answered(call(
+                    http,
+                    "POST",
+                    &format!("{b}/v1/machines/relay"),
+                    Some(&t),
+                    Some(&serde_json::json!({"attestation":a})),
+                ))?;
             }
         }
         devices = p
@@ -437,48 +550,101 @@ pub fn signin_finish(
         Reply::Unauthorized => return Err("that code is done; ask for a new one".into()),
         Reply::Failed(why) => return Err(why),
     };
+    enroll(store, secrets, keys, http, events, peers, v)
+}
+
+fn answered(reply: Reply) -> R<serde_json::Value> {
+    match reply {
+        Reply::Ok(v) => Ok(v),
+        Reply::Unauthorized => Err("sign in again".into()),
+        Reply::Failed(why) => Err(why),
+    }
+}
+
+fn approval(person: &str, me: &Identity, n: &str, key: &str, circle: Option<&str>) -> Attestation {
+    signed(
+        person,
+        me,
+        n,
+        AttestPurpose::Admit,
+        seq_id::admission_digest(key, circle),
+    )
+}
+
+fn enroll(
+    store: &Store,
+    secrets: &dyn seq_vault::Store,
+    keys: &dyn KeyVault,
+    http: &dyn IdHttp,
+    events: &dyn Events,
+    peers: Option<&Peers>,
+    v: serde_json::Value,
+) -> R<AccountStatus> {
+    let b = base(store)?;
     let person: Person = serde_json::from_value(v["person"].clone()).map_err(e)?;
-    let t = v["session"]
-        .as_str()
-        .ok_or("the sign-in gave no session")?
-        .to_string();
+    let t = v["session"].as_str().ok_or("the sign-in gave no session")?;
     let me = seq_peer::id::machine_identity(keys).map_err(e)?;
-    if let Ok(n) = nonce(http, &b, Some(&t), None, AttestPurpose::Register) {
-        let a = att(&person.id, &me, &n, AttestPurpose::Register);
-        let _ = call(
-            http,
-            "POST",
-            &format!("{b}/v1/machines"),
-            Some(&t),
-            Some(&serde_json::json!({"attestation": a})),
-        );
-    }
-    let _ = call(
+    let current = answered(call(
         http,
-        "POST",
-        &format!("{b}/v1/machines/admit"),
-        Some(&t),
-        Some(&serde_json::json!({"key": me.key().to_hex()})),
-    );
-    if let Ok(n) = nonce(http, &b, Some(&t), None, AttestPurpose::Bind) {
-        let a = att(&person.id, &me, &n, AttestPurpose::Bind);
-        let _ = call(
-            http,
-            "POST",
-            &format!("{b}/v1/session/bind"),
-            Some(&t),
-            Some(&serde_json::json!({"attestation": a})),
-        );
+        "GET",
+        &format!("{b}/v1/machines"),
+        Some(t),
+        None,
+    ))?;
+    let machines: Vec<Machine> = serde_json::from_value(current["machines"].clone()).map_err(e)?;
+    match machines.iter().find(|m| m.key == me.key()).map(|m| m.state) {
+        Some(MachineState::Revoked) => return Err("This computer has been revoked".into()),
+        Some(MachineState::Active) => {}
+        _ => {
+            let n = nonce(http, &b, Some(t), None, AttestPurpose::Register)?;
+            let a = att(&person.id, &me, &n, AttestPurpose::Register);
+            answered(call(
+                http,
+                "POST",
+                &format!("{b}/v1/machines"),
+                Some(t),
+                Some(&serde_json::json!({"attestation":a})),
+            ))?;
+            // With nothing active this may be the account's first computer. The registry decides (the earliest
+            // registration still renewed, so one lost before it admitted itself does not hold the place); when it
+            // refuses, this computer waits to be admitted and the status says so.
+            if machines.iter().all(|m| m.state == MachineState::Pending) {
+                let n = nonce(http, &b, Some(t), None, AttestPurpose::Admit)?;
+                let key = me.key().to_hex();
+                let a = approval(&person.id, &me, &n, &key, None);
+                if let Reply::Unauthorized = call(
+                    http,
+                    "POST",
+                    &format!("{b}/v1/machines/admit"),
+                    Some(t),
+                    Some(&serde_json::json!({"key":key,"attestation":a})),
+                ) {
+                    return Err("sign in again".into());
+                }
+            }
+        }
     }
-    save_token(secrets, &t)?;
+    save_token(secrets, t)?;
     let s = status(store, secrets, keys, http, peers)?;
     changed(events, &s);
     Ok(s)
 }
 
+/// The human check before an admission: `code` must be the whole 96-bit fingerprint the new computer shows for
+/// `key`, as the person typed it there. Every admit entry point asks this before it asks the registry anything.
+pub fn check_code(key: &KeyId, code: &str) -> R<()> {
+    if key.matches_fingerprint(code) {
+        return Ok(());
+    }
+    Err("That code is not the one the new computer shows. Check it on that computer and type it again.".into())
+}
+
 /// "Admit" on a trusted computer: a pending machine becomes active, and this computer links it into the
 /// device circle — the signed circle goes with the admit for the new machine to take. With peers off the
-/// admit still stands (the device side simply has nothing to link into yet).
+/// admit still stands (the device side simply has nothing to link into yet). `code` is what the person typed from
+/// the new computer's screen: unless it is that computer's whole fingerprint nothing is asked of the registry, so a
+/// look-alike row a phished session registered is never admitted by a click.
+#[allow(clippy::too_many_arguments)]
 pub fn admit(
     store: &Store,
     secrets: &dyn seq_vault::Store,
@@ -487,36 +653,53 @@ pub fn admit(
     events: &dyn Events,
     peers: Option<&Peers>,
     key: &str,
+    code: &str,
 ) -> R<AccountStatus> {
     let (b, t) = bound(store, secrets)?;
-    let circle = match peers.filter(|p| p.running()) {
-        Some(p) => {
-            let k = KeyId::from_hex(key).ok_or("that computer's key is not a key")?;
-            let name = match call(http, "GET", &format!("{b}/v1/machines"), Some(&t), None) {
-                Reply::Ok(v) => serde_json::from_value::<Vec<Machine>>(v["machines"].clone())
-                    .map_err(e)?
-                    .into_iter()
-                    .find(|m| m.key == k)
-                    .map(|m| m.name),
-                Reply::Unauthorized => return Err("sign in again".into()),
-                Reply::Failed(why) => return Err(why),
-            }
-            .ok_or("that computer has not registered")?;
-            let entries = p.with(|m| m.account_admit_computer(k, &name, now_ms()))?;
-            Some(crate::json_to_string(&entries).map_err(e)?)
-        }
-        None => None,
-    };
-    match call(
+    let k = KeyId::from_hex(key).ok_or("Invalid machine key")?;
+    check_code(&k, code)?;
+    let me = stored_identity(keys).ok_or("Missing machine key")?;
+    let current = status(store, secrets, keys, http, peers)?;
+    if !current.bound {
+        return Err("Admit from an active computer".into());
+    }
+    let target = current
+        .machines
+        .iter()
+        .find(|m| m.key == k && m.state == MachineState::Pending)
+        .ok_or("That computer is not waiting")?;
+    let n = nonce(http, &b, Some(&t), None, AttestPurpose::Admit)?;
+    let now = now_ms();
+    // Sign a proposed circle without granting local access before the registry accepts it.
+    let circle = peers
+        .filter(|p| p.running())
+        .map(|p| {
+            p.with_quiet(|m| {
+                if m.key() != me.key() {
+                    return Err("Wrong machine key".into());
+                }
+                let mut c =
+                    m.social.circle().cloned().unwrap_or_else(|| {
+                        seq_peer::circle::Circle::found(&me, &m.device_name(), now)
+                    });
+                if !c.is_member(&k) {
+                    c.add(&me, k, &target.name, now)
+                        .map_err(|_| "Cannot add computer to circle")?;
+                }
+                crate::json_to_string(c.entries()).map_err(e)
+            })
+        })
+        .transpose()?;
+    let proof = approval(&target.person_id, &me, &n, key, circle.as_deref());
+    answered(call(
         http,
         "POST",
         &format!("{b}/v1/machines/admit"),
         Some(&t),
-        Some(&serde_json::json!({"key": key, "circle": circle})),
-    ) {
-        Reply::Failed(why) => return Err(why),
-        Reply::Unauthorized => return Err("sign in again".into()),
-        _ => {}
+        Some(&serde_json::json!({"key":key,"circle":circle,"attestation":proof})),
+    ))?;
+    if let Some(p) = peers.filter(|p| p.running()) {
+        p.with(|m| m.account_admit_computer(k, &target.name, now))?;
     }
     let s = status(store, secrets, keys, http, peers)?;
     changed(events, &s);
@@ -524,7 +707,8 @@ pub fn admit(
 }
 
 /// "Remove" on a trusted computer (a lost laptop): the machine is un-registered, and this computer ends
-/// its link — the removal enters the device circle and reaches every member.
+/// its link — the removal enters the device circle and reaches every member. The registry takes it only with this
+/// computer's fresh signature over the removal, so a session token alone removes nothing.
 pub fn revoke(
     store: &Store,
     secrets: &dyn seq_vault::Store,
@@ -535,19 +719,38 @@ pub fn revoke(
     key: &str,
 ) -> R<AccountStatus> {
     let (b, t) = bound(store, secrets)?;
+    let me = stored_identity(keys).ok_or("Missing machine key")?;
+    let current = status(store, secrets, keys, http, peers)?;
+    let person = current
+        .person
+        .filter(|_| current.bound)
+        .ok_or("Remove it from an active computer")?;
+    let n = nonce(http, &b, Some(&t), None, AttestPurpose::Revoke)?;
+    let proof = signed(
+        &person.id,
+        &me,
+        &n,
+        AttestPurpose::Revoke,
+        seq_id::revocation_digest(key),
+    );
     match call(
         http,
         "POST",
         &format!("{b}/v1/machines/revoke"),
         Some(&t),
-        Some(&serde_json::json!({"key": key})),
+        Some(&serde_json::json!({"key": key, "attestation": proof})),
     ) {
         Reply::Failed(why) => return Err(why),
         Reply::Unauthorized => return Err("sign in again".into()),
         _ => {}
     }
     if let Some(p) = peers.filter(|p| p.running()) {
-        p.with(|m| m.unlink(key, now_ms()).map(|_| ()))?;
+        p.connect.remove(key);
+        p.with(|m| {
+            m.unlink(key, now_ms())?;
+            m.rotate_device_channels();
+            Ok(())
+        })?;
     }
     let s = status(store, secrets, keys, http, peers)?;
     changed(events, &s);
@@ -561,7 +764,11 @@ pub fn signout(
     secrets: &dyn seq_vault::Store,
     http: &dyn IdHttp,
     events: &dyn Events,
+    peers: Option<&Peers>,
 ) -> R<()> {
+    // Admission ends before the server is told, and again once the token is gone: no read that started with it may
+    // admit anyone after this returns.
+    invalidate(peers);
     let mut why = None;
     if let (Ok(b), Ok(Some(t))) = (base(store), token(secrets)) {
         if let Reply::Failed(w) = call(http, "POST", &format!("{b}/v1/signout"), Some(&t), None) {
@@ -569,6 +776,7 @@ pub fn signout(
         }
     }
     drop_token(secrets);
+    invalidate(peers);
     changed(events, &unsigned(store));
     match why {
         Some(w) => Err(format!(
@@ -604,74 +812,312 @@ impl Api {
 
     /// Settings field for the registry URL ("" clears it).
     pub fn account_set_url(&self, url: &str) -> R<()> {
-        set_url(&self.store.lock().unwrap(), url)
-    }
-
-    /// The account section's state.
-    pub fn account_status(&self) -> R<AccountStatus> {
-        status(
+        switch_registry(
             &self.store.lock().unwrap(),
-            &*seq_vault::default_store(),
-            &crate::peers::vault::OsVault,
-            &CurlId,
+            url,
             self.account_peers().as_ref(),
         )
     }
 
+    /// The account section's state, read by the same rule as Connect's ([`refresh`]).
+    pub fn account_status(&self) -> R<AccountStatus> {
+        refresh(self)
+    }
+
     /// "Send sign-in code".
     pub fn account_signin_start(&self, email: &str) -> R<()> {
-        signin_start(&self.store.lock().unwrap(), &CurlId, email)
+        self.registry_read(|store| signin_start(store, &CurlId, email))
     }
 
     /// "Sign in" with the emailed code; also registers this computer and admits it when it is the first.
     /// Run it off the UI thread (curl).
     pub fn account_signin_finish(&self, email: &str, code: &str) -> R<AccountStatus> {
-        signin_finish(
-            &self.store.lock().unwrap(),
-            &*seq_vault::default_store(),
-            &crate::peers::vault::OsVault,
-            &CurlId,
-            &*self.events,
-            self.account_peers().as_ref(),
-            email,
-            code,
-        )
+        self.registry_read(|store| {
+            signin_finish(
+                store,
+                &*seq_vault::default_store(),
+                &crate::peers::vault::OsVault,
+                &CurlId,
+                &*self.events,
+                self.account_peers().as_ref(),
+                email,
+                code,
+            )
+        })
     }
 
     /// "Admit" beside a pending computer, on one the account already trusts.
-    pub fn account_admit(&self, key: &str) -> R<AccountStatus> {
-        admit(
-            &self.store.lock().unwrap(),
-            &*seq_vault::default_store(),
-            &crate::peers::vault::OsVault,
-            &CurlId,
-            &*self.events,
-            self.account_peers().as_ref(),
-            key,
-        )
+    pub fn account_admit(&self, key: &str, code: &str) -> R<AccountStatus> {
+        self.registry_read(|store| {
+            admit(
+                store,
+                &*seq_vault::default_store(),
+                &crate::peers::vault::OsVault,
+                &CurlId,
+                &*self.events,
+                self.account_peers().as_ref(),
+                key,
+                code,
+            )
+        })
     }
 
     /// "Remove" beside an active computer (a lost laptop), on one the account already trusts.
     pub fn account_revoke(&self, key: &str) -> R<AccountStatus> {
-        revoke(
-            &self.store.lock().unwrap(),
-            &*seq_vault::default_store(),
-            &crate::peers::vault::OsVault,
-            &CurlId,
-            &*self.events,
-            self.account_peers().as_ref(),
-            key,
-        )
+        self.registry_read(|store| {
+            revoke(
+                store,
+                &*seq_vault::default_store(),
+                &crate::peers::vault::OsVault,
+                &CurlId,
+                &*self.events,
+                self.account_peers().as_ref(),
+                key,
+            )
+        })
     }
 
     /// "Sign out everywhere".
     pub fn account_signout(&self) -> R<()> {
-        signout(
-            &self.store.lock().unwrap(),
+        let peers = self.account_peers();
+        self.registry_read(|store| {
+            signout(
+                store,
+                &*seq_vault::default_store(),
+                &CurlId,
+                &*self.events,
+                peers.as_ref(),
+            )
+        })
+    }
+}
+
+/// One in-memory login per authenticated bridge. The GitHub device grant stays here.
+#[derive(Default)]
+pub struct Login {
+    server: String,
+    expires: i64,
+    flow: Option<Flow>,
+}
+enum Flow {
+    GitHub {
+        code: String,
+        interval: i64,
+        next: i64,
+    },
+    Google,
+    Email(String),
+}
+
+impl Login {
+    fn start(
+        &mut self,
+        http: &dyn IdHttp,
+        b: &str,
+        provider: &str,
+        email: Option<&str>,
+        now: i64,
+    ) -> R<serde_json::Value> {
+        use serde_json::json;
+        self.flow = None;
+        self.server = b.into();
+        self.expires = now + seq_id::CODE_MS;
+        match provider {
+            "github" => {
+                let v = answered(call(
+                    http,
+                    "POST",
+                    &format!("{b}/v1/signin/github/device"),
+                    None,
+                    Some(&json!({})),
+                ))?;
+                let interval = v["interval"]
+                    .as_i64()
+                    .filter(|x| (1..=3600).contains(x))
+                    .ok_or("Invalid poll interval")?;
+                let expires = v["expires_in"]
+                    .as_i64()
+                    .filter(|x| (1..=3600).contains(x))
+                    .ok_or("Invalid code lifetime")?;
+                let code = v["device_code"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Missing device grant")?;
+                let user = v["user_code"]
+                    .as_str()
+                    .filter(|s| {
+                        s.len() <= 32
+                            && !s.is_empty()
+                            && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                    })
+                    .ok_or("Invalid user code")?;
+                if v["verification_uri"] != "https://github.com/login/device" {
+                    return Err("Invalid GitHub verification URL".into());
+                }
+                self.expires = now + expires * 1000;
+                self.flow = Some(Flow::GitHub {
+                    code: code.into(),
+                    interval,
+                    next: now + interval * 1000,
+                });
+                Ok(
+                    json!({"provider":provider,"verification_uri":v["verification_uri"],"user_code":user,"interval":interval,"expires_in":expires}),
+                )
+            }
+            "google" => {
+                let v = answered(call(
+                    http,
+                    "GET",
+                    &format!("{b}/v1/signin/google/client"),
+                    None,
+                    None,
+                ))?;
+                let id = v["client_id"]
+                    .as_str()
+                    .ok_or("Google sign-in unavailable")?;
+                self.flow = Some(Flow::Google);
+                Ok(json!({"provider":provider,"client_id":id}))
+            }
+            "email" => {
+                let email = email.ok_or("Enter an email")?;
+                answered(call(
+                    http,
+                    "POST",
+                    &format!("{b}/v1/signin/code"),
+                    None,
+                    Some(&json!({"email":email})),
+                ))?;
+                self.flow = Some(Flow::Email(email.into()));
+                Ok(json!({"provider":provider}))
+            }
+            _ => Err("Unknown sign-in provider".into()),
+        }
+    }
+
+    fn poll(
+        &mut self,
+        http: &dyn IdHttp,
+        b: &str,
+        input: Option<&str>,
+        now: i64,
+    ) -> R<serde_json::Value> {
+        use serde_json::json;
+        if self.server != b || now >= self.expires {
+            return Err("Start sign-in again".into());
+        }
+        let reply = match self.flow.as_mut().ok_or("Start sign-in first")? {
+            Flow::GitHub {
+                code,
+                interval,
+                next,
+            } => {
+                if now < *next {
+                    return Ok(json!({"pending":true,"interval":(*next-now+999)/1000}));
+                }
+                *next = now + *interval * 1000;
+                let v = answered(call(
+                    http,
+                    "POST",
+                    &format!("{b}/v1/signin/github/poll"),
+                    None,
+                    Some(&json!({"device_code":code})),
+                ))?;
+                if v["pending"] == true {
+                    if let Some(i) = v["interval"].as_i64().filter(|n| (1..=3600).contains(n)) {
+                        *interval = (*interval).max(i)
+                    }
+                    *next = now + *interval * 1000;
+                    return Ok(json!({"pending":true,"interval":interval}));
+                }
+                v
+            }
+            Flow::Google => answered(call(
+                http,
+                "POST",
+                &format!("{b}/v1/signin/google"),
+                None,
+                Some(&json!({"credential":input.ok_or("Missing Google ID token")?})),
+            ))?,
+            Flow::Email(email) => answered(call(
+                http,
+                "POST",
+                &format!("{b}/v1/signin"),
+                None,
+                Some(&json!({"email":email,"code":input.ok_or("Missing email code")?})),
+            ))?,
+        };
+        self.flow = None;
+        Ok(reply)
+    }
+}
+
+pub enum Signin {
+    Pending(serde_json::Value),
+    Complete(Box<AccountStatus>),
+}
+
+impl Api {
+    /// Avoid holding the chat writer while the registry answers. The account calls only read the store.
+    fn registry_read<T>(&self, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
+        if let Some(path) = &self.trace_db_path {
+            return f(&Store::open_read_only(path).map_err(e)?);
+        }
+        f(&*self.store.lock().map_err(e)?)
+    }
+}
+
+/// Refresh Connect without blocking writes to the chat database during registry I/O.
+pub fn refresh(api: &Api) -> R<AccountStatus> {
+    let result = api.registry_read(|store| {
+        status(
+            store,
             &*seq_vault::default_store(),
+            &crate::peers::vault::OsVault,
             &CurlId,
-            &*self.events,
+            api.account_peers().as_ref(),
         )
+    });
+    if !matches!(&result,Ok(s) if s.bound) {
+        if let Some(p) = api.account_peers() {
+            p.connect.update(&[]);
+        }
+    }
+    result
+}
+
+impl Login {
+    pub fn signin_start(
+        &mut self,
+        api: &Api,
+        provider: &str,
+        email: Option<&str>,
+    ) -> R<serde_json::Value> {
+        self.start(
+            &CurlId,
+            &api.registry_read(base)?,
+            provider,
+            email,
+            seq_id::now(),
+        )
+    }
+    pub fn signin_poll(&mut self, api: &Api, input: Option<&str>) -> R<Signin> {
+        api.registry_read(|store| {
+            let v = self.poll(&CurlId, &base(store)?, input, seq_id::now())?;
+            if v["pending"] == true {
+                return Ok(Signin::Pending(v));
+            }
+            enroll(
+                store,
+                &*seq_vault::default_store(),
+                &crate::peers::vault::OsVault,
+                &CurlId,
+                &*api.events,
+                api.account_peers().as_ref(),
+                v,
+            )
+            .map(Box::new)
+            .map(Signin::Complete)
+        })
     }
 }
 
@@ -698,11 +1144,18 @@ mod tests {
 
     /// A real `seq-idd` on loopback with an in-memory registry and a mailer that keeps codes.
     fn boot() -> (u16, SentMail) {
+        boot_on(seq_id::Registry::new(
+            seq_id::SqliteStore::memory().unwrap(),
+        ))
+    }
+
+    fn boot_on(reg: seq_id::Registry<seq_id::SqliteStore>) -> (u16, SentMail) {
         let mail = SentMail::default();
         let app = seq_idd::App {
-            reg: seq_id::Registry::new(seq_id::SqliteStore::memory().unwrap()),
+            reg,
             mailer: Box::new(mail.clone()),
             claims: None,
+            github: None,
         };
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.set_nonblocking(true).unwrap();
@@ -751,6 +1204,21 @@ mod tests {
                 .and_then(|c| c.parse().ok())
                 .unwrap_or(0);
             Ok((code, body.to_string()))
+        }
+    }
+
+    /// `TcpId` that counts the calls that reach the registry.
+    struct Counted(TcpId, std::sync::atomic::AtomicUsize);
+    impl IdHttp for Counted {
+        fn call(
+            &self,
+            method: &str,
+            url: &str,
+            token: Option<&str>,
+            body: Option<&serde_json::Value>,
+        ) -> Result<(u16, String), String> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.call(method, url, token, body)
         }
     }
 
@@ -826,9 +1294,61 @@ mod tests {
         assert_eq!(s2.machines[1].state, MachineState::Pending);
         assert!(!s2.bound);
 
+        // The new computer shows its 96-bit code; the trusted one must be given that code, as typed from the
+        // new computer's screen, before it asks the registry for anything.
+        let shown = k2.fingerprint();
+        assert_eq!(shown.len(), 29);
+        let counted = Counted(TcpId(port), Default::default());
+        let other = s.machines[0].key.fingerprint();
+        let flipped = match shown.as_bytes()[0] {
+            b'0' => format!("1{}", &shown[1..]),
+            _ => format!("0{}", &shown[1..]),
+        };
+        for typed in [other, shown[..24].to_string(), String::new(), flipped] {
+            let why = admit(
+                &store,
+                &sec1,
+                &kv1,
+                &counted,
+                &ev,
+                Some(&peers1),
+                &key2,
+                &typed,
+            )
+            .unwrap_err();
+            assert!(why.contains("code"), "{why}");
+        }
+        assert_eq!(
+            counted.1.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a wrong code reached the registry"
+        );
+        assert!(admit(
+            &store,
+            &sec2,
+            &kv2,
+            &http,
+            &ev,
+            Some(&peers2),
+            &key2,
+            &shown
+        )
+        .is_err());
+        assert!(peers2.with(|m| Ok(m.circle_keys().is_empty())).unwrap());
         // The trusted computer admits it: the registry goes active and the circle the admit carries links
-        // the new machine on this side too.
-        let s1 = admit(&store, &sec1, &kv1, &http, &ev, Some(&peers1), &key2).unwrap();
+        // the new machine on this side too. Case and spacing of the typed code do not matter.
+        let typed = shown.replace(' ', "").to_uppercase();
+        let s1 = admit(
+            &store,
+            &sec1,
+            &kv1,
+            &http,
+            &ev,
+            Some(&peers1),
+            &key2,
+            &typed,
+        )
+        .unwrap();
         assert!(s1.machines.iter().all(|m| m.state == MachineState::Active));
         let d2 = s1.devices.iter().find(|d| d.key == key2).unwrap();
         assert!(d2.linked && !d2.online, "admit linked the new machine here");
@@ -848,6 +1368,24 @@ mod tests {
             .unwrap();
 
         // Its next status binds the session and takes the circle: the account's word made real.
+        struct WrongBind(TcpId);
+        impl IdHttp for WrongBind {
+            fn call(
+                &self,
+                method: &str,
+                url: &str,
+                token: Option<&str>,
+                body: Option<&serde_json::Value>,
+            ) -> Result<(u16, String), String> {
+                if url.ends_with("/v1/session/bind") {
+                    return Ok((200, serde_json::json!({"machine":null}).to_string()));
+                }
+                self.0.call(method, url, token, body)
+            }
+        }
+        let wrong = status(&store, &sec2, &kv2, &WrongBind(TcpId(port)), Some(&peers2)).unwrap();
+        assert!(!wrong.bound);
+        assert!(peers2.with(|m| Ok(m.circle_keys().is_empty())).unwrap());
         let s2b = status(&store, &sec2, &kv2, &http, Some(&peers2)).unwrap();
         assert!(s2b.bound, "an approved computer binds on its next status");
         let key1 = s.machines[0].key.to_hex();
@@ -872,8 +1410,10 @@ mod tests {
 
         // Revoke from the first computer (a lost laptop): the link leaves the circle on this side, and the
         // revoked one's next status drops its own links with no circle frame sent.
+        let before = peers1.with(|m| Ok(m.net_gen())).unwrap();
         let s1 = revoke(&store, &sec1, &kv1, &http, &ev, Some(&peers1), &key2).unwrap();
         assert_eq!(s1.machines[1].state, MachineState::Revoked);
+        assert!(peers1.with(|m| Ok(m.net_gen())).unwrap() > before);
         peers1
             .with(|m| {
                 assert!(
@@ -888,7 +1428,7 @@ mod tests {
         let s2c = status(&store, &sec2, &kv2, &http, Some(&peers2)).unwrap();
         assert!(!s2c.signed_in, "a revoked computer's session is gone");
 
-        signout(&store, &sec1, &http, &ev).unwrap();
+        signout(&store, &sec1, &http, &ev, Some(&peers1)).unwrap();
         assert!(
             !status(&store, &sec1, &kv1, &http, Some(&peers1))
                 .unwrap()
@@ -899,6 +1439,300 @@ mod tests {
                 .unwrap()
                 .signed_in
         );
+    }
+
+    /// Computer 2 as computer 1 admitted it: bound, with the circle taken, so computer 1 may use Connect on it. Its
+    /// store is a file, so a second thread reads it through a connection of its own, as the app's registry reads do.
+    struct Pair {
+        _dir: tempfile::TempDir,
+        db: std::path::PathBuf,
+        port: u16,
+        sec2: seq_vault::MemStore,
+        kv2: crate::peers::testing::MemVault,
+        peers2: crate::peers::commands::Peers,
+        k1: KeyId,
+    }
+
+    fn admitted_pair() -> Pair {
+        let (port, mail) = boot();
+        let http = TcpId(port);
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let store = Store::open(&db).unwrap();
+        let ev = NoEvents;
+        set_url(&store, &format!("http://127.0.0.1:{port}")).unwrap();
+        let (sec1, kv1) = (
+            seq_vault::MemStore::default(),
+            crate::peers::testing::MemVault::default(),
+        );
+        let peers1 = peer_machine(&kv1, "Air");
+        signin_start(&store, &http, "rae@example.com").unwrap();
+        let s1 = signin_finish(
+            &store,
+            &sec1,
+            &kv1,
+            &http,
+            &ev,
+            Some(&peers1),
+            "rae@example.com",
+            &code(&mail),
+        )
+        .unwrap();
+        let (sec2, kv2) = (
+            seq_vault::MemStore::default(),
+            crate::peers::testing::MemVault::default(),
+        );
+        let peers2 = peer_machine(&kv2, "Mini");
+        signin_start(&store, &http, "rae@example.com").unwrap();
+        let s2 = signin_finish(
+            &store,
+            &sec2,
+            &kv2,
+            &http,
+            &ev,
+            Some(&peers2),
+            "rae@example.com",
+            &code(&mail),
+        )
+        .unwrap();
+        let k2 = s2.machine.unwrap().key;
+        admit(
+            &store,
+            &sec1,
+            &kv1,
+            &http,
+            &ev,
+            Some(&peers1),
+            &k2.to_hex(),
+            &k2.fingerprint(),
+        )
+        .unwrap();
+        assert!(
+            status(&store, &sec2, &kv2, &http, Some(&peers2))
+                .unwrap()
+                .bound
+        );
+        Pair {
+            _dir: dir,
+            db,
+            port,
+            sec2,
+            kv2,
+            peers2,
+            k1: s1.machine.unwrap().key,
+        }
+    }
+
+    /// Whether computer `from` may use Connect on `on` now.
+    fn connects(on: &crate::peers::commands::Peers, from: KeyId) -> bool {
+        let store = Mutex::new(Store::memory_db().unwrap());
+        (on.connect)
+            .answer(&store, on, from, "connect.info", &serde_json::json!({}))
+            .is_ok()
+    }
+
+    /// The registry's answer to `/v1/machines` arrives late: the call is made, then held until released.
+    struct Late {
+        inner: TcpId,
+        reached: std::sync::mpsc::Sender<()>,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+    impl IdHttp for Late {
+        fn call(
+            &self,
+            method: &str,
+            url: &str,
+            token: Option<&str>,
+            body: Option<&serde_json::Value>,
+        ) -> Result<(u16, String), String> {
+            let answer = self.inner.call(method, url, token, body);
+            if url.ends_with("/v1/machines") {
+                self.reached.send(()).unwrap();
+                self.release.lock().unwrap().recv().unwrap();
+            }
+            answer
+        }
+    }
+
+    #[test]
+    fn a_late_status_after_sign_out_or_a_registry_change_admits_nobody() {
+        for change in ["sign out", "registry change"] {
+            let x = admitted_pair();
+            assert!(
+                connects(&x.peers2, x.k1),
+                "a fresh sign-in admits the sponsor"
+            );
+            let (reached_tx, reached) = std::sync::mpsc::channel();
+            let (release, release_rx) = std::sync::mpsc::channel();
+            let late = Late {
+                inner: TcpId(x.port),
+                reached: reached_tx,
+                release: Mutex::new(release_rx),
+            };
+            std::thread::scope(|scope| {
+                let read = scope.spawn(|| {
+                    let store = Store::open_read_only(&x.db).unwrap();
+                    status(&store, &x.sec2, &x.kv2, &late, Some(&x.peers2)).map(|s| s.bound)
+                });
+                reached.recv().unwrap();
+                let store = Store::open(&x.db).unwrap();
+                match change {
+                    "sign out" => {
+                        signout(&store, &x.sec2, &TcpId(x.port), &NoEvents, Some(&x.peers2))
+                            .unwrap()
+                    }
+                    _ => switch_registry(&store, "https://other.example", Some(&x.peers2)).unwrap(),
+                }
+                assert!(
+                    !connects(&x.peers2, x.k1),
+                    "{change} ends admission at once"
+                );
+                release.send(()).unwrap();
+                assert!(
+                    read.join().unwrap().is_err(),
+                    "{change}: the late read reports no account"
+                );
+            });
+            assert!(
+                !connects(&x.peers2, x.k1),
+                "{change}: the late answer admitted the sponsor again"
+            );
+        }
+    }
+
+    #[test]
+    fn a_credential_store_that_cannot_be_read_ends_admission() {
+        struct Broken;
+        impl seq_vault::Store for Broken {
+            fn get(&self, _: &seq_vault::Name) -> Result<Option<Vec<u8>>, seq_vault::VaultError> {
+                Err(seq_vault::VaultError::Locked("locked".into()))
+            }
+            fn put(&self, _: &seq_vault::Name, _: &[u8]) -> Result<(), seq_vault::VaultError> {
+                Err(seq_vault::VaultError::Locked("locked".into()))
+            }
+            fn delete(&self, _: &seq_vault::Name) -> Result<(), seq_vault::VaultError> {
+                Err(seq_vault::VaultError::Locked("locked".into()))
+            }
+        }
+        let x = admitted_pair();
+        let store = Store::open(&x.db).unwrap();
+        let http = TcpId(x.port);
+        assert!(connects(&x.peers2, x.k1));
+        assert!(status(&store, &Broken, &x.kv2, &http, Some(&x.peers2)).is_err());
+        assert!(
+            !connects(&x.peers2, x.k1),
+            "a session that cannot be read admits nobody"
+        );
+        // The session itself was never lost: once the store reads again, so does admission.
+        assert!(
+            status(&store, &x.sec2, &x.kv2, &http, Some(&x.peers2))
+                .unwrap()
+                .bound
+        );
+        assert!(connects(&x.peers2, x.k1));
+    }
+
+    /// A first computer wiped before it admitted itself: its registration was never renewed, so the next computer
+    /// to sign in becomes first and joins at once. While that registration is fresh, the next one waits instead,
+    /// and its sign-in still succeeds.
+    #[test]
+    fn a_first_computer_lost_while_pending_does_not_stop_the_next_one_joining() {
+        for (age, joins) in [(seq_id::FIRST_CLAIM_MS + 60_000, true), (0, false)] {
+            use seq_id::Store as _;
+            let reg = seq_id::Registry::new(seq_id::SqliteStore::memory().unwrap());
+            let person = seq_id::Person {
+                id: "p-rae".into(),
+                email: "rae@example.com".into(),
+                created_at: 1,
+            };
+            reg.store.put_person(&person).unwrap();
+            let lost = seq_peer::id::Identity::generate().unwrap();
+            let at = seq_id::now() - age;
+            reg.store
+                .put_machine(&seq_id::Machine {
+                    key: lost.key(),
+                    person_id: person.id.clone(),
+                    name: "Wiped".into(),
+                    state: MachineState::Pending,
+                    attested_at: at,
+                    added_at: at,
+                    circle: None,
+                    relay_hint: 0,
+                })
+                .unwrap();
+            let (port, mail) = boot_on(reg);
+            let http = TcpId(port);
+            let store = Store::memory_db().unwrap();
+            set_url(&store, &format!("http://127.0.0.1:{port}")).unwrap();
+            signin_start(&store, &http, "rae@example.com").unwrap();
+            let (sec, kv) = (
+                seq_vault::MemStore::default(),
+                crate::peers::testing::MemVault::default(),
+            );
+            let s = signin_finish(
+                &store,
+                &sec,
+                &kv,
+                &http,
+                &NoEvents,
+                None,
+                "rae@example.com",
+                &code(&mail),
+            )
+            .unwrap();
+            let state = s.machine.unwrap().state;
+            assert_eq!(
+                (state == MachineState::Active, s.bound),
+                (joins, joins),
+                "lost {age} ms ago"
+            );
+        }
+    }
+
+    #[test]
+    fn github_poll_keeps_the_device_grant_private_and_honours_backoff() {
+        struct Fake;
+        impl IdHttp for Fake {
+            fn call(
+                &self,
+                _: &str,
+                url: &str,
+                _: Option<&str>,
+                body: Option<&serde_json::Value>,
+            ) -> R<(u16, String)> {
+                if url.ends_with("/device") {
+                    return Ok((200,serde_json::json!({"verification_uri":"https://github.com/login/device","device_code":"private","user_code":"ABCD-EFGH","interval":5,"expires_in":900}).to_string()));
+                }
+                assert_eq!(body.unwrap()["device_code"], "private");
+                Ok((
+                    200,
+                    serde_json::json!({"pending":true,"interval":10}).to_string(),
+                ))
+            }
+        }
+        let mut login = Login::default();
+        let v = login
+            .start(&Fake, "https://id.example.com", "github", None, 0)
+            .unwrap();
+        assert!(!v.to_string().contains("private"));
+        assert_eq!(
+            login
+                .poll(&Fake, "https://id.example.com", None, 0)
+                .unwrap()["interval"],
+            5
+        );
+        assert_eq!(
+            login
+                .poll(&Fake, "https://id.example.com", None, 5000)
+                .unwrap()["interval"],
+            10
+        );
+        assert!(login
+            .poll(&Fake, "https://elsewhere.example.com", None, 15000)
+            .is_err());
+        assert!(login
+            .poll(&Fake, "https://id.example.com", None, 900000)
+            .is_err());
     }
 
     #[test]
@@ -919,6 +1753,46 @@ mod tests {
         set_url(&store, "http://example.com").unwrap_err();
         set_url(&store, "https://id.example.com").unwrap();
         assert_eq!(id_url(&store).as_deref(), Some("https://id.example.com"));
+    }
+
+    /// A registry call waits on the network for up to 15 s per request, so none may hold the chat writer meanwhile.
+    #[test]
+    fn registry_calls_never_wait_on_the_chat_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let (hub, _) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
+        let api = Arc::new(Api {
+            store: Arc::new(Mutex::new(Store::open(&path).unwrap())),
+            trace_db_path: Some(path),
+            hub,
+            socket: dir.path().join("approvals.sock"),
+            runs: Arc::default(),
+            events: Arc::new(NoEvents),
+            live: Default::default(),
+        });
+        let writer = api.store.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let a = api.clone();
+        let key = "ab".repeat(32);
+        std::thread::spawn(move || {
+            let _ = tx.send([
+                a.account_status().is_ok(),
+                a.account_signin_start("rae@example.com").is_err(),
+                a.account_signin_finish("rae@example.com", "123456")
+                    .is_err(),
+                a.account_admit(&key, "code").is_err(),
+                a.account_revoke(&key).is_err(),
+                a.account_signout().is_ok(),
+            ]);
+        });
+        let answered = rx.recv_timeout(std::time::Duration::from_secs(10));
+        drop(writer);
+        assert_eq!(
+            answered,
+            Ok([true; 6]),
+            "a registry call waited on the chat writer"
+        );
     }
 
     #[test]

@@ -466,6 +466,8 @@ impl Engine {
                     self.up.remove(&k);
                     self.part(k, log, members, &mut out);
                 }
+                // Dial is unhealthy but frames stay queued: keep the peer in the circle.
+                Received::Link(LinkEvent::PeerDegraded(_)) => {}
                 Received::Link(LinkEvent::Down) => {
                     self.up.clear();
                     let all: Vec<KeyId> = self

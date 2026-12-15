@@ -25,13 +25,6 @@ regexTarget = "line"
 regexes = ['''"ya29-signed-in-1051"''']
 
 [[allowlists]]
-description = "a sample webhook secret in the automations page's demo data"
-condition = "AND"
-paths = ['''^native/scenes/src/pages/automations/data\.rs$''']
-regexTarget = "line"
-regexes = ['''secret: "whsec_9f2c41d07e8b3kq"''']
-
-[[allowlists]]
 description = "a build-cache file name the verify tests plant"
 condition = "AND"
 paths = ['''^scripts/verify\.test\.mjs$''']

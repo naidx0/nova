@@ -315,7 +315,8 @@ test("on a throwaway Chrome the check opens its own tabs, reads each title and h
   } finally {
     watcher?.close();
     await stopTree(chrome);
-    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    // Async: Node 24's native rmSync ignores maxRetries and throws EPERM at once while Chrome's helpers still hold the profile.
+    await fs.promises.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     fs.rmSync(pages, { recursive: true, force: true });
   }
 });

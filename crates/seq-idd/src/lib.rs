@@ -11,6 +11,7 @@
 //! `seq-idd [--listen 127.0.0.1:7879] [--store seq-id.db] [--mail sendmail|log] [--sendmail PATH]
 //!          [--google-client-id ID]`
 pub mod claims;
+pub mod github;
 pub mod mail;
 pub mod server;
 

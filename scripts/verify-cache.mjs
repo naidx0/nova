@@ -55,13 +55,7 @@ export function gateInputKey(root, plan, { tools = toolVersions() } = {}) {
     formal: !!run.formal,
     siteTests: !!run.siteTests,
     tools: !!run.tools,
-    fidelity: !!run.fidelity,
-    native: !!run.native,
-    nativeAll: !!run.nativeAll,
-    nativePkgs: [...(run.nativePkgs ?? [])].sort(),
-    nativeBins: [...(run.nativeBins ?? [])].sort(),
-    nativeLibs: [...(run.nativeLibs ?? [])].sort(),
-    nativeAreas: [...(run.nativeAreas ?? [])].sort(),
+    desktop: !!run.desktop,
   };
   return sha(JSON.stringify({ tools, shape, inputs: fingerprint(root, gateCacheInputs(plan)) }));
 }

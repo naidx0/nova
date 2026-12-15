@@ -2,6 +2,7 @@
 //! that contain a `SKILL.md`. Only each `SKILL.md` header is read (name and description); no other
 //! file in a skill folder is opened. Sequence also ships a few small skills of its own ([`BUILTIN`]), listed read-only in its
 //! namespace until the person copies one into their skills.
+use crate::history_import::Never;
 use serde::Serialize;
 use std::io::Read;
 use std::path::Path;
@@ -160,8 +161,14 @@ pub fn yaml_quote(s: &str) -> String {
 /// root (#901: no link, one name, never a credential file).
 fn read_head(path: &Path) -> Option<String> {
     let root = path.ancestors().nth(3).unwrap_or(path);
+    read_head_in(&Never::under(root), path)
+}
+
+/// [`read_head`] with the agent folder's credential files already looked up: a listing looks them up once per folder.
+fn read_head_in(never: &Never, path: &Path) -> Option<String> {
     let mut buf = Vec::new();
-    crate::history_import::open_session(root, path, MAX_IMPORT_BYTES)
+    never
+        .open(path, MAX_IMPORT_BYTES)
         .ok()?
         .take(MAX_READ)
         .read_to_end(&mut buf)
@@ -191,12 +198,13 @@ fn scan_in(folder: &Path, scope: &str, enabled: bool, out: &mut Vec<Skill>) {
     let Ok(rd) = std::fs::read_dir(folder) else {
         return;
     };
+    let never = Never::under(folder.parent().unwrap_or(folder));
     for e in rd.flatten() {
         let dir = e.file_name().to_string_lossy().into_owned();
         if dir.starts_with('.') || !e.path().is_dir() {
             continue;
         }
-        let Some(text) = read_head(&e.path().join("SKILL.md")) else {
+        let Some(text) = read_head_in(&never, &e.path().join("SKILL.md")) else {
             continue;
         };
         let (name, description) = parse_skill_md(&text);
@@ -548,6 +556,7 @@ pub fn import_candidates(project: Option<&Path>, home: Option<&Path>) -> Vec<Imp
         let Ok(rd) = std::fs::read_dir(&root) else {
             continue;
         };
+        let never = Never::under(root.parent().unwrap_or(&root));
         let mut found = vec![];
         for e in rd.flatten() {
             let dir = e.file_name().to_string_lossy().into_owned();
@@ -556,7 +565,7 @@ pub fn import_candidates(project: Option<&Path>, home: Option<&Path>) -> Vec<Imp
             if dir.starts_with('.') || !real || skill_slug(&dir) != dir {
                 continue;
             }
-            let Some(text) = read_head(&e.path().join("SKILL.md")) else {
+            let Some(text) = read_head_in(&never, &e.path().join("SKILL.md")) else {
                 continue;
             };
             if have.iter().any(|s| s.scope == scope && s.dir == dir)
@@ -702,6 +711,38 @@ fn read_with_mode(root: &Path, path: &Path, max: u64) -> FileRead {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Listing many skills looks up the credential files once per folder, not once per skill (the lookup stats every
+    /// credential name in up to 7 folders, 24 times the cost of the open itself), and still lists every skill.
+    #[test]
+    fn a_skill_listing_looks_up_the_credential_files_once_per_folder() {
+        let d = tempfile::Builder::new()
+            .prefix("seq-skill-cost-")
+            .tempdir()
+            .unwrap();
+        let (proj, home) = (d.path().join("proj"), d.path().join("home"));
+        for (base, sub, n) in [
+            (&home, "skills", 30),
+            (&proj, "skills", 10),
+            (&home, OFF, 5),
+        ] {
+            for i in 0..n {
+                let s = base.join(".claude").join(sub).join(format!("{sub}-{i}"));
+                std::fs::create_dir_all(&s).unwrap();
+                std::fs::write(s.join("SKILL.md"), format!("---\nname: {sub}-{i}\n---\n")).unwrap();
+            }
+        }
+        let built = || crate::history_import::NEVER_BUILT.with(|n| n.get());
+        let before = built();
+        let all = list_all(Some(&proj), Some(&home));
+        assert_eq!(all.len(), 45);
+        assert_eq!(all.iter().filter(|s| !s.enabled).count(), 5);
+        // Three folders hold skills: the project's, the home's, and the home's turned-off ones.
+        assert_eq!(built() - before, 3);
+        let before = built();
+        assert_eq!(list_skills(Some(&proj), Some(&home)).len(), 40);
+        assert_eq!(built() - before, 2);
+    }
 
     #[test]
     fn skills_other_agents_have_are_offered_once_and_copied_into_claudes_folder() {

@@ -1,0 +1,49 @@
+{
+  "name": "nova-desktop",
+  "private": true,
+  "type": "module",
+  "main": "main.cjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "test": "tsx --test test/*.test.tsx",
+    "start": "electron .",
+    "package": "npm run build && node package.mjs",
+    "capture": "node test/capture.mjs",
+    "perf": "node test/perf.mjs",
+    "restart": "node test/restart.mjs"
+  },
+  "dependencies": {
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/merge": "^6.13.0",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@floating-ui/dom": "^1.8.0",
+    "@number-flow/react": "^0.6.2",
+    "@tanstack/react-virtual": "^3.15.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "cmdk": "^1.1.1",
+    "motion": "^15.0.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "react-resizable-panels": "^4.27.3",
+    "remark-gfm": "^4.0.1",
+    "sonner": "^2.0.8",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^43.9.2",
+    "playwright-core": "^1.66.0",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

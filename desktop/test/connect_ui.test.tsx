@@ -1,0 +1,92 @@
+import React from "react";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { ConnectMachine } from "../src/api";
+
+// The pages import stylesheets and images, which only the bundler reads: here each is an empty module.
+register(
+  "data:text/javascript," +
+    encodeURIComponent(
+      'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; return next(url, context); }',
+    ),
+);
+const g = globalThis as any;
+g.window = g;
+g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+
+const fleet = await import("../src/connect");
+const pages = await import("../src/pages");
+const { connect } = await import("../src/api");
+
+// The 96-bit code a new computer shows on its own screen.
+const CODE = "3f2a 9c01 77de 0b4e 51aa c2f0";
+const pending = {
+  key: "ab".repeat(32), name: "Studio", this: false, state: "Pending", online: false,
+  transport: null, rtt_ms: null, os: null, providers: [],
+} satisfies ConnectMachine;
+
+/** The submit event of the Admit form after the person typed `value` into it. */
+function typed(value: string) {
+  return {
+    preventDefault() {},
+    currentTarget: { elements: { namedItem: (name: string) => (name === "code" ? { value } : null) } },
+  };
+}
+
+const settle = async (op: Promise<unknown>) => { await op; };
+
+test("Admit asks for the code shown on the new computer and sends exactly what was typed", async (t) => {
+  const admit = t.mock.method(connect, "admit", async () => ({}));
+  const form = fleet.Admit({ machine: pending, busy: false, update: settle })!;
+  const html = renderToStaticMarkup(form);
+  assert.match(html, /<form/);
+  const input = html.match(/<input[^>]*>/)?.[0] ?? "";
+  assert.match(input, /name="code"/);
+  assert.match(input, /required/);
+  assert.match(html, /aria-label="[^"]*Studio[^"]*"/);
+  assert.match(html, /<button[^>]*>Admit<\/button>/);
+  await form.props.onSubmit(typed(" 3F2A9C01 77DE-0B4E 51AA C2F0 "));
+  assert.deepEqual(admit.mock.calls[0].arguments, [pending.key, " 3F2A9C01 77DE-0B4E 51AA C2F0 "]);
+});
+
+test("Admit never echoes a code from the row and is offered only for another computer that waits", async (t) => {
+  const admit = t.mock.method(connect, "admit", async () => ({}));
+  // Even a row that carried a fingerprint is never shown nor sent: only what the person typed goes.
+  const echo = { ...pending, fingerprint: CODE };
+  const form = fleet.Admit({ machine: echo, busy: false, update: settle })!;
+  assert.ok(!renderToStaticMarkup(form).includes(CODE));
+  await form.props.onSubmit(typed("1111 2222 3333 4444 5555 6666"));
+  assert.deepEqual(admit.mock.calls[0].arguments, [pending.key, "1111 2222 3333 4444 5555 6666"]);
+  for (const machine of [{ ...pending, this: true }, { ...pending, state: "Active" as const },
+    { ...pending, state: "Revoked" as const }])
+    assert.equal(fleet.Admit({ machine, busy: false, update: settle }), null);
+  assert.match(renderToStaticMarkup(fleet.Admit({ machine: pending, busy: true, update: settle })!),
+    /<button[^>]*disabled/);
+});
+
+test("A wrong code fails closed: the reason reaches the person and the form does not throw", async (t) => {
+  const refusal = "That code is not the one the new computer shows. Check it on that computer and type it again.";
+  t.mock.method(connect, "admit", async () => { throw Error(refusal); });
+  let shown = "";
+  const update = async (op: Promise<unknown>) => {
+    try { await op; } catch (e) { shown = (e as Error).message; throw e; }
+  };
+  const form = fleet.Admit({ machine: pending, busy: false, update })!;
+  await form.props.onSubmit(typed("0000"));
+  assert.equal(shown, refusal);
+});
+
+test("The new computer shows its code and where to type it; the approver's row shows none", () => {
+  const mine = renderToStaticMarkup(<pages.MachineIdentity machine={{ ...pending, this: true, fingerprint: CODE }} />);
+  assert.match(mine, /Verification code <code>3f2a 9c01 77de 0b4e 51aa c2f0<\/code>/);
+  assert.match(mine, /Type this code on a computer this account already trusts/);
+  const theirs = renderToStaticMarkup(<pages.MachineIdentity machine={pending} />);
+  assert.doesNotMatch(theirs, /<code>/);
+  assert.match(theirs, /Pending/);
+  assert.match(theirs, /Type the code Studio shows/);
+  const active = renderToStaticMarkup(<pages.MachineIdentity machine={{ ...pending, state: "Active", fingerprint: CODE }} />);
+  assert.match(active, /Fingerprint <code>3f2a 9c01 77de 0b4e 51aa c2f0<\/code>/);
+});

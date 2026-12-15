@@ -12,7 +12,18 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const LOCAL: &str = "local";
+/// A Pilot placed on whichever computer qualifies for each turn (Auto-route): the shell asks `Machine::auto_route`
+/// and refuses the turn when none does, never running here on a guess.
+pub const AUTO: &str = "auto";
 const KEY: &str = "sandboxes";
+pub const KNOWN_DEVICES_KEY: &str = "devices.known";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownDevice {
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
+}
 /// Set up stops a script after this long.
 const SETUP_TIMEOUT_SECS: u32 = 1800;
 
@@ -128,6 +139,9 @@ fn place(
     if is_local(&id) {
         return LOCAL.into();
     }
+    if id.trim().eq_ignore_ascii_case(AUTO) {
+        return AUTO.into();
+    }
     let named = |name: &str| name.eq_ignore_ascii_case(id.trim());
     devices
         .iter()
@@ -143,22 +157,39 @@ fn place(
 }
 
 /// The linked computers' sandbox ids (`device:<key>`) and the names the page shows for them.
-fn device_sandboxes(mates: &[crate::teammates::Teammate]) -> Vec<(String, String)> {
-    mates
-        .iter()
-        .filter_map(|t| {
-            t.device.as_ref().map(|d| {
-                (
-                    format!("device:{}", d.key),
-                    if d.name.is_empty() {
-                        t.name.clone()
-                    } else {
-                        d.name.clone()
-                    },
-                )
-            })
-        })
-        .collect()
+fn device_sandboxes(
+    known: &[KnownDevice],
+    mates: &[crate::teammates::Teammate],
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for d in known {
+        if d.key.trim().is_empty() {
+            continue;
+        }
+        let id = format!("device:{}", d.key);
+        let name = if d.name.trim().is_empty() {
+            d.key.clone()
+        } else {
+            d.name.clone()
+        };
+        if out.iter().all(|(k, _)| *k != id) {
+            out.push((id, name));
+        }
+    }
+    for t in mates {
+        if let Some(d) = &t.device {
+            let id = format!("device:{}", d.key);
+            let name = if d.name.is_empty() {
+                t.name.clone()
+            } else {
+                d.name.clone()
+            };
+            if out.iter().all(|(k, _)| *k != id) {
+                out.push((id, name));
+            }
+        }
+    }
+    out
 }
 
 /// A folder on this computer must be there; another machine's cannot be checked from here.
@@ -207,6 +238,53 @@ pub fn run_setup(folder: &Path, script: &str) -> Result<SetupRun, String> {
 }
 
 impl Store {
+    pub fn known_devices(&self) -> rusqlite::Result<Vec<KnownDevice>> {
+        Ok(self
+            .kv(KNOWN_DEVICES_KEY)?
+            .and_then(|j| crate::json_from_str(&j).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn record_known_device(&self, key: &str, name: &str) -> rusqlite::Result<()> {
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let name = name.trim();
+        let mut list = self.known_devices()?;
+        if let Some(existing) = list.iter_mut().find(|d| d.key == key) {
+            if !name.is_empty() {
+                existing.name = name.to_string();
+            }
+        } else {
+            list.push(KnownDevice {
+                key: key.to_string(),
+                name: name.to_string(),
+            });
+        }
+        self.set_kv(
+            KNOWN_DEVICES_KEY,
+            &crate::json_to_string(&list).unwrap_or_default(),
+        )?;
+        self.changed(Change::Sandboxes);
+        Ok(())
+    }
+
+    pub fn remove_known_device(&self, key: &str) -> rusqlite::Result<bool> {
+        let mut list = self.known_devices()?;
+        let before = list.len();
+        list.retain(|d| d.key != key);
+        if list.len() == before {
+            return Ok(false);
+        }
+        self.set_kv(
+            KNOWN_DEVICES_KEY,
+            &crate::json_to_string(&list).unwrap_or_default(),
+        )?;
+        self.changed(Change::Sandboxes);
+        Ok(true)
+    }
+
     fn saved(&self) -> Result<Vec<Saved>, ApiError> {
         Ok(self
             .kv(KEY)?
@@ -222,6 +300,7 @@ impl Store {
 
     pub fn sandboxes_list(&self) -> Result<Vec<Sandbox>, ApiError> {
         let mates = self.teammates()?;
+        let known = self.known_devices()?;
         let saved = self.saved()?;
         let setting = self.app_settings(None)?.values["sandbox"]
             .as_str()
@@ -231,7 +310,7 @@ impl Store {
             .sandbox
             .or(setting)
             .unwrap_or_else(|| LOCAL.into());
-        let devices = device_sandboxes(&mates);
+        let devices = device_sandboxes(&known, &mates);
         let added: Vec<&Saved> = saved.iter().filter(|r| r.added).collect();
         let placed: Vec<(String, String)> = mates
             .iter()
@@ -309,7 +388,7 @@ impl Store {
     }
 
     /// Where one pilot's runs go (`sandboxes_list` draws the same answer): `device:<key>` of a linked computer, a
-    /// sandbox id, or `local`. The run path reads this, so the page and the runs decide one way. A placement that
+    /// sandbox id, `local`, or [`AUTO`] (the shell picks a computer for each turn). The run path reads this, so the page and the runs decide one way. A placement that
     /// resolves to nothing — the linked computer's teammate row was deleted, or the name was never a sandbox here —
     /// refuses (656), never running on this computer instead; the page still draws the place as needs setup.
     pub fn pilot_place(&self, t: &crate::teammates::Teammate) -> Result<String, ApiError> {
@@ -321,11 +400,15 @@ impl Store {
             .sandbox
             .or(setting)
             .unwrap_or_else(|| LOCAL.into());
-        let devices = device_sandboxes(&self.teammates()?);
+        let devices = device_sandboxes(&self.known_devices()?, &self.teammates()?);
         let saved = self.saved()?;
         let added: Vec<&Saved> = saved.iter().filter(|r| r.added).collect();
         let p = place(t, &fallback, &devices, &added);
-        if p != LOCAL && !devices.iter().any(|(d, _)| *d == p) && !added.iter().any(|r| r.id == p) {
+        if p != LOCAL
+            && p != AUTO
+            && !devices.iter().any(|(d, _)| *d == p)
+            && !added.iter().any(|r| r.id == p)
+        {
             return Err(ApiError::not_found(format!(
                 "{} is set to run in {p}, which is not connected. Run {} here or reconnect {p}.",
                 t.name, t.name
@@ -349,7 +432,8 @@ impl Store {
                 "A sandbox name is at most 64 characters.",
             ));
         }
-        if is_local(&name) || name.starts_with("device:") {
+        if is_local(&name) || name.starts_with("device:") || name.trim().eq_ignore_ascii_case(AUTO)
+        {
             return Err(ApiError::invalid(format!(
                 "{name} is what this computer is called here; choose another name."
             )));
@@ -729,6 +813,30 @@ mod tests {
         assert_eq!(s.pilot_place(&t("miso")).unwrap(), "local");
     }
 
+    /// Item 4: a Pilot placed `auto` (or Settings' default for new Pilots set to Auto) is placed `auto`, which the
+    /// shell resolves per turn (`Machine::auto_route`); no sandbox may take the name, and a device placement wins.
+    #[test]
+    fn a_pilot_placed_auto_is_auto_and_no_sandbox_takes_the_name() {
+        let s = Store::memory_db().unwrap();
+        mate(
+            &s,
+            json!({ "id": "ada", "name": "Ada", "agent": "claude", "sandbox": "Auto" }),
+        );
+        mate(
+            &s,
+            json!({ "id": "miso", "name": "Miso", "agent": "claude" }),
+        );
+        let t = |id: &str| s.teammate(id).unwrap().unwrap();
+        assert_eq!(s.pilot_place(&t("ada")).unwrap(), AUTO);
+        assert_eq!(s.pilot_place(&t("miso")).unwrap(), LOCAL);
+        let mut d = s.pilot_defaults().unwrap();
+        d.sandbox = Some(AUTO.into());
+        s.set_pilot_defaults(&d).unwrap();
+        assert_eq!(s.pilot_place(&t("miso")).unwrap(), AUTO, "the default");
+        let e = s.sandbox_name(Some("auto".into()), None).unwrap_err();
+        assert_eq!(e.code, "invalid");
+    }
+
     fn folder(tag: &str) -> String {
         let d = std::env::temp_dir().join(format!("sandboxes-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -916,5 +1024,39 @@ mod tests {
         assert_eq!((bad.ok, bad.exit_code), (false, Some(3)));
         assert!(!bad.output.contains("sk-ant-api03-aaaa"), "{}", bad.output);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn known_devices_list_sandboxes_and_place_pilots_without_device_teammates() {
+        let s = Store::memory_db().unwrap();
+        let key = "cd".repeat(32);
+        s.record_known_device(&key, "Studio Mac").unwrap();
+
+        let known = s.known_devices().unwrap();
+        assert_eq!(
+            known,
+            vec![KnownDevice {
+                key: key.clone(),
+                name: "Studio Mac".into()
+            }]
+        );
+        assert_eq!(s.teammates().unwrap().len(), 0);
+
+        mate(
+            &s,
+            json!({ "id": "scout", "name": "Scout", "agent": "claude", "sandbox": format!("device:{key}") }),
+        );
+        let boxes = s.sandboxes_list().unwrap();
+        assert!(
+            boxes
+                .iter()
+                .any(|b| b.id == format!("device:{key}") && b.name == "Studio Mac"),
+            "{boxes:?}"
+        );
+        let scout = s.teammate("scout").unwrap().unwrap();
+        assert_eq!(s.pilot_place(&scout).unwrap(), format!("device:{key}"));
+
+        assert!(s.remove_known_device(&key).unwrap());
+        assert!(s.known_devices().unwrap().is_empty());
     }
 }

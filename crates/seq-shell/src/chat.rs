@@ -144,46 +144,67 @@ fn team_text(r: impl std::io::Read) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| teamfile::say::NOT_A_TEAM.to_string())
 }
 
+/// The roster and the active side threads behind its status, newest first.
+#[derive(Default)]
+pub struct PilotActivity {
+    pub status: Vec<PilotStatus>,
+    pub threads: Vec<(String, sequence_core::store::Thread)>,
+}
+
+/// [`Api::pilots_status`] on one store read, given the Pilots answering in a channel now.
+fn pilots_status_in(
+    s: &sequence_core::Store,
+    turning: &[(String, i64, String)],
+) -> C<PilotActivity> {
+    let threads = s.pilot_threads()?;
+    let mut list = s.pilots_status_for(&threads)?;
+    for st in list.iter_mut().filter(|x| {
+        matches!(
+            x.state,
+            PilotState::Idle
+                | PilotState::Watching
+                | PilotState::Done
+                | PilotState::Error
+                | PilotState::HandingOff
+        )
+    }) {
+        let at = match turning.iter().find(|(id, _, _)| *id == st.id) {
+            Some((_, thread, chat)) => Some((*thread, chat.clone())),
+            None => crate::dm::dm_thread(s, &st.id)
+                .map(|t| (t, sequence_core::groupchat::chat_id_of(t))),
+        };
+        let Some((thread, chat)) = at else { continue };
+        let Some(t) = s.thread(thread).ok().flatten() else {
+            continue;
+        };
+        let dm_busy = ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working);
+        if dm_busy || turning.iter().any(|(id, _, _)| *id == st.id) {
+            st.state = if ThreadStatus::Waiting.is(&t.status) {
+                PilotState::Waiting
+            } else {
+                PilotState::Working
+            };
+            st.task = Some(t.title);
+            st.thread_id = Some(thread);
+            st.place = Some(chat);
+        }
+    }
+    Ok(PilotActivity {
+        status: list,
+        threads,
+    })
+}
+
 impl Api {
     /// The core's status, with what runs no side thread of its own (the sidebar must not keep saying Idle): a
     /// Pilot answering in a channel now, and one whose direct message runs, is working there.
     pub fn pilots_status(&self) -> C<Vec<PilotStatus>> {
-        let ui = self.ui_store();
-        let s = ui.lock().unwrap();
-        let mut list = s.pilots_status()?;
+        self.pilot_activity().map(|a| a.status)
+    }
+
+    pub fn pilot_activity(&self) -> C<PilotActivity> {
         let turning = crate::team::turning(Arc::as_ptr(&self.store) as usize);
-        for st in list.iter_mut().filter(|x| {
-            matches!(
-                x.state,
-                PilotState::Idle
-                    | PilotState::Watching
-                    | PilotState::Done
-                    | PilotState::Error
-                    | PilotState::HandingOff
-            )
-        }) {
-            let at = match turning.iter().find(|(id, _, _)| *id == st.id) {
-                Some((_, thread, chat)) => Some((*thread, chat.clone())),
-                None => crate::dm::dm_thread(&s, &st.id)
-                    .map(|t| (t, sequence_core::groupchat::chat_id_of(t))),
-            };
-            let Some((thread, chat)) = at else { continue };
-            let Some(t) = s.thread(thread).ok().flatten() else {
-                continue;
-            };
-            let dm_busy = ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working);
-            if dm_busy || turning.iter().any(|(id, _, _)| *id == st.id) {
-                st.state = if ThreadStatus::Waiting.is(&t.status) {
-                    PilotState::Waiting
-                } else {
-                    PilotState::Working
-                };
-                st.task = Some(t.title);
-                st.thread_id = Some(thread);
-                st.place = Some(chat);
-            }
-        }
-        Ok(list)
+        self.reads(move |s| pilots_status_in(s, &turning))
     }
 
     pub fn pilot_set(&self, id: &str, pilot: &Value) -> C<Teammate> {
@@ -210,6 +231,19 @@ impl Api {
         self.store.lock().unwrap().pilot_create(draft)
     }
 
+    /// Create a Pilot with the wizard's validated mark and optional schedule in the same write.
+    pub fn pilot_create_configured(
+        &self,
+        draft: &Draft,
+        mark: sequence_core::pilots::Mark,
+        routine: Option<&sequence_core::teammates::Routine>,
+    ) -> C<Teammate> {
+        self.store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pilot_create_configured(draft, Some(mark), routine)
+    }
+
     /// The Pilot as `<folder>/.claude/agents/<id>.md` (Settings, a Pilot, "Export to .claude/agents").
     pub fn pilot_export(
         &self,
@@ -217,6 +251,67 @@ impl Api {
         folder: &std::path::Path,
     ) -> C<sequence_core::chatapi::Exported> {
         sequence_core::chatapi::pilot_export(&self.store.lock().unwrap(), id, folder)
+    }
+
+    /// Inspect a Pilot's declarative required connectors against the store's installed connectors
+    /// and per-Pilot grants (used to render inline Setup Cards in real time).
+    pub fn pilot_missing_connectors(
+        &self,
+        pilot_id: String,
+    ) -> crate::R<Vec<sequence_core::connectors::MissingConnector>> {
+        sequence_core::connectors::pilot_missing_connectors(
+            &self.store.lock().unwrap_or_else(|e| e.into_inner()),
+            &pilot_id,
+        )
+    }
+
+    /// Grant a connector and its requested scopes to a Pilot in real time: wraps
+    /// `connector_set("teammate:{id}")` and `connector_set_scope` while keeping `Send` tools
+    /// fail-closed under `AUTO_ASKS`.
+    pub fn pilot_grant_connector(
+        &self,
+        pilot_id: String,
+        connector_id: String,
+        scopes: Vec<sequence_core::connectors::Scope>,
+    ) -> crate::R<sequence_core::connectors::Connector> {
+        let mut c = self.connector_set(
+            connector_id.clone(),
+            format!("teammate:{pilot_id}"),
+            Some(true),
+        )?;
+        for scope in scopes {
+            c = self.connector_set_scope(connector_id.clone(), scope, true)?;
+        }
+        if c.never_ask_sends {
+            c = self.connector_set_never_ask_sends(connector_id, false)?;
+        }
+        Ok(c)
+    }
+
+    /// List the built-in token-free starter Team Packs (`engineering`, `founder-gtm`).
+    pub fn team_packs() -> Vec<sequence_core::team_packs::TeamPack> {
+        sequence_core::team_packs::starter_packs()
+    }
+
+    /// Install a built-in starter Team Pack atomically through `.nova-team.json` (`team_plan` + `team_import`).
+    pub fn team_pack_install(
+        &self,
+        pack_id: String,
+        home: Option<&std::path::Path>,
+        person: &str,
+    ) -> crate::R<sequence_core::team_packs::TeamPackInstallReport> {
+        let pack = sequence_core::team_packs::starter_pack(&pack_id)
+            .ok_or_else(|| format!("Unknown starter team pack: {pack_id}."))?;
+        let who = if person.trim().is_empty() {
+            "Me"
+        } else {
+            person.trim()
+        };
+        pack.install_into(
+            &self.store.lock().unwrap_or_else(|e| e.into_inner()),
+            home,
+            who,
+        )
     }
 
     /// Settings > Pilots, Export team: this profile's team file at `path`, named for the file, written whole through
@@ -344,7 +439,8 @@ impl Api {
     }
 
     pub fn thread_unread(&self, thread_ids: Option<&[i64]>) -> C<Vec<Unread>> {
-        Ok(self.ui_store().lock().unwrap().thread_unread(thread_ids)?)
+        let ids = thread_ids.map(<[i64]>::to_vec);
+        self.reads(move |s| Ok(s.thread_unread(ids.as_deref())?))
     }
 
     pub fn thread_mark_seen(&self, thread_id: i64, message_id: Option<i64>) -> C<Unread> {
@@ -361,24 +457,21 @@ impl Api {
 
     /// Unread @mentions per top-level thread, read on the UI's WAL connection for the sidebar.
     pub fn unread_mentions_by_thread(&self) -> C<std::collections::HashMap<i64, u32>> {
-        Ok(self
-            .ui_store()
-            .lock()
-            .unwrap()
-            .unread_mentions_by_thread()?)
+        self.reads(|s| Ok(s.unread_mentions_by_thread()?))
     }
 
     /// The "Takes initiative" Bot card (native/scenes `chat/bot_cards`): the pilot's newest run the store started on
     /// its own — its last reply and the threads it spawned — `None` when `slug` is no pilot or no run qualifies.
     /// Read only; nothing runs.
     pub fn pilot_morning(&self, slug: &str) -> C<Option<Morning>> {
-        let read = sequence_core::Store::pilot_morning;
-        Ok(read(&self.ui_store().lock().unwrap(), slug)?)
+        let slug = slug.to_string();
+        self.reads(move |s| Ok(s.pilot_morning(&slug)?))
     }
 
     /// The composer's unsent text for `route` (1242), kept across a restart.
     pub fn draft_get(&self, route: &str) -> C<Option<String>> {
-        Ok(self.ui_store().lock().unwrap().draft(route)?)
+        let route = route.to_string();
+        self.reads(move |s| Ok(s.draft(&route)?))
     }
 
     /// Keeps `text` as `route`'s draft (blank removes it); `thread://draft` when the route's draft came or went, so the
@@ -396,7 +489,7 @@ impl Api {
 
     /// Every route with a kept draft (the sidebar's pencils).
     pub fn drafts_list(&self) -> C<Vec<String>> {
-        Ok(self.ui_store().lock().unwrap().draft_routes()?)
+        self.reads(|s| Ok(s.draft_routes()?))
     }
 
     /// Puts the person's (`me`) `emoji` on message `message_id` or takes it back; true when it is on now. A reaction is
@@ -736,6 +829,7 @@ impl Api {
                     quiet,
                     false,
                     sent_for,
+                    None,
                 )
                 .await;
             if let Err(why) = ran {
@@ -905,6 +999,7 @@ impl Api {
                     quiet,
                     true,
                     None,
+                    None,
                 )
                 .await
                 .is_err()
@@ -968,6 +1063,10 @@ impl Api {
                     }
                     other => {
                         let _ = api.events.send(other.event(), other);
+                        // The writer is held here: tell a running read owner, never start one.
+                        if let Some(reads) = api.store_reads_if_started() {
+                            reads.changed();
+                        }
                     }
                 }
             });
@@ -1329,5 +1428,48 @@ mod tests {
             .collect();
         assert!(sent.len() <= 1, "{sent:?}");
         assert!(sent.iter().all(|n| n == "pilots://status"));
+    }
+
+    #[test]
+    fn pilot_missing_connectors_and_real_time_grant_through_api() {
+        let heard = Arc::new(Heard::default());
+        let api = api(heard);
+        let report = api
+            .team_pack_install("founder-gtm".into(), None, "Me")
+            .unwrap();
+        assert!(report.imported_pilots.contains(&"inbox".to_string()));
+
+        let missing = api.pilot_missing_connectors("inbox".into()).unwrap();
+        assert!(missing.iter().any(|m| m.slug == "gmail"));
+
+        let gmail = sequence_core::connectors::validate(
+            &sequence_core::connectors::Draft {
+                name: "Gmail".into(),
+                kind: sequence_core::connectors::Kind::Stdio,
+                command: "npx".into(),
+                args: vec!["-y".into(), "@gongrzhe/server-gmail-autoauth-mcp".into()],
+                url: String::new(),
+            },
+            &[],
+            &[],
+        )
+        .unwrap();
+        api.store.lock().unwrap().put_connector(&gmail).unwrap();
+
+        let granted = api
+            .pilot_grant_connector(
+                "inbox".into(),
+                gmail.id.clone(),
+                vec![
+                    sequence_core::connectors::Scope::Read,
+                    sequence_core::connectors::Scope::Draft,
+                ],
+            )
+            .unwrap();
+        assert_eq!(granted.teammates.get("inbox"), Some(&true));
+        assert!(!granted.never_ask_sends);
+
+        let after = api.pilot_missing_connectors("inbox".into()).unwrap();
+        assert!(after.iter().all(|m| m.slug != "gmail"));
     }
 }

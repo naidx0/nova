@@ -301,6 +301,9 @@ impl crate::Api {
     /// Ask the person's computer `key` (its key, in hex) to answer `command` with `args` (docs/CORE-API.md "Your
     /// computers as one place"). It waits for the answer, so the app calls it off the window's thread.
     pub fn env_call(&self, key: &str, command: &str, args: Value) -> crate::R<Value> {
+        if command.starts_with("connect.") {
+            return Err("Use Connect for this action".into());
+        }
         let host = KeyId::from_hex(key).ok_or(NOT_A_COMPUTER)?;
         let env = (self.peers().ok())
             .and_then(|p| p.env().cloned())
@@ -327,6 +330,13 @@ impl Serve for Answering<'_> {
 
     fn call_from(&self, from: KeyId, method: &str, args: &Value) -> Result<Value, Refusal> {
         self.served.fetch_add(1, SeqCst);
+        if method.starts_with("connect.") {
+            return self
+                .peers
+                .connect
+                .answer(self.store, self.peers, from, method, args)
+                .map_err(|why| Refusal::new("connect", why));
+        }
         if let Some(done) = super::host::answer(self.peers, method, args) {
             return done;
         }
@@ -1564,7 +1574,9 @@ fn note(
             view.back(ep, t, None, at);
             true
         }
-        Note::Link(LinkEvent::PeerDown(k)) => {
+        // A degraded dial is not a live path (frames stay queued in the transport). The shell marks the watch away,
+        // the same as a peer that went down, and does not drop what the transport kept.
+        Note::Link(LinkEvent::PeerDown(k) | LinkEvent::PeerDegraded(k)) => {
             host.down(Some(k));
             view.down(Some(k));
             true

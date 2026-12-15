@@ -404,7 +404,13 @@ mod tests {
         let mut s = Store::memory_db().unwrap();
         let seen = Arc::new(Mutex::new(vec![]));
         let to = seen.clone();
-        s.set_change_hook(move |c| to.lock().unwrap().push(c.clone()));
+        // Only the changes this test is about: a message write also tells `thread://messages` (the sidebar's), which
+        // `changes` tests on its own.
+        s.set_change_hook(move |c| {
+            if c.event() != "thread://messages" {
+                to.lock().unwrap().push(c.clone())
+            }
+        });
         let t = s.create_thread("Pricing editor", "claude", None).unwrap();
         assert_eq!(s.goal_get(t).unwrap(), None);
         plan(

@@ -24,20 +24,16 @@ pub fn view(t: &Teammate) -> Value {
     json!({ "id": t.id, "name": t.name, "role": t.role, "color": t.color, "head": t.head })
 }
 
-/// A Pilot's own `<sequence>` lines: its profile block (with the project's skills it names), then the other Pilots it
-/// may hand work to.
+/// A Pilot's own `<sequence>` lines: the canonical 8-section template (`sequence_core::pilots::pilot_brief`) of its
+/// profile (with the project's skills it names), the other Pilots it may hand work to, the connectors its run gets and
+/// those it still needs. No memory: [`brief_with_memory`] adds it.
 pub fn brief(t: &Teammate, roster: &[Teammate], project: Option<&str>) -> String {
-    let others: Vec<Teammate> = roster.iter().filter(|o| o.id != t.id).cloned().collect();
-    let me = tm::profile(t, project.map(std::path::Path::new));
-    match tm::lead_note(&others) {
-        Some(n) => format!("{me}\n{n}"),
-        None => me,
-    }
+    assemble(None, t, roster, project, &[], false)
 }
 
-/// A teammate's turn's `<sequence>` lines with its own memory (wave 43): its persona and the other teammates ([`brief`]),
-/// then the entries it is given (its global ones and this workspace's, ranked and capped by `sequence_core::matememory`)
-/// and how to keep new ones. A peer's prompt (someone else's, in a peer chat) gets no memory: it is this person's.
+/// A teammate's turn's `<sequence>` lines with its own memory (wave 43): [`brief`] with the entries it is given (its
+/// global ones and this workspace's, ranked and capped by `sequence_core::matememory`) and how to keep new ones, in
+/// section 5. A peer's prompt (someone else's, in a peer chat) gets no memory, it is this person's: a guest run.
 pub fn brief_with_memory(
     s: &Store,
     t: &Teammate,
@@ -45,17 +41,72 @@ pub fn brief_with_memory(
     project: Option<&str>,
     peer: bool,
 ) -> String {
-    let base = brief(t, roster, project);
-    if peer {
-        return base;
-    }
-    let given = s
-        .mate_recall_in(&t.id, project, mm::PROMPT_TOKENS)
-        .unwrap_or_default();
-    format!(
-        "{base}
-{}",
-        mm::prompt_block(&given)
+    let given = match peer {
+        true => vec![],
+        false => s
+            .mate_recall_in(&t.id, project, mm::PROMPT_TOKENS)
+            .unwrap_or_default(),
+    };
+    assemble(Some(s), t, roster, project, &given, peer)
+}
+
+/// [`brief`] and [`brief_with_memory`]: with a store, the connectors this Pilot's run gets (`connectors::for_run`)
+/// and the ones it declared it needs and lacks (`connectors::pilot_missing_connectors`), which section 4 names so it
+/// shows a Setup Card instead of guessing.
+fn assemble(
+    s: Option<&Store>,
+    t: &Teammate,
+    roster: &[Teammate],
+    project: Option<&str>,
+    memories: &[MateMemory],
+    guest: bool,
+) -> String {
+    use sequence_core::connectors as cx;
+    let skills = match t.pilot.skills.is_empty() {
+        true => vec![],
+        false => sequence_core::skills::list_with_builtins(
+            project.map(std::path::Path::new),
+            sequence_core::skills::home_dir().as_deref(),
+        ),
+    };
+    let (connected, missing) = match s {
+        Some(s) => {
+            let all = s.connectors().unwrap_or_default();
+            let on = cx::for_run(&all, &t.agent, Some(&t.id), 0);
+            let connected = on.iter().map(|c| c.name.clone()).collect();
+            // A connector it needs and is not switched on for names every scope it asked for.
+            let asked = cx::pilot_required_connectors(t);
+            let missing = cx::pilot_missing_connectors(s, &t.id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|m| {
+                    let scopes = match m.missing_scopes.is_empty() {
+                        true => asked
+                            .iter()
+                            .find(|r| r.slug == m.slug)
+                            .map(|r| r.scopes.clone())
+                            .unwrap_or_default(),
+                        false => m.missing_scopes,
+                    };
+                    sequence_core::pilot_prompt::PromptMissingConnector {
+                        slug: m.slug,
+                        scopes: scopes.iter().map(|sc| sc.as_str().to_string()).collect(),
+                    }
+                })
+                .collect();
+            (connected, missing)
+        }
+        None => (vec![], vec![]),
+    };
+    sequence_core::pilots::pilot_brief(
+        t,
+        &skills,
+        memories,
+        roster,
+        connected,
+        missing,
+        project.map(String::from),
+        guest,
     )
 }
 
@@ -416,7 +467,11 @@ pub fn turn_persona<'a>(
         return full;
     }
     mate?;
-    full.and_then(|b| b.lines().next())
+    // The first line that is not a section heading: a Pilot's "You are ..., @id" line.
+    full.and_then(|b| {
+        b.lines()
+            .find(|l| !l.starts_with("## ") && !l.trim().is_empty())
+    })
 }
 
 fn changed(app: &Api) {
@@ -427,11 +482,7 @@ fn changed(app: &Api) {
 
 impl Api {
     pub fn teammates_list(&self, workspace: Option<String>) -> R<Vec<Teammate>> {
-        self.ui_store()
-            .lock()
-            .unwrap()
-            .teammates_in_workspace(workspace.as_deref())
-            .map_err(e)
+        self.reads(move |s| s.teammates_in_workspace(workspace.as_deref()).map_err(e))
     }
 
     /// Create (`id` absent) or change a teammate. The form sends name, role, colour, head and model; the routing description
@@ -611,9 +662,10 @@ impl Api {
         if prompt.is_empty() {
             return Err("Say what it should do.".into());
         }
-        let (t, on_device, run) = {
-            let s = self.store.lock().unwrap();
-            s.thread(thread_id)
+        let (t, placed, project) = {
+            let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let chat = s
+                .thread(thread_id)
                 .map_err(e)?
                 .ok_or("That chat is gone.")?;
             let t = s
@@ -624,10 +676,16 @@ impl Api {
             // Where a teammate runs is one fact (541): its place — itself a linked computer (docs/PEER-CHATS-PLAN.md
             // 17d) or a sandbox naming one — sends the turn to that computer's Pilot, never running here instead.
             let placed = s.pilot_place(&t).map_err(|e| e.message)?;
+            (t, placed, chat.project)
+        };
+        // Auto asks the router outside the store's lock (item 4); none qualifies refuses before anything is made.
+        let placed = crate::peers::commands::resolve_place(&lv, &t, placed, project.as_deref())?;
+        let (t, on_device, run) = {
+            let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let on_device = placed
                 .strip_prefix("device:")
                 .map(|k| {
-                    crate::peers::devices::device_pilot(&s, k).ok_or("That computer is unlinked.")
+                    crate::peers::devices::placement(&s, k).ok_or("That computer is unlinked.")
                 })
                 .transpose()?;
             let run = match on_device.is_some() {
@@ -646,9 +704,8 @@ impl Api {
         };
         if let Some(d) = on_device {
             // Runs there in the mode this person is in here, made no looser by the other computer's own rule for it.
-            let mode = crate::live::setup_mode(mode, d.approval);
             let (tid, task_id) =
-                crate::peers::commands::ask_device(&lv, thread_id, &d, &prompt, mode)?;
+                crate::peers::commands::ask_pilot_on(&lv, thread_id, &d, &t, &prompt, mode, None)?;
             return Ok(json!({ "thread_id": tid, "task_id": task_id }));
         }
         let run = run.expect("a teammate placed here builds a run");
@@ -711,11 +768,11 @@ mod tests {
         );
     }
 
-    /// Changed contract (slice B wired): a Pilot's brief is its profile block (`pilots::profile_block`: its done_when,
-    /// instructions and the project's skills it names, by name and description), then the others but not itself. It was
-    /// the persona, which carried none of the profile.
+    /// Changed contract (item 6): a Pilot's brief is the canonical 8-section template (`pilots::pilot_brief`): its
+    /// done_when, instructions and the project's skills it names (by name and description) in their sections, the
+    /// turn's folder, then the others but not itself as section 6. It was the loose profile lines and the lead note.
     #[test]
-    fn a_pilots_brief_is_its_profile_block_and_the_others_but_not_itself() {
+    fn a_pilots_brief_is_the_8_section_template_with_the_others_but_not_itself() {
         let (mut a, b) = (
             mate("Juniper", "Review", None),
             mate("Miso", "Design", None),
@@ -733,22 +790,32 @@ mod tests {
         .unwrap();
         let folder = project.to_string_lossy().into_owned();
         let x = brief(&a, &[a.clone(), b.clone()], Some(&folder));
-        assert!(x.starts_with("You are Juniper, a Pilot"), "{x}");
+        assert!(
+            x.starts_with("## 1. Identity & Role\nYou are Juniper, a Pilot"),
+            "{x}"
+        );
         assert!(
             x.contains("Done means: every finding names a file and line."),
             "{x}"
         );
-        assert!(x.contains("Instructions: Read the diff cold."), "{x}");
         assert!(
-            x.contains("diff-lens (reads a diff for risky edits)"),
+            x.contains("## 3. Instructions & Workspace Rules\nRead the diff cold.\n"),
+            "{x}"
+        );
+        assert!(x.contains(&format!("Repo/Folder: {folder}")), "{x}");
+        assert!(
+            x.contains("- diff-lens: reads a diff for risky edits\n"),
             "{x}"
         );
         assert!(!x.contains("Body text"), "{x}");
-        assert!(x.contains("teammate \"miso\""), "{x}");
-        assert!(!x.contains("teammate \"juniper\""), "{x}");
+        assert!(x.contains("- Miso (id \"miso\", @miso): Design"), "{x}");
+        assert!(!x.contains("(id \"juniper\""), "{x}");
+        let alone = brief(&a, std::slice::from_ref(&a), Some(&folder));
+        assert!(!alone.contains("## 6."), "{alone}");
+        // The warm turn's line is the identity line, not a section heading.
         assert_eq!(
-            brief(&a, std::slice::from_ref(&a), Some(&folder)),
-            tm::profile(&a, Some(&project))
+            turn_persona(7_001, TurnSession::Warm, Some(&a), Some(&x)),
+            Some("You are Juniper, a Pilot in Sequence Nova. People and other Pilots call you @juniper.")
         );
         let _ = std::fs::remove_dir_all(&project);
     }
@@ -799,7 +866,11 @@ mod tests {
         assert_eq!(g["scope"], "global");
         memory_call(&s, &ja, &add("Tags here are vN.N.N", "project")).unwrap();
         let in_b = turn_brief(&s, Some(&j), chat_b, None, Some(pb), false).unwrap();
-        assert!(in_b.starts_with("You are Juniper"), "{in_b}");
+        // Changed contract (item 6): section 1's heading, then who it is.
+        assert!(
+            in_b.starts_with("## 1. Identity & Role\nYou are Juniper"),
+            "{in_b}"
+        );
         assert!(
             in_b.contains("[everywhere] Rae wants release notes in plain words"),
             "{in_b}"
@@ -1105,7 +1176,9 @@ mod tests {
             "the fixture has a persona to lose: {full}"
         );
         let lead = turn_persona(chat, TurnSession::Warm, Some(&j), Some(&full)).unwrap();
-        assert_eq!(lead, full.lines().next().unwrap(), "{lead}");
+        // Changed contract (item 6): the brief opens with the section heading; the warm line is the identity line under it.
+        assert_eq!(lead, full.lines().nth(1).unwrap(), "{lead}");
+        assert!(lead.starts_with("You are Juniper"), "{lead}");
         let p = sequence_core::context::preamble(Some(&sequence_core::context::brief_in(
             sequence_core::context::Setting::Chat,
             Some(lead),

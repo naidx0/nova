@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 // Which checks a changed path needs, one rule per path (the table a touched report prints). The rules:
 //   rust-crate      crates/<c>/**                              clippy + test for <c> and its direct dependents
-//   native          native/**                                  the native app's cargo tests (its own workspace)
+//   desktop         desktop/**, Nova-Electron.cmd              the Electron desktop check
 //   scripts         scripts/**                                 the script tests that import or name it, else all of them
 //   tools-verify    tools/verify/**                            tools tests
-//   tools-fidelity  tools/fidelity/**                          fidelity tests
-//   tools           tools/** (the rest)                        tools tests
+//   tools          tools/** (the rest)                        tools tests
 //   site            site/**, site-nova/**                      the site checks (deploy config and the site page tests)
 //   pages-compat    app/**, root package*.json, .nvmrc         the hosted-Pages compat stubs (site script tests)
 //   agent-skills    .claude/skills/**, .agents/skills/**,      guards and the skill eval tests
@@ -19,6 +18,7 @@
 //   shared inputs   Cargo.toml, Cargo.lock, toolchain files    the whole workspace
 //   unmapped        anything else                              everything (a path no rule knows cannot be assumed safe)
 // Any changed path under a guard scan root also selects the guards; a script test, site test or crate whose source names the path joins in.
+// A path that reaches the Electron desktop (reachesDesktop, and the crates it links) also selects the desktop tests.
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -28,12 +28,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 export const norm = (p) => p.replaceAll("\\", "/");
 
 /** Directories the source guards scan (crates/seq-guards/tests), so a change there needs the guards. */
-export const GUARD_ROOTS = ["crates/", "tests/", "docs/", "scripts/", "native/", ".claude/skills/", ".agents/skills/", "Cargo.toml", "skills-lock.json"];
+export const GUARD_ROOTS = ["crates/", "tests/", "docs/", "scripts/", "desktop/", ".claude/skills/", ".agents/skills/", "Cargo.toml", "skills-lock.json"];
 
 /** The folders and files each kind of check reads, before the paths its code names (the result cache's inputs). */
 export const RUST_INPUTS = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "clippy.toml", "rustfmt.toml", "tests"];
 export const SCRIPT_INPUTS = ["scripts", "tests/fixtures"];
 export const SITE_INPUTS = ["site", "site-nova"];
+export const DESKTOP_INPUTS = ["desktop", "Nova-Electron.cmd", "scripts/desktop-check.mjs", ".claude/skills/verify-nova/verify-nova.mjs", "docs/design/v2", "docs/brand", "assets", "tests/fixtures"];
 
 /** npm's CLI beside this node: next to node.exe on Windows, under ../lib elsewhere. With neither, the Windows path fails the step. */
 export function npmCliPath(execPath, exists) {
@@ -45,12 +46,12 @@ export function npmCliPath(execPath, exists) {
 /** Shared inputs that widen the selection beyond their own rule. */
 export const WIDE = [
   { re: /^(Cargo\.(toml|lock)|rust-toolchain|\.cargo\/)/, why: "a shared Rust input (lockfile, root manifest, toolchain): the whole workspace", workspace: true },
-  // The root nextest config decides which crate tests run and how (tiers, threads): every crate test, not the site or native/.
+  // The root nextest config decides which crate tests run and how (tiers, threads): every crate test, not the site or desktop/.
   { re: /^\.config\/nextest\.toml$/, why: "the crate tests' nextest config: the whole workspace", workspace: true },
 ];
 
 /** Every check `touched` can select, in report order. */
-export const CHECKS = ["fmt", "clippy", "dependency check", "guards", "script tests", "formal checks", "site tests", "tools tests", "fidelity tests", "rust tests", "native tests"];
+export const CHECKS = ["fmt", "clippy", "dependency check", "guards", "script tests", "formal checks", "site tests", "tools tests", "rust tests", "desktop tests"];
 
 // The formal checks' inputs and modelled state machines: one list, which ci.yml's formal job reaches by too.
 import { FORMAL_PATHS } from "./ci-changes.mjs";
@@ -66,7 +67,7 @@ export function literals(text) {
 export const stripLineComments = (text) => text.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 
 /** The repository's top-level folders a test may walk by bare name. */
-export const ROOT_FOLDERS = ["crates", "docs", "scripts", "native", "tools", "site", "site-nova", ".github", "shots"];
+export const ROOT_FOLDERS = ["crates", "docs", "scripts", "tools", "site", "site-nova", ".github", "shots"];
 
 /** The repo-relative modules a script imports by relative path (`./x.mjs`, `../tools/y.mjs`), from the file at `file`. */
 export function relativeImports(text, file) {
@@ -86,9 +87,9 @@ export function pathRefs(text) {
   // seq-mcp's command list test reads AGENTS.md that way. A bare name alone is a file in some temp dir, not a reference.
   const atRoot = /CARGO_MANIFEST_DIR/.test(code) && /"\.\.\/\.\."|\.ancestors\(\)\s*\.nth\(2\)|\.parent\(\)\s*\.unwrap\(\)\s*\.parent\(\)/.test(code);
   for (const lit of literals(code)) {
-    // A folder named with its slash ("crates/", "native/app/src/") is a walk of that folder: codemap.test.mjs walks the
-    // three unit roots, and with the slash kept it never matched a path, so a new module turned main red (#1758).
-    for (const m of lit.matchAll(/(?:^|[\s"'`(=])((?:crates|tests|docs|scripts|native|tools|site|site-nova|assets|app|\.github|shots)\/[\w./-]*|Cargo\.toml|Cargo\.lock|install\.(?:sh|ps1))/g)) {
+    // A folder named with its slash ("crates/", "desktop/src/") is a walk of that folder: codemap.test.mjs walks the
+    // unit roots, and with the slash kept it never matched a path, so a new module turned main red (#1758).
+    for (const m of lit.matchAll(/(?:^|[\s"'`(=])((?:crates|tests|docs|scripts|desktop|tools|site|site-nova|assets|app|\.github|shots)\/[\w./-]*|Cargo\.toml|Cargo\.lock|install\.(?:sh|ps1))/g)) {
       // ...but only a whole one: "tools/{}" in a format string names no folder.
       if (m[1].endsWith("/") && /[^\s,;)]/.test(lit[m.index + m[0].length] ?? " ")) continue;
       out.add(norm(m[1]).replace(/\/+$/, ""));
@@ -96,150 +97,6 @@ export function pathRefs(text) {
     if (atRoot && /^[A-Za-z][\w-]*\.(?:md|pkl|json|toml|ya?ml)$/.test(lit)) out.add(lit);
   }
   return out;
-}
-
-/** The scenes area a native file belongs to, as the test path prefix its unit tests carry, or null for shared native code (kit,
- *  shell, data, the scenes crate's own top-level files, pages/mod.rs, tokens and foundations, any Cargo file), which every native test covers.
- *  A push runs the checks its change can reach; the whole native suite is for shared code and the batch. */
-export function nativeArea(f) {
-  const m = f.match(/^native\/scenes\/src\/(?:(pages)\/([a-z_]+)(?:\/|\.rs$)|(chat)\/)/);
-  if (!m) return null;
-  if (m[3]) return "chat::";
-  return ["mod", "tokens", "foundations"].includes(m[2]) ? null : `pages::${m[2]}::`;
-}
-
-/** The lib-test module path of a crate-relative source file (src/pages/home/mod.rs -> pages::home), or null for a crate root
- *  (src/lib.rs, src/main.rs) or a file outside src/. */
-export function libModule(rel) {
-  if (!/^src\/.+\.rs$/.test(rel) || /^src\/(lib|main)\.rs$/.test(rel)) return null;
-  return rel.slice(4, -3).replace(/\/mod$/, "").split("/").join("::");
-}
-
-/** The lib-test name prefix of a scenes source file: src/pages/foundations/usage_corner.rs -> pages::foundations::usage_corner::. */
-export function scenesModule(f) {
-  const rel = f.replace(/^native\/scenes\/src\//, "").replace(/\.rs$/, "").replace(/\/mod$/, "");
-  return `${rel.split("/").join("::")}::`;
-}
-
-/**
- * The scenes source files a change to `start` can reach. Scenes reaches another module's items only by its path (no `pub use`
- * re-exports them), so a file reaches every scenes file that names its module (`usage_corner::`, `::usage_corner`), and through a file
- * in no page area (foundations, chat.rs, a shared helper) every file that names that one in turn. A page area's file stops the walk: the
- * area's tests run whole. `files` maps path -> comment-stripped text. Null, for every scenes test, for the crate's roots (lib.rs, a
- * mod.rs, tokens.rs), a file that exports a macro, a module some file re-exports with `pub use`, and a reach over half the crate.
- */
-export function scenesReach(start, files, { areaOf = nativeArea, limit = 0.5 } = {}) {
-  if (/(?:^native\/scenes\/src\/lib\.rs|\/mod\.rs|\/tokens\.rs)$/.test(start)) return null;
-  const reached = new Set([start]), queue = [start];
-  while (queue.length) {
-    const f = queue.shift(), stem = path.posix.basename(f, ".rs");
-    if (/#\[macro_export\]/.test(files.get(f) ?? "")) return null;
-    // lib.rs's `pub use x::{A, B}` hands A and B to other crates (sequence, scenes/tests: the area clause runs them) and to this crate
-    // as crate::A; any other `pub use` of x hands its items out under a path this walk does not follow.
-    const reexport = new RegExp(`^\\s*pub(?:\\([^)]*\\))?\\s+use\\b([^;]*\\b${stem}\\b[^;]*);`, "m");
-    const lib = files.get("native/scenes/src/lib.rs")?.match(reexport)?.[1];
-    const aliases = lib ? [...(lib.match(/\{([^}]*)\}/)?.[1] ?? lib.split("::").at(-1)).matchAll(/\w+/g)].map((m) => m[0]).filter((w) => w !== "self") : [];
-    const names = new RegExp(`\\b${stem}::|::${stem}\\b${aliases.length ? `|\\bcrate::(?:\\{[^}]*\\b)?(?:${aliases.join("|")})\\b` : ""}`);
-    for (const [g, text] of files) {
-      if (reached.has(g) || g.endsWith("/src/lib.rs") || !names.test(text)) continue;
-      // A parent's `pub mod x;` only declares it; a `pub use ...x...` hands its items out under another path.
-      if (reexport.test(text)) return null;
-      reached.add(g);
-      if (!areaOf(g)) queue.push(g);
-    }
-    if (reached.size > files.size * limit) return null;
-  }
-  return reached;
-}
-
-/**
- * The native workspace's crate graph, from native/Cargo.toml's members and each member's manifest: dir -> package name, and name ->
- * every member that depends on it, itself included, transitively. A change in kit reaches shell, scenes and the app; one in scenes
- * never reaches kit; the app and a test file are leaves (Nov 23 2026: 203 of 271 native steps ran the whole suite).
- */
-export function nativeGraph(workspace, manifests) {
-  const members = (workspace.match(/^\s*members\s*=\s*\[([^\]]*)\]/m)?.[1] ?? "").match(/"[^"]+"/g)?.map((m) => `native/${m.slice(1, -1)}`) ?? [];
-  const crates = {};
-  for (const d of members) { const n = (manifests[d] ?? "").match(/^\s*name\s*=\s*"([^"]+)"/m)?.[1]; if (n) crates[d] = n; }
-  const names = Object.values(crates), uses = {};
-  for (const [d, n] of Object.entries(crates)) {
-    const deps = (manifests[d] ?? "").split(/^\s*\[/m).filter((s) => /^[^\]]*dependencies\]/.test(s)).join("\n");
-    uses[n] = names.filter((o) => o !== n && new RegExp(`^\\s*${o.replace(/[-.]/g, "\\$&")}\\s*(?:\\.workspace\\s*)?=`, "m").test(deps));
-  }
-  const dependents = {};
-  for (const n of names) {
-    const out = new Set([n]);
-    for (let grew = true; grew;) { grew = false; for (const m of names) if (!out.has(m) && uses[m].some((u) => out.has(u))) { out.add(m); grew = true; } }
-    dependents[n] = out;
-  }
-  return { crates, dependents };
-}
-
-/**
- * Which test binary each file under a native crate's tests/ is compiled into, from the crate's manifest: its `[[test]]` targets, the
- * `tests/<name>.rs` files cargo finds itself unless `autotests = false`, and every module file a target root pulls in with `mod x;` or
- * `#[path = "x.rs"] mod x;`. A file in no binary is absent: nextest's `binary(name)` must name a real target or the filterset fails to
- * parse (Nov 23 2026: kit's tests/glide.rs, rev1244.rs, ... are modules of its one `integration` binary). `files` are crate-relative.
- */
-export function nativeTestTargets(manifest, files, read) {
-  const have = new Set(files), roots = new Map(), out = new Map();
-  for (const block of manifest.split(/^\s*\[\[test\]\]\s*$/m).slice(1)) {
-    const body = block.split(/^\s*\[/m)[0], name = body.match(/^\s*name\s*=\s*"([^"]+)"/m)?.[1];
-    if (name) roots.set(body.match(/^\s*path\s*=\s*"([^"]+)"/m)?.[1] ?? `tests/${name}.rs`, name);
-  }
-  if (!/^\s*autotests\s*=\s*false\b/m.test(manifest)) {
-    for (const f of files) { const n = f.match(/^tests\/([\w-]+)(?:\.rs|\/main\.rs)$/)?.[1]; if (n && ![...roots.values()].includes(n)) roots.set(f, n); }
-  }
-  // Each entry is `bin` for a target root and `bin@a::b` for a module file (its test names start `a::b::`); a file two binaries
-  // include (a shared helper) is in both.
-  const queue = [...roots].map(([f, name]) => [path.posix.normalize(f), name, true, ""]);
-  while (queue.length) {
-    const [f, name, root, mod] = queue.shift();
-    const entry = mod ? `${name}@${mod}` : name;
-    if (!have.has(f) || out.get(f)?.includes(entry)) continue;
-    out.set(f, [...(out.get(f) ?? []), entry]);
-    // A root's (or a mod.rs's) `mod x;` sits beside it; any other module's sits in its own folder.
-    const dir = root || /\/(?:mod|main|lib)\.rs$/.test(f) ? path.posix.dirname(f) : f.replace(/\.rs$/, "");
-    for (const m of stripLineComments(read(f) ?? "").matchAll(/(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g)) {
-      const at = m[1] ? [path.posix.join(path.posix.dirname(f), m[1])] : [`${dir}/${m[2]}.rs`, `${dir}/${m[2]}/mod.rs`];
-      for (const g of at) queue.push([path.posix.normalize(g), name, false, mod ? `${mod}::${m[2]}` : m[2]]);
-    }
-  }
-  return out;
-}
-
-/** The native packages a push's nextest run names with -p: the whole packages it selected, the scenes and app packages an area
- *  change runs, and each single test binary's package. */
-export function nativePackages(run) {
-  const out = new Set(run.nativePkgs ?? []);
-  if (run.nativeAreas.size) { out.add("nova-scenes"); out.add("sequence"); }
-  for (const b of [...(run.nativeBins ?? []), ...(run.nativeLibs ?? [])]) out.add(b.split(":")[0]);
-  return [...out].sort();
-}
-
-/** The nextest filter a push runs in native/: each selected package whole, the changed scenes areas' unit tests with every scenes
- *  integration test (the cross-page scans) and the app's, and each changed test file's own binary; null for the whole suite. */
-export function nativeFilter(run) {
-  if (!run.native || run.nativeAll) return null;
-  const pkgs = run.nativePkgs ?? new Set(), parts = [...pkgs].sort().map((p) => `package(${p})`);
-  if (run.nativeAreas.size) {
-    const areas = [...run.nativeAreas].sort().map((a) => `test(/^${a}/)`).join(" | ");
-    if (!pkgs.has("nova-scenes")) parts.push(`(package(nova-scenes) & kind(lib) & (${areas}))`, "(package(nova-scenes) & kind(test))");
-    if (!pkgs.has("sequence")) parts.push("package(sequence)");
-  }
-  // A unit-test module that reads a changed path (`pkg:a::b`) runs alone, unless its package is selected whole.
-  for (const l of [...(run.nativeLibs ?? [])].sort()) {
-    const p = l.slice(0, l.indexOf(":")), m = l.slice(p.length + 1);
-    if (!pkgs.has(p)) parts.push(`(package(${p}) & kind(lib) & test(/^${m}::/))`);
-  }
-  // A module file's entry (`pkg:bin@a::b`) runs only that module's tests, unless its whole binary is selected too.
-  const bins = new Set(run.nativeBins ?? []);
-  for (const b of [...bins].sort()) {
-    const p = b.slice(0, b.indexOf(":")), [bin, mod] = b.slice(b.indexOf(":") + 1).split("@");
-    if (pkgs.has(p) || (mod && bins.has(`${p}:${bin}`))) continue;
-    parts.push(mod ? `(package(${p}) & binary(${bin}) & test(/^${mod}::/))` : `(package(${p}) & binary(${bin}))`);
-  }
-  return parts.length ? parts.join(" | ") : null;
 }
 
 export function* walkFiles(dir, root) {
@@ -276,9 +133,10 @@ export function crateInfo(meta) {
 }
 
 /** The checks a set of changed paths needs: { changed, rules, widened, run, selected, skipped, everything }. */
+export const reachesDesktop = (f) => /^(desktop\/|Nova-Electron\.cmd$|scripts\/desktop-check\.mjs$|\.claude\/skills\/verify-nova\/verify-nova\.mjs$|docs\/design\/v2\/|docs\/brand\/|assets\/|tests\/fixtures\/fake-bins\/)/.test(f);
 export function plan(changed, ctx) {
   const why = {}, rules = [], widened = [];
-  const run = { fmt: [], fmtAll: false, clippy: new Set(), test: new Set(), workspace: false, depCheck: false, guards: false, scriptTests: false, formal: false, siteTests: false, scripts: new Set(), tools: false, fidelity: false, native: false, nativeAll: false, nativeAreas: new Set(), nativePkgs: new Set(), nativeBins: new Set(), nativeLibs: new Set() };
+  const run = { fmt: [], fmtAll: false, clippy: new Set(), test: new Set(), workspace: false, depCheck: false, guards: false, scriptTests: false, formal: false, siteTests: false, scripts: new Set(), tools: false, desktop: false };
   const add = (check, w) => { (why[check] ??= []).push(w); };
   let everything = null;
 
@@ -293,31 +151,21 @@ export function plan(changed, ctx) {
     let rule = null;
     const base = ctx.baseText?.(f);
     const diff = ctx.diffLines?.(f) ?? "";
-    // native/ is its own workspace and was never rustfmt-conformed (CI's cargo fmt covers the root
-    // workspace only); per-file rustfmt also recurses into whole module trees. Exempt until a mass fmt.
     // A path that no longer exists (the change deleted it, or the base's rename did) has nothing to check.
-    if (/\.rs$/.test(f) && !/^(app|native)\//.test(f) && ctx.files.has(f)) run.fmt.push(f);
+    if (/\.rs$/.test(f) && !/^app\//.test(f) && ctx.files.has(f)) run.fmt.push(f);
     const crateDir = Object.keys(ctx.crates).find((d) => f === `${d}/Cargo.toml` || f.startsWith(`${d}/`));
-    if (crateDir) {
+    const desktopInput = reachesDesktop(f);
+    if (desktopInput || /^crates\/(seq-bridge|seq-shell|daemon|core|seq-providers)\//.test(f)) {
+      run.desktop = true;
+      add("desktop tests", f + " reaches the Electron desktop");
+    }
+    if (f.startsWith("desktop/") || f === "Nova-Electron.cmd") {
+      rule = "desktop";
+    } else if (crateDir) {
       rule = "rust-crate";
       const name = ctx.crates[crateDir];
       const withDeps = [name, ...[...(ctx.deps[name] ?? [])]];
       pkgTests(withDeps, `${f} is under ${crateDir} (${withDeps.length > 1 ? "and its direct dependents" : "its own tests"})`);
-    } else if (/^native\//.test(f)) {
-      rule = "native"; run.native = true; let reached;
-      const g = ctx.native, dir = g && Object.keys(g.crates).find((d) => f.startsWith(`${d}/`)), name = dir && g.crates[dir];
-      const rel = dir && f.slice(dir.length + 1), area = nativeArea(f), inTests = !!rel?.startsWith("tests/");
-      const bins = inTests ? g.tests?.[dir]?.get(rel) ?? [] : [];
-      if (!g && area) { run.nativeAreas.add(area); add("native tests", `${f} is in ${area} (that area's tests and the scenes scans)`); }
-      else if (!name) { run.nativeAll = true; add("native tests", `${f} is native workspace configuration: every native test`); }
-      else if (bins.length) { for (const b of bins) run.nativeBins.add(`${name}:${b}`); add("native tests", `${f} is a test file: ${bins.map((b) => b.includes("@") ? `the ${b.split("@")[1]} tests of ${name} ${b.split("@")[0]}` : `its own binary (${name} ${b})`).join(", ")}`); }
-      else if (inTests) { run.nativePkgs.add(name); add("native tests", `${f} is in ${name}'s tests but in no test binary found: the tests of ${name}`); }
-      else if (area) { run.nativeAreas.add(area); add("native tests", `${f} is in ${area} (that area's tests and the scenes scans)`); }
-      else if (name === "nova-scenes" && rel.startsWith("src/") && ctx.scenesReach && (reached = ctx.scenesReach(f))) {
-        const prefixes = [...new Set([...reached].map((x) => nativeArea(x) ?? scenesModule(x)))].sort();
-        for (const a of prefixes) run.nativeAreas.add(a);
-        add("native tests", `${f} is named by ${reached.size - 1} other scenes file(s): the ${prefixes.join(", ")} tests and the scenes scans`);
-      } else { const reach = [...g.dependents[name]].sort(); for (const n of reach) run.nativePkgs.add(n); add("native tests", `${f} is in ${name}: the tests of ${reach.join(", ")}`); }
     } else if (/^scripts\//.test(f)) {
       rule = "scripts";
       const users = scriptTests.filter((t) => t === f || (ctx.references?.(f).scripts ?? []).some((x) => x.test === t));
@@ -326,7 +174,6 @@ export function plan(changed, ctx) {
       if (all.length) for (const t of all) scriptTest(t, `${path.posix.basename(t)} imports or names ${f}`);
       else { run.scriptTests = true; add("script tests", `${f} (scripts: no test imports or names it, so every script test)`); }
     } else if (/^tools\/verify\//.test(f)) { rule = "tools-verify"; run.tools = true; add("tools tests", `${f} (tools-verify)`); }
-    else if (/^tools\/fidelity\//.test(f)) { rule = "tools-fidelity"; run.fidelity = true; add("fidelity tests", `${f} (tools-fidelity)`); }
     else if (/^tools\//.test(f)) { rule = "tools"; run.tools = true; add("tools tests", `${f} (tools)`); }
     else if (/^(site|site-nova)\//.test(f)) { rule = "site"; run.scriptTests = true; run.siteTests = true; add("script tests", `${f} (site pages, deploy config and tests live under site/)`); add("site tests", `${f} (site pages and deploy config live under site/)`); }
     else if (/^\.(claude|agents)\/skills\//.test(f) || f === "skills-lock.json") { rule = "agent-skills"; scriptTest("scripts/skill-evals.test.mjs", `${f} is checked by the skill eval tests`); }
@@ -340,7 +187,7 @@ export function plan(changed, ctx) {
     // #387: the hosted-Pages compat stubs (a retired-shell npm manifest, the root
     // delegation manifest) are guarded by the site script tests, not the Rust suite.
     else if (/^app\//.test(f) || /^(package(-lock)?\.json|\.nvmrc)$/.test(f)) { rule = "pages-compat"; run.scriptTests = true; add("script tests", `${f} (Pages compat surface: the site script tests guard it)`); }
-    // The root Cargo.lock, Cargo.toml and toolchain: the whole Rust workspace (WIDE, below), not the site, tools or native/ (its own lockfile).
+    // The root Cargo.lock, Cargo.toml and toolchain: the whole Rust workspace (WIDE, below), not the site or tools.
     if (!rule && WIDE.some((x) => x.workspace && x.re.test(f))) rule = "shared inputs";
     if (!rule) { everything = everything ?? `${f} matches no rule`; rule = "unmapped"; }
 
@@ -356,24 +203,19 @@ export function plan(changed, ctx) {
       for (const { test: t, why: w } of refs.scripts) scriptTest(t, `${path.posix.basename(t)} ${w}`);
       for (const { test: t, why: w } of refs.sites ?? []) { run.siteTests = true; add("site tests", `${path.posix.basename(t)} ${w}`); }
     }
-    for (const n of ctx.nativeReaders?.(f) ?? []) {
-      run.native = true;
-      if (n.startsWith("lib:")) { const pm = n.slice(4), p = pm.slice(0, pm.indexOf(":")), m = pm.slice(p.length + 1); run.nativeLibs.add(pm); add("native tests", `${p}'s ${m}:: unit tests read ${f}`); continue; }
-      (n.includes(":") ? run.nativeBins : run.nativePkgs).add(n); add("native tests", `${n.replace(":", " ")} reads ${f}`);
-    }
     if (GUARD_ROOTS.some((g) => f.startsWith(g))) { run.guards = true; add("guards", `${f} is under a guard scan root`); }
     if (FORMAL_PATHS.test(f)) { run.formal = true; add("formal checks", `${f} touches a formal spec or modelled state machine`); }
     rules.push({ path: f, rule });
   }
 
   if (everything) {
-    run.fmt = []; run.fmtAll = true; run.workspace = true; run.depCheck = true; run.guards = true; run.scriptTests = true; run.formal = true; run.siteTests = true; run.tools = true; run.fidelity = true; run.native = true; run.nativeAll = true;
+    run.fmt = []; run.fmtAll = true; run.workspace = true; run.depCheck = true; run.guards = true; run.scriptTests = true; run.formal = true; run.siteTests = true; run.tools = true; run.desktop = true;
     for (const c of CHECKS) add(c, `everything: ${everything}`);
   }
   if (run.fmt.length) add("fmt", `changed .rs files: ${trim(run.fmt, 4)}`);
 
   const selected = {}, skipped = {};
-  const on = { fmt: run.fmt.length > 0 || run.fmtAll, clippy: run.clippy.size > 0 || run.workspace, "rust tests": run.test.size > 0 || run.workspace, "dependency check": run.depCheck, guards: run.guards, "script tests": run.scriptTests || run.scripts.size > 0, "formal checks": run.formal, "site tests": run.siteTests, "tools tests": run.tools, "fidelity tests": run.fidelity, "native tests": run.native };
+  const on = { fmt: run.fmt.length > 0 || run.fmtAll, clippy: run.clippy.size > 0 || run.workspace, "rust tests": run.test.size > 0 || run.workspace, "dependency check": run.depCheck, guards: run.guards, "script tests": run.scriptTests || run.scripts.size > 0, "formal checks": run.formal, "site tests": run.siteTests, "tools tests": run.tools, "desktop tests": run.desktop };
   const paths = changed.map((p) => `${p} [${rules.find((r) => r.path === p).rule}]`);
   for (const c of CHECKS) {
     if (on[c]) selected[c] = trim([...new Set(why[c] ?? ["selected"])], 4);
@@ -398,8 +240,8 @@ export function gateCacheInputs(p) {
   if (sel["script tests"]) add(scripts);
   if (sel["formal checks"]) add(["docs/formal", "scripts/formal-check.mjs", "crates/core/src/approval.rs", "crates/core/src/failover.rs", "crates/seq-providers/src/failover.rs"]);
   if (sel["site tests"]) add(site);
-  if (sel["tools tests"] || sel["fidelity tests"]) add(["tools"]);
-  if (sel["native tests"]) add(inputs.native ?? whole);
+  if (sel["tools tests"]) add(["tools"]);
+  if (sel["desktop tests"]) add(inputs.desktop ?? whole);
   return [...out].sort();
 }
 
@@ -408,13 +250,12 @@ function skipReason(check) {
     fmt: "no changed .rs file",
     clippy: "no changed path under crates/, and no Cargo.lock or shared input",
     "rust tests": "no changed path under crates/, no fixture or shared input, and no crate names a changed path",
-    guards: "no changed path under a guard scan root (crates/, tests/, docs/, scripts/, native/, Cargo.toml)",
+    guards: "no changed path under a guard scan root (crates/, tests/, docs/, scripts/, desktop/, Cargo.toml)",
     "script tests": "no changed path under scripts/, site/, .github/ or tests/, and no script names a changed path",
     "formal checks": "no formal spec or modelled state machine changed",
     "site tests": "no changed path under site/ or site-nova/",
-    "tools tests": "no changed path under tools/ (fidelity and verify have their own selection)",
-    "fidelity tests": "no changed path under tools/fidelity/",
-    "native tests": "no changed path under native/",
+    "tools tests": "no changed path under tools/",
+    "desktop tests": "no changed path reaches the Electron desktop (desktop/, the crates it links, its assets and fake agents)",
   };
   return need[check] ?? "no rule selected it";
 }
@@ -481,56 +322,6 @@ export function buildContext(root, { meta, diffLines = () => "", baseText = () =
     return crateRefs.get(d);
   };
   const scriptUsers = (f) => scriptTests.filter((t) => refsOfScript(t).files.has(f));
-  // The native workspace (its own Cargo workspace, not in `cargo metadata` here) and the paths each native crate's sources read:
-  // `native/...` literals, and `../<crate>/...` ones relative to the crate (CARGO_MANIFEST_DIR).
-  const nativeManifests = Object.fromEntries([...files].filter((f) => /^native\/[^/]+\/Cargo\.toml$/.test(f)).map((f) => [path.posix.dirname(f), read(f)]));
-  const native = files.has("native/Cargo.toml") ? nativeGraph(read("native/Cargo.toml"), nativeManifests) : null;
-  if (native) native.tests = Object.fromEntries(Object.keys(native.crates).map((d) => [d, nativeTestTargets(nativeManifests[d] ?? "", [...files].filter((f) => f.startsWith(`${d}/tests/`)).map((f) => f.slice(d.length + 1)), (p) => read(`${d}/${p}`))]));
-  // Each read is kept with its reader: a test file's (`tests/<bin>.rs`) reaches only that binary, a source file's the whole crate.
-  let nativeRefs = null;
-  const refsOfNative = () => {
-    if (!nativeRefs) {
-      nativeRefs = [];
-      for (const [d, name] of Object.entries(native?.crates ?? {})) {
-        for (const f of files) {
-          if (!f.startsWith(`${d}/`) || !f.endsWith(".rs")) continue;
-          const bins = f.startsWith(`${d}/tests/`) ? native.tests[d]?.get(f.slice(d.length + 1)) ?? [] : [];
-          const text = read(f), refs = new Set([...pathRefs(text), ...relRefs(f, d, text)]), lits = literals(stripLineComments(text));
-          // A source that climbs out of its crate names paths from where it lands (Nov 24 2026: #2168 changed scenes/src/chat/mod.rs,
-          // which kit's brand_icons walks as root().join("native"), and main went red). One level up (`".."`) is native/: a literal
-          // that starts with a member's folder ("scenes/src", "app/src") is native/<it>. Two levels up (`"../.."`) is the repo root: a
-          // bare root folder ("native") is a walk of it.
-          const climbs = /CARGO_MANIFEST_DIR/.test(text), up = (n) => lits.some((l) => l.replace(/\/+$/, "") === Array(n).fill("..").join("/"));
-          if (climbs && up(1)) for (const lit of lits) { const m = lit.match(/^([\w-]+)(?:\/[\w./-]*)?$/); if (m && native.crates[`native/${m[1]}`] && lit.includes("/")) refs.add(`native/${lit}`.replace(/\/+$/, "")); }
-          // A walk that then joins each entry's "src" (brand_icons: native/<crate>/src) reads only those.
-          const srcOnly = /\.join\(\s*"src"\s*\)/.test(text);
-          if (climbs && (up(2) || /\.ancestors\(\)\s*\.nth\(2\)/.test(text))) for (const lit of lits) if (ROOT_FOLDERS.includes(lit)) refs.add(srcOnly ? `${lit}/*/src` : lit);
-          // A source file whose reads all sit in its #[cfg(test)] part is read by its own unit tests only: those run, not the package.
-          const mod = libModule(f.slice(d.length + 1)), testPart = text.indexOf("#[cfg(test)]");
-          const inTests = mod && testPart >= 0 && [...refs].every((r) => lits.some((l) => text.indexOf(`"${l}"`, testPart) >= 0 && (r === l || r.endsWith(l.replace(/^(?:\.\.\/)+/, "")))));
-          const readers = bins.length ? bins.map((b) => `${name}:${b}`) : [inTests ? `lib:${name}:${mod}` : name];
-          if (refs.size) for (const reader of readers) nativeRefs.push({ dir: d, reader, refs });
-          // A unit test that walks its own crate's src (`.join("src")`, "src/chat") runs only with its own module's tests, so a change
-          // elsewhere in the crate never ran it: its module reads what it walks, inside its own crate too. A "src/..." names a real path.
-          if (climbs && mod && f.startsWith(`${d}/src/`)) {
-            const real = (p) => files.has(p) || [...files].some((x) => x.startsWith(`${p}/`));
-            const own = new Set([...(/\.join\(\s*"src"\s*\)/.test(text) ? [`${d}/src`] : []), ...lits.filter((l) => /^src\/[\w./-]+$/.test(l)).map((l) => `${d}/${l}`.replace(/\/+$/, "")).filter(real)]);
-            if (own.size) nativeRefs.push({ dir: null, reader: `lib:${name}:${mod}`, refs: own, self: f });
-          }
-        }
-      }
-    }
-    return nativeRefs;
-  };
-  // Scenes sources by path, comments stripped, read once: the reach walk of a scenes change (scenesReach).
-  let scenesSrc = null;
-  const scenesReachOf = (f) => {
-    scenesSrc ??= new Map([...files].filter((x) => x.startsWith("native/scenes/src/") && x.endsWith(".rs")).map((x) => [x, stripLineComments(read(x))]));
-    return scenesReach(f, scenesSrc);
-  };
-  // A ref may hold one `*` segment (native/*/src): any one folder name there.
-  const under = (f, x) => (x.includes("*") ? new RegExp(`^${x.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]+")}(?:/|$)`).test(f) : f === x || f.startsWith(`${x}/`));
-  const nativeReaders = (f) => [...new Set(refsOfNative().filter((r) => (r.dir ? !f.startsWith(`${r.dir}/`) : r.self !== f) && [...r.refs].some((x) => under(f, x))).map((r) => r.reader))].sort();
   const references = (f) => {
     const cratesOut = [];
     for (const d of crateDirs) {
@@ -557,23 +348,6 @@ export function buildContext(root, { meta, diffLines = () => "", baseText = () =
     const guardRefs = guardDir ? [...refsOfCrate(guardDir).files, ...refsOfCrate(guardDir).dirs] : [];
     const guards = guardDir ? [...guardBase, ...outside(guardBase, guardRefs)] : ["."];
     const shared = RUST_INPUTS.filter((p) => !["crates", "tests"].includes(p));
-    const linked = new Set();
-    for (const [d, manifest] of Object.entries(nativeManifests)) {
-      for (const m of manifest.matchAll(/path\s*=\s*"([^"]*crates\/[^"]+)"/g)) {
-        const p = path.posix.normalize(path.posix.join(d, m[1]));
-        if (crates[p]) linked.add(crates[p]);
-      }
-    }
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const n of [...linked]) for (const dep of uses?.[n] ?? []) if (!linked.has(dep)) { linked.add(dep); grew = true; }
-    }
-    const linkedDirs = Object.entries(crates).filter(([, n]) => linked.has(n)).map(([d]) => d);
-    const nativeRefsAll = [
-      ...linkedDirs.flatMap((d) => [...refsOfCrate(d).files, ...refsOfCrate(d).dirs]),
-      ...refsOfNative().flatMap((r) => [...r.refs]),
-    ];
-    const nativeOwn = [...new Set(["native", "tests/fixtures", ...shared, ...linkedDirs])];
     const rustFor = (names, workspace = false) => {
       const known = new Set(Object.values(crates));
       const seed = workspace ? [...known] : [...new Set(names)];
@@ -594,11 +368,12 @@ export function buildContext(root, { meta, diffLines = () => "", baseText = () =
       scripts: [...SCRIPT_INPUTS, ...outside(SCRIPT_INPUTS, scriptRefsAll)],
       site: [...SITE_INPUTS],
       guards,
-      native: [...nativeOwn, ...outside(nativeOwn, nativeRefsAll)],
+      // The desktop check builds seq-bridge and seqd: those crates, what they link, and the paths their sources name.
+      desktop: [...DESKTOP_INPUTS, ...(rustFor(["seq-bridge", "sequence-daemon"]) ?? ["."])],
     };
   };
   const siteRefs = () => [...new Set(siteTests.flatMap((t) => [...refsOfScript(t).files, ...refsOfScript(t).dirs]))].filter((p) => !inSite(p)).sort();
-  return { crates, deps, files, scriptUsers, references, diffLines, baseText, native, nativeReaders, scenesReach: native ? scenesReachOf : null, inputs: () => { const i = inputs(); return { ...i, site: [...(i.site ?? []), ...siteRefs()] }; } };
+  return { crates, deps, files, scriptUsers, references, diffLines, baseText, inputs: () => { const i = inputs(); return { ...i, site: [...(i.site ?? []), ...siteRefs()] }; } };
 }
 
 // ---------------------------------------------------------------- from a git checkout

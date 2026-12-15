@@ -20,9 +20,9 @@ function sized(name, bytes) {
 }
 const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", windowsHide: true });
 
-test("the cap is per-platform: 6 MiB on unix, 7 MiB on Windows MSVC", () => {
+test("the cap is per-platform: 6 MiB on unix, 9 MiB on Windows MSVC", () => {
   assert.equal(SEQD_LIMIT_BYTES, 6291456);
-  assert.equal(SEQD_LIMIT_WIN32, 7340032);
+  assert.equal(SEQD_LIMIT_WIN32, 9437184);
   assert.equal(seqdLimit("win32"), SEQD_LIMIT_WIN32);
   assert.equal(seqdLimit("darwin"), SEQD_LIMIT_BYTES);
   assert.equal(seqdLimit("linux"), SEQD_LIMIT_BYTES);
@@ -157,37 +157,38 @@ test("--limit wins over --app's default in either order (1059)", () => {
   assert.equal(run("--app", p, "--limit", "6000").status, 0);
 });
 
-// Nov 24 2026: nothing measured the native app on Windows, where main sat 300,032 B under the cap and #2165 went 2,955,776 B
+// Nov 24 2026: nothing measured the desktop bridge on Windows, where main sat 300,032 B under the cap and #2165 went 2,955,776 B
 // over. `--app` alone measures this platform's own release build of it.
 test("--app with no path measures this platform's native release build, and says where it looked", () => {
   const root = mkdtempSync(join(tmpdir(), "seq-footprint-root-"));
   const exe = defaultAppPath(root, process.platform, {});
-  const r0 = spawnSync(process.execPath, [script, "--app", "--root", root], { encoding: "utf8", windowsHide: true });
+  const r0 = spawnSync(process.execPath, [script, "--app", "--root", root], { env: { ...process.env, CARGO_TARGET_DIR: "" }, encoding: "utf8", windowsHide: true });
   assert.equal(r0.status, 1, "no build: not measured is a failure, never a pass");
   assert.ok(r0.stderr.includes(exe), r0.stderr);
   mkdirSync(dirname(exe), { recursive: true });
   writeFileSync(exe, ""); truncateSync(exe, 24_865_792); // main on Windows, Nov 24
-  const r1 = spawnSync(process.execPath, [script, "--app", "--root", root], { encoding: "utf8", windowsHide: true });
+  const r1 = spawnSync(process.execPath, [script, "--app", "--root", root], { env: { ...process.env, CARGO_TARGET_DIR: "" }, encoding: "utf8", windowsHide: true });
   assert.equal(r1.status, 0, r1.stderr);
   assert.match(r1.stdout, /24865792 B <= 25165824 B limit \(300032 B, 1\.2% headroom\)/);
   truncateSync(exe, 28_121_600); // #2165 on Windows: over the line, reported, not failed (Nov 24)
-  const r2 = spawnSync(process.execPath, [script, "--app", "--root", root], { encoding: "utf8", windowsHide: true });
+  const r2 = spawnSync(process.execPath, [script, "--app", "--root", root], { env: { ...process.env, CARGO_TARGET_DIR: "" }, encoding: "utf8", windowsHide: true });
   assert.equal(r2.status, 0, r2.stderr);
   assert.match(r2.stdout, /^warning: .*2955776 B over/m);
   rmSync(root, { recursive: true, force: true });
 });
 
-test("the app's default path is native/target's release build for the platform, or CARGO_NATIVE_TARGET_DIR's", () => {
+test("the app's default path is target's release build for the platform, or CARGO_TARGET_DIR's", () => {
   const root = resolve("/r");
-  assert.equal(defaultAppPath(root, "win32", {}), join(root, "native", "target", "release", "sequence.exe"));
-  assert.equal(defaultAppPath(root, "darwin", {}), join(root, "native", "target", "release", "sequence"));
-  assert.equal(defaultAppPath(root, "linux", { CARGO_NATIVE_TARGET_DIR: "/t" }), join("/t", "release", "sequence"));
+  assert.equal(defaultAppPath(root, "win32", {}), join(root, "target", "release", "seq-bridge.exe"));
+  assert.equal(defaultAppPath(root, "darwin", {}), join(root, "target", "release", "seq-bridge"));
+  assert.equal(defaultAppPath(root, "linux", { CARGO_TARGET_DIR: "/t" }), resolve("/t", "release", "seq-bridge"));
 });
 
 test("default path names the platform binary", () => {
   const root = resolve("/r");
-  assert.equal(defaultSeqdPath(root, "win32"), join(root, "target", "release", "seqd.exe"));
-  assert.equal(defaultSeqdPath(root, "linux"), join(root, "target", "release", "seqd"));
+  assert.equal(defaultSeqdPath(root, "win32", { CARGO_TARGET_DIR: "other" }), join(root, "other", "release", "seqd.exe"));
+  assert.equal(defaultSeqdPath(root, "win32", {}), join(root, "target", "release", "seqd.exe"));
+  assert.equal(defaultSeqdPath(root, "linux", {}), join(root, "target", "release", "seqd"));
 });
 
 // Ticket 42: `features = ["full"]` on tokio in seq-mcp and seq-providers pulled fs, signal and parking_lot into seqd

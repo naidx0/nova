@@ -57,6 +57,7 @@ fn chat_json(seq: u64, from: &str, text: &str, mentions: &[&str], msg: MessageKi
             run: None,
             chain: vec![],
             attribution: vec![],
+            pilot_envelope: None,
         },
     };
     serde_json::to_value(p).unwrap()

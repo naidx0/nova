@@ -80,3 +80,11 @@ test("inventory names reachable four-square mascot paths and GPUI family live_ma
 });
 
 
+
+test("the site icon generator writes the day and night SVGs without the retired desktop outputs", () => {
+  const generator = read("site/scripts/make-icon.mjs");
+  assert.match(generator, /for \(const mode of \['day', 'night'\]\)/);
+  assert.match(generator, /logo\/nova-icon-\$\{mode\}\.svg/);
+  assert.match(generator, /fs\.writeFileSync\(svg, icon\(mode, jpg\)\)/);
+  assert.doesNotMatch(generator, /native\/scenes|nova-icon-.*-macos-/);
+});

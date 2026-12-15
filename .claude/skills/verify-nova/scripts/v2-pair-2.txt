@@ -1,0 +1,25 @@
+# The second computer of the v2 pair journeys (`verify-nova.mjs pair v2-remote-pilot.txt v2-pair-2.txt`, and the same
+# with v2-team-channel.txt): linked by the same fake account, it shows the first computer on Devices and, like the
+# first, no Pilot stands in for a computer. It starts nothing of its own, so the first computer's turn is all there is.
+theme light
+relays $RELAY
+github fake_ana
+wait 5000
+folder Desk
+open settings:devices
+wait 45000
+wait device-1-account
+wait 1000
+shot 01-linked-light
+theme dark
+wait 500
+shot 02-linked-dark
+theme light
+open settings:pilots
+wait new-pilot
+wait 500
+shot 03-pilots-light
+theme dark
+wait 500
+shot 04-pilots-dark
+quit

@@ -160,6 +160,7 @@ fn full() -> Teammate {
         approval: Some(crate::approval::Mode::Ask),
         tools: Some(vec!["Read".into()]),
         created_at: 1,
+        pilot_uid: Some(crate::ids::PilotId::new().0),
         pilot: Pilot {
             mark: Some(Mark {
                 family: "rays".into(),
@@ -167,6 +168,8 @@ fn full() -> Teammate {
                 angle: 0,
                 seed: 1,
                 colour: Some(1),
+                ascii_preset: None,
+                bot: None,
             }),
             permission: Some(Permission::AskFirst),
             ask_before: vec!["email".into()],
@@ -544,10 +547,11 @@ fn an_oversized_deep_newer_or_unknown_file_is_refused_in_one_sentence() {
     assert_eq!(read("not json"), Err(say::NOT_A_TEAM.into()));
     let many = json!({"nova_team":1,"name":"S","pilots":(0..65).map(|i| json!({"name":format!("P{i}"),"agent":"claude"})).collect::<Vec<_>>()});
     assert_eq!(read(&many.to_string()), Err(say::too_many("Pilots")));
-    let long = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude","instructions":"a".repeat(601)}]});
+    // Changed contract (item 5): instructions hold 4000 characters (they held 600).
+    let long = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude","instructions":"a".repeat(4001)}]});
     assert_eq!(
         read(&long.to_string()),
-        Err(say::long("Scout's instructions", 600))
+        Err(say::long("Scout's instructions", 4000))
     );
     let stranger = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude"}],"channels":[{"name":"Launch","pilots":["Nobody"]}]});
     assert_eq!(read(&stranger.to_string()), Err(say::stranger("Launch")));
@@ -1207,4 +1211,68 @@ fn made_names_stay_within_their_limits() {
         read(&bare.to_string()),
         Err(say::hidden("Scout's instructions"))
     );
+}
+
+/// Item 5 (pilot-system-v2 3.1): a Pilot's instructions hold 4000 characters in a team file, as on the profile. An older
+/// file (600-character instructions, the old cap) reads and round-trips byte for byte; 4000 non-ASCII characters
+/// round-trip through a store and a new file; 4001 are refused in one sentence. Red before: the file's cap was 600.
+#[test]
+fn instructions_hold_4000_characters_and_an_older_file_round_trips() {
+    let older = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude","instructions":"x".repeat(600)}]})
+        .to_string();
+    let f = read(&older).expect("an older file reads");
+    assert_eq!(
+        read(&crate::json_to_string(&f).unwrap()).unwrap(),
+        f,
+        "it round-trips"
+    );
+    let long = "\u{e9}".repeat(crate::pilots::MAX_INSTRUCTIONS_CHARS);
+    let s = store();
+    let t = pilot(&s, "Scout", &long);
+    assert_eq!(t.pilot.instructions.as_deref(), Some(long.as_str()));
+    let file = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude","instructions":long}]})
+        .to_string();
+    let back = read(&file).expect("4000 characters read");
+    assert_eq!(back.pilots[0].instructions.as_deref(), Some(long.as_str()));
+    let over = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude","instructions":format!("{long}x")}]})
+        .to_string();
+    assert_eq!(read(&over), Err(say::long("Scout's instructions", 4000)));
+}
+
+/// Item 11: each routine trigger the spec names travels in a team file and lands as itself; a word outside the closed
+/// set does not parse; an older file (`app_start`) round-trips unchanged.
+#[test]
+fn every_routine_trigger_travels_and_no_other_word_parses() {
+    for ev in crate::teammates::ROUTINE_EVENTS {
+        let text = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude",
+            "routine":{"prompt":"Look.","on":ev,"paused":true}}]})
+        .to_string();
+        let f = read(&text).unwrap_or_else(|e| panic!("{ev}: {e}"));
+        let on = f.pilots[0]
+            .routine
+            .as_ref()
+            .and_then(|r| r.on)
+            .expect("a trigger");
+        assert_eq!(on.word(), ev);
+        assert_eq!(
+            read(&crate::json_to_string(&f).unwrap()).unwrap(),
+            f,
+            "{ev}"
+        );
+        let r = Routine {
+            on: Some(ev.into()),
+            prompt: "Look.".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            file_routine(&r).and_then(|f| f.on),
+            Some(on),
+            "{ev} exports"
+        );
+    }
+    let bad = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude",
+        "routine":{"prompt":"Look.","on":"deploy_done","paused":true}}]})
+    .to_string();
+    assert!(read(&bad).is_err());
 }

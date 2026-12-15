@@ -435,15 +435,10 @@ impl Line {
 
 impl Api {
     /// The connector the import reads through, the first that has Gmail's tools; none when no server has them. Read
-    /// on the UI's own connection ([`Api::ui_store`]): the Import page draws it, and an agent holding the store must
+    /// on the store's read owner ([`Api::reads`]): the Import page draws it, and an agent holding the store must
     /// not stall the page.
     pub fn gmail_import_source(&self) -> R<Option<Source>> {
-        let all = self
-            .ui_store()
-            .lock()
-            .unwrap()
-            .connectors()
-            .map_err(|e| e.to_string())?;
+        let all = self.reads(|s| s.connectors().map_err(|e| e.to_string()))?;
         Ok(sources(&all).into_iter().next())
     }
 

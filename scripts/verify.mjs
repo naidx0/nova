@@ -28,12 +28,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { nativeFilter, nativePackages, npmCliPath, repoPlan, walkFiles } from "./touched.mjs";
+import { npmCliPath, repoPlan, walkFiles } from "./touched.mjs";
 import { openEntries, quarantinedEntries, failedNodeTests, retryPlan, splitQuarantined, namePattern, todayUtc, FLAKY_FILE } from "./flaky.mjs";
 import { gateInputKey, openCache, toolVersions } from "./verify-cache.mjs";
 import { BIG_CHECKS, addEntry, batchMain, reportsDir, QUEUE_FILE, stamp } from "./batch.mjs";
 import { run as diffComments } from "./diff-comments.mjs";
-import { gateRefs, makeBundle, readRemote, remotePlan, runRemote, runnerMain, remoteUp, workerCfg } from "./remote-gate.mjs";
+import { gateRefs, makeBundle, readRemote, runRemote, runnerMain, remoteUp, workerCfg } from "./remote-gate.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WIN = process.platform === "win32";
@@ -47,11 +47,11 @@ if (process.platform === "darwin" && /\/antigravity-tmp\//.test(process.env.TMPD
 /** What each mode leaves unproved; printed in every report so a pass is not read as more than it is. */
 export const NOT_PROVED = {
   touched: ["everything the changed paths did not select: the skipped table in the report names the rule for each", "dependents of changed crates beyond the direct ones, and the whole Rust workspace unless a shared input changed",
-    "checks shown as cached: they passed at an earlier report with the same inputs and tools, and were not run again (--no-cache runs them)", "a red test's label (already red on base, new red) reads one run of that test alone on the base commit: a test that depends on order or on load can read differently there", "the native app end to end and release size budgets (the nightly full run, T2, covers what touched skips)"],
-  get preflight() { return ["the Rust and native test runs of what changed: preflight runs only the last gate's red tests and the small checks; `verify push` runs the rest", ...this.touched]; },
-  fast: ["the whole Rust workspace (only changed packages and the guards ran)", "the native app end to end", "release size budgets"],
-  rust: ["the native app UI", "behaviour against real vendor CLIs (fake binaries only)"],
-  all: ["flows that need a signed-in agent or a real CLI", "two machines (peers)", "the native app end to end"],
+    "checks shown as cached: they passed at an earlier report with the same inputs and tools, and were not run again (--no-cache runs them)", "a red test's label (already red on base, new red) reads one run of that test alone on the base commit: a test that depends on order or on load can read differently there", "the desktop app end to end and release size budgets (the nightly full run, T2, covers what touched skips)"],
+  get preflight() { return ["the Rust and desktop test runs of what changed: preflight runs only the last gate's red tests and the small checks; `verify push` runs the rest", ...this.touched]; },
+  fast: ["the whole Rust workspace (only changed packages and the guards ran)", "the desktop app end to end", "release size budgets"],
+  rust: ["the desktop app UI", "behaviour against real vendor CLIs (fake binaries only)"],
+  all: ["flows that need a signed-in agent or a real CLI", "two machines (peers)", "the desktop app end to end"],
 };
 
 // ---------------------------------------------------------------- pure helpers (tested in scripts/verify.test.mjs)
@@ -192,10 +192,7 @@ function wantWhich(which) {
   if (which === "all") return () => true;
   if (which === "small") return (c) => !BIG_CHECKS.includes(c);
   if (which === "big") return (c) => BIG_CHECKS.includes(c);
-  // The two halves of a split gate (remote-gate.mjs remotePlan): the runner runs every check but the native tests, the Mac those.
-  if (which === "native") return (c) => c === "native tests";
-  if (which === "no-native") return (c) => c !== "native tests";
-  throw new Error(`--checks ${which}: one of all, small, big, native, no-native`);
+  throw new Error(`--checks ${which}: one of all, small, big`);
 }
 
 /** The line a touched run prints when it leaves clippy out (the Mac never runs it, CI does), or null. */
@@ -238,7 +235,7 @@ export async function runTiers(r, tier1, tier2, { tiers = true, classify = null 
     return;
   }
   for (const t of tier2) await t.run();
-  if (tier2.length) await label(); // ticket 830: a red native or rust test is labelled too (classifyReds skips the steps it has done)
+  if (tier2.length) await label(); // ticket 830: a red desktop or rust test is labelled too (classifyReds skips the steps it has done)
 }
 
 /// ---------------------------------------------------------------- limits and the warm target (ticket 109)
@@ -246,7 +243,7 @@ export async function runTiers(r, tier1, tier2, { tiers = true, classify = null 
 /** Free RAM a gate with a compile or a browser in it needs at its start: 12 of 158 gates began under 2 GB and some were killed. */
 export const MIN_FREE_MB = 2048;
 /** The expensive checks of a touched run: they run only when tier 1 is green. Every other check is tier 1. */
-export const TIER2_CHECKS = ["rust tests", "native tests"];
+export const TIER2_CHECKS = ["rust tests", "desktop tests"];
 const HEAVY_CHECKS = ["clippy", ...TIER2_CHECKS];
 
 const NEXT_CHECKOUT = "C:/dev/next";
@@ -273,14 +270,13 @@ export function warmTarget(env, { slot = process.env.VERIFY_SLOT, base = verifyT
   return { dir, source: n ? `heavy slot ${n} (VERIFY_SLOT), this worktree` : "per-machine default (no VERIFY_SLOT), this worktree" };
 }
 
-/** The target dir of the native front end (native/Cargo.toml, its own workspace): C:/dev/target-native-<worktree>, never the main
- *  workspace's (GPUI's dependency tree would evict the warm one). An explicit CARGO_NATIVE_TARGET_DIR wins. */
-export function nativeTarget(env, { base = verifyTargetBase(env), root = process.cwd() } = {}) {
-  if (env.CARGO_NATIVE_TARGET_DIR) return env.CARGO_NATIVE_TARGET_DIR;
-  const tree = createHash("sha1").update(path.resolve(root).split(path.sep).join("/").toLowerCase()).digest("hex").slice(0, 8);
-  const dir = `${base}/target-native-${tree}`;
-  stampTarget(dir, root);
-  return dir;
+// The debug host and headless driver both load the checkout's target/debug.
+const desktopTarget = (root) => path.resolve(root, "target");
+
+export function desktopCheck(r, name, timeout = 60 * MIN) {
+  return r.step(name, process.execPath, ["scripts/desktop-check.mjs"], {
+    env: { ...r.env, CARGO_TARGET_DIR: desktopTarget(ROOT) }, timeout,
+  });
 }
 
 /** The worktree a target dir belongs to, recorded inside it as `.verify-worktree`: the hash in its name is one-way, so a prune
@@ -518,14 +514,14 @@ function healSlotTarget(t) {
 /**
  * The target dirs a `verify slot --` cargo job writes, for pruneStaleObjects (Nov 29 2026: lane worktrees build in their own target
  * dirs, which only gates pruned; one lane's deps/ held 37,296 orphaned .rcgu.o files, and the lanes' targets reached about 180 GiB).
- * CARGO_TARGET_DIR when set, else the manifest's target and the worktree's target and native/target that exist. [] for a non-cargo job.
+ * CARGO_TARGET_DIR when set, else the manifest's target and the worktree's target that exist. [] for a non-cargo job.
  */
 export function slotTargets(cmd, { cwd = process.cwd(), env = process.env } = {}) {
   if (path.basename(cmd[0] ?? "", ".exe") !== "cargo") return [];
   if (env.CARGO_TARGET_DIR) return [path.resolve(cwd, env.CARGO_TARGET_DIR)];
   const i = cmd.findIndex((a) => a === "--manifest-path" || a.startsWith("--manifest-path="));
   const manifest = i < 0 ? null : cmd[i] === "--manifest-path" ? cmd[i + 1] : cmd[i].slice("--manifest-path=".length);
-  const dirs = [manifest && path.join(path.dirname(path.resolve(cwd, manifest)), "target"), path.join(cwd, "target"), path.join(cwd, "native", "target")];
+  const dirs = [manifest && path.join(path.dirname(path.resolve(cwd, manifest)), "target"), path.join(cwd, "target")];
   return [...new Set(dirs.filter(Boolean))].filter((d) => fs.existsSync(d));
 }
 
@@ -571,8 +567,7 @@ export function freeDiskGb(dir, { statfs = fs.statfsSync } = {}) {
   try { const s = statfs(dir); return Math.round((s.bavail * s.bsize) / 2 ** 30); } catch { return null; }
 }
 
-/** Where cargo output piles up: the gate's own target dirs (with the worktree each manifest names) and each worktree's target and
- *  native/target. */
+/** Where cargo output piles up: the gate's own target dirs (with the worktree each manifest names) and each worktree's target. */
 export function targetDirs({ base = verifyTargetBase(), worktrees = () => sh("git", ["worktree", "list", "--porcelain"], { cwd: ROOT }).out.split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)), exists = fs.existsSync } = {}) {
   const out = [];
   try {
@@ -583,7 +578,7 @@ export function targetDirs({ base = verifyTargetBase(), worktrees = () => sh("gi
       out.push({ dir, owner });
     }
   } catch { /* no gate targets yet */ }
-  for (const w of worktrees()) for (const t of ["target", "native/target"]) if (exists(path.join(w, t))) out.push({ dir: path.join(w, t), owner: w });
+  for (const w of worktrees()) if (exists(path.join(w, "target"))) out.push({ dir: path.join(w, "target"), owner: w });
   return out;
 }
 
@@ -618,9 +613,6 @@ export function cachedSizer({ file = path.join(verifyTargetBase(), "disk-sizes.j
   };
 }
 
-/** The fidelity harness's venv python (tools/fidelity/README.md: one venv per worktree). */
-const fidelityPython = (root = ROOT) => path.join(root, "tools", "fidelity", ".venv", WIN ? "Scripts" : "bin", `python${EXE}`);
-
 /**
  * The checkout a touched gate runs in while it holds heavy slot `slot` (Nov 23 2026: 195 of 271 native steps compiled cold, because
  * every worktree hashes a target dir of its own). Like the PC runner's one `~/gate-runner` (scripts/remote-gate.mjs), one fixed checkout
@@ -643,14 +635,14 @@ export function preparePool(pool, head, { root = ROOT } = {}) {
   } else if (sh("git", ["-C", pool, "checkout", "-q", "-f", "--detach", head]).code !== 0) return false;
   sh("git", ["-C", pool, "clean", "-fdq", "-e", ".venv-dev", "-e", ".venv", "-e", "node_modules", "-e", "target"]);
   const setup = path.join(pool, "scripts", "setup-dev.sh");
-  if (!WIN && fs.existsSync(setup) && (!fs.existsSync(path.join(pool, ".venv-dev")) || !fs.existsSync(fidelityPython(pool)))) spawnSync("sh", [setup], { cwd: pool, stdio: "ignore", windowsHide: true });
+  if (!WIN && fs.existsSync(setup) && !fs.existsSync(path.join(pool, ".venv-dev"))) spawnSync("sh", [setup], { cwd: pool, stdio: "ignore", windowsHide: true });
   return true;
 }
 
 /** Point the cargo steps of a run at the warm target (see warmTarget). */
 export function useWarmTarget(r) {
-  const t = warmTarget(r.env);
-  r.env.CARGO_TARGET_DIR = t.dir; r.targetSource = t.source;
+  const t = warmTarget(r.env, { root: ROOT });
+  r.env.CARGO_TARGET_DIR = path.resolve(ROOT, t.dir); r.targetSource = t.source;
 }
 
 const STEP_CLASSES = [["cargo test workspace", /^cargo test workspace/], ["cargo test", /^cargo test /], ["cargo clippy", /^cargo clippy/], ["cargo fmt", /^(cargo fmt|rustfmt)/], ["guards", /^guards/], ["script tests", /^script tests/]];
@@ -1371,7 +1363,6 @@ export async function gatePrereq(r, p, want, o = {}) {
   if (r.baseInfo.state !== "green") r.notes.push(`base ${r.baseSha.slice(0, 12)}: ${r.baseInfo.detail}`);
   const missing = [];
   const exists = o.exists ?? fs.existsSync;
-  if (sel(["fidelity tests"]) && !exists(o.fidelityPython ?? fidelityPython())) missing.push(["fidelity venv", WIN ? "tools/fidelity/.venv is missing: run `py -3.13 -m venv tools/fidelity/.venv` and `tools/fidelity/.venv/Scripts/python -m pip install -r tools/fidelity/requirements.txt` in this worktree, then run the gate again" : "tools/fidelity/.venv is missing: run `sh scripts/setup-dev.sh` in this worktree (it links the per-machine venv), then run the gate again"]);
   if (!missing.length && sel(HEAVY_CHECKS)) {
     const minMb = o.minMb ?? Number(r.flags["min-free-mb"] ?? process.env.VERIFY_MIN_FREE_MB ?? MIN_FREE_MB);
     const waitMs = o.waitMs ?? Number(r.flags["ram-wait"] ?? process.env.VERIFY_RAM_WAIT_MIN ?? 10) * MIN;
@@ -1678,8 +1669,7 @@ async function touched(r) {
   if (clippyOff && p.selected.clippy) { console.log(`  ${clippyOff}`); r.notProved.push("clippy: left to CI on the Mac (--clippy runs it here)"); }
   if (which !== "all") {
     r.checks = r.flags["defer-big"] ? "small; the big ones are queued for a batch (--defer-big)" : `${which} only (--checks ${which})`;
-    if (which === "native" || which === "no-native") r.notProved.push(which === "native" ? "every check but the native tests: the other half of this split gate ran them on the second runner" : "the native tests: the other half of this split gate ran them on the Mac");
-    else r.notProved.push(which === "big" ? "the small checks (fmt, clippy, guards, Rust and script tests): --checks big runs only the BIG_CHECKS list" : `the big checks (${BIG_CHECKS.join(", ") || "none while the Tauri shell is retired"}): ${r.flags["defer-big"] ? "queued for the next batch; this pass covers them only once a batch report shows this branch passing" : "not run (--checks small)"}`);
+    r.notProved.push(which === "big" ? "the small checks (fmt, clippy, guards, Rust and script tests): --checks big runs only the BIG_CHECKS list" : `the big checks (${BIG_CHECKS.join(", ") || "none while the Tauri shell is retired"}): ${r.flags["defer-big"] ? "queued for the next batch; this pass covers them only once a batch report shows this branch passing" : "not run (--checks small)"}`);
   }
   if (!(await gatePrereq(r, p, want))) return;
   const jobs = process.env.CARGO_BUILD_JOBS ?? (WIN ? "2" : String(os.availableParallelism()));
@@ -1703,12 +1693,11 @@ async function touched(r) {
       })),
     },
     run.siteTests && want("site tests") && { check: "site tests", run: async () => void mark("site tests", await siteTests(r, inp("site"))) },
-    run.tools && want("tools tests") && { check: "tools tests", run: async () => { const files = [...walkFiles(path.join(ROOT, "tools"), ROOT)].filter((f) => f.endsWith(".test.mjs") && !f.startsWith("tools/fidelity/")); void mark("tools tests", files.length ? await r.step("tools tests", process.execPath, ["--test", ...files], { facts: nodeFacts, rerun: { kind: "node", cwd: "." } }) : await r.inline("tools tests", async () => ({ ok: true, facts: ["no node tests under tools/ (tools/verify is retired)"] }))); } },
-    run.fidelity && want("fidelity tests") && { check: "fidelity tests", run: async () => void mark("fidelity tests", await r.step("fidelity tests", fidelityPython(), ["-m", "pytest", "tools/fidelity/tests", "-q"], { timeout: 15 * MIN, facts: (l) => l.split(/\r?\n/).filter((x) => /\b(passed|failed|error)\b/.test(x)).slice(-3) })) },
+    run.tools && want("tools tests") && { check: "tools tests", run: async () => { const files = [...walkFiles(path.join(ROOT, "tools"), ROOT)].filter((f) => f.endsWith(".test.mjs")); void mark("tools tests", files.length ? await r.step("tools tests", process.execPath, ["--test", ...files], { facts: nodeFacts, rerun: { kind: "node", cwd: "." } }) : await r.inline("tools tests", async () => ({ ok: true, facts: ["no node tests under tools/ (tools/verify is retired)"] }))); } },
   ].filter(Boolean);
   const tier2 = [
     p.selected["rust tests"] && want("rust tests") && { check: "rust tests", run: async () => void mark("rust tests", await r.cachedStep("rust tests", `cargo test ${run.workspace ? "workspace" : [...run.test].join(" ")}`, "cargo", ["nextest", "run", "-j", jobs, "--no-fail-fast", ...(run.workspace ? ["--workspace"] : pk(run.test))], { timeout: 120 * MIN, facts: cargoTestFacts, check: cargoTestCheck, retry: "cargo", rerun: { kind: "cargo" } }, inp("rust"))) },
-    run.native && want("native tests") && { check: "native tests", run: async () => { const nf = nativeFilter(run); void mark("native tests", await r.step("native tests", "cargo", ["nextest", "run", "--manifest-path", "native/Cargo.toml", ...(WIN ? ["-j", "4"] : []), "--no-fail-fast", ...(nf ? [...nativePackages(run).flatMap((p) => ["-p", p]), "-E", nf] : [])], { env: { ...r.env, CARGO_TARGET_DIR: nativeTarget(r.env, { root: ROOT }) }, timeout: 60 * MIN, facts: cargoTestFacts, check: cargoTestCheck, retry: "cargo", rerun: { kind: "cargo" } })); } },
+    run.desktop && want("desktop tests") && { check: "desktop tests", run: async () => { void mark("desktop tests", await desktopCheck(r, "desktop tests")); } },
   ].filter(Boolean);
   await runTiers(r, tier1, tier2, { tiers: !r.flags["no-tiers"], classify: classifyReds });
   await r.inline("comment warnings (non-blocking)", async () => { const c = diffComments(r.baseSha, ROOT); return { ok: true, facts: c.note ? [c.note] : c.warnings.length ? c.warnings : ["no warnings"] }; });
@@ -1748,12 +1737,6 @@ export function redRunArgs(reds, extra = []) {
   return ["nextest", "run", ...extra, "--no-fail-fast", "--no-tests=warn", ...[...new Set(reds.map((x) => x.pkg))].flatMap((x) => ["-p", x]), "-E", redFilter(reds)];
 }
 
-/** Whether `dir` (a native target) holds a debug build of every package in `pkgs`: a rerun there is an incremental build, not a cold one. */
-export function nativeWarm(dir, pkgs) {
-  let names = []; try { names = fs.readdirSync(path.join(dir, "debug", "deps")); } catch { return false; }
-  return [...new Set(pkgs)].every((p) => names.some((n) => n.startsWith(`${p.replaceAll("-", "_")}-`)));
-}
-
 /** A nextest -E filter that selects exactly these tests. */
 export function redFilter(reds) {
   return reds.map((x) => `(package(=${x.pkg})${x.bin ? ` & binary_id(=${x.pkg}::${x.bin})` : ""} & test(=${x.test}))`).join(" | ");
@@ -1769,21 +1752,21 @@ export function redRerunCommands(text) {
   return [...byPkg].map(([pkg, names]) => `node scripts/verify.mjs test ${pkg} ${names.join(" ")}`);
 }
 
-/** The red tests of this branch's last failed gate (its ledger line and step logs), split by workspace: { report, crates, native }.
+/** The red tests of this branch's last failed gate (its ledger line and step logs), as { report, crates }.
  *  null when the branch's last run passed or was never run. `entries` is the ledger, newest last. */
 export function lastReds(entries, branch, { read = (f) => fs.readFileSync(f, "utf8"), list = (d) => fs.readdirSync(d) } = {}) {
   const mine = entries.filter((e) => e.branch === branch && (e.mode === "touched" || e.mode === "preflight"));
   const last = mine.at(-1);
   if (!last || last.verdict !== "fail" || !last.report) return null;
-  const dir = last.report.replace(/\.md$/, "") + "/logs", crates = [], native = [];
+  const dir = last.report.replace(/\.md$/, "") + "/logs", crates = [];
   let files = [];
-  try { files = list(dir); } catch { return { report: last.report, crates, native }; }
+  try { files = list(dir); } catch { return { report: last.report, crates }; }
   for (const f of files) {
     if (f.startsWith("base-")) continue;
     let text = ""; try { text = read(path.join(dir, f)); } catch { continue; }
-    (/native/.test(f) ? native : /cargo-test|rust-tests|red-tests-crates/.test(f) ? crates : []).push(...nextestReds(text));
+    if (/cargo-test|rust-tests|red-tests-crates/.test(f)) crates.push(...nextestReds(text));
   }
-  return { report: last.report, crates, native };
+  return { report: last.report, crates };
 }
 
 /** The last gate's reds without the quarantined ones: a quarantined entry (scripts/flaky.json, ticket 97) never blocks, so the
@@ -1796,20 +1779,20 @@ export function liveReds(last, entries) {
     if (q) quarantined.push(`${t.pkg} ${t.test}`);
     return !q;
   });
-  return { ...last, crates: keep(last.crates), native: keep(last.native), quarantined };
+  return { ...last, crates: keep(last.crates), quarantined };
 }
 
 /** Two strikes (docs/WORKFLOW.md "Preflight"): the tests red at both of this branch's last two failed gates. */
 export function repeatReds(entries, branch, opts = {}) {
   const mine = entries.filter((e) => e.branch === branch && (e.mode === "touched" || e.mode === "preflight") && e.verdict === "fail");
   if (mine.length < 2) return [];
-  const at = (e) => { const x = lastReds([e], branch, opts); return x ? [...x.crates, ...x.native].map((t) => `${t.pkg} ${t.test}`) : []; };
+  const at = (e) => { const x = lastReds([e], branch, opts); return x ? x.crates.map((t) => `${t.pkg} ${t.test}`) : []; };
   const prev = new Set(at(mine.at(-2)));
   return at(mine.at(-1)).filter((t) => prev.has(t));
 }
 
 /** preflight: the last gate's red tests alone first, then every small check (fmt, clippy, guards, script tests, the rest of tier 1),
- *  never the full Rust or native suites. Runs ahead of every gate in the queue; `verify push` runs it beside
+ *  never the full Rust or desktop suites. Runs ahead of every gate in the queue; `verify push` runs it beside
  *  touched. */
 async function preflight(r) {
   const branch = r.flags.branch || sh("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: ROOT }).out;
@@ -1819,14 +1802,9 @@ async function preflight(r) {
   if (last?.quarantined.length) r.notes.push(`quarantined, not re-run alone: ${last.quarantined.join(", ")} (scripts/flaky.json)`);
   const twice = repeatReds(entries, branch);
   if (twice.length) r.notes.push(`TWO STRIKES: ${twice.join(", ")} went red at this branch's last two gates. Stop re-pushing: read the failing assertion, write down why the last fix missed it, and make the test pass alone before the next push (docs/WORKFLOW.md "Preflight").`);
-  if (last && (last.crates.length || last.native.length)) {
+  if (last?.crates.length) {
     r.notes.push(`the last gate of ${branch} was red (${path.basename(last.report)}); its red tests ran first, alone`);
-    if (last.crates.length) await r.step("last gate's red tests (crates)", "cargo", redRunArgs(last.crates), { timeout: 30 * MIN, facts: cargoTestFacts, check: cargoTestCheck });
-    const nt = last.native.length ? nativeTarget(r.env, { root: ROOT }) : null;
-    if (nt && !nativeWarm(nt, last.native.map((x) => x.pkg))) {
-      r.notes.push(`the last gate's native red tests (${last.native.map((x) => x.test).join(", ")}) are left to the touched gate: it runs them in the warm pool, and this worktree's native target ${nt} has no build of their packages (a cold build here took 217 s for one test, Nov 28 2026)`);
-      r.notProved.push("the last gate's native red tests: the touched gate runs them in the warm pool");
-    } else if (nt) await r.step("last gate's red tests (native)", "cargo", redRunArgs(last.native, ["--manifest-path", "native/Cargo.toml"]), { env: { ...r.env, CARGO_TARGET_DIR: nt }, timeout: 30 * MIN, facts: cargoTestFacts, check: cargoTestCheck });
+    await r.step("last gate's red tests (crates)", "cargo", redRunArgs(last.crates), { timeout: 30 * MIN, facts: cargoTestFacts, check: cargoTestCheck });
     if (r.steps.some((s) => !s.ok)) { r.notProved.push("the small checks: the last gate's red tests are still red, so nothing else ran"); return; }
   }
   r.flags.checks = "small";
@@ -1839,7 +1817,7 @@ const MODES = {
   fast: async (r) => { await fmt(r); await clippy(r); await guards(r); await targeted(r); await scriptTests(r); },
   rust: async (r) => {
     await cargo(r, "cargo test workspace", ["nextest", "run", "--workspace", "--profile", "nightly", "-j", "1", "--no-fail-fast"], { timeout: 150 * MIN, facts: cargoTestFacts, check: cargoTestCheck, retry: "cargo" });
-    await r.step("native tests (nightly)", "cargo", ["nextest", "run", "--manifest-path", "native/Cargo.toml", "--workspace", "--profile", "nightly", ...(WIN ? ["-j", "4"] : []), "--no-fail-fast"], { env: { ...r.env, CARGO_TARGET_DIR: nativeTarget(r.env, { root: ROOT }) }, timeout: 90 * MIN, facts: cargoTestFacts, check: cargoTestCheck, retry: "cargo" });
+    await desktopCheck(r, "desktop tests (nightly)", 90 * MIN);
     const target = r.env.CARGO_TARGET_DIR ?? path.join(ROOT, "target");
     if ((await cargo(r, "release seqd", ["build", "--release", "-j", "1", "-p", "sequence-daemon"], { timeout: 60 * MIN })).ok)
       await r.step("seqd size budget", process.execPath, ["scripts/check-footprint.mjs", path.join(target, "release", `seqd${EXE}`)], { facts: (l) => l.split(/\r?\n/).filter(Boolean).slice(0, 4) });
@@ -1954,7 +1932,7 @@ export function lightPriority({ mode, names = [], cmd = null, env = process.env,
 
 /** Whether a touched gate goes to the second runner (scripts/remote-gate.mjs): "go", or why not. The PC comes first (load the PC, keep
  *  the Mac fast): every eligible gate goes out, even with the Mac's slot free. It gates here when the tree is
- *  dirty, a native path changed, another gate from here is already out, or the runner does not answer. */
+ *  dirty, another gate from here is already out, or the runner does not answer. */
 export function remoteDecision({ cfg, clean, refusal, outHeld, up }) {
   if (!cfg) return "no second runner configured (~/dev/.heavy/remote.json)";
   if (!clean) return "uncommitted changes: the runner checks out commits";
@@ -2080,26 +2058,6 @@ export function pinBase(flags, root) {
   const sha = sh("git", ["rev-parse", "--verify", "--quiet", `${flags.base}^{commit}`], { cwd: root }).out;
   if (sha) flags.base = sha;
   return flags;
-}
-
-/** A touched gate split across the machines (remotePlan "split"): the runner runs every check but the native tests while this Mac runs
- *  the native tests, at once; the gate passes when both halves pass. A runner that cannot take its half leaves it to this Mac, after. */
-async function splitGate(flags) {
-  const half = (checks) => new Promise((resolve) => {
-    const args = [path.join(ROOT, "scripts", "verify.mjs"), "touched", "--base", flags.base ?? "HEAD~1", "--checks", checks, ...(flags.branch ? ["--branch", flags.branch] : [])];
-    const child = spawn(process.execPath, args, { cwd: ROOT, stdio: "inherit", windowsHide: true, env: { ...process.env, VERIFY_NO_REMOTE: "1" } });
-    child.on("error", () => resolve(1));
-    child.on("close", (code) => resolve(code ?? 1));
-  });
-  console.log("gate: split: the native tests here, every other check on the second runner, at once");
-  let nativeDone = false;
-  const mine = half("native").then((code) => { nativeDone = true; return code; });
-  // The PC half waits for a busy PC while the native half runs: a Mac slot for it would only queue behind that half.
-  const [native, rest] = await Promise.all([mine, tryRemote(flags, "no-native", { giveUp: () => nativeDone && macIdle() })]);
-  const other = rest ?? await half("no-native");
-  const code = native === 0 && other === 0 ? 0 : 1;
-  console.log(`\nsplit gate: native tests ${native === 0 ? "PASS" : "FAIL"} here, the rest ${other === 0 ? "PASS" : "FAIL"}${rest === null ? " here (the runner could not take them)" : " on the runner"}\nverify exit code: ${code} (${code ? "FAIL" : "PASS"})`);
-  return code;
 }
 
 /** Wait for a turn and take a slot; returns a release function. `wait`, `alive`, `say`, `now` are for tests. */
@@ -2333,7 +2291,7 @@ async function runSlottedOnce(cmd, { cwd, pool = false, log = null, priority = 1
     const head = sh("git", ["rev-parse", "HEAD"], { cwd: ROOT }).out;
     if (head && preparePool(checkout, head)) {
       where = checkout; base = { ...process.env };
-      delete base.CARGO_TARGET_DIR; delete base.CARGO_NATIVE_TARGET_DIR;
+      delete base.CARGO_TARGET_DIR;
       console.log(`verify test: in the warm checkout ${checkout} at ${head.slice(0, 12)}; VERIFY_NO_POOL=1 runs it in this worktree`);
     }
   } else if (pool && release.slot) console.log("verify test: in this worktree (uncommitted or untracked files, or VERIFY_NO_POOL); a clean tree runs in a warm checkout");
@@ -2396,7 +2354,7 @@ function slotChild(cmd, { cwd, env, log, release, scan }) {
   });
 }
 
-/** Whether `verify test` runs on the second runner: "go", or why not. Only a root-workspace package (the runner cannot build native/),
+/** Whether `verify test` runs on the second runner: "go", or why not. Only a root-workspace package,
  *  a committed clean tree (it checks out commits), at any Mac load when the runner is free (Nov 28 2026: light jobs waited 330 to
  *  1,532 s on the Mac while the PC was idle); VERIFY_NO_REMOTE=1 never. */
 export function testOnRunner({ cfg, clean, env = process.env }) {
@@ -2450,10 +2408,10 @@ async function runOnWorker(cmd, k, { cwd }) {
   }
 }
 
-/** The members of the two cargo workspaces (the root's and native/'s), read from their manifests: Map(package -> manifest or null). */
+/** The root workspace members, read from their manifests: Map(package -> manifest or null). */
 function workspacePackages(root) {
   const out = new Map();
-  for (const [ws, manifest] of [[".", null], ["native", "native/Cargo.toml"]]) {
+  for (const [ws, manifest] of [[".", null]]) {
     let text; try { text = fs.readFileSync(path.join(root, ws, "Cargo.toml"), "utf8"); } catch { continue; }
     for (const m of text.match(/^members\s*=\s*\[([^\]]*)\]/m)?.[1].match(/"([^"]+)"/g) ?? []) {
       try { const name = fs.readFileSync(path.join(root, ws, m.slice(1, -1), "Cargo.toml"), "utf8").match(/^name\s*=\s*"([^"]+)"/m)?.[1]; if (name) out.set(name, manifest); } catch { /* member without a manifest */ }
@@ -2480,7 +2438,7 @@ export function testCommand(pkg, names = [], { root = ROOT } = {}) {
  *  before healStaleOutputs (#2167) would fail on a lost build output (Nov 24 2026: pool/slot2's native tests exited 101 in 9 s). */
 export function healPool(pool, slot, { env = process.env, base, say = (m) => console.log(m) } = {}) {
   const at = base ? { base } : {};
-  const dirs = [warmTarget(env, { slot, root: pool, ...at }).dir, nativeTarget(env, { root: pool, ...at })];
+  const dirs = [warmTarget(env, { slot, root: pool, ...at }).dir, desktopTarget(pool)];
   const healed = [];
   for (const dir of dirs) {
     holdTarget(dir);
@@ -2714,9 +2672,7 @@ export async function main(argv, modes = MODES) {
   if (["touched", "preflight", "fast", "rust", "all"].includes(mode) && modes === MODES && !process.env.VERIFY_HOLDS_SLOT && !canReuse && !lightSkip) {
     const branch = flags.branch || sh("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: ROOT }).out;
     if (mode === "touched" && (flags.checks ?? "all") === "all" && !flags["defer-big"] && !process.env.VERIFY_NO_REMOTE && readRemote()) {
-      const b = sh("git", ["rev-parse", "--verify", `${flags.base ?? "HEAD~1"}^{commit}`], { cwd: ROOT }).out;
-      // A dirty tree cannot go to the runner (it checks out commits), so it gates here whole rather than in two passes.
-      const code = b && commitGateable(ROOT, () => {}) && remotePlan(changedFiles(b), readRemote()) === "split" ? await splitGate(flags) : await tryRemote(flags, "all", { giveUp: () => macIdle() });
+      const code = await tryRemote(flags, "all", { giveUp: () => macIdle() });
       if (code !== null) return code;
     }
     const light = mode === "preflight" || !!flags["defer-big"];
@@ -2754,7 +2710,7 @@ export async function main(argv, modes = MODES) {
   return finish(r);
 }
 
-/** True when a touched selection includes any cargo step (clippy, guards, rust/native tests, or cargo fmt --all). */
+/** True when a touched selection includes any cargo step (clippy, guards, rust/desktop tests, or cargo fmt --all). */
 export function needsHeavySlot(plan, flags = {}, platform = process.platform) {
   if (!plan?.run) return true;
   const which = flags.checks ?? (flags["defer-big"] ? "small" : "all");
@@ -2765,7 +2721,7 @@ export function needsHeavySlot(plan, flags = {}, platform = process.platform) {
     (plan.selected?.clippy && want("clippy")) ||
     (run.guards && want("guards")) ||
     (plan.selected?.["rust tests"] && want("rust tests")) ||
-    (run.native && want("native tests")),
+    (run.desktop && want("desktop tests")),
   );
 }
 

@@ -148,6 +148,7 @@ fn ask(run: &str, folder: &Path, placed: bool) -> RunRequest {
         run: run.into(),
         provider: "claude".into(),
         pilot: None,
+        envelope: None,
         prompt: seq_peer::PeerPrompt {
             chat_id: "dev-1".into(),
             message_id: format!("m-{run}"),
@@ -163,6 +164,7 @@ fn ask(run: &str, folder: &Path, placed: bool) -> RunRequest {
             origin_unknown: false,
             root_run: String::new(),
             settings: RunSettings::default(),
+            pilot_envelope: None,
         },
         project: Some(folder.to_path_buf()),
         place: seq_peer::social::DevicePlace {

@@ -177,10 +177,11 @@ pub fn preamble_with(note: bool, role_brief: Option<&str>) -> String {
 /// The most bytes a turn's `<sequence>` preamble may take, so a big group does not grow every request.
 pub const PREAMBLE_MAX_BYTES: usize = 2048;
 
-/// The same cap for a Pilot's own turn, whose brief is its persona, its hand-off roster and its memory (measured:
-/// ~3.5 KB with 20 notes, up to ~5.5 KB at the memory budget). At 2 KiB the tail was cut: a Pilot lost most of its own
-/// memory every turn.
-pub const PERSONA_PREAMBLE_MAX_BYTES: usize = 6144;
+/// The same cap for a Pilot's own turn, whose brief is its 8-section prompt: its profile (at most
+/// `pilots::PROFILE_BLOCK_MAX`, 4 KiB with 4000-character instructions), its memory (up to ~4 KB at the memory budget),
+/// its hand-off roster and the DM note. At 2 KiB the tail was cut: a Pilot lost most of its own memory every turn; the
+/// tail is now section 8, its approval rules, so the cap holds the largest brief whole.
+pub const PERSONA_PREAMBLE_MAX_BYTES: usize = 12_288;
 
 /// Whether `brief` is a Pilot's own ([`crate::pilots::profile_block`] opens with this sentence).
 fn is_persona(brief: &str) -> bool {

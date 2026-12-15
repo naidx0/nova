@@ -188,6 +188,7 @@ fn a_reaction_to_nothing_kept_or_a_bad_emoji_is_refused() {
             run: None,
             chain: vec![],
             attribution: vec![],
+            pilot_envelope: None,
         },
     };
     w.peers[ana]
@@ -296,6 +297,7 @@ fn a_kind_an_old_peer_does_not_know_fails_closed() {
             run: None,
             chain: vec![],
             attribution: vec![],
+            pilot_envelope: None,
         },
     };
     let e = SignedEnvelope::seal(&id, &p).unwrap();

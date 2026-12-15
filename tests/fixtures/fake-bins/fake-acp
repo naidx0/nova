@@ -5,7 +5,9 @@ session/cancel, session/fork. "publish" calls the harness artifact and show tool
 gave it, announcing them as tool calls the way Gemini CLI does (an MCP tool titled "artifact (seq MCP Server)", and
 one titled with its JSON arguments) with updates that carry no title. "perm-edit"/"perm-delete" each raise a
 request_permission (kinds edit and delete) and do the file write or delete only when the answer is allow.
-FAKE_PROMPT_LOG: one JSON line per prompt received (pid, session, text), as fake-claude and fake-codex keep."""
+FAKE_PROMPT_LOG: one JSON line per prompt received (pid, session, text), as fake-claude and fake-codex keep.
+session/set_mode is answered and announced; FAKE_MODE_CAPTURE gets one JSON line per mode set.
+FAKE_ACP_CALLS: one line per request method received, in order (a probe proves what it asked and that it sent no prompt)."""
 import json, os, sys
 if os.environ.get("FAKE_ARG_CAPTURE"):  # whole file or none, as the probe below
     with open(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", "w") as f: f.write("\n".join(sys.argv[1:]))
@@ -65,6 +67,8 @@ while True:
     m = read()
     if m is None: break
     meth = m.get("method"); p = m.get("params", {}); i = m.get("id")
+    if os.environ.get("FAKE_ACP_CALLS"):
+        with open(os.environ["FAKE_ACP_CALLS"], "a", encoding="utf-8") as f: f.write(f"{meth}\n")
     if meth == "initialize":
         if os.environ.get("FAKE_ACP_INIT_HANG"): continue  # an agent that never answers initialize
         if os.environ.get("FAKE_ACP_INIT_ERROR"):
@@ -98,7 +102,24 @@ while True:
                  "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}, {"value": "high", "name": "High"}]},
                 {"id": "yolo", "name": "Yolo", "type": "boolean", "currentValue": False}]
         out({"id": i, "result": modes(res)})
+    elif meth == "session/set_mode":
+        # FAKE_MODE_CAPTURE: one JSON line per mode set; the answer, then the update saying the mode changed
+        if os.environ.get("FAKE_MODE_CAPTURE"):
+            with open(os.environ["FAKE_MODE_CAPTURE"], "a", encoding="utf-8") as f: f.write(json.dumps({"agent": "acp", "mode": p.get("modeId")}) + "\n")
+        out({"id": i, "result": {}})
+        update(p.get("sessionId", ""), {"sessionUpdate": "current_mode_update", "currentModeId": p.get("modeId")})
+    elif meth == "session/set_model":
+        if os.environ.get("FAKE_ACP_SET"):
+            with open(os.environ["FAKE_ACP_SET"], "a") as f:
+                f.write(json.dumps({"modelId": p.get("modelId")}) + "\n")
+        if os.environ.get("FAKE_ACP_REJECT_MODEL") or p.get("modelId") != "deep-2":
+            out({"id": i, "error": {"code": -32602, "message": "model refused"}})
+        else:
+            out({"id": i, "result": {}})
     elif meth == "session/set_config_option":
+        if os.environ.get("FAKE_ACP_REJECT_MODEL") and p.get("configId") == "model":
+            out({"id": i, "error": {"code": -32602, "message": "model refused"}})
+            continue
         # record the ask and answer with the option's new current value (the wire's updated set)
         if os.environ.get("FAKE_ACP_SET"):
             with open(os.environ["FAKE_ACP_SET"], "a") as f:
@@ -126,7 +147,8 @@ while True:
                 update(sid, {"sessionUpdate": "tool_call", "toolCallId": f"shot-{_k}", "title": ("Read " if _kind == "read" else "Edit " if _kind == "edit" else "") + _what,
                              "kind": {"read": "read", "edit": "edit", "run": "execute"}[_kind], "status": "in_progress"})
                 update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": f"shot-{_k}", "status": "completed"})
-            chunk(sid, _answer); text = fake_shot.ask(text)
+            text = fake_shot.ask(text)
+            chunk(sid, "I'll wait before I start the release." if "approve leaving plan mode" in text else _answer)
         else:
             chunk(sid, f"home={os.environ.get('HOME','')} got: {text}")
         if os.environ.get("FAKE_ACP_USAGE"):  # "used/size": the context the agent reports after its reply (ACP usage_update)
@@ -251,14 +273,21 @@ while True:
                     pending.append(r)
                 chunk(sid, " elicited=" + json.dumps(r.get("result", r), sort_keys=True))
         if "approve" in text:
+            # Leaving plan mode asks even on a personal run. Ordinary actions keep the agent's defaults.
+            leave_plan = "approve leaving plan mode" in text
+            title, kind = ("ExitPlanMode", "other") if leave_plan else ("git fetch", "execute")
             out({"id": 900, "method": "session/request_permission", "params": {"sessionId": sid,
-                 "toolCall": {"toolCallId": "tc1", "title": "git fetch", "kind": "execute"},
+                 "toolCall": {"toolCallId": "tc1", "title": title, "kind": kind},
                  "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
             while True:
                 r = read()
                 if r.get("id") == 900 and "method" not in r: break
                 pending.append(r)
-            o = r["result"]["outcome"]; chunk(sid, fake_shot.decided(o.get("optionId") == "allow") if fake_shot.on() else " outcome=" + o.get("optionId", o.get("outcome", "")))
+            o = r["result"]["outcome"]
+            if leave_plan:
+                chunk(sid, " Left plan mode." if o.get("optionId") == "allow" else " Stayed in plan mode.")
+            else:
+                chunk(sid, fake_shot.decided(o.get("optionId") == "allow") if fake_shot.on() else " outcome=" + o.get("optionId", o.get("outcome", "")))
             if (r["result"].get("_meta") or {}).get("reason"): chunk(sid, " reason=" + r["result"]["_meta"]["reason"])  # #1243
         # "perm-titled": a call whose raw input carries its own "title" field (a document title, not the call's name):
         # the ask must never read it as what the call is.
@@ -380,7 +409,38 @@ while True:
             update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "mx", "title": title, "status": "completed" if ok else "failed"})
             if yes: chunk(sid, " result: " + said)
             c.close()
-        if "hold" in text:
+        # "hold-ignore": ignore session/cancel, wait past the client's cancel-drain, then ask a late
+        # permission from the cancelled turn (orphan-on-timeout). FAKE_ACP_HOLD_IGNORE is seconds after
+        # cancel before the late ask (default 1). Must be checked before plain "hold".
+        if "hold-ignore" in text:
+            # Ignore cancel, wait past the client's drain, then ask a late permission. Read stdin
+            # directly while waiting for the answer (not via pending): a steered session/prompt may
+            # already be on the wire and must not be re-queued into a busy loop.
+            import time
+            lag = float(os.environ.get("FAKE_ACP_HOLD_IGNORE", "1"))
+            while True:
+                r = read()
+                if r is None: sys.exit(0)
+                if r.get("method") == "session/cancel": break
+                pending.append(r)
+            time.sleep(lag)
+            out({"id": 970, "method": "session/request_permission", "params": {"sessionId": sid,
+                 "toolCall": {"toolCallId": "tc_late", "title": "late-orphan-tool", "kind": "execute"},
+                 "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                             {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+            held = []
+            while True:
+                l = sys.stdin.readline()
+                r = json.loads(l) if l.strip() else None
+                if r is None or (r.get("id") == 970 and "method" not in r): break
+                held.append(r)
+            pending.extend(held)
+            o = (r or {}).get("result", {}).get("outcome", {})
+            if not isinstance(o, dict):
+                o = {"outcome": o}
+            chunk(sid, " late=" + str(o.get("optionId", o.get("outcome", ""))))
+            stop = "cancelled"
+        elif "hold" in text:
             while True:
                 r = read()
                 if r is None: sys.exit(0)

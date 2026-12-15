@@ -18,11 +18,9 @@ fn exactly_one_generate_context_expansion() {
     // The old shell held the single expansion (issue #230); the guard now forbids a second
     // expansion ever appearing under the live source trees.
     let mut files = vec![];
-    for dir in ["../../crates", "../../native/app/src"] {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(dir);
-        if root.is_dir() {
-            rust_files(&root, &mut files);
-        }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates");
+    if root.is_dir() {
+        rust_files(&root, &mut files);
     }
     assert!(!files.is_empty(), "no Rust source files found");
     let count: usize = files

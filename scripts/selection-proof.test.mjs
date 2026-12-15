@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { plan, buildContext, nativeArea, scenesModule, stripLineComments } from "./touched.mjs";
+import { plan, buildContext } from "./touched.mjs";
 import fs from "node:fs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,16 +35,10 @@ test("control: a planner that selects nothing for a code file is caught, and the
   assert.deepEqual(hidden(["README.md", "site/public/x.png", ".claude/agents/a.mjs"], none), []);
 });
 
-// Known gap, stated so it cannot grow quietly: standalone crates that are members of neither Cargo workspace, so no gate step
-// builds or tests them (the perf probe; the perf probe's drift is guarded by seq-guards/perf_probe_drift).
-const STANDALONE = ["tools/perf/probe/"];
-
 test("every Rust source file selects the tests that run it", () => {
   const miss = [];
-  for (const f of files.filter((x) => x.endsWith(".rs") && !OUTSIDE.test(x) && !STANDALONE.some((d) => x.startsWith(d)))) {
-    const p = plan([f], ctx);
-    const native = f.startsWith("native/");
-    if (native ? !p.selected["native tests"] : !p.selected["rust tests"]) miss.push(f);
+  for (const f of files.filter((x) => x.endsWith(".rs") && !OUTSIDE.test(x))) {
+    if (!plan([f], ctx).selected["rust tests"]) miss.push(f);
   }
   assert.deepEqual(miss, []);
 });
@@ -58,64 +52,33 @@ test("every script and site test file selects its own tests", () => {
 
 test("hiding a change from the planner is visible: no changed paths select no check, a real one does", () => {
   assert.deepEqual(chosen(plan([], ctx)), [], "an empty change set runs nothing: that is the failure a hidden change would cause");
-  const sample = ["crates", "native", "scripts", "site"].map((d) => files.find((f) => f.startsWith(`${d}/`) && /\.(rs|mjs|ts|astro)$/.test(f))).filter(Boolean);
+  const sample = ["crates", "desktop", "scripts", "site"].map((d) => files.find((f) => f.startsWith(`${d}/`) && /\.(rs|mjs|ts|astro)$/.test(f))).filter(Boolean);
   assert.ok(sample.length >= 3, `sample ${sample}`);
   for (const f of sample) assert.notDeepEqual(chosen(plan([f], ctx)), [], `${f} must not be hideable`);
 });
 
-test("the standalone-crate gap is exactly what it says: each is outside both workspaces and still has a manifest", () => {
-  const inWorkspace = (dir) => meta.packages.some((p) => p.manifest_path.replaceAll("\\", "/").includes(`/${dir}`));
-  for (const d of STANDALONE) {
-    assert.ok(files.includes(`${d}Cargo.toml`), `${d} has no Cargo.toml: drop it from STANDALONE`);
-    assert.ok(!inWorkspace(d), `${d} is now in the workspace: drop it from STANDALONE so its tests are required`);
-  }
+test("every production Cargo package belongs to the tested workspace", () => {
+  const members = new Set(meta.packages.map(p => path.relative(ROOT, p.manifest_path).split(path.sep).join("/")));
+  const outside = paths => paths.filter(f => f.endsWith("/Cargo.toml") && !members.has(f));
+  assert.deepEqual(outside(files), []);
+  assert.deepEqual(outside(["tools/other/Cargo.toml", "crates/core/Cargo.toml"]), ["tools/other/Cargo.toml"]);
 });
 
-// A scenes file outside a page area selects only the tests of the scenes files that can reach its items (touched.mjs scenesReach).
-// The proof: computed here on its own from the real tree, every scenes file that names a narrowed file's module, and through a
-// non-area file every file that names that one, is covered by the filter, or the file runs every scenes test.
-const SCENES = files.filter((f) => f.startsWith("native/scenes/src/") && f.endsWith(".rs"));
-const scenesText = new Map(SCENES.map((f) => [f, stripLineComments(fs.readFileSync(path.join(ROOT, f), "utf8"))]));
-const namesModule = (g, f) => { const stem = path.posix.basename(f, ".rs"); return !g.endsWith("/src/lib.rs") && new RegExp(`\\b${stem}::|::${stem}\\b`).test(scenesText.get(g)); };
-export const uncovered = (f, prefixes) => {
-  const covered = (g) => prefixes.some((p) => (nativeArea(g) ?? scenesModule(g)).startsWith(p));
-  const miss = [], seen = new Set([f]), queue = [f];
-  while (queue.length) {
-    const x = queue.shift();
-    for (const g of SCENES) {
-      if (seen.has(g) || !namesModule(g, x)) continue;
-      seen.add(g);
-      if (!covered(g)) miss.push(`${g} (names ${x})`);
-      if (!nativeArea(g)) queue.push(g);
-    }
-  }
-  return miss;
-};
-
-test("a narrowed scenes change covers every scenes file that can reach it", () => {
-  assert.ok(SCENES.length > 150, `${SCENES.length} scenes files: the scan lost the tree`);
-  let narrowed = 0;
-  const miss = [];
-  for (const f of SCENES) {
-    const p = plan([f], ctx);
-    if (p.run.nativePkgs.has("nova-scenes") || nativeArea(f)) continue;
-    narrowed++;
-    miss.push(...uncovered(f, [...p.run.nativeAreas]).map((m) => `${f}: ${m}`));
-  }
-  assert.ok(narrowed >= 10, `only ${narrowed} scenes files narrowed: the walk stopped narrowing`);
-  assert.deepEqual(miss, []);
+// Every file imported by the renderer or preload takes the build and isolated launch.
+const screens = files.filter((f) => f.startsWith("desktop/"));
+const uncovered = (list, select) => list.filter(f => !select(f).selected["desktop tests"]);
+test("every desktop source reaches the real launch", () => {
+  for (const ext of [".tsx",".css",".cjs",".ttf",".ts",".mjs",".json"]) assert.ok(screens.some(f=>f.endsWith(ext)),ext);
+  assert.deepEqual(uncovered(screens,f=>plan([f],ctx)),[]);
 });
-
-test("control: a filter that drops a reaching file is caught", () => {
-  const f = "native/scenes/src/registry.rs", prefixes = [...plan([f], ctx).run.nativeAreas];
-  assert.deepEqual(uncovered(f, prefixes), []);
-  assert.ok(uncovered(f, prefixes.filter((p) => !p.startsWith("pages::home::"))).length > 0, "pages::home names registry; leaving it out must show");
+test("control: dropping a renderer dependency is visible", () => {
+  const omitted=screens.find(f=>f.endsWith(".tsx"));
+  assert.deepEqual(uncovered(screens,f=>plan(f===omitted?[]:[f],ctx)),[omitted]);
 });
-
-test("a source-relative native include selects the native tests that compile it", () => {
-  for (const f of ["assets/marks/bodies/book.json", "docs/brand/concepts/good-company/logo/nova-eyes.svg", "docs/brand/concepts/good-company/BRAND.md"]) {
-    const p = plan([f], ctx);
-    assert.ok(p.selected["native tests"], `${f} is compiled into a native crate`);
+test("the launcher's external dependencies select the same gate", () => {
+  for(const f of ["Nova-Electron.cmd","scripts/desktop-check.mjs","docs/design/v2/GPUI-CONTRACT.md","docs/brand/concepts/good-company/BRAND.md",".claude/skills/verify-nova/verify-nova.mjs"]) {
+    assert.ok(fs.existsSync(path.join(ROOT,f)),f);
+    assert.ok(plan([f],ctx).selected["desktop tests"],f);
   }
-  assert.ok(!plan(["docs/unreferenced-selection-proof.md"], ctx).selected["native tests"], "an unrelated doc still does not widen to native tests");
+  assert.ok(!plan(["docs/unreferenced-selection-proof.md"],ctx).selected["desktop tests"]);
 });

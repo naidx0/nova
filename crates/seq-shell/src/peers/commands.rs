@@ -23,6 +23,7 @@ use std::time::Duration;
 
 /// The machine's peer state, or why there is none.
 pub struct PeersApp {
+    pub(crate) connect: super::connect::Connect,
     m: Mutex<Option<Machine>>,
     why: String,
     wake: Wake,
@@ -50,6 +51,7 @@ impl PeersApp {
             why: why.into(),
             wake: Wake::new(),
             env: Default::default(),
+            connect: Default::default(),
             relay: Default::default(),
             alwayson: Default::default(),
         }
@@ -61,6 +63,7 @@ impl PeersApp {
             why: String::new(),
             wake: Wake::new(),
             env: Default::default(),
+            connect: Default::default(),
             relay: Default::default(),
             alwayson: Default::default(),
         }
@@ -150,8 +153,10 @@ pub fn start(name: &str, home: Option<std::path::PathBuf>) -> PeersApp {
 pub fn start_in(dir: &std::path::Path, name: &str, home: Option<std::path::PathBuf>) -> PeersApp {
     #[cfg(feature = "peers")]
     {
-        let factory: super::machine::NetFactory = Box::new(|id, s| {
-            Ok(Box::new(super::iroh_net::IrohNet::start(id, s)?) as Box<dyn super::net::Net>)
+        let outbox = dir.join("outbox");
+        let factory: super::machine::NetFactory = Box::new(move |id, s| {
+            Ok(Box::new(super::iroh_net::IrohNet::start(id, s, &outbox)?)
+                as Box<dyn super::net::Net>)
         });
         let app = start_with(dir, &super::vault::OsVault, factory, name, home);
         // The person's own mailbox and their friends' (deploy/mailbox): reached only once an address is set.
@@ -218,6 +223,19 @@ impl PumpClock for RealPumpClock {
     }
 }
 
+/// Where a delivered person-to-person line goes in the app: one notification, and one `message` event in the chat's
+/// room log (`Store::log_peer_chat_message`). A store that cannot be reached writes neither, never a stuck pump.
+pub(crate) fn peer_notice_sink(
+    store: Arc<Mutex<sequence_core::Store>>,
+) -> Box<dyn FnMut(super::machine::PeerNotice) + Send> {
+    Box::new(move |n| {
+        let _ = store.lock().map(|s| {
+            let _ = s.notify_peer_message(&n.chat_id, n.host_seq, &n.title, &n.sender, &n.text);
+            let _ = s.log_peer_chat_message(&n.chat_id, n.host_seq, &n.from, &n.text);
+        });
+    })
+}
+
 /// Pump on transport or command notifications, bounded by the machine's next timer.
 pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
     let passes = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -241,19 +259,27 @@ fn spawn_pump_with(
     {
         let store = live.store.clone();
         let _ = peers.with(|m| {
-            m.set_notify_sink(Box::new(move |n| {
-                let _ = store.lock().map(|s| {
-                    s.notify_peer_message(&n.chat_id, n.host_seq, &n.title, &n.sender, &n.text)
-                });
-            }));
+            m.set_notify_sink(peer_notice_sink(store));
             Ok(())
         });
     }
-    // A link made before both sides got a Pilot (the side that said yes had none) gets its Pilot now, and the
-    // machine takes the host the settings name.
-    if let Ok(links) = peers.with_quiet(|m| Ok(m.social.devices().to_vec())) {
+    // The chats `peers.db` holds are rooms in the app's store (one room log for local and shared rooms); a second
+    // start adds nothing. A store that cannot be read leaves them for the next start.
+    {
+        let store = live.store.clone();
+        let _ = peers.with_quiet(|m| {
+            if let Ok(s) = store.lock() {
+                if let Err(e) = m.db.import_into_rooms(&s) {
+                    eprintln!("peer chats into rooms: {e}");
+                }
+            }
+            Ok(())
+        });
+    }
+    // The machine takes the host the settings name. A linked computer is a Machine, never a Pilot: no stand-in Pilot is
+    // made for it.
+    {
         let host = live.store.lock().ok().and_then(|s| {
-            device_pilots(&s, &links);
             sequence_core::settings::device_host(&s).and_then(|k| KeyId::from_hex(&k))
         });
         let _ = peers.with_quiet(|m| {
@@ -613,6 +639,24 @@ pub(crate) fn on_device_event(
             }
         }
         "peers://device_done" => {
+            // A direct continuation has no child to settle. Its history comes from the owner.
+            if v["thread_id"].is_i64() && v["task_id"].is_null() {
+                let (chat, run) = (v["chat_id"].as_str()?, v["run"].as_str()?);
+                let outcome: PeerOutcome = serde_json::from_value(v["outcome"].clone()).ok()?;
+                peers
+                    .with(|m| {
+                        m.device_receipt_committed_typed(
+                            chat,
+                            run,
+                            None,
+                            outcome.kind == PeerOutcomeKind::Finished,
+                            outcome.kind != PeerOutcomeKind::Unknown,
+                            Some(&outcome),
+                        )
+                    })
+                    .ok()?;
+                return Some(v.clone());
+            }
             if let (Some(live), Some(task), Some(peer), Some(chat), Some(run), Some(message)) = (
                 app.live.get(),
                 v["task_id"].as_str(),
@@ -656,7 +700,7 @@ pub(crate) fn on_device_event(
                             m.device_receipt_committed_typed(
                                 chat,
                                 run,
-                                task,
+                                Some(task),
                                 ok,
                                 authoritative,
                                 Some(&outcome),
@@ -722,13 +766,6 @@ pub(crate) fn on_device_event(
             }
             return None;
         }
-        // Both sides of a computer link get a Pilot for the other; a remote (a phone, a server's client) gets none.
-        "peers://device" if v["linked"] == true && v["remote"] != true => {
-            let (Some(key), Some(dname)) = (v["key"].as_str(), v["name"].as_str()) else {
-                return Some(v.clone());
-            };
-            let _ = device_teammate(&app.store.lock().unwrap(), key, dname);
-        }
         _ => {}
     }
     Some(v.clone())
@@ -744,50 +781,53 @@ fn remote_event_is_nonterminal(event: &Value) -> bool {
     !matches!(event["type"].as_str(), Some("done" | "exit"))
 }
 
-/// The mark that [`device_pilots`] ran on this store.
-const PILOTS_BOTH_WAYS: &str = "devices.pilots_both_ways";
-
-/// Once per store: a Pilot for each computer this one said yes to (its link's `host`), which before Pilots worked both
-/// ways got none ([`device_teammate`]); a remote gets none. Once, so a Pilot the person removes stays removed.
-pub(crate) fn device_pilots(
-    s: &sequence_core::store::Store,
-    links: &[seq_peer::social::DeviceLink],
-) {
-    if s.kv(PILOTS_BOTH_WAYS).ok().flatten().is_some() {
-        return;
-    }
-    let said_yes =
-        (links.iter()).filter(|d| d.host && d.kind == seq_peer::social::DeviceKind::Computer);
-    for d in said_yes {
-        let _ = device_teammate(s, &d.key.to_hex(), &d.name);
-    }
-    let _ = s.set_kv(PILOTS_BOTH_WAYS, "1");
+/// Where a Pilot placed Auto runs this turn (item 4): `local`, or `device:<key>` of the linked computer
+/// [`Machine::auto_route_with`] picks among this computer (its CLIs, `Live::detected`) and the linked computers that
+/// said what they run. The provider is the CLI its model runs on. No computer qualifies: refused, never run here on a
+/// guess. Without peer chats only this computer is a candidate.
+pub fn auto_place(
+    live: &Arc<crate::live::Live>,
+    t: &sequence_core::teammates::Teammate,
+    project: Option<&str>,
+) -> R<String> {
+    use crate::peers::devices::{select_target_machine, AutoRouteRequest, MachineCandidate};
+    let req = AutoRouteRequest {
+        provider: sequence_core::providers::agent_for(&t.agent, t.model.as_deref()),
+        repo: project.map(String::from),
+        min_ram_mb: None,
+    };
+    let local = seq_clis::capabilities::capabilities_from_detected(&live.detected(), project);
+    let choice = match live.peers.get() {
+        Some(p) => p.with(|m| m.auto_route_with(&req, local).map_err(|e| e.to_string()))?,
+        None => {
+            let here = MachineCandidate {
+                key: "local".into(),
+                name: String::new(),
+                is_local: true,
+                online: true,
+                capabilities: local,
+                active_slots: 0,
+            };
+            select_target_machine(&req, &[here]).map_err(|e| e.to_string())?
+        }
+    };
+    Ok(match choice.is_local {
+        true => sequence_core::sandboxes::LOCAL.into(),
+        false => format!("device:{}", choice.key),
+    })
 }
 
-/// A computer's teammate for a linked computer, on both sides of the link: made once per link, its runs go there.
-pub fn device_teammate(s: &sequence_core::store::Store, key: &str, name: &str) -> R<()> {
-    use sequence_core::teammates as tm;
-    let all = s.teammates().map_err(|e| e.to_string())?;
-    if all
-        .iter()
-        .any(|t| t.device.as_ref().is_some_and(|d| d.key == key))
-    {
-        return Ok(());
+/// A Pilot's place as its turn uses it: [`auto_place`] for `auto`, anything else as `Store::pilot_place` said.
+pub fn resolve_place(
+    live: &Arc<crate::live::Live>,
+    t: &sequence_core::teammates::Teammate,
+    place: String,
+    project: Option<&str>,
+) -> R<String> {
+    match place == sequence_core::sandboxes::AUTO {
+        true => auto_place(live, t, project),
+        false => Ok(place),
     }
-    let draft = |n: &str| tm::Draft {
-        name: n.into(),
-        role: "Always-on".into(),
-        color: "#30A46C".into(),
-        agent: "claude".into(),
-        ..Default::default()
-    };
-    let mut t = tm::validate(&draft(name), None, &all)
-        .or_else(|_| tm::validate(&draft("Home"), None, &all))?;
-    t.device = Some(tm::Device {
-        key: key.into(),
-        name: name.chars().take(80).collect(),
-    });
-    s.put_teammate(&t).map_err(|e| e.to_string())
 }
 
 /// Ask a teammate on a linked computer (17d): a side thread here, the prompt into the link's chat with `mode`, the run
@@ -861,11 +901,126 @@ pub fn ask_device_with(
     pick: Option<&crate::peers::devices::DevicePick>,
 ) -> R<(i64, String)> {
     let d = t.device.as_ref().ok_or("that teammate runs here")?;
+    let pick = device_pick(
+        &*live.store.lock().map_err(|e| e.to_string())?,
+        parent,
+        t,
+        pick,
+    );
+    ask_target(
+        live,
+        parent,
+        d,
+        &t.agent,
+        Some(t),
+        prompt,
+        mode,
+        pick.as_ref(),
+    )
+}
+
+pub(crate) fn ask_pilot_on(
+    live: &Arc<crate::live::Live>,
+    parent: i64,
+    device: &sequence_core::teammates::Device,
+    t: &sequence_core::teammates::Teammate,
+    prompt: &str,
+    mode: Mode,
+    direct: Option<&sequence_core::teammates::Teammate>,
+) -> R<(i64, String)> {
+    use sequence_core::pilots::Permission;
+    if t.device.is_some() {
+        return ask_device(
+            live,
+            parent,
+            t,
+            prompt,
+            crate::live::setup_mode(mode, t.approval),
+        );
+    }
+    // The wire format cannot represent a read-only seat or custom approval words.
+    if t.pilot.permission == Some(Permission::ReadOnly)
+        || (t.pilot.permission != Some(Permission::FullAutonomy) && !t.pilot.ask_before.is_empty())
+    {
+        return Err("This Pilot's restrictions require a local run.".into());
+    }
+    let limit = t
+        .pilot
+        .permission
+        .map(Permission::mode)
+        .or(t.approval)
+        .unwrap_or(Mode::Auto);
+    let mode = seq_peer::roster::stricter(mode, limit);
+    let effective = direct.unwrap_or(t);
+    let pick = super::devices::DevicePick {
+        provider: effective.agent.clone(),
+        model: effective.model.clone(),
+        effort: effective.effort.clone(),
+    };
+    let pick = device_pick(
+        &*live.store.lock().map_err(|e| e.to_string())?,
+        parent,
+        t,
+        Some(&pick),
+    );
+    ask_target(
+        live,
+        parent,
+        device,
+        &effective.agent,
+        Some(t),
+        prompt,
+        mode,
+        pick.as_ref(),
+    )
+}
+
+/// The signed machine request has no field for a provider's permission preset.
+pub(crate) fn machine_mode(agent: &str, picked: Option<&str>) -> R<()> {
+    if let Some(mode) = picked {
+        if !seq_providers::modes::provider_modes(agent).is_some_and(|m| m.default == mode) {
+            return Err(format!("Linked computers cannot enforce the {mode} permission mode. Run locally or choose the default mode."));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn ask_machine(
+    live: &Arc<crate::live::Live>,
+    parent: i64,
+    device: &sequence_core::teammates::Device,
+    prompt: &str,
+    mode: Mode,
+    pick: super::devices::DevicePick,
+) -> R<(i64, String)> {
+    ask_target(
+        live,
+        parent,
+        device,
+        &pick.provider,
+        None,
+        prompt,
+        mode,
+        Some(&pick),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ask_target(
+    live: &Arc<crate::live::Live>,
+    parent: i64,
+    d: &sequence_core::teammates::Device,
+    agent: &str,
+    mate: Option<&sequence_core::teammates::Teammate>,
+    prompt: &str,
+    mode: Mode,
+    pick: Option<&super::devices::DevicePick>,
+) -> R<(i64, String)> {
     // Settings, Devices: a linked computer switched off gets no asks (T3 Code's per-environment switch); nothing is made
     // here and nothing is sent. The link, the circle and memory sync stay.
     if sequence_core::settings::device_off(&live.store.lock().unwrap(), &d.key) {
         let name = if d.name.trim().is_empty() {
-            t.name.as_str()
+            agent
         } else {
             d.name.as_str()
         };
@@ -878,33 +1033,67 @@ pub fn ask_device_with(
         .ok_or("Peer chats are not running on this computer.")?;
     let linked = peers.with(|m| Ok(m.is_linked(&d.key))).unwrap_or(false);
     if !linked {
-        return Err(format!("{} is unlinked.", t.name));
+        return Err(format!("{} is unlinked.", d.name));
     }
-    let project = live
-        .store
-        .lock()
-        .unwrap()
-        .thread(parent)
-        .ok()
-        .flatten()
-        .and_then(|t| t.project);
-    // Each thread here has its own thread there, in the folder it was started in there.
-    let place = crate::peers::devices::device_place_of(&live.store.lock().unwrap(), parent, &d.key);
-    let pick = {
-        let s = live.store.lock().map_err(|e| e.to_string())?;
-        device_pick(&s, parent, t, pick)
+    use super::devices::DeviceTarget;
+    let (project, place) = {
+        let s = live.store.lock().map_err(crate::e)?;
+        let thread = s
+            .thread(parent)
+            .map_err(crate::e)?
+            .ok_or("That thread is gone.")?;
+        if mate.is_none_or(|t| t.device.is_some()) {
+            let provider = pick.map_or(agent, |p| &p.provider);
+            if let Some((_, mode)) = s
+                .thread_permission_mode(parent)
+                .filter(|(p, _)| p == provider)
+            {
+                machine_mode(provider, Some(&mode))?;
+            }
+        }
+        (
+            thread.project,
+            super::devices::device_place_of(&s, parent, &d.key),
+        )
     };
-    let (tid, task) = live.open_remote(parent, t, prompt, pick.as_ref())?;
+    let portable = if let Some(t) = mate.filter(|t| t.device.is_none()) {
+        let s = live.store.lock().map_err(|e| e.to_string())?;
+        let mut current = s
+            .teammate(&t.id)
+            .map_err(|e| e.to_string())?
+            .filter(|current| current == t)
+            .ok_or("The Pilot changed. Try again.")?;
+        sequence_core::pilots::may_start(&current)?;
+        crate::home::pilot_cap(&s, Some(&live.data), &current.id)?;
+        if current.pilot_uid.is_none() {
+            sequence_core::teammates::ensure_pilot_uid(&mut current);
+            s.put_teammate(&current).map_err(|e| e.to_string())?;
+        }
+        let pilot = super::devices::DevicePilot::from_teammate_and_store(
+            &s,
+            &current,
+            project.as_deref(),
+            Some(parent),
+        );
+        Some(pilot)
+    } else {
+        None
+    };
+    let target = portable
+        .as_ref()
+        .map_or(DeviceTarget::Machine, DeviceTarget::Pilot);
+    let (tid, task) = live.open_remote_target(parent, agent, mate, Some(&d.name), prompt, pick)?;
     let sent = peers.with(|m| {
-        let sent = m.device_ask_placed(
+        let sent = m.device_ask_routed(
             &d.key,
-            &t.agent,
+            agent,
             prompt,
             mode,
             Some((tid, task.clone())),
             project,
-            pick.as_ref(),
+            pick,
             place,
+            target,
             now_ms(),
         )?;
         if let (Some(peer), Some(chat), Some(run), Some(message)) = (
@@ -920,7 +1109,7 @@ pub fn ask_device_with(
     });
     if let Err(e) = sent {
         let why = if e == "unlinked" {
-            format!("{} is unlinked.", t.name)
+            format!("{} is unlinked.", d.name)
         } else {
             e
         };
@@ -980,6 +1169,10 @@ pub fn keep_device_line(s: &sequence_core::Store, v: &Value) -> Option<(i64, i64
     let chat = v["chat_id"].as_str()?;
     let asked = s.thread(v["thread_id"].as_i64()?).ok().flatten()?;
     let thread = asked.parent_id.unwrap_or(asked.id);
+    // A synced copy gets the owner's rows with their original message IDs.
+    if s.thread_owner(thread).ok()?.is_some() {
+        return None;
+    }
     let text = v["text"].as_str().unwrap_or_default().trim();
     let (role, mark, value) = match v["role"].as_str()? {
         "user" => {
@@ -1042,6 +1235,29 @@ pub(crate) fn shared_chat(app: &Api, thread_id: i64) -> Option<(Peers, String)> 
     let peers = app.peers().ok().filter(|p| p.running())?;
     let chat = peers.with_quiet(|m| Ok(m.tap_chat(thread_id))).ok()??;
     Some((peers, chat))
+}
+
+/// Forwards a plain human message posted by the owner in a shared thread (`n<id>`) to its peer
+/// chat as channel talk so invited members see it even when no agent runs. Returns `Ok(false)`
+/// when the thread is not shared or peer chats are not running.
+pub fn share_human_message(app: &Api, thread_id: i64, text: &str) -> Result<bool, String> {
+    {
+        let store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        store
+            .log_owner_thread_message(thread_id, text)
+            .map_err(|e| e.to_string())?;
+    }
+    let Some((peers, chat)) = shared_chat(app, thread_id) else {
+        return Ok(false);
+    };
+    peer_send(
+        &peers,
+        chat,
+        text.to_string(),
+        None,
+        Some(json!({ "type": "channel" })),
+    )?;
+    Ok(true)
 }
 
 /// Share-thread S2 (plan 4.1): one run at a time in a shared chat's folder, so two agents never write it at once.
@@ -1118,9 +1334,72 @@ pub(crate) fn run_thread(
 ) -> Result<i64, String> {
     let (chat, agent) = (req.chat_id.as_str(), req.prompt.agent.as_str());
     let asked = req.place.thread.as_deref();
+    if let Some(env) = req
+        .envelope
+        .as_ref()
+        .filter(|e| e.route == seq_peer::PilotRoute::Continue)
+    {
+        // Only a signed ask from another of this person's computers can resume an existing session.
+        let from = req.prompt.from_key;
+        let own = peers.with_quiet(|m| {
+            Ok(m.device_of_chat(chat) == Some(from)
+                && m.social
+                    .circle()
+                    .is_some_and(|circle| circle.is_member(&from)))
+        })?;
+        let uid = asked
+            .filter(|uid| own && Some(*uid) == env.origin_thread_uid.as_deref())
+            .ok_or("Only your linked computer can continue this thread.")?;
+        let s = store.lock().map_err(crate::e)?;
+        let gone = "The original thread is unavailable.";
+        let id = s.thread_with_uid(uid)?.ok_or(gone)?;
+        let t = s.thread(id).map_err(crate::e)?.ok_or(gone)?;
+        if s.thread_uid(id)?.as_deref() != Some(uid)
+            || s.thread_owner(id)?.is_some()
+            || t.kind != "chat"
+            || t.parent_id.is_some()
+            || t.archived
+            || s.dm_teammate(id).map_err(crate::e)?.is_some()
+            || s.thread_teammate(id).is_some()
+            || s.imported_key(id).map_err(crate::e)?.is_some()
+            || t.agent != provider
+            || req.pilot.is_some()
+        {
+            return Err(gone.into());
+        }
+        if t.project
+            .as_deref()
+            .and_then(|p| super::devices::real_path(Path::new(p)))
+            .as_deref()
+            != Some(folder)
+        {
+            return Err("This thread is outside the linked computer's work folder.".into());
+        }
+        if s.thread_worktree(id).map_err(crate::e)?.is_some() {
+            return Err("Continue this worktree thread on its own computer.".into());
+        }
+        return Ok(id);
+    }
     if let Some(t) = store.lock().ok().and_then(|s| guest_thread(&s, chat)) {
         return Ok(t);
     }
+    // A wire thread id cannot contain '/', so a bare machine ask cannot name this Pilot's session.
+    let pilot_thread;
+    let asked = match req
+        .envelope
+        .as_ref()
+        .filter(|e| e.route == seq_peer::PilotRoute::Pilot)
+    {
+        Some(env) => {
+            let uid = env
+                .pilot_id
+                .as_deref()
+                .ok_or("The linked Pilot is missing its identity.")?;
+            pilot_thread = format!("pilot/{uid}/{}", asked.unwrap_or_default());
+            Some(pilot_thread.as_str())
+        }
+        None => asked,
+    };
     // The threads that computer opened here as they are now: one deleted here is forgotten (its place back, and a new
     // thread if its asking thread asks again), and one archived here gives its place back.
     let mut shut = std::collections::BTreeSet::new();
@@ -1234,7 +1513,7 @@ fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, placed: bool) -
 
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
 /// with this person's settings for it; its events go back to the chat through the glue.
-fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
+pub(super) fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
     let settings =
         (live.store.lock().ok()).and_then(|s| sequence_core::groupchat::settings_model(&s, None));
     let mut plan = match super::runner::plan(&req, settings) {
@@ -1324,6 +1603,7 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
         let device = peers
             .with_quiet(|m| Ok(m.device_of_chat(&req.chat_id) == Some(req.prompt.from_key)))
             .unwrap_or(false);
+        let (teammate, limits) = plan.turn_actor(&req);
         let turn = crate::Turn {
             thread_id,
             prompt: plan.prompt.clone(),
@@ -1336,7 +1616,7 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
             role: None,
             peer: true,
             device,
-            teammate: plan.teammate.clone(),
+            teammate,
             class: seq_usage::RunClass::ChatTurn,
         };
         let _ = live.events.send(
@@ -1419,7 +1699,19 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
                 }
                 drop(held);
             });
-        if let Err(why) = crate::start_turn_by(&app, turn, &asked, emit, Some(end)).await {
+        if let Err(why) = crate::turn::start_bound_turn(
+            &app,
+            turn,
+            emit,
+            Some(end),
+            None,
+            Some(&asked),
+            limits,
+            device.then_some(&req),
+            None,
+        )
+        .await
+        {
             let _ = peers.with(|m| {
                 m.run_failed(&chat, &run, &why, now_ms());
                 Ok(())
@@ -1732,11 +2024,41 @@ pub fn invite_to_chat(
     key: String,
     mode: Option<Mode>,
 ) -> R<Value> {
-    p.with(|m| {
+    let invited = p.with(|m| {
         host_if_needed(app, m, &chat_id)?;
-        m.invite_to_chat_as(&chat_id, &key, mode, now_ms())
-            .map(|_| json!({ "ok": true }))
-    })
+        m.invite_to_chat_as(&chat_id, &key, mode, now_ms())?;
+        Ok(m.invited(&chat_id, now_ms()).unwrap_or_default())
+    })?;
+    let store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let matched = invited.iter().any(|row| {
+        row["key"]
+            .as_str()
+            .is_some_and(|stored| stored.eq_ignore_ascii_case(key.trim()))
+    });
+    let rows: Vec<(String, String, String)> = if matched {
+        invited
+            .iter()
+            .filter(|row| {
+                row["key"]
+                    .as_str()
+                    .is_some_and(|stored| stored.eq_ignore_ascii_case(key.trim()))
+            })
+            .map(|row| {
+                let id = row["id"].as_str().unwrap_or(key.as_str()).to_string();
+                let name = row["name"].as_str().unwrap_or(&id).to_string();
+                let by = row["by"].as_str().unwrap_or("me").to_string();
+                (id, name, by)
+            })
+            .collect()
+    } else {
+        vec![(key.clone(), key.clone(), "me".into())]
+    };
+    for (id, name, by) in rows {
+        store
+            .log_chat_invite(&chat_id, &id, &name, &by)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(json!({ "ok": true }))
 }
 
 /// Who is invited into a chat and not in yet (`Machine::invited`): the host's list, empty on a member's machine.
@@ -2344,6 +2666,9 @@ fn wakes_alwayson(name: &str) -> bool {
 mod placed_tests;
 
 #[cfg(test)]
+mod room_log_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2673,6 +2998,7 @@ mod tests {
             run: format!("r-{uid}"),
             provider: "claude".into(),
             pilot: None,
+            envelope: None,
             prompt: seq_peer::PeerPrompt {
                 chat_id: chat.into(),
                 message_id: format!("m-{uid}"),
@@ -2688,6 +3014,7 @@ mod tests {
                 origin_unknown: false,
                 root_run: String::new(),
                 settings: RunSettings::default(),
+                pilot_envelope: None,
             },
             project: Some(dir.path().to_path_buf()),
             place: seq_peer::social::DevicePlace {
@@ -3170,6 +3497,85 @@ mod tests {
         {
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// A peer chat saved in `peers.db` is a room in the app's store once the pump starts, with its roster as members:
+    /// the app runs the import, not only a test. A second start adds nothing.
+    #[test]
+    fn starting_the_pump_imports_saved_peer_chats_into_rooms() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+        let live = crate::live::Live::new_in(
+            store.clone(),
+            sequence_core::approval::ApprovalHub::new(Mode::Auto).0,
+            Default::default(),
+            std::path::PathBuf::new(),
+            std::path::PathBuf::new(),
+            Arc::new(crate::NoEvents),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            Box::new(Vec::new),
+        );
+        let net = super::super::net::MemNetwork::new();
+        let vault = crate::peers::testing::MemVault::default();
+        let peers_dir = dir.path().join("peers");
+        let n = net.clone();
+        let peers = Arc::new(start_with(
+            &peers_dir,
+            &vault,
+            Box::new(move |id, _| Ok(Box::new(n.join(id.key())))),
+            "Alex",
+            None,
+        ));
+        peers
+            .with_quiet(|m| {
+                m.acknowledge(1_700_000_000_000).map(|_| ())?;
+                m.host_chat(
+                    "c7",
+                    "Launch",
+                    None,
+                    &[],
+                    Mode::Ask,
+                    None,
+                    1_700_000_000_000,
+                )
+                .map(|_| ())
+            })
+            .unwrap();
+        let uid = sequence_core::rooms::peer_chat_room_uid("c7");
+        assert!(
+            store.lock().unwrap().room_by_uid(&uid).unwrap().is_none(),
+            "control: hosting alone writes no room"
+        );
+
+        let passes = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = spawn_pump_with(
+            live,
+            peers.clone(),
+            FakePumpClock::new(1_700_000_000_000),
+            passes.clone(),
+            stop.clone(),
+        )
+        .unwrap();
+        wait_passes(&passes, 1);
+        {
+            let s = store.lock().unwrap();
+            let room = s
+                .room_by_uid(&uid)
+                .unwrap()
+                .expect("the saved chat is a room");
+            assert_eq!(room.kind, sequence_core::ids::RoomKind::Channel);
+            let members = s.room_member_rows(&uid).unwrap();
+            assert!(
+                members.iter().any(|m| m.role == "owner"),
+                "the host is the room's owner: {members:?}"
+            );
+        }
+        stop.store(true, SeqCst);
+        peers.wake().notify();
+        handle.join().unwrap();
     }
 
     /// Ten idle minutes with no peers and nothing pending must produce zero pump passes; a real event wakes at once.

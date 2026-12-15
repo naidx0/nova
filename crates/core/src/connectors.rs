@@ -4674,6 +4674,212 @@ mod tests {
     }
 }
 
+/// Key in `Teammate.extra` holding declarative required connectors for real-time Pilot setup.
+pub const REQUIRED_CONNECTORS_KEY: &str = "required_connectors";
+
+/// One connector a Pilot declares it needs (token-free, portable via Team Packs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectorRequirement {
+    /// Canonical connector slug (e.g., `"gmail"`, `"github"`, `"calendar"`, `"linear"`).
+    pub slug: String,
+    /// Minimum scopes the Pilot needs granted (e.g., `[Scope::Read, Scope::Draft]`).
+    #[serde(default)]
+    pub scopes: Vec<Scope>,
+    /// Specific tool names that must always ask the owner before executing (fail-closed).
+    #[serde(default)]
+    pub always_ask_tools: Vec<String>,
+}
+
+/// One required connector that is missing, unenabled for this Pilot, or missing scopes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissingConnector {
+    pub slug: String,
+    pub connector_id: Option<String>,
+    pub missing_scopes: Vec<Scope>,
+    pub not_enabled_for_pilot: bool,
+    pub always_ask_tools: Vec<String>,
+}
+
+/// Read the declarative required connectors from a Pilot's `extra` map.
+pub fn pilot_required_connectors(t: &crate::teammates::Teammate) -> Vec<ConnectorRequirement> {
+    t.extra
+        .get(REQUIRED_CONNECTORS_KEY)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// Store declarative required connectors on a Pilot's `extra` map.
+pub fn set_pilot_required_connectors(
+    t: &mut crate::teammates::Teammate,
+    reqs: Vec<ConnectorRequirement>,
+) {
+    if reqs.is_empty() {
+        t.extra.remove(REQUIRED_CONNECTORS_KEY);
+    } else if let Ok(v) = serde_json::to_value(reqs) {
+        t.extra.insert(REQUIRED_CONNECTORS_KEY.into(), v);
+    }
+}
+
+fn matches_connector_slug(c: &Connector, req_slug: &str) -> bool {
+    let want = slug(req_slug);
+    let want_id = format!("c-{want}");
+    let want_server = format!("{SERVER_PREFIX}{want}");
+    c.id.eq_ignore_ascii_case(&want_id)
+        || c.server.eq_ignore_ascii_case(&want_server)
+        || slug(&c.name) == want
+        || c.extra
+            .get("catalog")
+            .and_then(Value::as_str)
+            .is_some_and(|cat| slug(cat) == want)
+}
+
+/// Inspect a Pilot's declarative required connectors against the store's installed connectors
+/// and per-Pilot grants. Returns every connector that is uninstalled, not enabled for
+/// `teammate:{pilot_id}`, or missing any required scope.
+pub fn pilot_missing_connectors(
+    store: &Store,
+    pilot_id: &str,
+) -> Result<Vec<MissingConnector>, String> {
+    let pilot = store
+        .teammate(pilot_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("There is no pilot @{pilot_id}."))?;
+    let reqs = pilot_required_connectors(&pilot);
+    if reqs.is_empty() {
+        return Ok(vec![]);
+    }
+    let installed = store.connectors().map_err(|e| e.to_string())?;
+    let mut missing = Vec::new();
+    for req in reqs {
+        match installed
+            .iter()
+            .find(|c| matches_connector_slug(c, &req.slug))
+        {
+            None => missing.push(MissingConnector {
+                slug: req.slug,
+                connector_id: None,
+                missing_scopes: req.scopes,
+                not_enabled_for_pilot: true,
+                always_ask_tools: req.always_ask_tools,
+            }),
+            Some(c) => {
+                let enabled = c.teammates.get(pilot_id).copied().unwrap_or(false);
+                let missing_scopes: Vec<Scope> = req
+                    .scopes
+                    .iter()
+                    .copied()
+                    .filter(|s| !c.grants.contains(s))
+                    .collect();
+                if !enabled || !missing_scopes.is_empty() {
+                    missing.push(MissingConnector {
+                        slug: req.slug,
+                        connector_id: Some(c.id.clone()),
+                        missing_scopes,
+                        not_enabled_for_pilot: !enabled,
+                        always_ask_tools: req.always_ask_tools,
+                    });
+                }
+            }
+        }
+    }
+    Ok(missing)
+}
+
+/// Grant a connector and its requested scopes to a Pilot in real time: enables `teammate:{pilot_id}`
+/// via [`set_enabled`] and grants each scope via [`set_scope`]. Fail-closed: never enables
+/// `never_ask_sends`, so `Send` tools (`send_email`, etc.) always remain gated under `AUTO_ASKS`.
+pub fn pilot_grant_connector(
+    store: &Store,
+    pilot_id: &str,
+    connector_id: &str,
+    scopes: &[Scope],
+) -> Result<Connector, String> {
+    let _pilot = store
+        .teammate(pilot_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("There is no pilot @{pilot_id}."))?;
+    let who = format!("teammate:{pilot_id}");
+    let mut c = set_enabled(store, connector_id, &who, Some(true))?;
+    for &scope in scopes {
+        c = set_scope(store, connector_id, scope, true)?;
+    }
+    if c.never_ask_sends {
+        c = set_never_ask_sends(store, connector_id, false)?;
+    }
+    Ok(c)
+}
+
+/// The widget kind of a Pilot's Setup Card (item 10): a connector it declared it needs is not installed, not switched on
+/// for it, or short a scope it asked for.
+pub const SETUP_KIND: &str = "connector_setup";
+
+/// One Setup Card per connector Pilot `pilot_id` declared it needs and lacks ([`pilot_missing_connectors`]), in its
+/// declared order. The card carries no link (1140): `slug` and `connector` (the row id, `null` until installed) are
+/// what its Connect acts on, through the app's own catalogue and [`pilot_grant_connector`]; an unknown Pilot is an
+/// error.
+pub fn setup_cards(store: &Store, pilot_id: &str) -> Result<Vec<crate::event::AgentEvent>, String> {
+    let pilot = store
+        .teammate(pilot_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("There is no pilot @{pilot_id}."))?;
+    let installed = store.connectors().map_err(|e| e.to_string())?;
+    Ok(pilot_missing_connectors(store, pilot_id)?
+        .into_iter()
+        .map(|m| {
+            let name = (m.connector_id.as_deref())
+                .and_then(|id| installed.iter().find(|c| c.id == id))
+                .map_or_else(|| m.slug.clone(), |c| c.name.clone());
+            crate::event::AgentEvent::Widget {
+                kind: SETUP_KIND.into(),
+                data: json!({
+                    "pilot": pilot.id,
+                    "pilot_name": pilot.name,
+                    "slug": m.slug,
+                    "name": name,
+                    "connector": m.connector_id,
+                    "needs_install": m.connector_id.is_none(),
+                    "not_enabled_for_pilot": m.not_enabled_for_pilot,
+                    "missing_scopes": m.missing_scopes,
+                    "always_ask_tools": m.always_ask_tools,
+                }),
+            }
+        })
+        .collect())
+}
+
+/// Fail-closed check: whether calling `tool` on connector `c` for `pilot` must ask the owner
+/// even under `Mode::Auto` (`AUTO_ASKS`). Returns `true` when:
+/// - the tool's scope is not granted on `c`, OR
+/// - the tool is a `Scope::Send` action (e.g., Gmail `send_email`) and `never_ask_sends` is off, OR
+/// - the tool is a merge action (`merge_pull_request`, `merge_pr`) and the Pilot asks before `merge`, OR
+/// - the tool is listed in the Pilot's declarative `always_ask_tools`.
+pub fn pilot_tool_requires_approval(
+    c: &Connector,
+    tool: &str,
+    pilot: &crate::teammates::Teammate,
+) -> bool {
+    let scope = scope_of(c, tool, hint(c, tool));
+    if !c.grants.contains(&scope) {
+        return true;
+    }
+    if scope == Scope::Send && !c.never_ask_sends {
+        return true;
+    }
+    let lower = tool.to_ascii_lowercase();
+    if (lower == "merge_pr" || lower == "merge_pull_request" || lower.contains("merge"))
+        && crate::pilots::ask_before(pilot)
+            .iter()
+            .any(|w| w == "merge")
+    {
+        return true;
+    }
+    pilot_required_connectors(pilot).iter().any(|r| {
+        r.always_ask_tools
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(tool))
+    })
+}
+
 #[cfg(test)]
 #[path = "connectors_rev1259_tests.rs"]
 mod rev1259;

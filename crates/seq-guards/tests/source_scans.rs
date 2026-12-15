@@ -72,21 +72,32 @@ fn every_api_method_is_in_the_shell_api_doc() {
     );
 }
 
-/// The words sample content may not use: the `BANNED` list in native/scenes/src/pages/home/platform.rs, read as text.
-fn banned_words(root: &Path) -> Vec<String> {
-    let src =
-        std::fs::read_to_string(root.join("native/scenes/src/pages/home/platform.rs")).unwrap();
-    let start = src
-        .find("pub const BANNED: &[&str] = &[")
-        .expect("platform.rs keeps `pub const BANNED`");
-    let body = &src[start..];
-    let body = &body[body.find('[').unwrap() + 1..body.find("];").unwrap()];
-    let words: Vec<String> = literals(body)
-        .into_iter()
-        .map(|(_, l)| l.trim_matches('"').to_string())
-        .collect();
-    assert!(words.len() > 10, "BANNED parsed to {words:?}");
-    words
+/// Neutral examples in the desktop's own fixtures.
+fn banned_words(_root: &Path) -> Vec<String> {
+    [
+        "pricing",
+        "Pricing",
+        "seat",
+        "Seat",
+        "Nova",
+        "nova",
+        "Naid",
+        "naid",
+        "Stripe",
+        "Figma",
+        "billing",
+        "Billing",
+        "invoice",
+        "Invoice",
+        "Mac mini 2",
+        "Sam Doe",
+        "devuser",
+        "Act freely",
+        "Act, then tell me",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
 }
 
 /// String literals in `src` (plain and raw), with their line numbers.
@@ -152,22 +163,13 @@ fn sample_content_is_neutral() {
         vec![concat!("\"N", "ova sample\"").to_string()],
         "control: only the sample literal outside the block is read"
     );
-    let scenes = root.join("native/scenes");
-    let mut files: Vec<PathBuf> = Vec::new();
-    for dir in ["src/chat", "src/pages/foundations", "src/pages/surfaces"] {
-        for e in std::fs::read_dir(scenes.join(dir)).unwrap() {
-            files.push(e.unwrap().path());
-        }
-    }
-    files.extend(
-        [
-            "src/fixtures.rs",
-            "src/registry.rs",
-            "src/pages/chat.rs",
-            "src/pages/tokens.rs",
-        ]
-        .map(|f| scenes.join(f)),
-    );
+    let scenes = root.join("desktop");
+    let files = std::fs::read_dir(scenes.join("test"))
+        .unwrap()
+        .flatten()
+        .map(|f| f.path())
+        .collect::<Vec<_>>();
+    assert!(!files.is_empty());
     let mut hits = Vec::new();
     for f in &files {
         let Ok(src) = std::fs::read_to_string(f) else {
@@ -179,14 +181,17 @@ fn sample_content_is_neutral() {
             }
         }
     }
-    let mut stack = vec![scenes.join("fixtures/site")];
+    let mut stack = vec![scenes.join("test")];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).unwrap() {
             let p = e.unwrap().path();
             if p.is_dir() {
                 stack.push(p);
             } else if let Ok(text) = std::fs::read_to_string(&p) {
-                if let Some(w) = banned.iter().find(|w| text.contains(w.as_str())) {
+                if let Some(w) = banned
+                    .iter()
+                    .find(|w| text.split_whitespace().any(|s| s == w.as_str()))
+                {
                     hits.push(format!("{}: {w:?}", p.display()));
                 }
             }

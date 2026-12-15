@@ -10,14 +10,14 @@ import { bisectBatch, blame, discoverCandidates, mergeCandidates, mergeInOrder, 
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
-test("orderBranches puts base-red fix/* first, fast non-native second, native last", () => {
+test("orderBranches puts base-red fix/* first and keeps the rest in order", () => {
   const ordered = orderBranches([
-    { branch: "feat/ui", native: true },
-    { branch: "feat/scripts", native: false },
-    { branch: "fix/main-reds", native: true },
-    { branch: "feat/core", native: false },
+    { branch: "feat/ui" },
+    { branch: "feat/scripts" },
+    { branch: "fix/main-reds" },
+    { branch: "feat/core" },
   ]);
-  assert.deepEqual(ordered.map((c) => c.branch), ["fix/main-reds", "feat/scripts", "feat/core", "feat/ui"]);
+  assert.deepEqual(ordered.map((c) => c.branch), ["fix/main-reds", "feat/ui", "feat/scripts", "feat/core"]);
 });
 
 test("bisectBatch isolates one failing branch and preserves all green branches", async () => {
@@ -66,7 +66,7 @@ test("mergeCandidates merges clean branches and skips conflicting ones without p
   git("add", "native/x.rs"); git("commit", "-q", "-m", "b");
 
   const cands = discoverCandidates(dir, "origin/main");
-  assert.deepEqual(cands.map((c) => [c.branch, c.native]), [["feat/a", false], ["feat/conflict", false], ["feat/b", true]]);
+  assert.deepEqual(cands.map((c) => [c.branch, c.files]), [["feat/a", 1], ["feat/b", 1], ["feat/conflict", 1]], "by name: no tier for a branch's paths");
 
   const res = mergeCandidates(dir, base, ["feat/a", "feat/conflict", "feat/b"]);
   assert.deepEqual(res.merged, ["feat/a", "feat/b"]);

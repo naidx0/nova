@@ -1,0 +1,922 @@
+//! The event pump: batching, store failures, the environment notice and children's outcomes.
+use super::*;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_pump_associates_batched_text_and_artifact_with_the_run() {
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("run pump", "claude", None)
+        .unwrap();
+    let input = store
+        .lock()
+        .unwrap()
+        .add_run_message("run-a", thread, "user", "text", "current prompt")
+        .unwrap();
+    let (tx, rx) = mpsc::channel(8);
+    for delta in ["one", "two"] {
+        tx.send(AgentEvent::Text {
+            delta: delta.into(),
+        })
+        .await
+        .unwrap();
+    }
+    tx.send(AgentEvent::Artifact {
+        artifact_id: None,
+        version: None,
+        key: "page".into(),
+        title: "Page".into(),
+        path: String::new(),
+        kind: "html".into(),
+        language: "html".into(),
+        content: "<p>run output</p>".into(),
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    pump_events_hiding_for_run(
+        "run-a".into(),
+        seq_usage::RunClass::ChatTurn,
+        store.clone(),
+        None,
+        thread,
+        "claude".into(),
+        "account".into(),
+        |_| "account".into(),
+        rx,
+        |_| true,
+        crate::peers::sanitize::Hide::default(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let snapshot = store
+        .lock()
+        .unwrap()
+        .run_proof_snapshot("run-a", thread)
+        .unwrap();
+    assert_eq!(
+        snapshot.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+        vec![input, input + 1, input + 2]
+    );
+    assert_eq!(snapshot.artifacts.len(), 1);
+    assert_eq!(snapshot.artifacts[0].content, "<p>run output</p>");
+    let _ = store
+        .lock()
+        .unwrap()
+        .add_message(thread, "agent", "text", "legacy")
+        .unwrap();
+    // Changed with the one-reply rule: the row with no run ends run-a's reply, so its two pieces are folded into
+    // one row as its own end would have folded them. The run keeps its prompt and that row, never the other.
+    assert_eq!(
+        store
+            .lock()
+            .unwrap()
+            .run_proof_snapshot("run-a", thread)
+            .unwrap()
+            .messages
+            .len(),
+        2
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
+    let dir = scratch("10k-event-stream");
+    let store = Arc::new(Mutex::new(Store::open(dir.join("sequence.db")).unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("stream", "claude", None)
+        .unwrap();
+    let (tx, rx) = mpsc::channel(10_001);
+    for _ in 0..10_000 {
+        tx.send(AgentEvent::Text { delta: "x".into() })
+            .await
+            .unwrap();
+    }
+    drop(tx);
+
+    let gate = Arc::new(tokio::sync::Barrier::new(2));
+    let pumping = {
+        let store = store.clone();
+        let gate = gate.clone();
+        tokio::spawn(async move {
+            gate.wait().await;
+            pump_events_hiding(
+                store,
+                None,
+                thread,
+                "claude".into(),
+                "account".into(),
+                |_| "account".into(),
+                rx,
+                |_| true,
+                crate::peers::sanitize::Hide::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        })
+    };
+    let reading = {
+        let store = store.clone();
+        let gate = gate.clone();
+        tokio::spawn(async move {
+            gate.wait().await;
+            // Read the chat until the stream is fully stored. A pump that held the store for the whole stream
+            // would only ever let a read see none or all of it; a read that lands mid-stream proves it was not
+            // blocked by the writer. Counted in events, not milliseconds, so a busy machine cannot fail it
+            // (#818, ticket 857).
+            // wait: until the stream is stored; 60 s only bounds a store that comes up short, which then fails.
+            // The reader pauses a millisecond between reads instead of re-locking at once: barging on the same
+            // mutex back to back can starve the pump's own lock past the whole stream on a loaded machine,
+            // which is the hang this test had (it was still running when the gate killed it).
+            let by = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let (mut reads, mut mid_stream) = (0, 0);
+            loop {
+                assert!(
+                    std::time::Instant::now() < by,
+                    "the 10,000-event stream was not fully stored in 60 s ({reads} reads)"
+                );
+                let stored = store
+                    .lock()
+                    .unwrap()
+                    .messages(thread, 0, 10_001)
+                    .unwrap()
+                    .len();
+                reads += 1;
+                if stored == 10_000 {
+                    break;
+                }
+                if stored > 0 {
+                    mid_stream += 1;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+            (reads, mid_stream)
+        })
+    };
+    pumping.await.unwrap();
+    let (reads, mid_stream) = reading.await.unwrap();
+    eprintln!("10,000-event stream: {mid_stream} of {reads} chat reads landed mid-stream");
+    assert!(
+        mid_stream > 0,
+        "no chat read completed while 10,000 events were being stored ({reads} reads)"
+    );
+    assert_eq!(
+        store
+            .lock()
+            .unwrap()
+            .messages(thread, 0, 10_001)
+            .unwrap()
+            .len(),
+        10_000
+    );
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn the_event_pump_stops_and_surfaces_a_store_write_failure() {
+    let dir = scratch("pump-store-failure");
+    let db = dir.join("sequence.db");
+    let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("t", "codex", None)
+        .unwrap();
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    raw.execute_batch("CREATE TRIGGER no_messages BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk is full'); END;").unwrap();
+    let (tx, rx) = mpsc::channel(2);
+    tx.send(AgentEvent::Text {
+        delta: "unsaved".into(),
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let output = seen.clone();
+    let result = pump_events_hiding(
+        store,
+        None,
+        thread,
+        "claude".into(),
+        "a".into(),
+        |_| "a".into(),
+        rx,
+        move |ev| {
+            output.lock().unwrap().push(ev);
+            true
+        },
+        crate::peers::sanitize::Hide::default(),
+        None,
+    )
+    .await;
+    assert!(result.as_ref().is_err_and(|e| e.contains("disk is full")));
+    assert!(seen.lock().unwrap().iter().any(
+        |ev| matches!(ev, AgentEvent::Error { message } if message.contains("could not be saved"))
+    ));
+    assert!(seen
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|ev| matches!(ev, AgentEvent::Exit { code: Some(1), .. })));
+    drop(raw);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn the_event_pump_fails_on_non_text_event_store_errors_too() {
+    let dir = scratch("pump-nontext-store-failure");
+    let db = dir.join("sequence.db");
+    let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("t", "claude", None)
+        .unwrap();
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    raw.execute_batch("CREATE TRIGGER no_messages BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk is full'); END;").unwrap();
+    let (tx, rx) = mpsc::channel(2);
+    tx.send(AgentEvent::Done {
+        summary: String::new(),
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let output = seen.clone();
+    let result = pump_events_hiding(
+        store,
+        None,
+        thread,
+        "claude".into(),
+        "a".into(),
+        |_| "a".into(),
+        rx,
+        move |ev| {
+            output.lock().unwrap().push(ev);
+            true
+        },
+        crate::peers::sanitize::Hide::default(),
+        None,
+    )
+    .await;
+    assert!(result.as_ref().is_err_and(|e| e.contains("disk is full")));
+    assert!(seen
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|ev| matches!(ev, AgentEvent::Error { .. })));
+    assert!(seen
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|ev| matches!(ev, AgentEvent::Exit { code: Some(1), .. })));
+    drop(raw);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Polish 1.2, changed contract: the tools note no longer rides in a Codex or ACP agent's first prompt; it
+/// reaches every agent once per session in the agent's own channel, with the environment notice
+/// (`the_environment_notice_reaches_codex_and_acp...`). No turn prompt carries it; Claude reads it in the MCP instructions.
+#[tokio::test]
+async fn the_tools_note_is_in_no_turn_prompt_and_claude_reads_it_in_its_mcp_instructions() {
+    use sequence_core::context::{brief_in, Setting, HARNESS_TOOLS_NOTE};
+    let role = brief_in(Setting::Chat, None);
+    let home = scratch("note-claude-home");
+    // A fresh session: nothing to resume.
+    let mut spec = claude_spec(&home, &home, "");
+    spec.resume = None;
+    let mut claude = seq_providers::open(isolated(spec)).await.unwrap();
+    claude
+        .prompt(&turn_prompt("claude", false, Some(&role), "first ask"))
+        .await
+        .unwrap();
+    let (said, _) = turn(&mut claude).await;
+    claude.close().await;
+    assert!(
+        said.contains(&format!(
+            "got: <sequence>
+{role}
+</sequence>
+first ask"
+        )),
+        "{said}"
+    );
+    assert!(!said.contains(HARNESS_TOOLS_NOTE), "{said}");
+    assert_eq!(
+        seq_mcp::instructions().matches(HARNESS_TOOLS_NOTE).count(),
+        1,
+        "Claude reads the note in the MCP instructions"
+    );
+    let dir = scratch("note-codex");
+    let mut codex = seq_providers::open(isolated(codex_spec(&dir, "t1-codex-note")))
+        .await
+        .unwrap();
+    codex
+        .prompt(&turn_prompt("codex", false, Some(&role), "first ask"))
+        .await
+        .unwrap();
+    let (first, _) = turn(&mut codex).await;
+    codex.close().await;
+    assert!(first.contains("first ask"), "{first}");
+    assert!(!first.contains(HARNESS_TOOLS_NOTE), "{first}");
+    for agent in ["claude", "codex", "gemini"] {
+        assert_eq!(
+            turn_prompt(agent, false, None, "x"),
+            "x",
+            "{agent}: a turn prompt with no role brief is the message"
+        );
+    }
+}
+
+/// The tool names an environment notice gives: its guide lines ("- artifact: ...") and its "Also:" list, read from
+/// the tools block alone (the card after it has "- place:" lines of its own).
+fn notice_names(notice: &str) -> Vec<String> {
+    let from = notice.find("You are ").unwrap();
+    let to = notice
+        .find(sequence_core::whereami::RULES)
+        .expect("the rules follow the notice");
+    let mut names: Vec<String> = vec![];
+    for line in notice[from..to].lines() {
+        if let Some(rest) = line.strip_prefix("- ") {
+            names.push(rest.split(':').next().unwrap().to_string());
+        } else if let Some(rest) = line.strip_prefix("Also: ") {
+            names.extend(rest.trim_end_matches('.').split(", ").map(String::from));
+        }
+    }
+    names.sort();
+    names
+}
+
+/// A Pilot did not know where it was or how to show a page, so it wrote a file with a shell and said
+/// the chat has no control to open it. Every driver is now told once per session, in its own channel, who it is, where,
+/// and the harness tools by when to use them, built from the tools the run lists (Claude reads the same text in the
+/// `seq` server's instructions: `crates/seq-mcp/tests/harness.rs`).
+#[tokio::test]
+async fn the_environment_notice_reaches_codex_and_acp_in_their_own_channel_and_names_what_the_harness_serves(
+) {
+    use sequence_core::context::{brief_in, Setting, HARNESS_TOOLS_NOTE};
+    let dir = scratch("notice-env");
+    let store = Store::memory_db().unwrap();
+    let thread = store
+        .create_thread_as(
+            "Tree drawing",
+            "codex",
+            None,
+            "project",
+            Some(&dir.to_string_lossy()),
+        )
+        .unwrap();
+    let scope = sequence_core::threadtools::Scope {
+        thread_id: thread,
+        pilot: "Iris".into(),
+        read_only: false,
+        on_its_own: false,
+    };
+    let caps = seq_mcp::Caps {
+        worktree: true,
+        ..Default::default()
+    };
+    let notice = seq_mcp::environment_text(&store, &scope, caps, 0, Some(false));
+    let served = seq_mcp::served_names(0, seq_mcp::DEFAULT_MAX_DEPTH, caps, Some(false));
+    assert_eq!(notice_names(&notice), served, "{notice}");
+    for tool in [
+        "artifact",
+        "delegate",
+        "thread_child",
+        "approval_ask",
+        "show",
+    ] {
+        assert!(served.contains(&tool.to_string()), "{tool} is served");
+    }
+    assert!(notice.starts_with(HARNESS_TOOLS_NOTE), "{notice}");
+    assert!(
+        notice.contains("You are Iris, the agent of a coding thread in Sequence Nova"),
+        "{notice}"
+    );
+    assert!(
+        notice.contains(&dir.to_string_lossy().to_string()),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("open true shows it beside this chat"),
+        "{notice}"
+    );
+    let role = brief_in(Setting::Session, None);
+    // Codex: its own developer message, on thread/start; the first prompt carries no note.
+    let capture = dir.join("start.json");
+    let mut spec = codex_spec(&dir, "t9-codex-notice");
+    spec.account.env = vec![(
+        "FAKE_CODEX_START".into(),
+        capture.to_string_lossy().into_owned(),
+    )]
+    .into();
+    spec.instructions = Some(notice.clone());
+    let mut codex = seq_providers::open(isolated(spec)).await.unwrap();
+    let prompt = turn_prompt("codex", false, Some(&role), "first ask");
+    codex.prompt(&prompt).await.unwrap();
+    let (said, _) = turn(&mut codex).await;
+    codex.close().await;
+    let got: Value = crate::json_from_str(&std::fs::read_to_string(&capture).unwrap()).unwrap();
+    assert_eq!(got["developerInstructions"], json!(notice));
+    assert!(!said.contains(HARNESS_TOOLS_NOTE), "{said}");
+    // An ACP agent has no system field: the first prompt of its session carries it, the next prompts do not.
+    let mut spec = SessionSpec::new(
+        fake_bin("fake-acp"),
+        AccountEnv {
+            provider: "gemini".into(),
+            ..AccountEnv::default()
+        },
+    );
+    let acp_notice = seq_mcp::environment_notice(&store, &scope, caps, 0, Some(false));
+    spec.instructions = Some(acp_notice.clone());
+    let block = seq_mcp::thread::scope_block(&store, &scope, true).unwrap();
+    spec.where_block = Some(std::sync::Arc::new(move || Some(block.clone())));
+    let mut acp = seq_providers::open(isolated(spec)).await.unwrap();
+    acp.prompt(&turn_prompt("gemini", false, Some(&role), "first ask"))
+        .await
+        .unwrap();
+    let (first, _) = turn(&mut acp).await;
+    acp.prompt(&turn_prompt("gemini", true, Some(&role), "second ask"))
+        .await
+        .unwrap();
+    let (second, _) = turn(&mut acp).await;
+    acp.close().await;
+    assert_eq!(first.matches(&acp_notice).count(), 1, "{first}");
+    assert!(
+        first.find(&acp_notice).unwrap() < first.find(sequence_core::whereami::RULES).unwrap(),
+        "stable text first: {first}"
+    );
+    assert_eq!(
+        first.matches(sequence_core::whereami::RULES).count(),
+        1,
+        "{first}"
+    );
+    assert!(
+        second.contains("second ask")
+            && !second.contains(&acp_notice)
+            && !second.contains(sequence_core::whereami::RULES),
+        "{second}"
+    );
+    // A run at the depth cap is not told of tools it lacks; a read-only run has no writes.
+    let leaf = seq_mcp::environment_text(
+        &store,
+        &scope,
+        caps,
+        seq_mcp::DEFAULT_MAX_DEPTH,
+        Some(false),
+    );
+    assert!(
+        !notice_names(&leaf).iter().any(|n| n == "delegate"),
+        "{leaf}"
+    );
+    let ro = sequence_core::threadtools::Scope {
+        read_only: true,
+        ..scope
+    };
+    let ro_text = seq_mcp::environment_text(&store, &ro, caps, 0, Some(true));
+    assert!(!ro_text.contains("- approval_ask"), "{ro_text}");
+}
+
+/// W6 in the app shell: an ACP chat's first prompt puts the stable environment notice before the rules and card;
+/// the same warm session gets a changed card alone, so the cached stable text is never repeated.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_acp_chat_gets_the_notice_once_and_a_changed_card_without_the_rules() {
+    use sequence_core::context::HARNESS_TOOLS_NOTE;
+    use sequence_core::whereami::RULES;
+    let dir = scratch("acp-card");
+    let acp = fake_bin("fake-acp");
+    let app = live_app(&dir, vec![("gemini", acp.clone())]);
+    let live = &app.live;
+    let thread = thread_of(live, "gemini");
+    let first = chat_turn(live, thread, "gemini", &acp, "first ask", vec![]).await;
+    assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
+    let note = first
+        .text
+        .find(HARNESS_TOOLS_NOTE)
+        .unwrap_or_else(|| panic!("the first prompt carries the tools note: {}", first.text));
+    let who = first
+        .text
+        .find("You are gemini")
+        .unwrap_or_else(|| panic!("the first prompt carries who the agent is: {}", first.text));
+    let rules = first
+        .text
+        .find(RULES)
+        .unwrap_or_else(|| panic!("the first prompt carries the rules: {}", first.text));
+    assert!(
+        note < who && who < rules,
+        "stable text first: {}",
+        first.text
+    );
+    assert_eq!(
+        first.text.matches("How work shows here:").count(),
+        1,
+        "{}",
+        first.text
+    );
+    assert_eq!(
+        first.text.matches("Where you are:").count(),
+        1,
+        "{}",
+        first.text
+    );
+    live.store
+        .lock()
+        .unwrap()
+        .create_thread_as("Side card", "codex", Some(thread), "chat", None)
+        .unwrap();
+    let second = chat_turn(live, thread, "gemini", &acp, "second ask", vec![]).await;
+    assert_eq!(second.outcome, fo::Outcome::Finished, "{}", second.text);
+    assert!(second.warm, "the second turn took the warm session");
+    assert!(
+        second.text.contains("Side card"),
+        "the changed card reaches the same session: {}",
+        second.text
+    );
+    assert!(
+        !second.text.contains("How work shows here:") && !second.text.contains(HARNESS_TOOLS_NOTE),
+        "the stable text is not repeated: {}",
+        second.text
+    );
+    live.close_sessions();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An ACP agent's context reaches its thread: a Gemini chat turn whose agent reports 41,000 of 200,000 tokens in
+/// context leaves the thread's context at that, which the card and Details read. Control: an agent that reports
+/// none leaves none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_acp_agents_reported_context_is_its_threads() {
+    for (tag, usage, want) in [
+        ("acp-context", Some("41000/200000"), Some((41_000, 200_000))),
+        ("acp-no-context", None, None),
+    ] {
+        let dir = scratch(tag);
+        let env: Vec<(&str, String)> = usage
+            .map(|u| ("FAKE_ACP_USAGE", u.to_string()))
+            .into_iter()
+            .collect();
+        let acp = fake_with_env(&dir, "fake-acp", &env);
+        let app = live_app(&dir, vec![("gemini", acp.clone())]);
+        let live = &app.live;
+        let thread = thread_of(live, "gemini");
+        let t = chat_turn(live, thread, "gemini", &acp, "hello", vec![]).await;
+        assert_eq!(t.outcome, fo::Outcome::Finished, "{}", t.text);
+        assert_eq!(
+            live.store.lock().unwrap().thread_context(thread),
+            want,
+            "{usage:?}"
+        );
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn an_acp_agent_starts_with_its_acp_switch_before_the_model_flags() {
+    let model = vec!["--model".to_string(), "fast-1".to_string()];
+    assert_eq!(
+        agent_args("gemini", model.clone()),
+        ["--experimental-acp", "--model", "fast-1"]
+    );
+    assert_eq!(agent_args("opencode", vec![]), ["acp"]);
+    // Claude and Codex add their own transport flags in their drivers.
+    assert_eq!(agent_args("codex", model.clone()), model);
+}
+
+/// Wave 6: a lead asked for Claude Haiku 5.5 and the side thread ran Sonnet. `delegate` now starts the child CLI
+/// with the flags for what was asked, as `Live::open_in` builds its spec; the fake Claude's init line names the
+/// `--model` it got. The header's label and the marker a reopened thread reads come from the same run.
+/// Native continuation: a finished turn keeps its vendor session for this agent, account and folder; a failed turn drops it.
+#[test]
+fn a_child_that_failed_hit_a_limit_or_was_stopped_never_reads_as_done() {
+    use fo::Outcome::*;
+    assert_eq!(
+        task_result("codex", &Finished, "found X".into(), false),
+        (TaskStatus::Done, "found X".into())
+    );
+    // Changed contract (lane K2): a stop reaches the lead as `stopped`, saying who stopped it, never `failed`.
+    for (o, by_lead, status, want) in [
+        (
+            Failed("crashed".into()),
+            false,
+            TaskStatus::Failed,
+            "It failed: crashed",
+        ),
+        (
+            Limit("usage limit".into()),
+            false,
+            TaskStatus::Failed,
+            "usage limit and stopped",
+        ),
+        (
+            Stopped,
+            false,
+            TaskStatus::Stopped,
+            "The person stopped it before it finished.",
+        ),
+        (
+            Stopped,
+            true,
+            TaskStatus::Stopped,
+            "You stopped it before it finished.",
+        ),
+    ] {
+        let (st, text) = task_result("codex", &o, String::new(), by_lead);
+        assert_eq!(st, status, "{o:?}");
+        assert!(text.contains(want), "{text}");
+        if status == TaskStatus::Stopped {
+            assert!(!text.contains("failed"), "{text}");
+        }
+        let (_, with) = task_result("codex", &o, "partial".into(), by_lead);
+        assert!(with.starts_with("partial") && with.contains(want));
+    }
+}
+
+/// A side thread the person stopped (`v2_stop_subagent`, `v2_stop_thread`) read "Run failed": its turn's end stored
+/// `failed`. It is stored `stopped` now, its own status, and its lead's `await` hears `stopped` (lane K2), never
+/// done or failed; a crash stays `failed`.
+#[tokio::test]
+async fn a_stopped_side_thread_is_stored_stopped_not_failed() {
+    let dir = scratch("child-stopped");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let (lead, kids) = {
+        let s = live.store.lock().unwrap();
+        let lead = s.create_thread("lead", "claude", None).unwrap();
+        let kids: Vec<i64> = (0..3)
+            .map(|i| {
+                let k = s
+                    .create_thread_as(&format!("side {i}"), "claude", Some(lead), "chat", None)
+                    .unwrap();
+                s.set_status(k, "running").unwrap();
+                k
+            })
+            .collect();
+        (lead, kids)
+    };
+    for (tid, status, outcome, stored, heard) in [
+        (
+            kids[0],
+            None,
+            fo::Outcome::Stopped,
+            "stopped",
+            TaskStatus::Stopped,
+        ),
+        (
+            kids[1],
+            None,
+            fo::Outcome::Failed("crashed".into()),
+            "failed",
+            TaskStatus::Failed,
+        ),
+        (
+            kids[2],
+            Some(TaskStatus::Stopped),
+            fo::Outcome::Stopped,
+            "stopped",
+            TaskStatus::Stopped,
+        ),
+    ] {
+        let (st, text) = task_result("claude", &outcome, String::new(), false);
+        let st = status.unwrap_or(st);
+        let (tx, rx) = watch::channel(TaskResult::new("t", TaskStatus::Running, ""));
+        live.finish_child(
+            tid,
+            lead,
+            "claude",
+            "side",
+            &text,
+            None,
+            st,
+            child_end(st, &outcome),
+            None,
+            "t",
+            &tx,
+            None,
+        );
+        let row = live.store.lock().unwrap().thread(tid).unwrap().unwrap();
+        assert_eq!(row.status, stored, "{outcome:?}");
+        assert_eq!(rx.borrow().status, heard, "{outcome:?}");
+    }
+    assert_eq!(
+        child_end(TaskStatus::Done, &fo::Outcome::Finished),
+        ThreadStatus::Done
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A side thread on a signed-out Codex handed its lead the provider's raw error, and the lead
+/// printed it in the chat (a URL, a header name, a ray id, a request id). The lead is told what a person is told.
+#[test]
+fn a_signed_out_child_tells_its_lead_in_plain_words() {
+    let raw = "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: 9a1b2c3d4e5f-EWR, request id: req_0123456789abcdef";
+    for (agent, name) in [
+        ("codex", "Codex"),
+        ("claude", "Claude"),
+        ("gemini", "Gemini CLI"),
+    ] {
+        let (st, text) = task_result(
+            agent,
+            &fo::Outcome::Failed(raw.into()),
+            String::new(),
+            false,
+        );
+        assert_eq!(st, TaskStatus::Failed);
+        assert_eq!(
+            text,
+            format!("It failed: {name} is signed out. Connect it in Settings.")
+        );
+    }
+    // Control: a failure that is no sign-in keeps its reason.
+    let (_, text) = task_result(
+        "codex",
+        &fo::Outcome::Failed("crashed".into()),
+        String::new(),
+        false,
+    );
+    assert_eq!(text, "It failed: crashed");
+}
+
+#[tokio::test]
+async fn a_finished_turn_keeps_its_session_and_a_failed_one_drops_it() {
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("t", "claude", None)
+        .unwrap();
+    let run = |events: Vec<AgentEvent>| {
+        let store = store.clone();
+        async move {
+            let (tx, rx) = mpsc::channel(8);
+            for e in events {
+                tx.send(e).await.unwrap();
+            }
+            drop(tx);
+            pump_events_hiding(
+                store,
+                None,
+                thread,
+                "codex".into(),
+                "acc".into(),
+                |_| "acc".into(),
+                rx,
+                |_| true,
+                crate::peers::sanitize::Hide::default(),
+                Some(ResumeContext {
+                    agent: "codex".into(),
+                    account_id: "acc".into(),
+                    cwd: "/p".into(),
+                    config_id: "cfg".into(),
+                }),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let session = AgentEvent::Session {
+        session_id: "sid-9".into(),
+        model: "m".into(),
+    };
+    run(vec![
+        session.clone(),
+        AgentEvent::Done {
+            summary: String::new(),
+        },
+        AgentEvent::Exit {
+            code: Some(0),
+            duration_ms: 1,
+            stderr_tail: String::new(),
+            termination: None,
+        },
+    ])
+    .await;
+    let got = |s: &Arc<Mutex<Store>>| {
+        s.lock()
+            .unwrap()
+            .resume_for(thread, "codex", "acc", "/p", "cfg")
+            .unwrap()
+    };
+    assert_eq!(got(&store).as_deref(), Some("sid-9"));
+    store.lock().unwrap().clear_resume(thread).unwrap();
+    run(vec![
+        session.clone(),
+        AgentEvent::Done {
+            summary: String::new(),
+        },
+    ])
+    .await;
+    assert_eq!(
+        got(&store),
+        None,
+        "Done without a successful Exit is not durable completion"
+    );
+    run(vec![
+        session.clone(),
+        AgentEvent::Done {
+            summary: String::new(),
+        },
+        AgentEvent::Error {
+            message: "late failure".into(),
+        },
+    ])
+    .await;
+    assert_eq!(
+        got(&store),
+        None,
+        "a later error must cancel a Done candidate"
+    );
+    run(vec![
+        session.clone(),
+        AgentEvent::Done {
+            summary: String::new(),
+        },
+        AgentEvent::Exit {
+            code: Some(7),
+            duration_ms: 1,
+            stderr_tail: String::new(),
+            termination: None,
+        },
+    ])
+    .await;
+    assert_eq!(
+        got(&store),
+        None,
+        "a failed final exit must not keep a session"
+    );
+    run(vec![AgentEvent::Error {
+        message: "gone".into(),
+    }])
+    .await;
+    assert_eq!(got(&store), None);
+}
+
+#[tokio::test]
+async fn failed_resume_record_write_overrides_an_earlier_done_event() {
+    let dir = scratch("resume-write-failure");
+    let db = dir.join("sequence.db");
+    let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("t", "codex", None)
+        .unwrap();
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    raw.execute_batch("CREATE TRIGGER no_resume BEFORE INSERT ON app_kv WHEN NEW.key LIKE 'resume.%' BEGIN SELECT RAISE(ABORT, 'disk is full'); END;")
+        .unwrap();
+    let (tx, rx) = mpsc::channel(8);
+    for event in [
+        AgentEvent::Session {
+            session_id: "sid-1".into(),
+            model: "m".into(),
+        },
+        AgentEvent::Done {
+            summary: String::new(),
+        },
+        AgentEvent::Exit {
+            code: Some(0),
+            duration_ms: 1,
+            stderr_tail: String::new(),
+            termination: None,
+        },
+    ] {
+        tx.send(event).await.unwrap();
+    }
+    drop(tx);
+    let result = pump_events_hiding(
+        store.clone(),
+        None,
+        thread,
+        "codex".into(),
+        "acc".into(),
+        |_| "acc".into(),
+        rx,
+        |_| true,
+        crate::peers::sanitize::Hide::default(),
+        Some(ResumeContext {
+            agent: "codex".into(),
+            account_id: "acc".into(),
+            cwd: "/p".into(),
+            config_id: "cfg".into(),
+        }),
+    )
+    .await;
+    assert!(result.is_err_and(|e| e.contains("disk is full")));
+    assert_eq!(
+        store
+            .lock()
+            .unwrap()
+            .resume_for(thread, "codex", "acc", "/p", "cfg")
+            .unwrap(),
+        None
+    );
+    drop(raw);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -68,10 +68,8 @@ export function plan({ root, worktrees, isMerged, isBase, now = Date.now(), days
     cands.push({ dir: p, name: n, owners, rootDir: true, wave: w, hash });
   }
   for (const t of worktrees) {
-    for (const sub of ["target", path.join("native", "target")]) {
-      const p = path.join(t.path, sub);
-      if (existsDir(p)) cands.push({ dir: p, name: `${path.basename(t.path)}/${sub.replaceAll("\\", "/")}`, owners: [t], rootDir: false });
-    }
+    const p = path.join(t.path, "target");
+    if (existsDir(p)) cands.push({ dir: p, name: `${path.basename(t.path)}/target`, owners: [t], rootDir: false });
   }
   const out = [];
   for (const c of cands) {

@@ -55,6 +55,26 @@ fn a_thread_a_closed_app_left_running_ends_failed_with_the_reason() {
 }
 
 #[test]
+fn a_restart_offers_the_error_and_exit_before_another_turn_wakes_sync() {
+    let s = Store::memory_db().unwrap();
+    let run = thread(&s, "running");
+    s.add_message(run, "user", "text", "check").unwrap();
+    let device = s.mem_device().unwrap();
+    let before = s.mem_vector().unwrap()[&device];
+    assert_eq!(s.settle_orphans(NOTE).unwrap(), 1);
+    // A peer requests the tail only if this first vector advanced.
+    let offered = s.mem_vector().unwrap()[&device];
+    assert!(
+        offered >= before + 2,
+        "both terminal messages must already be on the chain"
+    );
+    let tail = s.mem_ops_since(&device, before).unwrap();
+    assert_eq!(tail.iter().filter(|op| op.kind == "msg").count(), 2);
+    assert_eq!(s.settle_orphans(NOTE).unwrap(), 0);
+    assert_eq!(s.mem_vector().unwrap()[&device], offered);
+}
+
+#[test]
 fn queued_and_waiting_threads_with_no_open_question_end_too() {
     let s = Store::memory_db().unwrap();
     let queued = thread(&s, "queued");

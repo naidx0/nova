@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use ThreadStatus::*;
 
 /// The values `threads.status` can hold (`crates/core/src/threadstatus.rs` keeps them).
-const THREAD_VALUES: [&str; 6] = ["idle", "queued", "running", "waiting", "done", "failed"];
+const THREAD_VALUES: [&str; 7] = [
+    "idle", "queued", "running", "waiting", "done", "failed", "stopped",
+];
 /// Only these two belong to a thread alone; "queued"/"running"/"done"/"failed" are also run and routine states,
 /// so a compare against one of them counts only when the receiver names a thread.
 const THREAD_ONLY: [&str; 2] = ["idle", "waiting"];
@@ -260,6 +262,8 @@ fn the_scan_catches_planted_lines_and_leaves_other_machines_alone() {
         r#"let busy = matches!(t.status.as_str(), "running" | "waiting");"#,
         r#"tx.execute("UPDATE threads SET status='done' WHERE id=?1", [id])?;"#,
         r#"t.status = "failed";"#,
+        // Changed contract (lane G): "stopped" is a thread status now, so comparing a thread to it is caught too.
+        r#"t.status != "stopped""#,
     ] {
         assert!(misuse(bad).is_some(), "not caught: {bad}");
     }
@@ -271,7 +275,7 @@ fn the_scan_catches_planted_lines_and_leaves_other_machines_alone() {
         run.status == \"queued\"\n\
         b.status == \"connected\"\n\
         *status == \"failed\"\n\
-        t.status == \"stopped\"\n\
+        t.status == \"paused\"\n\
         #[cfg(test)]\nmod tests { fn f() { assert!(t.status == \"done\"); } }";
     let flagged: Vec<String> = code_regions(ok)
         .lines()
@@ -288,6 +292,7 @@ fn drive(store: &Store, t: i64, to: ThreadStatus, at: i64) {
         Waiting => vec![Running, Waiting],
         Done => vec![Running, Done],
         Failed => vec![Running, Failed],
+        Stopped => vec![Running, Stopped],
     };
     for hop in path {
         store.set_thread_status(t, hop, at).unwrap();
@@ -297,7 +302,7 @@ fn drive(store: &Store, t: i64, to: ThreadStatus, at: i64) {
 #[test]
 fn every_legal_move_goes_through_the_setter() {
     let store = Store::memory_db().unwrap();
-    let states = [Idle, Queued, Running, Waiting, Done, Failed];
+    let states = [Idle, Queued, Running, Waiting, Done, Failed, Stopped];
     for from in states {
         for to in states {
             if from != to && !status_move(from, to) {

@@ -176,14 +176,17 @@ fn no_check_mark_or_emoji_glyphs_in_ui_or_shell_source() {
     // The old shell's UI source is gone (issue #230). Scenes fixture chat content legitimately
     // carries emoji, so the scan covers the shell entry and the kit's chrome source only,
     // skipping per-file test modules.
-    let all: Vec<(PathBuf, String)> = tree(&["native/app/src", "native/kit/src"], &["rs"])
-        .into_iter()
-        .filter(|(p, _)| p.file_name() != Some(std::ffi::OsStr::new("tests.rs")))
-        .map(|(p, s)| {
-            let prod = s.split("#[cfg(test)]").next().unwrap_or(&s).to_string();
-            (p, prod)
-        })
-        .collect();
+    let all: Vec<(PathBuf, String)> = tree(
+        &["desktop/src", "crates/seq-bridge/src"],
+        &["rs", "tsx", "ts"],
+    )
+    .into_iter()
+    .filter(|(p, _)| p.file_name() != Some(std::ffi::OsStr::new("tests.rs")))
+    .map(|(p, s)| {
+        let prod = s.split("#[cfg(test)]").next().unwrap_or(&s).to_string();
+        (p, prod)
+    })
+    .collect();
     assert!(all.len() > 5, "only {} files scanned", all.len());
     let bad: Vec<String> = all
         .iter()

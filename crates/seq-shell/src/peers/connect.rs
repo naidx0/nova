@@ -1,0 +1,485 @@
+//! Connect runs inside the sealed env channel. Both ends additionally require a current account admission.
+use super::commands::Peers;
+use crate::{e, Api, R};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use seq_peer::{
+    id::{sha256_hex, KeyId},
+    tunnel::{LoopbackGuard, MAX_ACTIVE_TUNNELS, MAX_TUNNEL_CHUNK},
+};
+use sequence_core::{sync::Mutex, AgentEvent, Store};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{ErrorKind, Read, Write},
+    net::{TcpListener, TcpStream},
+    time::{Duration, Instant},
+};
+
+const IDLE: Duration = Duration::from_secs(300);
+/// How long a preview stream waits on the browser before it asks the other computer again: `FAST` while bytes
+/// move, five times longer each quiet round up to `SLOW`, so an idle stream costs about one call a second.
+const FAST: Duration = Duration::from_millis(10);
+const SLOW: Duration = Duration::from_secs(1);
+/// How long the preview list read from the store answers a stream that asks for a port on it: a page opens several
+/// streams at once, and each scan reads every thread under the chat writer. A port not on it is always read again.
+const PREVIEWS_FRESH: Duration = Duration::from_secs(5);
+const PART: usize = 128 * 1024;
+const MAX_PARTS: usize = 64;
+
+#[derive(Default)]
+pub(crate) struct Connect {
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    active: Vec<KeyId>,
+    sockets: HashMap<(KeyId, u32), (TcpStream, Instant)>,
+    listeners: HashMap<(KeyId, u16), u16>,
+    /// One per snapshot in flight, so a computer can hand off two threads at once.
+    uploads: HashMap<(KeyId, String), (Vec<u8>, Instant)>,
+    /// Preview stream round trips answered: what an idle stream costs the relay.
+    io: u64,
+    /// [`previews`] when it was last read.
+    previews: Option<(Instant, Vec<u16>)>,
+}
+
+impl State {
+    fn retain(&mut self) {
+        self.listeners.retain(|(k, _), _| self.active.contains(k));
+        self.sockets
+            .retain(|(k, _), (_, at)| self.active.contains(k) && at.elapsed() < IDLE);
+        self.uploads
+            .retain(|(k, _), (_, at)| self.active.contains(k) && at.elapsed() < IDLE);
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Thread {
+    source: i64,
+    title: String,
+    agent: String,
+    lines: Vec<(String, String)>,
+}
+
+/// The loopback ports this computer announced as previews: the dev servers its threads' `App:` lines named. They
+/// are all an admitted computer may reach on this one.
+fn previews(store: &Store) -> R<Vec<u16>> {
+    Ok((store.threads().map_err(e)?.iter())
+        .filter_map(|t| crate::live::thread_app_url(store, t.id))
+        .filter_map(|url| loopback_port(&url))
+        .collect())
+}
+
+/// The port of an `http(s)://localhost:<port>` or `127.0.0.1:<port>` URL.
+fn loopback_port(url: &str) -> Option<u16> {
+    let url = url.trim().to_ascii_lowercase();
+    let rest = (url.strip_prefix("http://")).or_else(|| url.strip_prefix("https://"))?;
+    let (host, port) = rest.split(['/', '?', '#']).next()?.rsplit_once(':')?;
+    matches!(host, "localhost" | "127.0.0.1").then(|| port.parse().ok())?
+}
+
+fn accept(store: &Store, from: KeyId, hash: &str, bytes: &[u8]) -> R<Value> {
+    if sha256_hex(&[bytes]) != hash {
+        return Err("Invalid handoff digest".into());
+    }
+    let t: Thread = crate::json_from_slice(bytes).map_err(e)?;
+    if t.lines.len() > 10000
+        || t.lines
+            .iter()
+            .any(|(role, _)| !matches!(role.as_str(), "user" | "assistant" | "agent"))
+    {
+        return Err("Invalid thread transcript".into());
+    }
+    let marker = format!("connect.handoff.{}.{hash}", from.to_hex());
+    if let Some(id) = store.kv(&marker).map_err(e)? {
+        return Ok(json!({"thread":id}));
+    }
+    let id = store.create_thread(&t.title, &t.agent, None).map_err(e)?;
+    let save = || -> R<()> {
+        for (role, body) in t.lines {
+            if role == "agent" {
+                store.add_text_events(id, &[body]).map_err(e)?;
+            } else {
+                store.add_message(id, &role, "text", &body).map_err(e)?;
+            }
+        }
+        store.set_kv(&marker, &id.to_string()).map_err(e)
+    };
+    if let Err(why) = save() {
+        let _ = store.discard_thread(id);
+        return Err(why);
+    }
+    Ok(json!({"thread":id.to_string()}))
+}
+
+impl Connect {
+    pub(crate) fn update(&self, keys: &[KeyId]) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.active = keys.to_vec();
+        state.retain();
+    }
+
+    pub(crate) fn remove(&self, key: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.active.retain(|k| k.to_hex() != key);
+        state.retain();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn io_answered(&self) -> u64 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).io
+    }
+
+    /// The previews, read again unless a fresh read already lists `port`.
+    fn previews(&self, store: &Mutex<Store>, port: u16) -> R<Vec<u16>> {
+        if let Some((at, ports)) = &self.state.lock().map_err(e)?.previews {
+            if at.elapsed() < PREVIEWS_FRESH && ports.contains(&port) {
+                return Ok(ports.clone());
+            }
+        }
+        let ports = previews(&*store.lock().map_err(e)?)?;
+        self.state.lock().map_err(e)?.previews = Some((Instant::now(), ports.clone()));
+        Ok(ports)
+    }
+
+    fn check(&self, peers: &Peers, key: KeyId) -> R<()> {
+        if !self.state.lock().map_err(e)?.active.contains(&key)
+            || !peers.with_quiet(|m| Ok(m.answering_keys().contains(&key)))?
+        {
+            return Err("Only an admitted computer can use Connect".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn answer(
+        &self,
+        store: &Mutex<Store>,
+        peers: &Peers,
+        from: KeyId,
+        method: &str,
+        args: &Value,
+    ) -> R<Value> {
+        self.check(peers, from)?;
+        if method == "connect.info" {
+            let providers = peers
+                .with_quiet(|m| Ok(m.dev.agents.iter().map(|a| a.2.clone()).collect::<Vec<_>>()))?;
+            return Ok(json!({"os":std::env::consts::OS,"providers":providers}));
+        }
+        // Read before taking the Connect state, as `connect.take` writes after leaving it.
+        let target = match method {
+            "connect.open" | "connect.preview" => {
+                let port = serde_json::from_value(args["port"].clone()).map_err(e)?;
+                let allowed = self.previews(store, port)?;
+                Some(
+                    LoopbackGuard::with_allowed_ports(from, allowed)
+                        .validate_port(port)
+                        .map_err(|_| {
+                            format!("Port {port} is not a preview on this computer: only a dev server one of its threads announced can be opened from another computer")
+                        })?,
+                )
+            }
+            _ => None,
+        };
+        let mut state = self.state.lock().map_err(e)?;
+        state.retain();
+        if !state.active.contains(&from) {
+            return Err("Admission ended".into());
+        }
+        if method == "connect.take" {
+            let hash = args["hash"].as_str().ok_or("Missing digest")?;
+            let offset = args["offset"].as_u64().ok_or("Missing offset")?;
+            let part = STANDARD
+                .decode(args["bytes"].as_str().ok_or("Missing bytes")?)
+                .map_err(e)?;
+            if hash.len() != 64
+                || part.len() > PART
+                || part.is_empty()
+                || offset >= (PART * MAX_PARTS) as u64
+            {
+                return Err("Invalid handoff part".into());
+            }
+            let upload = (from, hash.to_string());
+            if offset == 0 {
+                if state.uploads.len() >= 4 && !state.uploads.contains_key(&upload) {
+                    return Err("Too many handoffs".into());
+                }
+                state
+                    .uploads
+                    .insert(upload.clone(), (vec![], Instant::now()));
+            }
+            let (data, at) = state.uploads.get_mut(&upload).ok_or("Unknown handoff")?;
+            if data.len() as u64 != offset || data.len() + part.len() > PART * MAX_PARTS {
+                return Err("Invalid handoff sequence".into());
+            }
+            data.extend(part);
+            *at = Instant::now();
+            if args["last"] != true {
+                return Ok(Value::Null);
+            }
+            let (data, _) = state.uploads.remove(&upload).ok_or("Missing handoff")?;
+            drop(state);
+            let db = store.lock().map_err(e)?;
+            self.check(peers, from)?;
+            return accept(&db, from, hash, &data);
+        }
+        let stream = || -> R<(KeyId, u32)> {
+            Ok((from, serde_json::from_value(args["id"].clone()).map_err(e)?))
+        };
+        match (method, target) {
+            ("connect.preview", Some(_)) => Ok(Value::Null),
+            ("connect.open", Some(target)) => {
+                if state.sockets.len() >= MAX_ACTIVE_TUNNELS {
+                    return Err("Too many preview streams".into());
+                }
+                let id = getrandom::u32().map_err(e)?;
+                if state.sockets.contains_key(&(from, id)) {
+                    return Err("Duplicate preview stream".into());
+                }
+                let tcp =
+                    TcpStream::connect_timeout(&target, Duration::from_millis(500)).map_err(e)?;
+                tcp.set_nonblocking(true).map_err(e)?;
+                state.sockets.insert((from, id), (tcp, Instant::now()));
+                Ok(json!(id))
+            }
+            ("connect.close", _) => {
+                state.sockets.remove(&stream()?);
+                Ok(Value::Null)
+            }
+            ("connect.io", _) => {
+                state.io += 1;
+                let (tcp, at) = state
+                    .sockets
+                    .get_mut(&stream()?)
+                    .ok_or("Preview stream closed")?;
+                let data = STANDARD
+                    .decode(args["bytes"].as_str().ok_or("Missing bytes")?)
+                    .map_err(e)?;
+                if data.len() > MAX_TUNNEL_CHUNK {
+                    return Err("Preview chunk too large".into());
+                }
+                let written = match tcp.write(&data) {
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => 0,
+                    result => result.map_err(e)?,
+                };
+                let mut bytes = vec![0; MAX_TUNNEL_CHUNK];
+                let (n, closed) = match tcp.read(&mut bytes) {
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => (0, false),
+                    Ok(n) => (n, n == 0),
+                    Err(why) => return Err(e(why)),
+                };
+                if n + written > 0 {
+                    *at = Instant::now()
+                }
+                Ok(json!({"written":written,"bytes":STANDARD.encode(&bytes[..n]),"closed":closed}))
+            }
+            _ => Err("Unknown Connect method".into()),
+        }
+    }
+}
+
+fn ask(peers: &Peers, key: KeyId, method: &str, args: Value) -> R<Value> {
+    peers.connect.check(peers, key)?;
+    peers
+        .env()
+        .ok_or(super::env::NOT_READY)?
+        .call(key, method, args, seq_peer::env::TIMEOUT)
+        .map_err(|r| r.message)
+}
+
+pub fn info(api: &Api, key: KeyId) -> R<Value> {
+    let peers = api.peers()?;
+    peers.connect.check(&peers, key)?;
+    let start = Instant::now();
+    let mut v = peers
+        .env()
+        .ok_or(super::env::NOT_READY)?
+        .call(key, "connect.info", json!({}), Duration::from_secs(2))
+        .map_err(|r| r.message)?;
+    if !v.is_object() {
+        return Err("Invalid computer information".into());
+    }
+    v["rtt_ms"] = json!(start.elapsed().as_millis());
+    Ok(v)
+}
+
+pub fn handoff(api: &Api, key: &str, thread: i64) -> R<Value> {
+    let key = KeyId::from_hex(key).ok_or("Invalid computer key")?;
+    let peers = api.peers()?;
+    peers.connect.check(&peers, key)?;
+    let data = {
+        let db = api.store.lock().map_err(e)?;
+        let t = db.thread(thread).map_err(e)?.ok_or("Unknown thread")?;
+        let hide = super::sanitize::Hide::for_thread(
+            &db,
+            thread,
+            &api.live.get().ok_or("Missing profile")?.home,
+        );
+        let rows = db.messages(thread, 0, 10001).map_err(e)?;
+        if rows.len() > 10000 {
+            return Err("Thread too large for handoff".into());
+        }
+        // Join deltas before scrubbing so a folder split across two events stays hidden.
+        let mut lines: Vec<(String, String)> = Vec::new();
+        for row in rows.into_iter().filter(|r| r.kind == "text") {
+            match row.role.as_str() {
+                "agent" => {
+                    let AgentEvent::Text { delta } = crate::json_from_str(&row.body).map_err(e)?
+                    else {
+                        return Err("Invalid agent text".into());
+                    };
+                    if let Some((role, body)) = lines.last_mut() {
+                        if role == "agent" {
+                            body.push_str(&delta);
+                            continue;
+                        }
+                    }
+                    lines.push((row.role, delta));
+                }
+                "user" | "assistant" => lines.push((row.role, row.body)),
+                _ => {}
+            }
+        }
+        for (_, body) in &mut lines {
+            *body = hide.scrub(body);
+        }
+        crate::json_to_vec(&Thread {
+            source: thread,
+            title: hide.scrub(&t.title),
+            agent: t.agent,
+            lines,
+        })
+        .map_err(e)?
+    };
+    if data.len() > PART * MAX_PARTS {
+        return Err("Thread too large for handoff".into());
+    }
+    let hash = sha256_hex(&[&data]);
+    let mut reply = Value::Null;
+    for (i, bytes) in data.chunks(PART).enumerate() {
+        reply = ask(
+            &peers,
+            key,
+            "connect.take",
+            json!({"hash":hash,"offset":i*PART,"bytes":STANDARD.encode(bytes),"last":(i+1)*PART>=data.len()}),
+        )?;
+    }
+    reply["thread"]
+        .as_str()
+        .ok_or("Handoff was not acknowledged")?;
+    Ok(reply)
+}
+
+pub fn port_forward(api: &Api, key: &str, port: u16) -> R<String> {
+    let key = KeyId::from_hex(key).ok_or("Invalid machine key")?;
+    LoopbackGuard::new(key).validate_port(port).map_err(e)?;
+    let peers = api.peers()?;
+    // The other computer says why it will not serve a port now, not the browser later.
+    ask(&peers, key, "connect.preview", json!({"port":port}))?;
+    let mut state = peers.connect.state.lock().map_err(e)?;
+    if let Some(local) = state.listeners.get(&(key, port)) {
+        return Ok(format!("http://127.0.0.1:{local}"));
+    }
+    if state.listeners.len() >= MAX_ACTIVE_TUNNELS {
+        return Err("Too many previews".into());
+    }
+    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(e)?;
+    listener.set_nonblocking(true).map_err(e)?;
+    let addr = listener.local_addr().map_err(e)?;
+    let p = peers.clone();
+    state.listeners.insert((key, port), addr.port());
+    drop(state);
+    std::thread::spawn(move || {
+        let mut last = Instant::now();
+        let mut workers = vec![];
+        while last.elapsed() < IDLE && p.connect.check(&p, key).is_ok() {
+            workers.retain(|w: &std::thread::JoinHandle<()>| !w.is_finished());
+            match listener.accept() {
+                Ok((tcp, _)) if workers.len() < MAX_ACTIVE_TUNNELS => {
+                    last = Instant::now();
+                    let p = p.clone();
+                    workers.push(std::thread::spawn(move || {
+                        let _ = forward(&p, key, port, tcp);
+                    }));
+                }
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(30))
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        if let Ok(mut s) = p.connect.state.lock() {
+            if s.listeners.get(&(key, port)) == Some(&addr.port()) {
+                s.listeners.remove(&(key, port));
+            }
+        }
+    });
+    Ok(format!("http://{addr}"))
+}
+
+fn forward(peers: &Peers, key: KeyId, port: u16, mut tcp: TcpStream) -> R<()> {
+    // Accepted from a nonblocking listener, the socket is nonblocking too on Windows, and a read would not wait.
+    tcp.set_nonblocking(false).map_err(e)?;
+    let mut wait = FAST;
+    tcp.set_read_timeout(Some(wait)).map_err(e)?;
+    tcp.set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(e)?;
+    let id = ask(peers, key, "connect.open", json!({"port":port}))?;
+    let mut run = || -> R<()> {
+        let mut buf = vec![0; MAX_TUNNEL_CHUNK];
+        let mut pending = Vec::new();
+        let mut active = Instant::now();
+        while active.elapsed() < IDLE {
+            if pending.is_empty() {
+                // Waits up to `wait` for the browser, and wakes the moment it sends.
+                match tcp.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => pending.extend_from_slice(&buf[..n]),
+                    Err(err)
+                        if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                    Err(why) => return Err(e(why)),
+                }
+            }
+            let reply = ask(
+                peers,
+                key,
+                "connect.io",
+                json!({"id":id,"bytes":STANDARD.encode(&pending)}),
+            )?;
+            let n = serde_json::from_value::<usize>(reply["written"].clone()).map_err(e)?;
+            if n > pending.len() {
+                return Err("Invalid preview acknowledgement".into());
+            }
+            pending.drain(..n);
+            let data = STANDARD
+                .decode(reply["bytes"].as_str().ok_or("Missing preview response")?)
+                .map_err(e)?;
+            if data.len() > MAX_TUNNEL_CHUNK {
+                return Err("Preview response too large".into());
+            }
+            let moved = n + data.len() > 0;
+            if moved {
+                active = Instant::now()
+            }
+            let next = if moved || !pending.is_empty() {
+                FAST
+            } else {
+                (wait * 5).min(SLOW)
+            };
+            if next != wait {
+                wait = next;
+                tcp.set_read_timeout(Some(wait)).map_err(e)?;
+            }
+            tcp.write_all(&data).map_err(e)?;
+            if reply["closed"] == true {
+                break;
+            }
+        }
+        Ok(())
+    };
+    let result = run();
+    let _ = ask(peers, key, "connect.close", json!({"id":id}));
+    result
+}
