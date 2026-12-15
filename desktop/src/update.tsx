@@ -17,6 +17,23 @@ export type Step =
   | { kind: "relaunch" }
   | { kind: "error"; message: string };
 
+/**
+ * Another of the person's computers asked this one to update to `version`. It installs only a release its own signed
+ * check found, checking the feed live first when what it last found is older or nothing.
+ */
+export async function answerFleet(
+  version: string,
+  offer: UpdateOffer | null,
+  refresh: () => Promise<UpdateOffer | null>,
+  install: () => Promise<void>,
+) {
+  let found = offer;
+  if (!found || !atLeast(found.latest, version)) found = await refresh().catch(() => null);
+  if (!found || !atLeast(found.latest, version)) return false;
+  await install();
+  return true;
+}
+
 /** The update this computer may install, its progress, and the install that saves the open thread first. */
 export function useUpdate(resume: () => UpdateResume) {
   const [offer, setOffer] = useState<UpdateOffer | null>(null);
@@ -36,6 +53,12 @@ export function useUpdate(resume: () => UpdateResume) {
   }, [bridge]);
   const current = useRef(offer);
   current.current = offer;
+  // Check now: what the feed says this minute. An offer gone (a release withdrawn) leaves the sheet's last one shown.
+  const refresh = useCallback(async () => {
+    const o = (await bridge?.("refresh")) ?? null;
+    if (o) setOffer(o);
+    return o;
+  }, [bridge]);
   useEffect(() => {
     if (!bridge) return;
     let live = true;
@@ -44,22 +67,15 @@ export function useUpdate(resume: () => UpdateResume) {
       subscribe("update://available", (o) => setOffer(o)),
       subscribe("update://progress", (p) =>
         setStep((s) => (s.kind === "download" ? { kind: "download", done: p.done, total: p.total } : s))),
-      // Another of the person's computers asked this one to update: it installs only the release its own check found.
       window.nova.listen(({ topic, payload }) => {
-        if (topic === "connect://update" && current.current && atLeast(current.current.latest, payload?.version))
-          void install();
+        if (topic === "connect://update" && typeof payload?.version === "string")
+          void answerFleet(payload.version, current.current, refresh, install);
       }),
     ];
     return () => {
       live = false;
       offs.forEach((off) => off());
     };
-  }, [bridge, install]);
-  // Check now: what the feed says this minute. An offer gone (a release withdrawn) leaves the sheet's last one shown.
-  const refresh = useCallback(async () => {
-    const o = await bridge?.("refresh");
-    if (o) setOffer(o);
-    return o ?? null;
-  }, [bridge]);
+  }, [bridge, install, refresh]);
   return { offer, step, install, refresh, clear: () => setStep({ kind: "idle" }) };
 }

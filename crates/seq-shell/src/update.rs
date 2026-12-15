@@ -909,7 +909,21 @@ fn kept(tree: &Path) -> R<()> {
 /// names), by the marker's `key`, for the marker's `version`, and gives the archive's size and sha256.
 /// [`UNVERIFIED`] otherwise.
 fn unpacked_at_start(tree: &Path, version: &str, key: &str, keys: &[&str]) -> R<Payload> {
+    unpack_verified(tree, keys, "start", |r, k| r.version == version && k == key).map(|(p, _)| p)
+}
+
+/// `tree`'s archive unpacked into `<tree>/<name>`, only when one of `keys` signed the manifest beside it, `fits` its
+/// release and signing key, and the archive's size and sha256 are the manifest's. [`UNVERIFIED`] otherwise, with
+/// nothing unpacked left behind.
+fn unpack_verified(
+    tree: &Path,
+    keys: &[&str],
+    name: &str,
+    fits: impl Fn(&Release, &str) -> bool,
+) -> R<(Payload, PathBuf)> {
     let unverified = || UNVERIFIED.to_string();
+    let into = tree.join(name);
+    remove_any(&into);
     let read = |n: &str| std::fs::read(tree.join(n)).map_err(|_| unverified());
     let (manifest, sig) = (read(MANIFEST)?, read(SIGNATURE)?);
     let (r, proof) = verified(&manifest, &sig, platform(), keys)
@@ -917,14 +931,40 @@ fn unpacked_at_start(tree: &Path, version: &str, key: &str, keys: &[&str]) -> R<
         .flatten()
         .ok_or_else(unverified)?;
     let (len, sum) = sha256_file(&tree.join(ARCHIVE)).map_err(|_| unverified())?;
-    if r.version != version || proof.key != key || len != r.size || sum != r.sha256 {
+    if !fits(&r, &proof.key) || len != r.size || sum != r.sha256 {
         return Err(unverified());
     }
-    let into = tree.join("start");
-    remove_any(&into);
     std::fs::create_dir(&into).map_err(crate::e)?;
     unpack(&tree.join(ARCHIVE), &into)?;
-    payload(&into)
+    payload(&into).map(|p| (p, into))
+}
+
+/// What the desktop host swaps in: the tree [`download`] kept for `version` (`updates/<version>/<n>`, real folders,
+/// no link), verified again from its own bytes against [`RELEASE_KEYS`] and unpacked afresh into `<tree>/install`.
+pub fn unpack_kept(data_dir: &Path, tree: &Path, version: &str) -> R<PathBuf> {
+    unpack_kept_with(data_dir, tree, version, RELEASE_KEYS)
+}
+
+fn unpack_kept_with(data_dir: &Path, tree: &Path, version: &str, keys: &[&str]) -> R<PathBuf> {
+    let _lock = update_lock(data_dir)?;
+    let up = updates_dir(data_dir);
+    let name = tree
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let (Ok(v), Ok(n)) = (safe_version(version), safe_version(name)) else {
+        return Err(UNVERIFIED.into());
+    };
+    let expected = up.join(v).join(n);
+    let real = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if tree != expected
+        || ![up.as_path(), &up.join(v), &expected]
+            .iter()
+            .all(|p| real(p))
+    {
+        return Err(UNVERIFIED.into());
+    }
+    unpack_verified(tree, keys, "install", |r, _| r.version == version).map(|(_, into)| into)
 }
 
 /// The first line of a pending file a verifying build wrote: [`apply_pending`] drops one without it.
@@ -1463,6 +1503,17 @@ impl crate::Api {
                 );
             })
             .map(|p| p.to_string_lossy().into_owned())
+        })
+        .await
+        .map_err(crate::e)?
+    }
+
+    /// The release [`download`] kept at `path` for `version`, verified again and unpacked afresh; returns that folder,
+    /// which the desktop host swaps in once the app has quit.
+    pub async fn update_unpack(path: String, version: String) -> R<String> {
+        let data = crate::live::data_dir();
+        crate::rt::spawn_blocking(move || {
+            unpack_kept(&data, Path::new(&path), &version).map(|p| p.to_string_lossy().into_owned())
         })
         .await
         .map_err(crate::e)?
@@ -2163,6 +2214,61 @@ mod tests {
             .open(updates_dir(data).join(".lock"))
             .unwrap();
         f.try_lock().is_ok()
+    }
+
+    /// The desktop host installs from what [`download`] kept (the archive, its manifest and signature, nothing
+    /// unpacked), verified again from those bytes and unpacked afresh; anything else is refused.
+    #[test]
+    fn the_host_installs_only_a_kept_tree_verified_again_and_unpacked_afresh() {
+        let (good, _, _) = signed_feed("host", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        let mut kept: Vec<String> = std::fs::read_dir(&p)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            [MANIFEST, SIGNATURE, ARCHIVE].map(String::from).to_vec()
+        );
+        let listed = key_hex(&test_key());
+        let keys = [listed.as_str()];
+        let into = unpack_kept_with(&data, &p, "9.0.0", &keys).unwrap();
+        assert_eq!(into, p.join("install"));
+        assert!(
+            payload(&into).is_ok(),
+            "a whole app, unpacked from the archive"
+        );
+        assert_eq!(
+            unpack_kept_with(&data, &p, "9.0.0", &keys).unwrap(),
+            into,
+            "again: the folder is made afresh"
+        );
+        let other = key_hex(&other_key());
+        for (tree, version, keys) in [
+            (&p, "9.0.1", &keys[..]),
+            (&p, "9.0.0", &[other.as_str()][..]),
+            (&good.parent().unwrap().to_path_buf(), "9.0.0", &keys[..]),
+        ] {
+            assert_eq!(
+                unpack_kept_with(&data, tree, version, keys).unwrap_err(),
+                UNVERIFIED,
+                "{} {version}",
+                tree.display()
+            );
+        }
+        put(&p.join(ARCHIVE), b"changed after the download");
+        assert_eq!(
+            unpack_kept_with(&data, &p, "9.0.0", &keys).unwrap_err(),
+            UNVERIFIED,
+            "the archive's bytes are checked again"
+        );
+        assert!(
+            !p.join("install").exists(),
+            "and nothing unverified is left unpacked"
+        );
     }
 
     #[test]

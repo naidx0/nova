@@ -29,6 +29,10 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             }))?)
         }
         "update_download" => json!(block_on(api.update_download(get(p, "release")?))?),
+        "update_unpack" => json!(block_on(Api::update_unpack(
+            get(p, "path")?,
+            get(p, "version")?
+        ))?),
         "handoff_send" => {
             let events = api.events.clone();
             let thread: i64 = get(p, "thread_id")?;

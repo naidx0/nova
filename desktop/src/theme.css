@@ -3160,7 +3160,8 @@ kbd {
 .fleetList em[data-state="Updated"] {
   color: var(--ok);
 }
-.fleetList em[data-state="Offline"] {
+.fleetList em[data-state="Offline"],
+.fleetList em[data-state="Failed"] {
   color: var(--bad);
 }
 .updateFoot {

@@ -23,8 +23,10 @@ export function UpdateRail({ offer, open, expanded }: { offer: UpdateOffer | nul
 }
 
 
-export type FleetState = "Queued" | "Updating" | "Updated" | "Offline";
-export type Fleet = Record<string, { name: string; state: FleetState }>;
+export type FleetState = "Queued" | "Updating" | "Updated" | "Offline" | "Failed";
+export type Fleet = Record<string, { name: string; state: FleetState; since?: number }>;
+/** How long a computer has to come back on the new version before its row says Failed and polling stops. */
+export const FLEET_DEADLINE = 10 * 60 * 1000;
 
 /** Ask every online computer to update to `version`, one row each; a computer that cannot be reached is Offline. */
 export async function dispatchFleet(
@@ -43,12 +45,17 @@ export async function dispatchFleet(
   );
 }
 
-/** A fleet's rows after a fresh machine list: a computer that now runs `version` or later is Updated. */
-export function settle(fleet: Fleet, rows: ConnectMachine[], version: string): Fleet {
+/**
+ * A fleet's rows after a fresh machine list: a computer that now runs `version` or later is Updated, and one still
+ * updating past [`FLEET_DEADLINE`] is Failed, so nothing is polled for ever.
+ */
+export function settle(fleet: Fleet, rows: ConnectMachine[], version: string, now = Date.now()): Fleet {
   const next = { ...fleet };
   for (const [key, row] of Object.entries(fleet)) {
+    if (row.state !== "Updating") continue;
     const m = rows.find((r) => r.key === key);
-    if (row.state === "Updating" && m?.online && atLeast(m.version, version)) next[key] = { ...row, state: "Updated" };
+    if (m?.online && atLeast(m.version, version)) next[key] = { ...row, state: "Updated" };
+    else if (now - (row.since ?? now) > FLEET_DEADLINE) next[key] = { ...row, state: "Failed" };
   }
   return next;
 }
@@ -144,7 +151,7 @@ export function UpdateSheet({ offer, step, install, refresh, clear, rows, close,
               setSending(true);
               try {
                 await dispatchFleet(targets, offer.latest, (key, name, state) =>
-                  setFleet((f) => ({ ...f, [key]: { name, state } })));
+                  setFleet((f) => ({ ...f, [key]: { name, state, since: Date.now() } })));
               } finally {
                 setSending(false);
               }

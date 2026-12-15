@@ -798,6 +798,7 @@ export interface DesktopRpc {
   env_call: [{ key: string; command: string; args: Data }, unknown];
   browser_use: [{ choice: string }, string];
   update_download: [{ release: Data }, string];
+  update_unpack: [{ path: string; version: string }, string];
   handoff_send: [{ thread_id: number; text: string }, Data];
   ticket_follow_up: [{ id: number; text: string; project?: string }, number];
   start_pilot_task: [ProjectScope & { pilot: string; draft: string }, number];

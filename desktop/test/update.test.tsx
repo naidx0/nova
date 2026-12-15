@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
+import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import type { ConnectMachine, UpdateOffer } from "../src/api";
 import type { Step } from "../src/update";
 import type { Fleet } from "../src/update_sheet";
@@ -76,10 +80,26 @@ test("highlights stay short: a bold lead, else the first sentence, cut at 120 ch
   assert.equal(updater.notes(Array(10).fill("- item").join("\n")).length, 6);
 });
 
-function deps(over: Record<string, unknown> = {}) {
+// The files update.rs leaves after a verified download (update_download): the archive, its manifest and signature,
+// nothing unpacked. update_unpack verifies them again and unpacks them afresh into `<tree>/install`.
+const KEPT = ["nova.json", "nova.json.sig", "release.zip"];
+const WINDOWS_APP = ["sequence.exe", "seqd.exe", "seq-bridge.exe", "resources/app/main.cjs"];
+function world() {
+  return mkdtempSync(join(tmpdir(), "update-test-"));
+}
+function put(root: string, files: string[], text = "x") {
+  for (const f of files) {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), text);
+  }
+}
+
+function deps(over: Record<string, unknown> = {}, unpacked = WINDOWS_APP) {
   const did: string[] = [];
+  const data = world();
   return {
     did,
+    data,
     args: {
       found: updater.rollup(checked, "0.3.0"),
       resume: { thread: "42", page: "Thread" },
@@ -87,13 +107,21 @@ function deps(over: Record<string, unknown> = {}) {
       packaged: true,
       pid: 4242,
       execPath: "C:\\Users\\a\\AppData\\Local\\Programs\\Example\\sequence.exe",
-      request: async (method: string, params: { release: { version: string } }) => {
-        did.push(method + " " + params.release.version);
-        return "C:\\data\\updates\\0.3.3\\1";
+      request: async (method: string, params: { release?: { version: string }; path?: string; version?: string }) => {
+        if (method === "update_download") {
+          did.push(method + " " + params.release!.version);
+          const tree = join(data, "updates", params.release!.version, "1");
+          put(tree, KEPT);
+          return tree;
+        }
+        did.push(method + " " + params.version);
+        const into = join(params.path!, "install");
+        put(into, unpacked);
+        return into;
       },
-      exists: () => true,
+      exists: existsSync,
       saveResume: (s: unknown) => did.push("resume " + JSON.stringify(s)),
-      launch: (plan: { command: string }) => did.push("launch " + plan.command),
+      launch: (plan: { command: string; args: string[] }) => did.push("launch " + plan.command),
       quit: () => did.push("quit"),
       ...over,
     },
@@ -111,19 +139,38 @@ test("a download whose SHA-256 does not match is refused before anything is touc
   assert.deepEqual(did, [], "no thread saved, no swap started, no quit");
 });
 
-test("an incomplete download, a source run, or nothing to install never swaps", async () => {
-  const partial = deps({ exists: (p: string) => !p.endsWith("seq-bridge.exe") });
+test("the kept download is never swapped in: it is verified again and unpacked first", async () => {
+  const { did, args, data } = deps();
+  assert.deepEqual(await updater.install(args), { version: "0.3.3" });
+  const kept = join(data, "updates", "0.3.3", "1");
+  assert.deepEqual(readdirSync(kept).filter((f) => f !== "install").sort(), KEPT);
+  assert.notDeepEqual(updater.missing("win32", kept, existsSync), [], "the kept tree holds no app to swap in");
+  assert.deepEqual(updater.missing("win32", join(kept, "install"), existsSync), []);
+  assert.deepEqual(did.slice(0, 2), ["update_download 0.3.3", "update_unpack 0.3.3"]);
+  // An archive that does not verify again at unpack time is never swapped.
+  const refused = deps({});
+  const download = refused.args.request;
+  refused.args.request = async (method: string, params: any) => {
+    if (method === "update_unpack") throw Error("The downloaded update did not verify, so it was not installed.");
+    return download(method, params);
+  };
+  await assert.rejects(updater.install(refused.args), /did not verify/);
+  assert.deepEqual(refused.did, ["update_download 0.3.3"], "no thread saved, no swap, no quit");
+});
+
+test("an incomplete unpack, a source run, or nothing to install never swaps", async () => {
+  const partial = deps({}, WINDOWS_APP.filter((f) => f !== "seq-bridge.exe"));
   await assert.rejects(updater.install(partial.args), /not a whole/);
-  assert.deepEqual(partial.did, ["update_download 0.3.3"]);
+  assert.deepEqual(partial.did, ["update_download 0.3.3", "update_unpack 0.3.3"]);
   const source = deps({ packaged: false });
   await assert.rejects(updater.install(source.args), /source run/);
-  assert.deepEqual(source.did, ["update_download 0.3.3"]);
+  assert.deepEqual(source.did, ["update_download 0.3.3", "update_unpack 0.3.3"]);
   const none = deps({ found: undefined });
   await assert.rejects(updater.install(none.args), /up to date/);
   assert.deepEqual(none.did, []);
   const linux = deps({ platform: "linux" });
   await assert.rejects(updater.install(linux.args));
-  assert.deepEqual(linux.did, ["update_download 0.3.3"]);
+  assert.deepEqual(linux.did, ["update_download 0.3.3", "update_unpack 0.3.3"]);
 });
 
 test("a verified update saves the open thread, starts the swap, then quits", async () => {
@@ -131,25 +178,132 @@ test("a verified update saves the open thread, starts the swap, then quits", asy
   assert.deepEqual(await updater.install(args), { version: "0.3.3" });
   assert.deepEqual(did, [
     "update_download 0.3.3",
+    "update_unpack 0.3.3",
     'resume {"thread":"42","page":"Thread"}',
     "launch powershell.exe",
     "quit",
   ]);
 });
 
-test("the swap waits for this app, copies the verified folder in, and opens the app again", () => {
+test("the swap's paths stay data, never script", () => {
   const win = updater.swap("win32", { pid: 7, staged: "C:\\d\\it's", root: "C:\\Example" });
   const script = win.args.at(-1);
   assert.match(script, /Wait-Process -Id 7 /);
-  assert.match(script, /-LiteralPath 'C:\\d\\it''s'/, "a quote in a path is escaped");
-  assert.match(script, /sequence\.exe/);
+  assert.match(script, /\$staged = 'C:\\d\\it''s'/, "a quote in a path is escaped");
   const mac = updater.swap("darwin", { pid: 9, staged: "/d/$(x)", root: "/Applications/Example.app" });
   assert.equal(mac.command, "/bin/sh");
-  assert.deepEqual(mac.args.slice(3), ["9", "/d/$(x)", "/Applications/Example.app"], "paths are arguments, never script");
+  assert.deepEqual(mac.args.slice(3), ["9", "/d/$(x)", "/Applications/Example.app", "150"], "paths are arguments");
   assert.ok(!mac.args[1].includes("/d/"));
   assert.equal(updater.installRoot("darwin", "/Applications/Example.app/Contents/MacOS/sequence"), "/Applications/Example.app");
   assert.equal(updater.installRoot("win32", "C:\\Example\\sequence.exe"), "C:\\Example");
   assert.throws(() => updater.swap("linux", { pid: 1, staged: "a", root: "b" }));
+});
+
+// The swaps run for real on a throwaway install: PowerShell's on Windows, the shell's wherever `sh` runs.
+const dead = () => {
+  const p = spawnSync(process.execPath, ["-e", "0"]);
+  return p.pid!;
+};
+const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : null);
+const onWindows = process.platform === "win32";
+const hasSh = spawnSync("sh", ["-c", "exit 0"]).status === 0;
+
+/** A Windows install under `root` that says `tag`, with a harmless program as its sequence.exe. */
+function windowsInstall(root: string, tag: string, extra: string[] = []) {
+  put(root, ["seqd.exe", "seq-bridge.exe", "resources/app/main.cjs", ...extra]);
+  copyFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "hostname.exe"), join(root, "sequence.exe"));
+  writeFileSync(join(root, "version.txt"), tag);
+}
+function runWindows(plan: { command: string; args: string[] }) {
+  return spawnSync(plan.command, plan.args, { windowsHide: true, encoding: "utf8" });
+}
+
+test("Windows: the new install goes in whole and the old one is removed after", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old", ["stale.txt"]);
+  windowsInstall(staged, "new");
+  const run = runWindows(updater.swap("win32", { pid: dead(), staged, root, wait: 1, hidden: true }));
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(read(join(root, "version.txt")), "new");
+  assert.equal(existsSync(join(root, "stale.txt")), false, "the old install's files do not linger");
+  assert.equal(existsSync(root + ".old"), false);
+});
+
+test("Windows: a copy that fails puts the old install back whole", { skip: !onWindows && "PowerShell swap" }, () => {
+  for (const staged of ["missing", "no-app"]) {
+    const w = world(), root = join(w, "Example"), from = join(w, staged);
+    windowsInstall(root, "old");
+    if (staged === "no-app") put(from, ["seqd.exe"]);
+    const run = runWindows(updater.swap("win32", { pid: dead(), staged: from, root, wait: 1, hidden: true }));
+    assert.notEqual(run.status, 0, staged);
+    assert.equal(read(join(root, "version.txt")), "old", staged);
+    assert.equal(existsSync(join(root, "seqd.exe")), true, staged);
+    assert.equal(existsSync(root + ".old"), false, staged);
+  }
+});
+
+test("Windows: an app still running after the wait leaves the install untouched", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old");
+  windowsInstall(staged, "new");
+  // A process named sequence.exe running from the install, as the app would be.
+  copyFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "PING.EXE"), join(root, "sequence.exe"));
+  const live = spawn(join(root, "sequence.exe"), ["-n", "30", "127.0.0.1"], { windowsHide: true, stdio: "ignore" });
+  try {
+    const run = runWindows(updater.swap("win32", { pid: live.pid, staged, root, wait: 1, hidden: true }));
+    assert.notEqual(run.status, 0);
+    assert.equal(read(join(root, "version.txt")), "old");
+    assert.equal(existsSync(root + ".old"), false);
+  } finally {
+    live.kill();
+  }
+});
+
+/** A Mac-shaped install: a bundle folder saying `tag`. */
+function bundle(root: string, tag: string) {
+  put(root, ["Contents/MacOS/sequence"], tag);
+}
+function runSh(plan: { args: string[] }, opened: string) {
+  // A stand-in `open` that records what it was asked to open.
+  const bin = world();
+  writeFileSync(join(bin, "open"), '#!/bin/sh\nprintf "%s" "$1" > "' + opened.replace(/\\/g, "/") + '"\n', { mode: 0o755 });
+  return spawnSync("sh", plan.args, {
+    encoding: "utf8",
+    env: { ...process.env, PATH: bin + delimiter + process.env.PATH },
+  });
+}
+
+test("macOS: the new bundle goes in, then the old one goes", { skip: !hasSh && "sh" }, () => {
+  const w = world(), root = join(w, "Example.app"), staged = join(w, "install"), opened = join(w, "opened");
+  bundle(root, "old");
+  bundle(join(staged, "Nova.app"), "new");
+  const run = runSh(updater.swap("darwin", { pid: dead(), staged, root, wait: 1 }), opened);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(read(join(root, "Contents/MacOS/sequence")), "new");
+  assert.equal(existsSync(root + ".old"), false);
+  assert.ok(read(opened)?.endsWith("Example.app"), "the new app opens");
+});
+
+test("macOS: a new bundle that cannot move in leaves the old one in place", { skip: !hasSh && "sh" }, () => {
+  const w = world(), root = join(w, "Example.app"), staged = join(w, "install"), opened = join(w, "opened");
+  bundle(root, "old");
+  mkdirSync(staged);
+  const run = runSh(updater.swap("darwin", { pid: dead(), staged, root, wait: 1 }), opened);
+  assert.notEqual(run.status, 0);
+  assert.equal(read(join(root, "Contents/MacOS/sequence")), "old");
+  assert.equal(existsSync(root + ".old"), false);
+  assert.ok(read(opened)?.endsWith("Example.app"), "the old app opens again");
+});
+
+test("macOS: an app still running after the wait leaves the bundle untouched", { skip: (onWindows || !hasSh) && "a POSIX pid" }, () => {
+  const w = world(), root = join(w, "Example.app"), staged = join(w, "install"), opened = join(w, "opened");
+  bundle(root, "old");
+  bundle(join(staged, "Nova.app"), "new");
+  const run = runSh(updater.swap("darwin", { pid: process.pid, staged, root, wait: 1 }), opened);
+  assert.notEqual(run.status, 0);
+  assert.equal(read(join(root, "Contents/MacOS/sequence")), "old");
+  assert.equal(existsSync(root + ".old"), false);
+  assert.equal(read(opened), null, "the running app is not opened twice");
 });
 
 test("only a thread id and a page name come back after the restart", () => {
@@ -233,4 +387,31 @@ test("the check runs at launch and every four hours, never twice at once, and st
   assert.equal(runs, 2, "the interval checks again");
   poller.stop();
   assert.ok(cleared, "quit clears the interval");
+});
+
+test("a fleet ask with no fresh offer checks the signed feed first, and installs only what that check found", async () => {
+  const calls: string[] = [];
+  const refreshTo = (o: UpdateOffer | null) => async () => { calls.push("refresh"); return o; };
+  const install = async () => { calls.push("install"); };
+  const older = { ...offer, latest: "0.3.2" };
+  assert.equal(await ui.answerFleet("0.3.3", null, refreshTo(offer), install), true);
+  assert.deepEqual(calls.splice(0), ["refresh", "install"], "no offer cached: a live check, then the install");
+  assert.equal(await ui.answerFleet("0.3.3", older, refreshTo(offer), install), true);
+  assert.deepEqual(calls.splice(0), ["refresh", "install"], "a stale offer is checked again");
+  assert.equal(await ui.answerFleet("0.3.3", offer, refreshTo(null), install), true);
+  assert.deepEqual(calls.splice(0), ["install"], "a fresh offer installs at once");
+  assert.equal(await ui.answerFleet("0.3.3", null, refreshTo(older), install), false);
+  assert.equal(await ui.answerFleet("0.3.3", null, async () => { throw Error("offline"); }, install), false);
+  assert.deepEqual(calls.splice(0), ["refresh"], "nothing newer verified here: nothing installs");
+});
+
+test("a computer that never says the new version within the deadline is Failed, and polling stops", () => {
+  const key = "aa".repeat(32);
+  const start = 1_000_000;
+  const fleet: Fleet = { [key]: { name: "Studio", state: "Updating", since: start } };
+  const old = [machine({ key, version: "0.3.2" })];
+  assert.equal(ui.settle(fleet, old, "0.3.3", start + ui.FLEET_DEADLINE - 1)[key].state, "Updating");
+  const late = ui.settle(fleet, old, "0.3.3", start + ui.FLEET_DEADLINE + 1);
+  assert.equal(late[key].state, "Failed");
+  assert.equal(Object.values(late).some((r) => r.state === "Updating"), false, "nothing left to poll for");
 });

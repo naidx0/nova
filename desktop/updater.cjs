@@ -84,22 +84,47 @@ function installRoot(platform, execPath) {
   throw Error("Nova does not update itself on this system yet");
 }
 
-/** The detached step that swaps the verified Nova in once this one has quit, then opens it again. */
-function swap(platform, { pid, staged, root }) {
+/**
+ * The detached step that swaps the verified Nova in once this one has quit, then opens it again. It waits `wait` seconds
+ * at most for this app and its engine pair to leave the install, and changes nothing if they have not. The old install
+ * is moved aside whole, never copied over in place, and comes back if the new one does not go in complete; it is
+ * removed only once the new one is in. `hidden` starts the app without a window (tests only).
+ */
+function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
   if (platform === "win32") {
     const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
-    // Waits for this app and its engine pair to leave the install folder, as install.ps1 does, then copies over it.
     const script = [
       "$ErrorActionPreference = 'Stop'",
-      `$root = [IO.Path]::GetFullPath(${q(root)})`,
-      `Wait-Process -Id ${Number(pid)} -Timeout 30 -ErrorAction SilentlyContinue`,
-      "for ($i = 0; $i -lt 60; $i++) {",
-      "  $left = Get-Process sequence, seqd, seq-bridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) }",
-      "  if (-not $left) { break }",
-      "  Start-Sleep -Milliseconds 500",
+      `$root = [IO.Path]::GetFullPath(${q(root)}).TrimEnd('\\')`,
+      `$staged = ${q(staged)}`,
+      "$old = $root + '.old'",
+      "$app = Join-Path $root 'sequence.exe'",
+      "$open = $true",
+      "try {",
+      `  Wait-Process -Id ${Number(pid)} -Timeout ${Number(wait)} -ErrorAction SilentlyContinue`,
+      `  $until = (Get-Date).AddSeconds(${Number(wait)})`,
+      "  do {",
+      "    $left = Get-Process sequence, seqd, seq-bridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root + '\\', [StringComparison]::OrdinalIgnoreCase) }",
+      "    if (-not $left) { break }",
+      "    Start-Sleep -Milliseconds 250",
+      "  } while ((Get-Date) -lt $until)",
+      "  if ($left) { $open = $false; throw 'Nova is still running; the update was not installed.' }",
+      "  if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }",
+      "  Rename-Item -LiteralPath $root -NewName (Split-Path -Leaf $old)",
+      "  try {",
+      "    Copy-Item -LiteralPath $staged -Destination $root -Recurse -Force",
+      "    $want = @(Get-ChildItem -LiteralPath $staged -Recurse -Force -File).Count",
+      "    $got = @(Get-ChildItem -LiteralPath $root -Recurse -Force -File).Count",
+      "    if (-not (Test-Path -LiteralPath $app) -or $got -ne $want) { throw 'The new Nova did not go in whole.' }",
+      "  } catch {",
+      "    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }",
+      "    Rename-Item -LiteralPath $old -NewName (Split-Path -Leaf $root)",
+      "    throw",
+      "  }",
+      "  Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue",
+      "} finally {",
+      `  if ($open -and (Test-Path -LiteralPath $app)) { Start-Process -FilePath $app${hidden ? " -WindowStyle Hidden" : ""} }`,
       "}",
-      `try { Get-ChildItem -LiteralPath ${q(staged)} -Force | Copy-Item -Destination $root -Recurse -Force }`,
-      "finally { Start-Process -FilePath (Join-Path $root 'sequence.exe') }",
     ].join("\n");
     return {
       command: "powershell.exe",
@@ -107,11 +132,19 @@ function swap(platform, { pid, staged, root }) {
     };
   }
   if (platform === "darwin") {
-    // Paths go in as arguments, never into the script's text. The old bundle comes back if the new one cannot move in.
-    const script =
-      'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; ' +
-      'rm -rf "$3.old" && mv "$3" "$3.old" && { mv "$2/Nova.app" "$3" || mv "$3.old" "$3"; }; rm -rf "$3.old"; open "$3"';
-    return { command: "/bin/sh", args: ["-c", script, "nova-update", String(Number(pid)), staged, root] };
+    // Paths go in as arguments, never into the script's text.
+    const script = [
+      'i=0; while kill -0 "$1" 2>/dev/null; do i=$((i+1)); [ "$i" -gt "$4" ] && exit 1; sleep 0.2; done',
+      'rm -rf "$3.old" || { open "$3"; exit 1; }',
+      'mv "$3" "$3.old" || { open "$3"; exit 1; }',
+      'if mv "$2/Nova.app" "$3"; then rm -rf "$3.old"; open "$3"; exit 0; fi',
+      'rm -rf "$3"; mv "$3.old" "$3" && open "$3"',
+      "exit 1",
+    ].join("\n");
+    return {
+      command: "/bin/sh",
+      args: ["-c", script, "nova-update", String(Number(pid)), staged, root, String(Number(wait) * 5)],
+    };
   }
   throw Error("Nova does not update itself on this system yet");
 }
@@ -124,14 +157,18 @@ function resumeState(value) {
 }
 
 /**
- * Update this computer to `found`: the engine downloads and verifies it, the unpacked folder must be a whole Nova, and
+ * Update this computer to `found`: the engine downloads and verifies it, verifies it again as it unpacks it, the unpacked
+ * folder must be a whole Nova, and
  * only then is the open thread saved, the swap started and the app quit. Any failure before the swap leaves the running
  * install as it was. Every effect is handed in, so tests run it with fakes.
  */
 async function install({ found, resume, platform, packaged, pid, execPath, request, exists, saveResume, launch, quit }) {
   if (!found?.release) throw Error("Nova is up to date");
-  const staged = await request("update_download", { release: found.release });
-  if (typeof staged !== "string" || !staged) throw Error("The download did not finish; nothing was installed");
+  // The engine keeps the verified archive, its manifest and signature; it verifies them again and unpacks them afresh.
+  const kept = await request("update_download", { release: found.release });
+  if (typeof kept !== "string" || !kept) throw Error("The download did not finish; nothing was installed");
+  const staged = await request("update_unpack", { path: kept, version: found.release.version });
+  if (typeof staged !== "string" || !staged) throw Error("The update did not unpack; nothing was installed");
   if (missing(platform, staged, exists).length) throw Error("The download is not a whole Nova; nothing was installed");
   if (!packaged)
     throw Error("Downloaded and verified. A source run does not replace itself: install the app to update in place.");
