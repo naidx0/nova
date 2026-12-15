@@ -969,11 +969,14 @@ try {
   await btn("Remove drop.png");
   assert.equal(await page.locator(".draftImages img").count(), 1);
   assert.equal(await page.locator(".composer textarea").inputValue(), "");
+  const replies = await page.locator(".transcript article").count();
   await click("Send");
   await page.locator(".draftImages").waitFor({ state: "detached" });
   const sent = await page.locator(".transcript .prompt").filter({ hasText: "attachments" }).last().innerText();
   const path = sent.trim().slice(1);
   assert.deepEqual(readFileSync(path.startsWith('"') ? JSON.parse(path) : path), bytes);
+  await page.locator(".transcript article").nth(replies).waitFor();
+  await page.locator(".working").waitFor({ state: "detached" });
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {

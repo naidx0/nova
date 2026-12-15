@@ -1436,7 +1436,8 @@ function App() {
         if (!path) return;
         repo(path);
       }
-      if (pictures.length && !thread && !task && machine !== "local") {
+      const location = thread ? (current as Data)?.machine_transport : machine;
+      if (pictures.length && !task && location && location !== "local") {
         report("Choose this computer to send local images.");
         return;
       }
@@ -2536,9 +2537,12 @@ function App() {
                   )}
                   <textarea
                     onPaste={(e) => {
+                      if (busy) {
+                        if (e.clipboardData.types.includes("Files")) e.preventDefault();
+                        return;
+                      }
                       const result = pasteImages(e.clipboardData, window.nova.clipboardImage);
                       if (Array.isArray(result) || !e.clipboardData.getData("text/plain")) e.preventDefault();
-                      if (busy) return;
                       if (Array.isArray(result)) attach(result);
                       else void result.then(attach).catch((err) => report(reason(err)));
                     }}

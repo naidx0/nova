@@ -4,6 +4,7 @@ let paste;
 window.addEventListener("paste", (event) => {
   if (event.isTrusted && event.target?.matches?.(".composer textarea")) paste = event;
 }, true);
+window.addEventListener("paste", () => { paste = undefined; });
 contextBridge.exposeInMainWorld("nova", {
   clipboardImage: () => {
     if (!paste?.eventPhase) return Promise.resolve(null);

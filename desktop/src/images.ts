@@ -1,11 +1,15 @@
 export function imageFiles(data: DataTransfer) {
   const files = Array.from(data.files).filter((f) => f.type.startsWith("image/"));
   // Chromium can expose the same clipboard file through two different wrappers.
-  const items = Array.from(data.items).flatMap((item) => {
+  const unmatched = files.slice();
+  for (const item of Array.from(data.items)) {
     const file = item.kind === "file" && item.type.startsWith("image/") && item.getAsFile();
-    return file ? [file] : [];
-  });
-  return files.length >= items.length ? files : items;
+    if (!file) continue;
+    const index = unmatched.findIndex((f) => f.name === file.name && f.type === file.type && f.size === file.size);
+    if (index < 0) files.push(file);
+    else unmatched.splice(index, 1);
+  }
+  return files;
 }
 
 export function pasteImages(data: DataTransfer, native: () => Promise<Uint8Array<ArrayBuffer> | null>) {

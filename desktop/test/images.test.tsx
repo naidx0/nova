@@ -15,6 +15,7 @@ test("paste and drop read either list without duplicating the same image", () =>
   assert.deepEqual(imageFiles(transfer([png], [])), [png]);
   assert.deepEqual(imageFiles(transfer([], [jpg])), [jpg]);
   assert.deepEqual(imageFiles(transfer([png], [png, jpg])), [png, jpg]);
+  assert.deepEqual(imageFiles(transfer([jpg], [png])), [png, jpg]);
   assert.deepEqual(imageFiles(transfer([], [new File([], "notes.txt")])), []);
 });
 
