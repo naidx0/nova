@@ -23,6 +23,21 @@ const RETRY: i64 = 15_000;
 
 type WorkerEvent = (State, Option<Check>);
 
+const JOBS_SHOWN: usize = 100;
+
+/// One job as the Machines page lists it.
+#[derive(Debug, Serialize)]
+pub struct JobRow {
+    pub id: String,
+    /// The other computer's key.
+    pub peer: String,
+    /// Whether this computer asked for it.
+    pub sent: bool,
+    pub state: State,
+    pub check: Option<Check>,
+    pub revision: String,
+}
+
 #[derive(Default)]
 pub(super) struct Jobs {
     pub(super) channel: Option<Box<dyn Transport>>,
@@ -209,6 +224,24 @@ impl Machine {
         }
         r.cancel = true;
         self.save_record(id, &mut r)
+    }
+
+    /// The newest jobs this computer sent or took, newest first.
+    pub fn jobs_list(&self) -> R<Vec<JobRow>> {
+        let me = self.key();
+        Ok(self
+            .db
+            .jobs::<Record>(JOBS_SHOWN)?
+            .into_iter()
+            .map(|(id, r)| JobRow {
+                sent: r.from == me,
+                peer: if r.from == me { r.to } else { r.from }.to_hex(),
+                state: r.history.state(),
+                check: r.check,
+                revision: r.job.revision,
+                id,
+            })
+            .collect())
     }
 
     pub fn job_events(&self, id: &str, after: usize) -> R<Vec<State>> {
@@ -523,6 +556,9 @@ impl crate::Api {
     pub fn job_events(&self, id: &str, after: usize) -> R<Vec<State>> {
         self.peers()?.with_quiet(|m| m.job_events(id, after))
     }
+    pub fn jobs_list(&self) -> R<Vec<JobRow>> {
+        self.peers()?.with_quiet(|m| m.jobs_list())
+    }
     pub fn job_review(&self, id: &str) -> R<Review> {
         self.peers()?.with_quiet(|m| m.job_review(id))
     }
@@ -556,6 +592,62 @@ mod tests {
             ),
             Check::StartFailed
         );
+    }
+
+    #[test]
+    fn the_job_list_shows_both_directions_newest_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = MemVault::default();
+        let sender = Identity::from_seed(&[48; 32]);
+        let net = MemNetwork::new();
+        let mut worker = Machine::open(
+            tmp.path(),
+            &vault,
+            "Worker",
+            Box::new(move |id, _| Ok(Box::new(net.join(id.key())))),
+            1,
+        )
+        .unwrap();
+        let mut circle = Circle::found(&sender, "Sender", 1);
+        circle.add(&sender, worker.key(), "Worker", 2).unwrap();
+        worker.social.set_circle(circle.entries());
+        assert!(worker.jobs_list().unwrap().is_empty());
+        let job = |key: &str| Job {
+            repo: "a".repeat(64),
+            revision: "b".repeat(40),
+            idempotency_key: key.into(),
+            expires_ms: i64::MAX,
+            check_argv: vec![],
+        };
+        let sent = worker.dispatch_job(sender.key(), job("out")).unwrap();
+        let id = job_id(sender.key(), worker.key(), "in");
+        let request = JobPacket::sign(
+            &sender,
+            worker.key(),
+            &crate::json_to_vec(&Message {
+                id: id.clone(),
+                job: job("in"),
+                body: Body::Request { cancel: true },
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        worker.receive_job(sender.key(), &request).unwrap();
+        let rows = worker.jobs_list().unwrap();
+        let peer = sender.key().to_hex();
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.id.as_str(), r.sent, r.peer.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (id.as_str(), false, peer.as_str()),
+                (sent.as_str(), true, peer.as_str())
+            ],
+            "newest first, each with its direction and the other computer"
+        );
+        assert_eq!(rows[1].state, State::Queued);
+        assert_eq!(rows[1].revision, "b".repeat(40));
+        assert_eq!(rows[1].check, None);
     }
 
     #[test]

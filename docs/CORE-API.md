@@ -5567,6 +5567,25 @@ use a string `thread` while shell operations take numeric `thread_id`.
   the id. Losing the authenticated socket or parent pipe closes all sessions. On Windows each shell runs in its own
   kill-on-close job: closing its session or ending the bridge ends everything it started, detached processes
   included. A shell that cannot be put in its job is ended and the open fails.
+- `preview.detect` takes a stored project or thread and returns `{dev, server, link}`. `dev` is the project's dev
+  server or null: `manager` (`npm`, `pnpm`, `yarn` or `bun`, by lockfile), `script` (the first of `dev`, `preview`,
+  `start` in `package.json`), `framework` (`Vite`, `Next.js`, `Astro` or null) and `url`. `.nova/preview.json` may
+  name the `script` (one the project has, a plain word) and the `url` (a loopback http(s) address); anything else
+  in it is ignored. `server` is the running dev server (`{script, url}`) or null.
+- `preview.run` starts that script (ending the one before) and returns `{script, url}`; with no script it starts
+  nothing and returns the configured `url`. `preview.stop` ends it. One dev server runs at a time, with no console
+  window. On Windows it runs in its own kill-on-close job and on Unix it leads its own process group, so stopping
+  it, starting another or ending the bridge ends everything it started. `preview.server` events say
+  `{state: "ready", url}` once its output prints a loopback address (the configured one wins),
+  `{state: "exited", code, tail}` with its last 20 lines when it ends on its own, and `{state: "stopped"}`.
+- The host reports the Browser page with `preview.state({url, viewport, opened})`: `url` is null when no http(s)
+  page shows, and `opened` says the page is still on the site the person opened. `preview.share({on})` lets
+  agents inspect the page or stops them and returns `link` (`{shared, url, viewport, opened}`); stopping fails
+  every inspection still waiting. `preview.inspect({what})` (`state`, `console`, `screenshot` or `dom`) is refused
+  unless sharing is on and the page is a loopback build or one the person opened; it sends a `preview.inspect`
+  event `{id, what}` to the host and waits 10 seconds at most for `preview.answer({id, result | error})`. A DOM
+  snapshot carries the page's address, title, text and form fields, never the value of a password, card number,
+  one-time code or hidden field. At most four inspections wait at once.
 
 ## Parallax and Witness
 

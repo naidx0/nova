@@ -23,7 +23,7 @@ struct Session {
 /// Windows: the shell and everything it starts in a job that ends them all when its handle closes, when the terminal
 /// closes or the bridge exits, however it exits.
 #[cfg(windows)]
-mod job {
+pub(crate) mod job {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,

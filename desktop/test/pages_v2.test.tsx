@@ -71,20 +71,43 @@ test("pace: the tick is the share of the window gone, and the line says what tha
   assert.equal(unknown.k, "unknown");
   assert.equal(unknown.tick, undefined);
   assert.equal(unknown.line, "Resets in 1h 0m");
+  const distant = new Date(2030, 0, 8, 12).getTime();
+  const future = { label: "Weekly", used_pct: 30, window_mins: 10080, resets_at: distant };
+  assert.equal(quota.pace(future, now).tick, undefined);
+  const html = renderToStaticMarkup(<quota.PlanWindow provider="claude" w={future} now={now} />);
+  assert.match(html, />Resets Jan 8</);
+  assert.doesNotMatch(html, /Resets in \d{4,}d/);
+});
+
+test("plan grids fill one square per five points and preserve the exact reading", () => {
+  for (const [used_pct, full] of [[0, 0], [5, 1], [50, 10], [62.5, 12], [100, 20]]) {
+    const html = renderToStaticMarkup(
+      <quota.PlanWindow provider="codex" w={{ label: "Weekly", used_pct }} />,
+    );
+    assert.match(html, /class="quotaGrid" data-provider="codex" role="meter"/);
+    assert.ok(html.includes('aria-valuenow="' + used_pct + '"'));
+    assert.ok(shows(html, used_pct + "%"));
+    assert.equal(html.match(/<i\b/g)?.length, 20);
+    assert.equal(html.match(/class="on"/g)?.length ?? 0, full);
+    if (used_pct === 62.5) assert.match(html, /width:50%/);
+  }
 });
 
 test("a plan window draws its pace tick and warns when ahead", () => {
   const now = 1_000 * DAY;
   const html = renderToStaticMarkup(
     <quota.PlanWindow
+      provider="claude"
       now={now}
       w={{ label: "Session", used_pct: 80, window_mins: 300, resets_at: now + 150 * 60000 }}
     />,
   );
   assert.match(html, /class="um is-ahead"/);
-  assert.match(html, /left:50\.0%/);
+  // Halfway is the start of the second row, just before square eleven.
+  assert.match(html, /(?:<i[^>]*><\/i>){10}<i[^>]*><b[^>]*left:0%[^>]*title="Even pace 50%"/);
+  assert.match(html, /Resets in 2h 30m/);
   assert.match(html, /80%/);
-  const flat = renderToStaticMarkup(<quota.PlanWindow now={now} w={{ label: "Credits", used_pct: 10 }} />);
+  const flat = renderToStaticMarkup(<quota.PlanWindow provider="codex" now={now} w={{ label: "Credits", used_pct: 10 }} />);
   assert.doesNotMatch(flat, /left:/);
 });
 
@@ -107,7 +130,8 @@ test("the context meter marks where the CLI compacts", () => {
     <quota.Footer limits={[]} provider="claude" detail={{ context_used: 50_000, context_max: 200_000 }} open={() => {}} />,
   );
   assert.match(footer, /Context 25% used\. Compacts at 84%/);
-  assert.equal(footer.match(/class=" mark"|class="on mark"/g)?.length, 1);
+  // The tick on a continuous track can sit exactly at the compaction threshold.
+  assert.equal(footer.match(/class="mark" style="left:83\.5%"/g)?.length, 1);
   const other = renderToStaticMarkup(
     <quota.Footer limits={[]} provider="gemini" detail={{ context_used: 10, context_max: 100 }} open={() => {}} />,
   );
@@ -189,6 +213,21 @@ test("Usage is Tokens and Limits: cost rides with the tokens, the waffle stands 
   assert.doesNotMatch(limits, /aria-label="Range"/);
 });
 
+test("Limits aligns Session and Weekly across accounts even when peak windows differ", () => {
+  const session = { label: "Session", used_pct: 20 };
+  const weekly = { label: "Weekly", used_pct: 85 };
+  const html = renderToStaticMarkup(<pages.Limits limits={[
+    { provider: "claude", account_id: "one", windows: [weekly, session] },
+    { provider: "codex", account_id: "two", windows: [{ ...weekly, used_pct: 10 }, session] },
+    { provider: "gemini", account_id: "three", windows: [weekly] },
+    { provider: "antigravity", account_id: "four", windows: [{ ...session, label: "Monthly" }] },
+  ]} />);
+  assert.match(html, /Claude Session[^]*Claude Weekly[^]*Codex Session[^]*Codex Weekly/);
+  assert.match(html, /Gemini[^]*Session[^]*Not reported[^]*Gemini Weekly/);
+  assert.match(html, /Antigravity Monthly/);
+  assert.equal(html.match(/role="meter"/g)?.length, 6);
+});
+
 test("Limits: pace ticks for reported windows, a quiet line for an account with none", () => {
   const now = Date.now();
   const html = renderToStaticMarkup(
@@ -209,6 +248,8 @@ test("Limits: pace ticks for reported windows, a quiet line for an account with 
   assert.match(html, /class="um is-under"/);
   assert.match(html, /Behind pace/);
   assert.match(html, /Weekly: 30% used/);
+  assert.match(html, /data-provider="claude" role="meter"/);
+  assert.match(html, /Resets in 3d/);
   assert.doesNotMatch(html, /class="burn"|at reset|The tick marks/);
   assert.match(html, /Devin reports no plan limits for this account\./);
   const none = renderToStaticMarkup(<pages.Limits limits={[]} />);
@@ -563,9 +604,7 @@ test("only a new thread selects a computer or creates a worktree", () => {
     { thread_id: "42", worktree: false });
 });
 
-// The drawer form is gone by request: where the chat cannot stay centred beside Overview, Overview is one line under
-// the chat box (OverviewBar, covered in ui.test.tsx), so the panel has a single form.
-test("Overview beside the chat is one panel with no drawer form", async () => {
+test("Overview beside the chat is one inline panel", async () => {
   const { Overview } = await import("../src/workbench");
   const props = {
     thread: { id: "1" }, machine: "This computer", branch: "main", changes: [], agents: [], pending: [], plans: [],
@@ -621,4 +660,83 @@ test("Machines shows transport, latency, provider and active runs with the onlin
   </fleet.ConnectContext.Provider>);
   for (const word of ["machineState green", "Build host", "Linux", "Direct P2P", "14 ms", "Active runs", "Codex", "Build"])
     assert.ok(html.includes(word), word);
+});
+
+const job = (over: Record<string, unknown> = {}) => ({
+  id: "j1", peer: "peer", peer_name: "Build host", sent: true, state: "running", check: null,
+  revision: "0123456789abcdef0123456789abcdef01234567", ...over,
+}) as import("../src/api").RemoteJob;
+
+test("Control is mission control: one-click Approve and Deny, Pilots at work and live remote jobs", () => {
+  const thread = { id: "9", title: "Build logs", workspace: "Studio", status: "Working", last_at_ms: DAY };
+  const ask = (id: string, vendor: boolean) => ({ item: { id, thread_id: 9, tool: "Bash", label: "Run " + id }, vendor });
+  const html = station({
+    page: "Control",
+    home: { ...home, workbench: { threads: [thread] }, pending: [ask("tests", false), ask("pick", true)] },
+    activity: { status: [{ id: "scout", state: "working", task: "Fix the login", thread_id: 9 }, { id: "docs", state: "idle" }],
+      threads: [], usage: {}, outputs: {} },
+    jobs: { available: true, jobs: [job(), job({ id: "j2", state: "completed", check: { exit: 0 } })] },
+  });
+  assert.equal(html.match(/>Approve</g)?.length, 1, "a vendor question is answered in its thread, never here");
+  assert.equal(html.match(/>Deny</g)?.length, 1);
+  assert.equal(html.match(/>Review/g)?.length, 2, "every request still jumps to its thread");
+  for (const word of ["Pilots at work", "Scout", "Fix the login", "Remote jobs", "Sent to Build host", "01234567"])
+    assert.ok(html.includes(word), word);
+  assert.ok(!html.includes("Docs Keeper</b>"), "an idle Pilot is not at work");
+  assert.equal(html.match(/class="jobRow"/g)?.length, 1, "Control lists only the jobs still going");
+});
+
+test("Memory health counts stale anchors, says where compaction stands and offers a recheck", () => {
+  const memory = {
+    notes: [], docs: [], by_scope: [],
+    anchors: [
+      { id: 1, text: "Login uses the session cookie", path: "src/auth.rs", stale: true },
+      { id: 2, text: "Prices live in one table", path: "src/price.rs", stale: false },
+    ],
+    compact: [
+      { thread_id: "4", title: "Long refactor", ready: true, context_percent: 80, threshold_percent: 75 },
+      { thread_id: "5", title: "Docs pass", ready: false, context_percent: 90, threshold_percent: 75 },
+    ],
+  };
+  const html = renderToStaticMarkup(<pages.MemoryHealth memory={memory} refresh={() => {}} />);
+  for (const word of ["Code anchors", "1 stale", "2 anchored notes", "src/auth.rs", "Login uses the session cookie",
+    "Idle compaction: 1 ready, 1 due", "Recheck anchors"])
+    assert.ok(html.includes(word), word);
+  assert.ok(!html.includes("src/price.rs"), "a current anchor is not flagged");
+  const calm = renderToStaticMarkup(<pages.MemoryHealth memory={{ ...memory, anchors: [], compact: [] }} refresh={() => {}} />);
+  for (const word of ["All current", "Idle compaction: all under the mark"]) assert.ok(calm.includes(word), word);
+  assert.equal(pages.recheckLine({ checked: 3, stale: 1 }), "Checked 3 anchors: 1 stale");
+  assert.equal(pages.recheckLine({ checked: 1, stale: 0 }), "Checked 1 anchor: all current");
+  assert.equal(pages.recheckLine({ checked: 0, stale: 0 }), "No anchored notes to check");
+});
+
+test("Remote jobs list every job with its check, open to a review, and say when the mesh is off", () => {
+  const html = renderToStaticMarkup(<pages.RemoteJobs available jobs={[
+    job(), job({ id: "j2", sent: false, peer_name: null, state: "failed", check: { exit: 2 } }),
+  ]} />);
+  for (const word of ["Sent to Build host", "From a linked computer", "Running", "Failed", "Check failed (exit 2)"])
+    assert.ok(html.includes(word), word);
+  assert.equal(pages.jobCheck({ exit: 0 }), "Check passed");
+  assert.equal(pages.jobCheck("timed_out"), "Check timed out");
+  assert.equal(pages.jobCheck(null), "");
+  const off = renderToStaticMarkup(<pages.RemoteJobs available={false} jobs={[]} />);
+  assert.match(off, /Remote jobs appear once this computer is linked/);
+  assert.match(renderToStaticMarkup(<pages.RemoteJobs available jobs={[]} />), /No remote jobs yet/);
+  const detail = renderToStaticMarkup(<pages.JobDetail
+    review={{ what_changed: "Prepared seq/abc at 0123", what_passed: "", needs_decision: true,
+      next_action: "Fix the failing check (exit 2) and retry with a new key" }}
+    events={["queued", "dispatched", "running", "verifying", "failed"]} />);
+  for (const word of ["Prepared seq/abc at 0123", "Needs you", "Fix the failing check", "Queued", "Verifying", "Failed"])
+    assert.ok(detail.includes(word), word);
+});
+
+test("a Capability Card names its transport rung and refreshes from the linked computer", () => {
+  assert.deepEqual(["lan", "direct", "relay", "mailbox"].map((r) => pages.rungName(r as any)),
+    ["Local network", "Direct P2P", "Relay", "Mailbox"]);
+  const host = { ...peer, connection: peer, providers: [{ id: "codex" }], running: [], queued: 0 };
+  const html = renderToStaticMarkup(<fleet.ConnectContext.Provider value={{} as any}>
+    <pages.Station {...{ home, providers, machines: [host], page: "Machines",
+      jobs: { available: true, jobs: [job()] } } as any} />
+  </fleet.ConnectContext.Provider>);
+  for (const word of ["Refresh card", "Remote jobs", "Sent to Build host"]) assert.ok(html.includes(word), word);
 });
