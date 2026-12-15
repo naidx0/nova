@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { register } from "node:module";
+import { inflateSync } from "node:zlib";
 import { renderToStaticMarkup } from "react-dom/server";
 
 // Pages import a stylesheet and logo files, which only the bundler reads: here each is an empty module.
@@ -41,10 +42,68 @@ test("the app ships Nova's own icon: a PNG, a Windows .ico and a macOS .icns", (
   for (const t of ["ic07", "ic08", "ic09", "ic10"]) assert.ok(types.includes(t), "the .icns holds " + t);
 });
 
+/** The box of a PNG's pixels that are not fully clear, as [left, top, right, bottom], and its width. */
+function inked(png: Buffer) {
+  const chunks: Buffer[] = [];
+  let width = 0, height = 0;
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) {
+    const type = png.subarray(at + 4, at + 8).toString("latin1"), body = png.subarray(at + 8, at + 8 + png.readUInt32BE(at));
+    if (type === "IHDR") {
+      [width, height] = [body.readUInt32BE(0), body.readUInt32BE(4)];
+      assert.deepEqual([body[8], body[9], body[12]], [8, 6, 0], "8-bit RGBA, not interlaced");
+    }
+    if (type === "IDAT") chunks.push(body);
+  }
+  const raw = inflateSync(Buffer.concat(chunks)), stride = width * 4;
+  let prev = Buffer.alloc(stride);
+  const box = [width, height, -1, -1];
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)], line = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+    for (let i = 0; i < stride; i++) {
+      const a = i >= 4 ? line[i - 4] : 0, b = prev[i], c = i >= 4 ? prev[i - 4] : 0;
+      const p = a + b - c, [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)];
+      line[i] += [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter];
+      if (i % 4 === 3 && line[i] > 0) {
+        const x = (i - 3) / 4;
+        box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+      }
+    }
+    prev = line;
+  }
+  return { box, width };
+}
+
+test("the macOS icon sits inside Apple's icon grid, and the Windows one fills its tile", () => {
+  // Drawn edge to edge, the Dock showed Nova a fifth larger than every other app. Apple's grid keeps the squircle to
+  // 824 of 1024 px, centred on a clear canvas; Windows adds its own margin, so the .ico stays full bleed.
+  const grid = (width: number) => {
+    const margin = Math.round((width * (1024 - 824)) / 2048);
+    return [margin, margin, width - margin - 1, width - margin - 1];
+  };
+  const png = inked(file("icons/nova.png"));
+  assert.deepEqual(png.box, grid(png.width), "nova.png keeps a clear tenth on each side");
+  const icns = file("icons/nova.icns");
+  for (let at = 8; at < icns.length; at += icns.readUInt32BE(at + 4)) {
+    if (icns.subarray(at, at + 4).toString("latin1") !== "ic10") continue;
+    const big = inked(icns.subarray(at + 8, at + icns.readUInt32BE(at + 4)));
+    assert.equal(big.width, 1024);
+    assert.deepEqual(big.box, grid(1024), "the bundle's 1024 px icon keeps the grid too");
+  }
+  const ico = file("icons/nova.ico");
+  const entry = Array.from({ length: ico.readUInt16LE(4) }, (_, i) => 6 + i * 16).find((e) => ico[e] === 0)!;
+  const tile = inked(ico.subarray(ico.readUInt32LE(entry + 12), ico.readUInt32LE(entry + 12) + ico.readUInt32LE(entry + 8)));
+  assert.deepEqual(tile.box, [0, 0, 255, 255], "the 256 px .ico image fills its tile");
+  // The v2 Dock icon, not the v1 day icon.
+  assert.match(text("icon.mjs"), /docs\/design\/v2\/brand\/orbital-aperture-dock-dark\.svg/);
+  assert.doesNotMatch(text("icon.mjs"), /nova-icon-day/);
+});
+
 test("the window, the Dock and the packaged bundle wear Nova's icon, not Electron's", () => {
   const main = text("main.cjs");
   assert.match(main, /icon:\s*appIcon/, "the window is given the icon (the Windows taskbar shows it)");
-  assert.match(main, /app\.dock\?\.setIcon\(/, "the Dock shows it while the app runs from source");
+  // Only a source run sets it: a packaged Nova.app's Dock reads the bundle's own nova.icns, and setting the PNG over it
+  // drew the icon without the system's Dock treatment.
+  assert.match(main, /if \(!app\.isPackaged\) app\.dock\?\.setIcon\(/, "the Dock shows it while the app runs from source");
   const pack = text("package.mjs");
   assert.match(pack, /"icons"/, "the icons are staged beside main.cjs");
   assert.match(pack, /CFBundleIconFile:\s*"nova\.icns"/, "the bundle names its own icon");
