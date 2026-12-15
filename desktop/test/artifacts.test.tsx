@@ -111,7 +111,7 @@ test("the action row is flat square buttons on tokens: no raw colour and no inli
   assert.match(source("src/workbench.tsx"), /const ArtifactActions = lazy\(\(\) => import\("\.\/artifact_actions"\)/);
 });
 
-test("Nova's own slash commands, /model and /diff, show for every provider; CLI ones only for Claude and Codex", () => {
+test("the app's own slash commands, /model and /diff, show for every provider; CLI ones only for Claude and Codex", () => {
   const names = (p: string) => app.slashCommands(p).map(([c]) => c);
   for (const p of ["lmstudio", "ollama", "opencode", "gemini", "cursor"]) {
     assert.ok(names(p).includes("/model"), p);
