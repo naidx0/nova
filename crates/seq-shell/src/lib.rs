@@ -85,6 +85,7 @@ pub mod workspaces;
 
 /// Whether this build trusts a run's own relay root (seq-peer's `local-relay-ca`, debug builds only).
 pub use seq_peer::LOCAL_RELAY_CA;
+pub use sequence_core::witness;
 pub use turn::*;
 
 pub type R<T> = Result<T, String>;

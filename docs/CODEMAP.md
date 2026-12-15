@@ -65,7 +65,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/chatapi.rs` | the chat back ends as JSON commands (`seqd chat`): one name and argument object in, JSON or `{ code, message }` out |
 | `crates/core/src/chatinvites.rs` | invites into a chat: an invited person is not a member until they accept |
 | `crates/core/src/checkpoint.rs` | a coding thread's checkpoints: the folder's files saved at each turn's start under private refs (50 kept), listed and put back |
-| `crates/core/src/compact.rs` | rule-based compaction of the history a fresh vendor session gets |
+| `crates/core/src/compact.rs` | idle brief readiness, context usage and rule-based compaction of the history a fresh vendor session gets |
 | `crates/core/src/connectors.rs` | the person's own MCP servers (connectors): one registry for every agent |
 | `crates/core/src/connectors_1205_tests.rs` | #1205 tests: every method but protocol and listing needs a scope, a refused notification is dropped, 1 MiB agent and 16 MiB server line caps |
 | `crates/core/src/connectors_recheck_tests.rs` | tests for the connector call re-check: the judged object is forwarded, ambiguous or duplicate keys refused |
@@ -111,13 +111,13 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/members.rs` | project members as real shared users: roles and the AI teammate profiles they share |
 | `crates/core/src/memembed.rs` | the semantic channel of the layered memory: the Embedder trait, the mem_vec store, the cosine ranking fused into recall |
 | `crates/core/src/memfacts.rs` | memory holds facts, not chat lines: after a turn the cheap model's answer about the new exchange becomes typed facts (user, feedback, project, reference) with the line and Pilot they came from, updated or forgotten, never copied |
-| `crates/core/src/memlayers.rs` | layered memory, one store for the person and every Pilot (owner, layer, grants, uid, topic, origin, porter recall where the newest correction wins, update on write, durability, the Memory page data) |
+| `crates/core/src/memlayers.rs` | layered memory, one store for the person and every Pilot (owner, layer, grants, uid, topic, origin, porter recall where the newest correction wins, update on write, durability, code evidence checks, the Memory page data) |
 | `crates/core/src/memreader.rs` | one reading contract over the memory stores: a seat and a query in, picks and skips with why out; the turn's numbered brain block and the cards a reply may cite |
 | `crates/core/src/memsource.rs` | memory sources: a connector that declares `memory` is searched by the recall of a turn whose agent has it on (hits fused by RRF, marked with the source) and, when its setting says so, sent new personal notes |
 | `crates/core/src/mychats.rs` | the person's own chats as an agent in their own chat reads them (list, search, read), redacted, each chat by id and title |
 | `crates/core/src/naming.rs` | naming a chat after its first turn: the prompt, the cheap model, cleaning the answer |
 | `crates/core/src/notify.rs` | notifications made from what the store records (a pilot done, a failed run, a question, a mention), routes, quiet hours and the read mark |
-| `crates/core/src/parallax.rs` | deterministic comparison, bounded parallel delta debugging and replayable repair briefs |
+| `crates/core/src/parallax.rs` | changed text snapshots from Git revisions, deterministic comparison, bounded parallel delta debugging and replayable repair briefs |
 | `crates/core/src/people.rs` | people versus teammates, how far each one reaches, and when a person last reached this machine (applied envelopes, live peer keys) |
 | `crates/core/src/pilot_morning.rs` | the "Takes initiative" Bot card's read: a pilot's newest run that began without a person message, its last reply and the threads it spawned |
 | `crates/core/src/pilots.rs` | pilots (AI teammates in the redesign): mark, permission, ask-before, sandbox, spend cap, skills, pause, defaults for new ones |
@@ -356,7 +356,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/new_project.rs` | new projects: clone a repository into an empty folder, or a new folder with git, a README and a first commit |
 | `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the app's back end without GPUI, linking by device code and a typed yes, or by the GitHub account (`--github`) |
 | `crates/seq-shell/src/oauth.rs` | oauth_start, oauth_finish (sends oauth://done) and oauth_cancel for Settings > Providers |
-| `crates/seq-shell/src/parallax.rs` | isolated command captures, output normalization and regression replay |
+| `crates/seq-shell/src/parallax.rs` | Parallax and Witness shell API, isolated command captures, output normalization and regression replay |
 | `crates/seq-shell/src/peers/` | peer chats: store, vault glue, the network behind a trait, the commands and the pump that turns their events into the Api's events |
 | `crates/seq-shell/src/pilot_morning_tests.rs` | the "Takes initiative" card's Api tests: no run means `None`, the newest self-started run wins, a person's run does not count, results cap and map, unknown slug is `None` |
 | `crates/seq-shell/src/pr_watch.rs` | watching a thread's pull request until green or merged: one note per verdict change, fix turns for a red check or a conflict (three at most) |

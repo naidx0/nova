@@ -131,19 +131,25 @@ impl Live {
     }
 }
 
+pub(crate) const IDLE_BUDGET: usize = 24_000;
+
+pub(crate) fn idle_percent() -> u8 {
+    std::env::var("SEQUENCE_IDLE_COMPACT_PERCENT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(75)
+}
+
 /// The pump and settlement have drained and the run has released its slot.
 /// Only the database path crosses into the worker, never the foreground lock.
 pub(crate) fn compact_after_turn(store: &Mutex<Store>, thread_id: i64) {
     let Some(path) = store.lock().ok().and_then(|s| s.db_path()) else {
         return;
     };
-    let percent = std::env::var("SEQUENCE_IDLE_COMPACT_PERCENT")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(75);
+    let percent = idle_percent();
     tokio::task::spawn_blocking(move || {
         if let Err(err) =
-            Store::compact_idle_file(std::path::Path::new(&path), thread_id, 24_000, percent)
+            Store::compact_idle_file(std::path::Path::new(&path), thread_id, IDLE_BUDGET, percent)
         {
             eprintln!("idle compaction: {err}");
         }

@@ -246,6 +246,13 @@ pub(crate) struct Start {
     pub(crate) who: Option<String>,
 }
 
+#[derive(Debug, serde::Serialize)]
+pub struct IdleCompactStatus {
+    pub ready: bool,
+    pub context_percent: u8,
+    pub threshold_percent: u8,
+}
+
 impl Store {
     /// The requests that start the turns of `thread_id` after message `after`, oldest first.
     pub(crate) fn turn_starts(&self, thread_id: i64, after: i64) -> Result<Vec<Start>> {
@@ -430,6 +437,39 @@ impl Store {
             .optional()
     }
 
+    fn context_percent(&self, thread_id: i64, agent: &str) -> Result<u8> {
+        let (used, window) = match self.thread_context(thread_id) {
+            Some((used, window)) if window > 0 => (used, window),
+            _ => {
+                let bytes: u64 = self.conn.query_row(
+                    "SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM messages WHERE thread_id=?1",
+                    [thread_id], |r|r.get(0),
+                )?;
+                (
+                    bytes.div_ceil(4),
+                    crate::context_handoff::window_for(agent, None),
+                )
+            }
+        };
+        Ok(((u128::from(used) * 100 / u128::from(window)).min(100)) as u8)
+    }
+
+    pub fn idle_compact_status(
+        &self,
+        thread_id: i64,
+        budget: usize,
+        threshold_percent: u8,
+    ) -> Result<IdleCompactStatus> {
+        let t = self
+            .thread(thread_id)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        Ok(IdleCompactStatus {
+            ready: self.cached_history(thread_id, budget)?.is_some(),
+            context_percent: self.context_percent(thread_id, &t.agent)?,
+            threshold_percent,
+        })
+    }
+
     /// Pack only a settled turn above the context watermark. Never cache an unanswered
     /// user row: the next request might be that very row. A racing write invalidates
     /// the deferred transaction's snapshot, so it cannot publish an obsolete result.
@@ -444,20 +484,7 @@ impl Store {
         {
             return Ok(false);
         }
-        let (used, window) = match self.thread_context(thread_id) {
-            Some((used, window)) if window > 0 => (used, window),
-            _ => {
-                let bytes: u64 = self.conn.query_row(
-                    "SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM messages WHERE thread_id=?1",
-                    [thread_id], |r|r.get(0),
-                )?;
-                (
-                    bytes.div_ceil(4),
-                    crate::context_handoff::window_for(&t.agent, None),
-                )
-            }
-        };
-        if u128::from(used) * 100 < u128::from(window) * u128::from(percent)
+        if self.context_percent(thread_id, &t.agent)? < percent
             || self.cached_history(thread_id, budget)?.is_some()
         {
             return Ok(false);

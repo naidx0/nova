@@ -1,4 +1,4 @@
-//! Offline POSIX benchmark. Run through scripts/evals/parallax-bench.mjs.
+//! Offline Node benchmark. Run through scripts/evals/parallax-bench.mjs.
 use seq_shell::parallax::capture;
 use sequence_core::parallax::*;
 use std::{
@@ -49,7 +49,7 @@ fn fixture(i: usize, slot: usize) -> (Spec, Spec, Option<Delta>) {
                     s.config.insert(k.clone(), v.into());
                 }
                 _ => {
-                    s.files.insert(format!("src/{k}"), format!("# {v}\n"));
+                    s.files.insert(format!("src/{k}"), format!("// {v}\n"));
                 }
             }
         }
@@ -61,38 +61,36 @@ fn fixture(i: usize, slot: usize) -> (Spec, Spec, Option<Delta>) {
             if i != 2 {
                 b.env.insert(key.clone(), "off".into());
             }
-            (format!(r#"test "${key}" = {value}"#), Some(Delta::Env(key)))
+            (
+                format!("process.env.{key} === '{value}'"),
+                Some(Delta::Env(key)),
+            )
         }
         3..=4 => {
             let value = if i == 3 { "safe" } else { "v2" };
             w.config.insert(key.clone(), value.into());
             b.config.insert(key.clone(), "legacy".into());
             (
-                format!(
-                    r#"case "$PARALLAX_CONFIG" in *'"{key}":"{value}"'*) exit 0;; *) exit 1;; esac"#
-                ),
+                format!("JSON.parse(process.env.PARALLAX_CONFIG).{key} === '{value}'"),
                 Some(Delta::Config(key)),
             )
         }
         5..=9 => {
+            let read = format!("fs.readFileSync('{path}', 'utf8')");
             let (good, bad, check) = match i {
-                5 => ("asset", None, format!("test -f {path}")),
+                5 => ("asset", None, format!("fs.existsSync('{path}')")),
                 6 => (
                     "src/logo",
                     Some("old/logo"),
-                    format!("read p < {path}; test -f \"$p\""),
+                    format!("fs.existsSync({read})"),
                 ),
                 7 => (
                     "Logo.svg",
                     Some("logo.svg"),
-                    format!("read p < {path}; test \"$p\" = Logo.svg"),
+                    format!("{read} === 'Logo.svg'"),
                 ),
-                8 => ("data", Some(""), format!("test -s {path}")),
-                _ => (
-                    "v3",
-                    Some("v1"),
-                    format!("read v < {path}; test \"$v\" = v3"),
-                ),
+                8 => ("data", Some(""), format!("fs.statSync('{path}').size > 0")),
+                _ => ("v3", Some("v1"), format!("{read} === 'v3'")),
             };
             for s in [&mut w, &mut b] {
                 s.files.insert("src/logo".into(), "image".into());
@@ -105,19 +103,22 @@ fn fixture(i: usize, slot: usize) -> (Spec, Spec, Option<Delta>) {
         }
         10..=15 => {
             let (good, bad) = [
-                ("test 3 -le 3", "test 3 -lt 3"),
-                ("test $((2+3)) = 5", "test $((2*3)) = 5"),
-                ("test ${x:-ok} = ok", "test ${x:-no} = ok"),
-                ("test a != b", "test a = b"),
-                ("return 0", "return 1"),
-                ("! test -z x", "test -z x"),
+                ("3 <= 3", "3 < 3"),
+                ("2 + 3 === 5", "2 * 3 === 5"),
+                (
+                    "(undefined ?? 'ok') === 'ok'",
+                    "(undefined ?? 'no') === 'ok'",
+                ),
+                ("'a' !== 'b'", "'a' === 'b'"),
+                ("true", "false"),
+                ("!!'x'", "!'x'"),
             ][i - 10];
             for (s, body) in [(&mut w, good), (&mut b, bad)] {
                 s.files
-                    .insert(path.clone(), format!("check() {{ {body}; }}\n"));
+                    .insert(path.clone(), format!("module.exports = () => {body};\n"));
             }
             (
-                format!("for f in src/*; do . \"$f\"; done; check"),
+                "fs.readdirSync('src').map(f => require('./src/' + f)).find(f => typeof f === 'function')()".into(),
                 Some(Delta::File(path)),
             )
         }
@@ -125,15 +126,32 @@ fn fixture(i: usize, slot: usize) -> (Spec, Spec, Option<Delta>) {
         17 => ("false".into(), None),
         18 => {
             w.env.insert("GOOD".into(), "1".into());
-            ("test -n \"$GOOD\"".into(), None)
+            ("process.env.GOOD".into(), None)
         }
         _ => {
             w.env.insert("A".into(), "1".into());
             w.env.insert("B".into(), "1".into());
-            ("test -n \"$A$B\"".into(), None)
+            ("process.env.A || process.env.B".into(), None)
         }
     };
-    w.argv = vec!["/bin/sh".into(), "-c".into(), script];
+    static NODE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let mut node = std::process::Command::new("node");
+        sequence_core::process::hide_console(&mut node);
+        let out = node
+            .args(["-p", "process.execPath"])
+            .output()
+            .expect("the benchmark requires Node on PATH");
+        assert!(out.status.success());
+        String::from_utf8(out.stdout)
+            .expect("Node prints its path in UTF-8")
+            .trim()
+            .into()
+    });
+    w.argv = vec![
+        NODE.clone(),
+        "-e".into(),
+        format!("const fs = require('fs'); process.exit(({script}) ? 0 : 1)"),
+    ];
     b.argv = w.argv.clone();
     (w, b, truth)
 }
@@ -218,4 +236,14 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn fixtures_run_without_a_posix_shell() {
+    for i in 0..CASES.len() {
+        let (good, bad, _) = fixture(i, 0);
+        for spec in [good, bad] {
+            assert_ne!(spec.argv[0], "/bin/sh", "{}", CASES[i]);
+        }
+    }
 }
