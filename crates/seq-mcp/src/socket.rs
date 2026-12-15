@@ -361,6 +361,16 @@ impl Harness for SocketHarness {
         serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
     }
 
+    async fn research(
+        &self,
+        caller: &Caller,
+        method: &str,
+        args: Value,
+    ) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"research","caller":caller,"method":method,"args":args}))
+            .await
+    }
+
     async fn worktree(&self, caller: &Caller, args: &WorktreeArgs) -> Result<Value, HarnessError> {
         self.call(json!({"op":"worktree","caller":caller,"args":args}))
             .await
@@ -687,6 +697,7 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                     .await
                     .map(|g| serde_json::to_value(g).unwrap_or_default()),
             ),
+            "research" => wrap(h.research(&caller, &s("method"), v["args"].clone()).await),
             "worktree" => wrap(
                 match serde_json::from_value::<WorktreeArgs>(v["args"].clone()) {
                     Ok(a) => h.worktree(&caller, &a).await,

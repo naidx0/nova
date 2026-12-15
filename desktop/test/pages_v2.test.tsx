@@ -19,6 +19,28 @@ g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListen
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 
 const pages = await import("../src/pages");
+
+test("deep-research installs once and its personal copy can be switched back on", () => {
+  const builtin = { name: "deep-research", dir: "deep-research", description: "Verify claims", scope: "sequence", enabled: true };
+  const render = (items: typeof builtin[]) => renderToStaticMarkup(
+    <pages.Skills items={items} refresh={() => {}} edit="" form={() => {}} />,
+  );
+  assert.match(render([builtin]), /Install/);
+  const installed = render([builtin, { ...builtin, scope: "user", enabled: false }]);
+  assert.doesNotMatch(installed, />Install</);
+  assert.match(installed, /aria-checked="false"/);
+});
+
+test("Local Firecrawl explains setup and checks the local service without sign-in", () => {
+  const known = { name: "Local Firecrawl", id: "local-firecrawl", auth: "local", logo: "web-search", url: "http://127.0.0.1:3000/mcp" };
+  const render = (installed: any[]) => renderToStaticMarkup(
+    <pages.Connectors tools={{ catalog: [{ known, connector: installed[0]?.id, state: "broken" }], installed }} refresh={() => {}} pilots={[]} />,
+  );
+  assert.match(render([]), /127\.0\.0\.1:3000\/mcp/);
+  const broken = render([{ id: "c-local", name: known.name, kind: "http", last_error: "offline" }]);
+  assert.match(broken, /Check again/);
+  assert.doesNotMatch(broken, /Sign in|Reconnect/);
+});
 const quota = await import("../src/quota");
 const roster = await import("../src/roster");
 const bots = (await import("../src/bots.json", { with: { type: "json" } })).default;
@@ -511,6 +533,27 @@ test("Connect offers three sign-ins, the headless command and a copyable device 
   assert.match(code, /ABCD-EFGH/);
   assert.match(code, /Copy code/);
   assert.match(renderToStaticMarkup(<pages.Headless />), /seq-bridge connect/);
+});
+
+test("with no account server, Sign in opens its setup with one plain line, never the raw setting error", () => {
+  assert.equal(pages.needsServer(undefined), false, "not read yet: nothing to ask");
+  assert.equal(pages.needsServer({ url: null, from: null }), true);
+  assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "setting" }), false);
+  assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "env" }), false);
+  const asked = renderToStaticMarkup(<pages.ServerSetup server={{ url: null, from: null }} open needed
+    toggle={() => {}} save={async () => {}} />);
+  assert.match(asked, /<details class="connectServer" open="">/);
+  assert.match(asked, /role="status"[^>]*>[^<]*Connect signs in through your account server\. Add its address to continue\.</);
+  assert.match(asked, /<input[^>]*type="url"[^>]*required=""[^>]*name="server"/);
+  assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first/);
+  const quiet = renderToStaticMarkup(<pages.ServerSetup server={{ url: "https://id.internal:8443", from: "setting" }}
+    open={false} needed={false} toggle={() => {}} save={async () => {}} />);
+  assert.match(quiet, /<details class="connectServer"><summary>Account server \/ https:\/\/id\.internal:8443<\/summary>/);
+  assert.doesNotMatch(quiet, /role="status"/);
+  // From the environment it is shown, never edited here.
+  const env = renderToStaticMarkup(<pages.ServerSetup server={{ url: "https://id.internal:8443", from: "env" }}
+    open needed={false} toggle={() => {}} save={async () => {}} />);
+  assert.doesNotMatch(env, /<form/);
 });
 
 // Admit takes the code typed from the new computer's screen, never the row's: test/connect_ui.test.tsx.

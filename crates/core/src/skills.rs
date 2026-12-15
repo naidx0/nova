@@ -221,10 +221,14 @@ fn scan_in(folder: &Path, scope: &str, enabled: bool, out: &mut Vec<Skill>) {
 /// The skills Sequence ships (wave 6: a few of our own skills baked in; importing is a choice): a short SKILL.md each
 /// under `crates/core/skills`, embedded in the binary. They are not on disk until the person copies one into their skills
 /// ([`import_skill`] with source "sequence"), so an agent and the `/` menu only ever see a copied one.
-pub const BUILTIN: [(&str, &str); 8] = [
+pub const BUILTIN: [(&str, &str); 9] = [
     (
         "commit-hygiene",
         include_str!("../skills/commit-hygiene/SKILL.md"),
+    ),
+    (
+        "deep-research",
+        include_str!("../skills/deep-research/SKILL.md"),
     ),
     (
         "design-review",
@@ -873,11 +877,17 @@ mod tests {
     #[test]
     fn sequence_ships_its_own_small_skills_listed_read_only_in_its_namespace() {
         let dirs = shipped_dirs();
-        assert_eq!(dirs.len(), 8, "T-187 ships eight small skills ({dirs:?})");
+        // Deep research joins the eight original built-ins.
+        assert_eq!(dirs.len(), 9, "shipped skills: {dirs:?}");
         let got = builtin_skills();
         let mut names: Vec<String> = got.iter().map(|s| s.dir.clone()).collect();
         names.sort();
-        for name in ["ux-heuristics", "security-review", "perf-budget"] {
+        for name in [
+            "ux-heuristics",
+            "security-review",
+            "perf-budget",
+            "deep-research",
+        ] {
             assert!(names.iter().any(|built_in| built_in == name));
         }
         assert_eq!(names, dirs, "every folder is embedded, and nothing else");
@@ -960,7 +970,12 @@ mod tests {
         )
         .is_ok());
         assert!(proj.join(".claude/skills/design-review/SKILL.md").is_file());
-        for name in ["ux-heuristics", "security-review", "perf-budget"] {
+        for name in [
+            "ux-heuristics",
+            "security-review",
+            "perf-budget",
+            "deep-research",
+        ] {
             let imported =
                 import_skill(Some(&proj), Some(&home), "sequence", "user", name).unwrap();
             assert_eq!(imported.dir, name);

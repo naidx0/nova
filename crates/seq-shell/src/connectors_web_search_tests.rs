@@ -154,6 +154,48 @@ fn row(s: &Store, v: &MemStore) -> CatalogRow {
         .unwrap()
 }
 
+#[test]
+fn local_firecrawl_never_takes_credentials_or_exposes_extra_tools() {
+    let (s, v) = (Store::memory_db().unwrap(), MemStore::default());
+    let id = "local-firecrawl";
+    let c = connect(&s, &In(&v), id, None, PROVIDERS).unwrap();
+    assert_eq!(c.url, "http://127.0.0.1:3000/mcp");
+    assert!(c.secrets.is_empty());
+    assert!(header_secrets(&v, &c).unwrap().is_empty());
+    assert!(connect(&s, &In(&v), id, Some("unexpected"), PROVIDERS).is_err());
+    for tool in ["firecrawl_scrape", "firecrawl_search"] {
+        assert!(cx::refusal(&c, &json!(1), tool).is_none());
+    }
+    for tool in ["firecrawl_parse", "firecrawl_agent", "unknown"] {
+        assert!(cx::refusal(&c, &json!(1), tool).is_some());
+        assert!(!cx::allowlist(&c).unwrap().iter().any(|(t, _)| *t == tool));
+    }
+    let state = || {
+        let all = s.connectors().unwrap();
+        catalog_from(&all, &super::limits(&s, &all), &In(&v), &[], "", false)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.known.id == id)
+            .unwrap()
+            .state
+    };
+    assert_eq!(state(), ToolState::Broken);
+    let got = Ok(cx::Probe::unmetered(vec![
+        ("firecrawl_search".into(), true),
+        ("firecrawl_parse".into(), true),
+    ]));
+    assert_eq!(
+        cx::record_tools(&s, &c.id, &got).unwrap().tool_count,
+        Some(1)
+    );
+    assert_eq!(state(), ToolState::Connected);
+    cx::record_tools(&s, &c.id, &Err("offline".into())).unwrap();
+    assert_eq!(state(), ToolState::Broken);
+    let mut moved = c;
+    moved.url = cx::WEB_SEARCH_URL.into();
+    assert!(header_secrets(&v, &moved).is_err());
+}
+
 fn token(v: &MemStore) -> Option<String> {
     seq_vault::connector_load_from(v, CONNECTOR, cx::OAUTH_KEY).unwrap()
 }

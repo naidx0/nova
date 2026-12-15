@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld("nova", {
     return ipcRenderer.invoke("clipboardImage");
   },
   saveImage: (bytes) => ipcRenderer.invoke("saveImage", bytes),
+  platform: process.platform,
   call: (method, params = {}) => ipcRenderer.invoke("rpc", method, params),
   folder: (project) => ipcRenderer.invoke("folder", project),
   preview: (spec) => ipcRenderer.invoke("preview", spec),

@@ -364,7 +364,8 @@ app
   .then(async () => {
     await engine();
     lock(session.defaultSession, true);
-    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+    const mac = process.platform === "darwin";
+    if (!mac) Menu.setApplicationMenu(null);
     app.dock?.setIcon(join(__dirname, "icons", "nova.png"));
     win = new BrowserWindow({
       width: 1440,
@@ -374,11 +375,12 @@ app
       show: false,
       autoHideMenuBar: true,
       icon: appIcon,
-      titleBarStyle: "hidden",
-      titleBarOverlay:
-        process.platform === "darwin"
-          ? false
-          : { height: 40, color: "#00000000", symbolColor: "#888888" },
+      // macOS draws its own lights, centred in the 48px strip theme.css keeps for them (--mac-bar); elsewhere the
+      // window's controls overlay the header's right end.
+      titleBarStyle: mac ? "hiddenInset" : "hidden",
+      ...(mac
+        ? { trafficLightPosition: { x: 16, y: 18 } }
+        : { titleBarOverlay: { height: 40, color: "#00000000", symbolColor: "#888888" } }),
       webPreferences: { ...isolated, preload: join(__dirname, "preload.cjs") },
     });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

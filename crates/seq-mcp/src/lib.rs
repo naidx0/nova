@@ -294,6 +294,7 @@ pub mod browser;
 mod local;
 pub mod plugins;
 pub mod repo;
+mod research;
 mod socket;
 pub mod thread;
 pub use browser::{BrowserArgs, BrowserOut};
@@ -351,6 +352,9 @@ pub struct Caps {
     /// `corpus`. A call from anywhere else is answered `unavailable`, in code.
     #[serde(default)]
     pub corpus: bool,
+    /// The app can take verification requests from this run.
+    #[serde(default)]
+    pub research: bool,
     /// The run only reads (a read only Pilot's, a plan turn's or a run outside a coding thread's): it lists and makes
     /// the reads, its own output (`show`, `artifact`) and delegation (`delegate`, `await`, `thread_message`) only;
     /// every other call is refused in code, listed or not (`sequence_core::approval::seq_call_read` is the boundary).
@@ -451,9 +455,7 @@ pub fn lists(tool: &str, depth: u32, max_depth: u32, caps: Caps) -> bool {
                 || (tool == "teammate_memory" && caps.teammate)
                 || (matches!(tool, "delegate" | "await") && depth < max_depth));
     }
-    // A read only run lists no tool whose calls are all writes — the deferred `browser_*` tools and the
-    // `find_tools`/`use_tool` pair that stands in for them are a browser's, so none list where there is no
-    // browser to give them (the caps turn `browser` off on a read only run; a launch scope says it too).
+    // A read-only launch scope also hides deferred tools, even if the host offers them.
     if caps.read_only
         && (tool.starts_with("browser_")
             || matches!(
@@ -471,7 +473,9 @@ pub fn lists(tool: &str, depth: u32, max_depth: u32, caps: Caps) -> bool {
         // Lane C1: the browser's tools go to a run that has one (the deferred set `served_names` swaps for the
         // toolsearch pair; they stay callable by name), as do the pair themselves.
         t if t.starts_with("browser_") => caps.browser,
-        sequence_core::toolsearch::FIND | sequence_core::toolsearch::USE => caps.browser,
+        sequence_core::toolsearch::FIND | sequence_core::toolsearch::USE => {
+            caps.browser || caps.research
+        }
         "computer" => caps.computer,
         "request_tools" => caps.ask_tools && depth < max_depth,
         "chats" => caps.chats && depth == 0,
@@ -643,6 +647,15 @@ pub trait Harness: Send + Sync {
         let _ = caller;
         Caps::default()
     }
+    async fn research(
+        &self,
+        _caller: &Caller,
+        _method: &str,
+        _args: Value,
+    ) -> Result<Value, HarnessError> {
+        Err(HarnessError::Failed("No research host".into()))
+    }
+
     /// The secret a run's `seqd mcp` must send (its `SEQ_RUN_TOKEN` environment), when one is registered for `run_id`; the
     /// socket refuses a request for that run without it. `None`: no secret (the run is as before).
     fn run_secret(&self, _run_id: &str) -> Option<String> {
@@ -1704,7 +1717,7 @@ pub fn served_names(depth: u32, max_depth: u32, caps: Caps, thread: Option<bool>
     }
     // Lane C1: a run that has the browser's tools lists the toolsearch pair instead; the deferred tools stay
     // callable through it (or directly, as before).
-    if names.iter().any(|n| n.starts_with("browser_")) {
+    if lists(sequence_core::toolsearch::FIND, depth, max_depth, caps) {
         names.retain(|n| !n.starts_with("browser_"));
         names.push(sequence_core::toolsearch::FIND.into());
         names.push(sequence_core::toolsearch::USE.into());
@@ -1791,7 +1804,7 @@ fn lean_tool(mut t: rmcp::model::Tool) -> rmcp::model::Tool {
     t
 }
 
-/// Lane C1: the two cards a run with a browser lists in place of its `browser_*` tools. `find_tools` is answered
+/// The two cards a run lists in place of its browser and research tools. `find_tools` is answered
 /// from the hidden cards and `use_tool` is rewritten to the real call, both in `call_tool`; the deferred tools stay
 /// callable by name. The cards are leaner than [`sequence_core::toolsearch::cards`]'s (no name preview: finding
 /// them is what `find_tools` is for).
@@ -1799,12 +1812,12 @@ fn defer_pair() -> Vec<rmcp::model::Tool> {
     let text = |d: &str| json!({"type": "string", "description": d});
     [
         json!({"name": sequence_core::toolsearch::FIND,
-            "description": "Find the browser's tools: describe what you need, get the matching schemas back; call one with use_tool.",
+            "description": "Find available browser or research tools (Parallax, Witness) by task. Call a match with use_tool.",
             "annotations": {"readOnlyHint": true},
             "inputSchema": {"type": "object", "required": ["query"],
                 "properties": {"query": text("What you want to do, in a few words")}}}),
         json!({"name": sequence_core::toolsearch::USE,
-            "description": "Call one of the browser's tools by the name find_tools gave, with arguments that fit its input schema.",
+            "description": "Call a tool by the name find_tools gave, with arguments that fit its input schema.",
             "inputSchema": {"type": "object", "required": ["name"],
                 "properties": {"name": text("The tool's name"), "arguments": {"type": "object"}}}}),
     ]
@@ -1946,7 +1959,12 @@ impl HarnessServer {
             .collect();
         // Lane C1: a run that has the browser's tools lists the toolsearch pair in their place; the deferred tools
         // stay callable through `use_tool` (or directly, as before).
-        if own.iter().any(|t| t.name.starts_with("browser_")) {
+        if lists(
+            sequence_core::toolsearch::FIND,
+            self.caller.depth,
+            self.max_depth,
+            caps,
+        ) {
             own.retain(|t| !t.name.starts_with("browser_"));
             own.extend(defer_pair());
         }
@@ -2858,13 +2876,14 @@ impl ServerHandler for HarnessServer {
         if request.name == sequence_core::toolsearch::USE {
             let mut params =
                 json!({"name": &*request.name, "arguments": request.arguments.clone()});
-            if caps.browser && sequence_core::toolsearch::real_call(&mut params) {
+            if (caps.browser || caps.research) && sequence_core::toolsearch::real_call(&mut params)
+            {
                 let name = params["name"].as_str().unwrap_or_default().to_string();
-                // use_tool stands for the deferred browser tools alone: a call naming anything else is refused
-                // here, before the tool it names can run.
-                if !name.starts_with("browser_") {
+                if !(caps.browser && name.starts_with("browser_")
+                    || caps.research && research::contains(&name))
+                {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-                        "use_tool calls one of the browser's tools, not {name}: call it by name."
+                        "use_tool needs an available browser or research tool. Refused {name}."
                     ))])
                     .into());
                 }
@@ -2889,21 +2908,38 @@ impl ServerHandler for HarnessServer {
             ))])
             .into());
         }
-        // Lane C1: `find_tools` is answered here from the deferred browser cards, never routed.
-        if request.name == sequence_core::toolsearch::FIND && caps.browser {
+        if research::contains(&request.name) {
+            if !caps.research {
+                return err_text("Research is unavailable in this run".into()).map(Into::into);
+            }
+            let args = Value::Object(request.arguments.take().unwrap_or_default());
+            return match self
+                .harness
+                .research(&self.caller, &request.name, args)
+                .await
+            {
+                Ok(reply) => ok_json(reply),
+                Err(e) => err_text(e.to_string()),
+            }
+            .map(Into::into);
+        }
+        if request.name == sequence_core::toolsearch::FIND && (caps.browser || caps.research) {
             let query = request
                 .arguments
                 .as_ref()
                 .and_then(|a| a.get("query"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let cards: Vec<Value> = self
+            let mut cards: Vec<Value> = self
                 .tool_router
                 .list_all()
                 .into_iter()
-                .filter(|t| t.name.starts_with("browser_"))
+                .filter(|t| caps.browser && t.name.starts_with("browser_"))
                 .map(|t| serde_json::to_value(lean_tool(t)).unwrap_or_default())
                 .collect();
+            if caps.research {
+                cards.extend(research::CARDS.iter().cloned());
+            }
             let found = sequence_core::toolsearch::find(&cards, query);
             let text = found
                 .pointer("/content/0/text")
@@ -3538,6 +3574,7 @@ mod tool_count {
             team: false,
             brain: true,
             corpus: true,
+            research: true,
             read_only: false,
         };
         let bytes: usize = super::HarnessServer::tool_router()
@@ -3569,6 +3606,7 @@ mod tool_count {
             team: false,
             brain: true,
             corpus: true,
+            research: true,
             read_only: false,
         };
         let listed =
