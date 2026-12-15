@@ -4191,6 +4191,9 @@ button.filehead[aria-expanded="true"] .caret {
   border-radius: var(--r-xs);
   color: var(--t3);
 }
+.artAct[data-failed] {
+  color: var(--bad);
+}
 .artAct svg {
   width: 15px;
   height: 15px;

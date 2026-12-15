@@ -11,7 +11,7 @@ const {
   shell,
 } = require("electron");
 const { spawn } = require("node:child_process");
-const { createHash, randomBytes } = require("node:crypto");
+const { randomBytes } = require("node:crypto");
 const { mkdtempSync, mkdirSync, existsSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { mkdir, readdir, unlink, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
@@ -22,7 +22,7 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
-const { fit, ring, level, snapshot, artifact, SURFACES } = require("./preview.cjs");
+const { fit, ring, level, snapshot, artifact, SURFACES, permits, writePage } = require("./preview.cjs");
 const updater = require("./updater.cjs");
 let google;
 // A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
@@ -160,13 +160,9 @@ const isolated = {
   nodeIntegration: false,
   webSecurity: true,
 };
-function lock(s, allowCopy = false) {
-  s.setPermissionRequestHandler((_, permission, done) =>
-    done(allowCopy && permission === "clipboard-sanitized-write"),
-  );
-  s.setPermissionCheckHandler(
-    (_, permission) => allowCopy && permission === "clipboard-sanitized-write",
-  );
+function lock(s, app) {
+  s.setPermissionRequestHandler((_, permission, done, details) => done(permits(permission, details, app)));
+  s.setPermissionCheckHandler((_, permission, _origin, details) => permits(permission, details, app));
   s.on("will-download", (event) => event.preventDefault());
 }
 function dispose() {
@@ -436,7 +432,7 @@ app
   .whenReady()
   .then(async () => {
     await engine();
-    lock(session.defaultSession, true);
+    lock(session.defaultSession, entry);
     const mac = process.platform === "darwin";
     if (!mac) Menu.setApplicationMenu(null);
     // A packaged Nova.app shows its bundle's own nova.icns; only a source run would show Electron's.
@@ -521,15 +517,9 @@ app
         throw Error("Only HTTP and HTTPS links are supported");
       return shell.openExternal(href);
     });
-    // An artifact's page in the system browser: written under the temp folder to a file named by its content, then
-    // handed to whatever opens .html files.
+    // An artifact's page in the system browser: a private file (preview.cjs writePage) handed to whatever opens .html.
     handle("openHtml", async (html) => {
-      if (typeof html !== "string" || html.length > 32 * 1024 * 1024) throw Error("Not a page");
-      const dir = join(tmpdir(), "nova-artifacts");
-      await mkdir(dir, { recursive: true });
-      const file = join(dir, createHash("sha256").update(html).digest("hex").slice(0, 16) + ".html");
-      await writeFile(file, html);
-      const failed = await shell.openPath(file);
+      const failed = await shell.openPath(await writePage(html));
       if (failed) throw Error(failed);
     });
     handle("folder", async (project) => {

@@ -104,3 +104,9 @@ test("a chip that names a line opens its file at that line, and one without a li
   FileCode({ text: "README.md", files: project }).props.onClick();
   assert.deepEqual(opened, [["src/app.ts", 42], ["src/main.tsx", 7], ["README.md", undefined]]);
 });
+
+test("a line of 0 still names a line: the first, so a chip moves an editor already open further down", () => {
+  assert.deepEqual(resolveFileRef("src/app.ts:0", files), { path: "src/app.ts", line: 1 });
+  assert.deepEqual(resolveFileRef("src/main.tsx#L0", files), { path: "src/main.tsx", line: 1 });
+  assert.deepEqual(resolveFileRef("src/app.ts:0:3", files), { path: "src/app.ts", line: 1 });
+});

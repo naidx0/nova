@@ -27,6 +27,7 @@ const pages = await import("../src/pages");
 const genui = await import("../src/genui");
 const { EditorState } = await import("@codemirror/state");
 const { jumpTo } = await import("../src/editor");
+const actions = await import("../src/artifact_actions");
 const source = (rel: string) => readFileSync(new URL("../" + rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const none = () => {};
 
@@ -139,4 +140,26 @@ test("every provider's quota wears a token colour, known ones their own and the 
   for (const p of ["claude", "codex", "gemini", "antigravity", "cursor", "opencode", "ollama", "lmstudio", "grok"])
     assert.ok(colour(p), p);
   assert.match(css, /\.footMeters\[data-provider\],\n\.quotaGrid\[data-provider\] \{\n\s*--quota: var\(--mark-slate\);/);
+});
+
+test("Expand and Collapse never throw where the screen cannot be taken, and still ask when it can", async () => {
+  await actions.toggleFullscreen(false, {} as HTMLElement, {} as Document);
+  await actions.toggleFullscreen(true, null, {} as Document);
+  const throws = { requestFullscreen() { throw new TypeError("not allowed"); } } as unknown as HTMLElement;
+  await actions.toggleFullscreen(false, throws, {} as Document);
+  const refuses = { requestFullscreen: () => Promise.reject(new Error("denied")) } as unknown as HTMLElement;
+  await actions.toggleFullscreen(false, refuses, {} as Document);
+  const asked: string[] = [];
+  await actions.toggleFullscreen(false, { requestFullscreen: async () => void asked.push("in") } as unknown as HTMLElement, {} as Document);
+  await actions.toggleFullscreen(true, null, { exitFullscreen: async () => void asked.push("out") } as unknown as Document);
+  assert.deepEqual(asked, ["in", "out"]);
+});
+
+test("Copy says whether the text reached the clipboard, and a refused or missing clipboard is no error", async () => {
+  const wrote: string[] = [];
+  assert.equal(await actions.copyText("x", { writeText: async (t: string) => void wrote.push(t) }), true);
+  assert.deepEqual(wrote, ["x"]);
+  assert.equal(await actions.copyText("x", { writeText: () => Promise.reject(new Error("denied")) }), false);
+  assert.equal(await actions.copyText("x", { writeText() { throw new Error("no focus"); } }), false);
+  assert.equal(await actions.copyText("x", undefined), false);
 });

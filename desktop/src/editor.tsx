@@ -108,7 +108,7 @@ export default function Editor({
           });
     if (editor instanceof EditorView) {
       view.current = editor;
-      if (line) go(editor, line);
+      if (line != null) go(editor, line);
     }
     return () => {
       // An edited buffer outlives a refresh of the file under it.
@@ -119,7 +119,7 @@ export default function Editor({
   }, [data?.before, data?.after, prefs.wrap, prefs.split, prefs.words, diff, name, editable]);
   // Another chip naming another line of the file already open moves the cursor there.
   useEffect(() => {
-    if (view.current && line) go(view.current, line);
+    if (view.current && line != null) go(view.current, line);
   }, [line]);
   useEffect(() => () => view.current?.destroy(), []);
   if (!editable)
