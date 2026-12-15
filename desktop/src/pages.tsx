@@ -65,6 +65,7 @@ import {
   type MemorySnapshot,
   type RemoteJob,
 } from "./api";
+import { ModelPicker } from "./main";
 import { notify, shortCount, toastTime } from "./message";
 import {
   Bot,
@@ -72,7 +73,8 @@ import {
   center,
   customize,
   pages,
-  ModelEffort,
+  modelChoice,
+  ModelEffortMenu,
   PilotLook,
   profilePatch,
   modelOf,
@@ -88,7 +90,7 @@ import {
 
 import { ProviderLogo, ServiceLogo } from "./connectors_logos";
 import { SelectPill } from "./select_pill";
-import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes } from "./menu";
+import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes, type Point } from "./menu";
 import { asTokens, asUsd, Figure, PlanWindow, Waffle, windowsOf, type Format } from "./quota";
 import "./pages_v2.css";
 import previewFrame from "./preview_frame.json";
@@ -2190,6 +2192,67 @@ function StarterTeam({
           )}
         </div>
       )}
+    </>
+  );
+}
+
+// One pill for a Pilot's model and effort, in its details and its editor.
+function ModelEffort({
+  provider,
+  providers,
+  model,
+  effort,
+  change,
+  disabled,
+}: {
+  provider?: Provider;
+  providers?: Provider[];
+  model?: string;
+  effort?: string;
+  change: (choice: { model: string; effort?: string }, provider: Provider) => void;
+  disabled?: boolean;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [at, show] = useState<Point>();
+  const current = modelOf(provider, model);
+  const levels = current?.efforts || [];
+  const level = effort && levels.includes(effort) ? effort : current?.recommended || levels[0];
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        className="pill modelEffort"
+        aria-label="Model and effort"
+        aria-expanded={!!at}
+        data-trigger
+        disabled={disabled || !provider?.models.length}
+        onClick={() => show(at ? undefined : under(trigger.current!))}
+      >
+        <b className="truncate">{modelLabel(current) || model || "Default model"}</b>
+        {level && <span className="meLevel">{effortName(levels, level)}</span>}
+        <ChevronDown className="muted size-3!" />
+      </button>
+      {at && provider && (providers && current ? (
+        <ModelPicker
+          provider={provider} providers={providers} model={current} effort={level || ""}
+          at={at} close={() => show(undefined)}
+          selectModel={(p, m, e) => change(modelChoice(m, e), p)}
+        />
+      ) : (
+        <ModelEffortMenu
+          provider={provider}
+          model={current}
+          effort={level}
+          at={at}
+          className="modelEffortMenu"
+          close={() => show(undefined)}
+          change={(choice, done) => {
+            change(choice, provider);
+            if (done) show(undefined);
+          }}
+        />
+      ))}
     </>
   );
 }
