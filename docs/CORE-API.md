@@ -5533,7 +5533,7 @@ Methods named after shell functions use their Rust parameter names. Existing des
 use a string `thread` while shell operations take numeric `thread_id`.
 
 - `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
-  preference and key bindings. Model defaults and per-thread permissions use the engine's own validated setters.
+  preference, key bindings and `hidden` (the provider ids the model picker leaves out). Model defaults and per-thread permissions use the engine's own validated setters.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.

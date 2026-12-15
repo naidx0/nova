@@ -77,6 +77,9 @@ import {
   reason,
   useQuery,
   tools,
+  olderModels,
+  modelLabels,
+  visibleProviders,
   type Home,
   type Data,
   type Prefs,
@@ -461,13 +464,7 @@ export function ModeSlots({ access, current, pick, step }: {
     </div>
   );
 }
-// A provider's older models: those whose version is a major release behind its newest (Opus 4.8 beside Opus 5.5).
-// A model whose name carries no version (an alias such as Opus) is never older.
-const major = (m: Model) => Number(/\b(\d+)(?:\.\d+)?\b/.exec(m.label || m.name)?.[1]);
-export function olderModels(models: Model[]) {
-  const top = Math.max(0, ...models.map(major).filter((n) => n > 0));
-  return new Set(models.filter((m) => major(m) < top).map((m) => m.id));
-}
+export { olderModels };
 // Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
 // Each stop is a radio, so the level is said and picked the same way a row of buttons was.
 export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
@@ -1580,7 +1577,7 @@ function App() {
             list(false);
           }}
         >
-          <span className="truncate">{m.label || m.name}</span>
+          <span className="truncate">{modelLabels(p.models).get(m.id) || m.name}</span>
           {provider === p && m === model && <Check />}
         </button>
         <button
@@ -2288,12 +2285,12 @@ function App() {
                           </div>
                           <div className="scroll pickList">
                             {prefs.stars.length > 0 && <h4>Favorites</h4>}
-                            {providers.flatMap((p) =>
+                            {visibleProviders(providers, prefs.hidden, provider?.id).flatMap((p) =>
                               p.models
                                 .filter((m) => prefs.stars.includes(p.id + "/" + m.id))
                                 .map((m) => modelRow(p, m)),
                             )}
-                            {providers.filter((p) => p.models.length).map((p) => {
+                            {visibleProviders(providers, prefs.hidden, provider?.id).filter((p) => p.models.length).map((p) => {
                               const old = olderModels(p.models);
                               const rest = p.models.filter((m) => !prefs.stars.includes(p.id + "/" + m.id));
                               const shown = olderOpen.includes(p.id) || (provider === p && old.has(model?.id));

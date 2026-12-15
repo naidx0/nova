@@ -1,0 +1,159 @@
+import React from "react";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { register } from "node:module";
+import { renderToStaticMarkup } from "react-dom/server";
+
+// Pages import a stylesheet and logo files, which only the bundler reads: here each is an empty module.
+register(
+  "data:text/javascript," +
+    encodeURIComponent(
+      'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; return next(url, context); }',
+    ),
+);
+const g = globalThis as any;
+g.window = g;
+g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+
+const pages = await import("../src/pages");
+const api = await import("../src/api");
+const logos = await import("../src/connectors_logos");
+
+const file = (rel: string) => readFileSync(new URL("../" + rel, import.meta.url));
+const text = (rel: string) => file(rel).toString("utf8");
+
+// product-copy: begin (the app's own icon files)
+test("the app ships Nova's own icon: a PNG, a Windows .ico and a macOS .icns", () => {
+  const png = file("icons/nova.png");
+  assert.equal(png.subarray(1, 4).toString("latin1"), "PNG");
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [512, 512], "a 512 px square");
+  const ico = file("icons/nova.ico");
+  assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2)], [0, 1], "an icon resource");
+  const sizes = Array.from({ length: ico.readUInt16LE(4) }, (_, i) => ico[6 + i * 16] || 256);
+  for (const s of [16, 32, 48, 256]) assert.ok(sizes.includes(s), "the .ico holds " + s + " px");
+  const icns = file("icons/nova.icns");
+  assert.equal(icns.subarray(0, 4).toString("latin1"), "icns");
+  assert.equal(icns.readUInt32BE(4), icns.length, "the .icns header gives its own length");
+  const types: string[] = [];
+  for (let at = 8; at < icns.length; at += icns.readUInt32BE(at + 4)) types.push(icns.subarray(at, at + 4).toString("latin1"));
+  for (const t of ["ic07", "ic08", "ic09", "ic10"]) assert.ok(types.includes(t), "the .icns holds " + t);
+});
+
+test("the window, the Dock and the packaged bundle wear Nova's icon, not Electron's", () => {
+  const main = text("main.cjs");
+  assert.match(main, /icon:\s*appIcon/, "the window is given the icon (the Windows taskbar shows it)");
+  assert.match(main, /app\.dock\?\.setIcon\(/, "the Dock shows it while the app runs from source");
+  const pack = text("package.mjs");
+  assert.match(pack, /"icons"/, "the icons are staged beside main.cjs");
+  assert.match(pack, /CFBundleIconFile:\s*"nova\.icns"/, "the bundle names its own icon");
+  assert.match(pack, /Resources", "nova\.icns"/, "and carries it in Resources");
+});
+
+// product-copy: end
+
+test("every listed provider has its own logo, drawn in the text colour", () => {
+  for (const id of ["claude", "codex", "grok", "cursor", "opencode", "antigravity", "devin", "kiro", "fx", "pi"]) {
+    const html = renderToStaticMarkup(<logos.ProviderLogo id={id} />);
+    assert.match(html, new RegExp('data-logo="' + id + '"'), id);
+    assert.match(html, /bg-current/, id + " is a mask filled with currentColor");
+  }
+  assert.match(renderToStaticMarkup(<logos.ProviderLogo id="someone-else" />), /<svg/, "an unknown provider keeps the plug");
+  assert.doesNotMatch(text("src/connectors_logos.tsx"), /#[0-9a-f]{3,8}\b/i, "no raw colour");
+});
+
+const model = (id: string, name: string, label?: string) => ({ id, name, label, efforts: [] as string[] });
+// What Claude Code's initialize list gives (tests/fixtures/fake-bins/fake-claude): the `default` alias and `opus` are
+// one model, Opus 5.5, so both read "Opus 5.5".
+const claudeModels = [
+  model("default", "Default", "Opus 5.5"),
+  model("opus", "Opus 5.5"),
+  model("fable", "Fable 5.2"),
+  model("claude-fable-5-1", "Fable 5.1"),
+  model("claude-opus-4-8", "Opus 4.8"),
+  model("claude-opus-4-7", "Opus 4.7"),
+  model("claude-sonnet-4-6", "Sonnet 4.6"),
+  model("opusplan", "Opus Plan"),
+];
+
+test("two models never share a name: the default alias says it is the default", () => {
+  const names = api.modelLabels(claudeModels);
+  assert.equal(names.get("default"), "Opus 5.5 (default)");
+  assert.equal(names.get("opus"), "Opus 5.5");
+  assert.equal(new Set(names.values()).size, claudeModels.length, "every name is distinct");
+  const twins = api.modelLabels([model("a", "Same"), model("b", "Same")]);
+  assert.notEqual(twins.get("a"), twins.get("b"), "any other pair is told apart too");
+});
+
+test("a provider's model list leads with current models and folds the older ones", () => {
+  const { current, older } = api.providerModels(claudeModels);
+  assert.deepEqual(current.map((m) => m.label), ["Opus 5.5 (default)", "Opus 5.5", "Fable 5.2", "Fable 5.1", "Opus Plan"]);
+  assert.deepEqual(older.map((m) => m.label), ["Opus 4.8", "Opus 4.7", "Sonnet 4.6"]);
+});
+
+test("a hidden provider leaves the model picker, unless the thread already runs on it", () => {
+  const providers = [{ id: "claude" }, { id: "codex" }, { id: "pi" }] as any[];
+  assert.deepEqual(api.visibleProviders(providers, ["pi"]).map((p) => p.id), ["claude", "codex"]);
+  assert.deepEqual(api.visibleProviders(providers, ["pi"], "pi").map((p) => p.id), ["claude", "codex", "pi"]);
+  assert.deepEqual(api.visibleProviders(providers, undefined).map((p) => p.id), ["claude", "codex", "pi"]);
+});
+
+const providers = [
+  { id: "claude", name: "Claude Code", plan: "", source: "cli", login: ["auth", "login"], models: claudeModels },
+  { id: "codex", name: "Codex", plan: "", models: [model("gpt-6.1-sol", "GPT 6.1 Sol")] },
+  { id: "kiro", name: "Kiro", plan: "", models: [] },
+] as any[];
+const accounts = [
+  {
+    provider: "claude",
+    accounts: [
+      { id: "acc_work", provider: "claude", name: "Work", identity: "ana@example.com", plan: "Max", is_default: true, sign_in: "signed_in", connected_as: "cli_sign_in" },
+      { id: "acc_home", provider: "claude", name: "Home", sign_in: "signed_in", connected_as: "cli_sign_in" },
+    ],
+  },
+];
+
+test("Settings > Providers gives each provider a card with its logo, its accounts and what can be done with them", () => {
+  const html = renderToStaticMarkup(
+    <pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} hidden={["codex"]} hide={() => {}} />,
+  );
+  for (const id of ["claude", "codex"]) assert.match(html, new RegExp('data-logo="' + id + '"'), id + " has a card");
+  assert.doesNotMatch(html, /data-logo="kiro"/, "a provider with no models and no account has no card");
+  assert.match(html, /aria-label="Rename Home"/);
+  assert.match(html, /aria-label="Remove Home"/);
+  assert.match(html, /Make default/, "the second account can become the default");
+  assert.equal(html.match(/Make default/g)?.length, 1, "the default account is not offered it again");
+  assert.match(html, /Add account/);
+  assert.match(html, /role="switch" class="[^"]*" aria-label="Show Claude Code in the model picker" aria-checked="true"/);
+  assert.match(html, /role="switch" class="[^"]*" aria-label="Show Codex in the model picker" aria-checked="false"/);
+  assert.match(html, /Show older models \(3\)/);
+  assert.equal(html.match(/>Opus 5\.5</g)?.length, 1, "Opus 5.5 is listed once by that name");
+  assert.match(html, />Opus 5\.5 \(default\)</);
+  assert.doesNotMatch(html, />Opus 4\.8</, "older models stay folded");
+});
+
+test("choosing a provider to add lists each with its logo", () => {
+  const html = renderToStaticMarkup(<pages.ProviderSettings providers={providers} accounts={[]} refresh={() => {}} startAdding />);
+  assert.match(html, /Choose a provider/);
+  for (const id of ["claude", "codex", "kiro"]) assert.match(html, new RegExp('data-logo="' + id + '"'));
+});
+
+test("the configure step names the account, says whether the CLI is ready, and can sign in, go back or cancel", () => {
+  const props = { name: "", rename: () => {}, busy: "", back: () => {}, cancel: () => {}, check: () => {}, connect: () => {} };
+  const ready = renderToStaticMarkup(
+    <pages.ProviderSetup {...props} provider={providers[0]} probe={{ installed: true, version: "2.1.0", auth: { status: "unauthenticated" } }} />,
+  );
+  assert.match(ready, /data-logo="claude"/);
+  assert.match(ready, /aria-label="Account name"/);
+  assert.match(ready, /Installed, 2\.1\.0/);
+  assert.match(ready, />Sign in</);
+  assert.match(ready, />Back</);
+  assert.match(ready, />Cancel</);
+  const missing = renderToStaticMarkup(<pages.ProviderSetup {...props} provider={providers[2]} probe={{ installed: false }} />);
+  assert.match(missing, /Kiro is not installed on this computer/);
+  assert.doesNotMatch(missing, />Sign in</, "nothing to sign in to yet");
+  assert.match(missing, />Check again</);
+  const checking = renderToStaticMarkup(<pages.ProviderSetup {...props} provider={providers[2]} probe={undefined} busy="Checking provider" />);
+  assert.match(checking, /Checking Kiro/);
+});
