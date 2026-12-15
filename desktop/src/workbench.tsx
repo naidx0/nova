@@ -756,7 +756,7 @@ export function Workbench({
     <aside className="bench" ref={pane}>
       <div className="benchHead" data-artifact={artifact || undefined}>
         {artifact || sideThread ? (
-          <div className="line min-w-0 grow">
+          <div className="line min-w-0 grow justify-start">
             {artifact ? <Artifact /> : <MessageSquare />}
             <b className="truncate">{artifact ? name || "Preview" : "Side thread"}</b>
           </div>
