@@ -134,6 +134,7 @@ pub fn dispatch(
         "connect.port_forward" | "connect.handoff" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
+        "connect.update" => crate::connect::dispatch(api, &connect, method, &p)?,
         "home" => {
             let pending = api
                 .approvals_pending()

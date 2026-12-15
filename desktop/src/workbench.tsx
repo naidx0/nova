@@ -50,6 +50,7 @@ import {
   said,
 } from "./api";
 import { Meter, Figure, contextPercent, PlanBreakdown } from "./quota";
+import { Bot } from "./roster";
 import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, type Span } from "./message";
 const DiffEditor = lazy(() => import("./editor"));
 function Editor(props: React.ComponentProps<typeof DiffEditor>) {
@@ -59,6 +60,7 @@ function Editor(props: React.ComponentProps<typeof DiffEditor>) {
     </Suspense>
   );
 }
+export { UpdateHost } from "./update_sheet";
 export function Stats({ add, del }: Pick<Change, "add" | "del">) {
   return (
     <span className="stats">
@@ -1081,4 +1083,146 @@ export function tell(was: Home, now: Home, open: string | false | undefined, who
       duration: toastTime(n.title, n.note),
       action: { label: "Open", onClick: () => go(n.page, n.thread) },
     }));
+}
+// Secondary dialogs and the command palette are never drawn at launch, so they ride the after-first-paint bench chunk.
+export function Popups({
+  popup, creating, setCreating, rename, archived, act, useProject, report, go, menu,
+  palette, query, search, provider, active, home, rows, commands, files, ranked, messagePilot, command, open,
+}: {
+  popup: string;
+  creating: boolean;
+  setCreating: (v: boolean) => void;
+  rename?: Home["workbench"]["threads"][number];
+  archived: { data?: Array<{ id: number | string; title: string }>; error?: string };
+  act: (t: Home["workbench"]["threads"][number], action: { Rename: string }) => Promise<void>;
+  useProject: (path: string) => void;
+  report: (msg: string) => void;
+  go: (page: string, thread?: string) => void;
+  menu: (next: string) => void;
+  palette?: Pick<typeof import("cmdk"), "Command">;
+  query: string;
+  search: (q: string) => void;
+  provider?: { name: string };
+  active?: { plan?: string; name?: string };
+  home: Home;
+  rows: Home["workbench"]["threads"];
+  commands: string[];
+  files: { data?: string[] };
+  ranked: <T>(items: T[], query: string, words: (item: T) => string[]) => T[];
+  messagePilot: (id: string) => void;
+  command: (name: string) => void;
+  open: (p: { tool: Panel["tool"]; name?: string }) => void;
+}) {
+  if (["Archive", "Rename", "Clone", "New local"].includes(popup)) {
+    return (
+      <div className="mask" onMouseDown={(e) => {
+        if (!creating && e.target === e.currentTarget) menu("");
+      }}>
+        <form className="dialog enter" role="dialog" aria-label={popup}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const value = String(new FormData(e.currentTarget).get("value") || "").trim();
+            if (!value || creating) return;
+            if (popup === "Rename" && rename) {
+              await act(rename, { Rename: value });
+              menu("");
+              return;
+            }
+            setCreating(true);
+            try {
+              const parent = await window.nova.folder(false);
+              if (!parent) return;
+              const result = popup === "Clone"
+                ? await call("project_clone", { source: value, parent })
+                : await call("project_create", { name: value, parent });
+              const path: string = result.path;
+              await call("project", { path, name: path.split(/[\\/]/).at(-1) });
+              useProject(path);
+              if (result.note) report(result.note);
+            } finally {
+              setCreating(false);
+            }
+          }}>
+          <div className="line">
+            <h2>{popup === "Archive" ? "Archived threads" : popup}</h2>
+            <button type="button" title="Close" disabled={creating} onClick={() => menu("")}><X /></button>
+          </div>
+          {popup === "Archive" ? (
+            <>
+              {archived.error || (archived.data?.length === 0 && <p>No archived threads</p>)}
+              {archived.data?.map((t) => (
+                <div key={t.id} className="line">
+                  <span className="truncate">{t.title}</span>
+                  <button type="button" onClick={async () => {
+                    await call("restore_thread", { thread: t.id });
+                    go("Thread", String(t.id));
+                  }}>Restore</button>
+                </div>
+              ))}
+            </>
+          ) : (
+            <>
+              <label>
+                {popup === "Clone" ? "Repository URL" : popup === "Rename" ? "Thread name" : "Project name"}
+                <input name="value" required autoFocus pattern={".*\\S.*"} disabled={creating}
+                  defaultValue={popup === "Rename" ? rename?.title : ""}
+                  onFocus={(e) => e.target.select()} />
+              </label>
+              <button className="primary ml-auto" disabled={creating}>
+                {popup === "Rename" ? "Save" : creating ? "Creating…" : "Choose parent folder…"}
+              </button>
+            </>
+          )}
+        </form>
+      </div>
+    );
+  }
+  if (popup === "Search" && palette) {
+    const { Command } = palette;
+    const group = (heading: string, items: React.ReactNode[]) =>
+      items.length > 0 && <Command.Group heading={heading}>{items}</Command.Group>;
+    return (
+      <div className="mask" onMouseDown={(e) => {
+        if (e.target === e.currentTarget) menu("");
+      }}>
+        <Command className="dialog search enter" label="Looking Glass" shouldFilter={false} loop>
+          <Command.Input placeholder="Search threads, files and commands" autoFocus value={query} onValueChange={search} />
+          <p>
+            {provider?.name} / {active?.plan || active?.name || "CLI account"}
+          </p>
+          <Command.List>
+            <Command.Empty>Nothing matches</Command.Empty>
+            {group("Pilots", ranked(home.pilots, query, (p) => [p.name, p.role || ""]).map((p) => (
+              <Command.Item key={p.id} value={"pilot " + p.id} onSelect={() => messagePilot(p.id)}>
+                <Bot id={p.id} />
+                {p.name}
+              </Command.Item>
+            )))}
+            {group("Threads", ranked(rows, query, (t) => [t.title, t.workspace]).slice(0, 50).map((t) => (
+              <Command.Item key={t.id} value={"thread " + t.id} onSelect={() => go("Thread", t.id)}>
+                <MessageSquare />
+                <span className="truncate">{t.title}</span>
+              </Command.Item>
+            )))}
+            {group("Commands", ranked(commands, query, (c) => [c]).map((t) => (
+              <Command.Item key={t} value={"command " + t} onSelect={() => command(t)}>
+                <ChevronRight />
+                {t}
+              </Command.Item>
+            )))}
+            {group("Files", ranked(files.data || [], query, (f) => [f.split("/").at(-1)!, f]).slice(0, 40).map((name) => (
+              <Command.Item key={name} value={"file " + name} onSelect={() => {
+                open({ tool: "Files", name });
+                menu("");
+              }}>
+                <FileCode2 />
+                <span className="truncate">{name}</span>
+              </Command.Item>
+            )))}
+          </Command.List>
+        </Command>
+      </div>
+    );
+  }
+  return null;
 }

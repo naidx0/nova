@@ -149,7 +149,7 @@ function desktopScenes(src) {
   assert.equal([...src.matchAll(/await snap\(/g)].length, scenes.length + 2);
   scenes.push(...values("tab").map(t => t.toLowerCase()), ...values("r").map(r => "usage-" + r));
   const loops = [...src.matchAll(/^([ ]*)for \(const theme of \["light", "dark"\]\) \{([\s\S]*?)^\1\}/gm)];
-  assert.equal(loops.length, 5, "snap, toast, search, profile and settings each shoot both themes");
+  assert.equal(loops.length, 6, "snap, toast, search, profile, update and settings each shoot both themes");
   assert.match(loops[0][2], /name \+ "-" \+ theme \+ "\.png"/);
   for (const [, , body] of loops.slice(1)) {
     scenes.push(...[...body.matchAll(/"(\w[\w-]*)-" \+ theme \+ "\.png"/g)].map(m => m[1]));
@@ -167,7 +167,7 @@ test("the desktop driver captures the complete scene set in both themes and unkn
     "connectors", "control", "files", "footer-usage", "general-settings", "images", "keybinds-settings", "machines", "memory", "mentions",
     "models", "new", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
     "plugins", "profile", "providers-settings", "prs", "question", "quota-tooltip", "routines", "search", "settings", "skills",
-    "toast", "traces", "usage", "usage-30d", "usage-90d",
+    "toast", "traces", "update", "usage", "usage-30d", "usage-90d",
   ]);
   assert.throws(() => desktopScenes(src.replace('["light", "dark"]', '["light"]')), /both themes/);
   assert.throws(() => desktopScenes(src.replace('snap("files")', 'snap("browser")')), /duplicate scene/);

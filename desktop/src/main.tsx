@@ -137,6 +137,9 @@ const Workbench = lazy(() => loadBench().then((m) => ({ default: m.Workbench }))
 const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
 const Changed = lazy(() => loadBench().then((m) => ({ default: m.Changed })));
 const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads })));
+// The in-app update and secondary popups ride the same after-first-paint load (workbench.tsx re-exports them).
+const UpdateHost = lazy(() => loadBench().then((m) => ({ default: m.UpdateHost })));
+const Popups = lazy(() => loadBench().then((m) => ({ default: m.Popups })));
 import { Quota, Footer, PlanBreakdown, windowsOf } from "./quota";
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
@@ -2065,6 +2068,9 @@ function App() {
           <Sliders />
         </button>
         <div className="grow" />
+        <Suspense fallback={null}>
+          <UpdateHost thread={thread} page={page} go={go} />
+        </Suspense>
         <div className="usageDock" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
           <Quota limits={limits} open={() => menu(popup === "Usage" ? "" : "Usage")} />
           {(peeking || popup === "Usage") && (
@@ -2844,115 +2850,16 @@ function App() {
         </>,
         hosts.center,
       )}
-      {["Archive", "Rename", "Clone", "New local"].includes(popup) && (
-        <div className="mask" onMouseDown={(e) => {
-          if (!creating && e.target === e.currentTarget) menu("");
-        }}>
-          <form className="dialog enter" role="dialog" aria-label={popup}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const value = String(new FormData(e.currentTarget).get("value") || "").trim();
-              if (!value || creating) return;
-              if (popup === "Rename" && rename) {
-                await act(rename, { Rename: value });
-                menu("");
-                return;
-              }
-              setCreating(true);
-              try {
-                const parent = await window.nova.folder(false);
-                if (!parent) return;
-                const result = popup === "Clone"
-                  ? await call("project_clone", { source: value, parent })
-                  : await call("project_create", { name: value, parent });
-                const path: string = result.path;
-                await call("project", { path, name: path.split(/[\\/]/).at(-1) });
-                useProject(path);
-                if (result.note) report(result.note);
-              } finally {
-                setCreating(false);
-              }
-            }}>
-            <div className="line">
-              <h2>{popup === "Archive" ? "Archived threads" : popup}</h2>
-              <button type="button" title="Close" disabled={creating} onClick={() => menu("")}><X /></button>
-            </div>
-            {popup === "Archive" ? (
-              <>
-                {archived.error || (archived.data?.length === 0 && <p>No archived threads</p>)}
-                {archived.data?.map((t) => (
-                  <div key={t.id} className="line">
-                    <span className="truncate">{t.title}</span>
-                    <button type="button" onClick={async () => {
-                      await call("restore_thread", { thread: t.id });
-                      go("Thread", String(t.id));
-                    }}>Restore</button>
-                  </div>
-                ))}
-              </>
-            ) : (
-              <>
-                <label>
-                  {popup === "Clone" ? "Repository URL" : popup === "Rename" ? "Thread name" : "Project name"}
-                  <input name="value" required autoFocus pattern={".*\\S.*"} disabled={creating}
-                    defaultValue={popup === "Rename" ? rename?.title : ""}
-                    onFocus={(e) => e.target.select()} />
-                </label>
-                <button className="primary ml-auto" disabled={creating}>
-                  {popup === "Rename" ? "Save" : creating ? "Creating…" : "Choose parent folder…"}
-                </button>
-              </>
-            )}
-          </form>
-        </div>
+      {(["Archive", "Rename", "Clone", "New local"].includes(popup) || (popup === "Search" && palette)) && (
+        <Suspense fallback={null}>
+          <Popups
+            {...{
+              popup, creating, setCreating, rename, archived, act, useProject, report, go, menu,
+              palette, query, search, provider, active, home, rows, commands, files, ranked, messagePilot, command, open,
+            }}
+          />
+        </Suspense>
       )}
-      {popup === "Search" && palette && (() => {
-        const { Command } = palette;
-        const group = (heading: string, items: React.ReactNode[]) =>
-          items.length > 0 && <Command.Group heading={heading}>{items}</Command.Group>;
-        return (
-          <div className="mask" onMouseDown={(e) => {
-            if (e.target === e.currentTarget) menu("");
-          }}>
-            <Command className="dialog search enter" label="Looking Glass" shouldFilter={false} loop>
-              <Command.Input placeholder="Search threads, files and commands" autoFocus value={query} onValueChange={search} />
-              <p>
-                {provider?.name} / {active?.plan || active?.name || "CLI account"}
-              </p>
-              <Command.List>
-                <Command.Empty>Nothing matches</Command.Empty>
-                {group("Pilots", ranked(home.pilots, query, (p) => [p.name, p.role || ""]).map((p) => (
-                  <Command.Item key={p.id} value={"pilot " + p.id} onSelect={() => messagePilot(p.id)}>
-                    <Bot id={p.id} />
-                    {p.name}
-                  </Command.Item>
-                )))}
-                {group("Threads", ranked(rows, query, (t) => [t.title, t.workspace]).slice(0, 50).map((t) => (
-                  <Command.Item key={t.id} value={"thread " + t.id} onSelect={() => go("Thread", t.id)}>
-                    <MessageSquare />
-                    <span className="truncate">{t.title}</span>
-                  </Command.Item>
-                )))}
-                {group("Commands", ranked(commands, query, (c) => [c]).map((t) => (
-                  <Command.Item key={t} value={"command " + t} onSelect={() => command(t)}>
-                    <ChevronRight />
-                    {t}
-                  </Command.Item>
-                )))}
-                {group("Files", ranked(files.data || [], query, (f) => [f.split("/").at(-1)!, f]).slice(0, 40).map((name) => (
-                  <Command.Item key={name} value={"file " + name} onSelect={() => {
-                    open({ tool: "Files", name });
-                    menu("");
-                  }}>
-                    <FileCode2 />
-                    <span className="truncate">{name}</span>
-                  </Command.Item>
-                )))}
-              </Command.List>
-            </Command>
-          </div>
-        );
-      })()}
       {popup === "Continue on" && handoff && targets.length > 0 && (
         <Menu label="Continue on" at={handoff.at} close={() => menu("")}>
           <div className="menu-h">Continue on…</div>

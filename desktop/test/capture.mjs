@@ -8,8 +8,8 @@ import { makeWorld } from "../../.claude/skills/verify-nova/verify-nova.mjs";
 import {
   mkdtempSync,
   mkdirSync,
-  writeFileSync,
   readFileSync,
+  writeFileSync,
   rmSync,
   existsSync,
 } from "node:fs";
@@ -64,6 +64,20 @@ env.PATH +=
   );
 env.GIT_CONFIG_NOSYSTEM = "1";
 env.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : "/dev/null";
+// A recorded update check, three releases past this one, read from a local file: the rail's update button and its
+// sheet are shot without a feed (makeWorld keeps NOVA_DISABLE_UPDATE_CHECK set, so nothing is read from the network).
+const running = /^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"/m.exec(readFileSync(resolve("../Cargo.toml"), "utf8")).slice(1).map(Number);
+const ahead = (n) => [running[0], running[1], running[2] + n].join(".");
+const updateFixture = join(world, "update-check.json");
+writeFileSync(updateFixture, JSON.stringify({
+  refused: null,
+  releases: [
+    { version: ahead(3), notes: "- **Update every computer at once.** From one sheet.\n- **Resume after restart.** The open thread comes back.", url: "file:///none", sha256: "0".repeat(64), size: 1 },
+    { version: ahead(2), notes: "Faster start on a cold cache. Quieter rail.", url: "file:///none", sha256: "0".repeat(64), size: 1 },
+    { version: ahead(1), notes: "- Fixes a crash when a computer goes offline mid handoff", url: "file:///none", sha256: "0".repeat(64), size: 1 },
+  ],
+}));
+env.NOVA_UPDATE_FIXTURE = updateFixture;
 env.HTTP_PROXY = env.HTTPS_PROXY = "http://127.0.0.1:1";
 env.NO_PROXY = "localhost,127.0.0.1";
 const git = (...a) => execFileSync("git", a, { env, cwd: project });
@@ -955,6 +969,26 @@ try {
   }
   await range.getByRole("button", { name: "7d", exact: true }).click();
   await page.mouse.move(0, 0);
+  // An update waits: the cloud button sits right above Usage, and its sheet rolls up every skipped release.
+  const cloud = page.locator(".rail .updateRail");
+  await cloud.waitFor();
+  assert.equal(await cloud.getAttribute("title"), "Update to v" + ahead(3));
+  assert.equal(await page.locator(".rail .updateRail + .usageDock").count(), 1);
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    await cloud.click();
+    // product-copy: begin
+    const sheet = page.getByRole("dialog", { name: "Update Nova" });
+    // product-copy: end
+    await sheet.waitFor();
+    assert.deepEqual(await sheet.locator("h3").allInnerTexts(), [3, 2, 1].map((n) => "v" + ahead(n)));
+    assert.equal(await sheet.getByRole("button", { name: "Update this computer" }).count(), 1);
+    assert.equal(await sheet.getByText("Update all online machines").count(), 0, "no other computer is online");
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(evidence, "shots", "update-" + theme + ".png") });
+    await sheet.getByTitle("Close").click();
+    await sheet.waitFor({ state: "detached" });
+  }
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     await click("Settings");

@@ -3,7 +3,7 @@ import { loop, ms } from "./motion";
 import { github } from "../../docs/design/v2/src/brand_logos18.json";
 
 // Phosphor Regular paths from the Brand Book and Round 18 ICONS maps.
-function glyph(path: string) {
+export function glyph(path: string) {
   return function Icon(props: React.SVGProps<SVGSVGElement>) {
     return (
       <svg

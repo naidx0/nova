@@ -127,6 +127,7 @@ declare global {
       listen: (fn: (msg: Data) => void) => () => void;
       folder: (project: boolean) => Promise<string | undefined>;
       openExternal: (url: string) => Promise<void>;
+      update?: UpdateBridge;
       googleSignin: (client: string) => Promise<ConnectResult>;
       cancelGoogle: () => Promise<void>;
       preview: (spec: Data | null) => Promise<void>;
@@ -503,6 +504,8 @@ export type ConnectMachine = {
   rtt_ms: number | null;
   os: string | null;
   providers: string[];
+  /** The Nova release it runs, when known: this computer's, and an online one's as it answered. */
+  version?: string | null;
 };
 export type ConnectStatus = {
   signed_in: boolean;
@@ -511,6 +514,19 @@ export type ConnectStatus = {
   machine: ConnectMachine | null;
   pending: ConnectMachine[];
   online_count: number;
+};
+/** What the host's update check found: every release since this one, newest first (desktop/updater.cjs). */
+export type UpdateOffer = {
+  current: string;
+  latest: string;
+  url: string;
+  releases: { version: string; notes: string[] }[];
+};
+export type UpdateResume = { thread?: string; page?: string };
+export type UpdateBridge = {
+  (op: "check" | "refresh"): Promise<UpdateOffer | null>;
+  (op: "install", resume: UpdateResume): Promise<{ version: string }>;
+  (op: "resume"): Promise<UpdateResume | null>;
 };
 export type ConnectStart =
   | { provider: "github" | "google" }
@@ -562,6 +578,7 @@ export interface DesktopRpc {
   "connect.revoke": [{ key: string }, ConnectStatus];
   "connect.port_forward": [{ key: string; port: number }, { url: string }];
   "connect.handoff": [{ key: string; thread: string }, { thread: string }];
+  "connect.update": [{ key: string; version: string }, { queued: boolean }];
   agent_commands: [ProjectScope & { provider: string }, { name: string; description: string; hint?: string }[]];
   archived_threads: [NoArgs, { id: string; title: string }[]];
   restore_thread: [{ thread: string }, boolean];
@@ -790,6 +807,7 @@ export interface DesktopRpc {
   env_call: [{ key: string; command: string; args: Data }, unknown];
   browser_use: [{ choice: string }, string];
   update_download: [{ release: Data }, string];
+  update_unpack: [{ path: string; version: string }, string];
   handoff_send: [{ thread_id: number; text: string }, Data];
   ticket_follow_up: [{ id: number; text: string; project?: string }, number];
   start_pilot_task: [ProjectScope & { pilot: string; draft: string }, number];
@@ -1323,6 +1341,8 @@ export interface EventPayload {
   "connectors://sign_in": Progress;
   "usage://limits": { probed: number };
   "update://progress": { version: string; done: number; total: number };
+  "update://available": UpdateOffer | null;
+  "connect://update": { version: string };
 }
 
 export function subscribe<T extends string>(

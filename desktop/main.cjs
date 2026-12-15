@@ -12,7 +12,7 @@ const {
 } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
-const { mkdtempSync, mkdirSync } = require("node:fs");
+const { mkdtempSync, mkdirSync, existsSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { mkdir, readdir, unlink, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join, basename, dirname } = require("node:path");
@@ -23,6 +23,7 @@ const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
 const { fit, ring, level, snapshot, artifact, SURFACES } = require("./preview.cjs");
+const updater = require("./updater.cjs");
 let google;
 // A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
 // fresh one. The debug engine refuses to start without one.
@@ -34,7 +35,11 @@ if (profile) app.setPath("userData", join(profile, "electron"));
 // so CLI homes and usage logs are the profile's too; SEQUENCE_DATA stays as given, and one outside the profile is a
 // conflict the engine refuses.
 function engineEnv() {
-  if (app.isPackaged) return process.env;
+  // NOVA_UPDATE_FEED_URL points the engine's update check at a mirror or a local copy (SEQUENCE_UPDATE_FEED).
+  const feed = process.env.NOVA_UPDATE_FEED_URL
+    ? { SEQUENCE_UPDATE_FEED: process.env.NOVA_UPDATE_FEED_URL }
+    : {};
+  if (app.isPackaged) return { ...process.env, ...feed };
   const home = join(profile, "home");
   mkdirSync(home, { recursive: true });
   return {
@@ -42,6 +47,7 @@ function engineEnv() {
     SEQUENCE_DEBUG_PROFILE: profile,
     HOME: home,
     USERPROFILE: home,
+    ...feed,
   };
 }
 // Startup is bounded: an engine that never gives its port or never accepts the socket fails the launch.
@@ -318,6 +324,69 @@ async function preview(spec) {
     tell();
   }
 }
+// Updates. A packaged app's version is its own; a source run's is the workspace's (Cargo.toml), which releases follow.
+function appVersion() {
+  if (app.isPackaged) return app.getVersion();
+  const cargo = readFileSync(join(__dirname, "..", "Cargo.toml"), "utf8");
+  return /^version\s*=\s*"([^"]+)"/m.exec(cargo)?.[1] ?? "0.0.0";
+}
+// Test and capture harnesses set NOVA_DISABLE_UPDATE_CHECK=1, so they never read the feed. A source run may read a
+// recorded check from a local file (NOVA_UPDATE_FIXTURE) in place of the engine's, to show the update screens without
+// a release; it reads no network, so it is read even then.
+const updatesOff = process.env.NOVA_DISABLE_UPDATE_CHECK === "1";
+const fixture = app.isPackaged ? undefined : process.env.NOVA_UPDATE_FIXTURE;
+let found, installing, poller;
+// The check last started: the window's first ask waits for it, so an answer sent before it listened is not lost.
+let lastCheck = Promise.resolve();
+function tellUi(topic, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send("event", { topic, payload });
+}
+async function checkUpdates() {
+  if (updatesOff && !fixture) return null;
+  try {
+    const checked = fixture
+      ? JSON.parse(readFileSync(fixture, "utf8"))
+      : await request("update_check", { current: appVersion() });
+    found = updater.rollup(checked, appVersion()) ?? undefined;
+  } catch {
+    // Offline or rate-limited: keep what the last check found.
+  }
+  tellUi("update://available", updater.offerOf(found) ?? null);
+  return updater.offerOf(found) ?? null;
+}
+const resumeFile = () => join(app.getPath("userData"), "resume.json");
+async function installUpdate(resume) {
+  if (installing) throw Error("An update is already installing");
+  installing = true;
+  try {
+    return await updater.install({
+      found,
+      resume,
+      platform: process.platform,
+      packaged: app.isPackaged,
+      pid: process.pid,
+      execPath: process.execPath,
+      request,
+      exists: existsSync,
+      saveResume: (state) => writeFileSync(resumeFile(), JSON.stringify(state)),
+      launch: ({ command, args }) =>
+        spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true }).unref(),
+      quit: () => setTimeout(() => app.quit(), 300),
+    });
+  } catch (err) {
+    installing = false;
+    throw err;
+  }
+}
+function takeResume() {
+  try {
+    const state = updater.resumeState(JSON.parse(readFileSync(resumeFile(), "utf8")));
+    rmSync(resumeFile(), { force: true });
+    return state;
+  } catch {
+    return null;
+  }
+}
 const imageLimit = 25 * 1024 * 1024;
 async function saveImage(bytes) {
   if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > imageLimit)
@@ -352,6 +421,7 @@ function handle(name, fn) {
   });
 }
 app.on("before-quit", stop);
+app.on("before-quit", () => poller?.stop());
 // Quit waits for the engine, at most until stop()'s kill. An engine left running holds the instance lock on
 // Windows, and quitting past a hung one also hangs Electron on the engine's open pipes.
 let held = false;
@@ -435,6 +505,15 @@ app
       }
       return logs.list();
     });
+    handle("update", (op, arg) =>
+      updater.answer(op, arg, {
+        lastCheck: () => lastCheck,
+        found: () => found,
+        refresh: () => (poller ? poller.now() : checkUpdates()),
+        install: installUpdate,
+        resume: takeResume,
+      }),
+    );
     handle("openExternal", (url) => {
       const href = new URL(url).href;
       if (!/^https?:\/\//.test(href))
@@ -451,6 +530,8 @@ app
     });
     await win.loadURL(entry);
     win.show();
+    // At launch and every four hours; Check now in the sheet shares a check already out.
+    poller = updater.poll(() => (lastCheck = checkUpdates()));
   })
   .catch(() => {
     console.error("Nova could not start");

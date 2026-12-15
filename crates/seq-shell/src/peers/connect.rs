@@ -43,6 +43,8 @@ struct State {
     io: u64,
     /// [`previews`] when it was last read.
     previews: Option<(Instant, Vec<u16>)>,
+    /// The release another computer last asked this one to update to, until the app takes it.
+    update: Option<String>,
 }
 
 impl State {
@@ -127,6 +129,15 @@ impl Connect {
         state.retain();
     }
 
+    /// The update another computer asked for, once: the pump hands it to the app as `connect://update`.
+    pub(crate) fn take_update(&self) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .update
+            .take()
+    }
+
     #[cfg(test)]
     pub(crate) fn io_answered(&self) -> u64 {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).io
@@ -165,7 +176,9 @@ impl Connect {
         if method == "connect.info" {
             let providers = peers
                 .with_quiet(|m| Ok(m.dev.agents.iter().map(|a| a.2.clone()).collect::<Vec<_>>()))?;
-            return Ok(json!({"os":std::env::consts::OS,"providers":providers}));
+            return Ok(
+                json!({"os":std::env::consts::OS,"providers":providers,"version":env!("CARGO_PKG_VERSION")}),
+            );
         }
         // Read before taking the Connect state, as `connect.take` writes after leaving it.
         let target = match method {
@@ -186,6 +199,15 @@ impl Connect {
         state.retain();
         if !state.active.contains(&from) {
             return Err("Admission ended".into());
+        }
+        if method == "connect.update" {
+            // Only a version crosses: this computer's own updater checks the signed release and installs it.
+            state.update = Some(release_version(
+                args["version"].as_str().unwrap_or_default(),
+            )?);
+            drop(state);
+            peers.wake().notify();
+            return Ok(json!({"queued":true}));
         }
         if method == "connect.take" {
             let hash = args["hash"].as_str().ok_or("Missing digest")?;
@@ -277,6 +299,30 @@ impl Connect {
             _ => Err("Unknown Connect method".into()),
         }
     }
+}
+
+/// A release version, three whole numbers with an optional leading `v`, without the `v`.
+fn release_version(v: &str) -> R<String> {
+    let v = v.strip_prefix('v').unwrap_or(v);
+    let parts: Vec<&str> = v.split('.').collect();
+    let whole = |p: &&str| {
+        !p.is_empty()
+            && p.len() <= 9
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && (p.len() == 1 || !p.starts_with('0'))
+    };
+    if parts.len() != 3 || !parts.iter().all(whole) {
+        return Err("Not a release version".into());
+    }
+    Ok(v.to_string())
+}
+
+/// Ask computer `key` to update itself to `version` (Settings, "Update all online machines").
+pub fn update(api: &Api, key: &str, version: &str) -> R<Value> {
+    let key = KeyId::from_hex(key).ok_or("Invalid computer key")?;
+    let version = release_version(version)?;
+    let peers = api.peers()?;
+    ask(&peers, key, "connect.update", json!({"version":version}))
 }
 
 fn ask(peers: &Peers, key: KeyId, method: &str, args: Value) -> R<Value> {

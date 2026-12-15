@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld("nova", {
   googleSignin: (client) => ipcRenderer.invoke("googleSignin", client),
   cancelGoogle: () => ipcRenderer.invoke("cancelGoogle"),
   openExternal: (url) => ipcRenderer.invoke("openExternal", url),
+  update: (op, arg) => ipcRenderer.invoke("update", op, arg),
   listen: (fn) => {
     const event = (_, data) => fn(data);
     const offline = () => fn({ topic: "offline" });

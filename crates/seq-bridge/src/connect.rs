@@ -24,7 +24,8 @@ fn row(s: &AccountStatus, m: &Machine) -> Value {
         _ => None,
     };
     let mut v = json!({"key":key,"name":m.name,"this":this,"state":format!("{:?}",m.state),
-           "online":online,"transport":transport,"os":this.then_some(std::env::consts::OS),"providers":[],"rtt_ms":null});
+           "online":online,"transport":transport,"os":this.then_some(std::env::consts::OS),"providers":[],"rtt_ms":null,
+           "version":this.then_some(env!("CARGO_PKG_VERSION"))});
     // A pending computer's code is read off its own screen and typed on the approver, never handed to the approver.
     if this || m.state != MachineState::Pending {
         v["fingerprint"] = json!(m.key.fingerprint());
@@ -75,6 +76,7 @@ fn machines(api: &Api, s: &AccountStatus) -> R<Value> {
                 v["os"] = info["os"].clone();
                 v["providers"] = info["providers"].clone();
                 v["rtt_ms"] = info["rtt_ms"].clone();
+                v["version"] = info["version"].clone();
             }
         }
         rows.push(v)
@@ -127,6 +129,7 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
                     json!({"url":connect::port_forward(api, key,serde_json::from_value(p["port"].clone()).map_err(|_|"Invalid port")?)?}),
                 ),
                 "connect.handoff" => connect::handoff(api, key, arg("thread")?.parse().map_err(e)?),
+                "connect.update" => connect::update(api, key, arg("version")?),
                 _ => Err("Invalid Connect request".into()),
             }
         }

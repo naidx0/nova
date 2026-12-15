@@ -1632,6 +1632,58 @@ mod tests {
         assert!(connects(&x.peers2, x.k1));
     }
 
+    /// "Update all online machines": an admitted computer may ask this one to update to a release, which this
+    /// computer's own updater then checks and installs. The ask carries a version and nothing else; anything but a
+    /// release version is refused, and a computer that is not admitted cannot ask at all.
+    #[test]
+    fn an_admitted_computer_can_ask_for_an_update_and_reads_this_ones_version() {
+        let x = admitted_pair();
+        let store = Mutex::new(Store::memory_db().unwrap());
+        let ask = |from: KeyId, version: &str| {
+            (x.peers2.connect).answer(
+                &store,
+                &x.peers2,
+                from,
+                "connect.update",
+                &serde_json::json!({ "version": version }),
+            )
+        };
+        let info = (x.peers2.connect)
+            .answer(
+                &store,
+                &x.peers2,
+                x.k1,
+                "connect.info",
+                &serde_json::json!({}),
+            )
+            .unwrap();
+        assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(x.peers2.connect.take_update(), None);
+        for bad in [
+            "",
+            "latest",
+            "0.3",
+            "0.3.3-rc.1",
+            "../0.3.3",
+            "v0.3.3; rm -rf /",
+        ] {
+            assert!(ask(x.k1, bad).is_err(), "{bad:?} is not a release version");
+        }
+        assert_eq!(x.peers2.connect.take_update(), None);
+        assert!(
+            ask(KeyId([7; 32]), "0.3.3").is_err(),
+            "only an admitted computer asks"
+        );
+        assert_eq!(x.peers2.connect.take_update(), None);
+        assert_eq!(ask(x.k1, "v0.3.3").unwrap()["queued"], true);
+        assert_eq!(x.peers2.connect.take_update().as_deref(), Some("0.3.3"));
+        assert_eq!(
+            x.peers2.connect.take_update(),
+            None,
+            "an ask is handed on once"
+        );
+    }
+
     /// A first computer wiped before it admitted itself: its registration was never renewed, so the next computer
     /// to sign in becomes first and joins at once. While that registration is fresh, the next one waits instead,
     /// and its sign-in still succeeds.

@@ -2995,6 +2995,247 @@ kbd {
   margin: 16px 0;
   gap: 6px;
 }
+/* The in-app update (update_sheet.tsx): a rail button with a violet dot (an update waits on the person), and a square,
+   translucent sheet whose type and buttons follow the site's (site/src/landing/desktop.css): Geist at 500 with tight
+   tracking, mono only for small uppercase labels, and borderless washed actions with a 2px corner. */
+.rail .updateRail {
+  color: var(--t2);
+}
+.rail .updateRail .updateDot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--plan);
+  box-shadow: 0 0 0 2px var(--bg2);
+  animation: updatePulse 2.4s var(--glide) infinite;
+}
+@keyframes updatePulse {
+  50% {
+    box-shadow: 0 0 0 2px var(--bg2), 0 0 0 5px var(--planw);
+  }
+}
+/* A light veil, so the page reads through the glass. */
+.mask:has(> .updateSheet) {
+  background: color-mix(in srgb, var(--bg2) 24%, transparent);
+}
+.updateSheet {
+  display: grid;
+  gap: 16px;
+  width: min(520px, 92vw);
+  max-height: 82vh;
+  padding: 20px;
+  border-radius: var(--r-xs);
+  border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent);
+  background: color-mix(in srgb, var(--pop) 52%, transparent);
+  backdrop-filter: blur(40px) saturate(1.8);
+  box-shadow: var(--pop-shadow);
+  color: var(--t1);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.updateHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.updateJump {
+  display: grid;
+  gap: 2px;
+}
+.updateJump small {
+  font: 450 var(--f11)/1.5 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--t3);
+}
+.updateJump b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 22px/1.2 var(--sans);
+  letter-spacing: -0.03em;
+}
+.updateJump b span {
+  color: var(--t3);
+  font-weight: 400;
+}
+.updateNotes {
+  display: grid;
+  gap: 12px;
+  max-height: 44vh;
+  overflow: auto;
+  padding: 4px 0;
+}
+.updateNotes h3 {
+  margin: 0;
+  font: 600 var(--f13)/1.4 var(--sans);
+  letter-spacing: -0.02em;
+  color: var(--t1);
+}
+.updateNotes ul {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+.updateNotes li,
+.updateNotes p {
+  position: relative;
+  padding-left: 14px;
+  color: var(--t2);
+}
+.updateNotes li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.62em;
+  width: 4px;
+  height: 4px;
+  background: var(--t3);
+}
+.updateNotes p {
+  padding-left: 0;
+  color: var(--t3);
+}
+.updateBar {
+  height: 4px;
+  overflow: hidden;
+  background: var(--s2);
+}
+.updateBar i {
+  display: block;
+  width: var(--p, 0%);
+  height: 100%;
+  background: var(--t1);
+  transition: width var(--t-panel) var(--easeout);
+}
+.updateBar:not([data-known]) i {
+  width: 30%;
+  animation: updateSweep 1.2s var(--glide) infinite;
+}
+@keyframes updateSweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+.updateNote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--t2);
+}
+.updateNote.bad {
+  color: var(--bad);
+}
+.fleetList {
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+.fleetList li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--line);
+}
+.fleetList svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--t3);
+}
+.fleetList em {
+  margin-left: auto;
+  font: 500 var(--f11)/1 var(--mono);
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--t3);
+}
+.fleetList em[data-state="Updating"] {
+  color: var(--plan);
+}
+.fleetList em[data-state="Updated"] {
+  color: var(--ok);
+}
+.fleetList em[data-state="Offline"],
+.fleetList em[data-state="Failed"] {
+  color: var(--bad);
+}
+.updateFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+button.sq {
+  min-height: 44px;
+  min-width: 150px;
+  justify-content: center;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--t1) 9%, transparent);
+  backdrop-filter: blur(20px) saturate(1.4);
+  color: var(--t1);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+button.sq:not(:disabled):hover {
+  background: var(--line2);
+  color: var(--t1);
+}
+button.sq.solid {
+  background: color-mix(in srgb, var(--t1) 92%, transparent);
+  color: var(--bg);
+}
+button.sq.solid:not(:disabled):hover {
+  background: var(--t2);
+  color: var(--bg);
+}
+button.sq.solid:disabled {
+  background: var(--s2);
+  color: var(--quiet);
+}
+button.sq.ghost {
+  width: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  background: transparent;
+  backdrop-filter: none;
+  color: var(--t3);
+}
+button.sq.ghost svg {
+  width: 16px;
+  height: 16px;
+}
+.updateSheet button.link {
+  min-height: 44px;
+  margin-left: auto;
+  padding: 0 4px;
+  color: var(--t2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line2);
+}
+.updateFoot button.link + button.link {
+  margin-left: 0;
+}
+.updateNote button.link {
+  min-height: 0;
+  margin-left: 0;
+  color: inherit;
+}
 .search {
   width: 580px;
 }
