@@ -119,11 +119,17 @@
   --chart-4: var(--u1);
   --chart-5: var(--mark-jade);
   --chart-6: var(--mark-cyan);
-  /* Effort's tones, low to max: calm slate, clear azure, warm ember, vivid violet. Each follows the theme. */
+  /* Effort's tones, low to Ultracode: calm slate, clear azure, warm ember, vivid violet, deep indigo. Each fill flows
+     across the track from a neighbouring hue (its -from) into its own; each follows the theme. */
   --effort-low: var(--mark-slate);
+  --effort-low-from: color-mix(in oklch, var(--mark-slate), var(--mark-cyan) 35%);
   --effort-medium: var(--mark-azure);
+  --effort-medium-from: var(--mark-cyan);
   --effort-high: var(--mark-ember);
+  --effort-high-from: var(--mark-amber);
   --effort-max: var(--mark-violet);
+  --effort-max-from: var(--mark-rose);
+  --effort-ultra: var(--mark-indigo);
   /* An ordered-dither tile (Bayer, two dots in sixteen) as a mask for grain: a 1px corner, twice, offset by half a
      4px tile (.effortTrack .fill > i::after sets the size and offsets). */
   --dither: conic-gradient(at 1px 1px, transparent 75%, black 0), conic-gradient(at 1px 1px, transparent 75%, black 0);
@@ -2706,6 +2712,7 @@ kbd {
   --knob-ring: rgba(0, 0, 0, 0.1);
   --knob-shadow: 0 0 0 0.5px var(--knob-ring), 0 1px 2px rgba(0, 0, 0, 0.14), 0 4px 12px rgba(0, 0, 0, 0.16);
   --fill: var(--effort-medium);
+  --fill-from: var(--effort-medium-from);
   --grain: 0;
   --at: calc(var(--i) / (var(--n) - 1));
   position: relative;
@@ -2720,6 +2727,7 @@ kbd {
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
   touch-action: none;
   cursor: pointer;
+  transition: --fill var(--t-panel) var(--easeout), --fill-from var(--t-panel) var(--easeout);
 }
 [data-theme="dark"] .effortTrack {
   --knob: var(--t1);
@@ -2734,30 +2742,47 @@ kbd {
   position: absolute;
   inset: -8px 0;
 }
-/* Each level's tone, and a grain that thickens with effort. */
+/* Each level's tone, its two colours registered so a change of level cross-fades, and a grain that thickens with
+   effort. */
+@property --fill {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+@property --fill-from {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
 .effortTrack[data-tone="low"] {
+  --fill-from: var(--effort-low-from);
   --fill: var(--effort-low);
-  --grain: 0.1;
+  --grain: 0.16;
 }
 .effortTrack[data-tone="medium"] {
+  --fill-from: var(--effort-medium-from);
   --fill: var(--effort-medium);
-  --grain: 0.18;
+  --grain: 0.26;
 }
 .effortTrack[data-tone="high"] {
+  --fill-from: var(--effort-high-from);
   --fill: var(--effort-high);
-  --grain: 0.28;
-}
-.effortTrack[data-tone="max"] {
-  --fill: var(--effort-max);
   --grain: 0.38;
 }
-.effortTrack[data-tone="ultra"] {
+.effortTrack[data-tone="max"] {
+  --fill-from: var(--effort-max-from);
   --fill: var(--effort-max);
-  --grain: 0.52;
+  --grain: 0.5;
+}
+.effortTrack[data-tone="ultra"] {
+  --fill-from: var(--effort-max-from);
+  --fill: var(--effort-ultra);
+  --grain: 0.64;
 }
 /* Every moving part is a full-track layer slid by transform, so a drag or a landing never lays the track out again:
-   the fill slides in under its clip (its right end always under the knob) while its grain slides back the same
-   distance and stays put, and the knob's layer carries the round knob drawn at its left. */
+   the fill slides in under its clip (its right end always under the knob) while its colour and grain slide back the
+   same distance and stay put, so the gradient is revealed from the track's start, and the knob's layer carries the
+   round knob drawn at its left. */
 .effortTrack .fill {
   position: absolute;
   inset: 0;
@@ -2770,15 +2795,35 @@ kbd {
   inset: 0;
   border-radius: inherit;
   overflow: hidden;
-  background: var(--fill);
   transform: translateX(calc((100% - 2 * var(--edge)) * (var(--at) - 1)));
-  transition: transform var(--t-sheet) var(--settle), background-color var(--t-panel) var(--easeout);
+  transition: transform var(--t-sheet) var(--settle);
+}
+.effortTrack .fill > i::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(in oklch 90deg, var(--fill-from), var(--fill));
+  transform: translateX(calc((100% - 2 * var(--edge)) * (1 - var(--at))));
+  transition: transform var(--t-sheet) var(--settle);
+}
+/* The grain: the dither's dots in the surface's own ink, strong and faint in ripples that roll out from below the
+   track's start, one band (--ripple) a loop. */
+@property --ripple {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes ripple {
+  to {
+    --ripple: 20px;
+  }
 }
 .effortTrack .fill > i::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--bg);
+  background: repeating-radial-gradient(circle at 0% 180%, var(--bg) var(--ripple), transparent calc(var(--ripple) + 8px), transparent calc(var(--ripple) + 12px), var(--bg) calc(var(--ripple) + 20px));
+  animation: ripple 2.8s linear infinite;
   mask-image: var(--dither);
   mask-size: 4px 4px;
   mask-position: 0 0, 2px 2px;
@@ -2806,7 +2851,10 @@ kbd {
   transform: translateY(-50%);
   transition: box-shadow var(--t-hover) ease-out, transform var(--t-hover) ease-out;
 }
-.effortTrack[data-drag] :is(.fill > i, .fill > i::after, .knob) {
+.effortTrack[data-drag] .knob,
+.effortTrack[data-drag] .fill > i,
+.effortTrack[data-drag] .fill > i::before,
+.effortTrack[data-drag] .fill > i::after {
   transition: none;
 }
 .effortTrack[data-drag] .knob::after {

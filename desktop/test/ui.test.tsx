@@ -374,25 +374,45 @@ test("the effort slider glides on the compositor in its level's colour, under a 
   assert.equal(app.effortStop(0, 20, 300, knob, 5), 0);
   assert.equal(app.effortStop(999, 20, 300, knob, 5), 4);
   assert.match(css, /\n  --settle: cubic-bezier\(0\.22, 1, 0\.36, 1\);/);
-  for (const selector of [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::after"]) {
+  const layers = [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"];
+  for (const selector of layers) {
     const block = rule(selector);
     assert.match(block, /\n\s*transform: translateX\(/, selector);
     assert.match(block, /\n\s*transition: transform var\(--t-sheet\) var\(--settle\)/, selector);
     assert.doesNotMatch(block, /\n\s*(left|width):/, selector + " never lays out per frame");
   }
-  // Each tone is a token that follows the theme, and the grain thickens from Low to Ultracode.
-  const grain = ["low", "medium", "high", "max", "ultra"].map((t) => {
+  // A drag follows the pointer 1:1: every layer drops its glide, each named on its own (a pseudo-element inside :is()
+  // voids the whole rule).
+  for (const selector of layers)
+    assert.match(css, new RegExp("\\.effortTrack\\[data-drag\\] " + selector.slice(".effortTrack ".length).replace(/[.>:()]/g, (c) => "\\" + c) + "[,\\s]"), selector);
+  assert.doesNotMatch(css, /:is\([^)]*::/, "no pseudo-element inside :is()");
+  // Each tone flows across the track from a neighbouring hue into its own (violet starts from rose), the two colours
+  // registered so a change of level cross-fades, and the grain thickens from Low to Ultracode.
+  assert.match(rule(".effortTrack .fill > i::before"), /\n\s*background: linear-gradient\(in oklch 90deg, var\(--fill-from\), var\(--fill\)\);/);
+  for (const name of ["--fill", "--fill-from"])
+    assert.match(css, new RegExp("@property " + name + " \\{\\n  syntax: \"<color>\";"), name);
+  assert.match(rule(".effortTrack"), /\n\s*transition: --fill var\(--t-panel\) var\(--easeout\), --fill-from var\(--t-panel\) var\(--easeout\);/);
+  const tones = { low: "low", medium: "medium", high: "high", max: "max", ultra: "ultra" };
+  const grain = Object.entries(tones).map(([t, token]) => {
     const block = rule(`.effortTrack[data-tone="${t}"]`);
-    assert.match(block, /\n\s*--fill: var\(--effort-(low|medium|high|max)\);/, t);
+    assert.match(block, new RegExp("\\n\\s*--fill-from: var\\(--effort-" + (t === "ultra" ? "max" : token) + "-from\\);"), t);
+    assert.match(block, new RegExp("\\n\\s*--fill: var\\(--effort-" + token + "\\);"), t);
     return Number(block.match(/\n\s*--grain: ([\d.]+);/)?.[1]);
   });
   assert.ok(grain.every((g, i) => i === 0 || g > grain[i - 1]), "grain " + grain);
-  for (const t of ["low", "medium", "high", "max"]) assert.match(css, new RegExp("\\n  --effort-" + t + ": var\\(--mark-"));
-  // The grain is the dither pattern punched in the surface's own ink, so it reads in either theme.
-  assert.match(rule(".effortTrack .fill > i::after"), /\n\s*mask-image: var\(--dither\);/);
-  assert.match(rule(".effortTrack .fill > i::after"), /\n\s*background: var\(--bg\);/);
+  for (const t of ["low", "medium", "high", "max", "ultra"]) assert.match(css, new RegExp("\\n  --effort-" + t + ": var\\(--mark-"));
+  for (const t of ["low", "medium", "high", "max"]) assert.match(css, new RegExp("\\n  --effort-" + t + "-from: "));
+  assert.match(css, /\n  --effort-max-from: var\(--mark-rose\);/);
+  // The grain is the dither punched in the surface's own ink, its dots strong and faint in ripples that roll out
+  // from the track's lower left, one band (--ripple) a loop; reduced motion leaves still waves.
+  const grainLayer = rule(".effortTrack .fill > i::after");
+  assert.match(grainLayer, /\n\s*mask-image: var\(--dither\);/);
+  assert.match(grainLayer, /\n\s*mask-position: 0 0, 2px 2px;/);
+  assert.match(grainLayer, /\n\s*background: repeating-radial-gradient\(circle at [^,]+, var\(--bg\) var\(--ripple\), transparent calc\(var\(--ripple\) \+ 8px\), transparent calc\(var\(--ripple\) \+ 12px\), var\(--bg\) calc\(var\(--ripple\) \+ 20px\)\);/);
+  assert.match(grainLayer, /\n\s*animation: ripple [\d.]+s linear infinite;/);
+  assert.match(css, /@property --ripple \{\n  syntax: "<length>";/);
+  assert.match(css, /@keyframes ripple \{\n  to \{\n    --ripple: 20px;/);
   assert.match(css, /\n  --dither: conic-gradient\(at 1px 1px, transparent 75%, black 0\), conic-gradient\(at 1px 1px, transparent 75%, black 0\);/);
-  assert.match(rule(".effortTrack .fill > i::after"), /\n\s*mask-position: 0 0, 2px 2px;/);
 });
 
 test("the rail's usage is a solid bar per plan, filled on the compositor, never the footer's tiny waffle", () => {
