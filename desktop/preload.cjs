@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("nova", {
+  platform: process.platform,
   call: (method, params = {}) => ipcRenderer.invoke("rpc", method, params),
   folder: (project) => ipcRenderer.invoke("folder", project),
   preview: (spec) => ipcRenderer.invoke("preview", spec),

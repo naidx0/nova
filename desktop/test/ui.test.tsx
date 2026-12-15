@@ -355,6 +355,115 @@ test("the effort slider is a tall pill track under a round knob that overhangs i
   assert.ok(knob >= 32 && knob <= 34 && knob > height, "knob " + knob);
 });
 
+test("the effort slider glides on the compositor under one fade and an even, quiet ripple of dots, the same at every level", () => {
+  // Choppy: the knob moved by `left` and the fill by `width`, a layout per frame and per pointer move.
+  const levels = ["low", "medium", "high", "xhigh", "max"];
+  // Every level looks the same but for how far the fill reaches: no level carries a look of its own.
+  for (const value of levels)
+    assert.doesNotMatch(renderToStaticMarkup(<app.Effort levels={levels} value={value} pick={none} />), /data-tone/);
+  assert.doesNotMatch(css, /data-tone/);
+  const slider = renderToStaticMarkup(<app.Effort levels={levels} value="high" pick={none} />);
+  assert.match(slider, /<span class="fill" aria-hidden="true"><i><\/i><\/span>/);
+  // A press reads its stop from where the knob's centre rests, half a knob in from each end of a 300px track.
+  const knob = px(rule(".effortTrack"), "--knob-size");
+  const centre = (i: number) => knob / 2 + ((300 - knob) * i) / (levels.length - 1);
+  assert.deepEqual(levels.map((_, i) => Math.round(app.effortStop(20 + centre(i), 20, 300, knob, levels.length))), [0, 1, 2, 3, 4]);
+  assert.equal(app.effortStop(0, 20, 300, knob, 5), 0);
+  assert.equal(app.effortStop(999, 20, 300, knob, 5), 4);
+  assert.match(css, /\n  --settle: cubic-bezier\(0\.22, 1, 0\.36, 1\);/);
+  const layers = [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"];
+  for (const selector of layers) {
+    const block = rule(selector);
+    assert.match(block, /\n\s*transform: translateX?\(/, selector);
+    assert.match(block, /\n\s*transition: transform var\(--t-sheet\) var\(--settle\)/, selector);
+    assert.doesNotMatch(block, /\n\s*(left|width|right|margin-left):[^;]*--at/, selector + " never lays out per frame");
+  }
+  // Nothing slides past the track's ends: the knob is the round knob itself, one knob wide, and slides by the track's
+  // own width (container units), so a stop that takes focus never scrolls the picker sideways under the pointer.
+  assert.match(rule(".effortTrack"), /\n\s*container-type: inline-size;/);
+  const knobLayer = rule(".effortTrack .knob");
+  assert.match(knobLayer, /\n\s*width: var\(--knob-size\);\n\s*height: var\(--knob-size\);\n\s*border-radius: 50%;/);
+  assert.match(knobLayer, /\n\s*transform: translate\(calc\(\(100cqw - var\(--dot\)\) \* var\(--at\)\), -50%\);/);
+  assert.match(rule(".effortTrack .fill"), /\n\s*overflow: hidden;/);
+  // A drag follows the pointer 1:1: every layer drops its glide, each named on its own (a pseudo-element inside :is()
+  // voids the whole rule).
+  for (const selector of layers)
+    assert.match(css, new RegExp("\\.effortTrack\\[data-drag\\] " + selector.slice(".effortTrack ".length).replace(/[.>:()]/g, (c) => "\\" + c) + "[,\\s]"), selector);
+  assert.doesNotMatch(css, /:is\([^)]*::/, "no pseudo-element inside :is()");
+  // One fade at every level, fixed to the track and revealed as effort rises: rose into violet into indigo, never an
+  // orange or a red.
+  assert.match(rule(".effortTrack .fill > i::before"),
+    /\n\s*background: linear-gradient\(in oklch 90deg, var\(--effort-start\), var\(--effort-mid\) 60%, var\(--effort-end\)\);/);
+  assert.match(css, /\n  --effort-start: var\(--mark-rose\);\n  --effort-mid: var\(--mark-violet\);\n  --effort-end: var\(--mark-indigo\);/);
+  const sliderCss = css.slice(css.indexOf("\n.effortTrack {"), css.indexOf("\n.menu .effortTrack button {"));
+  assert.doesNotMatch(sliderCss, /ember|amber|--warn|--del|--bad|--effort-(low|medium|high|max)/, "no orange or red on the slider");
+  // The grain is an even grid of small round dots, one every three cells on whole device pixels, in the surface's own
+  // ink. Ripples roll through it by easing each dot's strength between a faint trough and a soft crest: no dot
+  // switches on or off, so no wave has a ragged edge, and the dots never stand out from the fill.
+  assert.doesNotMatch(css, /--bayer|contrast\(|--crest/);
+  assert.match(css, /\n  --dots: radial-gradient\(circle at center, black calc\(0\.6 \* var\(--cell\)\), transparent calc\(1\.1 \* var\(--cell\)\)\);/);
+  const grainLayer = rule(".effortTrack .fill > i::after");
+  assert.match(grainLayer, /\n\s*mask-image: var\(--dots\);\n\s*mask-size: calc\(3 \* var\(--cell\)\) calc\(3 \* var\(--cell\)\);/);
+  const wave = grainLayer.match(/\n\s*background: repeating-radial-gradient\(circle at [^,]+, (.+)\);/)![1];
+  const strengths = [...wave.matchAll(/color-mix\(in srgb, var\(--bg\) (\d+)%, transparent\)/g)].map((m) => Number(m[1]));
+  assert.ok(strengths.length >= 3, wave);
+  const [trough, crest] = [Math.min(...strengths), Math.max(...strengths)];
+  assert.ok(trough > 0, "the grid never vanishes in a trough");
+  assert.ok(crest <= 40, "a crest stays soft: " + crest + "%");
+  assert.match(grainLayer, /\n\s*animation: ripple [\d.]+s linear infinite;/);
+  assert.match(css, /@keyframes ripple \{\n  to \{\n    --ripple: 24px;/);
+  assert.doesNotMatch(grainLayer, /filter|blend/);
+  // Crisp at any scale: a dot is a whole number of device pixels, and the fill rests on whole pixels.
+  assert.deepEqual([1, 1.25, 1.5, 2, 3].map(app.ditherCell), ["1px", "0.8px", "1.3333px", "1px", "1px"]);
+  for (const selector of [".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"])
+    assert.match(rule(selector), /\n\s*transform: translateX\(round\(to-zero, /, selector);
+});
+
+test("the rail's usage is a solid bar per plan, filled on the compositor, never the footer's tiny waffle", () => {
+  const limits = [
+    { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 0 }, { label: "Weekly", used_pct: 62 }] },
+    { account_id: "two", provider: "codex", windows: [{ label: "Session", used_pct: 84 }] },
+    { account_id: "three", provider: "antigravity", windows: [{ label: "Daily", used_pct: 12.5 }] },
+  ];
+  const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
+  assert.doesNotMatch(rail, /class="meter"/);
+  assert.deepEqual([...rail.matchAll(/class="railBar" style="--v:([\d.]+)"/g)].map((m) => m[1]), ["0.62", "0.84", "0.13"]);
+  const one = renderToStaticMarkup(<Quota limits={limits.slice(1, 2)} open={none} />);
+  assert.match(one, /class="railBar" style="--v:0.84"/);
+  assert.match(one, /84/);
+  const bar = rule(".rail .railBar");
+  assert.ok(px(bar, "height") >= 4 && px(bar, "width") >= 24, bar);
+  assert.match(rule(".rail .railBar > i"), /transform: scaleX\(var\(--v\)\)/);
+});
+
+test("on macOS the traffic lights sit in a strip of their own above the rail, left of the sidebar's title", () => {
+  const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
+  const preload = readFileSync(new URL("../preload.cjs", import.meta.url), "utf8");
+  assert.match(preload, /platform: process\.platform/);
+  assert.equal(app.platformName("darwin"), "macos");
+  assert.equal(app.platformName("win32"), "windows");
+  assert.equal(app.platformName("linux"), "linux");
+  assert.match(main, /titleBarStyle: mac \? "hiddenInset" : "hidden"/);
+  const [, x, y] = main.match(/trafficLightPosition: \{ x: (\d+), y: (\d+) \}/)!.map(Number);
+  // Three 12px lights 8px apart.
+  const [right, bottom] = [x + 3 * 12 + 2 * 8, y + 12];
+  const strip = Number(css.match(/\n  --mac-bar: (\d+)px;/)?.[1]);
+  assert.ok(strip >= bottom + 12, `the strip (${strip}px) clears the lights (${bottom}px)`);
+  assert.match(rule(':root[data-platform="macos"] .rail'), /\n\s*padding-top: var\(--mac-bar\);/);
+  assert.match(rule(':root[data-platform="macos"] .rail::before'), /-webkit-app-region: drag;/);
+  // The sidebar's title starts past the lights: the rail, its border, the sidebar's padding and the title's own.
+  const [rail, side] = [px(rule(".rail"), "width") + 1, px(rule(".sidebar"), "padding") || 10];
+  const title = rail + side + px(rule(':root[data-platform="macos"] .sidebar > .line'), "padding-left");
+  assert.ok(title >= right + 12, `the title (${title}px) clears the lights (${right}px)`);
+  // With no sidebar the main header's first button clears them too; it keeps no gap for Windows' controls.
+  const bare = rule(':root[data-platform="macos"] .shell:not(:has(.sidebar)) header');
+  assert.ok(rail + px(bare, "padding-left") >= right + 8, "header " + bare);
+  assert.match(rule(':root[data-platform="macos"] header'), /\n\s*padding-right: 12px;/);
+  // Windows and Linux keep the rail and header they had: every macOS rule is scoped to it.
+  assert.match(rule(".rail"), /\n\s*padding: 10px 0 12px;/);
+  assert.match(rule("header"), /\n\s*padding: 0 152px 0 12px;/);
+});
+
 test("the transcript column is exactly as wide as the composer, and the strip under it lines up with its buttons", () => {
   // The transcript reserves a scrollbar gutter on both edges; it reaches out past them so its column, not its gutters,
   // spans the composer's width.
