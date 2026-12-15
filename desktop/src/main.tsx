@@ -115,6 +115,7 @@ import {
   duration,
   loadMarkdown,
   Follow,
+  ProjectFiles,
   notify,
   toastTime,
   Toasts,
@@ -1192,12 +1193,17 @@ function App() {
   const after = text.slice(caret ?? text.length);
   const mention = before.match(/(?:^|\s)([@/])([^\s]*)$/);
   const slash = mention?.[1] === "/";
+  // An open thread keeps its project's files listed, so a file a message names opens in Files.
   const files = useQuery<string[]>(
-    (popup === "Search" || mention?.[1] === "@") && (thread || scope.project)
+    thread || ((popup === "Search" || mention?.[1] === "@") && scope.project)
       ? "files"
       : "",
     scope,
     rev,
+  );
+  const projectFiles = useMemo(
+    () => (files.data ? { list: files.data, open: (name: string) => open({ tool: "Files", name }) } : null),
+    [files.data],
   );
   const messages: Data[] = detail.data?.messages || [];
   const edits = useQuery<{ id: number; files: Change[] }[]>(
@@ -1996,6 +2002,7 @@ function App() {
   return (
     <ConnectContext.Provider value={link}>
     <Follow.Provider value={followLink}>
+    <ProjectFiles.Provider value={projectFiles}>
     <div
       className="shell"
       onPointerDown={(e) => {
@@ -2943,6 +2950,7 @@ function App() {
         </div>
       )}
     </div>
+    </ProjectFiles.Provider>
     </Follow.Provider>
     </ConnectContext.Provider>
   );
