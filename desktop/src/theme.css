@@ -1287,14 +1287,14 @@ footer > button {
   color: var(--t3);
   font: 400 var(--f11)/1.3 var(--sans);
   font-variant-numeric: tabular-nums;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   white-space: nowrap;
 }
 footer svg {
   width: 13px;
   height: 13px;
 }
-footer .branch:not(:disabled):hover {
+footer > button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--s1);
   color: var(--t1);
 }
@@ -1310,7 +1310,6 @@ footer .footMeters {
   max-width: 36%;
   padding-inline: 0;
   border: 0;
-  border-radius: 0;
   background: transparent;
 }
 .footMeters + .footMeters {
@@ -1321,9 +1320,6 @@ footer .footMeters:last-child {
 }
 .footMeters.context {
   --quota: var(--mark-azure);
-}
-footer .footMeters:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  color: var(--t1);
 }
 .footMeters:has(.gaugeFill)::before {
   content: "";

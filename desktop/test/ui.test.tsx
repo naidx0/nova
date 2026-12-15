@@ -136,6 +136,8 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   assert.doesNotMatch(footer, /usageRing|solidBar/);
   // The underline carries the reading without a surrounding box.
   assert.match(rule("footer > button"), /font: 400 var\(--f11\)\/1\.3 var\(--sans\)/);
+  assert.match(rule("footer > button"), /border-radius: var\(--r-xs\)/);
+  assert.match(rule("footer > button:not(:disabled):is(:hover, :focus-visible)"), /background: var\(--s1\)/);
   assert.doesNotMatch(css, /footer \.branch\s*\{[^}]*font:/);
   assert.equal(px(rule(".gaugeFill"), "height"), 1);
   assert.match(rule(".gaugeFill"), /width: var\(--used\)/);
