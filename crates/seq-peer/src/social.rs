@@ -2290,7 +2290,15 @@ impl Social {
                             }
                         }
                     }
-                    Ok(false) => {}
+                    // A restarted member can send an older circle without a new PeerUp here.
+                    // Return the binding it missed. Equal circles need no answer.
+                    Ok(false) => {
+                        if self.circle.as_ref().is_some_and(|c| {
+                            c.is_member(&from) && entries.len() < c.entries().len()
+                        }) {
+                            self.share_circle(Some(from));
+                        }
+                    }
                     Err(_) => self.events.push(drop("circle does not verify")),
                 }
             }
@@ -3628,6 +3636,39 @@ mod tests {
     fn circle_frame(entries: &[Signed]) -> Vec<u8> {
         let entries = entries.to_vec();
         crate::json_to_vec(&SocialFrame::Circle { entries }).unwrap()
+    }
+
+    #[test]
+    fn a_restarted_computer_gets_the_device_binding_it_missed() {
+        let (mut home, id) = home_with_laptop(false);
+        let mut laptop = Social::new(id, Profile::new("Laptop", 1_000), None).unwrap();
+        assert!(laptop.set_circle(home.circle().unwrap().entries()));
+        laptop.on_link(LinkEvent::PeerUp(home.key()));
+        home.on_link(LinkEvent::PeerUp(laptop.key()));
+        while let Some((_, bytes)) = home.out.pop_front() {
+            laptop.handle(home.key(), &bytes, 1_000);
+        }
+        assert!(laptop.bind_device("laptop", 1_001));
+        // Home died before the binding arrived. Only Home sees a new link.
+        laptop.out.clear();
+        home.on_link(LinkEvent::PeerDown(laptop.key()));
+        home.on_link(LinkEvent::PeerUp(laptop.key()));
+        while let Some((_, bytes)) = home.out.pop_front() {
+            laptop.handle(home.key(), &bytes, 1_002);
+        }
+        while let Some((to, bytes)) = laptop.out.pop_front() {
+            assert_eq!(to, home.key());
+            home.handle(laptop.key(), &bytes, 1_003);
+        }
+        assert_eq!(
+            home.circle().unwrap().device_key("laptop"),
+            Some(laptop.key())
+        );
+        // The echo of an up-to-date circle must leave both sides idle.
+        while let Some((_, bytes)) = home.out.pop_front() {
+            laptop.handle(home.key(), &bytes, 1_004);
+        }
+        assert!(laptop.out.is_empty());
     }
 
     fn computer(key: KeyId, name: &str, since: i64) -> DeviceLink {
