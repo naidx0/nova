@@ -28,6 +28,8 @@ mod line_endings;
 mod local_relay_ca;
 #[path = "member_loopback.rs"]
 mod member_loopback;
+#[path = "mojibake.rs"]
+mod mojibake;
 #[path = "native_emoji_table.rs"]
 mod native_emoji_table;
 #[path = "native_image_codecs.rs"]
