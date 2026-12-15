@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -446,7 +446,7 @@ test("first Pilot message without a project runs in a safe workspace with the fu
   const first = path => JSON.parse(readFileSync(path, "utf8").split("\n")[0]);
   const { cwd } = first(env.FAKE_SPAWN_LOG);
   // The home directory itself holds Nova settings and cannot be a run folder.
-  assert.equal(resolve(cwd), resolve(env.HOME, "Nova Workspace"));
+  assert.equal(realpathSync(cwd), realpathSync(join(env.HOME, "Nova Workspace")));
   assert.ok(first(env.FAKE_PROMPT_LOG).text.includes(draft.role));
   assert.equal((await call("dm", { id })).project, null);
 });
@@ -459,7 +459,7 @@ test("a Pilot's explicit folder takes priority over the active project", async (
   await call("message", { thread, pilot: id, text: "Review the project", project: env.HOME });
   await waitForPilotReply(call, thread);
   const { cwd } = JSON.parse(readFileSync(env.FAKE_SPAWN_LOG, "utf8").split("\n")[0]);
-  assert.equal(resolve(cwd), resolve(project));
+  assert.equal(realpathSync(cwd), realpathSync(project));
 });
 
 test("Pilot identity keeps its paragraphs through create and edit", async (t) => {
