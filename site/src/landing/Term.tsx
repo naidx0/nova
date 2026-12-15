@@ -44,9 +44,9 @@ export function Term({ name }: { name: keyof typeof terms }) {
       onPointerLeave={e => { if (e.pointerType === 'mouse' && !wrap.current?.contains(document.activeElement)) show(undefined); }}>
       <button type="button" aria-describedby={id} onFocus={e => { if (e.target.matches(':focus-visible')) open(); }}
         onBlur={() => show(undefined)} onClick={e => { if (position && e.nativeEvent instanceof PointerEvent && e.nativeEvent.pointerType === 'touch') show(undefined); else open(); }}>
-        {typeof Icon === 'string'
+        <span className="term-icon" aria-hidden="true">{typeof Icon === 'string'
           ? <i aria-hidden="true" className="mark" style={{ maskImage: 'url(' + Icon + ')' }} />
-          : <Icon aria-hidden="true" />}{name}
+          : <Icon />}</span>{name}
       </button>
       <span id={id} role="tooltip" hidden={!position} data-below={position?.below} style={{ left: position?.left }}>{detail}</span>
     </span>

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell, Brain as BrainIcon, Check, DesktopTower, GitBranch, GitFork, Play, ArrowRight, Terminal, Cube, MagnifyingGlass, Hash } from '@phosphor-icons/react';
 import { Benchmark } from './Benchmark';
 import { useScene } from './motion';
-import { Briefing, Report, Team, WindowBar } from './Conversation';
+import { Overview } from './Overview';
+import { Briefing, Composer, Report, Research, Team, WindowBar } from './Conversation';
 import { PilotFace } from './PilotFace';
 import { Term } from './Term';
 
@@ -36,11 +37,11 @@ function Threads() {
     return () => video.pause();
   }, [step, playing]);
   return (
-    <section className="chapter" id="threads">
+    <section className="chapter wide" id="threads">
       <div className="narration">
-        <span><GitBranch />Pilot activity</span>
-        <h2>Watch Atlas work.</h2>
-        <p>We gave Atlas the replay. It used <Term name="MCP" /> to search the docs and inspect the landing gear. Each job opened in its own thread, so Maya could follow the evidence and Iris could prepare the tests.</p>
+        <span><GitBranch />Thread activity</span>
+        <h2>Follow every step.</h2>
+        <p>Open a thread to inspect commands, tool calls and edits. Atlas monitored the run while Iris prepared the tests. We sent the changes to <a href="#parallax">Parallax</a> for review.</p>
       </div>
       <figure ref={ref} className="tools" data-step={step} data-playing={playing}>
         <div className="window inspector">
@@ -51,7 +52,7 @@ function Threads() {
                 <li key={label}>
                   <button type="button" aria-pressed={job === i} onClick={() => choose(i + 5)}>
                     <b>{label}</b>
-                    <small><PilotFace name={i === 2 ? 'Iris' : 'Atlas'} />{i === 2 ? 'Iris' : 'Atlas'}
+                    <small><DesktopTower />Kite
                       <span>{i < job ? 'Done' : i > job ? 'Queued' : ['Inspecting', 'Editing', 'Preparing'][i]}</span>
                     </small>
                   </button>
@@ -70,7 +71,7 @@ function Threads() {
                 {step > i ? <Check /> : <Icon />}{label}
               </button>
             ))}
-            <div className="composer" aria-hidden="true">Send a follow-up…</div>
+            <Composer />
           </div>
           <div className="tool-output">
             <div className="window-bar"><Symbol />{action}</div>
@@ -97,7 +98,7 @@ function Threads() {
               </div>
               <div className="patch-code" aria-hidden={step !== 6}>
                 <code>src/flight/reward.ts</code>
-                <code>− return proximity</code>
+                <code>− return 1 / (1 + distance)</code>
                 <code>+ return contact</code>
                 <code>+   &amp;&amp; speed &lt; 0.2</code>
               </div>
@@ -145,11 +146,11 @@ function Brain() {
       <div className="narration">
         <span><BrainIcon />Project memory</span>
         <h2>Pick up where you left off.</h2>
-        <p>We opened fresh <Term name="threads" /> the next morning. <Term name="Brain" /> linked Maya’s message to flight 42 and flagged the file Atlas had edited. We knew which test to run first.</p>
+        <p><Term name="Brain" /> keeps project decisions linked to their sources across <Term name="threads" />. When we came back, Nova showed us Maya’s original message, the failed run and the file that changed.</p>
         <Benchmark name="brain" />
       </div>
       <div className="memory" ref={ref} data-step={step} data-playing={playing}>
-        <div className="question">Which change needs a second look?</div>
+        <div className="question">What should we check before merging?</div>
         <svg viewBox="0 0 560 314" role="img" aria-label="Brain connects Maya’s rule, the replay and the edited file to the new session.">
           <defs>
             <pattern id="bits" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="skewY(25)">
@@ -184,7 +185,7 @@ function Brain() {
             <a href={['#workspace', '#brief', '#parallax'][i]} key={source} data-on={step >= i}>{source}<ArrowRight /></a>
           ))}
         </div>
-        <output><PilotFace />{['Reading Maya’s message…', 'Opening flight 42…', 'Checking reward.ts…', 'reward.ts changed. I’ll rerun flight 42.'][step]}</output>
+        <output><PilotFace />{['Reading Maya’s message…', 'Opening flight 42…', 'Checking reward.ts…', 'reward.ts changed. Recheck touchdown below 0.2 m/s.'][step]}</output>
       </div>
     </section>
   );
@@ -195,13 +196,14 @@ function Parallax() {
   return (
     <section id="parallax" className="chapter">
       <div className="narration">
-        <span><GitFork />Finding the cause</span>
-        <h2>What caused the hover?</h2>
-        <p>Four things changed during training. We used <Term name="Parallax" /> to replay flight 42 with different groups of changes. Only the old reward brought the hover back.</p>
+        <span><GitFork />Change review</span>
+        <h2>Audit the agent’s changes.</h2>
+        <p><Term name="Parallax" /> compares two Git revisions and runs the same check on groups of changes. It narrowed the failure to <code>reward.ts</code> and verified that requiring contact fixed it.</p>
         <Benchmark name="parallax" />
       </div>
       <div ref={ref} className="traces drafting" data-playing={playing} data-step={step}>
-        <code>Flight 42 / Altitude over time</code>
+        <div className="revision-head"><GitBranch />kite/flight <ArrowRight /> main <span>4 changes</span></div>
+        <code>Test / Flight 42 touchdown</code>
         <svg viewBox="0 0 510 245" role="img" aria-label="The original flight holds at 40 cm. With the patch, the same approach reaches the pad.">
           {[40, 130, 190].map((y, i) => <g key={y}>
             <path d={'M88 ' + y + 'H488'} stroke="var(--hair)" strokeDasharray="2 4" />
@@ -225,7 +227,7 @@ function Parallax() {
         </div>
         <output>{['Four changes. Kite hovers at 40 cm.', 'Camera and lights ruled out.', 'The distance reward caused the hover.', 'Kite landed with the new rule.'][step]}</output>
         <div className="diff" data-visible={step === 3}>
-          <code>− reward = proximity</code>
+          <code>− reward = 1 / (1 + distance)</code>
           <code>+ reward = contact &amp;&amp; speed &lt; 0.2</code>
         </div>
       </div>
@@ -234,13 +236,13 @@ function Parallax() {
 }
 
 function Connect() {
-  const { ref, step } = useScene<HTMLDivElement>(4, 1100);
+  const { ref, step } = useScene<HTMLDivElement>(4, 740);
   return (
     <section id="connect" className="chapter">
       <div className="narration">
         <span><DesktopTower />Remote builds</span>
-        <h2>Take the lab with you.</h2>
-        <p>We sent the simulator build to the lab workstation through <Term name="Nova Connect" />. Maya could close her laptop and return to the same thread for the result.</p>
+        <h2>Switch machines. Keep your place.</h2>
+        <p>Pair your computers with <Term name="Nova Connect" />. Maya started the build on the lab workstation, closed her laptop and reopened the same thread to review the result.</p>
         <Benchmark name="worktree" />
       </div>
       <div ref={ref} className="network drafting" data-step={step}>
@@ -266,7 +268,7 @@ function Connect() {
             <text x="105" y="213">Laptop</text><text x="435" y="213">Workstation</text>
           </g>
         </svg>
-        <output>{['Send flight tests', 'Reuse compiled code', 'Replay 100 flights', 'Landing check passed'][step]}</output>
+        <output>{['Laptop sends the build', 'Lab workstation connected', 'Running flight checks', 'Checks passed on the workstation'][step]}</output>
       </div>
     </section>
   );
@@ -308,10 +310,12 @@ function Phone() {
   );
 }
 
-export function Walkthrough() {
+export function Walkthrough({ dark }: { dark: boolean }) {
   return (
     <>
+      <Overview dark={dark} />
       <Team />
+      <Research />
       <Briefing />
       <Threads />
       <Brain />

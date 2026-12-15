@@ -43,6 +43,15 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
     let active = false;
     const style = getComputedStyle(canvas);
     const color = style.getPropertyValue(mode === 'dark' ? '--paper' : '--ink');
+    const accent = style.getPropertyValue('--sky');
+    const pointer = { x: 0, y: 0, strength: 0, target: 0 };
+    const aim = (e: PointerEvent) => {
+      const box = canvas.getBoundingClientRect();
+      pointer.x = (e.clientX - box.left) / box.width;
+      pointer.y = (e.clientY - box.top) / box.height;
+      pointer.target = 1;
+    };
+    const release = () => { pointer.target = 0; };
     function paint(time: number) {
       if (!ctx) return;
       if (active && moving) frame = requestAnimationFrame(paint);
@@ -81,12 +90,24 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
           ctx.fillRect(x, y, side, side);
         }
       }
+      pointer.strength += (pointer.target - pointer.strength) * .22;
+      if (pointer.strength < .005) pointer.strength = 0;
       const size = max(1, radius / 85);
+      const reach = radius * .43;
+      const px = pointer.x * width, py = pointer.y * height;
+      let tinted = false;
       for (const p of dots) {
         const pulse = .5 + .5 * cos(3 * p.angle - .58 * t);
-        const side = size * (.96 + .13 * pulse);
+        const x = cx + radius * p.x, y = cy + radius * p.y;
+        const dx = x - px, dy = y - py;
+        const lift = pointer.strength && pointer.strength * max(0, 1 - (dx * dx + dy * dy) / (reach * reach)) ** 3;
+        if (tinted !== (lift > .14)) {
+          tinted = !tinted;
+          ctx.fillStyle = tinted ? accent : color;
+        }
+        const side = size * (.96 + .13 * pulse + .22 * lift);
         ctx.globalAlpha = p.ink * (.82 + .18 * pulse);
-        ctx.fillRect(cx + radius * p.x - side / 2, cy + radius * p.y - side / 2, side, side);
+        ctx.fillRect(x + dx * lift * .6 - side / 2, y + dy * lift * .6 - side / 2, side, side);
       }
     }
     function resize() {
@@ -102,9 +123,14 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
       cancelAnimationFrame(frame);
       if (active) paint(0);
     });
+    const hero = canvas.parentElement!;
+    hero.addEventListener('pointermove', aim);
+    hero.addEventListener('pointerleave', release);
     size.observe(canvas);
     visibility.observe(canvas);
     return () => {
+      hero.removeEventListener('pointermove', aim);
+      hero.removeEventListener('pointerleave', release);
       size.disconnect();
       visibility.disconnect();
       cancelAnimationFrame(frame);

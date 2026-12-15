@@ -1007,7 +1007,7 @@ test('the desktop landing tells the story in a live workspace and switches theme
     const chat = page.locator('#workspace figure');
     assert.match(await chat.evaluate(el => getComputedStyle(el).backgroundImage), /radial-gradient/);
     assert.deepEqual(await chat.locator('[data-speaker]').evaluateAll(rows => rows.map(r => r.dataset.speaker)),
-      ['You', 'Atlas', 'Maya Chen', 'Iris', 'Atlas']);
+      ['Maya Chen', 'You', 'Maya Chen', 'You', 'Atlas', 'Iris', 'Atlas']);
     assert.match(await chat.innerText(), /0.2 m\/s/);
     assert.match(await page.locator('#project').innerText(), /reinforcement learning/i);
     assert.ok(await page.locator('#workspace').evaluate(el => !!(el.compareDocumentPosition(document.querySelector('#brief')) & Node.DOCUMENT_POSITION_FOLLOWING)));
@@ -1045,6 +1045,59 @@ test('the desktop landing tells the story in a live workspace and switches theme
   } finally {
     await close();
   }
+});
+
+test('Control opens a navigable overview and Pilot research reaches a coding thread', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const control = page.getByRole('button', { name: 'Control', exact: true });
+    assert.equal(await control.count(), 1);
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await control.click();
+      assert.equal(await control.getAttribute('aria-expanded'), 'true');
+      const panel = page.locator('#control-panel');
+      assert.ok(await panel.isVisible());
+      assert.equal(await panel.locator('a').count(), 4);
+      assert.ok(await panel.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+      await page.keyboard.press('Escape');
+      assert.ok(await panel.isHidden());
+    }
+    assert.equal(await page.locator('#workspace .jobs, #brief .pilot-face, #threads .jobs .pilot-face').count(), 0);
+    assert.match(await page.locator('#research').innerText(), /landing.md/);
+    await page.locator('#research a[href="#brief"]').click();
+    assert.match(await page.locator('#brief .window').innerText(), /landing.md/);
+    assert.match(await page.locator('#parallax').innerText(), /Git/);
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    assert.match(await page.locator('#brief pre').innerText(), /reward/);
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    assert.ok(await page.locator('#brief video').isVisible());
+  } finally { await close(); }
+});
+
+test('dark mode uses neutral ink on the print and the aperture responds to the pointer', { skip }, async () => {
+  const { page, close } = await open('/', {colorScheme: 'dark', reducedMotion: 'no-preference'});
+  try {
+    const hero = page.locator('.hero canvas');
+    const blue = () => hero.evaluate(el => {
+      const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      return pixels.some((v, i) => i % 4 === 2 && v - pixels[i - 2] > 40);
+    });
+    assert.ok(!await blue());
+    const bounds = await hero.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width * .74, bounds.y + bounds.height * .26);
+    await page.waitForTimeout(350);
+    assert.ok(await blue());
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(1050);
+    assert.ok(!await blue());
+    const plate = page.locator('#project canvas');
+    await plate.scrollIntoViewIfNeeded();
+    assert.ok(await plate.evaluate(el => {
+      const rgba = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      return rgba.every((v, i) => i % 4 !== 2 || Math.abs(v - rgba[i - 2]) < 5);
+    }));
+  } finally { await close(); }
 });
 
 test('inline definitions align their icons and text with the surrounding line', { skip }, async () => {
@@ -1221,7 +1274,8 @@ test('drone story plays on entry and pauses globally', { skip }, async () => {
       }
       if (selector === '#workspace figure') {
         assert.ok(await scene.locator('[data-speaker="Atlas"]').first().isVisible());
-        assert.ok(await scene.locator('[data-speaker="Maya Chen"]').isHidden());
+        assert.ok(await scene.locator('[data-speaker="Maya Chen"]').first().isVisible());
+        assert.ok(await scene.locator('[data-speaker="Iris"]').isHidden());
         await page.waitForFunction(() => document.querySelectorAll('#workspace .bubble .word').length > 4
           && Array.from(document.querySelectorAll('#workspace .message[data-visible="true"] .word')).some(w => Number(getComputedStyle(w).opacity) < 1));
         assert.ok(await page.locator('.rig video').evaluate(v => v.paused));
@@ -1274,7 +1328,7 @@ test('the Kite print resolves to two inks and reveals the simulator on hover', {
   } finally { await close(); }
 });
 
-test('the footer draws the Nova wordmark in dots and reacts to the pointer', { skip }, async () => {
+test('the footer draws the Nova blueprint and reacts to the pointer', { skip }, async () => {
   const { page, close } = await open('/', { reducedMotion: 'no-preference' });
   try {
     const word = page.getByRole('link', { name: 'Nova, back to top' });

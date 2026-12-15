@@ -63,7 +63,7 @@ export function Desktop() {
             ))}
           </div>
         </section>
-        <Motion.Provider value={moving}><Walkthrough /></Motion.Provider>
+        <Motion.Provider value={moving}><Walkthrough dark={dark} /></Motion.Provider>
         <section className="closing">
           <h2>Start building with Nova.</h2>
           <p>Connect your agents or add a ready-made team with <Term name="Pilot packs" />.</p>

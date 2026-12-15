@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const threshold = (x: number, y: number) => (bayer[(y % 4) * 4 + x % 4] + .5) / 16;
 
-export function FlightPrint() {
+export function FlightPrint({ dark }: { dark: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current!;
@@ -28,7 +28,7 @@ export function FlightPrint() {
         ctx!.fillRect(0, 0, 1, 1);
         return ctx!.getImageData(0, 0, 1, 1).data;
       }
-      const blue = ink('color'), paper = ink('--paper');
+      const blue = ink(dark ? '--paper' : 'color'), paper = ink(dark ? '--ink' : '--paper');
       for (let i = 0; i < width * height; i++) {
         const light = pixels[i * 4 + 1];
         const density = Math.pow(Math.max(0, light - 14) / 192, .52);
@@ -62,7 +62,7 @@ export function FlightPrint() {
       canvas.removeEventListener('pointerdown', inspect);
       canvas.removeEventListener('pointerleave', reset);
     };
-  }, []);
+  }, [dark]);
   return (
     <figure className="flight-print">
       <canvas ref={ref} role="img" aria-label="Kite hovering just above the landing pad in the simulator" />
@@ -80,43 +80,61 @@ export function Signature({ mode, moving }: { mode: string; moving: boolean }) {
     const style = getComputedStyle(canvas);
     const color = style.getPropertyValue(mode === 'dark' ? '--paper' : '--ink');
     const accent = style.getPropertyValue(mode === 'dark' ? '--sky' : 'color');
-    const dots: { x: number; y: number; size: number }[] = [];
-    let frame = 0, pitch = 0, strength = 0, target = 0, x = 0, y = 0;
+    // Draw the letter outlines and construction lines in the same 400-unit drafting grid.
+    const glyphs = new Path2D([
+      'M12 88V20H30L74 62V20H92V88H74L30 46V88Z',
+      'M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z',
+      'M199 20H220L246 68L272 20H293L256 88H236Z',
+      'M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z',
+    ].join(' '));
+    let frame = 0, strength = 0, target = 0, x = 0, y = 0;
     function paint() {
       if (!ctx) return;
       frame = 0;
-      strength += (target - strength) * .22;
-      if (Math.abs(target - strength) < .005) strength = target;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      for (const dot of dots) {
-        const dx = dot.x - x, dy = dot.y - y;
-        const influence = strength * Math.max(0, 1 - Math.hypot(dx, dy) / (pitch * 23)) ** 2;
-        const side = dot.size * (1 + influence * .4);
-        ctx.fillStyle = influence > .12 ? accent : color;
-        ctx.fillRect(dot.x + dx * influence - side / 2, dot.y + (dy - 2 * pitch) * influence - side / 2, side, side);
+      strength += (target - strength) * .24;
+      if (Math.abs(strength - target) < .005) strength = target;
+      ctx.setTransform(canvas.width / 400, 0, 0, canvas.height / 108, 0, 0);
+      ctx.clearRect(0, 0, 400, 108);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = .45;
+      ctx.globalAlpha = .35;
+      ctx.beginPath();
+      for (const line of [20, 54, 88]) { ctx.moveTo(2, line); ctx.lineTo(398, line); }
+      for (const line of [12, 92, 107, 191, 246, 338, 388]) { ctx.moveTo(line, 9); ctx.lineTo(line, 99); }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2;
+      ctx.stroke(glyphs);
+      ctx.save();
+      ctx.clip(glyphs, 'evenodd');
+      ctx.globalAlpha = .67;
+      ctx.beginPath();
+      for (let i = -100; i < 400; i += 3) { ctx.moveTo(i, 108); ctx.lineTo(i + 108, 0); }
+      ctx.stroke();
+      if (strength) {
+        ctx.globalAlpha = strength;
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(x, y, 58 * strength, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      if (strength) {
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = strength;
+        ctx.lineWidth = .7;
+        ctx.beginPath();
+        ctx.moveTo(x, 3); ctx.lineTo(x, 105);
+        ctx.moveTo(0, y); ctx.lineTo(400, y);
+        ctx.stroke();
       }
       if (strength !== target) frame = requestAnimationFrame(paint);
     }
     function sample() {
-      if (!ctx || !canvas.clientWidth) return;
       const ratio = Math.min(devicePixelRatio, 2);
-      const width = canvas.width = Math.round(canvas.clientWidth * ratio);
-      const height = canvas.height = Math.round(canvas.clientHeight * ratio);
-      pitch = Math.max(width / 165, ratio * 2.45);
-      ctx.font = '560 ' + height * 1.6 + 'px ' + style.getPropertyValue('--desktop');
-      ctx.letterSpacing = -height * .1 + 'px';
-      const metrics = ctx.measureText('nova');
-      ctx.fillText('nova', 0, (height + metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2, width);
-      const mask = ctx.getImageData(0, 0, width, height).data;
-      dots.length = 0;
-      for (let row = 0; row * pitch < height; row++) {
-        for (let col = 0; col * pitch < width; col++) {
-          const x = (col + .5) * pitch, y = (row + .5) * pitch;
-          const density = mask[(Math.floor(y) * width + Math.floor(x)) * 4 + 3] / 255;
-          const grain = threshold(col, row);
-          if (density > grain) dots.push({ x, y, size: pitch * (.75 + .18 * grain - .28 * y / height) });
-        }
-      }
+      canvas.width = Math.round(canvas.clientWidth * ratio);
+      canvas.height = Math.round(canvas.clientHeight * ratio);
       cancelAnimationFrame(frame);
       paint();
     }
@@ -124,8 +142,8 @@ export function Signature({ mode, moving }: { mode: string; moving: boolean }) {
     function point(event: PointerEvent | FocusEvent) {
       if (!moving || (event.type === 'focus' && !link.matches(':focus-visible'))) return;
       const box = canvas.getBoundingClientRect();
-      x = event instanceof PointerEvent ? (event.clientX - box.left) * canvas.width / box.width : canvas.width / 2;
-      y = event instanceof PointerEvent ? (event.clientY - box.top) * canvas.height / box.height : canvas.height / 2;
+      x = event instanceof PointerEvent ? (event.clientX - box.left) * 400 / box.width : 200;
+      y = event instanceof PointerEvent ? (event.clientY - box.top) * 108 / box.height : 54;
       target = 1;
       if (!frame) frame = requestAnimationFrame(paint);
     }
@@ -135,14 +153,12 @@ export function Signature({ mode, moving }: { mode: string; moving: boolean }) {
     }
     const observer = new ResizeObserver(sample);
     observer.observe(canvas);
-    let disposed = false;
-    void document.fonts.ready.then(() => { if (!disposed) sample(); });
+    sample();
     link.addEventListener('pointermove', point);
     link.addEventListener('pointerleave', release);
     link.addEventListener('focus', point);
     link.addEventListener('blur', release);
     return () => {
-      disposed = true;
       observer.disconnect();
       cancelAnimationFrame(frame);
       link.removeEventListener('pointermove', point);
