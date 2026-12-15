@@ -135,7 +135,7 @@ function Draw({ block: { kind, data }, project }: { block: Block; project?: stri
         </blockquote>
       );
     case "divider":
-      return <hr className="blockRule" />;
+      return <div className="blockRule" role="separator" />;
     case "image":
       return <Picture path={text(data.path ?? data.src)} caption={text(data.caption)} project={project} />;
     case "links":

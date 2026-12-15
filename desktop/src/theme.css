@@ -4882,7 +4882,6 @@ button.blockLink:not(:disabled):hover {
   color: var(--t3);
 }
 .blockRule {
-  border: 0;
   border-top: 1px solid var(--line);
 }
 .blockChecks {
