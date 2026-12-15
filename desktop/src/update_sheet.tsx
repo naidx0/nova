@@ -1,10 +1,12 @@
 // The update's screens, loaded once an update waits: the rail's cloud button, and the sheet with the release notes
 // since this version, this computer's update, and the same update asked of every other online computer over Connect.
-import { useEffect, useState } from "react";
-import { connect, type ConnectMachine, type UpdateOffer } from "./api";
-import { destinations } from "./connect";
+import { useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { connect, rpc, type ConnectMachine, type UpdateOffer } from "./api";
+import { ConnectContext, destinations } from "./connect";
 import { glyph, Monitor, X } from "./icons";
-import { atLeast, type Step } from "./update";
+import { atLeast, useUpdate, type Step } from "./update";
+import type { UpdateResume } from "./api";
 
 // Phosphor Regular cloud-arrow-down.
 const CloudArrowDown = glyph(
@@ -33,7 +35,7 @@ export async function dispatchFleet(
   targets: ConnectMachine[],
   version: string,
   set: (key: string, name: string, state: FleetState) => void,
-  send: (key: string, version: string) => Promise<unknown> = connect.update,
+  send: (key: string, version: string) => Promise<unknown> = (key, version) => rpc("connect.update", { key, version }),
 ) {
   targets.forEach((m) => set(m.key, m.name, "Queued"));
   await Promise.all(
@@ -173,5 +175,35 @@ export function UpdateSheet({ offer, step, install, refresh, clear, rows, close,
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * The in-app update, mounted once in the rail: the check and the Connect ask it hears, the thread to reopen after a
+ * restart, the cloud button while an update waits, and the sheet (drawn over the whole window) while it is open.
+ */
+export function UpdateHost({ thread, page, go }: UpdateResume & { go: (page: string, id?: string) => void }) {
+  const updates = useUpdate(() => ({ thread, page }));
+  const back = useRef(go);
+  back.current = go;
+  const [open, setOpen] = useState(false);
+  const rows = useContext(ConnectContext)?.rows ?? [];
+  useEffect(() => {
+    window.nova.update?.("resume").then((s) => {
+      if (s?.thread) back.current("Thread", s.thread);
+      else if (s?.page) back.current(s.page);
+    }, () => {});
+  }, []);
+  if (!updates.offer) return null;
+  return (
+    <>
+      <UpdateRail offer={updates.offer} expanded={open} open={() => setOpen((o) => !o)} />
+      {open && createPortal(
+        <UpdateSheet offer={updates.offer} step={updates.step} install={updates.install} refresh={updates.refresh}
+          clear={updates.clear} rows={rows} close={() => setOpen(false)}
+          openExternal={(url) => void window.nova.openExternal(url)} />,
+        document.body,
+      )}
+    </>
   );
 }

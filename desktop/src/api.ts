@@ -1279,7 +1279,6 @@ export const connect = {
   revoke: (key: string) => rpc("connect.revoke", { key }),
   port_forward: (key: string, port: number) => rpc("connect.port_forward", { key, port }),
   handoff: (key: string, thread: string) => rpc("connect.handoff", { key, thread }),
-  update: (key: string, version: string) => rpc("connect.update", { key, version }),
 };
 
 export const restore_thread = (thread: string) => rpc("restore_thread", { thread });

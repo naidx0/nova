@@ -57,6 +57,7 @@ function Editor(props: React.ComponentProps<typeof DiffEditor>) {
     </Suspense>
   );
 }
+export { UpdateHost } from "./update_sheet";
 export function Stats({ add, del }: Pick<Change, "add" | "del">) {
   return (
     <span className="stats">

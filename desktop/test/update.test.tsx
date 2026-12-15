@@ -82,7 +82,11 @@ test("highlights stay short: a bold lead, else the first sentence, cut at 120 ch
 
 // The files update.rs leaves after a verified download (update_download): the archive, its manifest and signature,
 // nothing unpacked. update_unpack verifies them again and unpacks them afresh into `<tree>/install`.
+// product-copy: begin
 const KEPT = ["nova.json", "nova.json.sig", "release.zip"];
+/** The bundle name a Mac release unpacks to, which the swap moves in. */
+const MAC_BUNDLE = "Nova.app";
+// product-copy: end
 const WINDOWS_APP = ["sequence.exe", "seqd.exe", "seq-bridge.exe", "resources/app/main.cjs"];
 function world() {
   return mkdtempSync(join(tmpdir(), "update-test-"));
@@ -276,7 +280,7 @@ function runSh(plan: { args: string[] }, opened: string) {
 test("macOS: the new bundle goes in, then the old one goes", { skip: !hasSh && "sh" }, () => {
   const w = world(), root = join(w, "Example.app"), staged = join(w, "install"), opened = join(w, "opened");
   bundle(root, "old");
-  bundle(join(staged, "Nova.app"), "new");
+  bundle(join(staged, MAC_BUNDLE), "new");
   const run = runSh(updater.swap("darwin", { pid: dead(), staged, root, wait: 1 }), opened);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(read(join(root, "Contents/MacOS/sequence")), "new");
@@ -298,7 +302,7 @@ test("macOS: a new bundle that cannot move in leaves the old one in place", { sk
 test("macOS: an app still running after the wait leaves the bundle untouched", { skip: (onWindows || !hasSh) && "a POSIX pid" }, () => {
   const w = world(), root = join(w, "Example.app"), staged = join(w, "install"), opened = join(w, "opened");
   bundle(root, "old");
-  bundle(join(staged, "Nova.app"), "new");
+  bundle(join(staged, MAC_BUNDLE), "new");
   const run = runSh(updater.swap("darwin", { pid: process.pid, staged, root, wait: 1 }), opened);
   assert.notEqual(run.status, 0);
   assert.equal(read(join(root, "Contents/MacOS/sequence")), "old");
