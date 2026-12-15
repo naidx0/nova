@@ -997,7 +997,7 @@ test('the desktop landing switches actual workspace captures and theme', { skip 
   const { page, close } = await open('/');
   try {
     assert.equal(await page.locator('.hero a[href="/install"]').count(), 1);
-    assert.equal(await page.locator('.hero a[href="#workspace"]').count(), 1);
+    assert.equal(await page.locator('.hero a[href="#project"]').count(), 1);
     const controls = page.locator('#workspace button');
     assert.equal(await controls.count(), 3);
     for (const button of await controls.all()) {
@@ -1007,10 +1007,94 @@ test('the desktop landing switches actual workspace captures and theme', { skip 
     }
     await page.getByRole('button', { name: 'Switch to dark' }).click();
     assert.equal(await page.getAttribute('html', 'data-mode'), 'dark');
-    await page.locator('.hero a[href="#workspace"]').click();
-    assert.equal(new URL(page.url()).hash, '#workspace');
+    await page.locator('.hero a[href="#project"]').click();
+    assert.equal(new URL(page.url()).hash, '#project');
     await page.locator('#workspace img').evaluate(img => img.decode());
     assert.match(await page.locator('#workspace img').getAttribute('src'), /-dark.webp$/);
+  } finally {
+    await close();
+  }
+});
+
+test('the robot walkthrough stays inline and can be explored without motion', { skip }, async () => {
+  const { page, problems, close } = await open('/');
+  try {
+    assert.equal(await page.locator('#workspace a[href$=".webp"]').count(), 0);
+    assert.deepEqual(await page.locator('#plans li').allTextContents(), TOOLS.map(t => t.name));
+    await page.evaluate(() => document.fonts.ready);
+    assert.deepEqual(await page.evaluate(() => ['h1', '.hero p', '.action', '.desktop code'].map(s =>
+      getComputedStyle(document.querySelector(s)).fontFamily.split(',')[0].replaceAll('"', ''))), ['Geist', 'Geist', 'Geist', 'Geist Mono']);
+    const slider = page.getByRole('slider', { name: 'Training episode' });
+    await slider.press('Home');
+    const early = await page.locator('#project output').innerText();
+    await slider.press('End');
+    assert.notEqual(await page.locator('#project output').innerText(), early);
+    await page.locator('#connect button').click();
+    assert.match(await page.locator('#connect output').innerText(), /passed/i);
+    await page.locator('#parallax button').click();
+    assert.match(await page.locator('#parallax output').innerText(), /slip/i);
+    assert.equal(await page.locator('.desktop a[href$=".webp"]').count(), 0);
+    assert.ok(await page.locator('#notify').isVisible());
+    assert.equal(await page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').length), 0);
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('runtime figures distinguish fields, command counts and first-check timings', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const plots = page.locator('.benchmark');
+    assert.equal(await plots.count(), 3);
+    assert.deepEqual(await plots.locator('figure').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), [
+      'Handoff fields retained', 'Commands run', 'Time to first check',
+    ]);
+    assert.deepEqual(await plots.locator('data').evaluateAll(nodes => nodes.map(node => Number(node.value))), [3, 8, 607, 338, 253.5, 167.5]);
+    assert.deepEqual(await plots.locator('.waffle').evaluateAll(nodes => nodes.map(node => [node.children.length, node.querySelectorAll('[data-filled="true"]').length])), [[8, 3], [8, 8]]);
+    for (const plot of await plots.all()) {
+      await plot.locator('summary').click();
+      assert.match(await plot.innerText(), /Apple M5/);
+      assert.match(await plot.innerText(), /6c8705f31/);
+    }
+  } finally {
+    await close();
+  }
+});
+
+test('Kite walks only while playing and its training sketch responds to the slider', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    const rig = page.locator('.rig');
+    await rig.scrollIntoViewIfNeeded();
+    const pose = () => rig.locator('.kite-leg').first().getAttribute('transform');
+    const start = await pose();
+    await page.waitForFunction(first => document.querySelector('.kite-leg').getAttribute('transform') !== first, start);
+    await rig.getByText('Pause').click();
+    await rig.getByText('Play').waitFor();
+    const still = await pose();
+    await page.waitForTimeout(160);
+    assert.equal(await pose(), still);
+    await rig.locator('input').press('Home');
+    assert.notEqual(await pose(), still);
+    assert.match(await rig.locator('output').innerText(), /0\.0 m/);
+    await rig.locator('input').press('End');
+    assert.match(await rig.locator('output').innerText(), /12\.4 m/);
+    await page.locator('#notify button').click();
+    assert.match(await page.locator('.alert').innerText(), /2,400 episodes/);
+  } finally {
+    await close();
+  }
+});
+
+test('scrolling into a benchmark preserves both bar lengths', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    const figure = page.locator('#parallax figure');
+    await figure.evaluate(el => window.scrollBy({top: el.getBoundingClientRect().bottom - innerHeight + 60, behavior: 'instant'}));
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const [before, after] = await figure.locator('.bar i').evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().width));
+    assert.ok(before > 0 && Math.abs(after / before - 338 / 607) < 0.005);
   } finally {
     await close();
   }
