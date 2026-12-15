@@ -938,6 +938,11 @@ try {
       await page.waitForTimeout(550);
       if (name === "General")
         assert.match(await page.locator(".sheet").innerText(), /1 project\b/);
+      if (name === "Providers")
+        assert.match(
+          await page.locator(".sheet .continuity").innerText(),
+          /Auto-failover to another signed-in provider/,
+        );
       await page.screenshot({
         path: join(
           evidence,

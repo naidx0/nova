@@ -827,7 +827,7 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
 }
 
 type ContinuityPrefs = Pick<Prefs, "auto_resume_on_reset" | "auto_failover" | "failover_order">;
-/** Settings > Usage > Continuity: what happens when a provider's plan runs out mid-turn. Failover is opt-in and goes
+/** Continuity, in Settings > Providers and Usage > Limits: what happens when a provider's plan runs out mid-turn. Failover is opt-in and goes
  * only to another provider the person signed in to, never to a second account of the same one. */
 export function ContinuityView({
   prefs,
@@ -4909,6 +4909,10 @@ export function Settings({
               hidden={prefs.hidden}
               hide={(hidden) => save({ hidden })}
             />
+          )}
+          {/* Failover is between providers, so it is set where they are, as well as beside their limits in Usage. */}
+          {tab === "Providers" && (
+            <ContinuityView prefs={prefs} providers={providers.map((p) => p.id)} save={save} />
           )}
           {tab === "Computers & Mesh" && (
             <>
