@@ -207,15 +207,19 @@ const app = "file:///C:/apps/client/dist/index.html";
 
 test("the app's own window may take the screen for Expand; no other page, frame or permission may", () => {
   assert.equal(host.permits("fullscreen", { requestingUrl: app, isMainFrame: true }, app), true);
-  assert.equal(host.permits("fullscreen", { requestingUrl: app + "#/thread/7" }, app), true, "a route inside the app is the app");
+  assert.equal(host.permits("fullscreen", { requestingUrl: app + "#/thread/7", isMainFrame: true }, app), true, "a route inside the app is the app");
+  // Missing isMainFrame fails closed (Electron always sets isMainFrame: true on top-frame requests).
+  assert.equal(host.permits("fullscreen", { requestingUrl: app }, app), false, "missing isMainFrame fails closed");
   for (const requestingUrl of ["https://example.com/", "file:///C:/elsewhere/index.html", "data:text/html,x", "", undefined])
-    assert.equal(host.permits("fullscreen", { requestingUrl }, app), false, String(requestingUrl));
+    assert.equal(host.permits("fullscreen", { requestingUrl, isMainFrame: true }, app), false, String(requestingUrl));
   assert.equal(host.permits("fullscreen", { requestingUrl: app, isMainFrame: false }, app), false, "a frame inside the app may not");
   // The build preview's session names no app: it may take nothing, the screen included.
-  assert.equal(host.permits("fullscreen", { requestingUrl: app }, undefined), false);
-  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: "https://example.com/" }, undefined), false);
-  // The app may still write to the clipboard; everything else stays denied.
-  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: app }, app), true);
+  assert.equal(host.permits("fullscreen", { requestingUrl: app, isMainFrame: true }, undefined), false);
+  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: "https://example.com/", isMainFrame: true }, undefined), false);
+  // The app's top frame may write to the clipboard; unrelated origins and subframes may not.
+  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: app, isMainFrame: true }, app), true);
+  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: "https://example.com/", isMainFrame: false }, app), false);
+  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: app, isMainFrame: false }, app), false);
   for (const permission of ["media", "geolocation", "notifications", "pointerLock", "openExternal", "clipboard-read"])
     assert.equal(host.permits(permission, { requestingUrl: app, isMainFrame: true }, app), false, permission);
 });

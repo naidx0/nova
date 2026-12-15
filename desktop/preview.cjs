@@ -128,9 +128,9 @@ function artifact(html, dark, system = dark) {
 // Every other permission, page and frame is denied, the build preview's included.
 function permits(permission, details, app) {
   if (!app) return false;
-  if (permission === "clipboard-sanitized-write") return true;
   const url = String(details?.requestingUrl || "").split(/[?#]/)[0];
-  return permission === "fullscreen" && details?.isMainFrame !== false && url === app;
+  if (url !== app || details?.isMainFrame !== true) return false;
+  return permission === "clipboard-sanitized-write" || permission === "fullscreen";
 }
 
 // An artifact's page for the system browser: a new folder only this user can read (mkdtemp makes it 0700) holding a
