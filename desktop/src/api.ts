@@ -119,6 +119,7 @@ declare global {
       googleSignin: (client: string) => Promise<ConnectResult>;
       cancelGoogle: () => Promise<void>;
       preview: (spec: Data | null) => Promise<void>;
+      previewConsole?: (op?: "clear") => Promise<{ level: string; text: string; source?: string; at: number }[]>;
     };
   }
 }
@@ -310,10 +311,56 @@ export type MemoryNote = {
   pinned: boolean;
   project?: string;
 };
+/** A note tied to a file: stale once the file no longer matches what the note was written against. */
+export type AnchoredNote = { id: number; text: string; path: string; stale: boolean };
+/** A thread whose context has passed the idle compaction mark, or whose compacted history is ready. */
+export type CompactRow = {
+  thread_id: string;
+  title: string;
+  ready: boolean;
+  context_percent: number;
+  threshold_percent: number;
+};
 export type MemorySnapshot = {
   notes: MemoryNote[];
   docs: Data[];
   by_scope: [string, number][];
+  anchors: AnchoredNote[];
+  compact: CompactRow[];
+};
+export type AnchorCount = { checked: number; stale: number };
+export type JobState =
+  | "queued"
+  | "dispatched"
+  | "running"
+  | "verifying"
+  | "completed"
+  | "blocked"
+  | "cancelled"
+  | "failed";
+export type JobCheck = { exit: number } | "timed_out" | "output_limit" | "interrupted" | "start_failed";
+export type RemoteJob = {
+  id: string;
+  peer: string;
+  peer_name: string | null;
+  sent: boolean;
+  state: JobState;
+  check: JobCheck | null;
+  revision: string;
+};
+export type JobReview = {
+  what_changed: string;
+  what_passed: string;
+  needs_decision: boolean;
+  next_action: string;
+};
+export type CapabilityCard = {
+  device_id: string;
+  os: string;
+  installed_clis: string[];
+  shared_repos: string[];
+  online_state: string;
+  transport_rung: "lan" | "direct" | "relay" | "mailbox";
 };
 export type AuditRow = {
   thread_id: number;
@@ -466,6 +513,7 @@ export type ConnectResult =
   | { pending: true; interval: number }
   | { pending: false; status: ConnectStatus };
 
+export type PreviewLink = { shared: boolean; url: string | null; viewport: string; opened: boolean };
 export interface DesktopRpc {
   "connect.status": [NoArgs, ConnectStatus];
   "connect.signin_start": [ConnectStart, ConnectChallenge];
@@ -557,6 +605,20 @@ export interface DesktopRpc {
   "terminal.write": [{ id: string; data: string }, null];
   "terminal.resize": [{ id: string; rows: number; cols: number }, null];
   "terminal.close": [{ id: string }, null];
+  "preview.detect": [
+    ProjectScope,
+    {
+      dev: { manager: string; script: string | null; framework: string | null; url: string | null } | null;
+      server: { script: string; url: string | null } | null;
+      link: PreviewLink;
+    },
+  ];
+  "preview.run": [ProjectScope, { script: string | null; url: string | null }];
+  "preview.stop": [NoArgs, null];
+  "preview.state": [{ url: string | null; viewport?: string; opened?: boolean }, null];
+  "preview.share": [{ on: boolean }, PreviewLink];
+  "preview.inspect": [{ what: "state" | "console" | "screenshot" | "dom" }, Data];
+  "preview.answer": [{ id: number; result?: Data; error?: string }, null];
   thread: [{ thread: string }, { row: Data | null }];
   workspace: [{ id?: string; name: string }, Data];
   home: [NoArgs, Home];
@@ -608,6 +670,12 @@ export interface DesktopRpc {
   turnChanges: [{ thread: string }, TurnChanges[]];
   search: [ProjectScope & { query: string; commands?: string[] }, SearchResult];
   memory: [NoArgs, MemorySnapshot];
+  memory_recheck: [{ project?: string }, AnchorCount & { projects: (AnchorCount & { project: string })[] }];
+  idle_compact_status: [{ thread: string }, Omit<CompactRow, "thread_id" | "title">];
+  remote_jobs: [NoArgs, { available: boolean; jobs: RemoteJob[] }];
+  machine_capabilities: [{ device: string }, CapabilityCard];
+  job_review: [{ id: string }, JobReview];
+  job_events: [{ id: string; after?: number }, JobState[]];
   audit: [{ limit?: number }, AuditRow[]];
   skills: [{ project?: string }, Skill[]];
   artifacts: [{ thread?: string; before?: number }, Artifact[]];
@@ -1304,6 +1372,7 @@ const refreshArea: Record<string, EventArea | undefined> = {
   models: "providers",
   control_list: "control",
   devices_list: "devices",
+  remote_jobs: "devices",
   provider_status: "providers",
   routine_approvals: "routines",
   teammate_memory_list: "memory",

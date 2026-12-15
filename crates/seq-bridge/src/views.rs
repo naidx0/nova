@@ -93,6 +93,76 @@ pub fn machines(api: &Api) -> R<Value> {
     Ok(snapshot)
 }
 
+/// Threads looked at for idle compaction: the newest top-level ones.
+const COMPACT_SCAN: usize = 50;
+
+/// The Memory and Docs station, with the health of code-anchored notes and of idle compaction.
+pub fn memory(api: &Api) -> R<Value> {
+    let mut view = json!(api.v2_memory_snapshot()?);
+    let notes = api.reads(|s| s.mem_notes("me", &Default::default()))?;
+    view["anchors"] = json!(notes
+        .iter()
+        .filter_map(|n| {
+            let anchor = n.entry.origin.anchor.as_ref()?;
+            Some(json!({"id":n.entry.id,"text":n.entry.text,"path":anchor.path,"stale":n.stale}))
+        })
+        .collect::<Vec<_>>());
+    let mut threads = api.reads(|s| s.threads().map_err(e))?;
+    threads.retain(|t| !t.archived && t.parent_id.is_none());
+    threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+    let mut compact = Vec::new();
+    for t in threads.into_iter().take(COMPACT_SCAN) {
+        let s = api.idle_compact_status(t.id)?;
+        if s.ready || s.context_percent >= s.threshold_percent {
+            compact.push(
+                json!({"thread_id":t.id.to_string(),"title":t.title,"ready":s.ready,
+                "context_percent":s.context_percent,"threshold_percent":s.threshold_percent}),
+            );
+        }
+    }
+    view["compact"] = json!(compact);
+    Ok(view)
+}
+
+/// Rechecks the code anchors of one project folder, or of every project when none is named.
+pub fn recheck(api: &Api, project: Option<String>) -> R<Value> {
+    let folders = match project {
+        Some(folder) => vec![folder],
+        None => api.projects_list()?.into_iter().map(|p| p.path).collect(),
+    };
+    let (mut checked, mut stale) = (0, 0);
+    let mut projects = Vec::new();
+    for folder in folders {
+        let counts = api.memory_recheck(&folder)?;
+        checked += counts.checked;
+        stale += counts.stale;
+        projects.push(json!({"project":folder,"checked":counts.checked,"stale":counts.stale}));
+    }
+    Ok(json!({"checked":checked,"stale":stale,"projects":projects}))
+}
+
+/// The durable jobs this computer sent to or took from its linked computers, each with the other computer's name.
+/// Without the device mesh nothing can be read, and the view says so rather than showing an empty list as the truth.
+pub fn remote_jobs(api: &Api) -> R<Value> {
+    let Ok(rows) = api.jobs_list() else {
+        return Ok(json!({"available":false,"jobs":[]}));
+    };
+    let devices = api.devices_list()?.devices;
+    let jobs = rows
+        .into_iter()
+        .map(|row| {
+            let name = devices
+                .iter()
+                .find(|d| d.key == row.peer)
+                .map(|d| d.name.clone());
+            let mut item = json!(row);
+            item["peer_name"] = json!(name);
+            item
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"available":true,"jobs":jobs}))
+}
+
 pub fn search(api: &Api, p: &Value) -> R<Value> {
     let query = p["query"]
         .as_str()
@@ -154,6 +224,100 @@ pub fn search(api: &Api, p: &Value) -> R<Value> {
 mod tests {
     use super::*;
     use seq_usage::{LimitKind, Window};
+    fn api(dir: &std::path::Path) -> Api {
+        let (hub, _) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
+        Api {
+            store: std::sync::Arc::new(sequence_core::sync::Mutex::new(
+                sequence_core::store::Store::open(dir.join("sequence.db")).unwrap(),
+            )),
+            trace_db_path: None,
+            hub,
+            socket: Default::default(),
+            runs: Default::default(),
+            events: std::sync::Arc::new(seq_shell::NoEvents),
+            live: Default::default(),
+        }
+    }
+
+    #[test]
+    fn memory_health_shows_stale_anchors_and_a_recheck_counts_them() {
+        use sequence_core::memlayers::{CodeAnchor, Layer, MemOpts, Origin, Place, Who};
+        let dir = tempfile::tempdir().unwrap();
+        let api = api(dir.path());
+        let repo = dir.path().to_str().unwrap().to_owned();
+        let file = dir.path().join("api.rs");
+        std::fs::write(&file, "original").unwrap();
+        let thread = {
+            let s = api.store.lock().unwrap();
+            let place = Place {
+                project: Some(repo.clone()),
+                ..Default::default()
+            };
+            let anchored = MemOpts {
+                origin: Origin {
+                    anchor: Some(CodeAnchor::capture(&repo, "api.rs", None).unwrap()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let me = Who::Person("me".into());
+            s.mem_remember(
+                &me,
+                &place,
+                Layer::Project,
+                "The API answers in JSON",
+                &anchored,
+            )
+            .unwrap();
+            s.mem_remember(
+                &me,
+                &place,
+                Layer::Project,
+                "Unanchored",
+                &MemOpts::default(),
+            )
+            .unwrap();
+            s.add_project("p", "Repo", &repo).unwrap();
+            s.create_thread("Quiet", "claude", None).unwrap()
+        };
+        let view = memory(&api).unwrap();
+        assert_eq!(
+            view["anchors"].as_array().unwrap().len(),
+            1,
+            "only the anchored note"
+        );
+        assert_eq!(view["anchors"][0]["path"], "api.rs");
+        assert_eq!(view["anchors"][0]["stale"], false);
+        assert_eq!(view["compact"], json!([]), "a quiet thread is not listed");
+        assert_eq!(recheck(&api, None).unwrap()["stale"], 0);
+
+        std::fs::write(&file, "changed").unwrap();
+        assert_eq!(memory(&api).unwrap()["anchors"][0]["stale"], true);
+        let all = recheck(&api, None).unwrap();
+        assert_eq!(
+            (all["checked"].clone(), all["stale"].clone()),
+            (json!(1), json!(1))
+        );
+        assert_eq!(all["projects"][0]["project"], json!(repo));
+        assert_eq!(recheck(&api, Some(repo.clone())).unwrap()["stale"], 1);
+        let status = json!(api.idle_compact_status(thread).unwrap());
+        assert_eq!(status["ready"], false);
+        assert!(status["threshold_percent"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn remote_jobs_say_unavailable_without_the_device_mesh() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = api(dir.path());
+        assert_eq!(
+            remote_jobs(&api).unwrap(),
+            json!({"available":false,"jobs":[]}),
+            "never an empty list passed off as the truth"
+        );
+        assert!(api.job_review("x").is_err(), "a review fails closed");
+    }
+
     #[test]
     fn hidden_providers_are_a_list_of_provider_ids() {
         assert!(valid_setting("hidden", &json!(["pi", "codex"])));

@@ -3,6 +3,7 @@ mod boot;
 mod connect;
 mod engine;
 mod files;
+mod preview;
 mod rpc;
 mod terminal;
 pub mod usage_watch;
@@ -50,14 +51,16 @@ fn main() {
         std::process::exit(1);
     }
 }
-/// The calls that unblock others: stopping a turn, answering a question, cancelling a sign-in. They have permits of
-/// their own, so slow calls holding every shared permit never keep a stop or a deny waiting.
+/// The calls that unblock others: stopping a turn, answering a question, cancelling a sign-in, stopping an agent that
+/// inspects the preview. They have permits of their own, so slow calls holding every shared permit never keep a stop or
+/// a deny waiting.
 const CONTROL: &[&str] = &[
     "stop",
     "stopChild",
     "answer",
     "device_question_answer",
     "provider_code_cancel",
+    "preview.share",
 ];
 /// The JSON-RPC error code of a call refused because the engine is full; nothing ran, so it may be sent again.
 const BUSY: i64 = -32001;
@@ -181,6 +184,8 @@ async fn run() -> R<()> {
     let connect = connect::Client::default();
     connect::monitor(&app.api);
     let admission = Admission::new();
+    // The person's dev server ends with the bridge, however the loop below ends.
+    let _previews = preview::Teardown;
     loop {
         // In this order: a call's reply waits for the events it emitted, so a turn's events land before its answer.
         let out = tokio::select! {

@@ -47,7 +47,7 @@ renameSync(
 copy(bridge, join(bin, "seq-bridge" + suffix));
 copy(daemon, join(bin, "seqd" + suffix));
 mkdirSync(resources, { recursive: true });
-for (const f of ["main.cjs", "preload.cjs", "google.cjs", "icons", "dist", "node_modules/ws"])
+for (const f of ["main.cjs", "preload.cjs", "google.cjs", "preview.cjs", "icons", "dist", "node_modules/ws"])
   copy(join(src, f), join(resources, f));
 writeFileSync(
   join(resources, "package.json"),

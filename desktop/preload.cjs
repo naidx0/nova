@@ -3,6 +3,7 @@ contextBridge.exposeInMainWorld("nova", {
   call: (method, params = {}) => ipcRenderer.invoke("rpc", method, params),
   folder: (project) => ipcRenderer.invoke("folder", project),
   preview: (spec) => ipcRenderer.invoke("preview", spec),
+  previewConsole: (op) => ipcRenderer.invoke("previewConsole", op),
   googleSignin: (client) => ipcRenderer.invoke("googleSignin", client),
   cancelGoogle: () => ipcRenderer.invoke("cancelGoogle"),
   openExternal: (url) => ipcRenderer.invoke("openExternal", url),

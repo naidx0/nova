@@ -56,6 +56,13 @@ import {
   type Pilot,
   type Provider,
   providerModels,
+  type AnchorCount,
+  type CapabilityCard,
+  type JobCheck,
+  type JobReview,
+  type JobState,
+  type MemorySnapshot,
+  type RemoteJob,
 } from "./api";
 import { shortCount } from "./message";
 import {
@@ -129,10 +136,13 @@ function Segments({
 function Control({
   home,
   machines,
+  jobs,
+  activity,
   go,
+  refresh,
   menuOn,
   moreFor,
-}: Pick<PageProps, "home" | "machines" | "go"> & {
+}: Pick<PageProps, "home" | "machines" | "jobs" | "activity" | "go" | "refresh"> & {
   menuOn: (target: Target) => { onContextMenu: React.MouseEventHandler };
   moreFor: (target: Target, name: string) => React.ReactNode;
 }) {
@@ -146,6 +156,7 @@ function Control({
         ? "Running"
         : t.status;
   const choices = ["Needs you", "Running", "Failed"];
+  const working = (activity?.status || []).filter((s: Data) => !QUIET.includes(s.state));
   const channels = new Map(home.channels.map(c => [c.id.slice(1), c]));
   const matches = (t: Data) => filter === "All" || state(t) === filter;
   const filtered = threads.filter(t => !channels.has(t.id) && matches(t));
@@ -212,24 +223,60 @@ function Control({
             </span>
           </div>
         )}
-        {home.pending.map(({ item: q }) => (
-          <button
-            key={q.id}
-            className="wide text-left"
-            disabled={!q.thread_id}
-            onClick={() => go("Thread", String(q.thread_id))}
-          >
-            <Shield className="text-(color:--plan)" />
-            <span className="min-w-0 grow">
-              <b className="block truncate">{q.label || q.tool}</b>
-              <small className="block truncate muted">
-                {threads.find((t) => t.id === String(q.thread_id))?.title}
-              </small>
-            </span>
-            Review <ChevronRight />
-          </button>
+        {home.pending.map(({ item: q, vendor }) => (
+          <div key={q.id} className="approvalRow">
+            <button
+              className="wide text-left"
+              disabled={!q.thread_id}
+              onClick={() => go("Thread", String(q.thread_id))}
+            >
+              <Shield className="text-(color:--plan)" />
+              <span className="min-w-0 grow">
+                <b className="block truncate">{q.label || q.tool}</b>
+                <small className="block truncate muted">
+                  {threads.find((t) => t.id === String(q.thread_id))?.title}
+                </small>
+              </span>
+              Review <ChevronRight />
+            </button>
+            {!vendor && q.thread_id != null && (
+              <Decide thread={String(q.thread_id)} id={q.id} done={refresh} />
+            )}
+          </div>
         ))}
       </section>
+      {!!working.length && (
+        <>
+          <h2 className="mt-5">Pilots at work</h2>
+          <section className="group">
+            {working.map((s: Data) => {
+              const p = home.pilots.find((p) => p.id === s.id);
+              return (
+                <button
+                  key={s.id}
+                  className="wide text-left"
+                  disabled={s.thread_id == null}
+                  onClick={() => go("Thread", String(s.thread_id))}
+                >
+                  <Bot id={s.id} />
+                  <span className="min-w-0 grow">
+                    <b className="block truncate">{p?.name || s.id}</b>
+                    <small className="block truncate muted">{s.task || label(p?.agent || "")}</small>
+                  </span>
+                  <PilotState state={s.state} />
+                  <ChevronRight />
+                </button>
+              );
+            })}
+          </section>
+        </>
+      )}
+      {jobs?.jobs.some(live) && (
+        <>
+          <h2 className="mt-5">Remote jobs</h2>
+          <RemoteJobs available={jobs.available} jobs={jobs.jobs.filter(live)} />
+        </>
+      )}
       <div className="line flex-wrap mt-5">
         <h2>Threads</h2>
         <Segments
@@ -284,6 +331,146 @@ function Control({
     </>
   );
 }
+
+// A Pilot in one of these states is not at work.
+const QUIET = ["idle", "done", "watching", "paused"];
+const live = (j: RemoteJob) => !["completed", "blocked", "cancelled", "failed"].includes(j.state);
+
+function Decide({ thread, id, done }: { thread: string; id: string; done: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState("");
+  const answer = (decision: "allow" | "deny") => {
+    setBusy(true);
+    fail("");
+    rpc("answer", { thread, id, decision })
+      .then(done, (e) => fail(reason(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <span className="decide">
+      {error && <small className="red" role="alert">{error}</small>}
+      <button className="pill" disabled={busy} onClick={() => answer("deny")}>Deny</button>
+      <button className="pill primary" disabled={busy} onClick={() => answer("allow")}>Approve</button>
+    </span>
+  );
+}
+
+export function jobCheck(check: JobCheck | null) {
+  if (!check) return "";
+  if (typeof check === "object") return check.exit === 0 ? "Check passed" : "Check failed (exit " + check.exit + ")";
+  return "Check " + check.replaceAll("_", " ");
+}
+
+const jobTone = (state: JobState) =>
+  state === "completed" ? "green" : state === "failed" || state === "blocked" ? "red" : "muted";
+
+export function JobDetail({ review, events }: { review?: JobReview; events?: JobState[] }) {
+  return (
+    <div className="jobDetail">
+      {review?.what_changed && <p>{review.what_changed}</p>}
+      {review?.what_passed && <p className="muted">Passed: {review.what_passed}</p>}
+      {review && (
+        <p>
+          {review.needs_decision && <Badge><span className="NeedsYou">Needs you</span></Badge>} {review.next_action}
+        </p>
+      )}
+      {events && (
+        <ol className="jobEvents" aria-label="Job events">
+          {events.map((e, i) => <li key={i} className={jobTone(e)}>{label(e)}</li>)}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function JobRow({ job }: { job: RemoteJob }) {
+  const [open, setOpen] = useState(false);
+  const review = useQuery<JobReview>(open ? "job_review" : "", { id: job.id });
+  const events = useQuery<JobState[]>(open ? "job_events" : "", { id: job.id });
+  return (
+    <details className="jobRow" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="flex items-center gap-3">
+        {live(job) ? <Ring /> : <Computer />}
+        <span className="min-w-0 grow">
+          <b className="block truncate">
+            Checkout at <code>{job.revision.slice(0, 8)}</code>
+          </b>
+          <small className="block truncate muted">
+            {(job.sent ? "Sent to " : "From ") + (job.peer_name || "a linked computer")}
+          </small>
+        </span>
+        {job.check && <span className={jobCheck(job.check) === "Check passed" ? "green" : "red"}>{jobCheck(job.check)}</span>}
+        <span className={jobTone(job.state)}>{label(job.state)}</span>
+        <ChevronRight />
+      </summary>
+      {open && (review.error || events.error ? <p className="red">{review.error || events.error}</p>
+        : <JobDetail review={review.data} events={events.data} />)}
+    </details>
+  );
+}
+
+export function RemoteJobs({ available, jobs }: { available: boolean; jobs: RemoteJob[] }) {
+  if (!available) return <p className="muted">Remote jobs appear once this computer is linked to your others.</p>;
+  if (!jobs.length) return <p>No remote jobs yet.</p>;
+  return <section className="group">{jobs.map((j) => <JobRow key={j.id} job={j} />)}</section>;
+}
+
+export function recheckLine({ checked, stale }: AnchorCount) {
+  if (!checked) return "No anchored notes to check";
+  return "Checked " + checked + (checked === 1 ? " anchor: " : " anchors: ") + (stale ? stale + " stale" : "all current");
+}
+
+export function MemoryHealth({ memory, refresh }: { memory: MemorySnapshot; refresh: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [result, show] = useState("");
+  const stale = memory.anchors.filter((a) => a.stale);
+  const ready = memory.compact.filter((c) => c.ready).length;
+  const due = memory.compact.length - ready;
+  const compaction = memory.compact.length
+    ? [ready && ready + " ready", due && due + " due"].filter(Boolean).join(", ")
+    : "all under the mark";
+  async function recheck() {
+    setBusy(true);
+    try {
+      show(recheckLine(await rpc("memory_recheck")));
+      refresh();
+    } catch (e) {
+      show(reason(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="group memoryHealth">
+      <div className="line flex-wrap">
+        <b>Code anchors</b>
+        <Badge>
+          <span className={stale.length ? "red" : "green"}>{stale.length ? stale.length + " stale" : "All current"}</span>
+        </Badge>
+        <span className="muted">
+          {memory.anchors.length} anchored {memory.anchors.length === 1 ? "note" : "notes"}
+        </span>
+        <span className="grow" />
+        <Badge>Idle compaction: {compaction}</Badge>
+        <button className="pill" disabled={busy} onClick={recheck}>
+          <RefreshCw />
+          Recheck anchors
+        </button>
+      </div>
+      {result && <p role="status">{result}</p>}
+      {stale.map((a) => (
+        <div key={a.id} className="line anchorRow">
+          <span className="red shrink-0">Stale</span>
+          <code className="truncate shrink-0">{a.path}</code>
+          <span className="truncate grow muted">{a.text}</span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+export const rungName = (rung: CapabilityCard["transport_rung"]) =>
+  ({ lan: "Local network", direct: "Direct P2P", relay: "Relay", mailbox: "Mailbox" })[rung];
 
 const DAY = 86400000;
 export const usageRanges = [
@@ -687,6 +874,7 @@ type PageProps = {
   provider: string;
   usage?: Data;
   machines: Data[];
+  jobs?: { available: boolean; jobs: RemoteJob[] };
   page: string;
   pilot?: Pilot;
   channel?: Data;
@@ -3050,7 +3238,7 @@ export function Station(props: PageProps) {
   const [pluginNote, setPluginNote] = useState("");
   const [review, inspect] = useState<Data>();
   const pilot = props.pilot || home.pilots[0];
-  const memory = useQuery(page === "Memory & Audit" ? "memory" : "", {}, rev);
+  const memory = useQuery<MemorySnapshot>(page === "Memory & Audit" ? "memory" : "", {}, rev);
   const audit = useQuery<Data[]>(
     page === "Memory & Audit" ? "audit" : "",
     {},
@@ -3186,13 +3374,17 @@ export function Station(props: PageProps) {
               artifacts.error ||
               plugins.error}
             {page === "Control" && (
-              <Control home={home} machines={machines} go={go} menuOn={menuOn} moreFor={moreFor} />
+              <Control home={home} machines={machines} jobs={props.jobs} activity={activity} go={go}
+                refresh={refresh} menuOn={menuOn} moreFor={moreFor} />
             )}
             {page === "Artifacts" && artifacts.data && (
               <Artifacts items={artifacts.data} go={go} open={open} />
             )}
             {page === "Memory & Audit" && memory.data && audit.data && (
-              <History memory={memory.data} audit={audit.data} go={go} />
+              <>
+                <MemoryHealth memory={memory.data} refresh={refresh} />
+                <History memory={memory.data} audit={audit.data} go={go} />
+              </>
             )}
             {page === "Skills" && skills.data && (
               <Skills {...props} items={skills.data} />
@@ -3424,6 +3616,8 @@ export function Station(props: PageProps) {
                   </div>
                 </div>
                 <ConnectPanel machines={machines} active={active} />
+                <h2 className="mt-5">Remote jobs</h2>
+                <RemoteJobs available={!!props.jobs?.available} jobs={props.jobs?.jobs || []} />
               </>
             )}
             {page === "PRs" && (
@@ -4818,6 +5012,12 @@ function ConnectPanel({ machines, active }: {
   const link = useContext(ConnectContext)!;
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
+  const [cards, keep] = useState<Record<string, CapabilityCard | string>>({});
+  const probe = (key: string) =>
+    rpc("machine_capabilities", { device: key }).then(
+      (card) => keep((all) => ({ ...all, [key]: card })),
+      (e) => keep((all) => ({ ...all, [key]: reason(e) })),
+    );
   const visible = machines.filter((m) => filter === "All" || m.online === (filter === "Online"));
   return <div className="connectPanel">
     {link.error && <div className="connectActions red">{link.error}
@@ -4834,7 +5034,10 @@ function ConnectPanel({ machines, active }: {
     {!visible.length && <p>No matching computers.</p>}
     {visible.map((m) => {
       const peer: ConnectMachine | undefined = m.connection;
-      const os = peer?.os || m.capabilities?.os;
+      const card = typeof cards[m.key] === "object" ? (cards[m.key] as CapabilityCard) : undefined;
+      const failed = typeof cards[m.key] === "string" ? (cards[m.key] as string) : "";
+      const os = card?.os || peer?.os || m.capabilities?.os;
+      const providers: Data[] = card ? card.installed_clis.map((id) => ({ id })) : m.providers || [];
       const ram = m.capabilities?.ram_free_mb;
       return <section className="connectCard" key={m.key}>
         <div className="connectActions">
@@ -4844,7 +5047,8 @@ function ConnectPanel({ machines, active }: {
             <p>{[m.this ? "This computer" : m.form_label, os === "macos" ? "macOS" : os && label(os), m.capabilities?.arch]
               .filter(Boolean).join(" / ")}</p>
           </div>
-          {(peer?.transport || m.transport) && !m.this && <Badge>{peer?.transport || label(m.transport)}</Badge>}
+          {card && !m.this ? <Badge>{rungName(card.transport_rung)}</Badge>
+            : (peer?.transport || m.transport) && !m.this && <Badge>{peer?.transport || label(m.transport)}</Badge>}
           {peer?.rtt_ms != null && <code>{peer.rtt_ms} ms</code>}
           <span className={m.online ? "machineState green" : "machineState muted"}>{m.online ? "Online" : "Offline"}</span>
         </div>
@@ -4856,8 +5060,13 @@ function ConnectPanel({ machines, active }: {
         </div>}
         <div className="connectActions connectProviders">
           <span>Provider CLIs</span>
-          {m.providers?.length ? m.providers.map((v: Data) => <Badge key={v.id}>{label(v.name || v.id)}</Badge>)
-            : <span className="muted">{m.capabilities ? "None installed" : "Unavailable"}</span>}
+          {providers.length ? providers.map((v: Data) => <Badge key={v.id}>{label(v.name || v.id)}</Badge>)
+            : <span className="muted">{card || m.capabilities ? "None installed" : "Unavailable"}</span>}
+          {!m.this && <button className="pill ml-auto" onClick={() => probe(m.key)}>
+            <RefreshCw />
+            Refresh card
+          </button>}
+          {failed && <small className="red" role="alert">{failed}</small>}
         </div>
         {active && <>
           <div className="connectStats">
