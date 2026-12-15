@@ -607,7 +607,10 @@ fn a_session_swapped_for_a_link_while_it_is_read_never_opens_the_credential_file
 #[test]
 fn a_fifo_named_as_a_session_is_refused_at_once() {
     let root = temp("fifo");
-    let fifo = root.path().join(format!("{CLAUDE_ID}.jsonl"));
+    // read_session walks three levels up. Keep that root inside the fixture even when /tmp is a link.
+    let project = root.path().join("projects/p");
+    std::fs::create_dir_all(&project).unwrap();
+    let fifo = project.join(format!("{CLAUDE_ID}.jsonl"));
     let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
     let (tx, rx) = std::sync::mpsc::channel();
