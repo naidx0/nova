@@ -74,7 +74,7 @@ function inked(png: Buffer) {
 }
 
 test("the macOS icon sits inside Apple's icon grid, and the Windows one fills its tile", () => {
-  // Drawn edge to edge, the Dock showed Nova a fifth larger than every other app. Apple's grid keeps the squircle to
+  // Drawn edge to edge, the Dock showed the icon a fifth larger than every other app. Apple's grid keeps the squircle to
   // 824 of 1024 px, centred on a clear canvas; Windows adds its own margin, so the .ico stays full bleed.
   const grid = (width: number) => {
     const margin = Math.round((width * (1024 - 824)) / 2048);
