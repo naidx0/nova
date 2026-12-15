@@ -3,7 +3,7 @@ import { loop, ms } from "./motion";
 import { github } from "../../docs/design/v2/src/brand_logos18.json";
 
 // Phosphor Regular paths from the Brand Book and Round 18 ICONS maps.
-function glyph(path: string) {
+export function glyph(path: string) {
   return function Icon(props: React.SVGProps<SVGSVGElement>) {
     return (
       <svg
@@ -194,9 +194,6 @@ export const Reset = glyph(
   "M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z",
 );
 // The GitHub mark from the brand logos, on its own 24-unit grid.
-export const CloudArrowDown = glyph(
-  "M248,128a87.34,87.34,0,0,1-17.6,52.81,8,8,0,1,1-12.8-9.62A71.34,71.34,0,0,0,232,128a72,72,0,0,0-144,0,8,8,0,0,1-16,0,88,88,0,0,1,3.29-23.88C74.2,104,73.1,104,72,104a48,48,0,0,0,0,96H96a8,8,0,0,1,0,16H72A64,64,0,1,1,81.29,88.68,88,88,0,0,1,248,128Zm-69.66,42.34L160,188.69V128a8,8,0,0,0-16,0v60.69l-18.34-18.35a8,8,0,0,0-11.32,11.32l32,32a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z",
-);
 export function GitHub(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" {...props}>

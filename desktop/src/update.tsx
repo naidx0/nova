@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { reason, subscribe, type UpdateOffer, type UpdateResume } from "./api";
-import { CloudArrowDown } from "./icons";
 
 /** Three whole numbers compared in order; anything else sorts lowest. */
 export function newer(a: string | null | undefined, b: string) {
@@ -57,15 +56,4 @@ export function useUpdate(resume: () => UpdateResume) {
     };
   }, [bridge, install]);
   return { offer, step, install, clear: () => setStep({ kind: "idle" }) };
-}
-
-export function UpdateRail({ offer, open, expanded }: { offer: UpdateOffer | null; open: () => void; expanded: boolean }) {
-  if (!offer) return null;
-  return (
-    <button className="updateRail" title={"Update to v" + offer.latest} aria-haspopup="dialog"
-      aria-expanded={expanded} data-trigger onClick={open}>
-      <CloudArrowDown />
-      <i className="updateDot" aria-hidden="true" />
-    </button>
-  );
 }

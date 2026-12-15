@@ -130,13 +130,16 @@ function Slot({ host }: { host: HTMLElement }) {
 }
 // Tools, the Overview and a turn's changed files are not drawn at launch: they load after the first paint.
 const loadBench = () => import("./workbench");
-const UpdateSheet = lazy(() => import("./update_sheet").then((m) => ({ default: m.UpdateSheet })));
+// The update's screens load once an update waits.
+const loadUpdate = () => import("./update_sheet");
+const UpdateRail = lazy(() => loadUpdate().then((m) => ({ default: m.UpdateRail })));
+const UpdateSheet = lazy(() => loadUpdate().then((m) => ({ default: m.UpdateSheet })));
 const Workbench = lazy(() => loadBench().then((m) => ({ default: m.Workbench })));
 const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
 const Changed = lazy(() => loadBench().then((m) => ({ default: m.Changed })));
 const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads })));
 import { Quota, Footer, PlanBreakdown, windowsOf } from "./quota";
-import { UpdateRail, useUpdate } from "./update";
+import { useUpdate } from "./update";
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
 let palette: Pick<typeof import("cmdk"), "Command"> | undefined;
@@ -1917,8 +1920,12 @@ function App() {
           <Sliders />
         </button>
         <div className="grow" />
-        <UpdateRail offer={updates.offer} expanded={popup === "Update"}
-          open={() => menu(popup === "Update" ? "" : "Update")} />
+        {updates.offer && (
+          <Suspense fallback={null}>
+            <UpdateRail offer={updates.offer} expanded={popup === "Update"}
+              open={() => menu(popup === "Update" ? "" : "Update")} />
+          </Suspense>
+        )}
         <div className="usageDock" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
           <Quota limits={limits} open={() => menu(popup === "Usage" ? "" : "Usage")} />
           {(peeking || popup === "Usage") && (
