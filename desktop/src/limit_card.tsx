@@ -24,7 +24,7 @@ export function resetsIn(at: number, now: number) {
   return "Resets in " + parts.filter(Boolean).join(" ");
 }
 
-/** The card over the composer while a usage limit holds the thread: which provider, when it resets, whether the turn
+/** The layer that comes out of the top of the chatbox while a usage limit holds the thread: which provider, when it resets, whether the turn
  * goes on by itself then, and the person's three answers. Switching only ever names another signed-in provider. */
 export function LimitCard({
   hold,
@@ -57,16 +57,16 @@ export function LimitCard({
   const to = targets.find((t) => t !== hold.provider);
   return (
     <section className="limitHold" role="status" aria-label={name + " usage limit"}>
-      <div className="limitHoldHead">
-        <Clock />
-        <span className="limitHoldText">
-          <b className="truncate">{name} reached its usage limit</b>
-          <span className="muted">{resetsIn(hold.resets_at_ms, now)}</span>
+      <Clock />
+      <span className="limitHoldText">
+        <b className="truncate">{name} reached its usage limit</b>
+        <span className="limitHoldLine">
+          <span>{resetsIn(hold.resets_at_ms, now)}</span>
+          <span className="limitHoldState" data-armed={hold.armed}>
+            {hold.armed ? "Auto-resume armed" : "Paused at limit"}
+          </span>
         </span>
-        <span className="limitHoldState" data-armed={hold.armed}>
-          {hold.armed ? "Auto-resume armed" : "Paused at limit"}
-        </span>
-      </div>
+      </span>
       <div className="limitHoldActions">
         <button
           type="button"
