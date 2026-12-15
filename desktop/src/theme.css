@@ -1305,7 +1305,9 @@ footer .footMeters {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  flex: 0 1 76px;
+  flex: 0 0 max-content;
+  min-width: min(76px, 36%);
+  max-width: 36%;
   padding-inline: 0;
   border: 0;
   border-radius: 0;

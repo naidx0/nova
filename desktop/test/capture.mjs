@@ -691,6 +691,18 @@ try {
   })));
   await foot.evaluate((el) => { el.style.width = "280px"; });
   assert.ok(await foot.evaluate((el) => el.scrollWidth <= el.clientWidth), "narrow footer stays inside the chat");
+  assert.ok(await foot.evaluate((el) => {
+    const sample = el.cloneNode(true);
+    const reading = sample.querySelector(".gaugeReading");
+    const name = reading.querySelector("span");
+    name.textContent = "Antigravity";
+    reading.replaceChildren(name, "100%");
+    el.after(sample);
+    const fits = name.scrollWidth <= name.clientWidth && sample.scrollWidth <= sample.clientWidth &&
+      reading.getBoundingClientRect().right <= sample.getBoundingClientRect().right;
+    sample.remove();
+    return fits;
+  }), "the full provider and percentage fit even at 280px");
   await foot.evaluate((el) => el.style.removeProperty("width"));
   await snap("footer-usage");
   for (const gauge of await gauges.all()) {
