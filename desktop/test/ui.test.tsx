@@ -681,3 +681,20 @@ test("a thought in the work log wears the brain, and a live thought's older line
   assert.match(live, /class="liveThought"/);
   assert.match(block(".steps .liveThought"), /mask-image: linear-gradient\(transparent, color-mix\(in srgb, currentColor 30%, transparent\) 35%, currentColor 80%\)/);
 });
+test("the build preview bar marks the chosen width, counts the console's errors first, and shares with agents by default", () => {
+  const bar = (viewport: "desktop" | "tablet" | "phone", counts: { errors: number; warnings: number; total: number }) =>
+    renderToStaticMarkup(
+      <bench.PreviewBar go={() => {}} viewport={viewport} choose={() => {}} counts={counts} drawer={false} toggle={() => {}} />,
+    );
+  const phone = bar("phone", { errors: 2, warnings: 5, total: 9 });
+  assert.match(phone, /title="Phone, 390 wide" aria-label="Phone, 390 wide" aria-pressed="true"/);
+  assert.match(phone, /title="Desktop" aria-label="Desktop" aria-pressed="false"/);
+  assert.match(phone, /<b class="red">2<\/b>/);
+  assert.match(phone, /aria-pressed="true" title="Agents can inspect this preview"/);
+  // No project script found yet: nothing to run.
+  assert.doesNotMatch(phone, /Run preview|Stop preview/);
+  assert.match(bar("desktop", { errors: 0, warnings: 3, total: 3 }), /<b class="warn">3<\/b>/);
+  assert.doesNotMatch(bar("desktop", { errors: 0, warnings: 0, total: 4 }), /<b /);
+  // An open console takes its room from the page, below it.
+  assert.match(rule(".viewport:has(+ .consoleDrawer)"), /margin-bottom: 0/);
+});

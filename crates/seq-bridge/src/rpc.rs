@@ -228,6 +228,7 @@ pub fn dispatch(
             }
             json!(tid)
         }
+        m if m.starts_with("preview.") => crate::preview::dispatch(api, m, &p)?,
         "agent_commands" => {
             let tid = thread
                 .as_deref()
