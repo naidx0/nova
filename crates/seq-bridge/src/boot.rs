@@ -342,10 +342,19 @@ pub(crate) fn boot_with_seqd(
     })
 }
 /// Starts the background work the previous app runs (seq_shell::services): teammate routines, the idle archive, the
-/// automation scheduler and, with `cli_updates`, the CLI update check.
+/// automation scheduler and, with `cli_updates` (the real app, never a test or capture boot), the CLI update check and
+/// the adoption of the CLIs signed in at their own homes, so Usage lists each of them.
 pub fn start_services(booted: &Booted, cli_updates: bool) {
     if let Some(live) = booted.api.live.get() {
         seq_shell::services::start(live.clone(), &booted.paths.store, cli_updates);
+    }
+    if cli_updates {
+        let api = booted.api.clone();
+        std::thread::spawn(move || {
+            if api.adopt_signed_in_clis().is_ok_and(|v| !v.is_empty()) {
+                crate::usage_watch::notify_accounts_changed();
+            }
+        });
     }
     // The CLIs' own logs into usage.db, as `seqd watch` did for the previous app (the Usage page's 30 days and limits).
     // A test boot reads no person's logs.
