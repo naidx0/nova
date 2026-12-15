@@ -14,15 +14,15 @@ const example = "crates/core/examples/brain_bench";
 function measure(cwd) {
   const args = ["run", "--offline", "--locked", "--quiet", "-p", "sequence-core", "--example", "brain_bench"];
   return JSON.parse(execFileSync("cargo", args, {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], windowsHide: true,
     env: { ...process.env, CARGO_TARGET_DIR: join(root, "target", "brain-bench") },
   }));
 }
 try {
   const input = execFileSync("git", ["archive", base, "Cargo.toml", "Cargo.lock", "crates", ".claude/agents"], {
-    cwd: root, maxBuffer: 128 * 1024 * 1024,
+    cwd: root, maxBuffer: 128 * 1024 * 1024, windowsHide: true,
   });
-  execFileSync("tar", ["-xf", "-", "-C", scratch], { input });
+  execFileSync("tar", ["-xf", "-", "-C", scratch], { input, windowsHide: true });
   mkdirSync(join(scratch, example), { recursive: true });
   copyFileSync(join(root, example, "main.rs"), join(scratch, example, "main.rs"));
   writeFileSync(join(scratch, example, "adapter.rs"), `

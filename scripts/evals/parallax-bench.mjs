@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 const output = execFileSync("cargo", [
   "run", "--offline", "--locked", "-p", "seq-shell", "--example", "parallax_bench",
-], { cwd: new URL("../../", import.meta.url), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+], { cwd: new URL("../../", import.meta.url), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
 
 const cases = new Map();
 for (const line of output.trim().split("\n")) {
