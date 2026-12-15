@@ -465,6 +465,10 @@ mod tests {
     #[test]
     fn an_answer_becomes_a_short_title_or_nothing() {
         for (raw, want) in [
+            (
+                "### **Title:** “fix login redirect!”",
+                Some("Fix login redirect"),
+            ),
             ("Fix the login redirect", Some("Fix the login redirect")),
             ("Title: \"Landing page copy\".", Some("Landing page copy")),
             (

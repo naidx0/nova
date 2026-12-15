@@ -352,8 +352,8 @@ test("Stop ends a turn whose CLI is stuck in a command and never answers the int
 test("new threads use the model title, survive archive and preserve manual names", async (t) => {
   const { call, events, project } = await session(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
-  const send = (text) => call("send", {
-    project, provider: "claude", model: model.id,
+  const send = (text, thread_id) => call("send", {
+    thread_id, project, provider: "claude", model: model.id,
     effort: model.recommended || model.efforts[0] || "", text,
   });
   const thread = await send("Hello, can you fix the login redirect on the settings page");
@@ -369,6 +369,12 @@ test("new threads use the model title, survive archive and preserve manual names
   assert.equal(await call("restore_thread", { thread }), true);
   assert.deepEqual(await call("archived_threads"), []);
   await assert.rejects(call("always_allow", { thread, id: "expired" }), /expired/);
+  const blank = await send("Can you fix the login redirect on the settings page", " ");
+  for (let i = 0; i < 100 && !events.some((e) =>
+    e.topic === "thread://renamed" && String(e.payload.thread_id) === blank); i++) await delay(50);
+  assert.equal((await call("thread", { thread: blank })).row.title, title);
+  const home = await call("home");
+  assert.equal(home.workbench.threads.find((row) => row.id === blank)?.title, title);
   const second = await send("Can you test the settings page on mobile?");
   await call("action", { thread: second, action: { Rename: "Manual name" } });
   await delay(1000);

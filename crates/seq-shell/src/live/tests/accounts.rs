@@ -790,3 +790,33 @@ for line in sys.stdin:
     live.close_sessions();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn unavailable_titler_publishes_a_topic_only_while_the_placeholder_survives() {
+    let dir = Dir(scratch("title-fallback"));
+    let app = live_app(&dir.0, vec![("codex", dir.0.join("missing-cli"))]);
+    let prompt = "new project scope 100% new - we want to build a neural net for a small";
+    let make = |title| {
+        app.live
+            .store
+            .guard()
+            .create_thread(title, "codex", None)
+            .unwrap()
+    };
+    let tid = make(prompt);
+    let manual = make("My own title");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.heard.listen_any("thread://renamed", move |e| {
+        tx.send(e).unwrap();
+    });
+    app.live.name_side(manual, prompt.into(), prompt.into());
+    app.live.name_side(tid, prompt.into(), prompt.into());
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(event, json!({"thread_id":tid,"title":"Build neural net"}));
+    let s = app.live.store.guard();
+    assert_eq!(s.thread(tid).unwrap().unwrap().title, "Build neural net");
+    assert_eq!(s.thread(manual).unwrap().unwrap().title, "My own title");
+}
