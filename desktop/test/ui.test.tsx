@@ -472,7 +472,9 @@ test("the live glyphs are dot-matrix reels: whole-pixel dots, distinct frames, a
   assert.match(block(".spin"), /overflow: hidden/);
 });
 
-test("the shimmer is a soft 72px band of neutral ink, 30 steps over 2.4s, said once", () => {
+// The sweep glides (it was 30 steps, held still in low power, and a long turn read as stalled): it now runs on the
+// loop's own timing, linear at full motion and on the shared 20 fps grid in low power.
+test("the shimmer is a soft 72px band of neutral ink gliding over 2.4s, said once, in low power too", () => {
   const html = renderToStaticMarkup(<Shimmer text="Working" />);
   assert.equal(html.replace(/<[^>]+>/g, ""), "Working", "the words are said once");
   assert.match(html, /<span class="glint" aria-hidden="true"><i data-text="Working"><\/i><i data-text="Working"><\/i><\/span>/);
@@ -480,7 +482,11 @@ test("the shimmer is a soft 72px band of neutral ink, 30 steps over 2.4s, said o
   assert.match(shimmer, /--band: 72px/);
   assert.match(shimmer, /--sweep: 2400ms/);
   assert.match(shimmer, /color: var\(--t1\)/, "held still, the words take the peak ink");
-  assert.match(block('[data-motion="full"] .shimmer'), /color: var\(--t2\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    color: var\(--t2\);/);
+  assert.doesNotMatch(css, /\[data-motion="full"\] \.(shimmer|glint)/, "low power keeps the band moving");
+  const source = readFileSync(new URL("../src/icons.tsx", import.meta.url), "utf8");
+  const effect = source.slice(source.indexOf("export function Shimmer"), source.indexOf("return (", source.indexOf("export function Shimmer")));
+  assert.doesNotMatch(effect, /steps\(|hold/, "no stepped or held sweep");
   assert.match(block(".glint > i::after"), /color: var\(--t1\)/);
   const band = css.slice(css.indexOf("/* The one line happening now shimmers"), css.indexOf(".paint0 {"));
   assert.doesNotMatch(band, /--sky|--plan|--avatar|#[0-9a-f]{3,6}\b|hsl|oklch/i, "no hue in the band");
@@ -719,4 +725,42 @@ test("the build preview bar marks the chosen width, counts the console's errors 
   assert.doesNotMatch(bar("desktop", { errors: 0, warnings: 0, total: 4 }), /<b /);
   // An open console takes its room from the page, below it.
   assert.match(rule(".viewport:has(+ .consoleDrawer)"), /margin-bottom: 0/);
+});
+
+test("a side thread takes a follow-up in place, sent to that side thread on the model it already runs", () => {
+  assert.deepEqual(app.sideSend("7", "  try the other store "),
+    { thread_id: "7", worktree: false, model: "", effort: "", text: "try the other store" });
+  const box = renderToStaticMarkup(<app.SideComposer title="Fix the flaky test" running send={async () => {}} />);
+  assert.match(box, /^<form class="sideComposer"/);
+  assert.match(box, /aria-label="Message Fix the flaky test"/);
+  assert.match(box, /placeholder="Steer this side thread"/);
+  assert.match(box, /<button type="submit" class="send" aria-label="Send" disabled="">/, "nothing to send yet");
+  assert.match(renderToStaticMarkup(<app.SideComposer title="x" running={false} send={async () => {}} />),
+    /placeholder="Follow up on this side thread"/);
+  assert.match(rule(".sideComposer"), /\n\s*border-radius: var\(--r-ctl\);/);
+});
+
+test("Overview sits beside a centred column wherever 560px of it fits, and floats over a dimmed chat elsewhere", () => {
+  assert.equal(app.overviewFits(1143), false);
+  assert.equal(app.overviewFits(1144), true);
+  // Beside Overview the column narrows evenly on both sides, so it stays centred and never runs under the panel.
+  assert.match(rule(".chat.beside .measure"), /\n\s*max-width: min\(744px, 100cqi - 2 \* var\(--ow\)\);/);
+  assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
+  assert.match(css, /\n\s*--veil: color-mix\(in srgb, var\(--bg2\) 55%, transparent\);/);
+  // Its sections are cards of their own, apart, with no rules between them.
+  const section = rule(".overview .ovSection");
+  assert.match(section, /\n\s*border-radius: var\(--r-ctl\);/);
+  assert.match(section, /\n\s*background: color-mix\(in srgb, var\(--s1\) 55%, transparent\);/);
+  assert.match(section, /\n\s*margin-bottom: 12px;/);
+  assert.doesNotMatch(css, /\.ovSection \+ \.ovSection \{[^}]*border-top/);
+});
+
+test("artifact launchers, approvals and the files card are opaque cards with tight corners, never pills", () => {
+  for (const card of [".artifactChip", ".approval", ".transcript .changed"]) {
+    const r = rule(card);
+    assert.match(r, /\n\s*border-radius: var\(--r-ctl\);/, card);
+    assert.match(r, /\n\s*background: var\(--card18\);/, card);
+  }
+  assert.match(rule(".artifactChip"), /\n\s*padding: 10px 14px;/);
+  assert.match(rule(".artifactChip"), /\n\s*box-shadow: inset 0 0 0 1px var\(--line2\);/);
 });

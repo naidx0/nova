@@ -100,6 +100,8 @@ import {
   Message,
   Visual,
   Steps,
+  WaitingOn,
+  waitingOn,
   artifactsByTurn,
   chipLabel,
   liveVerb,
@@ -555,6 +557,45 @@ function autoMark(path: string): Mark {
   h = Math.abs(h);
   return { tone: tones[h % tones.length], pattern: patterns[(h >> 3) % patterns.length] };
 }
+// The narrowest column Overview may sit beside: 560px between 28px gutters and a 264px Overview on each side.
+export const overviewFits = (width: number) => width >= 560 + 2 * 28 + 2 * 264;
+// A follow-up to a side thread goes to that thread: an empty model and effort keep the ones it runs on, and a running
+// side thread takes it as a steer (the bridge's send).
+export const sideSend = (id: string, text: string) => ({ thread_id: id, worktree: false, model: "", effort: "", text: text.trim() });
+// The prompt box under a side thread: Enter sends, Shift+Enter breaks the line.
+export function SideComposer({ title, running, send }: {
+  title: string;
+  running: boolean;
+  send: (text: string) => Promise<unknown>;
+}) {
+  const [say, type] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = () => {
+    if (!say.trim() || busy) return;
+    setBusy(true);
+    // A send that fails keeps the words; the caller says why.
+    send(say).then(() => type(""), () => {}).finally(() => setBusy(false));
+  };
+  return (
+    <form className="sideComposer" onSubmit={(e) => {
+      e.preventDefault();
+      submit();
+    }}>
+      <textarea rows={1} value={say} aria-label={"Message " + title}
+        placeholder={running ? "Steer this side thread" : "Follow up on this side thread"}
+        onChange={(e) => type(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            submit();
+          }
+        }} />
+      <button type="submit" className="send" aria-label="Send" disabled={!say.trim() || busy}>
+        <ArrowUp />
+      </button>
+    </form>
+  );
+}
 function Transcript({
   messages,
   live,
@@ -565,8 +606,13 @@ function Transcript({
   artifacts,
   open,
   root,
+  agents = [],
+  stopAgents,
 }: {
   root?: string;
+  // The thread's subagents, and how to stop the running ones: a turn waiting on them says so in its run.
+  agents?: Data[];
+  stopAgents?: () => void;
   messages: Data[];
   live: string;
   working: boolean;
@@ -627,6 +673,7 @@ function Transcript({
           const first = turn[0],
             last = turn.at(-1)!;
           const active = working && index === groups.length - 1;
+          const waiting = active && !conversation ? waitingOn(turn, agents) : [];
           const authors = conversation ? rows.filter((m, i) =>
             m.kind === "text" && m.role !== "user" &&
             (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
@@ -640,6 +687,10 @@ function Transcript({
                 hideThinking={!!conversation}
                 root={root}
                 active={active && !reply.length}
+                waiting={waiting.length ? (
+                  <WaitingOn agents={waiting} details={(id) => open({ tool: "Side thread", name: id })}
+                    stop={() => stopAgents?.()} />
+                ) : undefined}
                 seconds={Math.max(
                   0,
                   Math.round((last.created_at - first.created_at) / 1000),
@@ -666,7 +717,7 @@ function Transcript({
               {chips.get(first.id)?.map((a, _, turnChips) => (
                 <button
                   key={a.id}
-                  className="pill artifactChip"
+                  className="artifactChip"
                   onClick={async () => {
                     const content = await call("artifact", { id: a.id });
                     open(
@@ -775,13 +826,13 @@ function App() {
     clearTimeout(peekTimer.current);
     peekTimer.current = window.setTimeout(() => peek(on), on ? 300 : 160);
   };
-  // Overview sits beside the chat only where the full 744px column, its 28px gutters and a 264px Overview on each side
-  // all fit (a window of about 1600px): the column never narrows or moves. Elsewhere Overview is a drawer over the
-  // chat's right edge. Measured on whichever element draws the workspace: a plain one at launch, the panes' group
-  // once it loads.
+  // Overview sits beside the chat wherever the column keeps at least 560px between its 28px gutters and a 264px
+  // Overview on each side: the column narrows evenly (theme.css, .chat.beside), so it stays centred and never runs
+  // under the panel. Elsewhere Overview is a drawer over a dimmed chat. Measured on whichever element draws the
+  // workspace: a plain one at launch, the panes' group once it loads.
   const room = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
-    const observer = new ResizeObserver(() => fit(el.clientWidth >= 744 + 2 * 28 + 2 * 264));
+    const observer = new ResizeObserver(() => fit(overviewFits(el.clientWidth)));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -1706,6 +1757,11 @@ function App() {
                       Stop side thread
                     </button>
                   )}
+                  <SideComposer key={"say" + child.id} title={child.title || child.model} running={child.running}
+                    send={(say) => call("send", sideSend(child.id, say)).then(refresh, (e) => {
+                      report(reason(e));
+                      throw e;
+                    })} />
                 </>
               )}
             </Workbench>
@@ -2127,7 +2183,8 @@ function App() {
       {createPortal(
         <>
           {starter ? (
-            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}>
+            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")
+              + (beside ? " beside" : "")}>
               {newThread ? (
                 <div className="welcome measure">
                   <div
@@ -2185,6 +2242,9 @@ function App() {
                     turns={coding ? edits.data : undefined}
                     artifacts={detail.data?.artifacts || []}
                     open={open}
+                    agents={children}
+                    stopAgents={() => void Promise.all(children.filter((a) => a.running)
+                      .map((a) => call("stopChild", { thread, id: a.id }))).then(refresh, (e) => report(reason(e)))}
                     root={home.projects.find((p) =>
                       p.path === current?.workspace || p.name === projectName(current?.workspace || ""))?.path || scope.project}
                   />

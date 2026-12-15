@@ -1555,6 +1555,38 @@ footer[inert] {
   width: fit-content;
   max-width: 90%;
 }
+/* A long prompt, closed, stops at six lines and its last two fade out; Show more grows it to its full height as the
+   fade lifts, and Show less folds it back. The fade is a registered length so it eases like the height. */
+@property --fade {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.prompt[data-fold] {
+  --fade: 0px;
+  interpolate-size: allow-keywords;
+  transition: --fade var(--t-fold) var(--soft);
+}
+.prompt[data-fold="closed"] {
+  --fade: 2lh;
+}
+.prompt[data-fold] > .promptText {
+  height: auto;
+  overflow: hidden;
+  mask-image: linear-gradient(black calc(100% - var(--fade)), transparent);
+  transition: height var(--t-fold) var(--soft);
+}
+.prompt[data-fold="closed"] > .promptText {
+  height: calc-size(auto, min(size, 6lh));
+}
+.prompt[data-fold] > button {
+  display: block;
+  min-height: 24px;
+  margin: 4px 0 0 auto;
+  padding: 0 6px;
+  font-size: var(--f12);
+  color: var(--t2);
+}
 article {
   font-size: 15px;
   line-height: 1.6;
@@ -1651,10 +1683,12 @@ article :not(pre) > code {
 }
 /* The run, Round 18: one line when done; while live, older steps fold under a
    count, the last stays, and the one line happening now shimmers. */
+/* One rhythm for every line of a run: rows 28px tall, 2px apart, an icon column 15px wide, and no margins of their
+   own on prose or thoughts, so a wait, a command, a thought and a sentence sit the same distance apart. */
 .steps {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   margin-bottom: 12px;
 }
 .steps .head,
@@ -1720,6 +1754,9 @@ article :not(pre) > code {
 }
 .steps .what {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--t1);
 }
 .steps .step:is([data-kind="read"], [data-kind="edit"], [data-kind="run"], [data-kind="search"]) .what {
@@ -1735,11 +1772,19 @@ article :not(pre) > code {
   color: var(--t3);
   white-space: nowrap;
 }
+/* A step repeated in a row is one line, its count a quiet badge. */
 .steps .aside em {
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  background: var(--s1);
+  color: var(--t2);
   font-style: normal;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
 }
 .steps .fold {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
   overflow: hidden;
   opacity: 0;
@@ -1752,12 +1797,13 @@ article :not(pre) > code {
   opacity: 1;
 }
 .steps .fold > * {
+  min-width: 0;
   min-height: 0;
 }
 .steps .stepList {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   margin-left: 5px;
   padding-left: 14px;
   border-left: 1px solid var(--line2);
@@ -1774,7 +1820,7 @@ article :not(pre) > code {
   font-style: italic;
 }
 .steps .thought p {
-  margin: 2px 0 6px 18px;
+  margin: 2px 0 4px 18px;
   padding-left: 12px;
   border-left: 1px solid var(--line2);
   font-size: var(--f13);
@@ -1786,7 +1832,7 @@ article :not(pre) > code {
 /* Words said between steps read in the log as quiet prose, a step under the reply. */
 .steps .said {
   color: var(--t2);
-  padding: 4px 0;
+  padding: 4px 8px 4px 23px;
 }
 .steps .said article {
   font-size: var(--f13);
@@ -1794,8 +1840,11 @@ article :not(pre) > code {
   color: inherit;
   padding-bottom: 0;
 }
-.steps .said article p:last-child {
-  margin-bottom: 0;
+.steps .said article > * {
+  margin-block: 0;
+}
+.steps .said article > * + * {
+  margin-top: 6px;
 }
 .steps .now {
   color: var(--t1);
@@ -1880,6 +1929,97 @@ article :not(pre) > code {
   padding: 12px 0 28px;
   font-size: var(--f14);
 }
+/* A turn waiting on its subagents: one calm line in the run's own place, the active ring, how many, the newest one,
+   then Details and Stop. */
+.waitingOn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 40px;
+  margin-top: 4px;
+  padding: 0 6px 0 12px;
+  border-radius: var(--r-ctl);
+  background: var(--card18);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-size: var(--f13);
+  color: var(--t2);
+}
+.waitingOn > .spin {
+  color: var(--t1);
+}
+.waitingOn .verb {
+  flex: none;
+  font-weight: 500;
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+}
+.waitingOn .what {
+  min-width: 0;
+  flex: 1;
+}
+.waitingOn button {
+  flex: none;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.waitingOn button:hover {
+  background: var(--s1);
+  color: var(--t1);
+}
+/* The prompt box under a side thread: the side thread's own composer, sent to it in place. */
+.sideComposer {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px;
+  border-radius: var(--r-ctl);
+  background: var(--card18);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  transition: box-shadow var(--t-hover) var(--easeout);
+}
+.sideComposer:focus-within {
+  box-shadow: inset 0 0 0 1px var(--t3);
+}
+.sideComposer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  max-height: 160px;
+  padding: 5px 6px;
+  border: 0;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  background: transparent;
+  font: var(--f13) / 1.4 var(--sans);
+  color: var(--t1);
+}
+.sideComposer textarea::placeholder {
+  color: var(--t3);
+}
+.sideComposer .send {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  background: var(--t1);
+  color: var(--bg);
+}
+.sideComposer .send:disabled {
+  background: var(--s2);
+  color: var(--quiet);
+}
+.sideComposer .send svg {
+  width: 14px;
+  height: 14px;
+}
 .working > .spin {
   color: var(--t1);
 }
@@ -1909,8 +2049,9 @@ article :not(pre) > code {
 .changed,
 .approval {
   border: 1px solid var(--line2);
-  border-radius: var(--r-card);
+  border-radius: var(--r-ctl);
   padding: 6px 10px;
+  background: var(--card18);
 }
 .changed {
   background: var(--card18);
@@ -1932,9 +2073,32 @@ article :not(pre) > code {
   width: 14px;
   height: 14px;
 }
+/* What a turn made opens from a card, not a pill: an opaque surface with a hairline edge and tight corners, its icon
+   and title centred in generous padding. Approvals, the files card and the waiting line share the surface. */
 .artifactChip {
   display: inline-flex;
-  margin: 0 6px 12px 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0 8px 12px 0;
+  padding: 10px 14px;
+  border-radius: var(--r-ctl);
+  background: var(--card18);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-size: var(--f13);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--t1);
+}
+.artifactChip:hover {
+  background: var(--s1);
+}
+.artifactChip > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--t2);
 }
 /* An artifact as a card: the top half is a miniature of the page at half
    scale, fading into the card's own surface; the bottom half names it. */
@@ -2116,6 +2280,7 @@ button.artifactCard:not(:disabled):hover,
   max-height: 30vh;
   overflow: auto;
   margin-bottom: 12px;
+  padding: 12px 14px;
   border-color: var(--plan);
 }
 .approval label,
@@ -3488,6 +3653,12 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
    column; elsewhere it is a drawer over the chat's right edge that slides in on --drawer and away again when shut. */
 .workspace {
   --ow: 264px;
+  --veil: color-mix(in srgb, var(--bg2) 55%, transparent);
+}
+/* Beside Overview the column narrows evenly on both sides, down to 560px (main.tsx overviewFits), so it and the
+   composer stay centred and never run under the panel. */
+.chat.beside .measure {
+  max-width: min(744px, 100cqi - 2 * var(--ow));
 }
 .overview {
   position: absolute;
@@ -3513,7 +3684,12 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
   border-radius: var(--r-card);
   background: var(--pop);
   box-shadow: var(--pop-shadow);
-  transition: transform var(--t-drawer) var(--drawer), opacity var(--t-drawer) var(--drawer);
+  transition: transform var(--t-drawer) var(--drawer), opacity var(--t-drawer) var(--drawer),
+    box-shadow var(--t-drawer) var(--drawer);
+}
+/* Pinned open over the chat, the drawer veils what it covers, so its edge reads as a panel and not over the words. */
+.overview[data-drawer="open"] {
+  box-shadow: var(--pop-shadow), 0 0 0 100vmax var(--veil);
 }
 .overview[data-drawer="shut"] {
   visibility: hidden;
@@ -3535,8 +3711,16 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
   color: var(--t3);
   padding: 6px;
 }
-.ovSection {
-  margin-bottom: 18px;
+/* Each section is a card of its own, apart from the next: Environment, Changed, Agents, Context, Plan Usage. */
+.overview .ovSection {
+  margin-bottom: 12px;
+  padding: 4px 4px 6px;
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--s1) 55%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.overview .ovSection h4 {
+  height: 26px;
 }
 .ovSection h4 {
   display: flex;
@@ -4055,10 +4239,10 @@ button.filehead .stats,
   padding: 8px 12px;
   pointer-events: none;
 }
-/* The one line happening now shimmers, and only it: a soft 72px band of the brightest ink crosses the words left to
-   right in 30 steps over 2.4s, from just before them to just past them (Shimmer in icons.tsx). Neutral greys only:
-   --t2 at rest, --t1 at the band's peak, no hue. Only composited transforms move, so nothing repaints. Held still
-   (low power, reduced motion) the words take the peak ink. */
+/* The one line happening now shimmers, and only it: a soft 72px band of the brightest ink glides across the words
+   left to right over 2.4s, from just before them to just past them (Shimmer in icons.tsx); low power steps it at
+   20 fps. Neutral greys only: --t2 at rest, --t1 at the band's peak, no hue. Only composited transforms move, so
+   nothing repaints. Held still (reduced motion) the words take the peak ink. */
 .shimmer {
   position: relative;
   display: inline-block;
@@ -4071,10 +4255,10 @@ button.filehead .stats,
   display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-motion="full"] .shimmer {
+  .shimmer {
     color: var(--t2);
   }
-  [data-motion="full"] .glint {
+  .glint {
     display: block;
     position: absolute;
     inset: 0;
@@ -4286,7 +4470,10 @@ button.filehead .stats,
 }
 .transcript .changed {
   margin: 4px 0 24px;
+  padding: 6px 10px;
   border-color: var(--line2);
+  border-radius: var(--r-ctl);
+  background: var(--card18);
 }
 .transcript .changed .line {
   min-height: 34px;
@@ -4295,12 +4482,6 @@ button.filehead .stats,
 }
 .transcript .changed .line b {
   color: var(--t1);
-}
-.steps .thought p {
-  margin: 4px 0 10px 18px;
-}
-.transcript .artifactChip {
-  color: var(--t2);
 }
 /* The live line under a turn: what it is doing, and how long the turn has run, ticking. */
 .working .elapsed {
@@ -4356,10 +4537,6 @@ button.filehead .stats,
 .overview:not([data-drawer]) {
   border-left-color: transparent;
   padding-top: 4px;
-}
-.overview:not([data-drawer]) .ovSection + .ovSection {
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
 }
 
 /* An inline visual (genui.tsx): one hairline card, its title and a Preview and Source switch above a sandboxed frame.
