@@ -146,7 +146,7 @@ impl Api {
 
 /// JSON requests shared by local script and UI callers. Only accept trusted commands.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Request {
     Compare {
         working: Spec,
@@ -190,6 +190,35 @@ pub enum Reply {
 }
 
 impl Request {
+    /// Never let the untagged script format select a different operation across IPC.
+    pub fn named(method: &str, params: Value) -> Result<Self, String> {
+        let request: Self =
+            serde_json::from_value(params).map_err(|_| "Invalid research arguments".to_string())?;
+        let name = match &request {
+            Self::Compare { .. } => "parallax_investigate",
+            Self::Git { .. } => "parallax_investigate_git",
+            Self::Replay(_) => "parallax_replay",
+            Self::Distinguish { .. } => "witness_distinguish",
+            Self::Choose { .. } => "witness_choose",
+            Self::Verify { .. } => "witness_verify",
+        };
+        if name != method {
+            return Err("Research arguments do not match the method".into());
+        }
+        Ok(request)
+    }
+
+    pub fn runs_command(&self) -> bool {
+        matches!(
+            self,
+            Self::Compare { .. } | Self::Git { .. } | Self::Replay(_)
+        )
+    }
+
+    pub fn execute(self) -> Result<Value, String> {
+        serde_json::to_value(self.run().map_err(crate::e)?).map_err(crate::e)
+    }
+
     pub fn run(self) -> io::Result<Reply> {
         Ok(match self {
             Request::Compare {

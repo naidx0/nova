@@ -430,7 +430,34 @@ export type ConnectResult =
   | { pending: true; interval: number }
   | { pending: false; status: ConnectStatus };
 
+type Fields = Record<string, string>;
+type Snapshot = { argv: string[]; files?: Fields; env?: Fields; config?: Fields };
+type Regression = { spec: Snapshot; expected_code: number };
+type Capture = { code: number | null; stdout: string; stderr: string; elapsed_ms: number };
+type LineChange = { first: number; working_lines: number; broken_lines: number };
+type Delta = "Command" | { Env: string } | { Config: string } | { File: string };
+type Verdict = "ConfirmedCause" | "ObservedDifference" | "Inconclusive";
+type ResearchBrief = {
+  working: Capture; broken: Capture; stdout_change: LineChange | null; stderr_change: LineChange | null;
+  findings: [Delta, Verdict][]; verdict: Verdict; cause: Delta[];
+  repair: Snapshot | null; probe: Regression; runs: number;
+};
+type Witness = { given: unknown; left: unknown; right: unknown };
+type Probe = { given: unknown; when: string; expect: unknown; preserve: string[]; within_ms: number };
+
 export interface DesktopRpc {
+  parallax_investigate: [{ working: Snapshot; broken: Snapshot; budget: number }, ResearchBrief];
+  parallax_investigate_git: [
+    { repo: string; working_rev: string; broken_rev: string; check_argv: string[]; budget: number },
+    ResearchBrief,
+  ];
+  parallax_replay: [Regression, boolean];
+  witness_distinguish: [{ cases: [number, unknown, unknown, unknown][] }, Witness | null];
+  witness_choose: [
+    { witness: Witness; choice: "left" | "right"; when: string; preserve: string[]; within_ms: number },
+    Probe,
+  ];
+  witness_verify: [{ probe: Probe; out: unknown; before: Fields; after: Fields; elapsed_ms: number }, boolean];
   "connect.status": [NoArgs, ConnectStatus];
   "connect.signin_start": [ConnectStart, ConnectChallenge];
   "connect.signin_poll": [ConnectPoll, ConnectResult];

@@ -487,6 +487,7 @@ impl Harness for AppHarness {
             team,
             brain,
             corpus,
+            research: own && chats && !read_only && caller.depth == 0,
             read_only,
         }
     }
@@ -2106,6 +2107,33 @@ impl Harness for AppHarness {
     }
 
     /// The lead's `worktree` tool on one of its own side threads (polish 3.1). The model never forces a discard.
+    async fn research(
+        &self,
+        caller: &Caller,
+        method: &str,
+        args: Value,
+    ) -> Result<Value, HarnessError> {
+        let caller = self.at(caller);
+        if !self.caps(&caller).await.research {
+            return Err(HarnessError::Failed(
+                "Research is unavailable in this run".into(),
+            ));
+        }
+        let request =
+            crate::parallax::Request::named(method, args.clone()).map_err(HarnessError::Failed)?;
+        // A fresh directory is not a sandbox. Ask about the actual snapshot and command, including replay.
+        if request.runs_command() {
+            let decision = self.0.hub.ask_person(&caller.run_id, method, args).await;
+            if !decision.allowed() || !self.caps(&caller).await.research {
+                return Err(HarnessError::Failed("Local probe was not approved".into()));
+            }
+        }
+        crate::rt::spawn_blocking(move || request.execute())
+            .await
+            .map_err(|e| HarnessError::Failed(e.to_string()))?
+            .map_err(HarnessError::Failed)
+    }
+
     async fn worktree(&self, caller: &Caller, args: &WorktreeArgs) -> Result<Value, HarnessError> {
         let caller = &self.at(caller);
         let lead = self.lead_within_depth(caller)?;
