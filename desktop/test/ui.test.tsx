@@ -374,16 +374,16 @@ test("the effort slider glides on the compositor under one fade and an even, qui
   const layers = [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"];
   for (const selector of layers) {
     const block = rule(selector);
-    assert.match(block, /\n\s*transform: translateX\(/, selector);
+    assert.match(block, /\n\s*transform: translateX?\(/, selector);
     assert.match(block, /\n\s*transition: transform var\(--t-sheet\) var\(--settle\)/, selector);
     assert.doesNotMatch(block, /\n\s*(left|width|right|margin-left):[^;]*--at/, selector + " never lays out per frame");
   }
-  // Nothing slides past the track's ends: the knob's layer is one knob wide and slides by the track's own width
-  // (container units), so a stop that takes focus never scrolls the picker sideways under the person's pointer.
+  // Nothing slides past the track's ends: the knob is the round knob itself, one knob wide, and slides by the track's
+  // own width (container units), so a stop that takes focus never scrolls the picker sideways under the pointer.
   assert.match(rule(".effortTrack"), /\n\s*container-type: inline-size;/);
   const knobLayer = rule(".effortTrack .knob");
-  assert.match(knobLayer, /\n\s*width: var\(--knob-size\);/);
-  assert.match(knobLayer, /\n\s*transform: translateX\(calc\(\(100cqw - var\(--dot\)\) \* var\(--at\)\)\);/);
+  assert.match(knobLayer, /\n\s*width: var\(--knob-size\);\n\s*height: var\(--knob-size\);\n\s*border-radius: 50%;/);
+  assert.match(knobLayer, /\n\s*transform: translate\(calc\(\(100cqw - var\(--dot\)\) \* var\(--at\)\), -50%\);/);
   assert.match(rule(".effortTrack .fill"), /\n\s*overflow: hidden;/);
   // A drag follows the pointer 1:1: every layer drops its glide, each named on its own (a pseudo-element inside :is()
   // voids the whole rule).

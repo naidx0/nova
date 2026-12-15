@@ -2736,7 +2736,7 @@ kbd {
 }
 /* Every moving part is a full-track layer slid by transform, so a drag or a landing never lays the track out again:
    the fill slides in under its clip (its right end always under the knob) while its colour and grain slide back the
-   same distance and stay put, so the fade is revealed from the track's start. The knob's layer is one knob wide and
+   same distance and stay put, so the fade is revealed from the track's start. The knob is one knob wide and
    slides by the track's own width (100cqw, the content box, is the knob's whole run plus one dot), so nothing ever
    sticks out past the track's ends: a focused stop never scrolls the picker sideways. The fill's slides are whole pixels (rounded toward zero, so the two cancel exactly):
    at rest its dots sit on the screen's pixels. */
@@ -2789,15 +2789,6 @@ kbd {
 }
 .effortTrack .knob {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--knob-size);
-  transform: translateX(calc((100cqw - var(--dot)) * var(--at)));
-  transition: transform var(--t-sheet) var(--settle);
-  pointer-events: none;
-}
-.effortTrack .knob::after {
-  content: "";
-  position: absolute;
   top: 50%;
   left: 0;
   width: var(--knob-size);
@@ -2805,8 +2796,9 @@ kbd {
   border-radius: 50%;
   background: var(--knob);
   box-shadow: var(--knob-shadow);
-  transform: translateY(-50%);
-  transition: box-shadow var(--t-hover) ease-out, transform var(--t-hover) ease-out;
+  transform: translate(calc((100cqw - var(--dot)) * var(--at)), -50%);
+  transition: transform var(--t-sheet) var(--settle), box-shadow var(--t-hover) ease-out;
+  pointer-events: none;
 }
 .effortTrack[data-drag] .knob,
 .effortTrack[data-drag] .fill > i,
@@ -2814,8 +2806,8 @@ kbd {
 .effortTrack[data-drag] .fill > i::after {
   transition: none;
 }
-.effortTrack[data-drag] .knob::after {
-  transform: translateY(-50%) scale(1.04);
+.effortTrack[data-drag] .knob {
+  transform: translate(calc((100cqw - var(--dot)) * var(--at)), -50%) scale(1.04);
 }
 .menu .effortTrack button {
   position: relative;
@@ -2837,10 +2829,10 @@ kbd {
   opacity: 1;
   outline: none;
 }
-.effortTrack:focus-within .knob::after {
+.effortTrack:focus-within .knob {
   box-shadow: var(--knob-shadow), 0 0 0 4px color-mix(in srgb, var(--t1) 14%, transparent);
 }
-.effortTrack.cue .knob::after {
+.effortTrack.cue .knob {
   animation: cue var(--t-fold) var(--soft);
 }
 .modeGlyph {
