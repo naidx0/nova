@@ -5547,6 +5547,13 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.
+- `home` lists `channels` (each a `Chat`) and `pilots` (each a `Teammate`), and each carries `last`: the newest
+  message of the channel's thread or the Pilot's DM, or null when nothing has been said there. `last` is
+  `{thread, sender_name, preview, timestamp, unread}`: `sender_name` is "You" for the person, else the Pilot's or
+  member's name ("" when the author has none here), `preview` the message's first line with words (at most 140
+  characters), `timestamp` when it was said (ms), `unread` the messages the person has not seen there. It is read
+  from the sidebar snapshot, off the writer. `thread_mark_seen({thread_id})` marks the thread seen to its newest
+  message and returns `Unread`; the app calls it when the person opens a channel or a Pilot.
 - `prs({refresh?})` is `v2_github_snapshot`. `refresh: true` runs `v2_github_forget` first, so Git and `gh`'s sign-in
   are asked again.
 - `accounts://connect` and `connectors://sign_in` carry an id and progress step. A code login takes a matching

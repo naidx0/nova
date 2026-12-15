@@ -37,6 +37,18 @@ pub struct Replies {
     pub preview: Vec<ReplyPreview>,
 }
 
+/// The newest message of a thread ([`Store::last_message`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LastSaid {
+    /// The member who said it; `None` for the person in their own thread or an unsigned agent.
+    pub author: Option<String>,
+    /// A person said it, not an agent.
+    pub person: bool,
+    pub text: String,
+    /// When its newest row was written.
+    pub at: i64,
+}
+
 /// One message as a person reads it.
 pub(crate) struct Said {
     /// The newest row the message joined (`msg:` items mark the thread seen to it).
@@ -264,14 +276,21 @@ impl Store {
     /// nothing has been said. The last of [`Store::said`]'s tail, read newest row first and only back to where that
     /// message starts: the sidebar asks it of every thread, so it never reads a whole thread.
     pub fn last_said(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
+        Ok(self.last_message(thread_id)?.map(|m| m.text))
+    }
+
+    /// [`Store::last_said`] with who said it and when (the time of its newest row).
+    pub fn last_message(&self, thread_id: i64) -> rusqlite::Result<Option<LastSaid>> {
         let mut st = self.conn.prepare_cached(
-            "SELECT role, kind, author, body FROM messages
+            "SELECT role, kind, author, body, created_at FROM messages
              WHERE thread_id=?1 AND kind IN ('text','exit') ORDER BY id DESC LIMIT ?2",
         )?;
         let mut rows = st.query(params![thread_id, ROWS_MAX])?;
-        // The agent whose streamed rows make the message so far.
+        // The newest row's time, and the agent whose streamed rows make the message so far.
+        let mut at = 0;
         let mut by: Option<Option<String>> = None;
         let mut parts: Vec<String> = vec![];
+        let mut person = false;
         while let Some(r) = rows.next()? {
             let (role, kind, author): (String, String, Option<String>) =
                 (r.get(0)?, r.get(1)?, r.get(2)?);
@@ -282,21 +301,31 @@ impl Store {
                 }
                 continue;
             }
-            let person = role == "user";
+            let from_person = role == "user";
             match &by {
                 None => {
                     parts.push(text_of(&r.get::<_, String>(3)?));
+                    at = r.get(4)?;
                     // A person's text is a message of its own.
-                    if person {
+                    if from_person {
+                        person = true;
+                        by = Some(author);
                         break;
                     }
                     by = Some(author);
                 }
-                Some(a) if !person && *a == author => parts.push(text_of(&r.get::<_, String>(3)?)),
+                Some(a) if !from_person && *a == author => {
+                    parts.push(text_of(&r.get::<_, String>(3)?))
+                }
                 Some(_) => break,
             }
         }
-        Ok((!parts.is_empty()).then(|| parts.into_iter().rev().collect()))
+        Ok(by.map(|author| LastSaid {
+            author,
+            person,
+            text: parts.into_iter().rev().collect(),
+            at,
+        }))
     }
 
     /// The person has seen `thread_id` up to `message_id` (its newest message when absent). The mark never moves back.
@@ -863,6 +892,39 @@ mod tests {
         assert_eq!(last(members).as_deref(), Some("mate:ada"));
         assert_eq!(last(ended).as_deref(), Some("bye"));
         assert_eq!(last(stepped).as_deref(), Some("Looking. Found it."));
+    }
+
+    /// A channel's or a Pilot's row says who spoke last and when: the newest message's author, whether the person said
+    /// it, and the time of its newest row.
+    #[test]
+    fn last_message_says_who_spoke_last_and_when() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        assert_eq!(s.last_message(t).unwrap(), None);
+        s.add_message_by(t, "user", "text", "hi how are you guys", Some("maya"))
+            .unwrap();
+        let said = s.last_message(t).unwrap().unwrap();
+        assert_eq!(said.author.as_deref(), Some("maya"));
+        assert!(said.person);
+        assert_eq!(said.text, "hi how are you guys");
+        s.add_message_by(t, "assistant", "text", "On it. ", Some("mate:ada"))
+            .unwrap();
+        s.add_message_by(t, "assistant", "text", "Done.", Some("mate:ada"))
+            .unwrap();
+        let said = s.last_message(t).unwrap().unwrap();
+        assert_eq!(
+            (said.author.as_deref(), said.person, said.text.as_str()),
+            (Some("mate:ada"), false, "On it. Done.")
+        );
+        let newest: i64 = s
+            .conn
+            .query_row(
+                "SELECT MAX(created_at) FROM messages WHERE thread_id=?1",
+                [t],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(said.at, newest);
     }
 
     /// The sidebar asks every thread for its last line on each rebuild, so the line reads that message's rows, not

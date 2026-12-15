@@ -534,6 +534,9 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             api.routine_trigger(get(p, "event_name")?)?;
             Value::Null
         }
+        "thread_mark_seen" => json!(api
+            .thread_mark_seen(get(p, "thread_id")?, None)
+            .map_err(|err| err.message)?),
         "routines_seen" => {
             api.routines_seen()?;
             Value::Null

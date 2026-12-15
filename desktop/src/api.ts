@@ -10,6 +10,7 @@ export type Thread = {
   branch: string;
   elapsed_secs: number;
   running_subagents: number;
+  last_at_ms?: number;
 };
 export type Model = {
   id: string;
@@ -60,7 +61,10 @@ export function providerModels(models: Model[]) {
 export function visibleProviders<P extends { id: string }>(providers: P[], hidden: string[] | undefined, current?: string) {
   return providers.filter((p) => p.id === current || !hidden?.includes(p.id));
 }
+// The newest message of a channel or a Pilot's DM, as `home` gives it.
+export type Last = { thread: number; sender_name: string; preview: string; timestamp: number; unread: number };
 export type Pilot = {
+  last?: Last | null;
   id: string;
   name: string;
   role: string;
@@ -74,7 +78,7 @@ export type Home = {
   projects: { name: string; path: string }[];
   pending: Data[];
   spaces: Data[];
-  channels: Data[];
+  channels: (Data & { last?: Last | null })[];
   pilots: Pilot[];
 };
 export type Change = { name: string; add: number | null; del: number | null };
@@ -1097,6 +1101,7 @@ export interface DesktopRpc {
   routine_run_now: [{ id: string }, null];
   routine_trigger: [{ event_name: string }, null];
   routines_seen: [NoArgs, null];
+  thread_mark_seen: [{ thread_id: number }, Data];
   routines_set_brake: [{ hours: number }, unknown];
   routines_set_hold: [{ hours: number }, unknown];
   routines_state: [NoArgs, unknown];

@@ -12,6 +12,7 @@ use sequence_core::sidebar::SidebarLayout;
 use sequence_core::store::{Message, Thread, ThreadMark, ThreadStatus};
 use sequence_core::teammates::Teammate;
 use sequence_core::Store;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -39,6 +40,8 @@ pub struct SidebarSnapshot {
     pub pilot_dms: HashMap<i64, Thread>,
     /// Pilot DM latest run outcome text keyed by DM thread id.
     pub pilot_outcomes: HashMap<i64, String>,
+    /// The newest message of each channel and Pilot DM that has one, keyed by its thread id.
+    pub last_messages: HashMap<i64, LastMessage>,
     /// Stored PR state (`session_pr_state` / `room_summary.pr_state`) for settled threads, keyed by thread id.
     pub settled_pr_states: HashMap<i64, String>,
     /// Waiting count from `Store::waiting(now_ms)`.
@@ -62,6 +65,7 @@ impl Default for SidebarSnapshot {
             pilot_dm_ids: HashMap::new(),
             pilot_dms: HashMap::new(),
             pilot_outcomes: HashMap::new(),
+            last_messages: HashMap::new(),
             settled_pr_states: HashMap::new(),
             store_waiting: 0,
             store_merges: 0,
@@ -71,6 +75,69 @@ impl Default for SidebarSnapshot {
 }
 
 const OUTCOME_ROWS: i64 = 40;
+const PREVIEW_CHARS: usize = 140;
+
+/// The newest message of a channel or a Pilot's DM, as its sidebar row says it ("Maya: hi how are you guys").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LastMessage {
+    pub thread: i64,
+    /// "You" for the person, else the Pilot's or member's name; "" when the author has none here.
+    pub sender_name: String,
+    /// Its first line with words, at most [`PREVIEW_CHARS`] characters.
+    pub preview: String,
+    /// When it was said (ms since the epoch).
+    pub timestamp: i64,
+    /// Messages the person has not seen in that thread (`thread_seen`).
+    pub unread: usize,
+}
+
+/// `thread`'s newest message. `chat` names the channel whose members may have said it; `owner` is the Pilot an
+/// unsigned agent line in its DM belongs to.
+fn last_message(
+    s: &Store,
+    thread: i64,
+    chat: Option<&str>,
+    owner: Option<&Teammate>,
+    mates: &[Teammate],
+) -> Option<LastMessage> {
+    let said = s.last_message(thread).ok()??;
+    let preview = said
+        .text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())?
+        .chars()
+        .take(PREVIEW_CHARS)
+        .collect();
+    let sender_name = match said.author.as_deref() {
+        None | Some("me") if said.person => "You".to_string(),
+        None => owner.map(|t| t.name.clone()).unwrap_or_default(),
+        Some(id) => {
+            let mate = id.strip_prefix("mate:").unwrap_or(id);
+            mates
+                .iter()
+                .find(|t| t.id == mate)
+                .map(|t| t.name.clone())
+                .or_else(|| {
+                    let members = s.chat_members(chat?).ok()?;
+                    members.into_iter().find(|m| m.id == id).map(|m| m.name)
+                })
+                .unwrap_or_default()
+        }
+    };
+    let unread = s
+        .thread_unread(Some(&[thread]))
+        .ok()?
+        .first()
+        .map_or(0, |u| u.unread);
+    Some(LastMessage {
+        thread,
+        sender_name,
+        preview,
+        timestamp: said.at,
+        unread,
+    })
+}
 
 fn text_delta(body: &str) -> String {
     match serde_json::from_str::<serde_json::Value>(body) {
@@ -193,6 +260,24 @@ pub(crate) fn build_sidebar_snapshot(s: &Store) -> SidebarSnapshot {
         }
     }
 
+    let mut last_messages = HashMap::new();
+    for chat in s.chats().unwrap_or_default() {
+        let Some(tid) = chat.id.strip_prefix('n').and_then(|n| n.parse().ok()) else {
+            continue;
+        };
+        if let Some(m) = last_message(s, tid, Some(&chat.id), None, &teammates) {
+            last_messages.insert(tid, m);
+        }
+    }
+    for m in &teammates {
+        let Some(&dm) = pilot_dm_ids.get(&m.id) else {
+            continue;
+        };
+        if let Some(last) = last_message(s, dm, None, Some(m), &teammates) {
+            last_messages.insert(dm, last);
+        }
+    }
+
     let mut settled_pr_states = HashMap::new();
     for (&tid, mark) in &thread_marks {
         if mark.settled_at.is_some() {
@@ -222,6 +307,7 @@ pub(crate) fn build_sidebar_snapshot(s: &Store) -> SidebarSnapshot {
         pilot_dm_ids,
         pilot_dms,
         pilot_outcomes,
+        last_messages,
         settled_pr_states,
         store_waiting: waiting.total,
         store_merges: waiting.merges,
@@ -519,5 +605,74 @@ mod tests {
         assert_eq!(line(2), Some("note to self"));
         assert_eq!(line(3), None);
         assert_eq!(line(4), Some("Nice"));
+    }
+
+    /// A channel's and a Pilot's sidebar row read the newest message: who said it by name ("You" for the person), its
+    /// first line, when, and how many messages the person has not seen. A new message moves it; seeing it clears it.
+    #[test]
+    fn channels_and_pilot_dms_carry_their_newest_message() {
+        let s = Store::memory_db().unwrap();
+        let ada: sequence_core::teammates::Teammate = serde_json::from_value(
+            serde_json::json!({"id": "ada", "name": "Ada", "agent": "claude"}),
+        )
+        .unwrap();
+        s.put_teammate(&ada).unwrap();
+        let dm = crate::dm::open(&s, &ada, None).unwrap();
+        let general = s.create_thread("general", "", None).unwrap();
+        let chat = sequence_core::groupchat::chat_id_of(general);
+        s.create_chat(&chat, "general").unwrap();
+        let maya: sequence_core::group::ChatMember = serde_json::from_value(
+            serde_json::json!({"id": "maya", "kind": "person", "name": "Maya"}),
+        )
+        .unwrap();
+        s.add_chat_member(&chat, &maya).unwrap();
+        let last = |t: i64| build_sidebar_snapshot(&s).last_messages.get(&t).cloned();
+        assert_eq!(last(general), None, "nothing said yet: the row falls back");
+        assert_eq!(last(dm), None);
+
+        s.add_message_by(
+            general,
+            "user",
+            "text",
+            "hi how are you guys\nsecond line",
+            Some("maya"),
+        )
+        .unwrap();
+        let row = last(general).unwrap();
+        assert_eq!(
+            (
+                row.thread,
+                row.sender_name.as_str(),
+                row.preview.as_str(),
+                row.unread
+            ),
+            (general, "Maya", "hi how are you guys", 1)
+        );
+        s.add_message_by(general, "assistant", "text", "On it.", Some("mate:ada"))
+            .unwrap();
+        let row = last(general).unwrap();
+        assert_eq!(
+            (row.sender_name.as_str(), row.preview.as_str(), row.unread),
+            ("Ada", "On it.", 2)
+        );
+        s.add_message_by(general, "user", "text", "thanks", Some("me"))
+            .unwrap();
+        let row = last(general).unwrap();
+        assert_eq!(
+            (row.sender_name.as_str(), row.unread),
+            ("You", 2),
+            "the person's own words are not news"
+        );
+
+        s.add_message(dm, "agent", "text", "Shipped the fix.")
+            .unwrap();
+        let row = last(dm).unwrap();
+        assert_eq!(
+            (row.sender_name.as_str(), row.preview.as_str(), row.unread),
+            ("Ada", "Shipped the fix.", 1)
+        );
+        assert!(row.timestamp > 0);
+        s.thread_mark_seen(dm, None).unwrap();
+        assert_eq!(last(dm).unwrap().unread, 0, "opening it clears it");
     }
 }
