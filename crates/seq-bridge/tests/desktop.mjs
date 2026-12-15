@@ -5,7 +5,8 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,7 @@ const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
 async function session(t, registry = "") {
-  const world = mkdtempSync(join(tmpdir(), "nova-ws-"));
+  const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
     { world, evidence: join(world, "proof") },
@@ -38,7 +39,8 @@ async function session(t, registry = "") {
     const watchdog = setTimeout(() => child.kill(), 5000);
     const [code] = await done;
     clearTimeout(watchdog);
-    rmSync(world, { recursive: true, force: true, maxRetries: 5 });
+    // A fake CLI can still be flushing data after the bridge exits.
+    await rm(world, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     assert.equal(code, 0);
   });
   const nonce = randomBytes(32).toString("hex");

@@ -161,6 +161,52 @@ fn quiet(hs: &[&SyncHandle], quiet: Duration) {
 }
 
 #[test]
+fn a_late_device_binding_wakes_sync_to_retry_the_refused_notes() {
+    let net = MemNetwork::new();
+    let home = Pc::new("late-home", mem(&net));
+    let laptop = Pc::new("late-laptop", mem(&net));
+    circle(&[&home, &laptop]);
+    // Restart from the circle just before the laptop named its log. Both keys are already members.
+    let entries = home
+        .peers
+        .with_quiet(|m| {
+            let all = m.social.circle().unwrap().entries().to_vec();
+            assert!(m.social.set_circle(&all[..all.len() - 1]));
+            assert_eq!(m.circle_keys(), [laptop.key]);
+            assert!(m
+                .social
+                .circle()
+                .unwrap()
+                .device_key(&laptop.device())
+                .is_none());
+            Ok(all)
+        })
+        .unwrap();
+    let uid = laptop.remember("written during restart");
+    let a = spawn(home.store.clone(), home.heard.clone(), home.peers.clone()).unwrap();
+    let b = spawn(
+        laptop.store.clone(),
+        laptop.heard.clone(),
+        laptop.peers.clone(),
+    )
+    .unwrap();
+    assert!(wait(10, || a.stats().refused > 0));
+    quiet(&[&a, &b], Duration::from_millis(300));
+    assert!(!home.has(&uid));
+    let wake = home.peers.wake();
+    let before = wake.generation();
+    home.peers
+        .with_pump(|m| {
+            assert!(m.social.set_circle(&entries));
+            assert_eq!(m.circle_keys(), [laptop.key]);
+            Ok(())
+        })
+        .unwrap();
+    assert_ne!(wake.generation(), before, "the binding must wake sync");
+    assert!(wait(10, || home.has(&uid)), "{:?}", a.stats());
+}
+
+#[test]
 fn a_note_remembered_on_one_computer_appears_on_the_other_on_events_only() {
     let net = MemNetwork::new();
     let (a, b) = (Pc::new("mem-a", mem(&net)), Pc::new("mem-b", mem(&net)));
