@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@/brand/Icon';
-import { Pilot } from '@/brand/Pilot';
 import { Card, mount } from '@/pages/shell';
 
 /**
@@ -65,7 +64,7 @@ function Install() {
   };
 
   return (
-    <Card wide pilot={<Pilot who="shipper" mood={copied ? 'happy' : 'idle'} live />}>
+    <Card wide>
       <h1>Get Nova.</h1>
       {here.elsewhere && (
         <p id="elsewhere" className="status">

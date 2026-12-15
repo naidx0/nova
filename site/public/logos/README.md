@@ -17,6 +17,8 @@ filter has to recolour. The shapes themselves are never redrawn.
 | cursor.svg | Cursor | simple-icons `cursor` |
 | opencode.svg | OpenCode | simple-icons `opencode` (black fill) |
 | devin.svg | Devin | @lobehub/icons-static-svg@1.103.0 `devin` |
+| gemini.svg | Gemini CLI | @lobehub/icons-static-svg@1.103.0 `gemini` |
+| kiro.svg | Kiro | @lobehub/icons-static-svg@1.103.0 `kiro` |
 | slack.svg | Slack | simple-icons `slack` (black fill) |
 | google.svg | Google Workspace | Google's "G" (used as a shape, so its four colours do not show) |
 | github.svg | GitHub | simple-icons@16.38.0 `github` |

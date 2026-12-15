@@ -2,20 +2,14 @@ import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@/brand/brand.css';
 import './pages.css';
-import { Wordmark } from '@/brand/Wordmark';
-import { useMode } from '@/brand/motion';
+import { Logo } from '@/brand/Logo';
 
-/** The small pages follow the system mode (the landing follows its own day). Set before the first paint by the page's inline script. */
-export function Card({ pilot, wide = false, children }: { pilot: ReactNode; wide?: boolean; children: ReactNode }) {
-  const dark = useMode() === 'dark';
+export function Card({ wide = false, children }: { wide?: boolean; children: ReactNode }) {
   return (
     <main className="small">
       <div className="card" data-wide={wide || undefined}>
         <div className="card-top">
-          <a href="/" aria-label="Nova, to the front page">
-            <Wordmark ground={dark ? 'night' : 'paper'} width={104} />
-          </a>
-          {pilot}
+          <Logo />
         </div>
         {children}
       </div>
