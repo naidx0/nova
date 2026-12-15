@@ -1281,7 +1281,8 @@ test("an open thread's composer shows the agent and model it runs on, never the 
   assert.deepEqual(app.threadPick({ agent: "codex", model: "" }, undefined, global), { provider: "codex", model: "", effort: undefined });
   // Before the thread has loaded nothing says what it runs on yet; the send waits for it (canSend needs detail).
   assert.equal(app.threadPick(undefined, undefined, global), global);
-  assert.match(source, /lands === "thread" \? threadPick\(seat, picks\[thread!\], models\.data\?\.defaults\.default\) : pick/);
+  // The pick applies to the thread it was made in only (it is one pick, not a list kept per thread).
+  assert.match(source, /lands === "thread" \? threadPick\(seat, kept\?\.thread === thread \? kept\?\.pick : undefined, models\.data\?\.defaults\.default\) : pick/);
 });
 
 test("a model picked inside a thread stays with that thread and only New thread rewrites the default", () => {
@@ -1290,7 +1291,7 @@ test("a model picked inside a thread stays with that thread and only New thread 
   // A task started from a channel picks for its own send.
   assert.equal(app.pickScope("12", true, false), "draft");
   assert.equal(source.match(/call\("default"/g)?.length, 1);
-  assert.match(source, /if \(lands === "thread"\) return keep\(/);
+  assert.match(source, /if \(lands === "thread"\) return pin\(\{ thread, pick: next \}\);/);
   assert.match(source, /if \(effort && lands === "default"\)\s*call\("default"/);
 });
 
@@ -1382,6 +1383,71 @@ test("failover, provider switches, handoffs and model changes each draw one line
   assert.equal(closing.match(/class="switchLine"/g)?.length, 2);
   assert.match(closing, /Switched to Gemini gemini-3-pro high.*Handed off to Claude opus/);
   assert.doesNotMatch(inside + closing, /\u00b7/);
-  assert.match(source, /<Switches turn=\{turn\} all=\{messages\} \/>/);
-  assert.match(source, /<Switches turn=\{turn\} all=\{messages\} late \/>/);
+  assert.match(source, /<Switches turn=\{turn\} all=\{shown\} \/>/);
+  assert.match(source, /<Switches turn=\{turn\} all=\{shown\} late \/>/);
+});
+
+test("a pick made in a thread goes once it is sent and when the person leaves the thread", () => {
+  // One pick for one thread: reopening a thread after a failover finished reads what it runs on now.
+  assert.doesNotMatch(source, /useState<Record<string, Data>>\(\{\}\)/);
+  const go = source.slice(source.indexOf("function go(page: string"), source.indexOf("function go(page: string") + 300);
+  assert.match(go, /pin\(undefined\);\s*warn\(undefined\);/);
+  assert.match(source, /warn\(undefined\);\s*pin\(undefined\);\s*if \(!thread \|\| task\)/);
+});
+
+test("a confirmed switch stands for one thread, its agent and model, the pick and the thread's last move", () => {
+  const key = app.handKey("7", { agent: "claude", model: "opus" }, "codex", "gpt-6", 100);
+  for (const other of [
+    app.handKey("8", { agent: "claude", model: "opus" }, "codex", "gpt-6", 100),
+    app.handKey("7", { agent: "gemini", model: "opus" }, "codex", "gpt-6", 100),
+    app.handKey("7", { agent: "claude", model: "sonnet" }, "codex", "gpt-6", 100),
+    app.handKey("7", { agent: "claude", model: "opus" }, "gemini", "gpt-6", 100),
+    app.handKey("7", { agent: "claude", model: "opus" }, "codex", "gpt-6-sol", 100),
+    app.handKey("7", { agent: "claude", model: "opus" }, "codex", "gpt-6", 101),
+  ])
+    assert.notEqual(other, key);
+  assert.match(source, /const hand = handKey\(thread, seat, provider\?\.id, model\?\.id, current\?\.last_at_ms\);/);
+  // A preview that answers after the person moved on sends nothing.
+  assert.match(source, /if \(was !== place\.current\) return;/);
+});
+
+test("New thread on a computer that runs none of the picked agents says so and does not send", () => {
+  const here = [{ id: "claude" }, { id: "codex" }];
+  assert.equal(app.offerNote(here, "claude", undefined, "Studio"), undefined);
+  assert.equal(app.offerNote(here, "claude", [{ id: "claude" }], "Studio"), undefined);
+  assert.equal(app.offerNote(here, "claude", [{ id: "codex" }], "Studio"), "Studio does not run Claude. Pick another model.");
+  assert.equal(app.offerNote(here, "claude", [{ id: "kiro" }], "Studio"),
+    "Studio runs none of the agents set up here. Choose another computer.");
+  assert.match(source, /&& \(!thread \|\| detail\.data\) && !unoffered;/);
+});
+
+test("a provider switch in a later turn is drawn even when an earlier failover took the same hop", async () => {
+  const sw = await import("../src/switches");
+  const row = (id: number, kind: string, body: object | string, role = "agent") =>
+    ({ id, kind, role, body: typeof body === "string" ? body : JSON.stringify(body) });
+  const rows = [
+    row(1, "failover", { type: "failover", from: "claude", to: "codex", note: "Claude hit its limit." }),
+    row(2, "text", "next", "user"),
+    row(3, "text", { type: "text", delta: "ok" }),
+    row(4, "provider_switch", { type: "provider_switch", from: "claude", to: "codex", reason: "crash" }),
+  ];
+  assert.deepEqual([...sw.switchLines(rows).keys()], [1, 4]);
+});
+
+test("a failed handoff that was sent again draws neither its divider nor its message copy and errors", () => {
+  const row = (id: number, kind: string, body: object | string, role = "agent") =>
+    ({ id, kind, role, body: typeof body === "string" ? body : JSON.stringify(body) });
+  const rows = [
+    row(1, "text", "first", "user"),
+    row(2, "context_handoff", { type: "context_handoff", run: "r1", from: [{ agent: "claude" }], to: { agent: "gemini" }, state: "failed", reason: "x" }),
+    row(3, "text", "do it", "user"),
+    row(4, "error", { type: "error", message: "Gemini CLI did not start" }),
+    row(5, "context_handoff_again", { type: "context_handoff_again", run: "r1" }),
+    row(6, "context_handoff", { type: "context_handoff", run: "r2", from: [{ agent: "claude" }], to: { agent: "gemini" }, state: "pending" }),
+    row(7, "text", "do it", "user"),
+  ];
+  assert.deepEqual(app.dropResent(rows).map((r) => r.id), [1, 5, 6, 7]);
+  const plain = rows.slice(0, 4);
+  assert.equal(app.dropResent(plain), plain);
+  assert.match(source, /const shown = useMemo\(\(\) => dropResent\(messages\), \[messages\]\);/);
 });

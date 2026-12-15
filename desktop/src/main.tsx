@@ -318,9 +318,39 @@ export function switchNote(next: Data | undefined, from: string, to: string, com
   if (next?.next === "handoff")
     return { text: "Sending moves this thread to " + label(to) + ". " + label(from) + "'s turns go with it as context." };
 }
+// What a confirmed switch stands for: the thread, the agent and model it runs on, the pick, and the thread's last move.
+// Any of them moving makes an earlier confirmation stale.
+export const handKey = (thread?: string, from?: Data, to?: string, model?: string, at?: number) =>
+  [thread, from?.agent, from?.model, to, model, at].join("/");
 // The providers a chosen computer offers: all of them on this computer, or when it has not said.
 export const offered = <P extends { id: string }>(list: P[], there?: { id: string }[]) =>
   there?.length ? list.filter((p) => there.some((o) => o.id === p.id)) : list;
+// Why New thread cannot send to the chosen computer: it does not run the picked agent, or none set up here.
+export function offerNote(list: { id: string }[], current = "", there?: { id: string }[], name = "That computer") {
+  if (!there?.length || there.some((o) => o.id === current)) return;
+  return offered(list, there).length
+    ? name + " does not run " + label(current) + ". Pick another model."
+    : name + " runs none of the agents set up here. Choose another computer.";
+}
+// A failed handoff that was sent again reads once, as the new send: its divider, the message copy after it and that
+// turn's rows are not drawn (docs/CORE-API.md, "Send again"; Store::resent_messages finds the same copy).
+export function dropResent(rows: Data[]) {
+  const run = (r: Data) => {
+    try {
+      return JSON.parse(r.body)?.run;
+    } catch {}
+  };
+  const gone = new Set<number>();
+  rows.forEach((again, a) => {
+    if (again.kind !== "context_handoff_again") return;
+    const h = rows.findLastIndex((r, i) => i < a && r.kind === "context_handoff" && run(r) === run(again));
+    const c = rows.findIndex((r, i) => i > h && i < a && r.role === "user");
+    if (h < 0 || c < 0) return;
+    gone.add(rows[h].id);
+    for (let i = c; i < a && (i === c || rows[i].role !== "user"); i++) gone.add(rows[i].id);
+  });
+  return gone.size ? rows.filter((r) => !gone.has(r.id)) : rows;
+}
 // Whose plan the gauges under an open thread show: the thread's own agent (`detail.limits`), else the chip's.
 export const planOf = (bars?: Data[], chip?: string) => bars?.[0]?.provider || chip;
 // How long ago a thread last moved, in one unit: now, 9m, 2h, 1d.
@@ -923,8 +953,9 @@ function Transcript({
   }
   const chips = artifactsByTurn(artifacts);
   const edits = new Map(turns.map((t) => [t.id, t.files]));
+  const shown = useMemo(() => dropResent(messages), [messages]);
   const groups: Data[][] = [];
-  for (const msg of messages) {
+  for (const msg of shown) {
     if (!groups.length || msg.role === "user") groups.push([]);
     groups.at(-1)!.push(msg);
   }
@@ -982,7 +1013,7 @@ function Transcript({
                 </Suspense>
               )}
               <Suspense fallback={null}>
-                <Switches turn={turn} all={messages} />
+                <Switches turn={turn} all={shown} />
               </Suspense>
               {/* One keyed list: a visual keeps its frame when words arrive after it. */}
               {reply.flatMap((text, i) => [
@@ -1013,7 +1044,7 @@ function Transcript({
                 />
               ))}
               <Suspense fallback={null}>
-                <Switches turn={turn} all={messages} late />
+                <Switches turn={turn} all={shown} late />
               </Suspense>
             </section>
           );
@@ -1213,17 +1244,14 @@ function App() {
   const accounts: Data[] = models.data?.accounts || [];
   const detail = useQuery(thread ? "detail" : "", { thread }, rev);
   const seat: Data | undefined = detail.data?.detail.seat;
-  const [picks, keep] = useState<Record<string, Data>>({});
+  const [kept, pin] = useState<{ thread?: string; pick: Data }>();
   const lands = pickScope(thread, task, page === "New thread");
   const defaults =
-    (lands === "thread" ? threadPick(seat, picks[thread!], models.data?.defaults.default) : pick) ||
+    (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
-  // A pick the thread now runs on is the seat's from here: a later failover shows, and is not undone by the next send.
-  const forget = () => keep(({ [thread!]: _, ...rest }) => rest);
-  useEffect(() => {
-    const k = thread && picks[thread];
-    if (k && k.provider === seat?.agent && k.model === seat?.model) forget();
-  }, [seat?.agent, seat?.model, seat?.effort]);
+  // Where the person is, for a send that awaits: it stops if they moved on meanwhile.
+  const place = useRef("");
+  place.current = page + "/" + thread;
   const provider =
     providers.find((p) => p.id === defaults?.provider) ||
     providers.find((p) => p.id === "claude") ||
@@ -1241,7 +1269,6 @@ function App() {
       ?.accounts.find((a: Data) => a.is_default);
   const active = sub(provider?.id);
   const [handing, warn] = useState<{ key: string; text: string }>();
-  const hand = thread + "/" + provider?.id + "/" + model?.id;
   const usage = useQuery("usage", {}, config);
   const fleet = useQuery("machines", {}, config);
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs", {}, rev + config);
@@ -1280,6 +1307,7 @@ function App() {
     (q) => child && String(q.item.thread_id) === child.id,
   );
   const current = home.workbench.threads.find((t) => t.id === thread);
+  const hand = handKey(thread, seat, provider?.id, model?.id, current?.last_at_ms);
   const branchName = current?.branch || head.data || "Working tree";
   // The channel or Pilot in front of the person is read too: on each newer row of it (a reply streams in as several),
   // it is marked seen up to the row this read of home showed, never past it.
@@ -1500,6 +1528,9 @@ function App() {
     go(places.here(next).page, places.here(next).thread);
   }
   function go(page: string, id?: string) {
+    // A pick or a switch confirmed in one thread never follows the person to another, or back.
+    pin(undefined);
+    warn(undefined);
     look(home.workbench.threads.find((t) => t.id === id));
     setCaret(undefined);
     drafts.set(thread || "new", text);
@@ -1729,7 +1760,9 @@ function App() {
     input.current?.focus();
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
-  const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data);
+  const chosen = lands === "thread" ? undefined : machines.find((m) => m.key === machine);
+  const unoffered = offerNote(providers, provider?.id, chosen?.providers, chosen?.name);
+  const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   async function send() {
     if (!canSend || !model) return;
     if (!pictures.length && localSlash(text.trim())) {
@@ -1752,9 +1785,12 @@ function App() {
       }
       if (lands === "thread" && coding && seat?.agent && seat.agent !== provider.id && handing?.key !== hand) {
         const away = location && location !== "local" ? (current as Data)?.machine_name || "Another computer" : undefined;
-        const said = switchNote(away ? undefined : await rpc("handoff_preview", {
+        const was = place.current;
+        const next = away ? undefined : await rpc("handoff_preview", {
           thread_id: +thread!, agent: provider.id, model: model.id, effort,
-        }), seat.agent, provider.id, away);
+        });
+        if (was !== place.current) return;
+        const said = switchNote(next, seat.agent, provider.id, away);
         if (said) return said.block ? report(said.text) : warn({ key: hand, text: said.text });
       }
       const prompt = await imagePrompt(text, pictures, window.nova.saveImage);
@@ -1788,7 +1824,9 @@ function App() {
         permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
       });
       updatePictures(() => []);
+      // Sent: from here the thread reads what it runs on from the store, never this pick.
       warn(undefined);
+      pin(undefined);
       if (!thread || task) {
         setTask(false);
         setThread(tid);
@@ -1991,7 +2029,7 @@ function App() {
       m.efforts[0] ||
       "";
     const next = { provider: p.id, model: m.id, effort };
-    if (lands === "thread") return keep((all) => ({ ...all, [thread!]: next }));
+    if (lands === "thread") return pin({ thread, pick: next });
     choose(next);
     if (effort && lands === "default")
       call("default", { provider: p.id, model: m.id, effort }).then(() =>
@@ -2677,8 +2715,7 @@ function App() {
                 )}
                 {popup === "Models" && (
                   <ModelPicker
-                    provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id),
-                      lands === "thread" ? undefined : machines.find((m) => m.key === machine)?.providers)} model={model} effort={effort}
+                    provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id), chosen?.providers)} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
                     close={() => {
@@ -2753,11 +2790,16 @@ function App() {
                     ))}
                   </div>
                 )}
+                {unoffered && (
+                  <section className="limitHold" role="alert">
+                    <span className="limitHoldText">{unoffered}</span>
+                  </section>
+                )}
                 {handing?.key === hand && (
                   <section className="limitHold" role="status">
                     <span className="limitHoldText">{handing.text}</span>
                     <div className="limitHoldActions">
-                      <button type="button" onClick={() => { warn(undefined); forget(); }}>
+                      <button type="button" onClick={() => { warn(undefined); pin(undefined); }}>
                         Keep {label(seat?.agent || "")}
                       </button>
                       <button type="button" className="primary" disabled={!canSend} onClick={send}>Send</button>

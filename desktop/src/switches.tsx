@@ -34,16 +34,20 @@ export function switchLines(rows: Data[]) {
     else states.set(e.run, e);
   }
   const lines = new Map<number, { text: string; failed?: boolean }>();
+  // The hop a failover just said: the provider switch written right after it, in the same turn, is not said again.
   let hop = "";
   for (const row of rows) {
+    if (row.role === "user") hop = "";
     if (!SWITCHES.includes(row.kind)) continue;
     const e = parse(row);
     if (!e.to) continue;
+    const said = hop;
+    hop = "";
     if (row.kind === "failover") {
       hop = e.from + ">" + e.to;
       lines.set(row.id, { text: e.note || "Continued on " + label(e.to || "") });
     } else if (row.kind === "provider_switch") {
-      if (hop === e.from + ">" + e.to) continue;
+      if (said === e.from + ">" + e.to) continue;
       lines.set(row.id, { text: "Switched to " + label(e.to || "") + (why[e.reason] ? " after " + why[e.reason] : "") });
     } else if (row.kind === "model_change") {
       lines.set(row.id, { text: "Switched to " + side(e.to) });
