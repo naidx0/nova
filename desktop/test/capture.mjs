@@ -839,7 +839,8 @@ try {
   writeFileSync(reply, "The title change is in place. I also checked the empty state.");
   await page.locator("textarea").fill("How did the navigation review go?");
   await click("Send");
-  await page.getByText(/I also checked the empty state/).waitFor();
+  // The Pilot's sidebar row now previews its newest message too, so the reply is looked for in the conversation.
+  await page.getByTestId("center").getByText(/I also checked the empty state/).waitFor();
   await page.locator(".working").waitFor({ state: "detached" });
   await snap("pilots");
   await page.locator(".composer .model").click();
