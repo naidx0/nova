@@ -243,6 +243,10 @@ async fn every_step_answers_with_the_fresh_page_tree() {
 #[tokio::test]
 async fn read_is_the_tree_and_text_true_adds_the_visible_text() {
     let (t, fake, asked) = tool(Decision::Deny);
+    // Changed contract: a read checks where the page is, so a page on a domain the run was never allowed onto asks
+    // first (a_page_that_moved_by_itself_is_checked_again_before_it_is_read). This test is about what a read of an
+    // allowed page carries, so the run is allowed onto its domain.
+    t.approve_host("run-1", "https://a.test/");
     *fake.url.lock().unwrap() = "https://a.test/".into();
     *fake.text.lock().unwrap() = "Hello visible text".into();
     let plain = t
