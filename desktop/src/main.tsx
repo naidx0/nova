@@ -490,6 +490,15 @@ export function ModeSlots({ access, current, pick, step }: {
   );
 }
 export { olderModels };
+// A level's tone on the slider (theme.css .effortTrack[data-tone]): by its id where it is a common one, else by its
+// place on the track. The top of Claude's five (Ultracode) has a tone of its own.
+const effortTones = ["low", "medium", "high", "max"];
+const toneOf: Record<string, string> = { none: "low", minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "max" };
+export function effortTone(level: string, levels: string[]) {
+  if (level === "max") return levels.join() === "low,medium,high,xhigh,max" ? "ultra" : "max";
+  const last = levels.length - 1;
+  return toneOf[level] ?? effortTones[last > 0 ? Math.round((3 * Math.max(0, levels.indexOf(level))) / last) : 0];
+}
 // Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
 // Each stop is a radio, so the level is said and picked the same way a row of buttons was.
 export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
@@ -510,6 +519,7 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
       role="radiogroup"
       aria-label="Effort"
       data-drag={drag === undefined ? undefined : ""}
+      data-tone={effortTone(levels[near], levels)}
       style={{ "--i": shown, "--n": levels.length } as React.CSSProperties}
       onPointerDown={(e) => {
         if (e.button) return;
@@ -542,7 +552,7 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
         if (next !== at) pick(levels[next]);
       }}
     >
-      <span className="fill" aria-hidden />
+      <span className="fill" aria-hidden><i /></span>
       {levels.map((l, i) => (
         <button
           key={l}
@@ -2878,8 +2888,11 @@ function App() {
     </ConnectContext.Provider>
   );
 }
+// The platform the window draws its chrome for (theme.css :root[data-platform]): macOS keeps a strip for its lights.
+export const platformName = (p: string) => (p === "darwin" ? "macos" : p === "win32" ? "windows" : p);
 // The window mounts the app; a test that renders one of its parts has no document.
 if (typeof document !== "undefined") {
+  document.documentElement.dataset.platform = platformName(window.nova.platform);
   createRoot(document.getElementById("root")!).render(<App />);
   requestIdleCallback(() => void Promise.all([loadPages(), loadMarkdown(), loadBench(), loadToasts(), loadPalette(), loadScore()]), { timeout: 1500 });
 }

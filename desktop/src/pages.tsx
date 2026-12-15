@@ -4879,10 +4879,37 @@ export function DeviceCode({ challenge }: { challenge: Device }) {
   </>;
 }
 
+type AccountServer = { url?: string | null; from?: string | null };
+// Nova Connect signs in through the account server the person runs (seq-idd): there is no default one. With none set
+// yet, a sign-in opens its setup instead of asking the bridge, which could only answer with the setting's name.
+export const needsServer = (server?: AccountServer) => !!server && !server.url;
+
+export function ServerSetup({ server, open, needed, toggle, save }: {
+  server: AccountServer; open: boolean; needed: boolean;
+  toggle: (open: boolean) => void; save: (url: string) => Promise<void>;
+}) {
+  return <details className="connectServer" open={open} onToggle={(e) => toggle(e.currentTarget.open)}>
+    <summary>Account server{server.url ? " / " + server.url : ""}</summary>
+    {needed && <p className="connectNeed" role="status">
+      Nova Connect signs in through your account server. Add its address to continue.</p>}
+    {server.from !== "env" && <form className="connectActions" onSubmit={(e) => {
+      e.preventDefault();
+      void save(String(new FormData(e.currentTarget).get("server")).trim());
+    }}>
+      <input type="url" required name="server" autoFocus={needed} placeholder="Account server URL"
+        defaultValue={server.url || ""} />
+      <button className="pill">Save</button>
+    </form>}
+  </details>;
+}
+
 export function SignIn() {
   const link = useContext(ConnectContext);
   const [saved, savedServer] = useState(0);
-  const server = useQuery("account_url", {}, saved);
+  const server = useQuery<AccountServer>("account_url", {}, saved);
+  const [setup, showSetup] = useState(false);
+  // The sign-in the person asked for before a server was set: it goes on once one is saved.
+  const [waiting, hold] = useState<ConnectStart>();
   const [challenge, set] = useState<ConnectChallenge>();
   const [email, enter] = useState(false);
   const [busy, wait] = useState(false);
@@ -4928,8 +4955,14 @@ export function SignIn() {
     return () => { active = false; clearTimeout(timer); };
   }, [challenge, link?.changed]);
 
-  async function submit(start?: ConnectStart, code?: string) {
+  async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server.data)) {
     if (busy) return;
+    if (start && !ready) {
+      hold(start);
+      showSetup(true);
+      fail("");
+      return;
+    }
     const id = ++generation.current;
     wait(true);
     fail("");
@@ -4974,22 +5007,18 @@ export function SignIn() {
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && <span className="red" role="status">{error}</span>}
-    {!challenge && server.data && <details className="connectServer">
-      <summary>Account server{server.data.url ? " / " + server.data.url : ""}</summary>
-      {server.data.from !== "env" && <form className="connectActions" onSubmit={async (e) => {
-        e.preventDefault();
-        const url = String(new FormData(e.currentTarget).get("server")).trim();
+    {!challenge && server.data && <ServerSetup server={server.data} open={setup} needed={!!waiting}
+      toggle={showSetup} save={async (url) => {
         try {
           await rpc("account_set_url", { url });
           savedServer((n) => n + 1);
           await link?.refreshStatus();
           fail("");
+          showSetup(false);
+          hold(undefined);
+          if (waiting) await submit(waiting, undefined, true);
         } catch (e) { fail(reason(e)); }
-      }}>
-        <input type="url" required name="server" placeholder="Account server URL" defaultValue={server.data.url || ""} />
-        <button className="pill">Save</button>
-      </form>}
-    </details>}
+      }} />}
   </section>;
 }
 

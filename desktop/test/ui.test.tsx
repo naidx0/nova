@@ -355,6 +355,84 @@ test("the effort slider is a tall pill track under a round knob that overhangs i
   assert.ok(knob >= 32 && knob <= 34 && knob > height, "knob " + knob);
 });
 
+test("the effort slider glides on the compositor in its level's colour, under a dither that thickens with effort", () => {
+  // Choppy: the knob moved by `left` and the fill by `width`, a layout per frame and per pointer move.
+  const levels = ["low", "medium", "high", "xhigh", "max"];
+  const tone = (value: string) =>
+    renderToStaticMarkup(<app.Effort levels={levels} value={value} pick={none} />).match(/data-tone="(\w+)"/)?.[1];
+  assert.deepEqual(levels.map(tone), ["low", "medium", "high", "max", "ultra"]);
+  // Other providers' ids take a tone by name, else by place on the track.
+  assert.equal(app.effortTone("minimal", ["minimal", "low", "medium", "high"]), "low");
+  assert.equal(app.effortTone("xhigh", ["low", "medium", "high", "xhigh"]), "max");
+  assert.equal(app.effortTone("turbo", ["calm", "turbo"]), "max");
+  const slider = renderToStaticMarkup(<app.Effort levels={levels} value="high" pick={none} />);
+  assert.match(slider, /<span class="fill" aria-hidden="true"><i><\/i><\/span>/);
+  assert.match(css, /\n  --settle: cubic-bezier\(0\.22, 1, 0\.36, 1\);/);
+  for (const selector of [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::after"]) {
+    const block = rule(selector);
+    assert.match(block, /\n\s*transform: translateX\(/, selector);
+    assert.match(block, /\n\s*transition: transform var\(--t-sheet\) var\(--settle\)/, selector);
+    assert.doesNotMatch(block, /\n\s*(left|width):/, selector + " never lays out per frame");
+  }
+  // Each tone is a token that follows the theme, and the grain thickens from Low to Ultracode.
+  const grain = ["low", "medium", "high", "max", "ultra"].map((t) => {
+    const block = rule(`.effortTrack[data-tone="${t}"]`);
+    assert.match(block, /\n\s*--fill: var\(--effort-(low|medium|high|max)\);/, t);
+    return Number(block.match(/\n\s*--grain: ([\d.]+);/)?.[1]);
+  });
+  assert.ok(grain.every((g, i) => i === 0 || g > grain[i - 1]), "grain " + grain);
+  for (const t of ["low", "medium", "high", "max"]) assert.match(css, new RegExp("\\n  --effort-" + t + ": var\\(--mark-"));
+  // The grain is the dither pattern punched in the surface's own ink, so it reads in either theme.
+  assert.match(rule(".effortTrack .fill > i::after"), /\n\s*mask-image: var\(--dither\);/);
+  assert.match(rule(".effortTrack .fill > i::after"), /\n\s*background: var\(--bg\);/);
+  assert.match(css, /\n  --dither: url\("data:image\/svg\+xml,[^"]+"\);/);
+});
+
+test("the rail's usage is a solid bar per plan, filled on the compositor, never the footer's tiny waffle", () => {
+  const limits = [
+    { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 0 }, { label: "Weekly", used_pct: 62 }] },
+    { account_id: "two", provider: "codex", windows: [{ label: "Session", used_pct: 84 }] },
+    { account_id: "three", provider: "antigravity", windows: [{ label: "Daily", used_pct: 12.5 }] },
+  ];
+  const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
+  assert.doesNotMatch(rail, /class="meter"/);
+  assert.deepEqual([...rail.matchAll(/class="railBar" style="--v:([\d.]+)"/g)].map((m) => m[1]), ["0.62", "0.84", "0.13"]);
+  const one = renderToStaticMarkup(<Quota limits={limits.slice(1, 2)} open={none} />);
+  assert.match(one, /class="railBar" style="--v:0.84"/);
+  assert.match(one, /84/);
+  const bar = rule(".rail .railBar");
+  assert.ok(px(bar, "height") >= 4 && px(bar, "width") >= 24, bar);
+  assert.match(rule(".rail .railBar > i"), /transform: scaleX\(var\(--v\)\)/);
+});
+
+test("on macOS the traffic lights sit in a strip of their own above the rail, left of the sidebar's title", () => {
+  const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
+  const preload = readFileSync(new URL("../preload.cjs", import.meta.url), "utf8");
+  assert.match(preload, /platform: process\.platform/);
+  assert.equal(app.platformName("darwin"), "macos");
+  assert.equal(app.platformName("win32"), "windows");
+  assert.equal(app.platformName("linux"), "linux");
+  assert.match(main, /titleBarStyle: mac \? "hiddenInset" : "hidden"/);
+  const [, x, y] = main.match(/trafficLightPosition: \{ x: (\d+), y: (\d+) \}/)!.map(Number);
+  // Three 12px lights 8px apart.
+  const [right, bottom] = [x + 3 * 12 + 2 * 8, y + 12];
+  const strip = Number(css.match(/\n  --mac-bar: (\d+)px;/)?.[1]);
+  assert.ok(strip >= bottom + 12, `the strip (${strip}px) clears the lights (${bottom}px)`);
+  assert.match(rule(':root[data-platform="macos"] .rail'), /\n\s*padding-top: var\(--mac-bar\);/);
+  assert.match(rule(':root[data-platform="macos"] .rail::before'), /-webkit-app-region: drag;/);
+  // The sidebar's title starts past the lights: the rail, its border, the sidebar's padding and the title's own.
+  const [rail, side] = [px(rule(".rail"), "width") + 1, px(rule(".sidebar"), "padding") || 10];
+  const title = rail + side + px(rule(':root[data-platform="macos"] .sidebar > .line'), "padding-left");
+  assert.ok(title >= right + 12, `the title (${title}px) clears the lights (${right}px)`);
+  // With no sidebar the main header's first button clears them too; it keeps no gap for Windows' controls.
+  const bare = rule(':root[data-platform="macos"] .shell:not(:has(.sidebar)) header');
+  assert.ok(rail + px(bare, "padding-left") >= right + 8, "header " + bare);
+  assert.match(rule(':root[data-platform="macos"] header'), /\n\s*padding-right: 12px;/);
+  // Windows and Linux keep the rail and header they had: every macOS rule is scoped to it.
+  assert.match(rule(".rail"), /\n\s*padding: 10px 0 12px;/);
+  assert.match(rule("header"), /\n\s*padding: 0 152px 0 12px;/);
+});
+
 test("the transcript column is exactly as wide as the composer, and the strip under it lines up with its buttons", () => {
   // The transcript reserves a scrollbar gutter on both edges; it reaches out past them so its column, not its gutters,
   // spans the composer's width.

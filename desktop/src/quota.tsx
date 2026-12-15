@@ -163,6 +163,14 @@ function describe(accounts: Data[]) {
       .join("\n\n") || "Plan quota unavailable"
   );
 }
+// The rail's bar for one plan: solid, its fill scaled from the left (theme.css .railBar), amber past four fifths.
+function RailBar({ pct }: { pct?: number }) {
+  return (
+    <span className="railBar" style={{ "--v": (pct ?? 0) / 100 } as React.CSSProperties} data-high={(pct ?? 0) >= 80 || undefined}>
+      <i />
+    </span>
+  );
+}
 export function Quota({ limits, open }: Props) {
   const plans = limits.filter((a) => windowsOf(a).length);
   const pct = peak(plans);
@@ -178,13 +186,13 @@ export function Quota({ limits, open }: Props) {
         <span className="flex flex-col gap-1 py-1">
           {plans.map((a) => (
             <span key={a.provider + "/" + a.account_id} aria-label={describe([a])}>
-              <Meter cells={9} value={peak([a])! / 100} />
+              <RailBar pct={peak([a])} />
             </span>
           ))}
         </span>
       ) : (
         <>
-          <Meter cells={9} value={pct === undefined ? undefined : pct / 100} />
+          <RailBar pct={pct} />
           {pct === undefined ? "—" : <Figure value={pct} suffix="%" />}
         </>
       )}
