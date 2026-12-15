@@ -978,22 +978,27 @@ main,
   align-items: center;
   gap: 8px;
 }
-.NeedsYou,
-.color0 {
+.NeedsYou {
   color: var(--plan);
 }
 .green,
-.Done,
-.color1 {
+.Done {
   color: var(--add-text);
 }
 .red,
 .Failed {
   color: var(--del-text);
 }
-.color2 {
-  color: var(--u0);
-}
+.bot.color0 { color: var(--mark-azure); }
+.bot.color1 { color: var(--add-text); }
+.bot.color2 { color: var(--mark-ember); }
+.bot.color3 { color: var(--mark-amber); }
+.bot.color4 { color: var(--mark-rose); }
+.bot.color5 { color: var(--mark-cyan); }
+.bot.color6 { color: var(--mark-moss); }
+.bot.color7 { color: var(--mark-slate); }
+.bot.color8 { color: var(--u2); }
+.bot.color9 { color: var(--mark-jade); }
 header,
 .sidebar > .line {
   -webkit-app-region: drag;
@@ -3805,13 +3810,40 @@ button.filehead .stats,
   gap: 9px;
   padding: 7px;
 }
+.pilotFolder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pilotFolder .pill {
+  max-width: 60%;
+}
+.pilotLook > div > small {
+  grid-column: 1 / -1;
+  font-weight: 500;
+  color: var(--t2);
+}
+.pilotSheet .pilotLook {
+  margin-top: 8px;
+  gap: 24px;
+}
+.pilotPreview > span,
+.pilotSummary {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .pilotLink small {
   display: block;
   color: var(--t3);
   font-size: 12px;
   font-weight: 400;
 }
-.pilotLink .bot,
+:root .workspaceList .pilotLink .bot,
 .profile .bot {
   height: 36px;
   width: 36px;

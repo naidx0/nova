@@ -4,10 +4,6 @@
    that restyles one of theme.css's own selectors carries :root to win. */
 
 /* ---------- Pilot marks ---------- */
-/* No Pilot colour sits near violet: violet is Needs you. */
-.bot.color0 {
-  color: var(--u2);
-}
 /* The body hops from its feet; roster.tsx runs every mood's motion as Web
    Animations (motion.ts), so reduced motion holds each mark at its rest pose
    and low power steps it. A waiting Pilot rests tilted, its cue dot up. */
@@ -106,10 +102,6 @@ header .chTile {
 :root .workspaceList .line button svg {
   width: 14px;
   height: 14px;
-}
-:root .workspaceList .pilotLink .bot {
-  width: 30px;
-  height: 30px;
 }
 :root .workspaceList .pilotLink small {
   font-size: 12.5px;

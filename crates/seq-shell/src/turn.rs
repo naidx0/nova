@@ -994,18 +994,22 @@ pub(crate) async fn start_bound_turn(
     // #1042: a Pilot's run (DM, @-mention, aside, Home ticket, automation) at or over its spend limit starts nothing; the
     // thread says why and the caller gets the same line. A reply typed in a Pilot's side thread runs as that Pilot
     // (`apply_thread_setup` below finds it by the thread's marker), so it is checked too.
-    {
+    let pilot_thread = {
         let data = app.live.get().map(|l| l.data.clone());
         let s = app.store.lock().unwrap();
         let pilot = match &mate {
             Some(t) => Some(t.id.clone()),
             None => teammates::of_thread(&s, thread_id).map(|t| t.id),
         };
-        if let Some(Err(why)) = pilot.map(|id| crate::home::pilot_cap(&s, data.as_deref(), &id)) {
+        if let Some(Err(why)) = pilot
+            .as_deref()
+            .map(|id| crate::home::pilot_cap(&s, data.as_deref(), id))
+        {
             let _ = s.add_message(thread_id, "agent", "error", &why);
             return Err(why);
         }
-    }
+        dm_mate.is_some() || (mate.is_none() && pilot.is_some())
+    };
     // A workspace policy that bars this agent, or a workspace or policy that cannot be read, refuses the turn before
     // anything is stored or started (lane p7); the same record pins the run's ceiling once it has a run id.
     let barred =
@@ -1046,10 +1050,20 @@ pub(crate) async fn start_bound_turn(
         .lock()
         .unwrap()
         .thread(thread_id)
-        .ok()
-        .flatten()
+        .map_err(e)?
         .and_then(|t| t.project);
-    let mut project = turn_folder(project, stored, unattended)?;
+    // An explicit DM folder wins over the currently open project. A general Pilot uses the
+    // active project or this profile's home for this turn only, never the app's install folder.
+    let mut project = if pilot_thread && !peer && !device && !unattended {
+        let active = project.filter(|p| !p.trim().is_empty()).or_else(|| {
+            app.live
+                .get()
+                .map(|lv| lv.home.to_string_lossy().into_owned())
+        });
+        turn_folder(stored, active, unattended)?
+    } else {
+        turn_folder(project, stored, unattended)?
+    };
     // A project folder that is gone stops the turn before anything is stored or started.
     if project.is_some() {
         control::project_dir(&project)?;

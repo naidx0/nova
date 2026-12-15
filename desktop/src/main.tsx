@@ -465,6 +465,128 @@ export function ModeSlots({ access, current, pick, step }: {
   );
 }
 export { olderModels };
+// The composer and Pilot editor share the picker. Only the composer changes account defaults.
+export function ModelPicker({
+  provider, providers, model, effort, selectModel, close, at, stars = [], save, sub,
+  mode, moding = false, showModes = () => {}, modeTrigger, children,
+}: {
+  provider: Provider;
+  providers: Provider[];
+  model: Model;
+  effort: string;
+  selectModel: (p: Provider, m: Model, effort?: string) => void;
+  close: () => void;
+  at?: Point;
+  stars?: string[];
+  save?: (patch: Partial<Prefs>) => void;
+  sub?: (id: string) => Data | undefined;
+  mode?: Mode;
+  moding?: boolean;
+  showModes?: (on: boolean) => void;
+  modeTrigger?: React.Ref<HTMLButtonElement>;
+  children?: React.ReactNode;
+}) {
+  const [listing, list] = useState(false);
+  const [olderOpen, openOlder] = useState<string[]>([]);
+  function modelRow(p: Provider, m: Model) {
+    const key = p.id + "/" + m.id,
+      star = stars.includes(key);
+    return (
+      <div className="flex modelRow" key={key}>
+        <button
+          className="grow"
+          data-current={(provider === p && m === model) || undefined}
+          onClick={() => {
+            selectModel(p, m);
+            list(false);
+          }}
+        >
+          <span className="truncate">{modelLabels(p.models).get(m.id) || m.name}</span>
+          {provider === p && m === model && <Check />}
+        </button>
+        {save && <button
+          aria-pressed={star}
+          title="Favorite model"
+          onClick={() =>
+            save({
+              stars: star
+                ? stars.filter((k) => k !== key)
+                : [...stars, key],
+            })
+          }
+        >
+          <Star />
+        </button>}
+      </div>
+    );
+  }
+  return (
+    <Menu label="Model" keepOpenOnPick className="picker" at={at} close={close}>
+      <div className="pickBody">
+        {listing ? (
+          <>
+            <div className="pickBar">
+              <button title="Back to effort" onClick={() => list(false)}>
+                <ArrowLeft />
+              </button>
+              <b>Select model</b>
+            </div>
+            <div className="scroll pickList">
+              {stars.length > 0 && <h4>Favorites</h4>}
+              {providers.flatMap((p) =>
+                p.models
+                  .filter((m) => stars.includes(p.id + "/" + m.id))
+                  .map((m) => modelRow(p, m)),
+              )}
+              {providers.filter((p) => p.models.length).map((p) => {
+                const old = olderModels(p.models);
+                const rest = p.models.filter((m) => !stars.includes(p.id + "/" + m.id));
+                const shown = olderOpen.includes(p.id) || (provider === p && old.has(model?.id));
+                return (
+                  <section key={p.id} className="pickProvider">
+                    <h4>
+                      {p.name}
+                      <small>{sub?.(p.id)?.plan || sub?.(p.id)?.name || p.plan}</small>
+                    </h4>
+                    {rest.filter((m) => !old.has(m.id)).map((m) => modelRow(p, m))}
+                    {rest.some((m) => old.has(m.id)) && (
+                      <>
+                        <button type="button" className="olderToggle" aria-expanded={shown}
+                          onClick={() => openOlder(shown ? olderOpen.filter((id) => id !== p.id) : [...olderOpen, p.id])}>
+                          <ChevronRight className="caret" />
+                          Older models
+                        </button>
+                        {shown && rest.filter((m) => old.has(m.id)).map((m) => modelRow(p, m))}
+                      </>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <>
+            <PickHead
+              level={effort ? effortLabel(effort, model.efforts) : "Model"}
+              model={(model.label || model.name || model.id).replace(/ \(default\)$/i, "")}
+              mode={mode}
+              modes={moding}
+              showModes={showModes}
+              list={() => list(true)}
+              reset={!model?.recommended || effort === model.recommended
+                ? undefined
+                : () => selectModel(provider, model, model.recommended)}
+              trigger={modeTrigger}
+            />
+            {children ? children : (model?.efforts.length ?? 0) > 1 && (
+              <Effort levels={model.efforts} value={effort} pick={(e) => selectModel(provider, model, e)} />
+            )}
+          </>
+        )}
+      </div>
+    </Menu>
+  );
+}
 // Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
 // Each stop is a radio, so the level is said and picked the same way a row of buttons was.
 export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
@@ -699,7 +821,12 @@ function Transcript({
   );
 }
 function App() {
-  const [edit, form] = useState("");
+  const [edit, setEdit] = useState("");
+  const [rosterTarget, targetPilot] = useState<string>();
+  function form(action: string, id?: string) {
+    targetPilot(id);
+    setEdit(action);
+  }
   const [task, setTask] = useState(false);
   const [details, showDetails] = useState(true);
   const [shelvesClosed, collapse] = useState<string[]>(["Settled"]);
@@ -766,7 +893,6 @@ function App() {
   }
   const [marking, setMarking] = useState<string>();
   // The model picker opens on effort; the model name opens the full list, and the permission glyph the modes.
-  const [listing, list] = useState(false);
   const [moding, showModes] = useState(false);
   const modeTrigger = useRef<HTMLButtonElement>(null);
   const peekTimer = useRef(0);
@@ -1045,7 +1171,7 @@ function App() {
     "This computer";
   const activity = useQuery(work ? "activity" : "", {}, rev);
   async function messagePilot(id: string) {
-    const dm = await call("dm", { id, project: scope.project });
+    const dm = await call("dm", { id });
     go("Pilots", String(dm.thread_id));
     showDetails(true);
   }
@@ -1056,6 +1182,8 @@ function App() {
   async function pilotAct(id: string, action: string) {
     aimPilot(undefined);
     if (action === "Connectors") return go("Connectors");
+    // Removing a local profile does not require a DM with its computer.
+    if (action === "Delete Pilot") return form(action, id);
     await messagePilot(id);
     if (action !== "Message") form(action);
   }
@@ -1078,6 +1206,7 @@ function App() {
     channel,
     activity: activity.data,
     edit,
+    rosterTarget,
     form,
     messagePilot,
     open,
@@ -1341,7 +1470,8 @@ function App() {
       }
       if (!task && (channel || detail.data?.pilot)) {
         await call(channel ? "post" : "message", {
-          ...scope,
+          thread,
+          project: channel ? scope.project : project || undefined,
           text,
           pilot: detail.data?.pilot,
         });
@@ -1489,7 +1619,7 @@ function App() {
               {!!(diff[0] || diff[1]) && (
                 <>
                   <span className="green">+{diff[0]}</span>
-                  <span className="red">−{diff[1]}</span>
+                  <span className="red">âˆ’{diff[1]}</span>
                 </>
               )}
               {t.pr_number && (
@@ -1563,39 +1693,6 @@ function App() {
         settings((n) => n + 1),
       );
   };
-  const [olderOpen, openOlder] = useState<string[]>([]);
-  function modelRow(p: Provider, m: Model) {
-    const key = p.id + "/" + m.id,
-      star = prefs.stars.includes(key);
-    return (
-      <div className="flex modelRow" key={key}>
-        <button
-          className="grow"
-          data-current={(provider === p && m === model) || undefined}
-          onClick={() => {
-            selectModel(p, m);
-            list(false);
-          }}
-        >
-          <span className="truncate">{modelLabels(p.models).get(m.id) || m.name}</span>
-          {provider === p && m === model && <Check />}
-        </button>
-        <button
-          aria-pressed={star}
-          title="Favorite model"
-          onClick={() =>
-            save({
-              stars: star
-                ? prefs.stars.filter((k) => k !== key)
-                : [...prefs.stars, key],
-            })
-          }
-        >
-          <Star />
-        </button>
-      </div>
-    );
-  }
   function useProject(path: string) {
     repo(path);
     computer("local");
@@ -2049,7 +2146,7 @@ function App() {
           {coding && current && targets.length > 0 && (
             <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
               onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
-              <Monitor />Continue on…
+              <Monitor />Continue onâ€¦
             </button>
           )}
           <button
@@ -2270,84 +2367,28 @@ function App() {
                   </Menu>
                 )}
                 {popup === "Models" && (
-                  <Menu label="Model" keepOpenOnPick className="picker" close={() => {
-                    menu("");
-                    showModes(false);
-                  }}>
-                    <div className="pickBody">
-                      {listing ? (
-                        <>
-                          <div className="pickBar">
-                            <button title="Back to effort" onClick={() => list(false)}>
-                              <ArrowLeft />
-                            </button>
-                            <b>Select model</b>
-                          </div>
-                          <div className="scroll pickList">
-                            {prefs.stars.length > 0 && <h4>Favorites</h4>}
-                            {visibleProviders(providers, prefs.hidden, provider?.id).flatMap((p) =>
-                              p.models
-                                .filter((m) => prefs.stars.includes(p.id + "/" + m.id))
-                                .map((m) => modelRow(p, m)),
-                            )}
-                            {visibleProviders(providers, prefs.hidden, provider?.id).filter((p) => p.models.length).map((p) => {
-                              const old = olderModels(p.models);
-                              const rest = p.models.filter((m) => !prefs.stars.includes(p.id + "/" + m.id));
-                              const shown = olderOpen.includes(p.id) || (provider === p && old.has(model?.id));
-                              return (
-                                <section key={p.id} className="pickProvider">
-                                  <h4>
-                                    {p.name}
-                                    <small>{sub(p.id)?.plan || sub(p.id)?.name || p.plan}</small>
-                                  </h4>
-                                  {rest.filter((m) => !old.has(m.id)).map((m) => modelRow(p, m))}
-                                  {rest.some((m) => old.has(m.id)) && (
-                                    <>
-                                      <button type="button" className="olderToggle" aria-expanded={shown}
-                                        onClick={() => openOlder(shown ? olderOpen.filter((id) => id !== p.id) : [...olderOpen, p.id])}>
-                                        <ChevronRight className="caret" />
-                                        Older models
-                                      </button>
-                                      {shown && rest.filter((m) => old.has(m.id)).map((m) => modelRow(p, m))}
-                                    </>
-                                  )}
-                                </section>
-                              );
-                            })}
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <PickHead
-                            level={effort ? effortLabel(effort, model.efforts) : "Model"}
-                            model={modelName}
-                            mode={coding ? mode : undefined}
-                            modes={moding}
-                            showModes={showModes}
-                            list={() => list(true)}
-                            reset={!model?.recommended || effort === model.recommended
-                              ? undefined
-                              : () => selectModel(provider, model, model.recommended)}
-                            trigger={modeTrigger}
-                          />
-                          {moding && coding && access.data && mode ? (
-                            <ModeSlots
-                              access={access.data}
-                              current={mode}
-                              step={setMode}
-                              pick={(id) => {
-                                void setMode(id);
-                                showModes(false);
-                                modeTrigger.current?.focus();
-                              }}
-                            />
-                          ) : (model?.efforts.length ?? 0) > 1 && (
-                            <Effort levels={model.efforts} value={effort} pick={(e) => selectModel(provider, model, e)} />
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </Menu>
+                  <ModelPicker
+                    provider={provider} providers={visibleProviders(providers, prefs.hidden, provider.id)} model={model} effort={effort}
+                    selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
+                    mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
+                    close={() => {
+                      menu("");
+                      showModes(false);
+                    }}
+                  >
+                    {moding && coding && access.data && mode && (
+                      <ModeSlots
+                        access={access.data}
+                        current={mode}
+                        step={setMode}
+                        pick={(id) => {
+                          void setMode(id);
+                          showModes(false);
+                          modeTrigger.current?.focus();
+                        }}
+                      />
+                    )}
+                  </ModelPicker>
                 )}
                 {suggesting && (
                   <div
@@ -2398,14 +2439,14 @@ function App() {
                     value={text}
                     placeholder={
                       newThread
-                        ? "Describe a task or ask a question…"
+                        ? "Describe a task or ask a questionâ€¦"
                         : task
-                          ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "…"
+                          ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "â€¦"
                           : pilot
                             ? "Message " + pilot.name
                             : channel
                               ? "Message #" + channel.title
-                              : "Send a follow-up…"
+                              : "Send a follow-upâ€¦"
                     }
                     onFocus={() => hush("")}
                     onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
@@ -2440,7 +2481,6 @@ function App() {
                       // Shift+Tab opens the permission modes in the effort picker; there it steps through them.
                       if (e.key === "Tab" && e.shiftKey && coding && mode) {
                         e.preventDefault();
-                        list(false);
                         showModes(true);
                         menu("Models");
                         return;
@@ -2520,7 +2560,6 @@ function App() {
                         data-trigger
                         aria-expanded={popup === "Models"}
                         onClick={() => {
-                          list(false);
                           showModes(false);
                           menu(popup ? "" : "Models");
                         }}
@@ -2664,7 +2703,7 @@ function App() {
                     onFocus={(e) => e.target.select()} />
                 </label>
                 <button className="primary ml-auto" disabled={creating}>
-                  {popup === "Rename" ? "Save" : creating ? "Creating…" : "Choose parent folder…"}
+                  {popup === "Rename" ? "Save" : creating ? "Creatingâ€¦" : "Choose parent folderâ€¦"}
                 </button>
               </>
             )}
@@ -2720,12 +2759,12 @@ function App() {
       })()}
       {popup === "Continue on" && handoff && targets.length > 0 && (
         <Menu label="Continue on" at={handoff.at} close={() => menu("")}>
-          <div className="menu-h">Continue on…</div>
+          <div className="menu-h">Continue onâ€¦</div>
           {targets.map((m) => <HandoffItem key={m.key} machine={m} thread={handoff.thread}
             begin={() => {
               menu("");
               transfer(true);
-              notify((toast) => toast.loading("Copying thread to " + m.name + "…", { id: "handoff" }));
+              notify((toast) => toast.loading("Copying thread to " + m.name + "â€¦", { id: "handoff" }));
             }}
             done={(message) => {
               transfer(false);

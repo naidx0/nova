@@ -888,6 +888,7 @@ type PageProps = {
   visible?: boolean;
   activity?: Data;
   edit: string;
+  rosterTarget?: string;
   form: (s: string) => void;
   messagePilot: (id: string) => Promise<void>;
   open: (p: import("./api").Panel) => void;
@@ -2184,10 +2185,16 @@ const accessOptions = [
   { value: "full_autonomy", label: "Full autonomy" },
 ];
 
+export function pilotProviders(providers: Provider[], machines: Data[]) {
+  const local = machines.find(m => m.this)?.providers || [];
+  return providers.filter(p => p.models.length && local.some((cli: Data) => cli.id === p.id));
+}
+
 // Make or change a Pilot on one sheet with a live card beside it. A new Pilot
 // takes three short steps (a name, a job, a model); editing shows all three.
 function PilotSheet({
   pilot,
+  machines,
   providers,
   provider,
   model,
@@ -2196,7 +2203,7 @@ function PilotSheet({
   refresh,
   form,
   messagePilot,
-}: Pick<PageProps, "providers" | "provider" | "model" | "page" | "refresh" | "form" | "messagePilot"> & {
+}: Pick<PageProps, "providers" | "machines" | "provider" | "model" | "page" | "refresh" | "form" | "messagePilot"> & {
   pilot?: Pilot;
   space?: Data;
 }) {
@@ -2206,20 +2213,24 @@ function PilotSheet({
   const [step, next] = useState(0);
   const [name, setName] = useState(pilot?.name || "");
   const [role, setRole] = useState(pilot?.role || "");
-  const [agent, setAgent] = useState(pilot?.agent || provider || providers[0]?.id || "");
-  const seat = providers.find((p) => p.id === agent);
-  const [choice, choose] = useState<{ model?: string; effort?: string }>(
-    pilot ? { model: pilot.model, effort: pilot.effort } : { model: agent === provider ? model : undefined },
-  );
+  const available = pilotProviders(providers, machines);
+  const [choice, choose] = useState<{ agent: string; model?: string; effort?: string }>();
+  const selected = choice || pilot || { agent: provider, model, effort: undefined };
+  const seat = available.find(p => p.id === selected.agent)
+    || (pilot && providers.find(p => p.id === pilot.agent)) || available[0];
+  const agent = seat?.id || "";
+  const dm = useQuery(pilot && !(pilot as Data).device ? "dm" : "", { id: pilot?.id });
+  const [folder, bind] = useState<string | null>();
+  const path = folder === undefined ? dm.data?.project : folder;
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
   const handle = pilot?.id || handleOf(name);
-  const steps = ["Name", "Job", "Model"];
+  const steps = ["Name", "Identity", "Model"];
   const last = editing || step === steps.length - 1;
   const ready = [!!name.trim(), true, !!seat][editing ? 0 : step] && (!editing || !!seat);
-  const current = modelOf(seat, choice.model);
+  const current = modelOf(seat, agent === selected.agent ? selected.model : undefined) || modelOf(seat);
   const levels = current?.efforts || [];
-  const level = choice.effort && levels.includes(choice.effort) ? choice.effort : current?.recommended;
+  const level = selected.effort && levels.includes(selected.effort) ? selected.effort : current?.recommended || levels[0];
   const shows = (i: number) => editing || step === i;
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -2234,10 +2245,11 @@ function PilotSheet({
       const saved = await rpc("pilot", {
         id: pilot?.id,
         space: pilot ? undefined : space?.id,
-        draft: { ...(pilot || {}), agent, model: choice.model, effort: choice.effort, name: name.trim(), role: role.trim() },
+        project: folder,
+        draft: { ...(pilot || {}), agent, model: current?.id, effort: level, name: name.trim(), role: role.trim(), mark },
       });
       if (pilot) {
-        const patch = profilePatch(pilot, permission, mark);
+        const patch = profilePatch(pilot, permission);
         if (Object.keys(patch).length) await rpc("pilot_set", { id: pilot.id, pilot: patch });
       }
       form("");
@@ -2296,11 +2308,13 @@ function PilotSheet({
                   ? "People call it @" + handle + " in any channel."
                   : "One word reads best: people call a Pilot by its first word."}
               </small>
+              <PilotLook id={handle || "pilot"} mark={mark} change={customizeMark} />
             </fieldset>
           )}
           {shows(1) && (
             <fieldset className="sheetStep">
               <legend>Give it a job</legend>
+              <small className="muted">Describe its identity, scope and when to ask for help.</small>
               <div className="chips" role="group" aria-label="Role presets">
                 {roles.map((r) => (
                   <button
@@ -2319,30 +2333,24 @@ function PilotSheet({
               </div>
               <textarea
                 autoFocus={!editing}
-                rows={2}
-                maxLength={48}
-                aria-label="Role"
+                rows={editing ? 4 : 6}
+                maxLength={2000}
+                aria-label="Identity and scope"
                 placeholder="Reviews diffs and flags real bugs to fix"
                 value={role}
-                onChange={(e) => setRole(e.target.value.replace(/\n/g, " "))}
+                onChange={(e) => setRole(e.target.value)}
               />
-              <small className="muted roleCount">{role.length} of 48</small>
+              {role.length >= 1800 && <small className="muted roleCount">{role.length} of 2000</small>}
             </fieldset>
           )}
           {shows(2) && (
             <fieldset className="sheetStep">
               <legend>Pick its model</legend>
               <div className="flex items-center gap-2 flex-wrap">
-                <SelectPill
-                  label="Runs on"
-                  value={agent}
-                  options={providers.map((p) => ({ value: p.id, label: p.name }))}
-                  onChange={(id) => {
-                    setAgent(id);
-                    choose({});
-                  }}
-                />
-                <ModelEffort provider={seat} model={choice.model} effort={choice.effort} change={choose} disabled={busy} />
+                {seat ? (
+                  <ModelEffort provider={seat} providers={available} model={current?.id} effort={level}
+                    change={(pick, p) => choose({ ...pick, agent: p.id })} disabled={busy} />
+                ) : <small>Connect a provider on this computer to choose a model.</small>}
               </div>
               {pilot && <>
                 <label className="pilotAccess">Pilot access
@@ -2351,7 +2359,20 @@ function PilotSheet({
                 </label>
                 {permission === "full_autonomy" && permission !== (pilot as Data).permission &&
                   <small>Runs without asking and removes tool limits.</small>}
-                <PilotLook id={pilot.id} mark={mark} change={customizeMark} />
+                {!(pilot as Data).device && (
+                  <div className="pilotFolder">
+                    <span>Working folder</span>
+                    <button type="button" className="pill truncate" title={path || "Active project or home folder"}
+                      onClick={async () => {
+                        const picked = await window.nova.folder(false);
+                        if (picked) bind(picked);
+                      }}>
+                      {path ? path.split(/[\\/]/).pop() || path : "Automatic"}
+                    </button>
+                    {path && <button type="button" onClick={() => bind(null)}>Use automatic</button>}
+                    {dm.error && <small role="alert">{dm.error}</small>}
+                  </div>
+                )}
               </>}
             </fieldset>
           )}
@@ -3202,7 +3223,7 @@ export function Station(props: PageProps) {
     if (!edit) aim({});
   }, [edit, channel?.id, props.pilot?.id]);
   const aimed = {
-    pilot: home.pilots.find((p) => p.id === target.pilot),
+    pilot: home.pilots.find((p) => p.id === (props.rosterTarget || target.pilot)),
     channel: home.channels.find((c) => c.id === target.channel),
   };
   function act(action: string, ref: Target) {
@@ -3508,7 +3529,7 @@ export function Station(props: PageProps) {
                   <Bot id={pilot.id} size={40} />
                   <div className="min-w-0 flex-1">
                     <h1 className="break-words">{pilot.name}</h1>
-                    <p className="break-words">{pilot.role}</p>
+                    <p className="pilotSummary">{pilot.role}</p>
                   </div>
                   <div className="actions">
                     <MessageButton />

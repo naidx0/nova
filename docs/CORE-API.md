@@ -1807,7 +1807,8 @@ and role at the top of its prompt.
 // "routines": [{ "trigger": { "kind": "schedule", "freq": "weekdays", "time": "09:00" },
 //                "watch": ["github:owner/repo"], "may": "suggest",
 //                "budget": { "runs_per_day": 4, "facts_per_run": 12 }, "project": "/src/app", "enabled": true }]
-// Draft (what the form sends): { name, role, color, head, agent, model?, effort?, tools? }. Refused with a sentence: an empty tools list ("tools: an empty list is ambiguous: omit the key for no limit, or name a tool"), an empty name or
+// The desktop Pilot form accepts a multiline role (identity and scope, up to 2000 characters).
+// Draft (what the form sends): { name, role, color, head, agent, model?, effort?, tools?, mark? }. Refused with a sentence: an empty tools list ("tools: an empty list is ambiguous: omit the key for no limit, or name a tool"), an empty name or
 // one over 32 characters, a first word an agent or the viewer answers to (claude, codex, gemini, opencode, cursor, grok, me,
 // auto, everyone, sequence) or another teammate already has, a colour that is not #RRGGBB, an agent Sequence cannot run, a
 // model or effort `providers::delegate_args` refuses.
@@ -1818,8 +1819,8 @@ and role at the top of its prompt.
 | App command | args | returns |
 |---|---|---|
 | `teammates_list` | `{ workspace?: string }` | `Teammate[]`, oldest first; with a workspace, only profiles homed there (profiles without a recorded home are excluded) |
-| `teammate_save` | `{ draft, id?, workspace?: string }` | the saved `Teammate` (no `id`: a new one; routing and routine are kept on an edit); when `workspace` is present it becomes the profile home; `teammates://changed` |
-| `teammate_remove` | `{ id }` | `bool` |
+| `teammate_save` | `{ draft, id?, workspace?: string, project?: string or null }` | the saved `Teammate` (no `id`: a new one; routing and routine are kept on an edit); when `workspace` is present it becomes the profile home. The desktop `pilot` call uses `space` for this field and accepts a validated `draft.mark`. Creation stores one local agent greeting in the DM without a run. A `project` sets the DM working folder on this computer, null clears it, and omission keeps it. Unbound DMs use the active project or the profile home on each turn. Emits `teammates://changed` |
+| `teammate_remove` | `{ id }` | `bool`. Removal is local and needs no connection to the Pilot's computer. Synced profiles log a removal for the next sync. |
 | `teammate_routine_set` | `{ id, routine? }` | the `Teammate`; `null` clears it. Refused: on without a prompt, no interval, event or `at`, an interval under 5 minutes, an unknown event, `at` with an interval, an `at.time` that is not `HH:MM` (24 h), a weekday over 6 |
 | `teammate_ask` | `{ thread_id, teammate, prompt, mode }` | `{ thread_id, task_id }`: the prompt is stored in the chat, then a side thread of it runs the teammate, judged in `mode` (the person's mode for that chat); `thread://spawned` as for `delegate` |
 | `routine_runs` | `{ teammate?, limit? }` | `RoutineRun[]`, newest first |
@@ -1885,7 +1886,7 @@ leaves DM threads out: a DM is reached through its teammate's row.
 
 | App command | args | returns |
 |---|---|---|
-| `teammate_dm` | `{ teammate, project? }` | `{ thread_id, teammate: { id, name, role, color, head } }`. Refused: an unknown teammate ("That teammate is gone."), a device teammate (it answers on its own computer). |
+| `teammate_dm` | `{ teammate, project? }` | `{ thread_id, project: string or null, teammate: { id, name, role, color, head } }`. Refused: an unknown teammate ("That teammate is gone."), a device teammate (it answers on its own computer). |
 
 - **Every turn in a DM is the teammate's own**: `start_turn` reads
   the DM mapping, sets `teammate` to the DM's and judges the run in **Ask** whatever mode was sent, and the turn's

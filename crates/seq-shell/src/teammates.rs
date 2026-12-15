@@ -492,7 +492,12 @@ impl Api {
         draft: Draft,
         id: Option<String>,
         workspace: Option<String>,
+        mark: Option<sequence_core::pilots::Mark>,
+        project: Option<Option<String>>,
     ) -> R<Teammate> {
+        if let Some(folder @ Some(_)) = &project {
+            crate::control::project_dir(folder)?;
+        }
         let t = {
             let s = self.store.lock().unwrap();
             let all = s.teammates().map_err(e)?;
@@ -509,15 +514,35 @@ impl Api {
             if d.routing.is_none() {
                 d.routing = editing.as_ref().and_then(|t| t.routing.clone());
             }
-            let t = tm::validate(&d, editing.as_ref(), &all)?;
-            s.put_teammate(&t).map_err(e)?;
-            if let Some(home) = workspace.as_deref() {
-                s.mem_set_home(
-                    &sequence_core::memlayers::Who::Teammate(t.id.clone()),
-                    Some(home),
-                )
-                .map_err(e)?;
+            let mut t = tm::validate(&d, editing.as_ref(), &all)?;
+            if let Some(mark) = mark {
+                t.pilot.mark = Some(mark);
+                sequence_core::pilots::check(&t.pilot).map_err(|e| e.message)?;
             }
+            s.save_teammate_profile(&t, workspace.as_deref(), || {
+                if editing.is_some() && project.is_none() {
+                    return Ok(());
+                }
+                if t.device.is_some() {
+                    return Err("Choose a local Pilot to set a working folder.".into());
+                }
+                let dm = crate::dm::open(&s, &t, None)?;
+                if let Some(folder) = project {
+                    s.set_thread_project(dm, folder.as_deref()).map_err(e)?;
+                }
+                if editing.is_none() {
+                    let hello = format!("Hi, I'm {}. What would you like to tackle first?", t.name);
+                    s.add_message_by(
+                        dm,
+                        "agent",
+                        "text",
+                        &hello,
+                        Some(&sequence_core::groupchat::mate_member_id(&t.id)),
+                    )
+                    .map_err(e)?;
+                }
+                Ok(())
+            })?;
             t
         };
         changed(self);

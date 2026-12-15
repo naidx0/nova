@@ -507,7 +507,11 @@ pub fn dispatch(
         "pilot" => json!(api.teammate_save(
             from_value(p["draft"].clone()).map_err(e)?,
             s("id").ok(),
-            s("space").ok()
+            s("space").ok(),
+            from_value(p["draft"]["mark"].clone()).map_err(e)?,
+            p.get("project")
+                .map(|v| from_value(v.clone()).map_err(e))
+                .transpose()?
         )?),
         "activity" => {
             use sequence_core::store::PilotOutput;

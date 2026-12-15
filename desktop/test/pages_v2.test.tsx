@@ -464,6 +464,14 @@ test("New Pilot is three short steps with a live card; Edit shows them all", () 
   assert.doesNotMatch(edit, /class="muted count"/);
 });
 
+test("Pilot models come from this computer, excluding unavailable and empty providers", () => {
+  const all = [...providers, { ...providers[0], id: "codex", name: "Codex" }, { ...providers[0], id: "empty", models: [] }];
+  const machines = [{ this: false, providers: [{ id: "claude" }] },
+    { this: true, providers: [{ id: "codex" }, { id: "empty" }] }];
+  assert.deepEqual(pages.pilotProviders(all, machines).map(p => p.id), ["codex"]);
+  assert.deepEqual(pages.pilotProviders(all, []), []);
+});
+
 test("the model menu names each model as the composer does, so two Opus entries stay apart", () => {
   const provider = {
     id: "claude",

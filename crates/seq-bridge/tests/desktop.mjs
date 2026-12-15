@@ -427,7 +427,7 @@ test("a new Pilot greets once, keeps its mark and supports a local folder overri
 
 test("first Pilot message without a project runs in the profile home with the full identity", async (t) => {
   const { call, env } = await session(t);
-  const draft = { name: "Finch", agent: "claude", role: "Review changes" };
+  const draft = { name: "Finch", agent: "claude", role: "Review changes.\n\nExplain each risk and always cite the affected file." };
   const { id } = await call("pilot", { draft });
   const thread = String((await call("dm", { id })).thread_id);
   await call("message", { thread, pilot: id, text: "What can you help with?" });
@@ -437,6 +437,17 @@ test("first Pilot message without a project runs in the profile home with the fu
   assert.equal(resolve(cwd), resolve(env.HOME));
   assert.ok(first(env.FAKE_PROMPT_LOG).text.includes(draft.role));
   assert.equal((await call("dm", { id })).project, null);
+});
+
+test("a Pilot's explicit folder takes priority over the active project", async (t) => {
+  const { call, project, env } = await session(t);
+  const draft = { name: "Finch", agent: "claude" };
+  const { id } = await call("pilot", { draft, project });
+  const thread = String((await call("dm", { id })).thread_id);
+  await call("message", { thread, pilot: id, text: "Review the project", project: env.HOME });
+  for (let i = 0; i < 200 && !existsSync(env.FAKE_PROMPT_LOG); i++) await delay(25);
+  const { cwd } = JSON.parse(readFileSync(env.FAKE_SPAWN_LOG, "utf8").split("\n")[0]);
+  assert.equal(resolve(cwd), resolve(project));
 });
 
 test("Pilot identity keeps its paragraphs through create and edit", async (t) => {

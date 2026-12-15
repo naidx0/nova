@@ -54,7 +54,12 @@ another one: the work shows as a sub-thread under its message, with its replies.
 ![A channel: a person shares a plan, another asks the Lead Pilot to build it, and the Lead starts a sub-thread](images/channel.png#gh-light-mode-only)
 ![A channel: a person shares a plan, another asks the Lead Pilot to build it, and the Lead starts a sub-thread](images/channel-dark.png#gh-dark-mode-only)
 
-Make a new Pilot in **Settings > Pilots > New Pilot**: give it a name, a job, a model and whether it only reads.
+In **Workspace**, choose **New Pilot**. Give it a name, pick its shape and color, and describe its job and limits
+in up to 2,000 characters. Choose a model and effort from the agents on this computer. The greeting is local and
+uses no model calls. You can message the Pilot immediately. It starts in the active project or your home folder.
+Use **Edit > Working folder** to choose a specific folder on this computer or return to **Automatic**.
+Right-click a Pilot and choose **Delete Pilot** to remove it even if its computer is asleep.
+
 **Export team** beside it writes your Pilots, their channels and routines into one `.nova-team.json` file; **Import
 team** reads one, shows every Pilot it brings before anything is written, and brings them in with their routines paused
 and no access of their own (docs/TEAM-FILE.md).

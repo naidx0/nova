@@ -692,6 +692,7 @@ export interface DesktopRpc {
       draft: { name: string; agent: string } & Data;
       id?: string;
       space?: string;
+      project?: string | null;
     },
     Pilot,
   ];

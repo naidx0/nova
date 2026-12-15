@@ -789,6 +789,14 @@ try {
   await click("Workspace");
   await snap("activity");
   await page.locator(".sidebar").getByText("Pico", { exact: true }).waitFor();
+  // Deletion must work even for a Pilot that cannot open a DM on this computer.
+  const ember = page.locator(".pilotLink").getByText("Ember", { exact: true });
+  await ember.click({ button: "right" });
+  await btn("Delete Pilot");
+  await page.getByText(/Delete Ember\?/).waitFor();
+  assert.equal(await page.locator(".profile").count(), 0, "Delete never opens a DM");
+  await page.locator(".dialog .danger").click();
+  await ember.waitFor({ state: "detached" });
   await page.locator(".sidebar").getByText("Pico", { exact: true }).click();
   await page.locator(".profile").waitFor();
   assert.equal(

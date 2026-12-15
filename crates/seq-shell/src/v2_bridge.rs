@@ -1412,13 +1412,17 @@ impl Api {
                 .trim()
                 .parse::<i64>()
                 .map_err(|_| format!("invalid thread id: {raw_id}"))?;
-            let (thread, owner) = {
+            let (thread, owner, pilot_dm) = {
                 let s = self.store.lock().map_err(crate::e)?;
                 let thread = s
                     .thread(tid)
                     .map_err(crate::e)?
                     .ok_or_else(|| format!("thread {tid} not found"))?;
-                (thread, s.thread_owner(tid)?)
+                let pilot_dm = project.is_none()
+                    && thread.project.is_none()
+                    && (s.dm_teammate(tid).map_err(crate::e)?.is_some()
+                        || s.thread_teammate(tid).is_some());
+                (thread, s.thread_owner(tid)?, pilot_dm)
             };
             let agent = req.provider.unwrap_or_else(|| {
                 resolve_agent_for_model(&reg, model.as_deref().unwrap_or(""), Some(&thread.agent))
@@ -1490,7 +1494,7 @@ impl Api {
                 return Ok(tid.to_string());
             }
             let resolved_project = project.or(thread.project);
-            if live_app.is_some() && resolved_project.is_none() {
+            if live_app.is_some() && resolved_project.is_none() && !pilot_dm {
                 return Err(crate::turn::NO_PROJECT.into());
             }
             if let Some(m) = &picked_mode {

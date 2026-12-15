@@ -457,7 +457,7 @@ pub fn export(t: &Teammate) -> Result<String, String> {
             "seq-approval",
             t.approval.and_then(|m| word(serde_json::json!(m))),
         ),
-        ("seq-role", Some(t.role.clone())),
+        ("seq-role", Some(one(&t.role))),
         (
             "seq-permission",
             t.pilot.permission.and_then(|p| word(serde_json::json!(p))),
@@ -509,7 +509,7 @@ fn check_sandbox_and_cap(sandbox: &Option<String>, cap: Option<f64>) -> Result<(
     Ok(())
 }
 
-pub(crate) fn check(c: &Pilot) -> Result<(), ApiError> {
+pub fn check(c: &Pilot) -> Result<(), ApiError> {
     if let Some(m) = &c.mark {
         if !MARK_FAMILIES.contains(&m.family.as_str()) {
             return Err(ApiError::invalid(format!(

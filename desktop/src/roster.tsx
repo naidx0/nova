@@ -3,7 +3,7 @@ import { Hash, ChevronDown } from "./icons";
 import { label, rpc, type Data, type Model, type Pilot, type Provider } from "./api";
 import { Item, Menu, under, type Point } from "./menu";
 import { loop } from "./motion";
-import { Effort } from "./main";
+import { Effort, ModelPicker } from "./main";
 import bots from "./bots.json";
 import "./pages_v2.css";
 // What the app shell draws before any page opens: page names, faces and a Pilot's model menu.
@@ -17,8 +17,7 @@ export const pages = [
   ...customize,
 ];
 
-// Role presets for a new Pilot: a name, the job in at most 48 characters (the
-// store's limit) and the channel seat it fits.
+// Presets keep the job short enough to fit on a card.
 export const roles: { name: string; seat: string; role: string }[] = bots.roles;
 
 // A Pilot's id is the first word of its name, lower case (the store's handle),
@@ -224,10 +223,12 @@ export function profilePatch(pilot: Data, permission: string, mark?: Data) {
   return patch;
 }
 
+const colours = ["Blue", "Green", "Orange", "Amber", "Rose", "Cyan", "Moss", "Slate", "Navy", "Jade"];
+
 function appearance(id: string, mark?: Data) {
   const n = seed(id);
   const shape = bots.shapes.find((s) => s.id === mark?.bot?.preset) || bots.shapes[n % bots.shapes.length];
-  return { shape, colour: (mark?.colour ?? (n >>> 4)) % 3 };
+  return { shape, colour: mark?.colour == null ? (n >>> 4) % 3 : mark.colour % colours.length };
 }
 
 export function PilotLook({ id, mark, change }: { id: string; mark?: Data; change: (mark: Data) => void }) {
@@ -236,6 +237,7 @@ export function PilotLook({ id, mark, change }: { id: string; mark?: Data; chang
   return (
     <div className="pilotLook">
       <div role="group" aria-label="Pilot shape">
+        <small>Shape</small>
         {bots.shapes.map((s) => {
           const next = { ...base, bot: { preset: s.id } };
           return <button key={s.id} type="button" aria-label={label(s.id)} title={label(s.id)}
@@ -245,7 +247,8 @@ export function PilotLook({ id, mark, change }: { id: string; mark?: Data; chang
         })}
       </div>
       <div role="group" aria-label="Pilot color">
-        {["Blue", "Green", "Orange"].map((name, i) => (
+        <small>Color</small>
+        {colours.map((name, i) => (
           <button key={i} type="button" aria-label={name + " color"} aria-pressed={colour === i}
             onClick={() => change({ ...base, colour: i })}>
             <i className={"bot color" + i} />
@@ -428,15 +431,17 @@ export function modelOf(provider: Provider | undefined, id?: string) {
 // One pill for a Pilot's model and effort, in its details and its editor.
 export function ModelEffort({
   provider,
+  providers,
   model,
   effort,
   change,
   disabled,
 }: {
   provider?: Provider;
+  providers?: Provider[];
   model?: string;
   effort?: string;
-  change: (choice: { model: string; effort?: string }) => void;
+  change: (choice: { model: string; effort?: string }, provider: Provider) => void;
   disabled?: boolean;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -460,7 +465,13 @@ export function ModelEffort({
         {level && <span className="meLevel">{effortName(levels, level)}</span>}
         <ChevronDown className="muted size-3!" />
       </button>
-      {at && provider && (
+      {at && provider && (providers && current ? (
+        <ModelPicker
+          provider={provider} providers={providers} model={current} effort={level || ""}
+          at={at} close={() => show(undefined)}
+          selectModel={(p, m, e) => change(modelChoice(m, e), p)}
+        />
+      ) : (
         <ModelEffortMenu
           provider={provider}
           model={current}
@@ -469,11 +480,11 @@ export function ModelEffort({
           className="modelEffortMenu"
           close={() => show(undefined)}
           change={(choice, done) => {
-            change(choice);
+            change(choice, provider);
             if (done) show(undefined);
           }}
         />
-      )}
+      ))}
     </>
   );
 }
