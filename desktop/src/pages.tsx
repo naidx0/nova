@@ -64,7 +64,7 @@ import {
   type MemorySnapshot,
   type RemoteJob,
 } from "./api";
-import { shortCount } from "./message";
+import { notify, shortCount, toastTime } from "./message";
 import {
   Bot,
   ChannelTile,
@@ -1430,6 +1430,60 @@ export function WhoHasAccess({
   );
 }
 
+// A service an agent brings (Gmail, Drive, Calendar, Slack): Nova saves which agent it comes through and opens that
+// agent's connectors, where the person adds it. With no agent, an MCP server of their own is the way.
+type Through = { agent: string; url: string };
+export function throughButton({ loading, current, through }: { loading: boolean; current?: string; through?: Through }) {
+  if (through) return { label: "Done", disabled: false };
+  if (loading) return { label: "Finding your agents…", disabled: true };
+  return current ? { label: "Continue with " + label(current), disabled: false } : { label: "Continue", disabled: true };
+}
+export function ThroughAgent({ name, providers, loading, failed, current, pick, through, instead }: {
+  name: string;
+  providers: string[];
+  loading: boolean;
+  failed: boolean;
+  current?: string;
+  pick: (agent: string) => void;
+  through?: Through;
+  instead: () => void;
+}) {
+  if (through) {
+    const agent = label(through.agent);
+    return (
+      <>
+        <p className="my-3">
+          Add {name} in {agent}’s connectors, on the page that just opened. It shows here as connected once {agent} has
+          it.
+        </p>
+        <button type="button" className="pill justify-self-start" onClick={() => window.nova.openExternal(through.url)}>
+          Open {agent}’s connectors
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="my-3">
+        {name} reaches your Pilots through an agent you already use. Pick it, then add {name} in its connectors.
+      </p>
+      {providers.length > 0 && (
+        <div className="line">
+          Provider
+          <SelectPill label="Provider" value={current || ""}
+            options={providers.map((value) => ({ value, label: label(value) }))} onChange={pick} />
+        </div>
+      )}
+      {!loading && !providers.length && (
+        <p>{failed ? "Couldn’t list your agents." : "Install Claude Code, Codex or Antigravity to bring " + name + "."}</p>
+      )}
+      <button type="button" className="justify-self-start" onClick={instead}>
+        Set up an MCP server instead
+      </button>
+    </>
+  );
+}
+
 function Connectors({
   tools,
   pilots,
@@ -1445,6 +1499,7 @@ function Connectors({
   const [transport, change] = useState("HTTP");
   const [agent, pick] = useState("");
   const [signing, sign] = useState("");
+  const [through, went] = useState<Through>();
   const credential = useRef<HTMLInputElement>(null);
   const known = row?.known;
   const via = ["gmail", "drive", "calendar", "slack"].includes(known?.id);
@@ -1469,6 +1524,7 @@ function Connectors({
     select(item);
     change(item?.name ? "HTTP" : "Command");
     pick("");
+    went(undefined);
     report("");
   }
   useEffect(() => {
@@ -1506,7 +1562,11 @@ function Connectors({
           secrets: [],
         });
       } else if (via) {
-        await call("tools_through_pick", { service: known.id, agent: current });
+        if (through) return select(undefined);
+        const { url } = await call("tools_through_pick", { service: known.id, agent: current });
+        went({ agent: current, url });
+        void window.nova.openExternal(url);
+        return;
       } else if (row?.connector && known.auth !== "token" && !credential.current?.value) {
         sign(row.connector);
         await rpc("connector_sign_in", { id: row.connector });
@@ -1521,6 +1581,8 @@ function Connectors({
         }
       }
       select(undefined);
+      const done = known ? known.name + " connected" : "Added " + data.name;
+      notify((toast) => toast.success(done, { duration: toastTime(done) }));
     } catch {
       report(
         !known
@@ -1746,28 +1808,9 @@ function Connectors({
                 )}
               </>
             ) : via ? (
-              <>
-                <p className="my-3">
-                  Connect {known.name} in your provider’s settings, then choose
-                  which provider Nova should try first.
-                </p>
-                <div className="line">
-                  Provider
-                  <SelectPill
-                    label="Provider"
-                    value={current || ""}
-                    options={providers.map((value) => ({
-                      value,
-                      label: label(value),
-                    }))}
-                    onChange={pick}
-                  />
-                </div>
-                {agents.data && !providers.length && (
-                  <p>Install a supported agent to use this service.</p>
-                )}
-                {agents.error && <p>Couldn’t load providers.</p>}
-              </>
+              <ThroughAgent name={known.name} providers={providers} loading={!agents.data && !agents.error}
+                failed={!!agents.error} current={current} pick={pick} through={through}
+                instead={() => setup({ name: known.name })} />
             ) : known.auth === "token" ? (
               <>
                 <label>
@@ -1798,15 +1841,16 @@ function Connectors({
               </p>
             )}
             <div className="flex items-center gap-3 mt-6">
-              <button className="primary" disabled={busy || (via && !current)}>
-                {busy
-                  ? "Working…"
-                  : via
-                    ? "Save provider"
-                    : known
-                      ? "Connect"
-                      : "Add server"}
-              </button>
+              {(() => {
+                const next = via
+                  ? throughButton({ loading: !agents.data && !agents.error, current, through })
+                  : { label: known ? "Connect" : "Add server", disabled: false };
+                return (
+                  <button className="primary" disabled={busy || next.disabled}>
+                    {busy ? "Working…" : next.label}
+                  </button>
+                );
+              })()}
               {signing && (
                 <button
                   type="button"

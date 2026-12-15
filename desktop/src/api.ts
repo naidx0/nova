@@ -1184,7 +1184,7 @@ export interface DesktopRpc {
   tools_agents: [NoArgs, Array<string>];
   tools_remove: [{ id: string }, boolean];
   tools_through: [NoArgs, [string, string][]];
-  tools_through_pick: [{ service: string; agent: string }, null];
+  tools_through_pick: [{ service: string; agent: string }, { url: string }];
   tools_through_remove: [
     { service: string; agent: string },
     { removed: boolean; url?: string },

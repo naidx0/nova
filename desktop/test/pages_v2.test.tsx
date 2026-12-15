@@ -718,3 +718,31 @@ test("a Capability Card names its transport rung and refreshes from the linked c
   </fleet.ConnectContext.Provider>);
   for (const word of ["Refresh card", "Remote jobs", "Sent to Build host"]) assert.ok(html.includes(word), word);
 });
+
+test("a service an agent brings never stalls at the agent picker: pick one, finish in its connectors, or add a server", () => {
+  const url = "https://claude.ai/settings/connectors";
+  // The primary button always says what happens next, and is live whenever there is a next step.
+  assert.deepEqual(pages.throughButton({ loading: true }), { label: "Finding your agents…", disabled: true });
+  assert.deepEqual(pages.throughButton({ loading: false, current: "claude" }), { label: "Continue with Claude", disabled: false });
+  assert.deepEqual(pages.throughButton({ loading: false }), { label: "Continue", disabled: true });
+  assert.deepEqual(pages.throughButton({ loading: false, through: { agent: "claude", url } }), { label: "Done", disabled: false });
+  const draw = (props: Partial<React.ComponentProps<typeof pages.ThroughAgent>>) =>
+    renderToStaticMarkup(<pages.ThroughAgent name="Gmail" providers={["claude", "codex"]} loading={false} failed={false}
+      current="claude" pick={() => {}} instead={() => {}} {...props} />);
+  const pick = draw({});
+  assert.match(pick, /Gmail reaches your Pilots through an agent you already use/);
+  assert.match(pick, /aria-label="Provider"/);
+  assert.match(pick, />Set up an MCP server instead</, "a way forward that needs no agent");
+  // No agent on this computer, or none could be listed: the server route stays.
+  for (const props of [{ providers: [] }, { providers: [], failed: true }]) {
+    const none = draw(props);
+    assert.doesNotMatch(none, /aria-label="Provider"/);
+    assert.match(none, /Install Claude Code, Codex or Antigravity|Couldn’t list your agents/);
+    assert.match(none, />Set up an MCP server instead</);
+  }
+  // After the pick: finish in the agent's own connectors, which reopen from here.
+  const finish = draw({ through: { agent: "claude", url } });
+  assert.match(finish, /Add Gmail in Claude’s connectors/);
+  assert.match(finish, />Open Claude’s connectors</);
+  assert.doesNotMatch(finish, /aria-label="Provider"/);
+});

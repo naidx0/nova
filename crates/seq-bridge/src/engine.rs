@@ -725,8 +725,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "tools_remove" => json!(api.tools_remove(get(p, "id")?)?),
         "tools_through" => json!(block_on(api.tools_through())),
         "tools_through_pick" => {
-            api.tools_through_pick(get(p, "service")?, get(p, "agent")?)?;
-            Value::Null
+            json!({"url": api.tools_through_pick(get(p, "service")?, get(p, "agent")?)?})
         }
         "tools_through_remove" => {
             use seq_shell::through_agents::Removal;
