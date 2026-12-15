@@ -1065,13 +1065,35 @@ test('Control opens a navigable overview and Pilot research reaches a coding thr
     }
     assert.equal(await page.locator('#workspace .jobs, #brief .pilot-face, #threads .jobs .pilot-face').count(), 0);
     assert.match(await page.locator('#research').innerText(), /landing.md/);
-    await page.locator('#research a[href="#brief"]').click();
+    await page.locator('#research .thread-ticket').click();
+    assert.equal(new URL(page.url()).hash, '#brief');
     assert.match(await page.locator('#brief .window').innerText(), /landing.md/);
     assert.match(await page.locator('#parallax').innerText(), /Git/);
     await page.getByRole('button', { name: 'Source', exact: true }).click();
     assert.match(await page.locator('#brief pre').innerText(), /reward/);
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
     assert.ok(await page.locator('#brief video').isVisible());
+  } finally { await close(); }
+});
+
+test('the Pilot points at Task and the brief opens in a running coding thread', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    const task = page.locator('#research').getByRole('link', { name: 'Task', exact: true });
+    assert.equal(await task.count(), 1);
+    await task.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.waitForFunction(() => document.querySelector('#research figure').dataset.step === '3');
+    await page.waitForFunction(() => {
+      const pointer = document.querySelector('.task-pointer').getBoundingClientRect();
+      const target = document.querySelector('#research .composer a').getBoundingClientRect();
+      return pointer.left > target.left && pointer.left < target.right &&
+        pointer.top > target.top && pointer.top < target.bottom && Number(getComputedStyle(document.querySelector('.task-pointer')).opacity) > .7;
+    }, null, { timeout: 1800 });
+    await task.click();
+    assert.equal(new URL(page.url()).hash, '#brief');
+    await page.waitForFunction(() => document.querySelector('.coding .reply').dataset.visible === 'false');
+    await page.waitForFunction(() => document.querySelector('.coding .reply').dataset.visible === 'true', null, { timeout: 5000 });
+    assert.match(await page.locator('.coding .reply').innerText(), /40 cm/);
   } finally { await close(); }
 });
 

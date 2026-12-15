@@ -75,7 +75,7 @@ export function Signature({ mode, moving }: { mode: string; moving: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current!;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
     const style = getComputedStyle(canvas);
     const color = style.getPropertyValue(mode === 'dark' ? '--paper' : '--ink');

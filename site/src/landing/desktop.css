@@ -778,19 +778,21 @@
   mask-image: linear-gradient(to bottom, black calc(100% - 75px), transparent);
 }
 .conversation .window-bar { background: var(--ground); padding-block: 16px; gap: 10px; }
+.conversation .window-bar > .pilot-face { color: var(--link); }
 .conversation .window-bar > span { margin-left: auto; font-size: .88em; padding: 5px 9px; background: var(--wash); border-radius: 6px; }
 .conversation .bubble { max-width: 84%; }
 .conversation .sender { color: var(--text2); }
 .conversation .bubble a, .wide .narration a { color: var(--link); display: inline; }
 .conversation .bubble a:hover, .wide .narration a:hover { text-decoration: underline; }
 .conversation mark { background: none; color: var(--text); text-decoration: underline; text-decoration-color: var(--link); text-underline-offset: 3px; }
-.composer div, .composer div > span, .lookup, .research-doc strong, .attachment, .files div, .branch, .revision-head {
+.composer div, .composer div > a, .lookup, .research-doc strong, .attachment, .files div, .branch, .revision-head {
   display: flex;
   align-items: center;
   gap: .55em;
 }
 .composer div { margin-top: 1em; }
-.composer div > span { color: var(--text2); gap: 4px; }
+.composer div > a { position: relative; color: var(--text2); padding: 4px 7px; border-radius: 5px; }
+.composer div > a:is(:hover, :focus-visible) { color: var(--link); background: var(--wash); }
 .composer small { margin-left: auto; font-size: .94em; color: var(--text); }
 .composer small span { color: var(--text2); }
 .composer div > svg:last-child { width: 1.85em; height: 1.85em; padding: .35em; background: var(--wash); border-radius: 50%; }
@@ -822,7 +824,7 @@
 .thread-ticket svg { flex: none; color: var(--link); font-size: 1.24em; }
 .thread-ticket svg:nth-of-type(2) { margin-left: auto; }
 .thread-ticket:hover span { text-decoration: underline; }
-.task-pointer { position: absolute; bottom: 66px; left: 23%; font-size: 28px; opacity: 0; color: var(--text); filter: drop-shadow(0 2px 3px var(--ground)); }
+.task-pointer { position: absolute; top: 52%; left: 56%; pointer-events: none; font-size: 28px; opacity: 0; color: var(--text); filter: drop-shadow(0 2px 3px var(--ground)); }
 .coding { display: grid; grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); font-size: clamp(14px, 1.16vw, 18px); }
 .coding-chat { display: flex; flex-direction: column; border-right: 1px solid var(--hair); }
 .coding-chat .composer { margin-top: auto; margin-bottom: 0; }
@@ -860,8 +862,8 @@
   .desktop[data-moving="true"] #control-panel:not([hidden]) { animation: arrive 380ms var(--ease); }
   .research[data-playing="true"][data-step="3"] .task-pointer { animation: task-tap 1100ms var(--ease); }
   .research[data-playing="true"][data-step="4"] .thread-ticket { animation: task-move 680ms var(--ease) both; }
-  .research[data-step="3"] .composer div > span { color: var(--link); }
-  @keyframes task-tap { from { translate: 120px -85px; } 30%, 82% { opacity: 1; } 62% { scale: .75; } }
+  .research[data-step="3"] .composer div > a { color: var(--link); }
+  @keyframes task-tap { from { translate: 120px -85px; } 30%, 85% { opacity: 1; } 50%, to { translate: 0 0; } 62% { scale: .75; } }
   @keyframes task-move { from { opacity: .1; transform: translate(4%, -120%) scale(.84); } }
 }
 @media (max-width: 900px) {
