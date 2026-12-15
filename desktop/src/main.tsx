@@ -499,6 +499,12 @@ export function effortTone(level: string, levels: string[]) {
   const last = levels.length - 1;
   return toneOf[level] ?? effortTones[last > 0 ? Math.round((3 * Math.max(0, levels.indexOf(level))) / last) : 0];
 }
+// Where a press at `x` falls on an effort track (`left`, `width`) of `n` stops, as a fractional stop: the knob's centre
+// rests half a knob (theme.css --knob-size) in from each end, so the stops are read from there.
+export function effortStop(x: number, left: number, width: number, knob: number, n: number) {
+  const edge = knob / 2;
+  return Math.min(1, Math.max(0, (x - left - edge) / (width - 2 * edge))) * (n - 1);
+}
 // Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
 // Each stop is a radio, so the level is said and picked the same way a row of buttons was.
 export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
@@ -507,11 +513,9 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
   const [drag, move] = useState<number>();
   const shown = drag ?? at;
   const near = Math.round(shown);
-  // The knob's centre rests half a knob in from each end of the track (theme.css), so a stop is read from there.
   const stop = (el: HTMLElement, x: number) => {
     const r = el.getBoundingClientRect();
-    const edge = (el.querySelector<HTMLElement>(".knob")?.offsetWidth ?? 0) / 2;
-    return Math.min(1, Math.max(0, (x - r.left - edge) / (r.width - 2 * edge))) * (levels.length - 1);
+    return effortStop(x, r.left, r.width, parseFloat(getComputedStyle(el).getPropertyValue("--knob-size")) || 0, levels.length);
   };
   return (
     <div

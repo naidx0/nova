@@ -2697,7 +2697,7 @@ kbd {
 }
 /* A pill track 28px tall with a round 34px knob that stands proud of it above and below, crisp ringed and lifted.
    The knob's centre rests half a knob (--edge) in from each end, so the fill always ends under the knob and the
-   stops sit at the knob's resting centres (Effort in main.tsx reads the knob's width for the same edge). */
+   stops sit at the knob's resting centres (effortStop in main.tsx reads --knob-size for the same edge). */
 .effortTrack {
   --knob-size: 34px;
   --edge: calc(var(--knob-size) / 2);

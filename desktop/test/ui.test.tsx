@@ -367,6 +367,12 @@ test("the effort slider glides on the compositor in its level's colour, under a 
   assert.equal(app.effortTone("turbo", ["calm", "turbo"]), "max");
   const slider = renderToStaticMarkup(<app.Effort levels={levels} value="high" pick={none} />);
   assert.match(slider, /<span class="fill" aria-hidden="true"><i><\/i><\/span>/);
+  // A press reads its stop from where the knob's centre rests, half a knob in from each end of a 300px track.
+  const knob = px(rule(".effortTrack"), "--knob-size");
+  const centre = (i: number) => knob / 2 + ((300 - knob) * i) / (levels.length - 1);
+  assert.deepEqual(levels.map((_, i) => Math.round(app.effortStop(20 + centre(i), 20, 300, knob, levels.length))), [0, 1, 2, 3, 4]);
+  assert.equal(app.effortStop(0, 20, 300, knob, 5), 0);
+  assert.equal(app.effortStop(999, 20, 300, knob, 5), 4);
   assert.match(css, /\n  --settle: cubic-bezier\(0\.22, 1, 0\.36, 1\);/);
   for (const selector of [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::after"]) {
     const block = rule(selector);
