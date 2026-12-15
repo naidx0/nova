@@ -46,7 +46,7 @@ export function Desktop() {
           <OrbitalField mode={mode} moving={moving} />
           <div className="pitch">
             <h1>One workspace.<br />Every agent.</h1>
-            <p>Start a project on your laptop. Put your agents to work on a remote machine and review every change in Nova.</p>
+            <p>Nova brings your team, coding agents and tools into one workspace. Plan in chat, run tasks across machines and review every change.</p>
             <div className="actions">
               <a className="action primary" href="/install"><DownloadSimple size={18} />Download Nova</a>
               <a className="action" href="#project">See it in action<ArrowDown size={16} /></a>
@@ -63,15 +63,30 @@ export function Desktop() {
         </section>
         <Motion.Provider value={moving}><Walkthrough /></Motion.Provider>
         <section className="closing">
-          <h2>What will you build?</h2>
+          <h2>Start building with Nova.</h2>
           <a className="action primary" href="/install"><DownloadSimple size={18} />Download Nova</a>
         </section>
       </main>
       <footer>
-        <Logo />
-        <a href="/join">Join with an invite</a>
-        <a href="/install">Install</a>
-        <a href={repo}>GitHub <ArrowUpRight size={16} /></a>
+        <OrbitalField mode={mode} moving={moving} footer />
+        <a href="#top" className="signature" aria-label="Nova, back to top">nova</a>
+        <div className="index">
+          <div>
+            <strong>Workspace</strong>
+            <a href="#workspace">Team chat</a>
+            <a href="#threads">Pilots and threads</a>
+            <a href="#brain-v2">Project memory</a>
+            <a href="#parallax">Parallax</a>
+            <a href="#connect">Nova Connect</a>
+          </div>
+          <div>
+            <strong>Get started</strong>
+            <a href="/install">Install Nova</a>
+            <a href="/join">Join a team</a>
+            <a href="#project">Project Kite</a>
+            <a href={repo}>GitHub <ArrowUpRight size={14} /></a>
+          </div>
+        </div>
       </footer>
     </div>
   );

@@ -1,16 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
-// A Fibonacci lattice keeps the background stipple even at the poles.
-const samples = 6800;
-const surface = Array.from({ length: samples }, (_, i) => {
-  const y = (i + .5) * 2 / samples - 1;
-  const ring = Math.sqrt(1 - y * y);
-  const angle = i * Math.PI * (3 - Math.sqrt(5));
-  return { x: ring * Math.cos(angle), y, z: ring * Math.sin(angle), ink: 0 };
-});
-
-// Project the header artwork onto the front hemisphere. Each sample stays
-// attached to that point on the globe throughout the rotation.
+// Sample the same artwork as the header. The blades hold their orientation
+// while a wave travels around the edge and briefly catches each one.
 function wrapLogo(image: HTMLImageElement) {
   const mask = document.createElement('canvas');
   const side = 130;
@@ -18,29 +9,30 @@ function wrapLogo(image: HTMLImageElement) {
   const ctx = mask.getContext('2d')!;
   ctx.drawImage(image, 0, 0, side, side);
   const pixels = ctx.getImageData(0, 0, side, side).data;
-  const dots = surface.slice();
+  const dots = [];
   for (let row = 0; row < side; row++) {
     for (let col = 0; col < side; col++) {
       const ink = pixels[(row * side + col) * 4 + 3] / 255;
       if (!ink) continue;
       const x = ((col + .5) / side - .5) * 1.9;
       const y = ((row + .5) / side - .5) * 1.9;
-      dots.push({ x, y, z: Math.sqrt(1 - x * x - y * y), ink });
+      dots.push({ x, y, angle: Math.atan2(y, x), ink });
     }
   }
   return dots;
 }
 
-export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }) {
+export function OrbitalField({ moving, mode, footer = false }: { moving: boolean; mode: string; footer?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const elapsed = useRef(0);
-  const [dots, setDots] = useState(surface);
+  const [dots, setDots] = useState<ReturnType<typeof wrapLogo>>([]);
   useEffect(() => {
+    if (footer) return;
     const image = new Image();
     image.onload = () => setDots(wrapLogo(image));
     image.src = '/desktop/orbital-aperture.svg';
     return () => { image.onload = null; };
-  }, []);
+  }, [footer]);
 
   useEffect(() => {
     const canvas = ref.current!;
@@ -61,7 +53,7 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
       const t = elapsed.current;
       const { width, height } = canvas;
       if (!height || !width) return;
-      const unit = height / 700;
+      const unit = height / (footer ? 420 : 700);
       const stacked = canvas.clientWidth <= 800;
       const radius = min(width * (stacked ? .37 : .176), height * .38);
       const cx = width * (stacked ? .5 : .74);
@@ -69,48 +61,51 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = color;
 
-      // Let the ribbon pass behind the sphere and taper at both ends.
-      const count = round(width / unit / 5);
-      for (let i = 0; i < count; i++) {
-        const u = i / count;
-        const a = u * 2 * PI;
-        const bend = sin(a * 1.25 + t * .32);
-        const y = height * (.58 + .15 * cos(a * .9 - .13 * t) + .06 * bend);
-        const twist = a * 1.32 + .145 * t;
-        const dx = 63 * cos(twist) * unit;
-        const dy = (106 + 63 * bend) * sin(twist) * unit;
-        const fade = min(1, 6 * u, 6 * (1 - u)) * min(1, .04 + Math.abs(width * u - cx) / radius);
-        for (let j = -25; j <= 25; j++) {
-          const v = j / 25;
-          const bright = .5 + .5 * cos(v * 5 + a - t * .32);
-          const side = (1 + bright) * unit;
-          ctx.globalAlpha = (.09 + .39 * bright) * (1 - v * v) * fade;
-          ctx.fillRect(round(width * u + dx * v), round(y + dy * v + 47 * unit * v * v * bend), side, side);
+      if (footer) {
+        ctx.font = (9 * unit) + 'px ' + style.getPropertyValue('--mono');
+        const columns = Math.ceil(width / (8 * unit));
+        for (let col = 0; col < columns; col++) {
+          const u = col / columns;
+          const a = u * PI * 2 - t * .18;
+          for (let row = 0; row < 27; row++) {
+            const v = row / 26;
+            const crest = sin(a + v * 2.5) * .14 + cos(a * 2 - v + t * .24) * .09;
+            const y = height * (.48 + crest + v * .68);
+            const light = .5 + .5 * sin(a * 2 + v * 9 - .36 * t);
+            ctx.globalAlpha = (.06 + .28 * light) * sin(v * PI) * (1 - u * .85);
+            ctx.fillText(' .:+=#'[round(light * 5)], col * 8 * unit, y);
+          }
         }
+        return;
       }
 
-      // A slightly tilted spin axis keeps the mark readable as it rolls
-      // over the surface. Both layers share the same rigid rotation.
-      const turn = t * PI / 14;
-      const c = cos(turn), s = sin(turn);
-      const tilt = .16;
-      const a = cos(tilt), b = sin(tilt);
-      const size = max(1, radius / 104);
+      // A twisted ribbon of samples orbits the fixed aperture.
+      const rows = 32;
+      for (let i = 0; i < 390; i++) {
+        const angle = i * (PI * 2 / 390) + t * .065;
+        const wave = 3 * angle - .58 * t;
+        const twist = 2 * angle + .33 * t;
+        const dx = cos(angle), dy = sin(angle);
+        const bend = .14 * cos(wave);
+        for (let row = -rows; row <= rows; row += 2) {
+          const v = row / rows;
+          const r = 1.12 + bend + .26 * v * sin(twist) + .06 * v * v;
+          const x = cx + radius * (r * dx - .15 * v * dy * cos(twist));
+          const y = cy + radius * (r * dy + .15 * v * dx * cos(twist));
+          const light = .5 + .5 * cos(wave - v * 3);
+          const edge = min(1, (r - .88) * 6);
+          const side = max(1, radius / 115) * (.7 + .52 * light);
+          ctx.globalAlpha = max(0, edge) * (.1 + .62 * light) * (1 - v * v)
+            * max(0, min(1, y / (unit * 55), (height - y) / (unit * 55)));
+          ctx.fillRect(x, y, side, side);
+        }
+      }
+      const size = max(1, radius / 85);
       for (const p of dots) {
-        const localX = a * p.x - b * p.z;
-        const localZ = b * p.x + a * p.z;
-        const spunX = localX * c - p.y * s;
-        const x = a * spunX + b * localZ;
-        const y = localX * s + p.y * c;
-        const depth = a * localZ - b * spunX;
-        if (depth <= 0) continue;
-        const light = max(0, -.45 * x - .68 * y + .55 * depth);
-        const rim = (1 - depth) ** 3;
-        const scale = size * (p.ink ? 1.21 : .86 + .2 * light);
-        ctx.globalAlpha = p.ink
-          ? p.ink * (.84 + .16 * light)
-          : .12 + .33 * light + .19 * rim;
-        ctx.fillRect(cx + radius * x - scale / 2, cy + radius * y - scale / 2, scale, scale);
+        const pulse = .5 + .5 * cos(3 * p.angle - .58 * t);
+        const side = size * (.96 + .13 * pulse);
+        ctx.globalAlpha = p.ink * (.82 + .18 * pulse);
+        ctx.fillRect(cx + radius * p.x - side / 2, cy + radius * p.y - side / 2, side, side);
       }
     }
     function resize() {
@@ -133,6 +128,6 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
       visibility.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [moving, mode, dots]);
-  return <canvas className="aperture" ref={ref} aria-hidden="true" />;
+  }, [moving, mode, dots, footer]);
+  return <canvas className={footer ? "foot-field" : "aperture"} ref={ref} aria-hidden="true" />;
 }

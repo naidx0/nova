@@ -1007,8 +1007,20 @@ test('the desktop landing tells the story in a live workspace and switches theme
     const chat = page.locator('#workspace figure');
     assert.match(await chat.evaluate(el => getComputedStyle(el).backgroundImage), /radial-gradient/);
     assert.deepEqual(await chat.locator('[data-speaker]').evaluateAll(rows => rows.map(r => r.dataset.speaker)),
-      ['You', 'Atlas', 'Maya Chen', 'You']);
+      ['You', 'Atlas', 'Maya Chen', 'Iris', 'Atlas']);
     assert.match(await chat.innerText(), /0.2 m\/s/);
+    assert.match(await page.locator('#project').innerText(), /reinforcement learning/i);
+    assert.ok(await page.locator('#workspace').evaluate(el => !!(el.compareDocumentPosition(document.querySelector('#brief')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    assert.equal(await chat.locator('.sender .pilot-face').count(), 3);
+    assert.match(await page.locator('#brief .window').innerText(), /Astra/);
+    assert.equal(await page.locator('#threads .window .jobs button').count(), 3);
+    assert.match(await page.locator('#threads .window').innerText(), /Iris/);
+    for (const job of await page.locator('#threads .jobs button').all()) {
+      await job.click();
+      assert.equal(await job.getAttribute('aria-pressed'), 'true');
+      assert.ok((await page.locator('#threads .window-bar').innerText()).includes(await job.locator('b').innerText()));
+    }
+    assert.ok(await page.locator('footer a[href^="#"]').count() >= 5);
     assert.deepEqual(await page.locator('#threads li b').allTextContents(), ['Replay flight 42', 'Patch the reward', 'Verify 100 flights']);
     assert.equal(await page.locator('#patch .landings i').count(), 100);
     assert.equal(await page.locator('#patch .landings [data-landed="true"]').count(), 94);
@@ -1026,6 +1038,29 @@ test('the desktop landing tells the story in a live workspace and switches theme
   }
 });
 
+test('inline definitions align their icons and text with the surrounding line', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({width, height: 800});
+      const offsets = await page.locator('.term button').evaluateAll(buttons => buttons.map(button => {
+        const center = rect => rect.top + rect.height / 2;
+        const marker = document.createElement('span');
+        marker.style.cssText = 'display:inline-block;width:0;vertical-align:baseline';
+        button.parentElement.after(marker);
+        const line = marker.getBoundingClientRect().top;
+        marker.remove();
+        const label = document.createRange();
+        label.selectNodeContents(button.lastChild);
+        const box = button.getBoundingClientRect();
+        return [Math.abs(center(box) - center(button.firstElementChild.getBoundingClientRect())),
+          Math.abs(center(box) - center(label.getBoundingClientRect())), Math.abs(line - center(box) - parseFloat(getComputedStyle(button).fontSize) * .36)];
+      }));
+      for (const shifts of offsets) assert.ok(shifts.every(x => x < 1.75), width + 'px ' + shifts);
+    }
+  } finally { await close(); }
+});
+
 test('inline definitions open on hover and keyboard focus and close on Escape', { skip }, async () => {
   const { page, close } = await open('/');
   try {
@@ -1035,6 +1070,7 @@ test('inline definitions open on hover and keyboard focus and close on Escape', 
     assert.equal(await tip.count(), 0);
     await term.hover();
     assert.match(await tip.innerText(), /changes/);
+    assert.match(await page.locator('#brief [role="tooltip"]').textContent(), /subscription/);
     assert.equal(await tip.getAttribute('id'), await term.getAttribute('aria-describedby'));
     await page.mouse.move(0, 0);
     assert.equal(await tip.count(), 0);
@@ -1056,7 +1092,7 @@ test('chart labels and inline definitions fit on a small touch screen without sh
       return box.x >= 0 && box.x + box.width <= label.ownerSVGElement.viewBox.baseVal.width;
     }));
     assert.ok(labelsFit, 'altitude and touchdown labels must fit at phone width');
-    const terms = page.locator('.narration button');
+    const terms = page.locator('.narration .term button');
     assert.ok(await terms.count() >= 5);
     for (const button of await terms.all()) {
       await button.evaluate(b => b.scrollIntoView({ block: 'center', behavior: 'instant' }));
@@ -1152,8 +1188,10 @@ test('drone story plays on entry and pauses globally', { skip }, async () => {
         await page.waitForFunction(() => document.querySelector('.rig video').currentTime > 0);
       }
       if (selector === '#workspace figure') {
-        assert.ok(await scene.locator('[data-speaker="Atlas"]').isVisible());
+        assert.ok(await scene.locator('[data-speaker="Atlas"]').first().isVisible());
         assert.ok(await scene.locator('[data-speaker="Maya Chen"]').isHidden());
+        await page.waitForFunction(() => document.querySelectorAll('#workspace .bubble .word').length > 4
+          && Array.from(document.querySelectorAll('#workspace .message[data-visible="true"] .word')).some(w => Number(getComputedStyle(w).opacity) < 1));
         assert.ok(await page.locator('.rig video').evaluate(v => v.paused));
       }
     }
@@ -1184,12 +1222,12 @@ test('scrolling into a benchmark preserves both bar lengths', { skip }, async ()
   }
 });
 
-test('the hero wraps the header aperture on the globe and holds its pose when paused', { skip }, async () => {
+test('the hero keeps the header aperture legible inside moving data and holds its pose when paused', { skip }, async () => {
   const { page, close } = await open('/');
   try {
     const hero = page.locator('.hero canvas');
     // Compare the resting globe to the actual header mask. A plain sphere has no blade contrast.
-    const contrast = await hero.evaluate(async el => {
+    const contrast = () => hero.evaluate(async el => {
       const logo = new Image();
       logo.src = getComputedStyle(document.querySelector('header .lockup span')).maskImage.slice(5, -2);
       await logo.decode();
@@ -1212,12 +1250,13 @@ test('the hero wraps the header aperture on the globe and holds its pose when pa
       }
       return sums[1] / counts[1] - sums[0] / counts[0];
     });
-    assert.ok(contrast > 65, 'the eight blades stand out from the surrounding dots');
+    assert.ok(await contrast() > 65, 'the eight blades stand out from the surrounding dots');
     const frame = () => hero.evaluate(el => el.toDataURL());
     const initial = await frame();
     await page.getByRole('button', { name: 'Play motion' }).click();
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(2200);
     await page.getByRole('button', { name: 'Pause motion' }).click();
+    assert.ok(await contrast() > 65, 'data flows around the upright aperture');
     const paused = await frame();
     assert.ok(initial !== paused);
     await page.waitForTimeout(220);

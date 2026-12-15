@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bell, Brain as BrainIcon, Check, DesktopTower, GitBranch, GitFork, Play, ArrowRight, Terminal, Cube, MagnifyingGlass, Hash } from '@phosphor-icons/react';
 import { Benchmark } from './Benchmark';
 import { useScene } from './motion';
-import { Briefing, Report, Team } from './Conversation';
+import { Briefing, Report, Team, WindowBar } from './Conversation';
+import { PilotFace } from './PilotFace';
 import { Term } from './Term';
 
 const jobs = ['Replay flight 42', 'Patch the reward', 'Verify 100 flights'];
@@ -12,11 +13,17 @@ const trace = [
   [MagnifyingGlass, 'Search flight logs', '100 records / Flight 42 matched'],
   [Cube, 'Inspect the model', 'CAD via MCP / Landing gear'],
   [Terminal, 'Replay flight 42', 'No contact / Reward still rising'],
-  [GitBranch, 'Send the replay to the patch thread', 'Replay saved / Patch in progress'],
+  [GitBranch, 'Share the replay', 'Atlas sent Iris the failing test'],
+  [GitBranch, 'Prepare a fix', 'Maya’s rule added to reward.ts'],
+  [Check, 'Stage the test flights', 'Iris queued 100 new approaches'],
 ] as const;
 
 function Threads() {
-  const { ref, step, playing } = useScene<HTMLElement>(trace.length, [1250, 1500, 1250, 2700, 1500, 3200], 5);
+  const [selected, choose] = useState<number>();
+  const { ref, step: automatic, playing } = useScene<HTMLElement>(trace.length, [1250, 1550, 1400, 2700, 1500, 1800, 2400, 2800]);
+  const step = selected ?? automatic;
+  const job = Math.max(0, step - 5);
+  const owner = job === 2 ? 'Iris' : 'Atlas';
   const [Symbol, action, result] = trace[step];
   const model = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -31,53 +38,91 @@ function Threads() {
   return (
     <section className="chapter" id="threads">
       <div className="narration">
-        <span><GitBranch />03 / Pilot threads</span>
+        <span><GitBranch />Pilot activity</span>
         <h2>Watch Atlas work.</h2>
-        <p>Atlas splits the work into three <Term name="threads" />. In the first, it uses <Term name="MCP" /> to look up the simulator docs and inspect the landing gear.</p>
-        <ol className="jobs">
-          {jobs.map((job, i) => (
-            <li key={job} data-done={i === 0 && step === 5} data-active={i === (step === 5 ? 1 : 0)}>
-              {i === 0 && step === 5 ? <Check /> : <GitBranch />}
-              <b>{job}</b>
-              <small>{i === 0 ? (step < 5 ? 'Investigating' : 'Reproduced') : i === 1 && step === 5 ? 'In progress' : 'Queued'}</small>
-            </li>
-          ))}
-        </ol>
+        <p>We gave Atlas the replay. It used <Term name="MCP" /> to search the docs and inspect the landing gear. Each job opened in its own thread, so Maya could follow the evidence and Iris could prepare the tests.</p>
       </div>
       <figure ref={ref} className="tools" data-step={step} data-playing={playing}>
-        <div className="instruction"><i className="atlas" />Atlas / Replay flight 42</div>
-        <div className="tool-stage" aria-hidden="true">
-          <div className="terminal">
-            <code><Terminal /> firecrawl_search</code>
-            <code>“simulator landing gear contact”</code>
-            <code>↳ docs / contact events</code>
-            <code>↳ docs / vertical speed</code>
+        <div className="window inspector">
+          <div className="job-pane">
+            <strong><GitBranch />Threads</strong>
+            <ol className="jobs">
+              {jobs.map((label, i) => (
+                <li key={label}>
+                  <button type="button" aria-pressed={job === i} onClick={() => choose(selected === i + 5 ? undefined : i + 5)}>
+                    <b>{label}</b>
+                    <small><PilotFace name={i === 2 ? 'Iris' : 'Atlas'} />{i === 2 ? 'Iris' : 'Atlas'}
+                      <span>{i < job ? 'Done' : i > job ? 'Queued' : ['Inspecting', 'Editing', 'Preparing'][i]}</span>
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <a href="#brain-v2"><BrainIcon />Project memory</a>
           </div>
-          <div className="replay">
-            <code><Terminal /> kite replay 42</code>
-            <code>pad_speed　　　 2.00 m/s</code>
-            <code>height　　　　　0.40 m</code>
-            <code>contact　　　　 false</code>
+          <div className="trace-list">
+            <WindowBar title={jobs[job]} />
+            <div className="message" data-speaker="You"><div className="bubble">{['Why does Kite stop above the pad?', 'Use Maya’s touchdown rule.', 'Prepare 100 test flights.'][job]}</div></div>
+            <div className="sender"><PilotFace name={owner} />{owner}</div>
+            {trace.map(([Icon, label], i) => (
+              <div className="event" key={label} data-current={step === i} data-done={step > i}>
+                {step > i ? <Check /> : <Icon />}{label}
+              </div>
+            ))}
+            <div className="composer" aria-hidden="true">Send a follow-up…</div>
           </div>
-          <div className="channel"><Hash /> flight-lab<blockquote>“Under 0.2 m/s at touchdown. Keep the moving pad in the test.”</blockquote><small>Maya Chen</small></div>
-          <div className="handoff">
-            <code><Check /> Flight 42 reproduced</code>
-            <span>Kite is still scoring with both skids in the air.</span>
-            <code><GitBranch /> Patch the reward</code>
-          </div>
-          <div className="scope" aria-hidden="true">
-            <video ref={model} muted playsInline preload="none" src="/desktop/inspection.mp4" />
-            <svg viewBox="0 0 480 240" fill="none" stroke="currentColor">
-              <path d="M272 152H383M371 152V205M170 205H383" stroke="var(--link)" strokeDasharray="3 3" />
-              <text x="382" y="185" fill="var(--link)" stroke="none">40 cm</text>
-            </svg>
-            <div className="scanner" />
-          </div>
-          <div className="logs" aria-hidden="true">
-            {Array.from({ length: 8 }, (_, i) => <code key={i}>F0{38 + i}　{i === 4 ? 40 : (i * 23 + 48) % 100} cm　{i === 4 ? '0.0' : (i * 3 + 8) / 10} m/s</code>)}
+          <div className="tool-output">
+            <div className="window-bar"><Symbol />{action}</div>
+            <div className="tool-stage" aria-hidden="true">
+              <div className="terminal">
+                <code><Terminal /> firecrawl_search</code>
+                <code>“simulator landing gear contact”</code>
+                <code>↳ docs / contact events</code>
+                <code>↳ docs / vertical speed</code>
+              </div>
+              <div className="replay">
+                <code><Terminal /> kite replay 42</code>
+                <code>pad_speed　　　 2.00 m/s</code>
+                <code>height　　　　　0.40 m</code>
+                <code>contact　　　　 false</code>
+              </div>
+              <div className="channel"><Hash /> flight-lab<blockquote>“Under 0.2 m/s at touchdown. Keep the moving pad in the test.”</blockquote><small>Maya Chen</small></div>
+              <div className="handoff">
+                <code><Check /> Flight 42 reproduced</code>
+                <span>Kite is still scoring with both skids in the air.</span>
+                <code><GitBranch /> Patch the reward</code>
+              </div>
+              <div className="patch-code">
+                <code>src/flight/reward.ts</code>
+                <code>− return proximity</code>
+                <code>+ return contact</code>
+                <code>+   &amp;&amp; speed &lt; 0.2</code>
+              </div>
+              <div className="test-plan">
+                <PilotFace name="Iris" />
+                <strong>100 test flights queued</strong>
+                <code>10 pad speeds × 10 wind speeds</code>
+                <span>Waiting for the reward check</span>
+              </div>
+              <div className="scope" aria-hidden="true">
+                <video ref={model} muted playsInline preload="none" src="/desktop/inspection.mp4" />
+                <svg viewBox="0 0 480 240" fill="none" stroke="currentColor">
+                  <path d="M272 152H383M371 152V205M170 205H383" stroke="var(--link)" strokeDasharray="3 3" />
+                  <text x="382" y="185" fill="var(--link)" stroke="none">40 cm</text>
+                </svg>
+                <div className="scanner" />
+              </div>
+              <div className="logs" aria-hidden="true">
+                {Array.from({ length: 8 }, (_, i) => <code key={i}>F0{38 + i}　{i === 4 ? 40 : (i * 23 + 48) % 100} cm　{i === 4 ? '0.0' : (i * 3 + 8) / 10} m/s</code>)}
+              </div>
+            </div>
+            <div className="trace-result" key={step}>{result}</div>
           </div>
         </div>
-        <figcaption key={step}><Symbol /><div>{action}<code>{result}</code></div></figcaption>
+        <figcaption>
+          <span>{selected != null ? 'Viewing a thread' : 'Kite Robotics / Flight lab'}</span>
+          {selected != null && <button type="button" onClick={() => choose(undefined)}><Play />Resume walkthrough</button>}
+        </figcaption>
       </figure>
     </section>
   );
@@ -94,13 +139,13 @@ function Brain() {
   return (
     <section id="brain-v2" className="chapter reverse">
       <div className="narration">
-        <span><BrainIcon />04 / Project memory</span>
+        <span><BrainIcon />Project memory</span>
         <h2>Pick up where you left off.</h2>
-        <p>The next morning, <Term name="Brain" /> brings Maya’s rule and the replay into a new session. It flags an overnight edit to the reward code. Does the fix still work?</p>
+        <p>We opened fresh <Term name="threads" /> the next morning. <Term name="Brain" /> linked Maya’s message to flight 42 and flagged the file Atlas had edited. We knew which test to run first.</p>
         <Benchmark name="brain" />
       </div>
       <div className="memory" ref={ref} data-step={step} data-playing={playing}>
-        <div className="question">Atlas, what’s left to check?</div>
+        <div className="question">Which change needs a second look?</div>
         <svg viewBox="0 0 560 314" role="img" aria-label="Brain connects Maya’s rule, the replay and the edited file to the new session.">
           <defs>
             <pattern id="bits" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="skewY(25)">
@@ -130,7 +175,12 @@ function Brain() {
             </g>
           ))}
         </svg>
-        <output><i className="atlas" />{['Reading Maya’s message…', 'Opening flight 42…', 'Checking reward.ts…', 'reward.ts changed. I’ll rerun flight 42.'][step]}</output>
+        <div className="sources">
+          {['Maya in #flight-lab', 'Flight 42 replay', 'reward.ts'].map((source, i) => (
+            <a href={['#workspace', '#brief', '#parallax'][i]} key={source} data-on={step >= i}>{source}<ArrowRight /></a>
+          ))}
+        </div>
+        <output><PilotFace />{['Reading Maya’s message…', 'Opening flight 42…', 'Checking reward.ts…', 'reward.ts changed. I’ll rerun flight 42.'][step]}</output>
       </div>
     </section>
   );
@@ -141,9 +191,9 @@ function Parallax() {
   return (
     <section id="parallax" className="chapter">
       <div className="narration">
-        <span><GitFork />05 / Find the cause</span>
+        <span><GitFork />Finding the cause</span>
         <h2>What caused the hover?</h2>
-        <p>Atlas uses <Term name="Parallax" /> to replay flight 42 with different groups of code changes. The hover returns only with the old reward. Atlas replaces it with Maya’s touchdown rule.</p>
+        <p>Four things changed during training. We used <Term name="Parallax" /> to replay flight 42 with different groups of changes. Only the old reward brought the hover back.</p>
         <Benchmark name="parallax" />
       </div>
       <div ref={ref} className="traces drafting" data-playing={playing} data-step={step}>
@@ -165,9 +215,9 @@ function Parallax() {
             <text x="488" y="218" textAnchor="end" fill="var(--ok)">Touchdown</text>
           </g>
         </svg>
-        <div className="revisions" aria-hidden="true">
+        <div className="revisions">
           {['Camera', 'Lights', 'Reward', 'Sensors'].map((label, i) =>
-            <span key={label} data-tested={step >= (i < 2 ? 1 : 2)} data-culprit={i === 2 && step >= 2}>{label}</span>)}
+            <span key={label} data-tested={step >= (i < 2 ? 1 : 2)} data-culprit={i === 2 && step >= 2}>{label}<small>{step < (i < 2 ? 1 : 2) ? 'Testing' : i === 2 ? 'Hover' : 'Clear'}</small></span>)}
         </div>
         <output>{['Four changes. Kite hovers at 40 cm.', 'Camera and lights ruled out.', 'The distance reward caused the hover.', 'Kite landed with the new rule.'][step]}</output>
         <div className="diff" data-visible={step === 3}>
@@ -184,9 +234,9 @@ function Connect() {
   return (
     <section id="connect" className="chapter">
       <div className="narration">
-        <span><DesktopTower />07 / Remote builds</span>
+        <span><DesktopTower />Remote builds</span>
         <h2>Take the lab with you.</h2>
-        <p>With <Term name="Nova Connect" />, send Kite’s build to the lab workstation. Close your laptop and come back to the same thread for the results.</p>
+        <p>We sent the simulator build to the lab workstation through <Term name="Nova Connect" />. Maya could close her laptop and return to the same thread for the result.</p>
         <Benchmark name="worktree" />
       </div>
       <div ref={ref} className="network drafting" data-step={step}>
@@ -225,9 +275,9 @@ function Phone() {
   return (
     <section id="notify" className="chapter reverse">
       <div className="narration">
-        <span><Bell />08 / Mobile concept</span>
+        <span><Bell />Mobile concept</span>
         <h2>Approve it on the go.</h2>
-        <p>The check passes as you leave the lab. Tap the notification to see the results and approve the simulator build for Maya.</p>
+        <p>The checks finished on the way home. Tap the notification to review the results and approve the simulator build.</p>
       </div>
       <div className="phone-stage">
         <div ref={ref} className="phone" data-playing={playing} data-step={step} data-open={step > 0}>
@@ -257,8 +307,8 @@ function Phone() {
 export function Walkthrough() {
   return (
     <>
-      <Briefing />
       <Team />
+      <Briefing />
       <Threads />
       <Brain />
       <Parallax />

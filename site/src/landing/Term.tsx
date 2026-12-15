@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Brain, GitBranch, GitFork, PlugsConnected } from '@phosphor-icons/react';
+import { PilotFace } from './PilotFace';
 import { tool } from './works-with';
 
 const terms = {
-  Codex: [tool('codex').logo, 'OpenAI’s coding agent. Here it writes the training loop and runs the simulator from Nova.'],
-  Pilot: ['atlas', 'An AI teammate you name and give a job. Atlas is the Pilot on the Kite project.'],
+  Codex: [tool('codex').logo, 'Bring your existing Codex subscription to Nova. You can also connect other supported coding agents in the same workspace.'],
+  Pilot: [PilotFace, 'An AI teammate you name and give a job. Atlas is the Pilot on the Kite project.'],
   MCP: [PlugsConnected, 'Model Context Protocol lets an agent use connected tools, like a search engine or a CAD viewer.'],
   threads: [GitBranch, 'Each thread keeps the messages, tool calls and results for one job together.'],
   Brain: [Brain, 'Nova’s project memory. It links decisions to files and checks so a new session can pick up the work.'],
@@ -13,8 +14,7 @@ const terms = {
 } as const;
 
 export function Term({ name }: { name: keyof typeof terms }) {
-  const [icon, detail] = terms[name];
-  const Icon = icon;
+  const [Icon, detail] = terms[name];
   const id = useId();
   const wrap = useRef<HTMLSpanElement>(null);
   const [position, show] = useState<{ left: number; below: boolean }>();
@@ -44,7 +44,7 @@ export function Term({ name }: { name: keyof typeof terms }) {
       <button type="button" aria-describedby={id} onFocus={e => { if (e.target.matches(':focus-visible')) open(); }}
         onBlur={() => show(undefined)} onClick={e => { if (position && e.nativeEvent instanceof PointerEvent && e.nativeEvent.pointerType === 'touch') show(undefined); else open(); }}>
         {typeof Icon === 'string'
-          ? <i aria-hidden="true" className={Icon === 'atlas' ? 'atlas' : 'mark'} style={Icon === 'atlas' ? undefined : { maskImage: 'url(' + Icon + ')' }} />
+          ? <i aria-hidden="true" className="mark" style={{ maskImage: 'url(' + Icon + ')' }} />
           : <Icon aria-hidden="true" />}{name}
       </button>
       <span id={id} role="tooltip" hidden={!position} data-below={position?.below} style={{ left: position?.left }}>{detail}</span>
