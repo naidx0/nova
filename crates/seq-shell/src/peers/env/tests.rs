@@ -806,6 +806,7 @@ fn connect_job_is_picked_up_from_mail_with_a_resumable_receipt() {
         revision: git(&["rev-parse", "HEAD"]),
         idempotency_key: "pickup".into(),
         expires_ms: now + 60000,
+        check_argv: vec!["git".into(), "status".into()],
     };
     let id = a
         .peers
@@ -856,6 +857,42 @@ fn connect_job_is_picked_up_from_mail_with_a_resumable_receipt() {
         2
     );
     net.mend(a.key, b.key);
+    let mut checked = job.clone();
+    checked.check_argv = ["git", "ls-files", "--error-unmatch", "private-specimen"]
+        .map(String::from)
+        .to_vec();
+    assert!(a
+        .peers
+        .with(|m| m.dispatch_job(b.key, checked.clone()))
+        .is_err());
+    checked.idempotency_key = "bad-check".into();
+    let failed = a.peers.with(|m| m.dispatch_job(b.key, checked)).unwrap();
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        for p in [&a, &b] {
+            p.peers.with(|m| m.pump(now_ms())).unwrap();
+        }
+        if a.peers
+            .with(|m| Ok(m.job_events(&failed, 0)?.last().unwrap().terminal()))
+            .unwrap()
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for p in [&a, &b] {
+        p.peers
+            .with(|m| {
+                assert_eq!(m.job_events(&failed, 4)?, [State::Failed]);
+                let review = m.job_review(&failed)?;
+                assert!(review.needs_decision);
+                assert!(review.next_action.contains("exit 1"));
+                assert!(!json!(review).to_string().contains("private-specimen"));
+                Ok(())
+            })
+            .unwrap();
+    }
     let h = start(&a);
     start(&b);
     let mut samples = [vec![], vec![]];
@@ -898,19 +935,29 @@ fn connect_job_exhaustive() {
         worker: Option<History>,
         claimed: bool,
         effects: u8,
+        with_check: bool,
+        checks: u8,
         sender: History,
         consumed: Vec<sequence_core::jobs::State>,
     }
     let mut start = Model::default();
     start.sender.advance(Dispatched);
-    let mut seen = HashSet::from([start.clone()]);
-    let mut queue = VecDeque::from([start]);
+    let checked = Model {
+        with_check: true,
+        ..start.clone()
+    };
+    let mut seen = HashSet::from([start.clone(), checked.clone()]);
+    let mut queue = VecDeque::from([start, checked]);
     let mut edges = 0;
     let mut resumes = 0;
     while let Some(m) = queue.pop_front() {
         let mut edge = |n: Model| {
             edges += 1;
             assert!(n.effects <= 1);
+            assert!(n.checks <= n.effects);
+            if n.sender.state() == Completed {
+                assert_eq!(n.checks, u8::from(n.with_check));
+            }
             if let Some(h) = &m.worker {
                 if h.state().terminal() {
                     assert_eq!(n.worker, m.worker);
@@ -982,7 +1029,15 @@ fn connect_job_exhaustive() {
                     n.claimed = false;
                     edge(n);
                 }
+                if m.with_check && h.state() == Verifying && m.checks == 0 {
+                    let mut n = m.clone();
+                    n.checks += 1;
+                    edge(n);
+                }
                 for event in [Running, Verifying, Completed, Failed, Blocked, Cancelled] {
+                    if event == Completed && m.with_check && m.checks == 0 {
+                        continue;
+                    }
                     if m.claimed && event == Verifying {
                         continue;
                     }
@@ -1001,6 +1056,11 @@ fn connect_job_exhaustive() {
     assert!(seen
         .iter()
         .any(|m| m.sender.state() == Cancelled && m.effects == 0));
+    for outcome in [Completed, Failed, Blocked] {
+        assert!(seen
+            .iter()
+            .any(|m| m.checks == 1 && m.sender.state() == outcome));
+    }
     println!(
         "connect fixed point: {} states, {edges} edges, {resumes} resumes",
         seen.len()
@@ -1032,6 +1092,7 @@ fn connect_job_direct_cancel_expiry_and_review() {
         revision: "0".repeat(40),
         idempotency_key: "expired".into(),
         expires_ms: 1,
+        check_argv: vec![],
     };
     let expired = api.dispatch_job(&b.key.to_hex(), job.clone()).unwrap();
     let cancelled = api

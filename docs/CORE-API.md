@@ -4515,16 +4515,29 @@ deltas alike, never the two windows added.
 ## Linked worktree jobs (Connect v2)
 
 `Api::dispatch_job(target, job)` takes the target device key in hex and
-`{repo, revision, idempotency_key, expires_ms}`. Use the opaque repo ID advertised by the target, a full lowercase
+`{repo, revision, idempotency_key, expires_ms, check_argv?}`. Use the opaque repo ID advertised by the target, a full lowercase
 Git commit ID, 1 to 128 visible ASCII bytes for the key and a Unix millisecond deadline. The returned job ID scopes
 the key to the sending and receiving devices. Retrying identical input returns that ID. Reuse with different
 input fails. The worker prepares `seq/<first 40 characters of id>` in its own isolated worktree and checks the
 registration, HEAD and clean status. Only the locally chosen device work folder may be used, at a Git root.
 
+Omitting `check_argv` or sending `[]` requests Git verification alone. Otherwise send a program and literal
+arguments, for example `["git","diff","--check"]`. The array holds up to 16 strings of up to 256 UTF-8 bytes
+each, 3072 bytes total, without control characters. The program is a bare PATH name starting with an ASCII
+letter or digit and containing only ASCII letters, digits, dots, underscores, pluses and hyphens. Common shell
+names and Windows batch scripts are refused. The worker starts it directly after Git verification, in that
+checkout, with a 120 second timeout and a 64 KiB cap on each pipe. Only exit 0 within both limits passes.
+Checks run with the worker's OS privileges. Only link computers you trust to execute code. Keep secrets out
+of arguments because the signed request and both local job records contain them.
+
 The circle-only `jobs-v2` channel carries requests, cumulative receipts and acknowledgements. Each has a
 `nova-job-v2` domain followed by a zero byte, the recipient's 32 bytes, JSON `{id,job,body}` and the sender's
 64-byte Ed25519 signature over all preceding bytes. Body is `{"Request":{"cancel":false}}`, `{"Receipt":[...]}`
-or `{"Ack":[...]}`. The same signed bytes can travel in a sealed mailbox drop when a link is down. Each side
+or `{"Ack":[...]}`. A check result replaces the terminal receipt with `{"Checked":[[...],result]}`.
+The result is `{"exit":0}` (or the actual nonzero exit code), `"timed_out"`, `"output_limit"`, `"interrupted"`
+or `"start_failed"`. Only a matching successful result can complete a job with a check. Both copies derive
+the review from the durable outcome and program name, omitting arguments and process output.
+The same signed bytes can travel in a sealed mailbox drop when a link is down. Each side
 keeps pending work in peers.db. Offline delivery while both computers take turns sleeping requires configured
 mailboxes and their previously exchanged addresses. Otherwise the sender retries when running.
 
@@ -4544,6 +4557,23 @@ read a worker's receipt. `Api::job_events(id, after)` and `Api::job_review(id)` 
   returned states. A cursor past the end fails. The local API returns just the states since that count.
 - `job_review {id}` returns `{what_changed, what_passed, needs_decision, next_action}` as two strings, a boolean
   and a string. It contains no checkout path or process logs.
+
+### Two-machine Connect proof
+
+On each computer, build with `cargo build --locked -p seq-shell --features peers --example connect_v2_e2e`.
+Run the binary in `target/debug/examples` (`.exe` on Windows). Start the maker with a full commit ID present
+in the joiner's repository. Pass the printed pairing code privately to the joiner. Both ends approve
+automatically, so use only trusted computers. The optional check string splits on whitespace without shell
+expansion. Each run creates a fresh directory under `SEQUENCE_DEBUG_PROFILE` if set, otherwise under the
+system temporary directory. The joiner shares a temporary local clone borrowing the source's Git objects.
+
+```text
+connect_v2_e2e --role maker --relays public --revision <commit> --check "git diff --check"
+connect_v2_e2e --role joiner --relays public --code <code> --repo <git-dir>
+```
+
+Use `--relays off` on both ends for localhost. Its pairing code includes the ephemeral loopback port.
+Run `cargo test --locked -p seq-shell --features peers --example connect_v2_e2e` for the offline proof.
 
 ## Your computers as one place (`sequence_core::envapi`, `seq_peer::env`, `seq_shell::peers::env`)
 
