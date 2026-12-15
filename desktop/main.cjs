@@ -43,6 +43,9 @@ function engineEnv() {
 // Startup is bounded: an engine that never gives its port or never accepts the socket fails the launch.
 const startup = () => ({ signal: AbortSignal.timeout(15000) });
 const entry = pathToFileURL(join(__dirname, "dist", "index.html")).href;
+// Nova's own icon (icon.mjs), never Electron's: Windows draws the window's in the taskbar, and a source run's Dock shows
+// Electron's own until it is set.
+const appIcon = join(__dirname, "icons", process.platform === "win32" ? "nova.ico" : "nova.png");
 let win,
   child,
   socket,
@@ -244,6 +247,7 @@ app
     await engine();
     lock(session.defaultSession, true);
     if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+    app.dock?.setIcon(join(__dirname, "icons", "nova.png"));
     win = new BrowserWindow({
       width: 1440,
       height: 940,
@@ -251,6 +255,7 @@ app
       minHeight: 660,
       show: false,
       autoHideMenuBar: true,
+      icon: appIcon,
       titleBarStyle: "hidden",
       titleBarOverlay:
         process.platform === "darwin"

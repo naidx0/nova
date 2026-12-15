@@ -33,10 +33,12 @@ if (mac) {
     CFBundleIdentifier: "app.sequence.next",
     CFBundleDisplayName: "Nova",
     CFBundleExecutable: "sequence",
+    CFBundleIconFile: "nova.icns",
   }))
     execFileSync("plutil", ["-replace", key, "-string", value, plist], {
       windowsHide: true,
     });
+  copy(join(src, "icons", "nova.icns"), join(base, "Resources", "nova.icns"));
 } else copy(dirname(executable), stage);
 renameSync(
   join(bin, mac ? "Electron" : "electron" + suffix),
@@ -45,7 +47,7 @@ renameSync(
 copy(bridge, join(bin, "seq-bridge" + suffix));
 copy(daemon, join(bin, "seqd" + suffix));
 mkdirSync(resources, { recursive: true });
-for (const f of ["main.cjs", "preload.cjs", "google.cjs", "dist", "node_modules/ws"])
+for (const f of ["main.cjs", "preload.cjs", "google.cjs", "icons", "dist", "node_modules/ws"])
   copy(join(src, f), join(resources, f));
 writeFileSync(
   join(resources, "package.json"),
