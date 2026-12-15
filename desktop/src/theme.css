@@ -2192,6 +2192,10 @@ article .fileRef:hover > code {
 .limitChip {
   padding: 5px 5px 6px 14px;
 }
+.limitChip b {
+  font-weight: 500;
+  color: var(--t1);
+}
 .limitChip .limitHoldActions button {
   min-height: 28px;
   padding: 0 12px;
