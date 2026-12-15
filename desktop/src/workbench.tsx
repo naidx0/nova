@@ -46,7 +46,7 @@ import {
   type Change,
   type Data,
 } from "./api";
-import { Meter, Figure, contextPercent, windowsOf } from "./quota";
+import { Meter, Figure, contextPercent, PlanBreakdown } from "./quota";
 import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, type Span } from "./message";
 const DiffEditor = lazy(() => import("./editor"));
 function Editor(props: React.ComponentProps<typeof DiffEditor>) {
@@ -881,7 +881,7 @@ function UsageRow({ label, percent }: { label: string; percent?: number }) {
   return (
     <div className="usageRow">
       <span className="truncate">{label}</span>
-      <Meter cells={24} value={percent === undefined ? undefined : percent / 100} />
+      <Meter cells={20} value={percent === undefined ? undefined : percent / 100} />
       <span>{percent === undefined ? "—" : <Figure value={percent} suffix="%" />}</span>
     </div>
   );
@@ -920,7 +920,6 @@ export function Overview({
     (a, b) => Number(!!b.running) - Number(!!a.running),
   );
   const live = agents.filter((a) => a.running).length;
-  const windows = plans.flatMap(windowsOf);
   return (
     <aside className={drawer ? "overview" : "overview enter"} aria-label="Overview"
       data-drawer={drawer ? (drawer.open ? "open" : "shut") : undefined} inert={drawer && !drawer.open}
@@ -1002,9 +1001,7 @@ export function Overview({
           <UsageRow label="Window" percent={contextPercent(detail)} />
         </Section>
         <Section title="Plan Usage">
-          {windows.length ? windows.map((w, i) => (
-            <UsageRow key={i} label={w.label} percent={Math.round(w.used_pct)} />
-          )) : <UsageRow label="Unavailable" />}
+          <PlanBreakdown limits={plans} />
         </Section>
       </div>
     </aside>

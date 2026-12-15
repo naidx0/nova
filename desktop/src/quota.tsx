@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { shortCount } from "./message";
-import type { Data } from "./api";
+import type { Data, Provider } from "./api";
 import { place } from "./menu";
 
 // A figure that rolls its digits when it changes (Number Flow), in tabular
@@ -22,29 +22,28 @@ export function Figure({ value, format, suffix = "" }: { value: number; format?:
 }
 
 type Props = { limits: Data[]; open: () => void };
-// A row of cells. `mark` (0 to 1) draws a tick after the cell where a
-// threshold falls: where the context compacts.
-export function Meter({
-  value,
-  cells = 16,
-  mark,
-}: {
-  value?: number;
-  cells?: number;
-  mark?: number;
-}) {
-  const at = mark === undefined ? -1 : Math.min(cells - 1, Math.max(0, Math.round(mark * cells) - 1));
+export function Meter({ value, cells }: { value?: number; cells: number }) {
   return (
     <span className="meter" aria-hidden>
       {Array.from({ length: cells }, (_, i) => (
-        <i
-          key={i}
-          className={
-            (value != null && i < Math.round(value * cells) ? "on" : "") +
-            (i === at ? " mark" : "")
-          }
-        />
+        <i key={i} className={value != null && i < Math.round(value * cells) ? "on" : ""} />
       ))}
+    </span>
+  );
+}
+
+function UsageRing({ percent, context }: { percent?: number; context?: boolean }) {
+  return (
+    <span className={context ? "usageRing context" : "usageRing"} aria-hidden
+      style={percent === undefined ? undefined : { "--used": percent + "%" } as React.CSSProperties} />
+  );
+}
+
+function SolidBar({ percent, mark }: { percent?: number; mark?: number }) {
+  return (
+    <span className="solidBar" aria-hidden>
+      <i style={{ width: Math.min(100, Math.max(0, percent ?? 0)) + "%" }} />
+      {mark !== undefined && <b className="mark" style={{ left: Math.min(100, mark * 100) + "%" }} />}
     </span>
   );
 }
@@ -55,6 +54,13 @@ export function span(ms: number) {
   if (s >= 86400) return Math.floor(s / 86400) + "d " + Math.floor((s % 86400) / 3600) + "h";
   if (s >= 3600) return Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
   return Math.max(1, Math.floor(s / 60)) + "m";
+}
+
+function resetLabel(at: number, now: number) {
+  if (!(at > now)) return "";
+  return at - now > 7 * 86400000
+    ? "Resets " + new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    : "Resets in " + span(at - now);
 }
 
 // Where a plan window stands against even pace: the tick is how much of the
@@ -68,11 +74,10 @@ export type Pace = {
 export function pace(w: Data, now = Date.now()): Pace {
   const used = Math.max(0, Number(w.used_pct) || 0);
   const left = w.resets_at ? w.resets_at - now : undefined;
-  const resets = left !== undefined && left > 0 ? "Resets in " + span(left) : "";
   const length = w.window_mins * 60000;
-  const tick = length > 0 && left !== undefined && left > 0 ? Math.max(0, 100 * (1 - left / length)) : undefined;
+  const tick = length > 0 && left !== undefined && left > 0 && left <= length ? 100 * (1 - left / length) : undefined;
   if (used >= 100) return { k: "out", tick, line: "Used up" };
-  if (tick === undefined) return { k: "unknown", line: resets };
+  if (tick === undefined) return { k: "unknown", line: resetLabel(w.resets_at, now) };
   if (used > tick + 5) return { k: "ahead", tick, line: "Above pace" };
   if (used < tick - 5) return { k: "under", tick, line: "Behind pace" };
   return { k: "on", tick, line: "On pace" };
@@ -81,21 +86,31 @@ export function pace(w: Data, now = Date.now()): Pace {
 export const windowLabel = (w: Data) =>
   String(w.label || "").split(String.fromCharCode(183)).join("/");
 
-export function PlanWindow({ w, now }: { w: Data; now?: number }) {
+export function PlanWindow({ provider, w, now = Date.now() }: { provider: string; w: Data; now?: number }) {
   const p = pace(w, now);
-  const used = Math.round(w.used_pct);
+  const used = Math.min(100, Math.max(0, w.used_pct));
   const name = windowLabel(w);
+  const reset = p.k === "unknown" ? p.line : resetLabel(w.resets_at, now);
   return (
     <div className={"um is-" + p.k} title={name + ": " + used + "% used" + (p.line ? ". " + p.line : "")}>
       <span className="um-l">{name}</span>
-      <span className="um-b">
-        <i style={{ width: Math.min(100, Math.max(0, used)) + "%" }} />
-        {p.tick !== undefined && <b style={{ left: p.tick.toFixed(1) + "%" }} />}
+      <span className="um-f"><Figure value={used} suffix="%" /></span>
+      <span className="quotaGrid" data-provider={provider.split("@")[0]} role="meter"
+        aria-label={nameOf(provider) + " " + name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used}>
+        {Array.from({ length: 20 }, (_, i) => {
+          // Read across each row. A partial square and the pace tick use the same five-point scale.
+          const fill = used - i * 5;
+          const tick = p.tick === undefined ? -1 : p.tick - i * 5;
+          return (
+            <i key={i} className={fill >= 5 ? "on" : undefined}>
+              {fill > 0 && fill < 5 && <span style={{ width: fill * 20 + "%" }} />}
+              {tick >= 0 && tick < 5 && <b style={{ left: tick * 20 + "%" }} title={"Even pace " + Math.round(p.tick!) + "%"} />}
+            </i>
+          );
+        })}
       </span>
-      <span className="um-f">
-        <Figure value={used} suffix="%" />
-      </span>
-      {p.line && <small className="um-p">{p.line}</small>}
+      {reset && <small className="um-reset" title={new Date(w.resets_at).toLocaleString()}>{reset}</small>}
+      {p.k !== "unknown" && <small className="um-p">{p.line}</small>}
     </div>
   );
 }
@@ -192,11 +207,15 @@ export function Footer({
   detail,
   open,
   children,
+  covered,
+  expanded = false,
 }: Props & {
   provider?: string;
   account?: string;
   detail?: Data;
   children?: React.ReactNode;
+  covered?: boolean;
+  expanded?: boolean;
 }) {
   const plans = limits.filter(
     (a) => a.provider === provider && (!account || a.account_id === account),
@@ -211,32 +230,40 @@ export function Footer({
       : "Context " + context + "% used" +
         (mark === undefined ? "" : ". Compacts at " + Math.round(mark * 100) + "%");
   return (
-    <footer>
+    <footer inert={covered}>
       {children}
       <div className="grow" />
-      <button className="footMeters" data-trigger onClick={open} title={describe(plans)}>
-        {provider ? nameOf(provider) : "Plan"}
-        <Meter cells={9} value={plan === undefined ? undefined : plan / 100} />
-        {plan !== undefined && <Figure value={plan} suffix="%" />}
-      </button>
-      {detail && (
-        <span className="context" title={tip} aria-label={tip}>
-          Context
-          <Meter cells={9} value={context === undefined ? undefined : context / 100} mark={mark} />
-          {context !== undefined && <Figure value={context} suffix="%" />}
+      <button className="footMeters" data-trigger data-provider={provider?.split("@")[0]} onClick={open}
+        aria-expanded={expanded} aria-label={describe(plans) + (detail ? ". " + tip : "")}>
+        <UsageRing percent={plan} />
+        {detail && <UsageRing context percent={context} />}
+        <span className="meterDetails" role="tooltip">
+          <span>{provider ? nameOf(provider) : "Plan"}</span>
+          <SolidBar percent={plan} />
+          {plan === undefined ? "Unavailable" : <Figure value={plan} suffix="%" />}
+          {detail && <>
+            <span>Context</span>
+            <SolidBar percent={context} mark={mark} />
+            {context === undefined ? "Unavailable" : <Figure value={context} suffix="%" />}
+            {mark !== undefined && <small>Compacts at {Math.round(mark * 100)}%</small>}
+          </>}
         </span>
-      )}
+      </button>
     </footer>
   );
 }
 
-export function PlanBreakdown({ limits }: { limits: Data[] }) {
-  if (!limits.length) return <p className="p-2 muted">Plan quota unavailable</p>;
+export function PlanBreakdown({ limits, providers }: { limits: Data[]; providers?: Provider[] }) {
+  const now = Date.now();
+  if (!limits.length) return <p className="muted usageNone">Plan quota unavailable</p>;
   return limits.map((a) => (
-    <section key={a.provider + "/" + a.account_id} className="p-2 planBreakdown">
-      <b>{[nameOf(a.provider), a.account_label, a.plan].filter(Boolean).join(" ")}</b>
+    <section key={a.provider + "/" + a.account_id} className="usageAccount">
+      <div className="usageWho">
+        <b>{providers?.find((p) => p.id === a.provider)?.name || nameOf(a.provider)}</b>
+        <span className="truncate">{[a.account_label, a.plan].filter(Boolean).join("  ")}</span>
+      </div>
       {windowsOf(a).map((w) => (
-        <PlanWindow key={w.id || w.label} w={w} />
+        <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} />
       ))}
       {!windowsOf(a).length && <p className="muted">Quota unavailable</p>}
     </section>

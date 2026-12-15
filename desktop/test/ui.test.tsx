@@ -26,6 +26,16 @@ import {
   Log,
   endsStream,
 } from "../src/message";
+
+const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+// The declarations of the first rule whose selector is exactly `selector`.
+const rule = (selector: string) => {
+  const at = css.indexOf("\n" + selector + " {\n");
+  assert.ok(at >= 0, selector);
+  return css.slice(at, css.indexOf("\n}", at));
+};
+const px = (block: string, prop: string) => Number(block.match(new RegExp("\\n\\s*" + prop + ":\\s*(\\d+)px"))?.[1]);
+
 // The app loads the Markdown renderer after its first paint; these render replies once it has.
 await loadMarkdown();
 test("a stopped turn's exit ends its live reply, as done and error do", () => {
@@ -118,6 +128,13 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   );
   assert.match(footer, /62%/);
   assert.match(footer, /Context 25%/);
+  assert.match(footer, /class="footMeters"[^>]*aria-label="[^"]*Claude[^"]*62%[^"]*Context 25%/);
+  assert.match(footer, /class="usageRing"[^>]*--used:62%/);
+  assert.match(footer, /class="usageRing context"[^>]*--used:25%/);
+  assert.match(footer, /class="meterDetails" role="tooltip"[^]*?Claude[^]*?62%[^]*?Context[^]*?25%/);
+  assert.match(rule(".meterDetails"), /display: none/);
+  assert.deepEqual([...footer.matchAll(/class="solidBar"[^>]*><i style="width:(\d+)%"/g)].map(m => m[1]), ["62", "25"]);
+  assert.doesNotMatch(footer, /class="meter"|quotaGrid/);
   assert.doesNotMatch(footer, /84%/);
   const unknown = renderToStaticMarkup(<Quota limits={[]} open={open} />);
   assert.match(unknown, /unavailable/i);
@@ -293,14 +310,6 @@ g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListen
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 const app = await import("../src/main");
 const bench = await import("../src/workbench");
-const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-// The declarations of the first rule whose selector is exactly `selector`.
-const rule = (selector: string) => {
-  const at = css.indexOf("\n" + selector + " {\n");
-  assert.ok(at >= 0, selector);
-  return css.slice(at, css.indexOf("\n}", at));
-};
-const px = (block: string, prop: string) => Number(block.match(new RegExp("\\n\\s*" + prop + ":\\s*(\\d+)px"))?.[1]);
 const none = () => {};
 const access = {
   provider: "claude",
@@ -360,7 +369,8 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   assert.match(rule(".composeBar"), /\n\s*padding: 0 var\(--cz-in\);/);
   const strip = rule("footer");
   assert.match(strip, /\n\s*padding: 0;/, "the strip adds no inset of its own");
-  assert.match(rule("footer > :is(button, .context)"), /\n\s*padding: 0 var\(--cz-in\);/);
+  // Both readings share one button, still aligned with the send control.
+  assert.match(rule("footer > button"), /\n\s*padding: 0 var\(--cz-in\);/);
   const gap = px(strip, "margin-top");
   assert.ok(gap >= 6 && gap <= 8, "the strip sits 6 to 8px under the composer, not " + gap);
 });
@@ -397,6 +407,10 @@ test("where the chat has no room beside it, Overview is a drawer that slides awa
   assert.match(open, /title="Close overview"/);
   assert.ok(open.indexOf("feature/titles") < open.indexOf("This computer"), "the branch leads the environment");
   assert.match(open, /Window[^]*?25%[^]*?Session[^]*?12%[^]*?Weekly[^]*?62%/);
+  for (const panel of [beside, open]) {
+    assert.match(panel, /Plan Usage[^]*?>Claude</);
+    assert.equal(panel.match(/class="quotaGrid" data-provider="claude"/g)?.length, 2);
+  }
   assert.match(rule(".overview[data-drawer]"), /transition: transform var\(--t-drawer\) var\(--drawer\)/);
   const away = rule('.overview[data-drawer="shut"]');
   assert.match(away, /transform: translateX\(calc\(100% \+ 16px\)\)/);
@@ -404,6 +418,14 @@ test("where the chat has no room beside it, Overview is a drawer that slides awa
   assert.match(css, /--drawer: cubic-bezier\(0\.32, 0\.72, 0, 1\);/);
   assert.doesNotMatch(css, /\.ovBar|:has\(\.overview\)/, "nothing narrows or moves the column for Overview");
   assert.match(rule(".usageRow > :last-child"), /tabular-nums/);
+});
+
+test("quota squares use each provider's theme ink even above pace", () => {
+  assert.match(rule(".quotaGrid"), /grid-template-columns: repeat\(10,/);
+  assert.match(rule(".quotaGrid"), /--quota: var\(--u1\)/);
+  for (const [provider, token] of [["claude", "u0"], ["codex", "add-text"], ["gemini", "mark-azure"], ["antigravity", "mark-cyan"]]) {
+    assert.ok(rule('.quotaGrid[data-provider="' + provider + '"]').includes("--quota: var(--" + token + ")"));
+  }
 });
 
 test("sixteen distinct project marks and ten tones, each a token with its own light and dark ink", () => {
