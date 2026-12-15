@@ -102,7 +102,7 @@ test("plan meters distinguish unreported limits from measured zero and scope the
       provider: "claude",
       windows: [
         { label: "Session", used_pct: 0 },
-        { label: "Weekly", used_pct: 62 },
+        { label: "Weekly", used_pct: 62, window_mins: 300, resets_at: Date.now() + 15121000 },
       ],
     },
     {
@@ -128,12 +128,34 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   );
   assert.match(footer, /62%/);
   assert.match(footer, /Context 25%/);
-  assert.match(footer, /class="footMeters"[^>]*aria-label="[^"]*Claude[^"]*62%[^"]*Context 25%/);
-  assert.match(footer, /class="usageRing"[^>]*--used:62%/);
-  assert.match(footer, /class="usageRing context"[^>]*--used:25%/);
-  assert.match(footer, /class="meterDetails" role="tooltip"[^]*?Claude[^]*?62%[^]*?Context[^]*?25%/);
-  assert.match(rule(".meterDetails"), /display: none/);
-  assert.deepEqual([...footer.matchAll(/class="solidBar"[^>]*><i style="width:(\d+)%"/g)].map(m => m[1]), ["62", "25"]);
+  // Each button now carries its own reading and accessible description.
+  assert.match(footer, /class="footMeters"[^>]*data-provider="claude"[^>]*aria-label="[^"]*Claude[^"]*62%/);
+  assert.match(footer, /class="footMeters context"[^>]*aria-label="Context 25%/);
+  assert.deepEqual([...footer.matchAll(/--used:(\d+)%/g)].map(m => m[1]), ["62", "25"]);
+  assert.match(footer, /Claude[^]*?62%[^]*?4h 12m[^]*?Context[^]*?25%[^]*?25 \/ 100/);
+  assert.doesNotMatch(footer, /usageRing|solidBar/);
+  // The underline carries the reading without a surrounding box.
+  assert.match(rule("footer > button"), /font: 400 var\(--f11\)\/1\.3 var\(--sans\)/);
+  assert.match(rule("footer > button"), /border-radius: var\(--r-xs\)/);
+  assert.match(rule("footer > button:not(:disabled):is(:hover, :focus-visible)"), /background: var\(--s1\)/);
+  assert.doesNotMatch(css, /footer \.branch\s*\{[^}]*font:/);
+  assert.equal(px(rule(".gaugeFill"), "height"), 1);
+  assert.match(rule(".gaugeFill"), /width: var\(--used\)/);
+  assert.match(rule("footer .footMeters"), /background: transparent/);
+  assert.match(rule("footer .footMeters"), /border: 0/);
+  assert.match(rule(".gaugeReading"), /justify-content: center/);
+  assert.match(footer, /class="gaugePace" style="left:1[56]\.\d+%"/);
+  assert.match(rule(".gaugePace"), /1px dotted/);
+  assert.match(rule(".gaugeFill"), /color-mix\(in srgb, var\(--t2\) 90%/);
+  assert.match(rule(".footMeters.context"), /--quota: var\(--mark-azure\)/);
+  assert.match(css, /\.footMeters\[data-provider="claude"\],[^}]*--quota: var\(--u0\)/);
+  assert.match(css, /\.footMeters\[data-provider="codex"\],[^}]*--quota: var\(--add-text\)/);
+  const unavailable = renderToStaticMarkup(<Footer limits={[]} open={open} />);
+  assert.doesNotMatch(unavailable, /gaugeFill|gaugePace|0%/);
+  const custom = renderToStaticMarkup(<Footer limits={[]} provider="claude" open={open}
+    detail={{ context_max: 200000, context_used: 36000, context_compact: 150000 }} />);
+  assert.match(custom, /class="mark" style="left:75%"/);
+  assert.match(custom, /36k \/ 200k/);
   assert.doesNotMatch(footer, /class="meter"|quotaGrid/);
   assert.doesNotMatch(footer, /84%/);
   const unknown = renderToStaticMarkup(<Quota limits={[]} open={open} />);
@@ -478,10 +500,11 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   assert.match(rule(".composeBar"), /\n\s*padding: 0 var\(--cz-in\);/);
   const strip = rule("footer");
   assert.match(strip, /\n\s*padding: 0;/, "the strip adds no inset of its own");
-  // Both readings share one button, still aligned with the send control.
+  // Keep the last meter aligned with the send control.
+  assert.match(rule("footer .footMeters:last-child"), /margin-right: var\(--cz-in\)/);
   assert.match(rule("footer > button"), /\n\s*padding: 0 var\(--cz-in\);/);
   const gap = px(strip, "margin-top");
-  assert.ok(gap >= 6 && gap <= 8, "the strip sits 6 to 8px under the composer, not " + gap);
+  assert.equal(gap, 8, "leave breathing room between the input and footer");
 });
 
 test("the reply sets on whole-pixel lines, and a step that settles rises in on the compositor", () => {
@@ -916,4 +939,61 @@ test("an agent's questions pop up one at a time, each answer a flat tile, then g
   assert.match(rule(".approval button"), /\n\s*border-radius: var\(--r-xs\);/, "its actions are square too");
   assert.match(rule(".ask fieldset[hidden]"), /display: none/);
   assert.match(rule(".approval.ask"), /\n\s*box-shadow: var\(--pop-shadow\);/, "it floats over the composer");
+});
+
+test("side threads open from a button in the thread's header, never a strip laid over the messages", () => {
+  const one = renderToStaticMarkup(<bench.SideThreads agents={[{ id: "7", title: "Fix the tests", model: "opus", running: true }]}
+    pending={[]} open={none} />);
+  assert.match(one, /^<button[^>]*class="tb"[^>]*aria-expanded="false"[^>]*>.*1 side thread<\/button>$/);
+  const two = renderToStaticMarkup(<bench.SideThreads agents={[{ id: "7" }, { id: "8" }]} pending={[]} open={none} />);
+  assert.match(two, />2 side threads<\/button>$/);
+  assert.equal(renderToStaticMarkup(<bench.SideThreads agents={[]} pending={[]} open={none} />), "");
+  const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /className="agents/, "no side-thread strip above the transcript");
+  const header = app.slice(app.indexOf("<header>"), app.indexOf("</header>"));
+  assert.match(header, /<SideThreads agents=\{children\}/);
+});
+
+test("an artifact made of blocks draws each block, never its JSON", async () => {
+  const { blockPage, BlockView } = await import("../src/blocks");
+  const payload = JSON.stringify({
+    title: "Launch review",
+    source: "docs/launch.md",
+    blocks: [
+      { kind: "image", data: { path: "shots/home.png", caption: "The home screen" } },
+      { kind: "links", data: { items: [{ label: "Release notes", href: "https://example.test/notes" }, { label: "Settings", href: "sequence://settings/general" }] } },
+      { kind: "heading", data: { text: "Numbers", level: 2 } },
+      { kind: "text", data: { text: "Two **bold** words." } },
+      { kind: "kv", data: { items: [{ k: "Build", v: "green" }] } },
+      { kind: "table", data: { cols: ["Name", "State"], rows: [["api", "up"]] } },
+      { kind: "mystery", data: { x: 1 } },
+    ],
+  });
+  const page = blockPage(payload)!;
+  assert.equal(page.title, "Launch review");
+  assert.equal(page.blocks.length, 7);
+  for (const text of [undefined, "", "# Notes", "{}", '{"blocks":"no"}', '{"blocks":[{"data":{}}]}', "{not json"])
+    assert.equal(blockPage(text), undefined, String(text));
+  const html = renderToStaticMarkup(<BlockView page={page} project="/work/app" />);
+  assert.doesNotMatch(html, /&quot;kind&quot;|"kind"|&quot;blocks&quot;/, "no raw document");
+  assert.match(html, /<h1[^>]*>Launch review<\/h1>/);
+  assert.match(html, /docs\/launch\.md/);
+  // The picture loads through the engine from the project; until then it holds its place, captioned.
+  assert.match(html, /<figure class="blockImage">[^]*?Loading image[^]*?<figcaption>The home screen<\/figcaption><\/figure>/);
+  // Web links are buttons that open in the browser; a link into the app is named, not dead text.
+  assert.match(html, /<button[^>]*class="blockLink"[^>]*>[^]*?Release notes[^]*?example\.test/);
+  assert.match(html, /Settings/);
+  assert.match(html, /<h2[^>]*>Numbers<\/h2>/);
+  assert.match(html, /<strong>bold<\/strong>/);
+  assert.match(html, /<dt>Build<\/dt><dd>green<\/dd>/);
+  assert.match(html, /<th>Name<\/th><th>State<\/th>[^]*<td>api<\/td><td>up<\/td>/);
+  // A kind this view does not know folds its own data away, labelled.
+  assert.match(html, /<details class="blockOther"><summary>mystery<\/summary>/);
+  // A data: picture draws at once.
+  const inline = renderToStaticMarkup(<BlockView project={undefined}
+    page={{ blocks: [{ kind: "image", data: { path: "data:image/png;base64,iVBORw0KGgo=", caption: "dot" } }] }} />);
+  assert.match(inline, /<img[^>]*src="data:image\/png;base64,iVBORw0KGgo="[^>]*alt="dot"/);
+  // The drawer hands a block document to this view and anything else to the Markdown reply.
+  const bench = readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8");
+  assert.match(bench, /blockPage\(panel\.markdown\)/);
 });

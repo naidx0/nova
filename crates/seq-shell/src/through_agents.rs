@@ -224,8 +224,9 @@ impl crate::Api {
         )
     }
 
-    /// Keeps Connect's pick: `agent` is the one `service` comes through first when a run falls back.
-    pub fn tools_through_pick(&self, service: String, agent: String) -> crate::R<()> {
+    /// Keeps Connect's pick: `agent` is the one `service` comes through first when a run falls back. Answers where the
+    /// person adds the service: `agent`'s connectors page.
+    pub fn tools_through_pick(&self, service: String, agent: String) -> crate::R<&'static str> {
         let s = SERVICES
             .iter()
             .find(|s| s.0 == service)
@@ -238,7 +239,8 @@ impl crate::Api {
         let mut picks = vec![a.0.to_string()];
         picks.extend(picked(&store, s.0).into_iter().filter(|p| p != a.0));
         let v = crate::json_to_string(&picks).map_err(crate::e)?;
-        store.set_kv(&picked_key(s.0), &v).map_err(crate::e)
+        store.set_kv(&picked_key(s.0), &v).map_err(crate::e)?;
+        Ok(a.2)
     }
 
     /// Manage's delete of just Claude or Codex means exactly that one. Takes `service` out

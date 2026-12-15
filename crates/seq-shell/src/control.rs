@@ -322,6 +322,19 @@ impl Api {
         super::blocking(move || sequence_core::fsx::preview_in(&dir, &path)).await
     }
 
+    /// A picture a page of blocks shows, if it is an image file inside the project folder: its MIME type and its bytes
+    /// as base64 (the app's window draws only `data:` pictures).
+    pub async fn file_image(path: String, project: Option<String>) -> R<serde_json::Value> {
+        use base64::Engine;
+        let dir = project_dir(&project)?;
+        let (mime, bytes) =
+            super::blocking(move || sequence_core::fsx::image_in(&dir, &path)).await?;
+        Ok(serde_json::json!({
+            "mime": mime,
+            "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+        }))
+    }
+
     pub async fn rules_files(project: Option<String>) -> R<Vec<RuleFile>> {
         let dir = project_dir(&project)?;
         blocking(move || Ok(projectfiles::rule_files(&dir))).await

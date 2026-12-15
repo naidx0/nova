@@ -7,36 +7,6 @@ use std::sync::Arc;
 pub type CodeLogin =
     Arc<sequence_core::sync::Mutex<Option<(String, seq_shell::providers::CodeLoginHandle)>>>;
 
-// Match the engine's side-thread naming policy. Never overwrite a person's later rename.
-fn name_new_thread(api: &Arc<Api>, id: &str, prompt: String) {
-    let Ok(tid) = id.parse::<i64>() else { return };
-    let Some(initial) = api
-        .store
-        .lock()
-        .ok()
-        .and_then(|db| db.thread(tid).ok().flatten())
-    else {
-        return;
-    };
-    let api = api.clone();
-    seq_shell::rt::spawn(async move {
-        let Some(title) = api.name_thread(tid, prompt, String::new()).await.title else {
-            return;
-        };
-        let renamed = api.store.lock().is_ok_and(|db| {
-            db.thread(tid)
-                .ok()
-                .flatten()
-                .is_some_and(|t| !t.archived && t.title == initial.title)
-                && db.rename_thread(tid, &title).unwrap_or(false)
-        });
-        if renamed {
-            api.events
-                .emit("thread://renamed", json!({"thread_id":tid, "title":title}));
-        }
-    });
-}
-
 fn thread_of(req: &seq_shell::v2_bridge::V2PromptRequest) -> Option<i64> {
     req.thread_id.as_deref()?.trim().parse().ok()
 }
@@ -217,11 +187,7 @@ pub fn dispatch(
         )?),
         "send" => {
             let req: seq_shell::v2_bridge::V2PromptRequest = from_value(p).map_err(e)?;
-            let prompt = req.thread_id.is_none().then(|| req.text.clone());
             let (tid, row) = send(api, req.clone())?;
-            if let Some(text) = prompt {
-                name_new_thread(api, &tid, text);
-            }
             if let (Some(t), Some(row)) = (thread_of(&req), row) {
                 // The message is queued already, so the send stands: a row another sender took is sent by it.
                 let _ = steer(api, t, row, req);

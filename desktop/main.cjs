@@ -1,16 +1,19 @@
 const {
   app,
+  clipboard,
   BrowserWindow,
   WebContentsView,
   ipcMain,
   dialog,
   Menu,
+  nativeTheme,
   session,
   shell,
 } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { mkdtempSync, mkdirSync } = require("node:fs");
+const { mkdir, readdir, unlink, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join, basename, dirname } = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -19,7 +22,7 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
-const { fit, ring, level, snapshot } = require("./preview.cjs");
+const { fit, ring, level, snapshot, artifact, SURFACES } = require("./preview.cjs");
 let google;
 // A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
 // fresh one. The debug engine refuses to start without one.
@@ -240,14 +243,16 @@ async function inspect({ id, what } = {}) {
 }
 async function preview(spec) {
   if (!spec) return dispose();
-  const { url, html, rect, dark, viewport: width = "desktop" } = spec;
-  const target =
-    html != null
-      ? "data:text/html;charset=utf-8," + encodeURIComponent(html)
-      : new URL(url).href;
+  const { url, html, rect, viewport: width = "desktop" } = spec;
+  // An artifact wears Nova's theme unless its own colours need a light page (preview.cjs `artifact`).
+  const page = html != null ? artifact(String(html), !!spec.dark, nativeTheme.shouldUseDarkColors) : undefined;
+  const dark = page ? page.dark : !!spec.dark;
+  const target = page
+    ? "data:text/html;charset=utf-8," + encodeURIComponent(page.html)
+    : new URL(url).href;
   if (html == null && !/^https?:\/\//.test(target))
     throw Error("Only HTTP and HTTPS pages are supported");
-  const bg = dark ? "#0c0c0c" : "#ffffff";
+  const bg = SURFACES[dark ? "dark" : "light"].bg;
   if (!pane || source !== target) {
     dispose();
     // One in-memory session serves every preview and is wiped between pages: a session made per page is never freed.
@@ -313,6 +318,28 @@ async function preview(spec) {
     tell();
   }
 }
+const imageLimit = 25 * 1024 * 1024;
+async function saveImage(bytes) {
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > imageLimit)
+    throw Error("Images must be at most 25 MB.");
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ext = data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? "png"
+    : data[0] === 255 && data[1] === 216 && data[2] === 255 ? "jpg"
+    : /^GIF8[79]a/.test(data.toString("latin1", 0, 6)) ? "gif"
+    : data.toString("latin1", 0, 4) === "RIFF" && data.toString("latin1", 8, 12) === "WEBP" ? "webp"
+    : null;
+  if (!ext) throw Error("Use a PNG, JPEG, GIF or WebP image.");
+  const dir = join(app.getPath("userData"), "attachments");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const name = Date.now() + "-" + randomBytes(12).toString("hex") + "." + ext;
+  const path = join(dir, name);
+  await writeFile(path, data, { flag: "wx", mode: 0o600 });
+  const files = (await readdir(dir)).filter((f) => /^\d{13}-[a-f0-9]{24}\.(png|jpg|gif|webp)$/.test(f)).sort().reverse();
+  for (const [i, file] of files.entries())
+    if (i >= 500 || Number(file.slice(0, 13)) < Date.now() - 30 * 86400000)
+      await unlink(join(dir, file)).catch(() => {});
+  return path;
+}
 function handle(name, fn) {
   ipcMain.handle(name, (ev, ...args) => {
     if (
@@ -360,6 +387,17 @@ app
       webPreferences: { ...isolated, preload: join(__dirname, "preload.cjs") },
     });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    // Back and Forward the window hears itself: a keyboard's browser keys and a mouse's side buttons as app commands
+    // (Windows, Linux), and a trackpad swipe (macOS).
+    const nav = (by) => win.webContents.send("event", { topic: "nav", payload: { by } });
+    win.on("app-command", (_, command) => {
+      if (command === "browser-backward") nav(-1);
+      else if (command === "browser-forward") nav(1);
+    });
+    win.on("swipe", (_, direction) => {
+      if (direction === "left") nav(-1);
+      else if (direction === "right") nav(1);
+    });
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.webContents.on("render-process-gone", () => app.quit());
     win.on("close", () => {
@@ -367,6 +405,14 @@ app
       stop();
     });
     handle("rpc", request);
+    handle("saveImage", saveImage);
+    handle("clipboardImage", () => {
+      const image = clipboard.readImage();
+      if (image.isEmpty()) return null;
+      const png = image.toPNG();
+      if (png.length > imageLimit) throw Error("Images must be at most 25 MB.");
+      return png;
+    });
     handle("cancelGoogle", () => google?.cancel());
     handle("googleSignin", async (client) => {
       google?.cancel();
