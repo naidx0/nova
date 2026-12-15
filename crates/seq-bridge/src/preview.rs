@@ -1,0 +1,787 @@
+//! The Browser tool's build preview. The project's dev server, which the person runs and stops from the Browser tab, and
+//! the link through which an agent may inspect the preview tab while the person allows it.
+use seq_shell::{e, Api, Events, R};
+use sequence_core::sync::Mutex;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::io::Read;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+/// How a project's dev server starts: the package manager, the `package.json` script, the framework it names, and a
+/// fixed address when `.nova/preview.json` gives one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DevServer {
+    pub manager: &'static str,
+    pub script: Option<String>,
+    pub framework: Option<&'static str>,
+    pub url: Option<String>,
+}
+
+impl DevServer {
+    fn json(&self) -> Value {
+        json!({"manager":self.manager,"script":self.script,"framework":self.framework,"url":self.url})
+    }
+}
+
+/// The scripts that serve a project while it is built, first found wins.
+const SCRIPTS: [&str; 3] = ["dev", "preview", "start"];
+
+/// A script name the shell reads as one plain word.
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":_.-".contains(&b))
+}
+
+fn read_json(path: &Path) -> Value {
+    match sequence_core::fsx::read_capped(path, 1 << 20) {
+        sequence_core::fsx::Capped::Bytes(bytes) => {
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        }
+        _ => Value::Null,
+    }
+}
+
+/// The dev server in `root`, if it has one. `.nova/preview.json` may name the script (one the project has) and the
+/// address (a loopback one); anything else in it is ignored.
+pub fn detect(root: &Path) -> Option<DevServer> {
+    let package = read_json(&root.join("package.json"));
+    let scripts = package["scripts"].as_object();
+    let config = read_json(&root.join(".nova").join("preview.json"));
+    let has = |name: &&str| {
+        plain(name) && scripts.is_some_and(|s| s.get(*name).is_some_and(Value::is_string))
+    };
+    let script = config["script"]
+        .as_str()
+        .filter(has)
+        .or_else(|| SCRIPTS.into_iter().find(has))
+        .map(str::to_owned);
+    let url = config["url"]
+        .as_str()
+        .filter(|u| loopback(u))
+        .map(str::to_owned);
+    if script.is_none() && url.is_none() {
+        return None;
+    }
+    let command = script
+        .as_deref()
+        .and_then(|s| scripts?.get(s)?.as_str())
+        .unwrap_or_default();
+    let framework = [("astro", "Astro"), ("next", "Next.js"), ("vite", "Vite")]
+        .into_iter()
+        .find(|(word, _)| {
+            command
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .any(|w| w == *word)
+        })
+        .map(|(_, name)| name);
+    let manager = [
+        ("pnpm-lock.yaml", "pnpm"),
+        ("yarn.lock", "yarn"),
+        ("bun.lock", "bun"),
+        ("bun.lockb", "bun"),
+    ]
+    .into_iter()
+    .find(|(lock, _)| root.join(lock).is_file())
+    .map_or("npm", |(_, manager)| manager);
+    Some(DevServer {
+        manager,
+        script,
+        framework,
+        url,
+    })
+}
+
+/// Whether `url` is an http(s) page on this computer's loopback address: `localhost`, `127.0.0.0/8` or `[::1]`, with no
+/// user part that could hide another host.
+pub fn loopback(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((host, "")) => (host, None),
+            Some((host, after)) => match after.strip_prefix(':') {
+                Some(port) => (host, Some(port)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let port_ok =
+        port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()));
+    port_ok
+        && (host == "localhost"
+            || host == "::1"
+            || host
+                .parse::<std::net::Ipv4Addr>()
+                .is_ok_and(|a| a.is_loopback()))
+}
+
+/// The first loopback address a line of dev-server output prints, colour codes taken out. A server listening on every
+/// interface (`0.0.0.0`, `[::]`) is opened at `localhost`.
+pub fn url_in(line: &str) -> Option<String> {
+    let mut plain = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            plain.push(c);
+            continue;
+        }
+        if chars.next() == Some('[') {
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        }
+    }
+    plain
+        .match_indices("http")
+        .filter_map(|(at, _)| {
+            let word = plain[at..].split(char::is_whitespace).next()?;
+            let word = word.trim_end_matches([',', '.', ';', ')', '\'', '"']);
+            let url = word.replacen("://0.0.0.0", "://localhost", 1).replacen(
+                "://[::]",
+                "://localhost",
+                1,
+            );
+            loopback(&url).then_some(url)
+        })
+        .next()
+}
+
+/// The dev server the person started: one at a time, ended when they stop it, start another or the bridge ends.
+struct Server {
+    child: Child,
+    generation: u64,
+    script: String,
+    url: Arc<Mutex<Option<String>>>,
+    /// Closed last: whatever the script started, its own children included, ends here.
+    #[cfg(windows)]
+    _job: crate::terminal::job::Job,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // Unix: the script leads its own process group, so the server it started ends with it.
+        #[cfg(unix)]
+        if let Ok(group) = i32::try_from(self.child.id()) {
+            // SAFETY: a signal to the process group this server leads.
+            unsafe {
+                libc::killpg(group, libc::SIGKILL);
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+static SERVER: Mutex<Option<Server>> = Mutex::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn server_status() -> Value {
+    let Ok(server) = SERVER.lock() else {
+        return Value::Null;
+    };
+    server.as_ref().map_or(
+        Value::Null,
+        |s| json!({"script":s.script,"url":s.url.lock().ok().and_then(|u| u.clone())}),
+    )
+}
+
+/// Stop the dev server, if one runs.
+fn stop() -> bool {
+    let server = SERVER.lock().ok().and_then(|mut s| s.take());
+    server.is_some()
+}
+
+/// Ends the dev server when the bridge ends, however it ends.
+pub struct Teardown;
+
+impl Drop for Teardown {
+    fn drop(&mut self) {
+        stop();
+    }
+}
+
+/// The last lines a server printed, for when it ends on its own.
+type Tail = Arc<Mutex<VecDeque<String>>>;
+
+/// Start `dev` in `root`, ending the one before. Its output is read to the end; once it prints a loopback address it is
+/// `preview.server` `ready` at that address (or at the project's own, when `.nova/preview.json` gives one), and its own
+/// ending is `exited` with its last lines.
+fn start(root: &Path, dev: &DevServer, events: Arc<dyn Events>) -> R<Value> {
+    let Some(script) = dev.script.clone() else {
+        return Ok(json!({"script":null,"url":dev.url}));
+    };
+    stop();
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()));
+        c.args(["/d", "/s", "/c"]);
+        c.arg(format!("{} run {script}", dev.manager));
+        c
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        use std::os::unix::process::CommandExt;
+        let mut c = Command::new(dev.manager);
+        c.args(["run", &script]);
+        c.process_group(0);
+        c
+    };
+    cmd.current_dir(root)
+        .env("BROWSER", "none")
+        .env("FORCE_COLOR", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    sequence_core::process::hide_console(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("Could not start {} run {script}: {err}", dev.manager))?;
+    #[cfg(windows)]
+    let job = {
+        use std::os::windows::io::AsRawHandle;
+        match crate::terminal::job::Job::holding(child.as_raw_handle()) {
+            Ok(job) => job,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("The preview server could not be contained".into());
+            }
+        }
+    };
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let url = Arc::new(Mutex::new(None));
+    let tail: Tail = Arc::default();
+    let open = Arc::new(AtomicUsize::new(2));
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child.stdout.take().map(|p| Box::new(p) as _),
+        child.stderr.take().map(|p| Box::new(p) as _),
+    ];
+    for pipe in pipes {
+        let (events, url, tail, open) = (events.clone(), url.clone(), tail.clone(), open.clone());
+        let fixed = dev.url.clone();
+        let read = move || {
+            if let Some(pipe) = pipe {
+                pump(pipe, generation, fixed, &*events, &url, &tail);
+            }
+            if open.fetch_sub(1, Ordering::SeqCst) == 1 {
+                ended(generation, &*events, &tail);
+            }
+        };
+        if let Err(err) = std::thread::Builder::new().spawn(read) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e(err));
+        }
+    }
+    *SERVER.lock().map_err(e)? = Some(Server {
+        child,
+        generation,
+        script: script.clone(),
+        url,
+        #[cfg(windows)]
+        _job: job,
+    });
+    Ok(json!({"script":script,"url":dev.url}))
+}
+
+fn current(generation: u64) -> bool {
+    SERVER
+        .lock()
+        .is_ok_and(|s| s.as_ref().is_some_and(|s| s.generation == generation))
+}
+
+/// Read one of the server's pipes to its end, a line at a time (a line without an end is cut at 4 KiB).
+fn pump(
+    mut pipe: impl Read,
+    generation: u64,
+    fixed: Option<String>,
+    events: &dyn Events,
+    url: &Mutex<Option<String>>,
+    tail: &Mutex<VecDeque<String>>,
+) {
+    let line = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes);
+        let text = text.trim_end();
+        if text.is_empty() {
+            return;
+        }
+        if let Ok(mut tail) = tail.lock() {
+            tail.push_back(text.chars().take(300).collect());
+            while tail.len() > 20 {
+                tail.pop_front();
+            }
+        }
+        let Some(found) = url_in(text) else { return };
+        let found = fixed.clone().unwrap_or(found);
+        let Ok(mut slot) = url.lock() else { return };
+        if slot.is_none() && current(generation) {
+            *slot = Some(found.clone());
+            events.emit("preview.server", json!({"state":"ready","url":found}));
+        }
+    };
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let n = match pipe.read(&mut chunk) {
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Ok(n) => n,
+            Err(_) => 0,
+        };
+        if n == 0 {
+            line(&buf);
+            return;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        while let Some(at) = buf.iter().position(|b| *b == b'\n') {
+            let rest = buf.split_off(at + 1);
+            line(&buf);
+            buf = rest;
+        }
+        if buf.len() > 4096 {
+            line(&buf);
+            buf.clear();
+        }
+    }
+}
+
+/// Both pipes closed: if this is still the running server and it has ended, say so with its last lines.
+fn ended(generation: u64, events: &dyn Events, tail: &Mutex<VecDeque<String>>) {
+    let Ok(mut server) = SERVER.lock() else {
+        return;
+    };
+    let Some(s) = server.as_mut().filter(|s| s.generation == generation) else {
+        return;
+    };
+    let Ok(Some(status)) = s.child.try_wait() else {
+        return;
+    };
+    server.take();
+    let tail: Vec<String> = tail
+        .lock()
+        .map(|t| t.iter().cloned().collect())
+        .unwrap_or_default();
+    events.emit(
+        "preview.server",
+        json!({"state":"exited","code":status.code(),"tail":tail}),
+    );
+}
+
+/// What an agent may ask of the preview.
+const ASKS: [&str; 4] = ["state", "console", "screenshot", "dom"];
+/// Inspections waiting on the host at once.
+const WAITING: usize = 4;
+
+struct Shared {
+    url: Option<String>,
+    viewport: String,
+    /// The page is the one the person opened, not one it went to by itself.
+    opened: bool,
+    shared: bool,
+    next: u64,
+    waiting: Vec<(u64, mpsc::SyncSender<R<Value>>)>,
+}
+
+/// The shared preview an agent may inspect, and the inspections waiting on the host. Fail closed: no preview, a page
+/// that is neither a local build nor one the person opened, sharing turned off, or a host that does not answer in time
+/// is a refusal.
+pub struct Link(Mutex<Shared>);
+
+impl Link {
+    pub const fn new() -> Link {
+        Link(Mutex::new(Shared {
+            url: None,
+            viewport: String::new(),
+            opened: false,
+            shared: true,
+            next: 0,
+            waiting: Vec::new(),
+        }))
+    }
+
+    /// Fail every inspection still waiting with `why`.
+    fn fail_waiting(s: &mut Shared, why: &str) {
+        for (_, tx) in s.waiting.drain(..) {
+            let _ = tx.send(Err(why.into()));
+        }
+    }
+
+    /// The preview the host shows now; `None` when it closed.
+    pub fn set_state(&self, url: Option<String>, viewport: String, opened: bool) {
+        let Ok(mut s) = self.0.lock() else { return };
+        if url.is_none() {
+            Self::fail_waiting(&mut s, "The preview closed");
+        }
+        s.url = url;
+        s.viewport = viewport;
+        s.opened = opened;
+    }
+
+    /// The person lets agents inspect the preview, or stops them; stopping fails what is waiting at once.
+    pub fn share(&self, on: bool) {
+        let Ok(mut s) = self.0.lock() else { return };
+        s.shared = on;
+        if !on {
+            Self::fail_waiting(&mut s, "The person stopped agents inspecting the preview");
+        }
+    }
+
+    pub fn status(&self) -> Value {
+        let Ok(s) = self.0.lock() else {
+            return Value::Null;
+        };
+        json!({"shared":s.shared,"url":s.url,"viewport":s.viewport,"opened":s.opened})
+    }
+
+    /// Ask the host for `what` of the preview (a `preview.inspect` event) and wait at most `wait` for its answer.
+    pub fn inspect(&self, what: &str, events: &dyn Events, wait: Duration) -> R<Value> {
+        if !ASKS.contains(&what) {
+            return Err("Ask for the preview's state, console, screenshot or dom".into());
+        }
+        let (id, answer) = {
+            let mut s = self.0.lock().map_err(e)?;
+            if !s.shared {
+                return Err("The person stopped agents inspecting the preview".into());
+            }
+            let url = s.url.as_deref().ok_or("No build preview is open")?;
+            let web = url.starts_with("http://") || url.starts_with("https://");
+            if !web || !(loopback(url) || s.opened) {
+                return Err(
+                    "The preview shows a page that is neither a local build nor one the person opened".into(),
+                );
+            }
+            if s.waiting.len() >= WAITING {
+                return Err("The preview is busy. Try again in a moment.".into());
+            }
+            s.next += 1;
+            let id = s.next;
+            let (tx, rx) = mpsc::sync_channel(1);
+            s.waiting.push((id, tx));
+            (id, rx)
+        };
+        events.emit("preview.inspect", json!({"id":id,"what":what}));
+        answer.recv_timeout(wait).unwrap_or_else(|_| {
+            if let Ok(mut s) = self.0.lock() {
+                s.waiting.retain(|(n, _)| *n != id);
+            }
+            Err("The preview did not answer".into())
+        })
+    }
+
+    /// The host's answer to inspection `id`.
+    pub fn answer(&self, id: u64, result: R<Value>) -> R<()> {
+        let mut s = self.0.lock().map_err(e)?;
+        let at = s
+            .waiting
+            .iter()
+            .position(|(n, _)| *n == id)
+            .ok_or("No inspection is waiting")?;
+        let (_, tx) = s.waiting.swap_remove(at);
+        let _ = tx.send(result);
+        Ok(())
+    }
+}
+
+static LINK: Link = Link::new();
+
+/// The `preview.*` calls of the desktop bridge.
+pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
+    Ok(match method {
+        "preview.detect" => {
+            let root = crate::files::folder(api, p)?;
+            json!({"dev":detect(&root).map(|d| d.json()),"server":server_status(),"link":LINK.status()})
+        }
+        "preview.run" => {
+            let root = crate::files::folder(api, p)?;
+            let dev = detect(&root).ok_or("This project has no dev script to run")?;
+            start(&root, &dev, api.events.clone())?
+        }
+        "preview.stop" => {
+            if stop() {
+                api.events
+                    .emit("preview.server", json!({"state":"stopped"}));
+            }
+            Value::Null
+        }
+        "preview.state" => {
+            let url = p["url"].as_str().map(str::to_owned);
+            let viewport = p["viewport"].as_str().unwrap_or("desktop").to_owned();
+            LINK.set_state(url, viewport, p["opened"].as_bool().unwrap_or(false));
+            Value::Null
+        }
+        "preview.share" => {
+            LINK.share(p["on"].as_bool().ok_or("Missing on")?);
+            LINK.status()
+        }
+        "preview.inspect" => LINK.inspect(
+            p["what"].as_str().unwrap_or_default(),
+            &*api.events,
+            Duration::from_secs(10),
+        )?,
+        "preview.answer" => {
+            let id = p["id"].as_u64().ok_or("Missing id")?;
+            let result = match p["error"].as_str() {
+                Some(why) => Err(why.chars().take(500).collect()),
+                None => Ok(p["result"].clone()),
+            };
+            LINK.answer(id, result)?;
+            Value::Null
+        }
+        _ => return Err("Unknown preview method".into()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    fn project(files: &[(&str, &str)]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "seq-bridge-preview-{}",
+            getrandom::u64().expect("random")
+        ));
+        for (name, body) in files {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(path, body).expect("write");
+        }
+        std::fs::create_dir_all(&dir).expect("dir");
+        dir
+    }
+
+    #[test]
+    fn a_dev_script_is_found_with_its_package_manager_and_framework() {
+        let vite = project(&[
+            (
+                "package.json",
+                r#"{"scripts":{"build":"vite build","dev":"vite --port 5173"}}"#,
+            ),
+            ("pnpm-lock.yaml", ""),
+        ]);
+        assert_eq!(
+            detect(&vite),
+            Some(DevServer {
+                manager: "pnpm",
+                script: Some("dev".into()),
+                framework: Some("Vite"),
+                url: None
+            })
+        );
+        let next = project(&[
+            (
+                "package.json",
+                r#"{"scripts":{"preview":"next start","start":"node x"}}"#,
+            ),
+            ("yarn.lock", ""),
+        ]);
+        let found = detect(&next).expect("next");
+        assert_eq!(
+            (found.manager, found.script.as_deref(), found.framework),
+            ("yarn", Some("preview"), Some("Next.js"))
+        );
+        let astro = project(&[("package.json", r#"{"scripts":{"dev":"astro dev"}}"#)]);
+        let found = detect(&astro).expect("astro");
+        assert_eq!((found.manager, found.framework), ("npm", Some("Astro")));
+        // Nothing to run: no package.json, no script, or a script name that is not a plain word.
+        assert_eq!(detect(&project(&[])), None);
+        assert_eq!(
+            detect(&project(&[("package.json", r#"{"scripts":{"test":"x"}}"#)])),
+            None
+        );
+        assert_eq!(detect(&project(&[("package.json", "not json")])), None);
+    }
+
+    #[test]
+    fn the_projects_own_preview_settings_win_and_stay_local() {
+        let set = project(&[
+            (
+                "package.json",
+                r#"{"scripts":{"dev":"vite","serve":"node serve.js"}}"#,
+            ),
+            (
+                ".nova/preview.json",
+                r#"{"script":"serve","url":"http://localhost:8080/app"}"#,
+            ),
+        ]);
+        let found = detect(&set).expect("configured");
+        assert_eq!(found.script.as_deref(), Some("serve"));
+        assert_eq!(found.url.as_deref(), Some("http://localhost:8080/app"));
+        // A remote address or a script the project does not have is ignored, never run or opened.
+        let bad = project(&[
+            ("package.json", r#"{"scripts":{"dev":"vite"}}"#),
+            (
+                ".nova/preview.json",
+                r#"{"script":"rm -rf /","url":"https://example.com"}"#,
+            ),
+        ]);
+        let found = detect(&bad).expect("dev");
+        assert_eq!((found.script.as_deref(), found.url), (Some("dev"), None));
+        // An address alone opens with nothing to run.
+        let url_only = project(&[(".nova/preview.json", r#"{"url":"http://127.0.0.1:4000"}"#)]);
+        let found = detect(&url_only).expect("url");
+        assert_eq!(
+            (found.script, found.url.as_deref()),
+            (None, Some("http://127.0.0.1:4000"))
+        );
+    }
+
+    #[test]
+    fn only_loopback_pages_count_as_local() {
+        for url in [
+            "http://localhost:5173/",
+            "http://localhost:5173",
+            "https://127.0.0.1:8443/x?y#z",
+            "http://127.4.5.6/",
+            "http://[::1]:3000/",
+            "http://LOCALHOST:3000",
+        ] {
+            assert!(loopback(url), "{url}");
+        }
+        for url in [
+            "http://example.com",
+            "http://localhost.example.com:3000",
+            "http://localhost@evil.test/",
+            "http://evil.test#@localhost",
+            "file:///etc/passwd",
+            "ws://localhost:3000",
+            "data:text/html,hi",
+            "http://localhost:abc/",
+            "http://10.0.0.1:3000",
+            "",
+        ] {
+            assert!(!loopback(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn the_address_a_dev_server_prints_is_read_from_its_output() {
+        for (line, url) in [
+            ("  \u{1b}[32m➜\u{1b}[39m  \u{1b}[1mLocal\u{1b}[22m:   \u{1b}[36mhttp://localhost:\u{1b}[1m5173\u{1b}[22m/\u{1b}[39m", "http://localhost:5173/"),
+            ("   - Local:        http://localhost:3000", "http://localhost:3000"),
+            ("┃ Local    http://localhost:4321/", "http://localhost:4321/"),
+            ("Listening on http://0.0.0.0:8080.", "http://localhost:8080"),
+            ("ready at http://[::]:9000/,", "http://localhost:9000/"),
+        ] {
+            assert_eq!(url_in(line).as_deref(), Some(url), "{line}");
+        }
+        assert_eq!(url_in("  ➜  Network: http://192.168.1.4:5173/"), None);
+        assert_eq!(url_in("see https://vitejs.dev/config"), None);
+        assert_eq!(url_in("compiled in 300ms"), None);
+    }
+
+    #[derive(Default)]
+    struct Heard(Mutex<Vec<(String, Value)>>);
+    impl Events for Heard {
+        fn emit(&self, topic: &str, payload: Value) {
+            self.0.lock().expect("heard").push((topic.into(), payload));
+        }
+    }
+
+    #[test]
+    fn an_agent_inspects_only_a_local_or_person_opened_preview_the_person_shares() {
+        let link = Link::new();
+        let events = Heard::default();
+        let quick = Duration::from_millis(50);
+        // Nothing open.
+        assert!(link.inspect("dom", &events, quick).is_err());
+        // A page the preview went to on its own, off this computer.
+        link.set_state(
+            Some("https://accounts.example.com/login".into()),
+            "desktop".into(),
+            false,
+        );
+        assert!(link.inspect("dom", &events, quick).is_err());
+        // An artifact frame is no build preview.
+        link.set_state(Some("data:text/html,hi".into()), "desktop".into(), true);
+        assert!(link.inspect("screenshot", &events, quick).is_err());
+        // An unknown request.
+        link.set_state(Some("http://localhost:5173/".into()), "phone".into(), false);
+        assert!(link.inspect("cookies", &events, quick).is_err());
+        assert!(
+            events.0.lock().expect("heard").is_empty(),
+            "nothing reached the host"
+        );
+        // A local build the host does not answer in time: refused, and the late answer finds nothing.
+        assert!(link.inspect("dom", &events, quick).is_err());
+        let asked = events.0.lock().expect("heard").clone();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].0, "preview.inspect");
+        assert_eq!(asked[0].1["what"], "dom");
+        let id = asked[0].1["id"].as_u64().expect("id");
+        assert!(link.answer(id, Ok(json!({"text":"late"}))).is_err());
+        // The person turns sharing off: refused before the host is asked.
+        link.share(false);
+        assert_eq!(link.status()["shared"], false);
+        assert!(link.inspect("console", &events, quick).is_err());
+        assert_eq!(events.0.lock().expect("heard").len(), 1);
+        // A page the person opened elsewhere, once shared again.
+        link.share(true);
+        link.set_state(Some("https://example.com/".into()), "tablet".into(), true);
+        assert_eq!(link.status()["url"], "https://example.com/");
+        assert_eq!(link.status()["viewport"], "tablet");
+        let _ = link.inspect("state", &events, quick);
+        assert_eq!(events.0.lock().expect("heard").len(), 2);
+    }
+
+    #[test]
+    fn the_hosts_answer_reaches_the_waiting_agent_and_stop_fails_it_closed() {
+        let link = Arc::new(Link::new());
+        link.set_state(
+            Some("http://127.0.0.1:3000/".into()),
+            "desktop".into(),
+            true,
+        );
+        let events = Arc::new(Heard::default());
+        let ask = |link: Arc<Link>, events: Arc<Heard>| {
+            std::thread::spawn(move || link.inspect("dom", &*events, Duration::from_secs(10)))
+        };
+        let waiting = ask(link.clone(), events.clone());
+        let id = loop {
+            if let Some((_, p)) = events.0.lock().expect("heard").last() {
+                break p["id"].as_u64().expect("id");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        link.answer(id, Ok(json!({"title":"App"})))
+            .expect("answered");
+        assert_eq!(
+            waiting.join().expect("joined").expect("dom")["title"],
+            "App"
+        );
+        // An answer is taken once.
+        assert!(link.answer(id, Ok(json!({}))).is_err());
+        // Stop while an agent waits: it is refused at once, not left to time out.
+        let waiting = ask(link.clone(), events.clone());
+        while events.0.lock().expect("heard").len() < 2 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let started = std::time::Instant::now();
+        link.share(false);
+        assert!(waiting.join().expect("joined").is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+}

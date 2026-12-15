@@ -19,6 +19,7 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
+const { fit, ring, level, snapshot } = require("./preview.cjs");
 let google;
 // A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
 // fresh one. The debug engine refuses to start without one.
@@ -50,7 +51,13 @@ let win,
   source,
   sandbox,
   closing = false,
-  serial = 0;
+  serial = 0,
+  // The Browser's page: the width it is shown at, the address the person opened, and its console.
+  viewport = "desktop",
+  opened,
+  logged,
+  noted;
+const logs = ring();
 const pending = new Map();
 function stop() {
   if (closing) return;
@@ -110,6 +117,7 @@ async function engine() {
     }
     if (msg === null || typeof msg !== "object") return;
     if (msg.method === "event") {
+      if (msg.params?.topic === "preview.inspect") inspect(msg.params.payload);
       if (win && !win.isDestroyed()) win.webContents.send("event", msg.params);
       return;
     }
@@ -154,10 +162,82 @@ function dispose() {
   win.contentView.removeChildView(pane);
   pane.webContents.close();
   pane = source = undefined;
+  tell();
+}
+const origin = (url) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+};
+// The engine keeps what an agent may inspect: the page, its width, and whether it is still on the site the person
+// opened. An artifact's page is none of these.
+function tell() {
+  const url = pane && /^https?:\/\//.test(source) ? source : null;
+  request("preview.state", {
+    url,
+    viewport,
+    opened: !!url && origin(url) === origin(opened),
+  }).catch(() => {});
+}
+// The page's console counts reach the Browser's Console pill at most every 150 ms, however fast the page logs.
+function note() {
+  if (noted) return;
+  noted = setTimeout(() => {
+    noted = undefined;
+    if (win && !win.isDestroyed())
+      win.webContents.send("event", { topic: "preview.console", ...logs.counts() });
+  }, 150);
+}
+// What goes wrong in the page: console lines, loads that fail, the page's own process ending.
+function watch(contents) {
+  contents.on("console-message", (event, oldLevel, oldText, oldLine, oldSource) => {
+    logs.push(
+      level(event.level ?? oldLevel),
+      event.message ?? oldText,
+      event.sourceId ?? oldSource,
+      event.lineNumber ?? oldLine,
+    );
+    note();
+  });
+  contents.on("did-fail-load", (_, code, description, url, mainFrame) => {
+    // -3 is a load the next navigation replaced, not a failure.
+    if (code === -3) return;
+    logs.push("error", (mainFrame ? "The page failed to load: " : "A load failed: ") + description, url);
+    note();
+  });
+  contents.on("render-process-gone", (_, details) => {
+    logs.push("error", "The page stopped: " + details.reason);
+    note();
+  });
+}
+// An agent's look at the preview, asked by the engine once it has checked the page may be shared. The snapshot runs in
+// a world of its own, so the page's scripts cannot see or change it.
+const PEEK = 1001;
+async function inspect({ id, what } = {}) {
+  let result, error;
+  try {
+    if (!pane || !/^https?:\/\//.test(source)) throw Error("No build preview is open");
+    const contents = pane.webContents;
+    if (what === "screenshot") {
+      const image = await contents.capturePage();
+      const small = image.getSize().width > 1280 ? image.resize({ width: 1280 }) : image;
+      result = { mime: "image/jpeg", data: small.toJPEG(80).toString("base64") };
+    } else if (what === "dom")
+      result = await contents.executeJavaScriptInIsolatedWorld(PEEK, [
+        { code: "(" + snapshot.toString() + ")()" },
+      ]);
+    else if (what === "console") result = { entries: logs.list() };
+    else result = { url: source, title: contents.getTitle(), viewport, ...logs.counts() };
+  } catch (err) {
+    error = String(err?.message || err);
+  }
+  request("preview.answer", { id, result, error }).catch(() => {});
 }
 async function preview(spec) {
   if (!spec) return dispose();
-  const { url, html, rect, dark } = spec;
+  const { url, html, rect, dark, viewport: width = "desktop" } = spec;
   const target =
     html != null
       ? "data:text/html;charset=utf-8," + encodeURIComponent(html)
@@ -184,6 +264,12 @@ async function preview(spec) {
       webPreferences: { ...isolated, session: sandbox },
     });
     pane.setBackgroundColor(bg);
+    if (target !== logged) {
+      logs.clear();
+      logged = target;
+      note();
+    }
+    watch(pane.webContents);
     pane.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
       if (/^https?:\/\//.test(nextUrl) && pane)
         pane.webContents.loadURL(nextUrl).catch(() => {});
@@ -193,12 +279,16 @@ async function preview(spec) {
       if (win && !win.isDestroyed() && /^https?:\/\//.test(nextUrl)) {
         source = nextUrl;
         win.webContents.send("event", { topic: "preview.url", url: nextUrl });
+        tell();
       }
     };
     pane.webContents.on("did-navigate", reportUrl);
     pane.webContents.on("did-navigate-in-page", reportUrl);
     win.contentView.addChildView(pane);
     source = target;
+    opened = html == null ? target : undefined;
+    viewport = width;
+    tell();
     pane.webContents.loadURL(target).catch(() => {});
   } else {
     pane.setBackgroundColor(bg);
@@ -214,7 +304,11 @@ async function preview(spec) {
     rect.y + rect.height > h + 1
   )
     return dispose();
-  pane.setBounds(rect);
+  pane.setBounds(fit(rect, width));
+  if (viewport !== width) {
+    viewport = width;
+    tell();
+  }
 }
 function handle(name, fn) {
   ipcMain.handle(name, (ev, ...args) => {
@@ -281,6 +375,13 @@ app
     // Previews run one at a time: a page is only shown once the last one's session is wiped.
     let shown = Promise.resolve();
     handle("preview", (spec) => (shown = shown.catch(() => {}).then(() => preview(spec))));
+    handle("previewConsole", (op) => {
+      if (op === "clear") {
+        logs.clear();
+        note();
+      }
+      return logs.list();
+    });
     handle("openExternal", (url) => {
       const href = new URL(url).href;
       if (!/^https?:\/\//.test(href))

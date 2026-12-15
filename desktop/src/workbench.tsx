@@ -28,10 +28,16 @@ import {
   Plus,
   RefreshCw,
   ArrowRight,
+  BotIcon,
+  Play,
+  Phone,
+  Tablet,
   toolIcons,
 } from "./icons";
 import { SelectPill } from "./select_pill";
 import {
+  call,
+  reason,
   useQuery,
   tools,
   type Prefs,
@@ -133,22 +139,201 @@ export function watchOverlay(changed: () => void) {
 }
 export const overlayOpen = () => overlaid;
 export const useOverlay = () => useSyncExternalStore(watchOverlay, overlayOpen);
+type Viewport = "desktop" | "tablet" | "phone";
+const VIEWPORTS: [Viewport, string, React.ComponentType][] = [
+  ["desktop", "Desktop", Monitor],
+  ["tablet", "Tablet, 768 wide", Tablet],
+  ["phone", "Phone, 390 wide", Phone],
+];
+type Counts = { errors: number; warnings: number; total: number };
+type LogLine = { level: string; text: string; source?: string; at: number };
+type Server = { state: "idle" | "starting" | "ready" | "exited" | "stopped" | "failed"; url?: string; note?: string };
+const hostOf = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+// The build preview's controls under the address bar: the project's dev server, run and stopped here and opened once it
+// prints its address; the width the page is shown at; the page's console; and whether agents may inspect the page, with
+// a badge and Stop while one does.
+export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle }: {
+  scope?: Data; go: (url: string) => void; viewport: Viewport; choose: (v: Viewport) => void;
+  counts: Counts; drawer: boolean; toggle: () => void;
+}) {
+  const [dev, setDev] = useState<Data | null>(null);
+  const [server, setServer] = useState<Server>({ state: "idle" });
+  const [shared, share] = useState(true);
+  const [looking, look] = useState<string>();
+  const open = useRef(go);
+  open.current = go;
+  const key = JSON.stringify(scope ?? null);
+  useEffect(() => {
+    if (!scope) return;
+    let live = true;
+    call<Data>("preview.detect", scope).then(
+      (info) => {
+        if (!live) return;
+        setDev(info.dev ?? null);
+        share(info.link?.shared !== false);
+        if (info.server) setServer({ state: info.server.url ? "ready" : "starting", url: info.server.url ?? undefined });
+      },
+      () => live && setDev(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = window.nova.listen(({ topic, payload }) => {
+      if (topic === "preview.server") {
+        const p = (payload ?? {}) as Data;
+        const tail = Array.isArray(p.tail) ? (p.tail as string[]) : [];
+        setServer({ state: p.state, url: p.url, note: tail.at(-1) });
+        if (p.state === "ready" && typeof p.url === "string") open.current(p.url);
+      } else if (topic === "preview.inspect") {
+        look(String((payload as Data | undefined)?.what ?? "page"));
+        clearTimeout(timer);
+        timer = setTimeout(() => look(undefined), 2500);
+      }
+    });
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
+  }, []);
+  async function run() {
+    setServer({ state: "starting" });
+    try {
+      const started = await call<Data>("preview.run", scope);
+      if (!started.script) {
+        setServer({ state: "idle" });
+        if (started.url) go(started.url);
+      }
+    } catch (err) {
+      setServer({ state: "failed", note: reason(err) });
+    }
+  }
+  async function stop() {
+    await call("preview.stop").catch(() => {});
+    setServer({ state: "stopped" });
+  }
+  async function allow(on: boolean) {
+    const link = await call<Data>("preview.share", { on }).catch(() => undefined);
+    share(link ? link.shared !== false : on);
+    if (!on) look(undefined);
+  }
+  const running = server.state === "starting" || server.state === "ready";
+  const command = dev?.script ? dev.manager + " run " + dev.script : undefined;
+  const status = {
+    idle: dev?.framework ? dev.framework + " dev server" : command,
+    starting: "Starting " + (command ?? "preview"),
+    ready: server.url && hostOf(server.url),
+    exited: server.note || "The dev server stopped",
+    stopped: command,
+    failed: server.note,
+  }[server.state];
+  return (
+    <div className="previewBar">
+      {dev && (running ? (
+        <button type="button" className="runPreview" title="Stop preview" onClick={stop}>
+          <Square />
+          <span>Stop</span>
+        </button>
+      ) : (
+        <button type="button" className="runPreview" title={command ? "Run " + command : "Open preview"} onClick={run}>
+          <Play />
+          <span>Run preview</span>
+        </button>
+      ))}
+      {dev && status && (
+        <span className="previewState truncate" data-state={server.state} title={status}>
+          {status}
+        </span>
+      )}
+      <div className="seg viewports" role="group" aria-label="Viewport">
+        {VIEWPORTS.map(([name, label, Icon]) => (
+          <button key={name} type="button" title={label} aria-label={label} aria-pressed={viewport === name}
+            onClick={() => choose(name)}>
+            <Icon />
+          </button>
+        ))}
+      </div>
+      <button type="button" className="consolePill" title="Console" aria-expanded={drawer} onClick={toggle}>
+        <Terminal />
+        <span>Console</span>
+        {counts.errors > 0 ? <b className="red">{counts.errors}</b> : counts.warnings > 0 ? <b className="warn">{counts.warnings}</b> : null}
+      </button>
+      {looking && shared ? (
+        <span className="agentBadge" role="status">
+          <BotIcon />
+          <span className="truncate">Agent inspecting</span>
+          <button type="button" title="Stop agents inspecting the preview" onClick={() => allow(false)}>
+            Stop
+          </button>
+        </span>
+      ) : (
+        <button type="button" className="agentShare" aria-pressed={shared}
+          title={shared ? "Agents can inspect this preview" : "Agents cannot inspect this preview"}
+          onClick={() => allow(!shared)}>
+          <BotIcon />
+        </button>
+      )}
+    </div>
+  );
+}
+// The page's console under it, newest last, read again whenever its counts change.
+function ConsoleDrawer({ counts, close }: { counts: Counts; close: () => void }) {
+  const [lines, set] = useState<LogLine[]>([]);
+  useEffect(() => {
+    window.nova.previewConsole?.().then(set, () => set([]));
+  }, [counts]);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [lines]);
+  return (
+    <section className="consoleDrawer" aria-label="Console">
+      <div className="consoleHead">
+        <b>Console</b>
+        <button type="button" title="Clear the console" onClick={() => window.nova.previewConsole?.("clear").then(set)}>
+          Clear
+        </button>
+        <button type="button" title="Close the console" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div className="consoleLines" role="log">
+        {lines.length ? lines.map((l, i) => (
+          <div key={l.at + ":" + i} className="logLine" data-level={l.level}>
+            <span className="logText">{l.text}</span>
+            {l.source && <span className="logSource truncate" title={l.source}>{l.source.split("/").at(-1)}</span>}
+          </div>
+        )) : <p className="muted">No console messages</p>}
+        <div ref={end} />
+      </div>
+    </section>
+  );
+}
 // The address bar keeps its own history: Back and Forward step through the pages opened here, Reload loads the page
-// again. The page itself draws edge to edge under the bar, with no frame of its own.
+// again. The page itself draws edge to edge under the bar, with no frame of its own; at a Tablet or Phone width it sits
+// centred in the pane.
 function Browser({
   html,
   start = "",
   hidden,
+  scope,
 }: {
   html?: string;
   start?: string;
   hidden: boolean;
+  scope?: Data;
 }) {
   const host = useRef<HTMLDivElement>(null);
   hidden = useOverlay() || hidden;
   const [trail, move] = useState({ pages: [] as string[], at: -1, load: 0 });
   const url = trail.pages[trail.at] || "";
   const [draft, write] = useState(url);
+  const [viewport, choose] = useState<Viewport>("desktop");
+  const [counts, count] = useState<Counts>({ errors: 0, warnings: 0, total: 0 });
+  const [drawer, showDrawer] = useState(false);
+  const width = useRef(viewport);
+  width.current = viewport;
+  const resync = useRef<() => void>(undefined);
   useEffect(() => write(url), [url]);
   function go(next: string) {
     if (!next) return;
@@ -161,35 +346,43 @@ function Browser({
     if (hidden || (!url && html == null)) return;
     const sync = () => {
       const bounds = host.current!.getBoundingClientRect();
-      const { x, y, width } = bounds;
+      const { x, y, width: across } = bounds;
       const height = Math.floor(bounds.height);
       const dark = document.documentElement.dataset.theme === "dark";
       (window.nova.preview as (spec: unknown) => Promise<void>)({
         html,
         url,
         dark,
+        viewport: html == null ? width.current : "desktop",
         rect: {
           x: Math.round(x),
           y: Math.round(y),
-          width: Math.floor(width),
+          width: Math.floor(across),
           height,
         },
       });
     };
+    resync.current = sync;
     const observer = new ResizeObserver(sync);
     observer.observe(host.current!);
     window.addEventListener("resize", sync);
     return () => {
+      resync.current = undefined;
       observer.disconnect();
       window.removeEventListener("resize", sync);
       window.nova.preview(null);
     };
   }, [html, url, hidden, trail.load]);
+  // A new width moves the page without loading it again.
+  useEffect(() => resync.current?.(), [viewport]);
   useEffect(() => {
     if (html != null || hidden) return;
     return window.nova.listen((ev) => {
       if (ev.topic === "preview.url" && typeof (ev as { url?: unknown }).url === "string") {
         write((ev as { url: string }).url);
+      } else if (ev.topic === "preview.console") {
+        const { errors = 0, warnings = 0, total = 0 } = ev as Partial<Counts>;
+        count({ errors, warnings, total });
       }
     });
   }, [html, hidden]);
@@ -231,9 +424,14 @@ function Browser({
           </button>
         </form>
       )}
-      <div className="viewport" ref={host}>
-        {!url && html == null && <p className="muted">Open a page: type an address, or click a link in the chat</p>}
+      {html == null && (
+        <PreviewBar scope={scope} go={go} viewport={viewport} choose={choose} counts={counts} drawer={drawer}
+          toggle={() => showDrawer(!drawer)} />
+      )}
+      <div className="viewport" ref={host} data-device={html == null && viewport !== "desktop" ? viewport : undefined}>
+        {!url && html == null && <p className="muted">Open a page: type an address, run the preview, or click a link in the chat</p>}
       </div>
+      {html == null && drawer && <ConsoleDrawer counts={counts} close={() => showDrawer(false)} />}
     </>
   );
 }
@@ -534,7 +732,7 @@ export function Workbench({
           </Suspense>
         );
       case "Browser":
-        return <Browser start={(p as Data).url} hidden={hidden || !front} />;
+        return <Browser start={(p as Data).url} hidden={hidden || !front} scope={scope} />;
       case "Traces":
         return <Traces rows={traces} />;
     }

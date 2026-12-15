@@ -83,6 +83,7 @@ declare global {
       googleSignin: (client: string) => Promise<ConnectResult>;
       cancelGoogle: () => Promise<void>;
       preview: (spec: Data | null) => Promise<void>;
+      previewConsole?: (op?: "clear") => Promise<{ level: string; text: string; source?: string; at: number }[]>;
     };
   }
 }
@@ -430,6 +431,7 @@ export type ConnectResult =
   | { pending: true; interval: number }
   | { pending: false; status: ConnectStatus };
 
+export type PreviewLink = { shared: boolean; url: string | null; viewport: string; opened: boolean };
 export interface DesktopRpc {
   "connect.status": [NoArgs, ConnectStatus];
   "connect.signin_start": [ConnectStart, ConnectChallenge];
@@ -521,6 +523,20 @@ export interface DesktopRpc {
   "terminal.write": [{ id: string; data: string }, null];
   "terminal.resize": [{ id: string; rows: number; cols: number }, null];
   "terminal.close": [{ id: string }, null];
+  "preview.detect": [
+    ProjectScope,
+    {
+      dev: { manager: string; script: string | null; framework: string | null; url: string | null } | null;
+      server: { script: string; url: string | null } | null;
+      link: PreviewLink;
+    },
+  ];
+  "preview.run": [ProjectScope, { script: string | null; url: string | null }];
+  "preview.stop": [NoArgs, null];
+  "preview.state": [{ url: string | null; viewport?: string; opened?: boolean }, null];
+  "preview.share": [{ on: boolean }, PreviewLink];
+  "preview.inspect": [{ what: "state" | "console" | "screenshot" | "dom" }, Data];
+  "preview.answer": [{ id: number; result?: Data; error?: string }, null];
   thread: [{ thread: string }, { row: Data | null }];
   workspace: [{ id?: string; name: string }, Data];
   home: [NoArgs, Home];

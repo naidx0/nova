@@ -2922,6 +2922,163 @@ button[role="switch"][aria-checked="true"] i {
 .viewport p {
   font-size: var(--f12);
 }
+.viewport[data-device] {
+  background: var(--s1);
+}
+.viewport:has(+ .consoleDrawer) {
+  margin-bottom: 0;
+}
+/* The build preview's bar: Run or Stop, where the dev server is, the page's width, its console and agents' access. */
+.previewBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  flex: none;
+  min-width: 0;
+  font-size: var(--f12);
+}
+.previewBar svg {
+  width: 14px;
+  height: 14px;
+}
+.previewBar > button,
+.agentBadge button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: var(--f12);
+}
+.runPreview {
+  flex: none;
+  color: var(--t1);
+}
+.previewState {
+  flex: 1;
+  min-width: 0;
+  font: var(--f12) var(--mono);
+  color: var(--t3);
+}
+.previewState[data-state="exited"],
+.previewState[data-state="failed"] {
+  color: var(--del-text);
+}
+.seg.viewports {
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+}
+.seg.viewports button {
+  display: inline-flex;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+}
+.consolePill {
+  flex: none;
+}
+.consolePill b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.consolePill b.warn {
+  color: var(--warn);
+}
+.agentShare {
+  flex: none;
+}
+.agentShare[aria-pressed="false"] {
+  color: var(--quiet);
+}
+.agentBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 2px 0 8px;
+  border-radius: var(--pill);
+  background: var(--s1);
+  color: var(--t1);
+}
+.agentBadge button {
+  border-radius: var(--pill);
+}
+/* The page's console, under it: newest last, errors and failed loads in red. */
+.consoleDrawer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: 168px;
+  margin: 0 -12px -14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.consoleHead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  flex: none;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--f12);
+}
+.consoleHead b {
+  margin-right: auto;
+  font-weight: 500;
+}
+.consoleHead button {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: var(--f12);
+}
+.consoleHead svg {
+  width: 13px;
+  height: 13px;
+}
+.consoleLines {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font: var(--f11) var(--mono);
+}
+.consoleLines p {
+  padding: 8px 12px;
+}
+.logLine {
+  display: flex;
+  gap: 12px;
+  padding: 3px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--t2);
+}
+.logLine[data-level="error"] {
+  background: color-mix(in srgb, var(--del-text) 6%, transparent);
+  color: var(--del-text);
+}
+.logLine[data-level="warning"] {
+  color: var(--warn);
+}
+.logText {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.logSource {
+  flex: none;
+  max-width: 40%;
+  color: var(--t3);
+}
 /* A file open to edit: its path, whether it is saved, and Save. */
 .fileBar {
   display: flex;

@@ -39,6 +39,11 @@ keep the work on its own branch. The code pane beside the conversation has **Cha
 **Terminal**, **Preview** and **Browser**. The model and its effort sit at the end of the chat box. While a Pilot works,
 you see its steps as they happen, and they fold into one line when it's done.
 
+**Browser** is where you watch the app you're building. **Run preview** starts the project's dev script (`dev`,
+`preview` or `start` in `package.json`, or the one `.nova/preview.json` names) and opens its local address when the
+server prints it; **Stop** ends it and everything it started. Switch the page between **Desktop**, **Tablet** and
+**Phone** widths, and open **Console** to see the page's errors and failed loads; the pill counts them.
+
 ![A coding thread: the request, the Pilot's steps, and the diff of three changed files](images/thread.png#gh-light-mode-only)
 ![A coding thread: the request, the Pilot's steps, and the diff of three changed files](images/thread-dark.png#gh-dark-mode-only)
 
