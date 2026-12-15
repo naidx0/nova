@@ -68,7 +68,7 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, ConnectContext, destinations, HandoffItem, previewUrl, promptLocation, useConnect } from "./connect";
+import { Admit, ConnectContext, destinations, HandoffItem, previewUrl, profileOf, promptLocation, useConnect } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -1937,15 +1937,27 @@ function App() {
         </button>
         {popup === "Profile" && (
           <Menu label="Account" className="profileMenu" close={() => menu("")}>
-            <div className="who">
-              <Avatar />
-              <span className="itemText">
-                <b className="truncate">{active?.name || "Your account"}</b>
-                <small className="truncate">
-                  {[provider?.name, active?.plan].filter(Boolean).join(" ")}
-                </small>
-              </span>
-            </div>
+            {(() => {
+              const me = profileOf(link.status, machines.find((m) => m.this)?.name || "");
+              return (
+                <>
+                  <div className="who">
+                    <Avatar />
+                    <span className="itemText">
+                      <b className="truncate">{me.name}</b>
+                      <small className="truncate">{me.detail}</small>
+                    </span>
+                  </div>
+                  {!me.signedIn && (
+                    <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect"
+                      onClick={() => {
+                        link.ask("github");
+                        go("Machines");
+                      }} />
+                  )}
+                </>
+              );
+            })()}
             <Item
               icon={Monitor}
               label={machines.find((m) => m.this)?.name || "This computer"}

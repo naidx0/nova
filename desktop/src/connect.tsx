@@ -8,6 +8,8 @@ export function useConnect() {
   const [rows, setRows] = useState<ConnectMachine[]>([]);
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
+  // A sign-in asked for from elsewhere (the profile menu), which Nova Connect's sign-in starts when it shows.
+  const [asked, ask] = useState<"github">();
   const version = useRef(0);
   const changed = useCallback((next: ConnectStatus) => {
     const id = ++version.current;
@@ -63,10 +65,18 @@ export function useConnect() {
       setBusy(false);
     }
   }
-  return { status, rows, error, busy, changed, refreshStatus, update };
+  return { status, rows, error, busy, changed, refreshStatus, update, asked, ask };
 }
 
 export const ConnectContext = createContext<ReturnType<typeof useConnect> | null>(null);
+
+// Who the profile menu says this is: the person's Nova Connect account, else this computer's own local profile. An
+// agent's subscription (a Claude plan, say) is never the person's identity.
+export function profileOf(status: ConnectStatus | undefined, machine: string) {
+  return status?.signed_in && status.person
+    ? { name: status.person.email || "Nova account", detail: "Nova Connect", signedIn: true }
+    : { name: machine || "This computer", detail: "Local profile", signedIn: false };
+}
 
 // The person types the code the new computer shows. The row never carries it, so a look-alike row a phished
 // session registered cannot be admitted by a click; the bridge checks the code before it asks the registry.

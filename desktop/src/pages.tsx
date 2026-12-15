@@ -4928,6 +4928,12 @@ export function SignIn() {
     return () => { active = false; clearTimeout(timer); };
   }, [challenge, link?.changed]);
 
+  // The profile menu's "Sign in with GitHub" lands here and starts at once.
+  useEffect(() => {
+    if (link?.asked !== "github" || challenge) return;
+    link.ask(undefined);
+    void submit({ provider: "github" });
+  }, [link?.asked]);
   async function submit(start?: ConnectStart, code?: string) {
     if (busy) return;
     const id = ++generation.current;
