@@ -5,6 +5,7 @@ const {
   ipcMain,
   dialog,
   Menu,
+  nativeTheme,
   session,
   shell,
 } = require("electron");
@@ -242,7 +243,7 @@ async function preview(spec) {
   if (!spec) return dispose();
   const { url, html, rect, viewport: width = "desktop" } = spec;
   // An artifact wears Nova's theme unless its own colours need a light page (preview.cjs `artifact`).
-  const page = html != null ? artifact(String(html), !!spec.dark) : undefined;
+  const page = html != null ? artifact(String(html), !!spec.dark, nativeTheme.shouldUseDarkColors) : undefined;
   const dark = page ? page.dark : !!spec.dark;
   const target = page
     ? "data:text/html;charset=utf-8," + encodeURIComponent(page.html)
@@ -289,14 +290,6 @@ async function preview(spec) {
     };
     pane.webContents.on("did-navigate", reportUrl);
     pane.webContents.on("did-navigate-in-page", reportUrl);
-    // An artifact's own prefers-color-scheme styles follow the surface it was given, not the computer's setting.
-    if (page)
-      try {
-        pane.webContents.debugger.attach();
-        await pane.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", {
-          features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }],
-        });
-      } catch {}
     win.contentView.addChildView(pane);
     source = target;
     opened = html == null ? target : undefined;

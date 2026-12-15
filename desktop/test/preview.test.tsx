@@ -163,14 +163,24 @@ test("a page that colours itself for a light background keeps a light surface in
   }
 });
 
-test("a page with its own dark styles follows the app's dark theme", () => {
+test("a page with its own dark styles sits on the surface the computer's setting picks, as its own media query does", () => {
   for (const html of [
     "<style>body{color:#111}@media (prefers-color-scheme: dark){body{background:#000;color:#eee}}</style>",
     "<style>:root{color-scheme:light dark;color:#111}</style>",
     '<meta name="color-scheme" content="dark light"><style>body{color:#111}</style>',
   ]) {
-    const page = artifact(html, true);
-    assert.equal(page.dark, true, html);
-    assert.match(page.html, /color-scheme:dark/, html);
+    // The page's prefers-color-scheme follows the computer, so the base under it must too, whatever the app shows.
+    for (const app of [true, false]) {
+      const dark = artifact(html, app, true);
+      assert.equal(dark.dark, true, html);
+      assert.match(dark.html, /color-scheme:dark/, html);
+      const light = artifact(html, app, false);
+      assert.equal(light.dark, false, html);
+      assert.match(light.html, /color-scheme:light/, html);
+    }
   }
+  // A page with no dark styles ignores the computer's setting: the app's theme, or light under its own colours.
+  assert.equal(artifact("<p>plain</p>", true, false).dark, true);
+  assert.equal(artifact("<p>plain</p>", false, true).dark, false);
+  assert.equal(artifact("<style>p{color:#222}</style>", true, true).dark, false);
 });

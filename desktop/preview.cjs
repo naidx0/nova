@@ -95,11 +95,12 @@ function coloured(html) {
   return /(?:^|[\s;{])(?:color|background(?:-color)?)\s*:/i.test(styles);
 }
 // The page an HTML artifact is shown as, and whether it is dark. Nova's base comes first in the head with no
-// specificity, so any rule of the page's own wins. A page with no colours of its own wears the app's theme whole; one
-// coloured for a light page keeps a light surface under its ink in either theme; one with dark styles follows the app.
-function artifact(html, dark) {
+// specificity, so any rule of the page's own wins. A page with no colours of its own wears the app's theme (`dark`)
+// whole; one coloured for a light page keeps a light surface under its ink in either theme; one with dark styles of its
+// own sits on the surface the computer's setting (`system`) picks, since its prefers-color-scheme follows that.
+function artifact(html, dark, system = dark) {
   const own = coloured(html);
-  const mode = dark && (!own || darkAware(html)) ? "dark" : "light";
+  const mode = (!own ? dark : darkAware(html) && system) ? "dark" : "light";
   const s = SURFACES[mode];
   let base = `:where(:root){color-scheme:${mode};background:${s.bg};color:${s.fg}}`;
   if (!own)
