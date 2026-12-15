@@ -673,8 +673,8 @@ try {
         ?.textContent.split("terminal-ready-check").length >= 3,
   );
   await click("Close tools");
-  // Overview never moves the chat box off centre: a drawer over the chat's right edge at ordinary widths, beside the
-  // full column where the window has room. The footer line shows the branch, never the computer.
+  // Overview never narrows the chat box: a drawer over the chat's right edge in a narrow window, docked beside the full
+  // column, which moves left of it, where the window has room. The footer line shows the branch, never the computer.
   const centres = () =>
     page.evaluate(() => {
       const box = (q) => document.querySelector(q).getBoundingClientRect();
@@ -732,6 +732,10 @@ try {
     await page.locator(".usageMenu").waitFor({ state: "detached" });
   }
   await page.mouse.move(0, 0);
+  // Narrower than the column, its gutters and Overview (main.tsx overviewFits), Overview is a drawer.
+  const wide = await page.context().newCDPSession(page);
+  const height = await page.evaluate(() => innerHeight);
+  await wide.send("Emulation.setDeviceMetricsOverride", { width: 1200, height, deviceScaleFactor: 0, mobile: false });
   const [room, box, width] = await centres();
   assert.ok(Math.abs(room - box) <= 2, "chat box centred before Overview: " + room + " " + box);
   await btn("Overview");
@@ -754,19 +758,26 @@ try {
   await page.locator('.overview[data-drawer="open"]').waitFor();
   await page.mouse.move(400, 500);
   await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
-  const wide = await page.context().newCDPSession(page);
-  const height = await page.evaluate(() => innerHeight);
-  await wide.send("Emulation.setDeviceMetricsOverride", { width: 1760, height, deviceScaleFactor: 0, mobile: false });
-  await page.locator(".overview").waitFor({ state: "detached" });
-  const [, , wideWidth] = await centres();
-  await btn("Overview");
-  await page.locator(".center .overview:not([data-drawer])").waitFor();
-  const [room2, box2, width2] = await centres();
-  assert.ok(Math.abs(room2 - box2) <= 2, "chat box centred beside Overview: " + room2 + " " + box2);
-  assert.equal(width2, wideWidth, "the column keeps its full width beside Overview");
-  assert.ok(await page.evaluate(() =>
-    document.querySelector(".overview").getBoundingClientRect().left >=
-      document.querySelector(".composer").getBoundingClientRect().right), "Overview clears the chat box");
+  // Docked, the column keeps its full width and moves into the room left of Overview: at the default 1440px window
+  // with the sidebar open, and wider.
+  const beside = () =>
+    page.evaluate(() => {
+      const box = (q) => document.querySelector(q).getBoundingClientRect();
+      const w = box(".workspace"), o = box(".overview"), c = box(".composer");
+      return [Math.round((w.left + o.left) / 2), Math.round(c.left + c.width / 2), Math.round(c.width), o.left >= c.right];
+    });
+  for (const size of [1440, 1760]) {
+    await wide.send("Emulation.setDeviceMetricsOverride", { width: size, height, deviceScaleFactor: 0, mobile: false });
+    await page.locator(".overview").waitFor({ state: "detached" });
+    const [, , wideWidth] = await centres();
+    await btn("Overview");
+    await page.locator(".center .overview:not([data-drawer])").waitFor();
+    const [room2, box2, width2, clear] = await beside();
+    assert.ok(Math.abs(room2 - box2) <= 2, "chat box centred left of Overview: " + room2 + " " + box2);
+    assert.equal(width2, wideWidth, "the column keeps its full width beside Overview");
+    assert.ok(clear, "Overview clears the chat box");
+    if (size === 1440) await btn("Overview");
+  }
   assert.equal(await foot.count(), 0);
   assert.doesNotMatch(await page.locator(".overview").innerText(), /Tools/);
   assert.match(await page.locator(".overview").innerText(), /Plan Usage/);

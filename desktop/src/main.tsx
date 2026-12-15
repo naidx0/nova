@@ -812,7 +812,7 @@ export function SideComposer({ title, running, send }: {
     send(say).then(() => type(""), () => {}).finally(() => setBusy(false));
   };
   return (
-    <form className="sideComposer" onSubmit={(e) => {
+    <form className="composer sideComposer" onSubmit={(e) => {
       e.preventDefault();
       submit();
     }}>
@@ -825,7 +825,7 @@ export function SideComposer({ title, running, send }: {
             submit();
           }
         }} />
-      <button type="submit" className="send" aria-label="Send" disabled={!say.trim() || busy}>
+      <button type="submit" className="primary send" aria-label="Send" disabled={!say.trim() || busy}>
         <ArrowUp />
       </button>
     </form>
