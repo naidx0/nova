@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
 
 // The pages import a stylesheet and logo files, which only the bundler reads:
 // here each is an empty module. The bridge the app talks to is a stub that
@@ -251,13 +252,49 @@ test("Limits: pace ticks for reported windows, a quiet line for an account with 
   assert.match(html, /data-provider="claude" role="meter"/);
   assert.match(html, /Resets in 3d/);
   assert.doesNotMatch(html, /class="burn"|at reset|The tick marks/);
-  assert.match(html, /Devin reports no plan limits for this account\./);
+  // Changed expectation: an account that reports no limit at all used to get a card of its own saying so, and a row of
+  // them ("Devin did not report plan limits.") buried the providers that do. Beside one that reports, it is left out.
+  assert.doesNotMatch(html, /Devin|no plan limits/);
+  assert.equal(html.match(/class="limitCard"/g)?.length, 1);
   const none = renderToStaticMarkup(<pages.Limits limits={[]} />);
   assert.match(none, /Add account/);
   assert.match(none, /No plan limits reported/);
   // No window draws a tick, so nothing explains one.
   const quiet = renderToStaticMarkup(<pages.Limits limits={[{ provider: "devin", account_id: "b", windows: [] }]} />);
   assert.doesNotMatch(quiet, /The tick marks even pace/);
+});
+
+test("Limits shows only the providers that report a limit, and one line when none does", () => {
+  const now = Date.now();
+  const weekly = { label: "Weekly", used_pct: 30, window_mins: 10080, resets_at: now + 3.5 * DAY };
+  const html = renderToStaticMarkup(<pages.Limits limits={[
+    { provider: "claude", account_id: "a", windows: [weekly] },
+    { provider: "antigravity", account_id: "b", windows: [], state: { state: "unknown" } },
+    { provider: "grok", account_id: "c", windows: [], state: { state: "unknown" } },
+    { provider: "devin", account_id: "d" },
+    { provider: "codex", account_id: "e", windows: [{ ...weekly, used_pct: 12 }] },
+    // A window that reset since the last reading still reported one: its card waits for the next reading.
+    { provider: "gemini", account_id: "f", windows: [{ ...weekly, resets_at: now - 1000 }] },
+  ]} />);
+  assert.equal(html.match(/class="limitCard"/g)?.length, 3);
+  assert.match(html, /Claude[^]*Codex[^]*Gemini/);
+  assert.match(html, /Reset since the last reading/);
+  assert.doesNotMatch(html, /Antigravity|Grok|Devin|did not report|reports no plan limits/);
+  // When no provider reports a limit, one line says so, with Add account.
+  const quiet = renderToStaticMarkup(<pages.Limits limits={[
+    { provider: "antigravity", account_id: "b", windows: [], state: { state: "unknown" } },
+    { provider: "grok", account_id: "c", windows: [] },
+  ]} />);
+  assert.match(quiet, /No plan limits reported/);
+  assert.match(quiet, /Add account/);
+  assert.doesNotMatch(quiet, /class="limitCard"|Antigravity|Grok/);
+});
+
+test("Continuity lives in Settings, beside the providers, and no longer under Usage's limits", () => {
+  const src = readFileSync(new URL("../src/pages.tsx", import.meta.url), "utf8");
+  const usage = src.slice(src.indexOf("export function Usage("), src.indexOf("\n}\n", src.indexOf("export function Usage(")));
+  assert.doesNotMatch(usage, /Continuity/, "Usage draws no Continuity card");
+  assert.match(src, /\{tab === "Providers" && \(\n\s*<ContinuityView prefs=\{prefs\}/, "Settings > Providers does");
 });
 
 test("an artifact always previews as something: whole pages, no browser margin, never a blank frame", () => {
