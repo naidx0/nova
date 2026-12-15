@@ -873,7 +873,7 @@ test("a published drawing or page of blocks is stored as code, and still gets it
   const turn = artifactsByTurn([
     a(1, "Flow", "", "svg"),
     a(2, "Launch report", "", "json"),
-    a(3, "Pricing table", "", "csv"),
+    a(3, "Rollout table", "", "csv"),
     a(4, "logo", "assets/logo.svg", "text"),
     a(5, "Drive", "src/drive/Drive.tsx", "tsx"),
     a(6, "package", "package.json", "json"),
