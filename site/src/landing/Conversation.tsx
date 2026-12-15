@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ArrowUp, ChartBar, ChatTeardropDots, Code, Drone, GitBranch, Hash, Plus, SidebarSimple, UsersThree } from '@phosphor-icons/react';
+import { FlightPrint } from './Halftone';
 import { Kite } from './Kite';
 import { useScene } from './motion';
 import { Term } from './Term';
@@ -77,6 +78,7 @@ export function Team() {
         <h2>Trust Nova with your hardest engineering tasks. <span>Control the work from one place.</span></h2>
         <p>We built a reinforcement learning environment for a drone. Follow the team from the first message to the final flight test.</p>
         <small>Project Kite / Simulated case study</small>
+        <FlightPrint />
       </section>
       <section id="workspace" className="chapter">
         <div className="narration">

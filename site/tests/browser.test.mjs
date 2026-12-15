@@ -1018,9 +1018,18 @@ test('the desktop landing tells the story in a live workspace and switches theme
     for (const job of await page.locator('#threads .jobs button').all()) {
       await job.click();
       assert.equal(await job.getAttribute('aria-pressed'), 'true');
-      assert.ok((await page.locator('#threads .window-bar').innerText()).includes(await job.locator('b').innerText()));
+      assert.ok((await page.locator('#threads .trace-list .window-bar').innerText()).includes(await job.locator('b').innerText()));
+    }
+    const events = page.locator('#threads .event');
+    assert.ok(await events.count() >= 6);
+    for (const event of await events.all()) {
+      await event.click();
+      assert.equal(await event.getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('#threads .tool-output .window-bar').innerText(), await event.innerText());
     }
     assert.ok(await page.locator('footer a[href^="#"]').count() >= 5);
+    assert.match(await page.locator('.closing [role="tooltip"]').textContent(), /Engineering Pack/);
+    assert.ok(await page.locator('.sources a, footer a[href^="#"]').evaluateAll(links => links.every(a => document.querySelector(a.hash))));
     assert.deepEqual(await page.locator('#threads li b').allTextContents(), ['Replay flight 42', 'Patch the reward', 'Verify 100 flights']);
     assert.equal(await page.locator('#patch .landings i').count(), 100);
     assert.equal(await page.locator('#patch .landings [data-landed="true"]').count(), 94);
@@ -1156,7 +1165,12 @@ test('runtime figures distinguish fields, command counts and first-check timings
     assert.deepEqual(await plots.locator('data').evaluateAll(nodes => nodes.map(node => Number(node.value))), [3, 8, 607, 338, 253.5, 167.5]);
     assert.deepEqual(await plots.first().locator('.fields').evaluateAll(rows => rows.map(row =>
       [row.children.length, row.querySelectorAll('[data-kept="true"]').length])), [[8, 3], [8, 8]]);
-    assert.deepEqual(await plots.locator('.waffle i').evaluateAll(nodes => nodes.map(node => Math.round(parseFloat(node.style.width)))), [100,56,100,66]);
+    assert.deepEqual(await plots.locator('.waffle').evaluateAll(rows => rows.map(row =>
+      [...row.children].reduce((sum, cell) => sum + Number(cell.dataset.commands), 0))), [607, 338]);
+    assert.deepEqual(await plots.locator('.timeline').evaluateAll(rows => rows.map(row =>
+      [row.dataset.setup, row.dataset.total, Math.round(parseFloat(row.firstElementChild.style.width) * 3)])),
+      [['113.5', '253.5', 254], ['146.5', '167.5', 168]]);
+    assert.equal(await plots.locator('.fields i[title]').count(), 16);
     assert.equal(await plots.locator('details').count(), 0);
   } finally {
     await close();
@@ -1208,18 +1222,69 @@ test('drone story plays on entry and pauses globally', { skip }, async () => {
   }
 });
 
-test('scrolling into a benchmark preserves both bar lengths', { skip }, async () => {
+test('scrolling into a benchmark preserves the full command counts', { skip }, async () => {
   const { page, close } = await open('/', { reducedMotion: 'no-preference' });
   try {
     const figure = page.locator('#parallax figure');
     await figure.evaluate(el => window.scrollBy({top: el.getBoundingClientRect().bottom - innerHeight + 60, behavior: 'instant'}));
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     assert.deepEqual(await figure.locator('.waffle').evaluateAll(rows => rows.map(r => getComputedStyle(r).clipPath)), ['none', 'none']);
-    const [before, after] = await figure.locator('.waffle i').evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().width));
+    const [before, after] = await figure.locator('.waffle').evaluateAll(rows => rows.map(row =>
+      [...row.querySelectorAll('i')].reduce((total, bar) => total + bar.getBoundingClientRect().width, 0)));
     assert.ok(before > 0 && Math.abs(after / before - 338 / 607) < 0.005);
   } finally {
     await close();
   }
+});
+
+test('the Kite print resolves to two inks and reveals the simulator on hover', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const plate = page.locator('#project canvas');
+    assert.equal(await plate.count(), 1);
+    await plate.scrollIntoViewIfNeeded();
+    const colors = () => plate.evaluate(el => {
+      const rgba = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      return new Set(new Uint32Array(rgba.buffer)).size;
+    });
+    await page.waitForFunction(() => document.querySelector('#project canvas').width > 300);
+    assert.equal(await colors(), 2);
+    await plate.hover();
+    assert.ok(await colors() > 50);
+    await page.mouse.move(1, 1);
+    assert.equal(await colors(), 2);
+  } finally { await close(); }
+});
+
+test('the footer draws the Nova wordmark in dots and reacts to the pointer', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    const word = page.getByRole('link', { name: 'Nova, back to top' });
+    const canvas = word.locator('canvas');
+    assert.equal(await canvas.count(), 1);
+    await word.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.waitForFunction(() => document.querySelector('.signature canvas').width > 300);
+    const tinted = () => canvas.evaluate(el => {
+      const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      let blue = 0, ink = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 3] > 64) ink++;
+        if (pixels[i + 2] - pixels[i] > 35) blue++;
+      }
+      return { blue, coverage: ink / (pixels.length / 4) };
+    });
+    const still = await tinted();
+    assert.ok(still.coverage > .1 && still.coverage < .48);
+    assert.equal(still.blue, 0);
+    await canvas.hover({position: {x: 24, y: 55}});
+    await page.waitForTimeout(250);
+    assert.ok((await tinted()).blue > 40);
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(750);
+    assert.deepEqual(await tinted(), still);
+    await word.click();
+    assert.equal(new URL(page.url()).hash, '#top');
+  } finally { await close(); }
 });
 
 test('the hero keeps the header aperture legible inside moving data and holds its pose when paused', { skip }, async () => {

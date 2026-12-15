@@ -49,7 +49,7 @@ function Threads() {
             <ol className="jobs">
               {jobs.map((label, i) => (
                 <li key={label}>
-                  <button type="button" aria-pressed={job === i} onClick={() => choose(selected === i + 5 ? undefined : i + 5)}>
+                  <button type="button" aria-pressed={job === i} onClick={() => choose(i + 5)}>
                     <b>{label}</b>
                     <small><PilotFace name={i === 2 ? 'Iris' : 'Atlas'} />{i === 2 ? 'Iris' : 'Atlas'}
                       <span>{i < job ? 'Done' : i > job ? 'Queued' : ['Inspecting', 'Editing', 'Preparing'][i]}</span>
@@ -65,54 +65,58 @@ function Threads() {
             <div className="message" data-speaker="You"><div className="bubble">{['Why does Kite stop above the pad?', 'Use Maya’s touchdown rule.', 'Prepare 100 test flights.'][job]}</div></div>
             <div className="sender"><PilotFace name={owner} />{owner}</div>
             {trace.map(([Icon, label], i) => (
-              <div className="event" key={label} data-current={step === i} data-done={step > i}>
+              <button type="button" className="event" key={label} data-current={step === i} data-done={step > i}
+                aria-pressed={step === i} onClick={() => choose(i)}>
                 {step > i ? <Check /> : <Icon />}{label}
-              </div>
+              </button>
             ))}
             <div className="composer" aria-hidden="true">Send a follow-up…</div>
           </div>
           <div className="tool-output">
             <div className="window-bar"><Symbol />{action}</div>
-            <div className="tool-stage" aria-hidden="true">
-              <div className="terminal">
+            <div className="tool-stage">
+              <div className="terminal" aria-hidden={step !== 1}>
                 <code><Terminal /> firecrawl_search</code>
                 <code>“simulator landing gear contact”</code>
                 <code>↳ docs / contact events</code>
                 <code>↳ docs / vertical speed</code>
               </div>
-              <div className="replay">
+              <div className="replay" aria-hidden={step !== 4}>
                 <code><Terminal /> kite replay 42</code>
-                <code>pad_speed　　　 2.00 m/s</code>
-                <code>height　　　　　0.40 m</code>
-                <code>contact　　　　 false</code>
+                <pre>{`altitude  ▇▇▆▅▃▂▂▂▂  40 cm
+
+  ─┬─  Kite     0.00 m/s
+   ┆   contact  false
+══════ pad    → 2.00 m/s`}</pre>
               </div>
-              <div className="channel"><Hash /> flight-lab<blockquote>“Under 0.2 m/s at touchdown. Keep the moving pad in the test.”</blockquote><small>Maya Chen</small></div>
-              <div className="handoff">
+              <div className="channel" aria-hidden={step !== 0}><Hash /> flight-lab<blockquote>“Under 0.2 m/s at touchdown. Keep the moving pad in the test.”</blockquote><small>Maya Chen</small></div>
+              <div className="handoff" aria-hidden={step !== 5}>
                 <code><Check /> Flight 42 reproduced</code>
                 <span>Kite is still scoring with both skids in the air.</span>
                 <code><GitBranch /> Patch the reward</code>
               </div>
-              <div className="patch-code">
+              <div className="patch-code" aria-hidden={step !== 6}>
                 <code>src/flight/reward.ts</code>
                 <code>− return proximity</code>
                 <code>+ return contact</code>
                 <code>+   &amp;&amp; speed &lt; 0.2</code>
               </div>
-              <div className="test-plan">
+              <div className="test-plan" aria-hidden={step !== 7}>
                 <PilotFace name="Iris" />
                 <strong>100 test flights queued</strong>
+                <div className="test-grid" aria-hidden="true">{Array.from({ length: 100 }, (_, i) => <i key={i} />)}</div>
                 <code>10 pad speeds × 10 wind speeds</code>
                 <span>Waiting for the reward check</span>
               </div>
-              <div className="scope" aria-hidden="true">
-                <video ref={model} muted playsInline preload="none" src="/desktop/inspection.mp4" />
+              <div className="scope" aria-hidden={step !== 3}>
+                <video ref={model} muted playsInline preload="none" poster="/desktop/hover.jpg" src="/desktop/inspection.mp4" />
                 <svg viewBox="0 0 480 240" fill="none" stroke="currentColor">
                   <path d="M272 152H383M371 152V205M170 205H383" stroke="var(--link)" strokeDasharray="3 3" />
                   <text x="382" y="185" fill="var(--link)" stroke="none">40 cm</text>
                 </svg>
                 <div className="scanner" />
               </div>
-              <div className="logs" aria-hidden="true">
+              <div className="logs" aria-hidden={step !== 2}>
                 {Array.from({ length: 8 }, (_, i) => <code key={i}>F0{38 + i}　{i === 4 ? 40 : (i * 23 + 48) % 100} cm　{i === 4 ? '0.0' : (i * 3 + 8) / 10} m/s</code>)}
               </div>
             </div>
@@ -170,7 +174,7 @@ function Brain() {
                 <path d="M-100 0 0 49 100 0" stroke="currentColor" fill="none" />
                 <rect x="-30" y="-30" width="60" height="60" transform="scale(1 .5) rotate(45)" fill="var(--ground)" stroke="currentColor" />
                 <image href="/desktop/orbital-aperture.svg" x="-26" y="-14" width="52" height="28" preserveAspectRatio="none" />
-                <path d="M42 41 61 32M88 30 71 27" stroke="currentColor" strokeWidth="4" />
+                <path d="M42 41 61 32M66 30 71 27" stroke="currentColor" strokeWidth="4" />
               </g>
             </g>
           ))}

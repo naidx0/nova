@@ -22,17 +22,16 @@ function wrapLogo(image: HTMLImageElement) {
   return dots;
 }
 
-export function OrbitalField({ moving, mode, footer = false }: { moving: boolean; mode: string; footer?: boolean }) {
+export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const elapsed = useRef(0);
   const [dots, setDots] = useState<ReturnType<typeof wrapLogo>>([]);
   useEffect(() => {
-    if (footer) return;
     const image = new Image();
     image.onload = () => setDots(wrapLogo(image));
     image.src = '/desktop/orbital-aperture.svg';
     return () => { image.onload = null; };
-  }, [footer]);
+  }, []);
 
   useEffect(() => {
     const canvas = ref.current!;
@@ -53,31 +52,13 @@ export function OrbitalField({ moving, mode, footer = false }: { moving: boolean
       const t = elapsed.current;
       const { width, height } = canvas;
       if (!height || !width) return;
-      const unit = height / (footer ? 420 : 700);
+      const unit = height / 700;
       const stacked = canvas.clientWidth <= 800;
       const radius = min(width * (stacked ? .37 : .176), height * .38);
       const cx = width * (stacked ? .5 : .74);
       const cy = height * .49;
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = color;
-
-      if (footer) {
-        ctx.font = (9 * unit) + 'px ' + style.getPropertyValue('--mono');
-        const columns = Math.ceil(width / (8 * unit));
-        for (let col = 0; col < columns; col++) {
-          const u = col / columns;
-          const a = u * PI * 2 - t * .18;
-          for (let row = 0; row < 27; row++) {
-            const v = row / 26;
-            const crest = sin(a + v * 2.5) * .14 + cos(a * 2 - v + t * .24) * .09;
-            const y = height * (.48 + crest + v * .68);
-            const light = .5 + .5 * sin(a * 2 + v * 9 - .36 * t);
-            ctx.globalAlpha = (.06 + .28 * light) * sin(v * PI) * (1 - u * .85);
-            ctx.fillText(' .:+=#'[round(light * 5)], col * 8 * unit, y);
-          }
-        }
-        return;
-      }
 
       // A twisted ribbon of samples orbits the fixed aperture.
       const rows = 32;
@@ -128,6 +109,6 @@ export function OrbitalField({ moving, mode, footer = false }: { moving: boolean
       visibility.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [moving, mode, dots, footer]);
-  return <canvas className={footer ? "foot-field" : "aperture"} ref={ref} aria-hidden="true" />;
+  }, [moving, mode, dots]);
+  return <canvas className="aperture" ref={ref} aria-hidden="true" />;
 }

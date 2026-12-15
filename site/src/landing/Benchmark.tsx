@@ -26,6 +26,9 @@ const results = {
   },
 };
 
+const fields = ['Task', 'Scope', 'Partial reply', 'Test command', 'Exit code', 'File edited', 'Failed check', 'Recheck flag'];
+const setup = [113.5, 146.5];
+
 export function Benchmark({ name }: { name: keyof typeof results }) {
   const { title, labels, values, unit } = results[name];
   return (
@@ -42,16 +45,29 @@ export function Benchmark({ name }: { name: keyof typeof results }) {
             <span>{labels[i]}</span>
             {name === 'brain' ? (
               <div className="fields" aria-hidden="true">
-                {Array.from({ length: Math.max(...values) }, (_, n) => <i key={n} data-kept={n < value} />)}
+                {fields.map((field, n) => <i key={field} title={field} data-kept={n < value} />)}
+              </div>
+            ) : name === 'parallax' ? (
+              <div className="waffle" aria-hidden="true">
+                {Array.from({ length: Math.ceil(Math.max(...values) / 10) }, (_, n) => {
+                  const count = Math.min(10, Math.max(0, value - n * 10));
+                  return <span key={n} data-commands={count}><i style={{ width: count * 10 + '%' }} /></span>;
+                })}
               </div>
             ) : (
-              <div className="waffle" aria-hidden="true">
-                <i style={{ width: (100 * value / Math.max(...values)) + '%' }} />
+              <div className="timeline" data-setup={setup[i]} data-total={value}>
+                <div style={{ width: (value / 300 * 100) + '%' }}>
+                  <i style={{ width: (setup[i] / value * 100) + '%' }} />
+                </div>
+                <small>Setup finished at {setup[i]} ms</small>
               </div>
             )}
             <data value={value}>{value}{unit}</data>
           </div>
         ))}
+        {name === 'parallax' && <p>One square is 10 commands. Parallax ran {values[0] - values[1]} fewer.</p>}
+        {name === 'brain' && <p>Brain also kept the test command, exit code, changed file, failure and recheck flag.</p>}
+        {name === 'worktree' && <p>Setup took longer. The first check finished {values[0] - values[1]} ms sooner.</p>}
       </figure>
     </div>
   );

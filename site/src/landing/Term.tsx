@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Brain, GitBranch, GitFork, PlugsConnected } from '@phosphor-icons/react';
+import { Brain, GitBranch, GitFork, Package, PlugsConnected } from '@phosphor-icons/react';
 import { PilotFace } from './PilotFace';
 import { tool } from './works-with';
 
 const terms = {
   Codex: [tool('codex').logo, 'Bring your existing Codex subscription to Nova. You can also connect other supported coding agents in the same workspace.'],
   Pilot: [PilotFace, 'An AI teammate you name and give a job. Atlas is the Pilot on the Kite project.'],
+  'Pilot packs': [Package, 'The Engineering Pack includes Pilots for code review, release checks, on-call issues and architecture audits.'],
   MCP: [PlugsConnected, 'Model Context Protocol lets an agent use connected tools, like a search engine or a CAD viewer.'],
   threads: [GitBranch, 'Each thread keeps the messages, tool calls and results for one job together.'],
   Brain: [Brain, 'Nova’s project memory. It links decisions to files and checks so a new session can pick up the work.'],

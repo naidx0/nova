@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Signature } from './Halftone';
+import { Term } from './Term';
 import { OrbitalField } from './OrbitalField';
 import { Motion } from './motion';
 import { Logo } from '@/brand/Logo';
@@ -64,12 +66,12 @@ export function Desktop() {
         <Motion.Provider value={moving}><Walkthrough /></Motion.Provider>
         <section className="closing">
           <h2>Start building with Nova.</h2>
+          <p>Connect your agents or add a ready-made team with <Term name="Pilot packs" />.</p>
           <a className="action primary" href="/install"><DownloadSimple size={18} />Download Nova</a>
         </section>
       </main>
       <footer>
-        <OrbitalField mode={mode} moving={moving} footer />
-        <a href="#top" className="signature" aria-label="Nova, back to top">nova</a>
+        <Signature mode={mode} moving={moving} />
         <div className="index">
           <div>
             <strong>Workspace</strong>
