@@ -112,6 +112,7 @@ export type SetPref = (patch: Partial<Prefs>) => void;
 declare global {
   interface Window {
     nova: {
+      platform: string;
       call: <T = any>(method: string, params?: Data) => Promise<T>;
       listen: (fn: (msg: Data) => void) => () => void;
       folder: (project: boolean) => Promise<string | undefined>;

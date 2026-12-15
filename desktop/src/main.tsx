@@ -490,6 +490,12 @@ export function ModeSlots({ access, current, pick, step }: {
   );
 }
 export { olderModels };
+// Where a press at `x` falls on an effort track (`left`, `width`) of `n` stops, as a fractional stop: the knob's centre
+// rests half a knob (theme.css --knob-size) in from each end, so the stops are read from there.
+export function effortStop(x: number, left: number, width: number, knob: number, n: number) {
+  const edge = knob / 2;
+  return Math.min(1, Math.max(0, (x - left - edge) / (width - 2 * edge))) * (n - 1);
+}
 // Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
 // Each stop is a radio, so the level is said and picked the same way a row of buttons was.
 export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
@@ -498,11 +504,9 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
   const [drag, move] = useState<number>();
   const shown = drag ?? at;
   const near = Math.round(shown);
-  // The knob's centre rests half a knob in from each end of the track (theme.css), so a stop is read from there.
   const stop = (el: HTMLElement, x: number) => {
     const r = el.getBoundingClientRect();
-    const edge = (el.querySelector<HTMLElement>(".knob")?.offsetWidth ?? 0) / 2;
-    return Math.min(1, Math.max(0, (x - r.left - edge) / (r.width - 2 * edge))) * (levels.length - 1);
+    return effortStop(x, r.left, r.width, parseFloat(getComputedStyle(el).getPropertyValue("--knob-size")) || 0, levels.length);
   };
   return (
     <div
@@ -542,7 +546,7 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
         if (next !== at) pick(levels[next]);
       }}
     >
-      <span className="fill" aria-hidden />
+      <span className="fill" aria-hidden><i /></span>
       {levels.map((l, i) => (
         <button
           key={l}
@@ -2878,8 +2882,17 @@ function App() {
     </ConnectContext.Provider>
   );
 }
+// The size of a dither dot (theme.css --cell): a whole number of device pixels, about one CSS pixel, so the dots
+// stay crisp at 125% or 150% scaling.
+export const ditherCell = (dpr: number) => +(Math.max(1, Math.round(dpr)) / dpr).toFixed(4) + "px";
+// The platform the window draws its chrome for (theme.css :root[data-platform]): macOS keeps a strip for its lights.
+export const platformName = (p: string) => (p === "darwin" ? "macos" : p === "win32" ? "windows" : p);
 // The window mounts the app; a test that renders one of its parts has no document.
 if (typeof document !== "undefined") {
+  document.documentElement.dataset.platform = platformName(window.nova.platform);
+  const cell = () => document.documentElement.style.setProperty("--cell", ditherCell(devicePixelRatio));
+  cell();
+  addEventListener("resize", cell);
   createRoot(document.getElementById("root")!).render(<App />);
   requestIdleCallback(() => void Promise.all([loadPages(), loadMarkdown(), loadBench(), loadToasts(), loadPalette(), loadScore()]), { timeout: 1500 });
 }
