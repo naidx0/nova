@@ -809,8 +809,9 @@ async fn unavailable_titler_publishes_a_topic_only_while_the_placeholder_survive
     app.heard.listen_any("thread://renamed", move |e| {
         tx.send(e).unwrap();
     });
-    app.live.name_side(manual, prompt.into(), prompt.into());
-    app.live.name_side(tid, prompt.into(), prompt.into());
+    app.live
+        .name_new_thread(manual, prompt.into(), prompt.into());
+    app.live.name_new_thread(tid, prompt.into(), prompt.into());
     let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
         .await
         .unwrap()
@@ -819,4 +820,27 @@ async fn unavailable_titler_publishes_a_topic_only_while_the_placeholder_survive
     let s = app.live.store.guard();
     assert_eq!(s.thread(tid).unwrap().unwrap().title, "Build neural net");
     assert_eq!(s.thread(manual).unwrap().unwrap().title, "My own title");
+}
+
+#[tokio::test]
+async fn failed_preferred_namer_retries_on_the_threads_lightweight_model() {
+    let dir = Dir(scratch("title-retry"));
+    let db = seq_accounts::Accounts::open(dir.0.join("data"), dir.0.join("home")).unwrap();
+    let claude = db.add("claude", "Title", None, false).unwrap();
+    db.set_signed_in(&claude.id).unwrap();
+    let app = live_app(
+        &dir.0,
+        vec![
+            ("claude", dir.0.join("missing-cli")),
+            ("codex", fake_bin("fake-codex")),
+        ],
+    );
+    let tid = thread_of(&app.live, "codex");
+    app.live
+        .store
+        .guard()
+        .set_kv(crate::naming::NAMER, "claude")
+        .unwrap();
+    let name = crate::naming::name_on(&app.live, tid, "please fix the login redirect", "").await;
+    assert_eq!(name.title.as_deref(), Some("Fix Login Redirect"));
 }

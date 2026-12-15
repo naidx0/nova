@@ -137,10 +137,8 @@ pub struct Named {
 }
 
 impl Api {
-    /// `name_thread`: names thread `thread_id` after its first exchange (`prompt` and `reply`) out of the box: on the
-    /// agent the person picked in Settings, else the thread's own agent, on that agent's cheapest model, its CLI found
-    /// as the run engine finds it and signed in as the thread's own account (its pin). Never fails: with no agent that
-    /// names, no answer or a bad one, the title is `null` and the kind comes from the words.
+    /// Try the chosen namer first, then lightweight models in preference order, using each provider's
+    /// selected account. A missing title leaves the caller to choose a local name.
     pub async fn name_thread(&self, thread_id: i64, prompt: String, reply: String) -> Named {
         match self.live.get().cloned() {
             Some(lv) => name_on(&lv, thread_id, &prompt, &reply).await,
@@ -205,20 +203,68 @@ pub(crate) async fn name_on(
         let picked = s.kv(NAMER).ok().flatten().filter(|a| !a.trim().is_empty());
         (own.unwrap_or_default(), picked)
     };
-    let mut available = vec![own.clone()];
-    available.extend(lv.cli_kinds());
-    let raw = match namer_run(&own, picked.as_deref(), &available)
-        .and_then(|(agent, args)| Some((agent, args, lv.program_for(agent)?)))
-    {
-        Some((agent, args, program)) => {
-            let account = lv.account_for(thread_id, agent);
-            let ask = sequence_core::naming::title_prompt(prompt, reply);
-            let _active = crate::live::ACTIVE.begin(agent);
-            ask_raw(program, account, args, &ask, TITLE_WAIT).await
-        }
-        None => None,
+    use sequence_core::naming::{cheap_model, CHEAP_LISTED, TITLE_MODELS};
+    let models = Api::models_for(Some(lv));
+    let listed = |agent: &str| {
+        models
+            .provider(agent)
+            .map(|p| p.models.iter().map(|m| m.id.clone()).collect())
+            .unwrap_or_default()
     };
-    named(raw.as_deref(), prompt, reply)
+    let mut order = Vec::new();
+    for agent in picked
+        .as_deref()
+        .into_iter()
+        .chain(TITLE_MODELS.iter().map(|m| m.0))
+        .chain(CHEAP_LISTED.iter().map(|m| m.0))
+    {
+        if !order.contains(&agent) {
+            order.push(agent);
+        }
+    }
+    let ask = sequence_core::naming::title_prompt(prompt, reply);
+    let accounts = lv.title_accounts();
+    let mut result = named(None, prompt, reply);
+    let deadline = tokio::time::Instant::now() + TITLE_WAIT;
+    for candidate in lv.service_candidates(&order, "", thread_id) {
+        let agent = candidate.agent.as_str();
+        let Some((_, model, effort)) = cheap_model(&[agent.to_owned()], &listed) else {
+            continue;
+        };
+        let program = candidate.program;
+        let Ok(account) = lv.try_account_for(thread_id, agent) else {
+            continue;
+        };
+        {
+            let s = lv.store.lock().unwrap();
+            if !may_read(&s, thread_id, &account) {
+                continue;
+            }
+        }
+        if agent != own && !accounts.contains(&account.account_id) {
+            continue;
+        }
+        let Some(provider) = models.provider(agent) else {
+            continue;
+        };
+        let args = provider.args(&model, effort);
+        let _active = crate::live::ACTIVE.begin(agent);
+        let raw = tokio::time::timeout_at(
+            deadline,
+            ask_raw(program, account, args, &ask, TITLE_WAIT / 2),
+        )
+        .await
+        .ok()
+        .flatten();
+        result = named(raw.as_deref(), prompt, reply);
+        if result.title.is_some()
+            || tokio::time::Instant::now() >= deadline
+            || !sequence_core::naming::asks_something(prompt)
+        {
+            break;
+        }
+    }
+    result
 }
 
 fn named(raw: Option<&str>, prompt: &str, reply: &str) -> Named {

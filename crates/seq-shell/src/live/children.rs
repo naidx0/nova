@@ -654,25 +654,32 @@ impl Live {
         });
         // The namer is the person's own agent in full auto: a friend's task keeps the name made from its words.
         if from_task && !friend {
-            live.name_side(tid, task_words, made);
+            live.name_new_thread(tid, task_words, made);
         }
         Ok((tid, task_id))
     }
 
-    /// Names side thread `tid`, made as `made` from its task's first words, from `task` as a new thread is named
-    /// ([`crate::naming::name_on`]), in the background: the name lands only while the title is still `made`.
-    pub(super) fn name_side(self: &Arc<Self>, tid: i64, task: String, made: String) {
+    /// Name a new chat or delegated task in the background while its original placeholder survives.
+    pub(crate) fn name_new_thread(self: &Arc<Self>, tid: i64, task: String, made: String) {
         let live = self.clone();
         crate::rt::spawn(async move {
-            let Some(title) = crate::naming::name_on(&live, tid, &task, "").await.title else {
-                return;
-            };
+            let generated = crate::naming::name_on(&live, tid, &task, "").await.title;
+            let title = generated.unwrap_or_else(|| {
+                let reply = live
+                    .store
+                    .guard()
+                    .messages(tid, 0, 32)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|m| matches!(m.role.as_str(), "agent" | "assistant") && m.kind == "text");
+                sequence_core::naming::fallback_title(&task, reply.as_ref().map_or("", |m| &m.body))
+            });
             let renamed = {
                 let s = live.store.guard();
                 s.thread(tid)
                     .ok()
                     .flatten()
-                    .is_some_and(|t| t.title == made)
+                    .is_some_and(|t| !t.archived && t.title == made)
                     && s.rename_thread(tid, &title).unwrap_or(false)
             };
             if renamed {

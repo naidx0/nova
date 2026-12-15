@@ -1567,6 +1567,9 @@ impl Api {
             if is_working {
                 self.queue_add(tid, text).map_err(|e| e.message)?;
             } else {
+                if let Some(live) = self.live.get().filter(|_| new_thread) {
+                    live.name_new_thread(tid, text.to_owned(), prompt_title(text));
+                }
                 let text_owned = text.to_string();
                 let events = Arc::clone(&app.events);
                 let emit: crate::Emit = Arc::new(move |event| {
