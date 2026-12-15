@@ -1005,9 +1005,10 @@ test('the desktop landing switches actual workspace captures and theme', { skip 
     assert.match(drawing.grid, /radial-gradient/);
     assert.ok(drawing.scale >= .9 && drawing.scale <= 1.1);
     const controls = page.locator('#workspace button');
-    assert.equal(await controls.count(), 3);
+    assert.deepEqual(await controls.allTextContents(), ['Chat', 'Pilot', 'Team']);
     for (const button of await controls.all()) {
       await button.click();
+      await page.locator('#workspace img').evaluate(img => img.decode());
       assert.equal(await button.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('#workspace figure figcaption').innerText(), await button.innerText());
     }
@@ -1032,7 +1033,7 @@ test('the drone walkthrough stays inline and can be explored without motion', { 
     assert.deepEqual(await page.evaluate(() => ['h1', '.hero p', '.action', '.desktop code'].map(s =>
       getComputedStyle(document.querySelector(s)).fontFamily.split(',')[0].replaceAll('"', ''))), ['Geist', 'Geist', 'Geist', 'Geist Mono']);
     assert.equal(await page.locator('#project input, #parallax button, #connect button').count(), 0);
-    assert.match(await page.locator('#project').innerText(), /drone/i);
+    assert.match(await page.locator('#brief').innerText(), /drone/i);
     assert.match(await page.locator('#connect output').innerText(), /passed/i);
     assert.match(await page.locator('#parallax output').innerText(), /landed/i);
     await page.locator('#notify button').click();
@@ -1057,7 +1058,9 @@ test('runtime figures distinguish fields, command counts and first-check timings
       'Handoff fields retained', 'Commands run', 'Time to first check',
     ]);
     assert.deepEqual(await plots.locator('data').evaluateAll(nodes => nodes.map(node => Number(node.value))), [3, 8, 607, 338, 253.5, 167.5]);
-    assert.deepEqual(await plots.locator('.waffle i').evaluateAll(nodes => nodes.map(node => Math.round(parseFloat(node.style.width)))), [38,100,100,56,100,66]);
+    assert.deepEqual(await plots.first().locator('.fields').evaluateAll(rows => rows.map(row =>
+      [row.children.length, row.querySelectorAll('[data-kept="true"]').length])), [[8, 3], [8, 8]]);
+    assert.deepEqual(await plots.locator('.waffle i').evaluateAll(nodes => nodes.map(node => Math.round(parseFloat(node.style.width)))), [100,56,100,66]);
     assert.equal(await plots.locator('details').count(), 0);
   } finally {
     await close();
@@ -1067,11 +1070,15 @@ test('runtime figures distinguish fields, command counts and first-check timings
 test('drone story plays on entry and pauses globally', { skip }, async () => {
   const { page, close } = await open('/', { reducedMotion: 'no-preference' });
   try {
+    assert.equal(await page.locator('.aperture img').evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.notEqual(await page.locator('.aperture').evaluate(el => getComputedStyle(el).animationName), 'none');
     for (const selector of ['.rig', '#workspace figure', '.traces', '.network', '.phone']) {
       const scene = page.locator(selector);
       await scene.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.waitForFunction(s => document.querySelector(s).dataset.step === '1', selector, { timeout: 5500 });
     }
+    await page.locator('.alert').click();
+    await page.locator('.pipeline').waitFor({timeout: 2000});
     await page.getByRole('button', { name: 'Pause motion' }).click();
     const still = await page.locator('.phone').getAttribute('data-step');
     await page.waitForTimeout(3200);

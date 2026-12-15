@@ -4,7 +4,7 @@ import { Logo } from '@/brand/Logo';
 import { Walkthrough } from './Walkthrough';
 import { TOOLS } from './works-with';
 import { usePageMode } from '@/app/mode';
-import { Icon } from '@/brand/Icon';
+import { ArrowDown, ArrowUpRight, DownloadSimple, Moon, Pause, Play, Sun } from '@phosphor-icons/react';
 import '@/brand/brand.css';
 import './desktop.css';
 
@@ -24,20 +24,18 @@ export function Desktop() {
   return (
     <div id="top" className="desktop" data-moving={moving}>
       <button className="motion" type="button" aria-label={moving ? 'Pause motion' : 'Play motion'} onClick={() => setMoving(!moving)}>
-        <svg viewBox="0 0 20 20" width="18" aria-hidden="true" fill="currentColor">
-          <path d={moving ? 'M5 4h3v12H5zM12 4h3v12h-3z' : 'M5 3l12 7-12 7z'} />
-        </svg>
+        {moving ? <Pause weight="fill" size={16} /> : <Play weight="fill" size={16} />}
       </button>
       <header>
         <Logo />
         <nav aria-label="Main">
           <a href="#project">Walkthrough</a>
           <a href="#connect">Connect</a>
-          <a href={repo}>GitHub <Icon name="arrow-up" size={16} /></a>
+          <a href={repo}>GitHub <ArrowUpRight size={16} /></a>
         </nav>
         <div className="utilities">
           <button type="button" onClick={flip} aria-label={dark ? 'Switch to light' : 'Switch to dark'}>
-            <Icon name={dark ? 'sun' : 'moon'} />
+            {dark ? <Sun size={19} /> : <Moon size={19} />}
           </button>
           <a className="action" href="/install">Get Nova</a>
         </div>
@@ -48,8 +46,8 @@ export function Desktop() {
             <h1>One workspace.<br />Every agent.</h1>
             <p>Start a project on your laptop. Put your agents to work on a remote machine and review every change in Nova.</p>
             <div className="actions">
-              <a className="action primary" href="/install"><Icon name="download" />Download Nova</a>
-              <a className="action" href="#project">See it in action<Icon name="arrow-up" size={16} /></a>
+              <a className="action primary" href="/install"><DownloadSimple size={18} />Download Nova</a>
+              <a className="action" href="#project">See it in action<ArrowDown size={16} /></a>
             </div>
           </div>
           <div className="aperture" aria-hidden="true">
@@ -67,14 +65,14 @@ export function Desktop() {
         <Motion.Provider value={moving}><Walkthrough mode={mode} /></Motion.Provider>
         <section className="closing">
           <h2>What will you build?</h2>
-          <a className="action primary" href="/install"><Icon name="download" />Download Nova</a>
+          <a className="action primary" href="/install"><DownloadSimple size={18} />Download Nova</a>
         </section>
       </main>
       <footer>
         <Logo />
         <a href="/join">Join with an invite</a>
         <a href="/install">Install</a>
-        <a href={repo}>GitHub <Icon name="arrow-up" size={16} /></a>
+        <a href={repo}>GitHub <ArrowUpRight size={16} /></a>
       </footer>
     </div>
   );

@@ -1,53 +1,73 @@
 import { useScene } from './motion';
 
-const flights = [
-  [200, 12, 'Drifts behind the pad'],
-  [800, 36, 'Tracks the pad but hovers'],
-  [1600, 72, 'Matches the pad’s speed'],
-  [2400, 94, 'Touches down gently'],
+const approaches = [
+  [100, 'Approach'],
+  [65, 'Match pad speed'],
+  [40, 'Hover'],
+  [40, 'No contact'],
 ] as const;
 
-// Sample contours on a fixed character grid. The center lane stays clear for the flight path.
-const terrain = Array.from({ length: 51 }, (_, y) =>
-  Array.from({ length: 106 }, (_, x) => {
-    const h = Math.sin(x / 9 + y / 8) + Math.cos(y / 7 - x / 11) + Math.sin(x / 5 - Math.cos(y / 3));
-    return ':.+░▒▓'[Math.floor((h + 3) * 5) % 6];
-  }).join(''),
-);
+// Isometric service blocks on the perimeter of the flight deck, snapped to a four-pixel grid.
+function Block({ x, y, height }: { x: number; y: number; height: number }) {
+  return (
+    <g transform={'translate(' + x + ' ' + y + ')'} shapeRendering="crispEdges">
+      <path d={'M-32 0L0 16L32 0v-' + height + 'l-32 -16l-32 16Z'} fill="var(--ground)" stroke="var(--text3)" />
+      <path d={'M0 16L32 0v-' + height + 'l-32 16Z'} fill="url(#mesh)" />
+      <g transform={'translate(0 ' + -height + ')'}>
+        <path d="M-32 0L0 -16L32 0L0 16Z" fill="var(--wash)" stroke="var(--text3)" />
+        <path d="M-12 0L0 -6L12 0L0 6Z" fill="var(--text3)" />
+        {Array.from({ length: height / 8 - 1 }, (_, row) =>
+          <path key={row} d={'M-27 ' + (row * 8 + 10) + 'l20 10'} stroke="var(--text3)" strokeWidth="3" strokeDasharray="4 3" />)}
+      </g>
+    </g>
+  );
+}
 
 export function Kite() {
-  const { ref, step, playing } = useScene<HTMLDivElement>(flights.length, 2100);
-  const [episode, rate, caption] = flights[step];
+  const { ref, step, playing } = useScene<HTMLDivElement>(approaches.length, 1600);
+  const [height, caption] = approaches[step];
   return (
     <div ref={ref} className="rig" data-step={step} data-playing={playing}>
-      <svg viewBox="0 0 640 408" role="img" aria-label="Kite approaches a moving landing pad in simulation">
+      <svg viewBox="0 0 640 408" role="img" aria-label="Flight 42 stops 40 centimeters above the moving pad">
         <defs>
-          <linearGradient id="fade">
-            {[0, .13, .36, .64, .87, 1].map((x, i) =>
-              <stop key={x} offset={x} stopColor="white" stopOpacity={i % 3 === 1 ? .42 : 0} />)}
-          </linearGradient>
-          <mask id="banks"><rect width="640" height="408" fill="url(#fade)" /></mask>
           <pattern id="mesh" width="4" height="4" patternUnits="userSpaceOnUse">
             <rect width="4" height="4" fill="var(--ground)" />
             <rect width="2" height="2" fill="currentColor" />
           </pattern>
-          <pattern id="road" width="44" height="44" patternUnits="userSpaceOnUse">
-            <path d="M0 44V0H44" fill="none" stroke="var(--text3)" />
-            <path d="M0 4V0H4" stroke="currentColor" />
+          <pattern id="road" width="48" height="48" patternUnits="userSpaceOnUse">
+            <path d="M0 48V0H48" fill="none" stroke="var(--text3)" />
+            <path d="M0 6V0H6" stroke="currentColor" strokeWidth="2" />
           </pattern>
+          <linearGradient id="deck-fade">
+            <stop stopColor="white" stopOpacity="0" />
+            <stop offset=".18" stopColor="white" />
+            <stop offset=".82" stopColor="white" />
+            <stop offset="1" stopColor="white" stopOpacity="0" />
+          </linearGradient>
+          <mask id="deck"><rect width="640" height="408" fill="url(#deck-fade)" /></mask>
         </defs>
-        <text mask="url(#banks)" fill="currentColor" fontSize="10" fontFamily="var(--mono)">
-          {terrain.map((row, i) => <tspan key={i} x="0" y={8 * i}>{row}</tspan>)}
-        </text>
-        <g transform="matrix(1 .22 -1 .22 320 134)">
-          <rect className="track" width="930" height="490" x="-180" y="-46" fill="url(#road)" />
-          <path d="M-80 210H510" stroke="var(--link)" strokeWidth="3" strokeDasharray="16 10" />
-          <g transform="translate(362 320)">
-            <circle r="128" stroke="var(--link)" strokeWidth="4" fill="url(#mesh)" />
-            <circle r="114" stroke="currentColor" strokeWidth="2" fill="var(--ground)" />
-            <path d="M-40 -62V62M40 -62V62M-40 0H40" stroke="var(--link)" strokeWidth="18" />
+        <g mask="url(#deck)">
+          <g transform="matrix(1 .32 -1 .32 320 74)">
+            <rect className="track" width="1152" height="912" x="-192" y="-144" fill="url(#road)" />
+            <path d="M0 224H800M0 448H800" stroke="var(--text3)" strokeDasharray="16 10" />
+            <path d="M0 336H800" stroke="var(--link)" strokeWidth="3" strokeDasharray="16 10" />
+          </g>
+          <g opacity=".68">
+            {[[48,178,56],[112,210,40],[48,242,64],[112,274,24],[48,306,32],[176,372,32],
+              [496,174,32],[560,142,64],[624,174,80],[560,206,32],[624,238,56],[592,350,24]].map(([x,y,h]) =>
+              <Block key={x + '-' + y} x={x} y={y} height={h} />)}
+          </g>
+          <g transform="translate(348 300)" strokeLinejoin="round">
+            <path d="M-150 0L0 48L150 0V12L0 60L-150 12Z" fill="url(#mesh)" stroke="currentColor" />
+            <path d="M-150 0L0 -48L150 0L0 48Z" fill="var(--ground)" stroke="var(--text2)" strokeWidth="2" />
+            <g transform="matrix(1 .32 -1 .32 0 0)">
+              <circle r="89" fill="none" stroke="var(--link)" strokeWidth="4" strokeDasharray="125 15" />
+              <path d="M-30 -44V44M30 -44V44M-30 0H30" stroke="var(--link)" strokeWidth="16" />
+            </g>
           </g>
         </g>
+        <path d="M520 300h12m-6 0V96m-6 0h12" stroke="var(--text3)" strokeDasharray="3 3" />
+        <path d="M514 0H538" transform={'translate(0 ' + (300 - height * 2) + ')'} stroke="var(--link)" strokeWidth="3" />
         <g stroke="currentColor" strokeWidth="2" fill="var(--ground)" className="drone">
           {[-1, 1].map(side => (
             <g key={side} transform={'scale(' + side + ' 1)'}>
@@ -69,9 +89,7 @@ export function Kite() {
           <circle cy="16" r="15" /><circle cy="16" r="9" fill="var(--link)" />
         </g>
       </svg>
-      <output>{caption}</output>
-      <div className="telemetry"><code>Episode {episode}</code><code>{rate} / 100 landed</code></div>
-      <div className="waffle" aria-hidden="true"><i style={{ width: rate + '%' }} /></div>
+      <div className="telemetry"><code>Flight 42</code><output>{caption}</output><code>{height} cm</code></div>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 const results = {
   brain: {
     title: 'Handoff fields retained',
-    labels: ['Previous Nova', 'Brain'],
+    labels: ['Previous Nova', 'Nova with Brain'],
     values: [3, 8],
     unit: ' / 8',
     method: 'The same interrupted task on Nova 90b6c1bd0 and the new runtime. We looked for eight details, including the changed file and failed check. In a separate 200-turn thread, median context preparation fell from 352.3 to 11.4 μs with an idle cache, over 501 samples in memory.',
@@ -13,7 +13,7 @@ const results = {
     labels: ['Linear search', 'Parallax'],
     values: [607, 338],
     unit: '',
-    method: 'Across 20 synthetic regressions, linear search tried one change at a time. Parallax tested groups of changes. Both returned the expected verdict on all 20 cases, including the inconclusive ones.',
+    method: 'Across 20 local test cases, linear search tried one change at a time. Parallax tested groups of changes. Both returned the expected verdict on all 20 cases, including the inconclusive ones.',
     command: 'node scripts/evals/parallax-bench.mjs',
   },
   worktree: {
@@ -32,17 +32,23 @@ export function Benchmark({ name }: { name: keyof typeof results }) {
     <div className="benchmark">
       <strong>
         {name === 'brain'
-          ? 'All eight details carried forward'
+          ? 'Five more details survived the handoff'
           : `${Math.round(100 * (1 - values[1] / values[0]))}% ${name === 'parallax' ? 'fewer commands' : 'less time to first check'}`}
       </strong>
       <figure aria-label={title}>
-        <figcaption>{title} / {name === 'brain' ? 'One interrupted task' : name === 'parallax' ? '20 synthetic regressions' : 'Median of six local build pairs'}</figcaption>
+        <figcaption>{title} / {name === 'brain' ? 'Local handoff test' : name === 'parallax' ? '20 local test cases' : 'Six paired local builds, median'}</figcaption>
         {values.map((value, i) => (
           <div className="sample" key={labels[i]}>
             <span>{labels[i]}</span>
-            <div className="waffle" aria-hidden="true">
-              <i style={{ width: (100 * value / Math.max(...values)) + '%' }} />
-            </div>
+            {name === 'brain' ? (
+              <div className="fields" aria-hidden="true">
+                {Array.from({ length: Math.max(...values) }, (_, n) => <i key={n} data-kept={n < value} />)}
+              </div>
+            ) : (
+              <div className="waffle" aria-hidden="true">
+                <i style={{ width: (100 * value / Math.max(...values)) + '%' }} />
+              </div>
+            )}
             <data value={value}>{value}{unit}</data>
           </div>
         ))}
