@@ -1138,20 +1138,42 @@ test('scrolling into a benchmark preserves both bar lengths', { skip }, async ()
   }
 });
 
-test('the aperture lights in sync with the hero and introduces the flight replay', { skip }, async () => {
-  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+test('the hero wraps the header aperture on the globe and holds its pose when paused', { skip }, async () => {
+  const { page, close } = await open('/');
   try {
     const hero = page.locator('.hero canvas');
-    assert.equal(await hero.getAttribute('data-scene'), 'sphere');
-    await page.waitForFunction(() => document.querySelector('.hero canvas').dataset.scene === 'aperture', null, { timeout: 8500 });
-    assert.equal(await page.locator('.desktop').evaluate(el => getComputedStyle(el).getPropertyValue('--signal').trim()), '1');
-    for (const name of ['threads', 'replay']) {
-      await page.waitForFunction(scene => document.querySelector('.hero canvas').dataset.scene === scene, name, { timeout: 9000 });
-      assert.equal(await page.locator('.desktop').evaluate(el => getComputedStyle(el).getPropertyValue('--signal').trim()), '0');
-    }
-    await page.getByRole('button', { name: 'Pause motion' }).click();
+    // Compare the resting globe to the actual header mask. A plain sphere has no blade contrast.
+    const contrast = await hero.evaluate(async el => {
+      const logo = new Image();
+      logo.src = getComputedStyle(document.querySelector('header .lockup span')).maskImage.slice(5, -2);
+      await logo.decode();
+      const mask = document.createElement('canvas');
+      mask.width = mask.height = 100;
+      const ctx = mask.getContext('2d');
+      ctx.drawImage(logo, 0, 0, 100, 100);
+      const shape = ctx.getImageData(0, 0, 100, 100).data;
+      const radius = Math.min(el.width * .176, el.height * .38);
+      const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      const sums = [0, 0], counts = [0, 0];
+      for (let y = 0; y < el.height; y++) for (let x = 0; x < el.width; x++) {
+        const u = (x - el.width * .74) / (radius * .8);
+        const v = (y - el.height * .49) / (radius * .8);
+        if (u * u + v * v > .95) continue;
+        const cell = Math.floor(50 + v * 50) * 100 + Math.floor(50 + u * 50);
+        const blade = Number(shape[4 * cell + 3] > 128);
+        sums[blade] += pixels[4 * (y * el.width + x) + 3];
+        counts[blade]++;
+      }
+      return sums[1] / counts[1] - sums[0] / counts[0];
+    });
+    assert.ok(contrast > 65, 'the eight blades stand out from the surrounding dots');
     const frame = () => hero.evaluate(el => el.toDataURL());
+    const initial = await frame();
+    await page.getByRole('button', { name: 'Play motion' }).click();
+    await page.waitForTimeout(700);
+    await page.getByRole('button', { name: 'Pause motion' }).click();
     const paused = await frame();
+    assert.ok(initial !== paused);
     await page.waitForTimeout(220);
     assert.ok(paused === await frame());
   } finally {
