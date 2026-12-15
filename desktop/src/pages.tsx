@@ -765,8 +765,10 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
   );
   const now = Date.now();
   const [all, expand] = useState("");
-  // Only providers that report a limit, now or before their last reset: one that never says leaves no card.
-  const reported = (a: Data) => ((a.windows || [a.session, a.weekly].filter(Boolean)) as Data[]).length > 0;
+  // Only providers that report a limit, now or before a reset since (the engine sends a lapsed window as no windows
+  // and state.why "lapsed"): one that never says leaves no card.
+  const reported = (a: Data) =>
+    ((a.windows || [a.session, a.weekly].filter(Boolean)) as Data[]).length > 0 || a.state?.why === "lapsed";
   const shown = limits.filter(reported);
   if (!shown.length)
     return (
