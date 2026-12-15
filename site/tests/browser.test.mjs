@@ -997,6 +997,9 @@ test('the desktop landing switches actual workspace captures and theme', { skip 
   const { page, close } = await open('/');
   try {
     assert.equal(await page.locator('.hero a[href="/install"]').count(), 1);
+    for (const button of await page.locator('.hero .action, .selector button').all()) {
+      assert.ok(await button.evaluate(b => b.clientHeight >= 48 && getComputedStyle(b).borderWidth === '0px'));
+    }
     assert.equal(await page.locator('.hero a[href="#project"]').count(), 1);
     const drawing = await page.locator('#workspace figure').evaluate(el => ({
       grid: getComputedStyle(el).backgroundImage,
@@ -1008,21 +1011,21 @@ test('the desktop landing switches actual workspace captures and theme', { skip 
     assert.deepEqual(await controls.allTextContents(), ['Chat', 'Pilot', 'Team']);
     for (const button of await controls.all()) {
       await button.click();
-      await page.locator('#workspace img').evaluate(img => img.decode());
+      await page.locator('#workspace img[aria-hidden="false"]').evaluate(img => img.decode());
       assert.equal(await button.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('#workspace figure figcaption').innerText(), await button.innerText());
     }
     assert.deepEqual(await page.locator('#threads li b').allTextContents(), ['Replay flight 42', 'Patch the reward', 'Verify 100 flights']);
     await page.locator('#threads img').evaluate(img => img.decode());
     await page.getByRole('button', { name: 'Report' }).click();
-    await page.locator('#patch img').evaluate(img => img.decode());
-    assert.match(await page.locator('#patch img').getAttribute('src'), /report-light.webp$/);
+    await page.locator('#patch img[aria-hidden="false"]').evaluate(img => img.decode());
+    assert.match(await page.locator('#patch img[aria-hidden="false"]').getAttribute('src'), /report-light.webp$/);
     await page.getByRole('button', { name: 'Switch to dark' }).click();
     assert.equal(await page.getAttribute('html', 'data-mode'), 'dark');
     await page.locator('.hero a[href="#project"]').click();
     assert.equal(new URL(page.url()).hash, '#project');
-    await page.locator('#workspace img').evaluate(img => img.decode());
-    assert.match(await page.locator('#workspace img').getAttribute('src'), /-dark.webp$/);
+    await page.locator('#workspace img[aria-hidden="false"]').evaluate(img => img.decode());
+    assert.match(await page.locator('#workspace img[aria-hidden="false"]').getAttribute('src'), /-dark.webp$/);
   } finally {
     await close();
   }
@@ -1032,6 +1035,9 @@ test('the drone walkthrough stays inline and can be explored without motion', { 
   const { page, problems, close } = await open('/');
   try {
     assert.equal(await page.locator('#workspace a[href$=".webp"]').count(), 0);
+    assert.equal(await page.locator('.rig video').evaluate(v => v.paused), true);
+    assert.match(await page.locator('#threads').innerText(), /MCP/);
+    assert.equal(await page.locator('#threads .scope svg').count(), 1);
     assert.deepEqual(await page.locator('#plans ul:first-child li').allTextContents(), [...TOOLS.map(t => t.name), 'Gemini CLI', 'Kiro']);
     assert.equal(await page.locator('.hero p').innerText(), await page.locator('meta[name="description"]').getAttribute('content'));
     await page.evaluate(() => document.fonts.ready);
@@ -1059,6 +1065,8 @@ test('runtime figures distinguish fields, command counts and first-check timings
   try {
     const plots = page.locator('.benchmark');
     assert.equal(await plots.count(), 3);
+    assert.match(await plots.first().innerText(), /Chat history/);
+    assert.equal(await page.locator('.memory .query').count(), 3);
     assert.deepEqual(await plots.locator('figure').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), [
       'Handoff fields retained', 'Commands run', 'Time to first check',
     ]);
@@ -1076,11 +1084,24 @@ test('drone story plays on entry and pauses globally', { skip }, async () => {
   const { page, close } = await open('/', { reducedMotion: 'no-preference' });
   try {
     assert.equal(await page.locator('.aperture img').evaluate(el => getComputedStyle(el).animationName), 'none');
-    assert.notEqual(await page.locator('.aperture').evaluate(el => getComputedStyle(el).animationName), 'none');
+    const field = page.locator('.hero canvas');
+    assert.equal(await field.count(), 1);
+    const pixels = () => field.evaluate(el => el.toDataURL().slice(-30000));
+    const start = await pixels();
+    await page.waitForTimeout(250);
+    assert.notEqual(await pixels() === start, true);
+    assert.equal(await page.locator('#brief video').count(), 1);
     for (const selector of ['.rig', '#workspace figure', '.traces', '.network', '.phone']) {
       const scene = page.locator(selector);
       await scene.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.waitForFunction(s => document.querySelector(s).dataset.step === '1', selector, { timeout: 5500 });
+      if (selector === '.rig') {
+        await page.waitForFunction(() => document.querySelector('.rig video').currentTime > 0);
+      }
+      if (selector === '#workspace figure') {
+        assert.ok(await scene.locator('.pointer').isVisible());
+        assert.ok(await page.locator('.rig video').evaluate(v => v.paused));
+      }
     }
     await page.locator('.alert').click();
     await page.locator('.pipeline').waitFor({timeout: 2000});

@@ -1,121 +1,174 @@
-import { Bell, Brain as BrainIcon, ChatCircle, Check, Code, DesktopTower, Drone, GitDiff, GitBranch, Robot, UsersThree, ChartLine, Play, ArrowRight } from '@phosphor-icons/react';
+import { useState } from 'react';
+import { Bell, Brain as BrainIcon, ChatCircle, Check, Code, DesktopTower, Drone, GitDiff, GitBranch, NavigationArrow, UsersThree, ChartLine, Play, ArrowRight, Cursor, Terminal, Cube, MagnifyingGlass, Hash, Database } from '@phosphor-icons/react';
 import { Benchmark } from './Benchmark';
 import { useScene } from './motion';
 import { Kite } from './Kite';
 
 const investigation = [
-  ['chat', 'Chat', ChatCircle, 'Astra plots the approach in chat. Kite stalls 40 cm above the pad. You ask Atlas, your flight-testing Pilot, to research why.'],
-  ['research', 'Pilot', Robot, 'Atlas compares 100 flight logs with the reward code. On flight 42, a long hover earns more points than a quick landing.'],
-  ['team', 'Team', UsersThree, 'Atlas shares the replay in #flight-lab. Maya sets the rule for the next run. The landing gear must touch the pad at less than 0.2 m/s.'],
+  ['chat', 'Chat', ChatCircle, 'The chart shows Kite stopping 40 cm above the pad. Ask Atlas, your AI teammate, to find out why.', 72, 47, '40 cm above the pad'],
+  ['research', 'Pilot', NavigationArrow, 'Atlas reads 100 flight logs and checks the code. A long hover earns more points than a quick landing.', 59, 74, 'Flight 42 repeats the mistake'],
+  ['team', 'Team', UsersThree, 'Atlas shares the replay in #flight-lab. Maya wants the drone to touch the pad at less than 0.2 m/s.', 56, 63, 'Maya’s rule / Under 0.2 m/s'],
 ] as const;
+
 const results = [
-  ['changes', 'Changes', GitDiff, 'Review the patch beside the original conversation. The reward now checks for contact and limits vertical speed. A test catches hovering.'],
-  ['thread', 'Results', ChartLine, 'After 2,400 training episodes, Kite lands on 94 of 100 test flights. The chart appears beside the code that produced it.'],
-  ['report', 'Report', UsersThree, 'Atlas posts the evidence in #flight-lab. Flight 42 touched down at 0.16 m/s. Maya asks to keep the six misses for the next round.'],
+  ['changes', 'Changes', GitDiff, 'Open the change in Nova. Kite now earns points only when it touches the pad gently.', 81, 48, 'Contact required'],
+  ['thread', 'Results', ChartLine, 'After 2,400 practice runs, Kite lands in 94 of 100 test flights. The chart appears right in the conversation.', 88, 64, '94 of 100 landed'],
+  ['report', 'Report', UsersThree, 'Atlas posts the replay in #flight-lab. Maya keeps the six misses for the next round.', 52, 40, 'Flight 42 / Landed at 0.16 m/s'],
 ] as const;
 
 function Workspace({ mode, review = false }: { mode: string; review?: boolean }) {
   const views = review ? results : investigation;
-  const { ref, step: view, select } = useScene<HTMLElement>(views.length, 4200, 0);
-  const [file, title, , description] = views[view];
+  const [manual, setManual] = useState(false);
+  const { ref, step: view, select, playing } = useScene<HTMLElement>(views.length, 4500, 0, .35, manual);
+  const [, title, , description, x, y, finding] = views[view];
   return (
     <section id={review ? 'patch' : 'workspace'} className="chapter studio">
       <div className="narration">
-        <span>{review ? <Code /> : <UsersThree />}{review ? '06 / Evidence' : '02 / Kite Robotics'}</span>
-        <h2>{review ? 'Show Maya what changed.' : 'Ask a Pilot to investigate.'}</h2>
+        <span>{review ? <Code /> : <UsersThree />}{review ? '06 / Flight report' : '02 / Meet Atlas'}</span>
+        <h2>{review ? 'Did the fix work?' : 'Give your Pilot a question.'}</h2>
         <div role="group" aria-label={review ? 'Patch and results' : 'Workspace view'} className="selector">
           {views.map(([key, label, Symbol], index) => (
-            <button key={key} type="button" aria-pressed={index === view} onClick={() => select(index)}>
-              <Symbol size={17} />{label}
+            <button key={key} type="button" aria-pressed={index === view} onClick={() => { setManual(true); select(index); }}>
+              <Symbol size={18} />{label}
             </button>
           ))}
         </div>
         <p>{description}</p>
       </div>
-      <figure ref={ref} data-step={view} data-view={file}>
-        <img key={file} width="1130" height="900" src={`/desktop/${file}-${mode}.webp`} alt={`Nova desktop showing Kite in ${title}`} />
+      <figure ref={ref} data-step={view} data-playing={playing}>
+        <div className="capture">
+          {views.map(([file, label], index) => (
+            <img key={file} aria-hidden={view !== index} width="1130" height="900" loading="lazy"
+              src={`/desktop/${file}-${mode}.webp`} alt={`Nova desktop showing Kite in ${label}`} />
+          ))}
+          <span key={mode} className="pointer" aria-hidden="true" style={{ left: x + '%', top: y + '%' }}>
+            <Cursor key={view} weight="fill" size={25} />
+          </span>
+        </div>
         <figcaption>{title}</figcaption>
+        <div className="finding" key={view}><span />{finding}</div>
       </figure>
     </section>
   );
 }
 
 const jobs = ['Replay flight 42', 'Patch the reward', 'Verify 100 flights'];
-const states = [
-  ['Replaying', 'Queued', 'Queued'],
-  ['Reproduced', 'Investigating', 'Queued'],
-  ['Trace saved', 'Reviewing code', 'Waiting for patch'],
-];
+const trace = [
+  [Hash, 'Read #flight-lab', 'Maya / Count gentle contact only'],
+  [MagnifyingGlass, 'Search flight logs', '100 records / Flight 42 matched'],
+  [Cube, 'Inspect the model', 'CAD via MCP / Landing gear'],
+  [Terminal, 'Run the replay', 'kite replay 42 / No contact'],
+  [GitBranch, 'Open three threads', 'Replay saved / Patch in progress'],
+] as const;
 
 function Threads({ mode }: { mode: string }) {
-  const { ref, step } = useScene<HTMLElement>(states.length, [1300, 1700, 3200]);
+  const { ref, step, playing } = useScene<HTMLElement>(trace.length, [1800, 1400, 1900, 1550, 3000], 4);
+  const [Symbol, action, result] = trace[step];
   return (
-    <section className="chapter studio reverse" id="threads">
+    <section className="chapter reverse" id="threads">
       <div className="narration">
         <span><GitBranch />03 / Pilot threads</span>
-        <h2>From a team decision to three threads.</h2>
-        <p>Ask Atlas to use Maya’s rule from #flight-lab. It opens a thread for each job. Follow the replay, inspect the patch and see which checks are waiting on code.</p>
+        <h2>Watch Atlas work.</h2>
+        <p>Atlas reads the team chat, opens the landing gear model through an MCP connection and runs the simulator. Follow each job in its own thread.</p>
         <ol className="jobs">
           {jobs.map((job, i) => (
-            <li key={job} data-done={i === 0 && step > 0} data-active={i === Math.min(1, step)}>
-              {i === 0 && step > 0 ? <Check /> : <GitBranch />}
+            <li key={job} data-done={i === 0 && step >= 3} data-active={i === (step >= 3 ? 1 : 0)}>
+              {i === 0 && step >= 3 ? <Check /> : <GitBranch />}
               <b>{job}</b>
-              <small>{states[step][i]}</small>
+              <small>{i === 0 ? (step < 3 ? 'Investigating' : 'Reproduced') : i === 1 && step >= 3 ? 'In progress' : 'Queued'}</small>
             </li>
           ))}
         </ol>
       </div>
-      <figure ref={ref}>
-        <img width="1130" height="900" src={`/desktop/monitor-${mode}.webp`} alt="Atlas reports the replay, reward patch and verification threads in Nova." />
+      <figure ref={ref} className="tools" data-step={step} data-playing={playing}>
+        <div className="instruction"><NavigationArrow weight="fill" />Atlas, test Maya’s landing rule.</div>
+        <div className="tool-stage">
+          <div className="channel"><Hash /> flight-lab<blockquote>“Under 0.2 m/s at touchdown. Keep the moving pad in the test.”</blockquote><small>Maya Chen</small></div>
+          <img loading="lazy" src={`/desktop/monitor-${mode}.webp`} width="1130" height="900" alt="Atlas tracks three jobs in Nova." />
+          <div className="scope" aria-hidden="true">
+            <svg viewBox="0 0 480 240" fill="none" stroke="currentColor">
+              {Array.from({ length: 9 }, (_, i) => <ellipse key={i} cx="240" cy={150 + i * 3} rx="134" ry="42" opacity={1 - i / 10} />)}
+              <g className="gear" strokeWidth="2">
+                <path d="M171 54L150 108L255 132L274 79M206 39L185 91L290 115L309 64M150 108L185 91M255 132L290 115" />
+                <path d="M132 105L268 136M169 87L306 119" strokeWidth="5" />
+                <path d="M167 39L201 24L321 49L283 70Z M167 39V54L283 85L321 64V49M283 70V85" />
+              </g>
+              <path d="M304 116H383M371 116V173M317 173H383" stroke="var(--link)" strokeDasharray="3 3" />
+              <g stroke="none" fill="var(--link)"><text x="382" y="151">40 cm</text></g>
+            </svg>
+            <div className="scanner" />
+          </div>
+          <div className="logs" aria-hidden="true">
+            {Array.from({ length: 8 }, (_, i) => <code key={i}>F0{38 + i}　{(i * 23 + 48) % 100} cm　{(i * 3 + 8) / 10} m/s</code>)}
+          </div>
+        </div>
+        <figcaption key={step}><Symbol /><div>{action}<code>{result}</code></div></figcaption>
       </figure>
     </section>
   );
 }
 
-const evidence = [
-  ['Flight 42', 'Atlas records a hover at 40 cm.'],
-  ['src/flight/reward.ts', 'Brain links the finding to the reward code.'],
-  ['File changed', 'The saved finding needs another check.'],
-  ['Next session', 'Replay flight 42 with Maya’s speed limit.'],
-] as const;
+const records = [
+  ['Team chat', 'Maya’s speed limit'],
+  ['Flight log', 'Flight 42'],
+  ['Source code', 'reward.ts'],
+];
 
 function Brain() {
-  const { ref, step } = useScene<HTMLDivElement>(evidence.length, 1650);
+  const { ref, step, playing } = useScene<HTMLDivElement>(4, [900, 900, 900, 2600]);
   return (
-    <section id="brain-v2" className="chapter reverse">
+    <section id="brain-v2" className="chapter">
       <div className="narration">
         <span><BrainIcon />04 / Brain</span>
-        <h2>Pick up where Atlas left off.</h2>
-        <p>The next morning, a new session opens with the failed flight, the file Atlas traced it to and Maya’s rule. Brain links each finding to the code so it can flag anything that needs another look.</p>
+        <h2>Come back tomorrow. Skip the recap.</h2>
+        <p>Brain brings the chat, the failed flight and the code into your next session. If the file changed overnight, Nova tells you which finding to check again.</p>
         <Benchmark name="brain" />
       </div>
-      <div className="memory drafting" ref={ref}>
-        <code>kite/flight</code>
-        <ol>
-          {evidence.map(([label, text], i) => (
-            <li key={label} data-active={i === step} data-reached={i <= step}>
-              <code>{label}</code>
-              <p>{text}</p>
-            </li>
+      <div className="memory" ref={ref} data-step={step} data-playing={playing}>
+        <div className="question">Where did we leave off?</div>
+        <svg viewBox="0 0 560 292" role="img" aria-label="Brain gathers three project records for a new session">
+          <defs>
+            <pattern id="bits" width="6" height="6" patternUnits="userSpaceOnUse">
+              <rect width="3" height="3" fill="currentColor" opacity=".45" />
+            </pattern>
+          </defs>
+          {records.map(([label, text], i) => (
+            <g className="query" key={label} data-on={i <= step}>
+              <text x="10" y={52 + 85 * i}>{label}</text>
+              <text x="10" y={76 + 85 * i}>{text}</text>
+              <path id={'stream' + i} d={`M209 ${62 + i * 85} C285 ${62 + i * 85} 284 147 367 147`} />
+              <use href={'#stream' + i} />
+            </g>
           ))}
-        </ol>
+          <g transform="translate(438 145)" stroke="currentColor" fill="var(--ground)">
+            {[46, 0, -46].map((y, i) => (
+              <g key={y} transform={'translate(0 ' + y + ')'}>
+                <path d="M-76 -11v28a76 23 0 0 0 152 0v-28" />
+                <path d="M-76 -11v28a76 23 0 0 0 152 0v-28" fill="url(#bits)" />
+                <ellipse cy="-11" rx="76" ry="23" />
+                <circle cx="48" cy="17" r="4" fill={i <= step ? 'var(--link)' : 'var(--ground)'} stroke="none" />
+              </g>
+            ))}
+          </g>
+        </svg>
+        <output><Database />{['Reading the team chat', 'Finding the failed run', 'Checking the file', 'Replay flight 42. Check the new reward.'][step]}</output>
       </div>
     </section>
   );
 }
 
 function Parallax() {
-  const { ref, step } = useScene<HTMLDivElement>(3, [1700, 2000, 3200]);
+  const { ref, step, playing } = useScene<HTMLDivElement>(3, [1350, 1650, 2900]);
   return (
-    <section id="parallax" className="chapter">
+    <section id="parallax" className="chapter reverse">
       <div className="narration">
         <span><GitBranch />05 / Parallax</span>
-        <h2>Which change taught Kite to hover?</h2>
-        <p>Parallax replays flight 42 against groups of code changes. The failure follows the reward calculation, even when the wind and pad speed stay the same.</p>
+        <h2>Find the line that broke the landing.</h2>
+        <p>Parallax tests groups of changes on the same flight. The hover comes back only when Kite gets points for being close to the pad.</p>
         <Benchmark name="parallax" />
       </div>
-      <div ref={ref} className="traces drafting" data-step={step}>
-        <code>Flight 42 / Height above pad</code>
+      <div ref={ref} className="traces drafting" data-playing={playing} data-step={step}>
+        <code>Flight 42 / Same wind, same pad speed</code>
         <svg viewBox="0 0 510 245" role="img" aria-label="The original flight holds at 40 cm. With the patch, the same approach reaches the pad.">
           {[40, 130, 190].map((y, i) => <g key={y}>
             <path d={'M66 ' + y + 'H488'} stroke="var(--hair)" strokeDasharray="2 4" />
@@ -128,11 +181,15 @@ function Parallax() {
             <path d="M268 64V197" stroke="var(--text3)" strokeDasharray="2 4" />
             <text x="280" y="75" fill="currentColor">Reward changes</text>
           </g>}
-          {step === 2 && <g>
-            <path pathLength="1" className="trace" d="M66 40C160 40 184 120 268 130S354 190 430 190H488" stroke="var(--ok)" strokeWidth="3" fill="none" />
+          <g opacity={step === 2 ? 1 : .2}>
+            <path pathLength="1" key={step} className="trace" d="M66 40C160 40 184 120 268 130S354 190 430 190H488" stroke="var(--ok)" strokeWidth="3" fill="none" />
             <text x="488" y="218" textAnchor="end" fill="var(--ok)">Touchdown</text>
-          </g>}
+          </g>
         </svg>
+        <div className="revisions" aria-hidden="true">
+          {['Wind', 'Pad speed', 'Reward', 'Camera'].map((label, i) =>
+            <span key={label} data-tested={step > 0} data-culprit={i === 2 && step > 0}>{label}</span>)}
+        </div>
         <output>{['Baseline / Hover at 40 cm', 'Isolated / Distance earns points', 'Patched / Kite landed on the pad'][step]}</output>
       </div>
     </section>
@@ -219,14 +276,14 @@ export function Walkthrough({ mode }: { mode: string }) {
     <>
       <div className="systems" id="project">
         <h2>Trust Nova to tackle your hardest challenges.</h2>
-        <p>Follow a simulated project from the first prompt to a team build.</p>
+        <p>Project Kite is a simulated walkthrough. The comparisons use local Nova benchmarks.</p>
       </div>
       <section className="chapter briefing" id="brief">
         <div className="narration">
           <span><Drone />01 / Project Kite / Simulation</span>
           <h2>Teach a drone to land on a moving pad.</h2>
-          <p>You ask GPT‑6.3 Astra to build a simulator in Nova and train a neural network with reinforcement learning. The first model learns a shortcut.</p>
-          <p>It scores points without ever landing.</p>
+          <p>You ask Astra to train Kite in a simulator. The goal is a gentle landing. Instead, Kite learns to follow the pad without touching it.</p>
+          <p>Watch flight 42. The gap never closes.</p>
         </div>
         <Kite />
       </section>

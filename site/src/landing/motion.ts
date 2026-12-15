@@ -2,17 +2,22 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 
 export const Motion = createContext(true);
 
-export function useScene<T extends HTMLElement>(count: number, delay: number | number[] = 3000, still = count - 1, threshold = .35) {
+export function useVisible<T extends HTMLElement>(threshold: number) {
   const ref = useRef<T>(null);
   const [visible, show] = useState(false);
-  const enabled = useContext(Motion);
-  const [step, select] = useState(enabled ? 0 : still);
-  const playing = visible && enabled;
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => show(entry.intersectionRatio >= threshold), { threshold });
     observer.observe(ref.current!);
     return () => observer.disconnect();
   }, [threshold]);
+  return [ref, visible] as const;
+}
+
+export function useScene<T extends HTMLElement>(count: number, delay: number | number[] = 3000, still = count - 1, threshold = .35, manual = false) {
+  const [ref, visible] = useVisible<T>(threshold);
+  const enabled = useContext(Motion);
+  const [step, select] = useState(enabled ? 0 : still);
+  const playing = visible && enabled && !manual;
   const duration = typeof delay === 'number' ? delay : delay[step];
   useEffect(() => {
     if (!playing) return;

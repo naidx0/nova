@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { OrbitalField } from './OrbitalField';
 import { Motion } from './motion';
 import { Logo } from '@/brand/Logo';
 import { Walkthrough } from './Walkthrough';
@@ -42,7 +43,8 @@ export function Desktop() {
       </header>
       <main>
         <section className="hero">
-          <div>
+          <OrbitalField mode={mode} moving={moving} />
+          <div className="pitch">
             <h1>One workspace.<br />Every agent.</h1>
             <p>Start a project on your laptop. Put your agents to work on a remote machine and review every change in Nova.</p>
             <div className="actions">
