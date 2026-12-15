@@ -496,7 +496,8 @@ async fn a_session_opens_only_for_a_run_a_start_seated() {
 }
 
 /// The limit card's "Switch now" binds the turn it starts to the account its target was checked on: an open on any
-/// other account (a pin or default changed in between) is refused, as a take-over's is. Control: the checked account
+/// other account (a pin or default changed in between) is refused, as a take-over's is. A failed switch drops only its
+/// own binding, never a newer one, and a binding no turn took within its time has lapsed. Control: the checked account
 /// opens, and the binding is used once.
 #[tokio::test]
 async fn a_switch_opens_on_the_account_it_was_checked_on_or_not_at_all() {
@@ -520,7 +521,7 @@ async fn a_switch_opens_on_the_account_it_was_checked_on_or_not_at_all() {
         .unwrap();
     let run_id = live.run_ids.run_id(thread, "claude");
     live.hub.set_run_mode(&run_id, Mode::Auto);
-    (live.switch_checked.guard()).insert(thread, ("claude".into(), "another-account".into()));
+    live.bind_switch(thread, "claude", "another-account".into());
     let refused = live
         .open_chat("claude", claude.clone(), thread, &run_id, vec![], None)
         .await;
@@ -533,14 +534,64 @@ async fn a_switch_opens_on_the_account_it_was_checked_on_or_not_at_all() {
         refused.err()
     );
     assert!(!launches.exists(), "no agent was launched");
-    (live.switch_checked.guard()).insert(thread, ("claude".into(), account.id.clone()));
+    let stale = live.bind_switch(thread, "claude", "another-account".into());
+    live.bind_switch(thread, "claude", account.id.clone());
+    live.unbind_switch(thread, stale);
+    assert!(
+        (live.switch_checked.guard().get(&thread)).is_some_and(|b| b.account == account.id),
+        "an older switch's failure leaves the newer binding"
+    );
     let run_id = live.run_ids.run_id(thread, "claude");
     live.hub.set_run_mode(&run_id, Mode::Auto);
     let opened = live
-        .open_chat("claude", claude, thread, &run_id, vec![], None)
+        .open_chat("claude", claude.clone(), thread, &run_id, vec![], None)
         .await;
     assert!(opened.is_ok(), "the checked account opens");
     assert!(live.switch_checked.guard().is_empty(), "used once");
+
+    live.bind_switch(thread, "claude", "another-account".into());
+    if let Some(b) = live.switch_checked.guard().get_mut(&thread) {
+        b.at = (b.at.checked_sub(SWITCH_BINDING_TTL)).unwrap();
+    }
+    let run_id = live.run_ids.run_id(thread, "claude");
+    live.hub.set_run_mode(&run_id, Mode::Auto);
+    let later = live
+        .open_chat("claude", claude, thread, &run_id, vec![], None)
+        .await;
+    assert!(later.is_ok(), "a lapsed binding binds nothing");
+    assert!(live.switch_checked.guard().is_empty(), "and is dropped");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// "Switch now" on a turn waiting in its pause opens its target on the account it was checked on just now: the turn's
+/// own runs take it, another thread's do not, and a thread with no run waiting is refused.
+#[tokio::test]
+async fn a_paused_switch_takes_the_account_checked_now() {
+    let dir = scratch("switch-paused");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let (thread, other, idle) = {
+        let s = live.store.lock().unwrap();
+        (
+            s.create_thread("t", "claude", None).unwrap(),
+            s.create_thread("o", "claude", None).unwrap(),
+            s.create_thread("i", "claude", None).unwrap(),
+        )
+    };
+    let mine = live.run_ids.run_id(thread, "claude");
+    let theirs = live.run_ids.run_id(other, "claude");
+    for run in [&mine, &theirs] {
+        let mut start = TurnStart::default();
+        start
+            .checked
+            .insert("codex".into(), "checked-at-pause".into());
+        live.starts.guard().insert(run.clone(), start);
+    }
+    assert!(live.recheck_switch(thread, "codex", "checked-now"));
+    let checked = |run: &str| live.starts.guard()[run].checked["codex"].clone();
+    assert_eq!(checked(&mine), "checked-now");
+    assert_eq!(checked(&theirs), "checked-at-pause");
+    assert!(!live.recheck_switch(idle, "codex", "checked-now"));
     let _ = std::fs::remove_dir_all(dir);
 }
 

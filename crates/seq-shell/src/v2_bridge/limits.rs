@@ -23,6 +23,10 @@ pub struct V2LimitHold {
     /// While it waits: the provider "Switch now" moves it to, when one can take it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub switch_to: Option<String>,
+    /// The id of the row that holds the turn (its limit error or its pause): which limit this is, so a switch acts on
+    /// the one the person saw and never on a newer turn that hit the same provider's limit since.
+    #[serde(skip)]
+    pub row: i64,
 }
 
 /// How many of the thread's newest rows are read for its hold: a limit is the turn's last word, so a few suffice.
@@ -62,6 +66,7 @@ pub(crate) fn hold_of(
                     armed: true,
                     waiting: true,
                     switch_to: body["switch_to"].as_str().map(str::to_string),
+                    row: m.id,
                 });
             }
             ("error", None) => {
@@ -80,6 +85,7 @@ pub(crate) fn hold_of(
                     armed: resume_at.is_some(),
                     waiting: false,
                     switch_to: None,
+                    row: m.id,
                 });
             }
             ("paused" | "text" | "done" | "failover" | "provider_switch", None) => return None,
@@ -179,17 +185,23 @@ impl Api {
                     sequence_core::failover::agent_label(&to)
                 )
             })?;
+        let live = self.live.get().ok_or("The engine is not running.")?;
         if hold.waiting {
+            // The pause opens `to` on the account it was just checked on, not the one it was checked on at the pause.
+            if !live.recheck_switch(thread_id, &to, &account) {
+                return Err("This thread is no longer waiting on a usage limit.".into());
+            }
             Api::thread_switch_now(thread_id);
             return Ok(());
         }
-        let live = self.live.get().ok_or("The engine is not running.")?;
         let app = live.api().ok_or("The engine is not running.")?;
-        let (retry, project) = {
+        let (retry, project, token) = {
             let s = self.store.lock().map_err(crate::e)?;
-            commit_switch(&s, thread_id, &hold.provider, &to, now_ms())?
+            let (retry, project) = commit_switch(&s, thread_id, &hold, &to, now_ms())?;
+            // Bound while the lock is held and the thread reads as working: no send can start a turn that takes it.
+            (retry, project, live.bind_switch(thread_id, &to, account))
         };
-        live.bind_switch(thread_id, &to, account);
+        let live = Arc::clone(live);
         let events = Arc::clone(&app.events);
         let emit: crate::Emit = Arc::new(move |event| {
             let _ = events.send(
@@ -215,7 +227,13 @@ impl Api {
                 )
                 .await;
             if let Err(message) = ran {
+                live.unbind_switch(thread_id, token);
                 if let Ok(s) = app.store.lock() {
+                    if s.thread(thread_id).ok().flatten().is_some_and(|t| {
+                        ThreadStatus::parse(&t.status) == Some(ThreadStatus::Queued)
+                    }) {
+                        let _ = s.set_status(thread_id, ThreadStatus::Failed.as_str());
+                    }
                     let event = sequence_core::AgentEvent::Error {
                         message: message.clone(),
                     };
@@ -233,13 +251,14 @@ impl Api {
     }
 }
 
-/// The ended turn's switch to `to`, under one store lock: every check first (a limit by `from` still holds it, nothing
-/// started on it since, and its prompt is the person's own to send again), then the writes (the timed resume cancelled,
-/// `to` the thread's agent, the note). A refused switch writes nothing, so a send that won the race keeps its state.
+/// The ended turn's switch to `to`, under one store lock: every check first (the very limit the person saw, `seen`,
+/// still holds it, nothing started on it since, and its prompt is the person's own to send again), then the writes (the
+/// timed resume cancelled, `to` the thread's agent, the note, the thread queued). A refused switch writes nothing, so a
+/// send that won the race keeps its state; one that comes after finds the thread working and waits its turn.
 fn commit_switch(
     s: &Store,
     thread_id: i64,
-    from: &str,
+    seen: &V2LimitHold,
     to: &str,
     now: i64,
 ) -> R<(sequence_core::turnqueue::Retry, Option<String>)> {
@@ -248,8 +267,9 @@ fn commit_switch(
         .map_err(crate::e)?
         .ok_or_else(|| format!("thread {thread_id} not found"))?;
     thread_hold(s, &thread, now)
-        .filter(|h| !h.waiting && h.provider == from)
+        .filter(|h| !h.waiting && h.row == seen.row && h.provider == seen.provider)
         .ok_or("This thread is no longer waiting on a usage limit.")?;
+    let from = seen.provider.as_str();
     let mut retry = s.turn_retry(thread_id).map_err(|e| e.message)?;
     s.turn_resume_at(thread_id, None).map_err(|e| e.message)?;
     s.turn_clear_model(thread_id, to).map_err(|e| e.message)?;
@@ -265,6 +285,8 @@ fn commit_switch(
         &crate::json_to_string(&event).unwrap_or_default(),
     )
     .map_err(crate::e)?;
+    s.set_status(thread_id, ThreadStatus::Queued.as_str())
+        .map_err(crate::e)?;
     (retry.agent, retry.model) = (to.into(), None);
     Ok((retry, thread.project))
 }
@@ -313,6 +335,7 @@ mod tests {
                 armed: true,
                 waiting: false,
                 switch_to: None,
+                row: 0,
             }
         );
         // Auto-resume off: the reset comes from the limit's own words, and nothing is armed.
@@ -475,6 +498,11 @@ mod tests {
         t
     }
 
+    /// The hold the card shows for `t` now: what the person presses "Switch now" on.
+    fn seen(api: &Api, t: i64) -> V2LimitHold {
+        api.thread_limit_hold(t).unwrap().unwrap()
+    }
+
     fn failover_notes(api: &Api, t: i64) -> usize {
         let s = api.store.lock().unwrap();
         let rows = s.messages(t, 0, 100).unwrap();
@@ -498,25 +526,28 @@ mod tests {
             assert_eq!(failover_notes(&api, t), 0, "no note");
         };
         let not_own = limited(&api, false);
+        let held = seen(&api, not_own);
         let s = api.store.lock().unwrap();
-        assert!(commit_switch(&s, not_own, "claude", "codex", NOW).is_err());
+        assert!(commit_switch(&s, not_own, &held, "codex", NOW).is_err());
         drop(s);
         unchanged(not_own);
 
         let overtaken = limited(&api, true);
+        let held = seen(&api, overtaken);
         api.store
             .lock()
             .unwrap()
             .add_message(overtaken, "user", "text", "never mind, do this")
             .unwrap();
         let s = api.store.lock().unwrap();
-        assert!(commit_switch(&s, overtaken, "claude", "codex", NOW).is_err());
+        assert!(commit_switch(&s, overtaken, &held, "codex", NOW).is_err());
         drop(s);
         unchanged(overtaken);
 
         let allowed = limited(&api, true);
+        let held = seen(&api, allowed);
         let s = api.store.lock().unwrap();
-        let (retry, _) = commit_switch(&s, allowed, "claude", "codex", NOW).unwrap();
+        let (retry, _) = commit_switch(&s, allowed, &held, "codex", NOW).unwrap();
         drop(s);
         assert_eq!(
             (retry.agent.as_str(), retry.prompt.as_str()),
@@ -525,6 +556,63 @@ mod tests {
         let n = api.turn_next_get(allowed).unwrap();
         assert_eq!((n.resume_at, n.agent.as_deref()), (None, Some("codex")));
         assert_eq!(failover_notes(&api, allowed), 1);
+    }
+
+    /// A switch acts on the limit the person saw. A newer turn of theirs that hit the same provider's limit while the
+    /// switch was being checked is a different hold: the switch is refused and writes nothing. Control: the same switch
+    /// on the hold as it stands now goes through.
+    #[test]
+    fn a_switch_never_takes_a_newer_turn_that_hit_the_same_limit() {
+        let api = super::super::tests::test_api();
+        let t = limited(&api, true);
+        let first = seen(&api, t);
+        {
+            let s = api.store.lock().unwrap();
+            let ask = s.add_message(t, "user", "text", "now this").unwrap();
+            s.mark_own_prompt(t, ask).unwrap();
+            let e = sequence_core::AgentEvent::Error {
+                message: LIMIT.into(),
+            };
+            s.add_message(t, "agent", "error", &crate::json_to_string(&e).unwrap())
+                .unwrap();
+            s.set_status(t, "failed").unwrap();
+        }
+        let now = seen(&api, t);
+        assert_eq!(now.provider, first.provider, "the same provider's limit");
+        assert_ne!(now.row, first.row, "but another limit");
+
+        let s = api.store.lock().unwrap();
+        assert!(commit_switch(&s, t, &first, "codex", NOW).is_err());
+        drop(s);
+        let n = api.turn_next_get(t).unwrap();
+        assert_eq!(
+            (n.resume_at, n.agent),
+            (Some(1_893_456_000_000), None),
+            "nothing written"
+        );
+        assert_eq!(failover_notes(&api, t), 0);
+
+        let s = api.store.lock().unwrap();
+        let (retry, _) = commit_switch(&s, t, &now, "codex", NOW).unwrap();
+        assert_eq!(retry.prompt, "now this");
+    }
+
+    /// The switch leaves the thread working before the lock is let go, so a send that comes in before its turn starts
+    /// queues behind it instead of starting a turn of its own (one that would take the switch's checked account).
+    #[test]
+    fn a_committed_switch_leaves_the_thread_working_so_a_send_waits() {
+        let api = super::super::tests::test_api();
+        let t = limited(&api, true);
+        let held = seen(&api, t);
+        let s = api.store.lock().unwrap();
+        commit_switch(&s, t, &held, "codex", NOW).unwrap();
+        let status = s.thread(t).unwrap().unwrap().status;
+        assert!(
+            ThreadStatus::parse(&status).is_some_and(ThreadStatus::is_working),
+            "{status}"
+        );
+        drop(s);
+        assert_eq!(api.thread_limit_hold(t).unwrap(), None, "the card is gone");
     }
 
     /// A turn waiting in its pause names the provider it would move to when it paused. That pick is checked again before
