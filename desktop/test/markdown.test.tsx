@@ -67,3 +67,31 @@ test("a file chip opens its file in Files, and code with no project files stays 
   // Without a project's files every span is plain code.
   assert.doesNotMatch(renderToStaticMarkup(<Reply text={text} />), /fileRef/);
 });
+
+test("a unique extensionless or dot file name names its listed file too", () => {
+  const listed = [...files, "Dockerfile", "build/Makefile", ".gitignore", "web/.env"];
+  assert.deepEqual(resolveFileRef("Dockerfile", listed), { path: "Dockerfile" });
+  assert.deepEqual(resolveFileRef("Makefile", listed), { path: "build/Makefile" });
+  assert.deepEqual(resolveFileRef("build/Makefile", listed), { path: "build/Makefile" });
+  assert.deepEqual(resolveFileRef(".gitignore", listed), { path: ".gitignore" });
+  assert.deepEqual(resolveFileRef(".env:2", listed), { path: "web/.env", line: 2 });
+  assert.equal(resolveFileRef("Makefile", files), null);
+});
+
+test("a URI is never a file, even one the project happens to list", () => {
+  const listed = [...files, "file:src/app.ts", "mailto:app.ts", "app.ts", "x+y.z:w"];
+  for (const text of ["file:src/app.ts", "mailto:app.ts", "x+y.z:w", "app.ts:", "C:src/app.ts"])
+    assert.equal(resolveFileRef(text, listed), null, text);
+  // A line after a file name is not a scheme.
+  assert.deepEqual(resolveFileRef("app.ts:42", listed), { path: "app.ts", line: 42 });
+  assert.deepEqual(resolveFileRef("README.md:3:1", listed), { path: "README.md", line: 3 });
+});
+
+test("inline code inside a link stays plain code in the link", () => {
+  const project = { list: files, open: () => assert.fail("a link's code opens nothing in Files") };
+  const html = renderToStaticMarkup(
+    <ProjectFiles.Provider value={project}><Reply text={"See [`app.ts`](https://example.com) and `app.ts`."} /></ProjectFiles.Provider>,
+  );
+  assert.match(html, /<a href="https:\/\/example.com" title="https:\/\/example.com"><code>app.ts<\/code><\/a>/);
+  assert.equal(html.match(/fileRef/g)?.length, 1, "only the bare span is a chip");
+});

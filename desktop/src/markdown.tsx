@@ -5,8 +5,9 @@ import { Check, Copy } from "./icons";
 import { Follow, Pending, ProjectFiles, Visual, visualFence, type ProjectFileList } from "./message";
 import { reasons, titleOf } from "./inline_ui";
 import { resolveFileRef } from "./file_ref";
-// Code inside a fenced or indented block is code to read, never a file chip.
-const InBlock = createContext(false);
+// Code inside a fenced or indented block is code to read, and code inside a link belongs to the link: neither is a
+// file chip.
+const PlainCode = createContext(false);
 function Code({ children }: React.PropsWithChildren) {
   const ref = useRef<HTMLPreElement>(null);
   const [copied, set] = useState(false);
@@ -23,7 +24,7 @@ function Code({ children }: React.PropsWithChildren) {
         {copied ? <Check /> : <Copy />}
       </button>
       <pre ref={ref}>
-        <InBlock.Provider value>{children}</InBlock.Provider>
+        <PlainCode.Provider value>{children}</PlainCode.Provider>
       </pre>
     </div>
   );
@@ -40,7 +41,7 @@ function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }
         if (/^https?:\/\//i.test(href)) follow(href);
       }}
     >
-      {children}
+      <PlainCode.Provider value>{children}</PlainCode.Provider>
     </a>
   );
 }
@@ -55,9 +56,9 @@ export function FileCode({ text, files }: { text: string; files: ProjectFileList
   );
 }
 function InlineCode({ className, children }: React.PropsWithChildren<{ className?: string }>) {
-  const block = useContext(InBlock),
+  const plain = useContext(PlainCode),
     files = useContext(ProjectFiles);
-  if (block || !files || typeof children !== "string") return <code className={className}>{children}</code>;
+  if (plain || !files || typeof children !== "string") return <code className={className}>{children}</code>;
   return <FileCode text={children} files={files} />;
 }
 const plugins = [gfm],

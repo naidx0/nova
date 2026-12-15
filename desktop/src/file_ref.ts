@@ -16,21 +16,19 @@ function index(files: readonly string[]): Index {
   indexes.set(files, found);
   return found;
 }
-// `path`, `./path`, `path:12`, `path:12:4` or `path#L12`. The path stays inside the project: an absolute path, a home
-// path or any `..` is no hit. A bare file name, or the tail of a path, names the one listed file that ends with it;
-// when two do, it names neither.
+// `path`, `./path`, `path:12`, `path:12:4` or `path#L12`. The path stays inside the project: a URI (any scheme, a drive
+// letter among them), an absolute path, a home path or any `..` is no hit. A bare file name, or the tail of a path,
+// names the one listed file that ends with it; when two do, it names neither.
 export function resolveFileRef(text: string, files: readonly string[]): FileRef | null {
   const ref = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)?$/.exec(text.trim());
-  if (!ref || /\s/.test(ref[1])) return null;
+  if (!ref || /\s/.test(ref[1]) || /^[a-z][a-z\d+.-]*:(?!\d)/i.test(text.trim())) return null;
   const path = ref[1].replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
-  if (/^(?:\/|~|[a-z]:)/i.test(path) || path.split("/").some((part) => !part || part === "." || part === ".."))
-    return null;
+  if (/^[/~]/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) return null;
   const n = Number(ref[2] ?? ref[3]);
   const at = (hit: string): FileRef => (n > 0 ? { path: hit, line: n } : { path: hit });
   const { all, byName } = index(files);
   if (all.has(path)) return at(path);
   const name = path.slice(path.lastIndexOf("/") + 1);
-  if (!/.\.[\w-]+$/.test(name)) return null;
   const hits = (byName.get(name) || []).filter((f) => f.endsWith("/" + path));
   return hits.length === 1 ? at(hits[0]) : null;
 }

@@ -345,6 +345,30 @@ const access = {
   ],
 };
 
+test("the chat lists a thread's files only when it has a folder, and rereads them only when something could change them", () => {
+  const at = (o: Partial<Parameters<typeof app.fileListing>[0]>) =>
+    app.fileListing({ thread: "7", workspace: "/w", project: "/p", picking: false, changed: 0, ...o });
+  assert.ok(at({}), "a thread with a folder lists its files");
+  assert.equal(at({ workspace: "" }), null, "a folderless thread is never asked for files");
+  assert.equal(at({ workspace: "", picking: true }), null);
+  assert.ok(at({ thread: undefined, workspace: undefined, picking: true }), "Search or @ lists the project's files");
+  assert.equal(at({ thread: undefined, workspace: undefined }), null);
+  // The read key moves with the folder, a picker opening and the count of changed files, and with nothing else.
+  assert.equal(at({}), at({}));
+  for (const moved of [{ workspace: "/v" }, { picking: true }, { changed: 1 }, { thread: "8" }])
+    assert.notEqual(at(moved), at({}), JSON.stringify(moved));
+  // A reread that lists the same files keeps the first list, so the chips' index is built once.
+  const first = ["a.ts", "b.ts"];
+  assert.equal(app.steadyList(first, ["a.ts", "b.ts"]), first);
+  const next = ["a.ts", "c.ts"];
+  assert.equal(app.steadyList(first, next), next);
+  assert.equal(app.steadyList(undefined, next), next);
+  assert.equal(app.steadyList(first, undefined), undefined);
+  // The files read never follows the global revision, which ticks on every event of a live run.
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  assert.match(main, /useQuery<string\[\]>\(listing \? "files" : "", scope, listed\.current\.n\)/);
+});
+
 test("the permission mode sits beside effort's bolt in the picker, and opens the provider's modes there", () => {
   const head = renderToStaticMarkup(
     <app.PickHead level="High" model="Opus" mode={access.modes[1]} modes={false} showModes={none} list={none} />,
