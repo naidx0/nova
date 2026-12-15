@@ -102,6 +102,7 @@ jiff.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 # The folder a git-URL plugin clones into (src/receipt.rs); already in the tree.
 tempfile = "3"
+regex = "1"
 # The mailbox client (src/peers/mailbox_net.rs, deploy/mailbox): the list and drops over HTTPS with reqwest as
 # seq-http-bridge has it, pickup over a WebSocket with tokio-websockets as iroh-relay has it, certificates checked by
 # the platform verifier as reqwest does. All already in the tree, here and in native/.
@@ -152,3 +153,8 @@ seq-shell = { path = ".", features = ["testing"] }
 seq-peer = { path = "../seq-peer", features = ["insecure-relay-tls"] }
 # The two-process device-link proof (tests/two_computers.rs) runs iroh's own local relay server.
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "test-utils"] }
+
+[[example]]
+name = "connect_v2_e2e"
+required-features = ["peers"]
+test = true

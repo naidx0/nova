@@ -1977,3 +1977,89 @@ fn a_run_commits_and_merges_on_a_computer_with_no_git_identity() {
         "Test Person"
     );
 }
+
+#[test]
+fn brain_v2_head_is_provenance_and_bytes_decide_freshness() {
+    use sequence_core::memlayers::{CodeAnchor, Layer, MemOpts, Origin, Place, Who};
+    let tmp = Tmp::new("evidence");
+    let work = repo(&tmp);
+    let folder = work.to_str().unwrap();
+    let anchor = CodeAnchor::capture(folder, "README.md", None).unwrap();
+    assert_eq!(anchor.commit, out(&work, &["rev-parse", "HEAD"]));
+    let s = Store::memory_db().unwrap();
+    let opts = MemOpts {
+        origin: Origin {
+            anchor: Some(anchor),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let place = Place {
+        project: Some(folder.into()),
+        ..Default::default()
+    };
+    let e = s
+        .mem_remember(
+            &Who::Person("me".into()),
+            &place,
+            Layer::Project,
+            "Build instructions",
+            &opts,
+        )
+        .unwrap();
+    out(&work, &["commit", "--allow-empty", "-qm", "unrelated"]);
+    assert!(!e.needs_recheck());
+    std::fs::write(work.join("README.md"), "changed").unwrap();
+    assert!(e.needs_recheck());
+}
+
+#[test]
+fn warm_seed_is_bound_to_revision_and_bytes_and_never_overwrites() {
+    let t = Tmp::new("warm");
+    let work = repo(&t);
+    let data = data(&t);
+    std::fs::write(work.join(".gitignore"), "/.nova-cache/\n").unwrap();
+    out(&work, &["add", ".gitignore"]);
+    out(&work, &["commit", "-qm", "ignore cache"]);
+    let src = t.0.join("libfixture.rlib");
+    std::fs::write(&src, "original").unwrap();
+    let rev = out(&work, &["rev-parse", "HEAD"]);
+    let seed = worktree::WarmSeed::capture(&src, &rev).unwrap();
+    let (wt, hit) = worktree::create_warm(&data, &work, "first", &rev, &seed).unwrap();
+    let dest = wt.path.join(".nova-cache/libfixture.rlib");
+    if hit {
+        std::fs::write(&dest, "changed").unwrap();
+        assert_eq!(std::fs::read_to_string(&src).unwrap(), "original");
+        assert!(
+            !worktree::create_warm(&data, &work, "first", &rev, &seed)
+                .unwrap()
+                .1
+        );
+        assert_eq!(std::fs::read_to_string(dest).unwrap(), "changed");
+    }
+    out(&work, &["commit", "--allow-empty", "-qm", "next"]);
+    assert!(
+        !worktree::create_warm(&data, &work, "other", "HEAD", &seed)
+            .unwrap()
+            .1
+    );
+    std::fs::write(&src, "tampered").unwrap();
+    let (cold, hit) = worktree::create_warm(&data, &work, "cold", &rev, &seed).unwrap();
+    assert!(!hit && !cold.path.join(".nova-cache").exists());
+    main_clean(&work);
+}
+
+#[test]
+fn remote_preparation_only_checks_out_the_requested_commit() {
+    let t = Tmp::new("remote");
+    let work = repo(&t);
+    let data = data(&t);
+    let rev = out(&work, &["rev-parse", "HEAD"]);
+    let wt = worktree::prepare_remote(&data, &work, "remote", &rev).unwrap();
+    assert!(!wt.path.join(".sequence").exists());
+    assert!(worktree::verify_revision(&wt, &rev));
+    assert!(!worktree::verify_revision(&wt, &"0".repeat(40)));
+    std::fs::write(wt.path.join("README.md"), "edits").unwrap();
+    assert!(!worktree::verify_revision(&wt, &rev));
+    main_clean(&work);
+}

@@ -15,6 +15,8 @@ use seq_peer::transport::{LinkStatus, PeerAddr, Transport, Wake};
 pub struct IrohNet {
     node: IrohNode,
     relays_on: bool,
+    #[cfg(feature = "testing")]
+    pub local_pair: Option<LocalPair>,
 }
 
 /// The endpoint's options for the machine `key` from the person's settings: the most private that still works unless
@@ -80,6 +82,8 @@ impl IrohNet {
         Ok(IrohNet {
             node: IrohNode::start(id, o)?,
             relays_on,
+            #[cfg(feature = "testing")]
+            local_pair: None,
         })
     }
 
@@ -99,7 +103,34 @@ impl IrohNet {
     }
 }
 
-struct Open(CodeHandle);
+/// Without a relay the example must convey the code endpoint's ephemeral port directly.
+#[cfg(feature = "testing")]
+#[derive(Clone, Default)]
+pub struct LocalPair {
+    pub port: Option<u16>,
+    open: std::sync::Arc<std::sync::OnceLock<std::sync::Weak<CodeHandle>>>,
+}
+
+#[cfg(feature = "testing")]
+impl LocalPair {
+    pub fn bound_port(&self) -> R<Option<u16>> {
+        let Some(handle) = self.open.get().and_then(|h| h.upgrade()) else {
+            return Ok(None);
+        };
+        let Some(addr) = handle.addr() else {
+            return Ok(None);
+        };
+        addr?
+            .direct
+            .iter()
+            .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
+            .find(|a| a.ip().is_loopback())
+            .map(|a| Some(a.port()))
+            .ok_or_else(|| "No loopback address".into())
+    }
+}
+
+struct Open(std::sync::Arc<CodeHandle>);
 impl CodeOpen for Open {
     fn rendezvous(&self) -> KeyId {
         self.0.rendezvous()
@@ -161,7 +192,12 @@ impl Net for IrohNet {
         self.node.restrict(name, keys)
     }
     fn open_code(&self, code: &Code) -> Box<dyn CodeOpen> {
-        Box::new(Open(self.node.open_code(code)))
+        let handle = std::sync::Arc::new(self.node.open_code(code));
+        #[cfg(feature = "testing")]
+        if let Some(pair) = &self.local_pair {
+            let _ = pair.open.set(std::sync::Arc::downgrade(&handle));
+        }
+        Box::new(Open(handle))
     }
     fn next_redeem(&self) -> Option<RedeemCall> {
         let call = self.node.next_redeem()?;
@@ -179,6 +215,13 @@ impl Net for IrohNet {
         hint: Option<PeerAddr>,
         step: &RedeemStep,
     ) -> Box<dyn RedeemPoll> {
+        #[cfg(feature = "testing")]
+        let hint = hint.or_else(|| {
+            self.local_pair.as_ref()?.port.map(|port| PeerAddr {
+                relay: None,
+                direct: vec![format!("127.0.0.1:{port}")],
+            })
+        });
         Box::new(Asking(self.node.redeem(code, hint, step)))
     }
     fn relay_list(&self) -> Vec<seq_peer::transport::RelayHealth> {

@@ -53,6 +53,7 @@ pub mod naming;
 pub mod new_project;
 pub mod node;
 pub mod oauth;
+pub mod parallax;
 pub mod peers;
 #[cfg(test)]
 mod pilot_morning_tests;
@@ -87,6 +88,7 @@ pub mod workspaces;
 
 /// Whether this build trusts a run's own relay root (seq-peer's `local-relay-ca`, debug builds only).
 pub use seq_peer::LOCAL_RELAY_CA;
+pub use sequence_core::witness;
 pub use turn::*;
 pub use v2_bridge::{
     V2PrSummary, V2ProcessRow, V2PromptRequest, V2RelayStatus, V2RelayTrace, V2SubagentRow,

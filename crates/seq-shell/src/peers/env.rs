@@ -304,6 +304,15 @@ impl crate::Api {
         if command.starts_with("connect.") {
             return Err("Use Connect for this action".into());
         }
+        if command == "capabilities" {
+            let mut card = self.device_capabilities(key)?;
+            if matches!(args["client"].as_str(), Some("phone" | "web" | "tablet"))
+                && card.online_state == "online"
+            {
+                card.transport_rung = seq_peer::env::TransportRung::Relay;
+            }
+            return Ok(json!(card));
+        }
         let host = KeyId::from_hex(key).ok_or(NOT_A_COMPUTER)?;
         let env = (self.peers().ok())
             .and_then(|p| p.env().cloned())
@@ -336,6 +345,29 @@ impl Serve for Answering<'_> {
                 .connect
                 .answer(self.store, self.peers, from, method, args)
                 .map_err(|why| Refusal::new("connect", why));
+        }
+        if matches!(method, "capabilities" | "job_review" | "job_events") {
+            return self
+                .peers
+                .with_quiet(|m| {
+                    if method == "capabilities" {
+                        let thin =
+                            matches!(args["client"].as_str(), Some("phone" | "web" | "tablet"));
+                        return Ok(json!(m.capabilities(from, thin)));
+                    }
+                    let id = args["id"].as_str().ok_or("Missing job id")?;
+                    m.job_party(id, from)?;
+                    if method == "job_review" {
+                        return Ok(json!(m.job_review(id)?));
+                    }
+                    let after = args["after"]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or("Missing cursor")?;
+                    let events = m.job_events(id, after)?;
+                    Ok(json!({"events":events,"cursor":after+events.len()}))
+                })
+                .map_err(|e| Refusal::new("invalid", e));
         }
         if let Some(done) = super::host::answer(self.peers, method, args) {
             return done;

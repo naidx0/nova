@@ -1120,3 +1120,44 @@ async fn a_failover_opens_only_on_the_account_it_was_checked_on() {
     assert!(fo::Host::open(&unknown, "codex", &codex).await.is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn brain_v2_switch_reads_evidence_after_the_turn_started() {
+    let dir = scratch("switch-evidence");
+    let app = live_app(&dir, vec![]);
+    let live = app.live;
+    let t = thread_of(&live, "claude");
+    let add = |role, kind, text| {
+        live.store
+            .lock()
+            .unwrap()
+            .add_message(t, role, kind, text)
+            .unwrap()
+    };
+    add("user", "text", "fix build");
+    let switch = live.turn_failover(t, vec![], None, "fix build".into());
+    add("user", "text", "only the library");
+    add(
+        "agent",
+        "step",
+        r#"{"type":"step","kind":"edit","label":"Edited","target":"src/lib.rs","status":"done"}"#,
+    );
+    add(
+        "agent",
+        "step",
+        r#"{"type":"step","kind":"term","label":"Ran","target":"cargo test","status":"done","exit_code":1}"#,
+    );
+    let packet = (switch.handoff)("claude", "partial reply");
+    for needle in [
+        "fix build",
+        "only the library",
+        "partial reply",
+        "src/lib.rs",
+        "cargo test (exit 1)",
+        "check failed",
+    ] {
+        assert!(packet.contains(needle), "{packet}");
+    }
+    live.close_sessions();
+    let _ = std::fs::remove_dir_all(dir);
+}

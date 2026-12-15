@@ -23,6 +23,7 @@ pub fn source_label(o: &Origin) -> String {
 pub struct Note {
     #[serde(flatten)]
     pub entry: MemEntry,
+    pub stale: bool,
     pub source_label: String,
     /// The Pilot that wrote it; `None` for a person's.
     pub pilot: Option<String>,
@@ -113,7 +114,34 @@ pub struct Timeline {
     pub next: Option<i64>,
 }
 
+#[derive(Debug, Default, Serialize)]
+pub struct MemoryRecheck {
+    pub checked: usize,
+    pub stale: usize,
+}
+
 impl Store {
+    /// Count visible live anchors without the page limit or loading card metadata.
+    pub fn memory_recheck(&self, by: &str, project_dir: &str) -> Result<MemoryRecheck, String> {
+        let key = crate::matememory::project_scope(Some(project_dir)).ok_or("Missing project")?;
+        let mut query = self
+            .conn
+            .prepare(&format!(
+                "SELECT {COLS} FROM mem_entries WHERE layer='project' AND layer_key=?1
+             AND deleted_at IS NULL AND superseded_by IS NULL"
+            ))
+            .map_err(db)?;
+        let mut counts = MemoryRecheck::default();
+        for entry in query.query_map([key], row).map_err(db)? {
+            let entry = entry.map_err(db)?;
+            if entry.origin.anchor.is_some() && self.page_shows(by, &entry) {
+                counts.checked += 1;
+                counts.stale += usize::from(entry.needs_recheck());
+            }
+        }
+        Ok(counts)
+    }
+
     /// Whether the Memory page of person `by` shows `e`.
     pub(crate) fn page_shows(&self, by: &str, e: &MemEntry) -> bool {
         match (&e.owner, e.layer, &e.home) {

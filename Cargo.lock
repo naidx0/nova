@@ -5169,6 +5169,7 @@ dependencies = [
  "libc",
  "notify",
  "objc2",
+ "regex",
  "reqwest",
  "rmcp",
  "rusqlite",

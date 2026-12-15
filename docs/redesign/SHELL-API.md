@@ -75,7 +75,9 @@ state (`api.x(..)`), an associated function needs none (`Api::x(..)`).
 | Settings, Agents (#1238) | `agent_add_local` (adds any ACP agent on this computer: name, full path of its program, its argv; saved in `agents.json`, refused in words when the program cannot run or the name is taken) | associated |
 | Settings, Agents (T69, T71) | `agent_custom_command` (runs the words on the agent's CLI; its output for the card) | method, async |
 | Canvas, artifacts | `list_artifacts`, `artifact_content` | method, async |
-| Memory | `recall_memory`, `memory_remember`, `memory_forget`, `memory_pin`, `memory_restore`, `memory_recalled` | method |
+| Memory | `recall_memory`, `memory_remember`, `memory_forget`, `memory_pin`, `memory_restore`, `memory_recalled`, `memory_recheck`, `idle_compact_status` | method |
+| Parallax | `parallax_investigate`, `parallax_investigate_git`, `parallax_replay` | associated |
+| Witness | `witness_distinguish`, `witness_choose`, `witness_verify` | associated |
 | Memory | `memory_scan_secrets` | associated |
 | Settings, Import, From Gmail | `gmail_import_source` (the connector whose server has Gmail's `search_threads` and `get_thread`, or none), `gmail_import_labels` (its label names, no mail read), `gmail_import_count` (pick: how many mails match from thread ids only; the count is the person's yes), `gmail_import_run` (pick: refused unless the same pick was counted in the last 30 minutes; each mail one unverified note from Gmail, then one Requests row; docs/CORE-API.md, Gmail into memory) | method; labels, count and run async |
 | Automations | `automation_runs`, `automation_run_now`, `automation_repos` | method |

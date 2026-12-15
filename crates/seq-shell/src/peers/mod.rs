@@ -13,6 +13,7 @@ pub mod github_friend;
 pub mod github_link;
 pub mod host;
 mod host_move;
+mod jobs;
 pub mod keyfile;
 mod leave;
 pub mod machine;

@@ -198,6 +198,7 @@ impl Store {
                 .ok()
                 .flatten();
             Origin {
+                anchor: None,
                 kind: "chat".into(),
                 reference: c.to_string(),
                 label: title.map(|t| format!("# {t}")).unwrap_or_default(),

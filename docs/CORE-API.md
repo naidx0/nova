@@ -261,6 +261,20 @@ Per-project setting "Fail over to another agent", **default off**, stored in the
 
 ## Context handoff (`sequence_core::context_handoff`)
 
+A local chat that hits a limit rebuilds its handoff from the thread at the switch. It includes requests and corrections,
+plans, completed edits, commands with observed exits, document proof verdicts and the interrupted reply. A missing exit,
+an unfinished edit or a failed check carries `needs_recheck`. The replacement gets the run log location for details.
+The switch checks the original memory again and withholds facts whose code changed during the turn.
+
+After a local chat settles, the app can prepare the next fresh session's history on a background connection. The
+threshold is `SEQUENCE_IDLE_COMPACT_PERCENT` (1 to 100, default 75). It uses the reported context meter, falling back
+to message bytes divided by four and the provider window. The local `idle_briefs` cache is keyed by thread, last message
+and budget. Changes to messages invalidate the brief. Recall still runs against the current checkout at send time.
+The read-only shell method `Api::idle_compact_status(thread_id)` returns `{ ready, context_percent, threshold_percent }`.
+Readiness requires a current brief for the worker's 24,000 budget. Context is the whole percent used, capped at 100.
+An unknown thread returns an error.
+
+
 A thread's next turn runs on a seat: an agent under one account home (the driver plus the account its native sessions
 live in). When that seat cannot resume the session that holds the thread's context, the turns it has not seen go to it
 first, as earlier context, built by plain code from the store (no model call; the same thread gives the same text).
@@ -4553,6 +4567,19 @@ never `user` or `feedback`, never replaces a trusted fact and never forgets one.
 exchange with no line from a person is not read; an exchange is read once. A Pilot the person turned off for writing
 on a side adds no fact there. Emits `memory://changed` `{ facts: <thread id> }` when a fact changed.
 
+Facts reconcile names and near matches within their destination layer. A project fact can share a topic with a
+personal preference. For a source path in both the fact and its cited exchange, the harness can add
+`origin.anchor: { repo, commit, path, content_hash, symbol? }` to a project entry. Older origins omit it. The repo is
+the checkout folder locally and its portable project key in sync. The commit records HEAD when available (empty
+otherwise). The SHA-256 of the relative file decides freshness, so unrelated commits do not invalidate a fact and
+uncommitted edits do. Missing, unreadable or changed evidence excludes the entry from recall and makes the layered
+reader report a skip with `stale: true` and `reason: "needs_recheck"`. A dream can soft-delete an unpinned stale
+fact with that reason. Undo restores the original entry and anchor. Recall still checks it.
+
+Every `Note` carries `stale`, the result of checking its code evidence at read time (false without an anchor).
+The shell method `Api::memory_recheck(project_dir)` returns `{ checked, stale }` counts for all visible live anchored
+notes in that project, independent of page limits. It does not change any notes.
+
 A note (`Note`): the layered entry `{ id, uid, owner, layer, key, home, text, kind, source, topic, aliases, origin,
 pinned, uses, version, created_at, updated_at, valid_until, deleted_at, superseded_by, reviewed, local_only }` plus
 `source_label` ("# nova-pricing", "DM", "Pricing v2 doc"), `pilot` (the Pilot that owns it, or null), `scope`
@@ -4766,6 +4793,69 @@ The one window for a watched run is the source's. Claude's reader holds text for
 than its window: an event that comes a window or more after its last batch goes at once, and a faster one waits until a
 window after that batch. So a watcher on a direct link is at most one window behind, Claude's text or a CLI's per-token
 deltas alike, never the two windows added.
+
+## Linked worktree jobs (Connect v2)
+
+`Api::dispatch_job(target, job)` takes the target device key in hex and
+`{repo, revision, idempotency_key, expires_ms, check_argv?}`. Use the opaque repo ID advertised by the target, a full lowercase
+Git commit ID, 1 to 128 visible ASCII bytes for the key and a Unix millisecond deadline. The returned job ID scopes
+the key to the sending and receiving devices. Retrying identical input returns that ID. Reuse with different
+input fails. The worker prepares `seq/<first 40 characters of id>` in its own isolated worktree and checks the
+registration, HEAD and clean status. Only the locally chosen device work folder may be used, at a Git root.
+
+Omitting `check_argv` or sending `[]` requests Git verification alone. Otherwise send a program and literal
+arguments, for example `["git","diff","--check"]`. The array holds up to 16 strings of up to 256 UTF-8 bytes
+each, 3072 bytes total, without control characters. The program is a bare PATH name starting with an ASCII
+letter or digit and containing only ASCII letters, digits, dots, underscores, pluses and hyphens. Common shell
+names and Windows batch scripts are refused. The worker starts it directly after Git verification, in that
+checkout, with a 120 second timeout and a 64 KiB cap on each pipe. Only exit 0 within both limits passes.
+Checks run with the worker's OS privileges. Only link computers you trust to execute code. Keep secrets out
+of arguments because the signed request and both local job records contain them.
+
+The circle-only `jobs-v2` channel carries requests, cumulative receipts and acknowledgements. Each has a
+`nova-job-v2` domain followed by a zero byte, the recipient's 32 bytes, JSON `{id,job,body}` and the sender's
+64-byte Ed25519 signature over all preceding bytes. Body is `{"Request":{"cancel":false}}`, `{"Receipt":[...]}`
+or `{"Ack":[...]}`. A check result replaces the terminal receipt with `{"Checked":[[...],result]}`.
+The result is `{"exit":0}` (or the actual nonzero exit code), `"timed_out"`, `"output_limit"`, `"interrupted"`
+or `"start_failed"`. Only a matching successful result can complete a job with a check. Both copies derive
+the review from the durable outcome and program name, omitting arguments and process output.
+The same signed bytes can travel in a sealed mailbox drop when a link is down. Each side
+keeps pending work in peers.db. Offline delivery while both computers take turns sleeping requires configured
+mailboxes and their previously exchanged addresses. Otherwise the sender retries when running.
+
+States are `queued`, `dispatched`, `running`, `verifying`, then `completed`. The worker can instead report
+`blocked` for expiry, unavailable folder or interrupted execution, `cancelled` before claim, or `failed` for
+a preparation or check failure. `Api::cancel_job(id)` requests cancellation. The worker's durable claim wins a
+race with cancellation. Inspect an interrupted checkout before choosing another key.
+
+The shell answers these additional read methods over sealed env for linked devices. Only the original sender can
+read a worker's receipt. `Api::job_events(id, after)` and `Api::job_review(id)` also read the local copy offline.
+
+- `capabilities {client?}` returns `{device_id, os, installed_clis, shared_repos, online_state, transport_rung}`.
+  Client can be `web`, `phone` or `tablet` for a relay preference. Desktop defaults to the active LAN or direct
+  path, then relay. An absent path selects mailbox. The shell's `Api::device_capabilities(target)` refreshes
+  a connected peer's card. Offline it returns the last known OS, CLI names and repos, empty until first contact.
+- `job_events {id, after}` returns `{events, cursor}`. Start at zero. Persist the count after applying the
+  returned states. A cursor past the end fails. The local API returns just the states since that count.
+- `job_review {id}` returns `{what_changed, what_passed, needs_decision, next_action}` as two strings, a boolean
+  and a string. It contains no checkout path or process logs.
+
+### Two-machine Connect proof
+
+On each computer, build with `cargo build --locked -p seq-shell --features peers --example connect_v2_e2e`.
+Run the binary in `target/debug/examples` (`.exe` on Windows). Start the maker with a full commit ID present
+in the joiner's repository. Pass the printed pairing code privately to the joiner. Both ends approve
+automatically, so use only trusted computers. The optional check string splits on whitespace without shell
+expansion. Each run creates a fresh directory under `SEQUENCE_DEBUG_PROFILE` if set, otherwise under the
+system temporary directory. The joiner shares a temporary local clone borrowing the source's Git objects.
+
+```text
+connect_v2_e2e --role maker --relays public --revision <commit> --check "git diff --check"
+connect_v2_e2e --role joiner --relays public --code <code> --repo <git-dir>
+```
+
+Use `--relays off` on both ends for localhost. Its pairing code includes the ephemeral loopback port.
+Run `cargo test --locked -p seq-shell --features peers --example connect_v2_e2e` for the offline proof.
 
 ## Your computers as one place (`sequence_core::envapi`, `seq_peer::env`, `seq_shell::peers::env`)
 
@@ -5467,3 +5557,55 @@ use a string `thread` while shell operations take numeric `thread_id`.
   the id. Losing the authenticated socket or parent pipe closes all sessions. On Windows each shell runs in its own
   kill-on-close job: closing its session or ending the bridge ends everything it started, detached processes
   included. A shell that cannot be put in its job is ended and the open fails.
+
+## Parallax and Witness
+
+Run `cargo run --offline --locked -p seq-shell --example parallax` with this JSON on stdin after
+building dependencies. Use only trusted commands and non-secret inputs. Each run has an empty
+inherited environment and a fresh working directory, with the process user's ordinary OS access.
+The runner sets temporary directory variables and supplies the config map as JSON in
+`PARALLAX_CONFIG`. File names are relative UTF-8 paths and file contents are text.
+
+```json
+{"working":{"argv":["/bin/sh","-c","test -f asset"],"files":{"asset":"ok"}},"broken":{"argv":["/bin/sh","-c","test -f asset"]},"budget":32}
+```
+
+The adapter calls `seq_shell::Api::parallax_investigate(working, broken, budget)` or `parallax_replay(probe)`.
+For `parallax_investigate_git(repo, working_rev, broken_rev, check_argv, budget)`, send a request like this
+with an absolute path to the check executable.
+
+```json
+{"repo":".","working_rev":"HEAD^","broken_rev":"HEAD","check_argv":["/usr/bin/node","-e","process.exit(require('fs').existsSync('asset') ? 0 : 1)"],"budget":32}
+```
+
+Git resolves both commits before reading blobs. Each snapshot includes only changed UTF-8 text files without
+NUL bytes. The check must work without unchanged files or a Git checkout. Renames count as deletion and addition.
+Each Git call has a ten-second timeout and an 8 MiB output limit. Each snapshot holds up to 8 MiB of text.
+The same brief and probe work after the repository changes or goes away.
+
+Optional `env`, `config` and `files` are string maps. Each changed key, whole file or argv is one
+candidate. The adapter caps the budget at 512 launches, two at once, ten seconds and 64 KiB of
+output per command. Exit zero means pass. The JSON brief includes normalized captures, aligned
+line ranges, findings, the joint `cause`, a passing `repair` snapshot when confirmed, and a `probe`.
+Pass the probe alone to the same command to check the broken snapshot (exit 1) and replace its
+`spec` with the repaired snapshot to verify the fix (exit 0). The brief can contain inputs and output.
+
+A confirmed set reproduced both normalized outcomes twice in opposite directions. Reduction
+seeks a set where no single deletion still repairs the failure. It does not prove global minimality
+or uniqueness. A tested singleton with the same failing exit is an observed difference. Untested
+or unstable evidence remains inconclusive. Execution and input errors propagate to the caller.
+
+In Rust, `sequence_core::witness::distinguish` ranks a finite domain and returns the first
+minimum-rank disagreement. Call `choose` to store one expected result. The serialized probe
+contains `given`, `when`, `expect`, `preserve` (state keys) and `within_ms`. Replay with `verify`
+using the initial state and an implementation callback. The deadline checks elapsed time on return.
+
+The same adapter accepts these three Witness requests. The shell takes precomputed observations so scripts
+can use the contract without passing callbacks. Each case is `[rank, input, left, right]` with a nonnegative integer rank.
+
+- `Api::witness_distinguish(cases)` accepts `{"cases":[[0,0,false,false],[1,1,false,true]]}` and returns
+  `{"given":1,"left":false,"right":true}` or null when all agree.
+- `Api::witness_choose` accepts `{"witness":{"given":1,"left":false,"right":true},"choice":"right","when":"allowed","preserve":["role"],"within_ms":10}`.
+  Choose `left` or `right` to produce a probe.
+- `Api::witness_verify` accepts `{"probe":{"given":1,"when":"allowed","expect":true,"preserve":["role"],"within_ms":10},"out":true,"before":{"role":"editor"},"after":{"role":"editor"},"elapsed_ms":5}`.
+  It checks output equality, preserved state and the inclusive deadline. The adapter prints a boolean and exits 0 on success or 1 on failure.
