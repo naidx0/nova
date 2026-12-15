@@ -2719,6 +2719,7 @@ kbd {
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
   touch-action: none;
   cursor: pointer;
+  container-type: inline-size;
 }
 [data-theme="dark"] .effortTrack {
   --knob: var(--t1);
@@ -2735,8 +2736,9 @@ kbd {
 }
 /* Every moving part is a full-track layer slid by transform, so a drag or a landing never lays the track out again:
    the fill slides in under its clip (its right end always under the knob) while its colour and grain slide back the
-   same distance and stay put, so the fade is revealed from the track's start, and the knob's layer carries the
-   round knob drawn at its left. The fill's slides are whole pixels (rounded toward zero, so the two cancel exactly):
+   same distance and stay put, so the fade is revealed from the track's start. The knob's layer is one knob wide and
+   slides by the track's own width (100cqw, the content box, is the knob's whole run plus one dot), so nothing ever
+   sticks out past the track's ends: a focused stop never scrolls the picker sideways. The fill's slides are whole pixels (rounded toward zero, so the two cancel exactly):
    at rest its dots sit on the screen's pixels. */
 .effortTrack .fill {
   position: absolute;
@@ -2787,8 +2789,9 @@ kbd {
 }
 .effortTrack .knob {
   position: absolute;
-  inset: 0;
-  transform: translateX(calc((100% - 2 * var(--edge)) * var(--at)));
+  inset: 0 auto 0 0;
+  width: var(--knob-size);
+  transform: translateX(calc((100cqw - var(--dot)) * var(--at)));
   transition: transform var(--t-sheet) var(--settle);
   pointer-events: none;
 }
