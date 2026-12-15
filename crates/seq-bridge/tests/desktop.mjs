@@ -415,6 +415,7 @@ test("a new Pilot greets once, keeps its mark and supports a local folder overri
   assert.match(hello.body, /Finch/);
   assert.equal(existsSync(env.FAKE_PROMPT_LOG), false);
   assert.equal((await call("home")).pilots.find(p => p.id === id).mark.colour, 9);
+  await assert.rejects(call("pilot", { id, draft, project: env.HOME }), /own settings/);
   await call("pilot", { id, draft, project });
   assert.equal((await dm()).project, project);
   await call("pilot", { id, draft, project: null });
@@ -425,7 +426,7 @@ test("a new Pilot greets once, keeps its mark and supports a local folder overri
   assert.deepEqual(await messages(), [hello]);
 });
 
-test("first Pilot message without a project runs in the profile home with the full identity", async (t) => {
+test("first Pilot message without a project runs in a safe workspace with the full identity", async (t) => {
   const { call, env } = await session(t);
   const draft = { name: "Finch", agent: "claude", role: "Review changes.\n\nExplain each risk and always cite the affected file." };
   const { id } = await call("pilot", { draft });
@@ -434,7 +435,8 @@ test("first Pilot message without a project runs in the profile home with the fu
   for (let i = 0; i < 200 && !existsSync(env.FAKE_PROMPT_LOG); i++) await delay(25);
   const first = path => JSON.parse(readFileSync(path, "utf8").split("\n")[0]);
   const { cwd } = first(env.FAKE_SPAWN_LOG);
-  assert.equal(resolve(cwd), resolve(env.HOME));
+  // The home directory itself holds Nova settings and cannot be a run folder.
+  assert.equal(resolve(cwd), resolve(env.HOME, "Nova Workspace"));
   assert.ok(first(env.FAKE_PROMPT_LOG).text.includes(draft.role));
   assert.equal((await call("dm", { id })).project, null);
 });

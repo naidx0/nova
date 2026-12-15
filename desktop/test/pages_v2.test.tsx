@@ -432,6 +432,8 @@ test("a Pilot's details: one model and effort pill, no unexplained token meter",
   assert.match(html, /aria-label="Model and effort"/);
   assert.match(html, /Opus 5\.5/);
   assert.match(html, /class="meLevel">High</);
+  assert.match(html, /Project folder/);
+  assert.match(html, /Choose project folder/);
   assert.match(html, /This week <b>3 runs<\/b>/);
   assert.doesNotMatch(html, /tokens/i);
   assert.doesNotMatch(html, /aria-label="Pilot effort"/);
@@ -459,7 +461,7 @@ test("New Pilot is three short steps with a live card; Edit shows them all", () 
   assert.doesNotMatch(edit, /class="muted roleCount"/);
   const long = station({ edit: "Edit Pilot", pilot: { ...home.pilots[1], role: "a".repeat(1950) } });
   assert.match(long, /class="muted roleCount">1950 of 2000</);
-  assert.match(edit, /Working folder/);
+  assert.match(edit, /Project folder/);
   assert.doesNotMatch(edit, /aria-label="Runs on"/);
   assert.doesNotMatch(edit, /class="muted count"/);
 });
