@@ -656,7 +656,7 @@ test("the shimmer is one soft band of neutral ink gliding through the words over
   const shimmer = block(".shimmer");
   assert.match(shimmer, /--sweep: 2400ms/);
   assert.match(shimmer, /color: var\(--t1\)/, "held still, the words take the peak ink");
-  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    color: transparent;\n    background: linear-gradient\(110deg, var\(--t2\) 30%, var\(--t1\) 50%, var\(--t2\) 70%\) 0 0 \/ 300% 100%;\n    background-clip: text;/);
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    -webkit-text-fill-color: transparent;\n    background: linear-gradient\(110deg, var\(--t2\) 30%, var\(--t1\) 50%, var\(--t2\) 70%\) 0 0 \/ 300% 100%;\n    background-clip: text;/);
   assert.doesNotMatch(css, /\.glint|data-text/, "no copies of the words");
   assert.doesNotMatch(css, /\[data-motion="full"\] \.shimmer/, "low power keeps the band moving");
   const source = readFileSync(new URL("../src/icons.tsx", import.meta.url), "utf8");

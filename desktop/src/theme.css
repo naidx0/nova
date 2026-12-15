@@ -4848,53 +4848,21 @@ button.filehead .stats,
   padding: 8px 12px;
   pointer-events: none;
 }
-/* The one line happening now shimmers, and only it: a soft 72px band of the brightest ink glides across the words
-   left to right over 2.4s, from just before them to just past them (Shimmer in icons.tsx); low power steps it at
-   20 fps. Neutral greys only: --t2 at rest, --t1 at the band's peak, no hue. Only composited transforms move, so
-   nothing repaints. Held still (reduced motion) the words take the peak ink. */
+/* The one line happening now shimmers, and only it: a soft band of the brightest ink glides through the words left to
+   right over 2.4s, from just before them to just past them (Shimmer in icons.tsx); low power steps it at 20 fps.
+   The words are drawn once, in a gradient clipped to them three times their width: --t2 either side, --t1 at the
+   band's peak, no hue. The fill, not the colour, goes clear, so a line's own colour rule never hides the band. Held
+   still (reduced motion) the words take the peak ink. */
 .shimmer {
-  position: relative;
   display: inline-block;
-  overflow: clip;
   color: var(--t1);
   --sweep: 2400ms;
-  --band: 72px;
-}
-.glint {
-  display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .shimmer {
-    color: var(--t2);
-  }
-  .glint {
-    display: block;
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-  }
-  /* Each window is half the band, its weights at 0, 10.8, 25.2 and 36px: 0, .12, .55 and 1 on the way up, the
-     same back down on the second. */
-  .glint > i {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: calc(var(--band) / 2);
-    overflow: hidden;
-    mask-image: linear-gradient(90deg, transparent, rgb(0 0 0 / 0.12) 30%, rgb(0 0 0 / 0.55) 70%, rgb(0 0 0));
-  }
-  .glint > i + i {
-    mask-image: linear-gradient(90deg, rgb(0 0 0), rgb(0 0 0 / 0.55) 30%, rgb(0 0 0 / 0.12) 70%, transparent);
-  }
-  .glint > i::after {
-    content: attr(data-text);
-    position: absolute;
-    top: 0;
-    left: 0;
-    color: var(--t1);
-    font-style: normal;
-    white-space: nowrap;
+    -webkit-text-fill-color: transparent;
+    background: linear-gradient(110deg, var(--t2) 30%, var(--t1) 50%, var(--t2) 70%) 0 0 / 300% 100%;
+    background-clip: text;
   }
 }
 .paint0 {

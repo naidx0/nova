@@ -726,7 +726,8 @@ export function waitingOn(turn: Data[], agents: Data[]): Data[] {
   }
   return [];
 }
-// The calm line a turn shows while its subagents work: how many, the newest one, and a way to it or to stop them.
+// The line a turn shows while its subagents work, with the working ring and shimmering words: how many, the newest
+// one, and a way to it or to stop them.
 export function WaitingOn({ agents, details, stop }: {
   agents: Data[];
   details: (id: string) => void;
@@ -735,8 +736,8 @@ export function WaitingOn({ agents, details, stop }: {
   const newest = agents.at(-1)!;
   return (
     <div className="waitingOn" role="status">
-      <Ping />
-      <span className="verb">{"Waiting on " + agents.length + (agents.length === 1 ? " subagent" : " subagents")}</span>
+      <Ring />
+      <Shimmer className="verb" text={"Waiting on " + agents.length + (agents.length === 1 ? " subagent" : " subagents")} />
       {newest.model && <span className="model">{newest.model}</span>}
       <span className="what truncate" title={newest.title}>{newest.title || newest.model}</span>
       <button type="button" onClick={() => details(newest.id)}>Details</button>
