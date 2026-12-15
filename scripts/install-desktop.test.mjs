@@ -55,6 +55,35 @@ test("release.yml packs the zips the installers fetch, with checksums, and attac
   assert.ok(readFileSync(path.join(ROOT, "scripts/release.mjs"), "utf8").includes("export const archive = (triple) => `Nova-${triple}.zip`;"));
 });
 
+test("desktop/package.mjs signs the Mac bundle again once it has changed it, inner programs first", () => {
+  // Copying Electron.app, renaming its executable and adding seq-bridge and seqd broke Electron's signature, so macOS
+  // asked again and again whether to trust sequence and seq-bridge. Every change comes first, then the signature.
+  const pack = readFileSync(path.join(ROOT, "desktop", "package.mjs"), "utf8");
+  const at = (needle) => {
+    const i = pack.indexOf(needle);
+    assert.ok(i > 0, `package.mjs has ${needle}`);
+    return i;
+  };
+  const changed = Math.max(at('join(bin, "sequence" + suffix)'), at('join(bin, "seqd" + suffix)'), at('join(resources, "package.json")'));
+  const bridge = at('sign("--sign", "-", join(bin, "seq-bridge"))');
+  const seqd = at('sign("--sign", "-", join(bin, "seqd"))');
+  const bundle = at('sign("--deep", "--sign", "-", app)');
+  const verify = at('"codesign", ["--verify", "--deep", "--strict", app]');
+  assert.ok(changed < bridge && changed < seqd, "the inner programs are signed after the last change");
+  assert.ok(bridge < bundle && seqd < bundle, "then the bundle, which seals them");
+  assert.ok(bundle < verify, "and a bundle that does not verify fails the package");
+  assert.match(pack, /const sign = \(\.\.\.args\) => execFileSync\("codesign", \["--force", \.\.\.args\], \{ windowsHide: true \}\);/);
+  assert.match(pack, /if \(mac\) \{\n\s*const app = join\(stage, "Nova\.app"\);/, "only a Mac package signs");
+});
+
+test("install.sh clears the download's quarantine flag from the app it moved in", () => {
+  const sh = readFileSync(SH, "utf8");
+  const moved = sh.indexOf('mv "$new" "$PREFIX/$APP"');
+  const cleared = sh.indexOf('xattr -dr com.apple.quarantine "$PREFIX/$APP" 2>/dev/null || true');
+  assert.ok(moved > 0 && cleared > moved, "cleared after the move");
+  assert.ok(cleared < sh.indexOf('say "Installed $PREFIX/$APP"'), "before the install is reported");
+});
+
 // ---- install.sh -------------------------------------------------------------------------------------------------
 
 // Git Bash runs them too: its curl reads file:///C:/ URLs and its sh takes a Windows PATH.

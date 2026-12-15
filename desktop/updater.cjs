@@ -145,7 +145,8 @@ function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
       'i=0; while kill -0 "$1" 2>/dev/null; do i=$((i+1)); [ "$i" -gt "$4" ] && exit 1; sleep 0.2; done',
       'rm -rf "$3.old" || { open "$3"; exit 1; }',
       'mv "$3" "$3.old" || { open "$3"; exit 1; }',
-      'if mv "$2/Nova.app" "$3"; then rm -rf "$3.old"; open "$3"; exit 0; fi',
+      // A downloaded update keeps its quarantine flag: cleared, Gatekeeper does not ask about the app again.
+      'if mv "$2/Nova.app" "$3"; then xattr -dr com.apple.quarantine "$3" 2>/dev/null || true; rm -rf "$3.old"; open "$3"; exit 0; fi',
       'rm -rf "$3"; mv "$3.old" "$3" && open "$3"',
       "exit 1",
     ].join("\n");
