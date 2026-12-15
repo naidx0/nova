@@ -332,6 +332,7 @@ g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListen
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 const app = await import("../src/main");
 const bench = await import("../src/workbench");
+const { said } = await import("../src/api");
 const none = () => {};
 const access = {
   provider: "claude",
@@ -1004,13 +1005,12 @@ test("a channel row and a Pilot row both show their tile, their name and the new
     <app.Room face={<span className="chTile" />} name="general" last={last} quiet="No messages yet" open={false} />,
   );
   assert.match(channel, /class="chTile"/);
-  assert.match(channel, /<b class="truncate grow">general<\/b>/);
+  assert.match(channel, /<b>general<\/b>/);
   assert.match(channel, /Maya: hi how are you guys/);
-  assert.match(channel, />2m</, "when it was said");
+  assert.match(channel, /<time>2m<\/time>/, "when it was said");
   assert.match(channel, /class="dot"/, "an unread message shows the dot");
-  assert.match(channel, /data-unread="true"/);
   const quiet = renderToStaticMarkup(<app.Room face={null} name="general" quiet="No messages yet" open={false} />);
-  assert.match(quiet, /<small class="truncate">No messages yet<\/small>/, "an empty channel says so quietly");
+  assert.match(quiet, /<small>No messages yet<\/small>/, "an empty channel says so quietly");
   assert.doesNotMatch(quiet, /class="dot"/);
   const pilot = renderToStaticMarkup(
     <app.Room face={null} name="Ada" last={{ ...last, sender_name: "Ada", preview: "Shipped the fix." }} quiet="Reviewer" open />,
@@ -1020,7 +1020,7 @@ test("a channel row and a Pilot row both show their tile, their name and the new
   assert.match(renderToStaticMarkup(<app.Room face={null} name="Ada" quiet="Reviewer" open={false} />), />Reviewer</,
     "a Pilot with no messages shows its role");
   // The person's own line has no sender to repeat when the store has no name for it.
-  assert.equal(app.said({ ...last, sender_name: "" }), "hi how are you guys");
+  assert.equal(said({ ...last, sender_name: "" }), "hi how are you guys");
 });
 
 test("channels, Pilots and coding threads tell the person the same way when something moves out of sight", () => {
@@ -1034,27 +1034,27 @@ test("channels, Pilots and coding threads tell the person the same way when some
     pilots: [{ id: "ada", name: "Ada", role: "Reviewer", agent: "claude", last: room(9, pilotAt, pilotAt > 1 ? 1 : 0) }],
   }) as any;
   const was = home(1, 0, "Working");
-  assert.deepEqual(app.news(was, was), [], "nothing moved");
-  assert.deepEqual(app.news(was, home(5, 1, "Working")), [
+  assert.deepEqual(bench.news(was, was), [], "nothing moved");
+  assert.deepEqual(bench.news(was, home(5, 1, "Working")), [
     { title: "#general", note: "Maya: hi how are you guys", page: "Thread", thread: "7" },
   ]);
-  assert.deepEqual(app.news(was, home(5, 1, "Working"), "7"), [], "the channel being read says nothing");
-  assert.deepEqual(app.news(was, home(5, 0, "Working")), [], "a line already seen, or the person's own, is no news");
-  assert.deepEqual(app.news(was, home(1, 0, "Working", 5)), [
+  assert.deepEqual(bench.news(was, home(5, 1, "Working"), "7"), [], "the channel being read says nothing");
+  assert.deepEqual(bench.news(was, home(5, 0, "Working")), [], "a line already seen, or the person's own, is no news");
+  assert.deepEqual(bench.news(was, home(1, 0, "Working", 5)), [
     { title: "Ada", note: "Maya: hi how are you guys", page: "Pilots", thread: "9" },
   ]);
   const who = { "3": "Claude" };
-  assert.deepEqual(app.news(was, home(1, 0, "Done"), undefined, who), [
+  assert.deepEqual(bench.news(was, home(1, 0, "Done"), undefined, who), [
     { title: "Claude finished", note: "Fix login", page: "Thread", thread: "3" },
   ]);
-  assert.deepEqual(app.news(was, home(1, 0, "Failed")), [
+  assert.deepEqual(bench.news(was, home(1, 0, "Failed")), [
     { title: "Agent failed", note: "Fix login", page: "Thread", thread: "3" },
   ]);
-  assert.deepEqual(app.news(was, home(1, 0, "NeedsYou")), [
+  assert.deepEqual(bench.news(was, home(1, 0, "NeedsYou")), [
     { title: "Needs you", note: "Fix login", page: "Thread", thread: "3" },
   ]);
-  assert.deepEqual(app.news(was, home(1, 0, "Done"), "3"), [], "the open thread is being watched");
+  assert.deepEqual(bench.news(was, home(1, 0, "Done"), "3"), [], "the open thread is being watched");
   const done = home(1, 0, "Done");
-  assert.deepEqual(app.news(done, home(1, 0, "Done", 1, 9)).length, 1, "a finished thread that ran again says so again");
-  assert.deepEqual(app.news(done, done), [], "a thread that stays finished says it once");
+  assert.deepEqual(bench.news(done, home(1, 0, "Done", 1, 9)).length, 1, "a finished thread that ran again says so again");
+  assert.deepEqual(bench.news(done, done), [], "a thread that stays finished says it once");
 });

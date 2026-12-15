@@ -81,6 +81,7 @@ import {
   olderModels,
   modelLabels,
   visibleProviders,
+  said,
   type Home,
   type Last,
   type Data,
@@ -276,51 +277,22 @@ export function ago(at?: number, now = Date.now()) {
   const s = Math.max(0, (now - (at || now)) / 1000);
   return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
 }
-// A channel's or a Pilot's newest message as one line: "Maya: hi how are you guys".
-export const said = (l: Last) => (l.sender_name ? l.sender_name + ": " : "") + l.preview;
 // A channel's or a Pilot's sidebar row: its tile, its name with when it last moved and a dot while unread, and its
 // newest message (`quiet` when nothing has been said).
 export function Room({ face, name, last, quiet, open, ...rest }: {
   face: React.ReactNode; name: string; last?: Last | null; quiet: string; open: boolean;
 } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  const unread = !open && !!last?.unread;
   return (
-    <button className="wide pilotLink" aria-pressed={open} data-unread={unread} {...rest}>
+    <button className="wide pilotLink" aria-pressed={open} {...rest}>
       {face}
-      <span className="truncate grow">
-        <span className="roomHead">
-          <b className="truncate grow">{name}</b>
-          {last && <span className="num">{ago(last.timestamp)}</span>}
-          {unread && <i className="dot" />}
-        </span>
-        <small className="truncate">{last ? said(last) : quiet}</small>
+      <span className="room">
+        <b>{name}</b>
+        {last && <time>{ago(last.timestamp)}</time>}
+        {!open && !!last?.unread && <i className="dot" />}
+        <small>{last ? said(last) : quiet}</small>
       </span>
     </button>
   );
-}
-export type News = { title: string; note: string; page: string; thread: string };
-// What moved between two reads of home out of the person's sight (`open`: the thread in front of them), one toast
-// each: a coding thread that stopped to ask, finished or failed, and a channel or Pilot with a message not yet seen.
-export function news(was: Home, now: Home, open?: string, who: Record<string, string> = {}) {
-  const out: News[] = [];
-  for (const t of now.workbench.threads) {
-    const b = was.workbench.threads.find((r) => r.id === t.id);
-    const ask = t.status === "NeedsYou", end = t.status === "Done" || t.status === "Failed";
-    if (b && t.id !== open && (ask || end) && (b.status !== t.status || (end && t.last_at_ms! > b.last_at_ms!)))
-      out.push({
-        title: ask ? "Needs you" : (who[t.id] || "Agent") + (t.status === "Done" ? " finished" : " failed"),
-        note: t.title, page: "Thread", thread: t.id,
-      });
-  }
-  const rooms = (h: Home) => [
-    ...h.channels.map((c) => [`#${c.title}`, "Thread", c.id, c.last] as const),
-    ...h.pilots.map((p) => [p.name, "Pilots", p.id, p.last] as const),
-  ];
-  const before = new Map(rooms(was).map(([, , id, l]) => [id, l?.timestamp || 0]));
-  for (const [title, page, id, l] of rooms(now))
-    if (l?.unread && String(l.thread) !== open && l.timestamp > (before.get(id) ?? 0))
-      out.push({ title, note: said(l), page, thread: String(l.thread) });
-  return out;
 }
 // When a plan window resets: in 1h 20m within a day, else its weekday and time.
 const resets = (at: number, now = Date.now()) =>
@@ -1065,22 +1037,19 @@ function App() {
   );
   const current = home.workbench.threads.find((t) => t.id === thread);
   const branchName = current?.branch || head.data || "Working tree";
+  // The channel or Pilot in front of the person is read too: its messages are marked seen as they come.
+  const reading = [...home.channels, ...home.pilots].find((r) => r.last?.thread === +thread!)?.last;
   useEffect(() => {
-    const front = () => !document.hidden && document.hasFocus() && look(current);
+    const front = () => {
+      if (document.hidden || !document.hasFocus()) return;
+      look(current);
+      if (reading?.unread) void rpc("thread_mark_seen", { thread_id: reading.thread });
+    };
     front();
     window.addEventListener("focus", front);
     return () => window.removeEventListener("focus", front);
-  }, [current?.id, current?.status, (current as Data | undefined)?.last_at_ms]);
+  }, [current?.id, current?.status, current?.last_at_ms, reading?.unread]);
   const channel = channels.get("n" + thread);
-  // The channel or Pilot in front of the person is read: its messages are marked seen as they come.
-  const reading = [...home.channels, ...home.pilots].find((r) => String(r.last?.thread) === thread)?.last;
-  useEffect(() => {
-    const front = () => reading?.unread && !document.hidden && document.hasFocus() &&
-      void rpc("thread_mark_seen", { thread_id: reading.thread });
-    front();
-    window.addEventListener("focus", front);
-    return () => window.removeEventListener("focus", front);
-  }, [reading?.thread, reading?.unread, reading?.timestamp]);
   const changes = useQuery<Change[]>(
     current || panel?.tool === "Changes" ? "changes" : "",
     scope,
@@ -1241,14 +1210,8 @@ function App() {
   // it: a coding thread that asks, finishes or fails, and a channel or Pilot with a new message.
   const read = useRef<Home>(undefined);
   useEffect(() => {
-    const was = read.current;
-    if (!(read.current = snapshots.data) || !was) return;
-    for (const n of news(was, read.current, document.hasFocus() ? thread : undefined, speakers))
-      notify((toast) => toast(n.title, {
-        description: n.note,
-        duration: toastTime(n.title, n.note),
-        action: { label: "Open", onClick: () => now.current.go(n.page, n.thread) },
-      }));
+    const was = read.current, is = (read.current = snapshots.data), open = document.hasFocus() && thread;
+    if (is && was) void loadBench().then((b) => b.tell(was, is, open, speakers, now.current.go));
   }, [snapshots.data]);
 
   const [drafts] = useState(new Map<string, string>());

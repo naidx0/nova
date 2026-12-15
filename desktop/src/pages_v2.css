@@ -120,28 +120,39 @@ header .chTile {
   width: 30px;
   height: 30px;
 }
-.roomHead {
-  display: flex;
+.room {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
+  flex: 1;
+  min-width: 0;
 }
-.roomHead b {
+.room b,
+.room small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room b {
   font-weight: 500;
 }
-.roomHead .num {
-  flex: none;
+.room small {
+  grid-column: 1 / -1;
+}
+.room time {
   font-size: var(--f12);
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
   color: var(--t3);
 }
-.roomHead .dot {
-  flex: none;
+.room .dot {
   background: var(--sky);
 }
-:root .workspaceList [data-unread="true"] b {
+:root .workspaceList .pilotLink:has(.dot) b {
   font-weight: 600;
 }
-:root .workspaceList [data-unread="true"] small {
+:root .workspaceList .pilotLink:has(.dot) small {
   color: var(--t2);
 }
 

@@ -46,9 +46,11 @@ import {
   type Panel,
   type Change,
   type Data,
+  type Home,
+  said,
 } from "./api";
 import { Meter, Figure, contextPercent, PlanBreakdown } from "./quota";
-import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, type Span } from "./message";
+import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, type Span } from "./message";
 const DiffEditor = lazy(() => import("./editor"));
 function Editor(props: React.ComponentProps<typeof DiffEditor>) {
   return (
@@ -1044,4 +1046,38 @@ export function Overview({
       </div>
     </aside>
   );
+}
+export type News = { title: string; note: string; page: string; thread: string };
+// What moved between two reads of home out of the person's sight (`open`: the thread in front of them), one toast
+// each: a coding thread that stopped to ask, finished or failed, and a channel or Pilot with a message not yet seen.
+export function news(was: Home, now: Home, open?: string | false, who: Record<string, string> = {}) {
+  const out: News[] = [];
+  for (const t of now.workbench.threads) {
+    const b = was.workbench.threads.find((r) => r.id === t.id);
+    const ask = t.status === "NeedsYou", end = t.status === "Done" || t.status === "Failed";
+    if (b && t.id !== open && (ask || end) && (b.status !== t.status || (end && t.last_at_ms! > b.last_at_ms!)))
+      out.push({
+        title: ask ? "Needs you" : (who[t.id] || "Agent") + (t.status === "Done" ? " finished" : " failed"),
+        note: t.title, page: "Thread", thread: t.id,
+      });
+  }
+  const rooms = (h: Home) => [
+    ...h.channels.map((c) => [`#${c.title}`, "Thread", c.id, c.last] as const),
+    ...h.pilots.map((p) => [p.name, "Pilots", p.id, p.last] as const),
+  ];
+  const before = new Map(rooms(was).map(([, , id, l]) => [id, l?.timestamp || 0]));
+  for (const [title, page, id, l] of rooms(now))
+    if (l?.unread && String(l.thread) !== open && l.timestamp > (before.get(id) ?? 0))
+      out.push({ title, note: said(l), page, thread: String(l.thread) });
+  return out;
+}
+// Each move `news` finds as one toast, with Open going straight to it.
+export function tell(was: Home, now: Home, open: string | false | undefined, who: Record<string, string>,
+  go: (page: string, thread: string) => void) {
+  for (const n of news(was, now, open, who))
+    notify((toast) => toast(n.title, {
+      description: n.note,
+      duration: toastTime(n.title, n.note),
+      action: { label: "Open", onClick: () => go(n.page, n.thread) },
+    }));
 }

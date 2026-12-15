@@ -63,6 +63,8 @@ export function visibleProviders<P extends { id: string }>(providers: P[], hidde
 }
 // The newest message of a channel or a Pilot's DM, as `home` gives it.
 export type Last = { thread: number; sender_name: string; preview: string; timestamp: number; unread: number };
+// A channel's or a Pilot's newest message as one line: "Maya: hi how are you guys".
+export const said = (l: Last) => (l.sender_name ? l.sender_name + ": " : "") + l.preview;
 export type Pilot = {
   last?: Last | null;
   id: string;
