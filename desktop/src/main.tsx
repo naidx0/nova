@@ -83,6 +83,7 @@ import {
   modelLabels,
   visibleProviders,
   said,
+  label,
   type Home,
   type Last,
   type Data,
@@ -102,6 +103,11 @@ const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
 const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
 // The limit card loads with the pages, only when a usage limit holds the open thread.
 const ThreadLimit = lazy(loadPages);
+const Switches = lazy(() => import("./switches"));
+// Each agent's own mark: it loads with the pages, after the first paint.
+let Logo: typeof import("./connectors_logos").ProviderLogo | undefined;
+export const loadLogo = () => import("./connectors_logos").then((m) => (Logo = m.ProviderLogo));
+export const Glyph = ({ id }: { id?: string }) => (Logo && id ? <Logo id={id.split("@")[0]} className="glyph" /> : null);
 import {
   Message,
   Visual,
@@ -292,6 +298,31 @@ export function rowState(t: { status: string; last_at_ms?: number }, needs: bool
   const unseen = !open && (t.last_at_ms ?? 0) > seenAt;
   return unseen && (t.status === "Failed" || t.status === "Stopped" || t.status === "Done") ? t.status : "Idle";
 }
+// A turn waiting on its side threads is still running: Stop shows and Control counts it with the working ones.
+export const inTurn = (status?: string) => status === "Working" || status === "Waiting";
+// Where a model pick lands: an open thread keeps it for itself, New thread also makes it the app's default, and any
+// other composer (a task from a channel) uses it for its next send only.
+export const pickScope = (thread?: string, task?: boolean, newThread?: boolean) =>
+  thread && !task ? "thread" : newThread ? "default" : "draft";
+// What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
+// the app's default model for that agent when the seat names none. Never the app's pick for New thread.
+export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>
+  kept || (!seat?.agent || (!seat.model && fallback?.provider === seat.agent)
+    ? fallback
+    : { provider: seat.agent, model: seat.model, effort: seat.effort });
+// What a send that moves an open thread to another agent says first: a thread on another computer stays with its agent,
+// and a handoff hands the new agent the turns it missed. Nothing to say when the agent stays.
+export function switchNote(next: Data | undefined, from: string, to: string, computer?: string) {
+  if (from === to) return;
+  if (computer) return { block: true, text: computer + " runs this thread on " + label(from) + ". Pick " + label(from) + " to send." };
+  if (next?.next === "handoff")
+    return { text: "Sending moves this thread to " + label(to) + ". " + label(from) + "'s turns go with it as context." };
+}
+// The providers a chosen computer offers: all of them on this computer, or when it has not said.
+export const offered = <P extends { id: string }>(list: P[], there?: { id: string }[]) =>
+  there?.length ? list.filter((p) => there.some((o) => o.id === p.id)) : list;
+// Whose plan the gauges under an open thread show: the thread's own agent (`detail.limits`), else the chip's.
+export const planOf = (bars?: Data[], chip?: string) => bars?.[0]?.provider || chip;
 // How long ago a thread last moved, in one unit: now, 9m, 2h, 1d.
 export function ago(at?: number, now = Date.now()) {
   const s = Math.max(0, (now - (at || now)) / 1000);
@@ -950,6 +981,9 @@ function Transcript({
                   <Changed changes={edits.get(first.id)!} open={open} />
                 </Suspense>
               )}
+              <Suspense fallback={null}>
+                <Switches turn={turn} all={messages} />
+              </Suspense>
               {/* One keyed list: a visual keeps its frame when words arrive after it. */}
               {reply.flatMap((text, i) => [
                 ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
@@ -978,6 +1012,9 @@ function Transcript({
                   }}
                 />
               ))}
+              <Suspense fallback={null}>
+                <Switches turn={turn} all={messages} late />
+              </Suspense>
             </section>
           );
         })}
@@ -1020,7 +1057,7 @@ function App() {
   // of 232, 304 and 440px on a spring (theme.css, .split[data-snapping]); let go under 58px and it folds away.
   const [hosts] = useState(() => ({ side: host(), main: host(), center: host() }));
   const [, arrive] = useState(!!panes);
-  useEffect(() => void loadPanes().then(() => arrive(true)), []);
+  useEffect(() => void Promise.all([loadPanes(), loadLogo().catch(() => {})]).then(() => arrive(true)), []);
   const P = panes;
   const sidePanel = useRef<PanelImperativeHandle>(null);
   const split = useRef<HTMLDivElement>(null);
@@ -1174,7 +1211,19 @@ function App() {
   const models = useQuery("models", {}, config);
   const providers: Provider[] = models.data?.providers || [];
   const accounts: Data[] = models.data?.accounts || [];
-  const defaults = pick || models.data?.defaults.default;
+  const detail = useQuery(thread ? "detail" : "", { thread }, rev);
+  const seat: Data | undefined = detail.data?.detail.seat;
+  const [picks, keep] = useState<Record<string, Data>>({});
+  const lands = pickScope(thread, task, page === "New thread");
+  const defaults =
+    (lands === "thread" ? threadPick(seat, picks[thread!], models.data?.defaults.default) : pick) ||
+    models.data?.defaults.default;
+  // A pick the thread now runs on is the seat's from here: a later failover shows, and is not undone by the next send.
+  const forget = () => keep(({ [thread!]: _, ...rest }) => rest);
+  useEffect(() => {
+    const k = thread && picks[thread];
+    if (k && k.provider === seat?.agent && k.model === seat?.model) forget();
+  }, [seat?.agent, seat?.model, seat?.effort]);
   const provider =
     providers.find((p) => p.id === defaults?.provider) ||
     providers.find((p) => p.id === "claude") ||
@@ -1191,6 +1240,8 @@ function App() {
       .find((a) => a.provider === id)
       ?.accounts.find((a: Data) => a.is_default);
   const active = sub(provider?.id);
+  const [handing, warn] = useState<{ key: string; text: string }>();
+  const hand = thread + "/" + provider?.id + "/" + model?.id;
   const usage = useQuery("usage", {}, config);
   const fleet = useQuery("machines", {}, config);
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs", {}, rev + config);
@@ -1219,7 +1270,6 @@ function App() {
     scope,
     rev,
   );
-  const detail = useQuery(thread ? "detail" : "", { thread }, rev);
   const children: Data[] = detail.data?.detail.subagents || [];
   const child =
     panel?.tool === "Side thread"
@@ -1279,7 +1329,7 @@ function App() {
   const questions = home.pending.filter(
     (q) => String(q.item.thread_id) === thread,
   );
-  const running = current?.status === "Working" || !!streams[thread || ""];
+  const running = inTurn(current?.status) || !!streams[thread || ""];
   useEffect(() => {
     if (!running) setStopping(undefined);
   }, [running]);
@@ -1700,6 +1750,13 @@ function App() {
         report("Choose this computer to send local images.");
         return;
       }
+      if (lands === "thread" && coding && seat?.agent && seat.agent !== provider.id && handing?.key !== hand) {
+        const away = location && location !== "local" ? (current as Data)?.machine_name || "Another computer" : undefined;
+        const said = switchNote(away ? undefined : await rpc("handoff_preview", {
+          thread_id: +thread!, agent: provider.id, model: model.id, effort,
+        }), seat.agent, provider.id, away);
+        if (said) return said.block ? report(said.text) : warn({ key: hand, text: said.text });
+      }
       const prompt = await imagePrompt(text, pictures, window.nova.saveImage);
       if (task && pilot) {
         const id = await call<number>("start_pilot_task", {
@@ -1731,6 +1788,7 @@ function App() {
         permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
       });
       updatePictures(() => []);
+      warn(undefined);
       if (!thread || task) {
         setTask(false);
         setThread(tid);
@@ -1853,6 +1911,7 @@ function App() {
             </span>
             <span className="truncate rowTitle">{t.title}</span>
             <span className="rowMeta">
+              <Glyph id={t.agent} />
               <Monitor />
               <span className="truncate">
                 {t.machine_name || "This computer"}
@@ -1931,8 +1990,10 @@ function App() {
       m.recommended ||
       m.efforts[0] ||
       "";
-    choose({ provider: p.id, model: m.id, effort });
-    if (effort)
+    const next = { provider: p.id, model: m.id, effort };
+    if (lands === "thread") return keep((all) => ({ ...all, [thread!]: next }));
+    choose(next);
+    if (effort && lands === "default")
       call("default", { provider: p.id, model: m.id, effort }).then(() =>
         settings((n) => n + 1),
       );
@@ -1971,9 +2032,9 @@ function App() {
       if (id === navigation.current) report(reason(e));
     }
   }, [thread, coding]);
-  const plans = limits.filter((a) =>
-    a.provider === provider?.id && (!active?.id || a.account_id === active.id)
-  );
+  const planner = planOf(thread ? detail.data?.detail.limits : undefined, provider?.id);
+  const account = sub(planner)?.id;
+  const plans = limits.filter((a) => a.provider === planner && (!account || a.account_id === account));
   const overviewPanel = (beside || drawn) && (
     <Suspense fallback={null}>
     <Overview
@@ -2605,6 +2666,9 @@ function App() {
                           onClick={() => {
                             branch(false);
                             computer(m.key);
+                            // A model that computer does not offer moves to one it does, before the send can fail.
+                            const there = offered(providers, m.providers);
+                            if (there[0] && !there.includes(provider)) choose({ provider: there[0].id });
                             menu("");
                           }}
                         />
@@ -2613,7 +2677,8 @@ function App() {
                 )}
                 {popup === "Models" && (
                   <ModelPicker
-                    provider={provider} providers={visibleProviders(providers, prefs.hidden, provider.id)} model={model} effort={effort}
+                    provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id),
+                      lands === "thread" ? undefined : machines.find((m) => m.key === machine)?.providers)} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
                     close={() => {
@@ -2687,6 +2752,17 @@ function App() {
                       </button>
                     ))}
                   </div>
+                )}
+                {handing?.key === hand && (
+                  <section className="limitHold" role="status">
+                    <span className="limitHoldText">{handing.text}</span>
+                    <div className="limitHoldActions">
+                      <button type="button" onClick={() => { warn(undefined); forget(); }}>
+                        Keep {label(seat?.agent || "")}
+                      </button>
+                      <button type="button" className="primary" disabled={!canSend} onClick={send}>Send</button>
+                    </div>
+                  </section>
                 )}
                 {detail.data?.detail.limit && (
                   <Suspense fallback={null}>
@@ -2848,6 +2924,7 @@ function App() {
                           menu(popup ? "" : "Models");
                         }}
                       >
+                        <Glyph id={provider?.id} />
                         {modelName}{" "}
                         {effort && <span>{effortLabel(effort, model.efforts)}</span>}
                       </button>
@@ -2877,8 +2954,8 @@ function App() {
                   <Footer
                     covered={!!drawn && !!drawer}
                     expanded={popup === "Plan"}
-                    provider={provider?.id}
-                    account={active?.id}
+                    provider={planner}
+                    account={account}
                     limits={limits}
                     detail={thread ? detail.data?.detail : undefined}
                     open={() => menu(popup === "Plan" ? "" : "Plan")}
