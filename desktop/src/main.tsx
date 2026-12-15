@@ -2892,11 +2892,17 @@ function App() {
     </ConnectContext.Provider>
   );
 }
+// The size of a dither dot (theme.css --cell): a whole number of device pixels, about one CSS pixel, so the dots
+// stay crisp at 125% or 150% scaling.
+export const ditherCell = (dpr: number) => +(Math.max(1, Math.round(dpr)) / dpr).toFixed(4) + "px";
 // The platform the window draws its chrome for (theme.css :root[data-platform]): macOS keeps a strip for its lights.
 export const platformName = (p: string) => (p === "darwin" ? "macos" : p === "win32" ? "windows" : p);
 // The window mounts the app; a test that renders one of its parts has no document.
 if (typeof document !== "undefined") {
   document.documentElement.dataset.platform = platformName(window.nova.platform);
+  const cell = () => document.documentElement.style.setProperty("--cell", ditherCell(devicePixelRatio));
+  cell();
+  addEventListener("resize", cell);
   createRoot(document.getElementById("root")!).render(<App />);
   requestIdleCallback(() => void Promise.all([loadPages(), loadMarkdown(), loadBench(), loadToasts(), loadPalette(), loadScore()]), { timeout: 1500 });
 }

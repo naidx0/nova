@@ -119,20 +119,32 @@
   --chart-4: var(--u1);
   --chart-5: var(--mark-jade);
   --chart-6: var(--mark-cyan);
-  /* Effort's tones, low to Ultracode: calm slate, clear azure, warm ember, vivid violet, deep indigo. Each fill flows
-     across the track from a neighbouring hue (its -from) into its own; each follows the theme. */
-  --effort-low: var(--mark-slate);
-  --effort-low-from: color-mix(in oklch, var(--mark-slate), var(--mark-cyan) 35%);
-  --effort-medium: var(--mark-azure);
-  --effort-medium-from: var(--mark-cyan);
-  --effort-high: var(--mark-ember);
-  --effort-high-from: var(--mark-amber);
-  --effort-max: var(--mark-violet);
-  --effort-max-from: var(--mark-rose);
-  --effort-ultra: var(--mark-indigo);
-  /* An ordered-dither tile (Bayer, two dots in sixteen) as a mask for grain: a 1px corner, twice, offset by half a
-     4px tile (.effortTrack .fill > i::after sets the size and offsets). */
-  --dither: conic-gradient(at 1px 1px, transparent 75%, black 0), conic-gradient(at 1px 1px, transparent 75%, black 0);
+  /* Effort's one fade, the same at every level: rose into violet into indigo across the track, each following the
+     theme. */
+  --effort-start: var(--mark-rose);
+  --effort-mid: var(--mark-violet);
+  --effort-end: var(--mark-indigo);
+  /* Ordered dithering: a dot (--cell, a whole number of device pixels, main.tsx ditherCell) and the 4x4 Bayer
+     matrix of thresholds, one layer a cell, each grey the matrix's value over 32, placed at its cell of the tile. */
+  --cell: 1px;
+  --tile: calc(4 * var(--cell));
+  --bayer: conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(0 0 0) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(64 64 64) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(16 16 16) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(80 80 80) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(96 96 96) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(32 32 32) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(112 112 112) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(48 48 48) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(24 24 24) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(88 88 88) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(8 8 8) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(72 72 72) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(120 120 120) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(56 56 56) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(104 104 104) 0),
+    conic-gradient(at var(--cell) var(--cell), transparent 75%, rgb(40 40 40) 0);
+  --bayer-at: calc(0 * var(--cell)) calc(0 * var(--cell)), calc(1 * var(--cell)) calc(0 * var(--cell)), calc(2 * var(--cell)) calc(0 * var(--cell)), calc(3 * var(--cell)) calc(0 * var(--cell)), calc(0 * var(--cell)) calc(1 * var(--cell)), calc(1 * var(--cell)) calc(1 * var(--cell)), calc(2 * var(--cell)) calc(1 * var(--cell)), calc(3 * var(--cell)) calc(1 * var(--cell)), calc(0 * var(--cell)) calc(2 * var(--cell)), calc(1 * var(--cell)) calc(2 * var(--cell)), calc(2 * var(--cell)) calc(2 * var(--cell)), calc(3 * var(--cell)) calc(2 * var(--cell)), calc(0 * var(--cell)) calc(3 * var(--cell)), calc(1 * var(--cell)) calc(3 * var(--cell)), calc(2 * var(--cell)) calc(3 * var(--cell)), calc(3 * var(--cell)) calc(3 * var(--cell));
   /* The strip macOS keeps for its traffic lights above the rail (main.cjs trafficLightPosition centres them in it). */
   --mac-bar: 48px;
   color-scheme: light;
@@ -2711,8 +2723,6 @@ kbd {
   --knob: var(--bg);
   --knob-ring: rgba(0, 0, 0, 0.1);
   --knob-shadow: 0 0 0 0.5px var(--knob-ring), 0 1px 2px rgba(0, 0, 0, 0.14), 0 4px 12px rgba(0, 0, 0, 0.16);
-  --fill: var(--effort-medium);
-  --fill-from: var(--effort-medium-from);
   --grain: 0;
   --at: calc(var(--i) / (var(--n) - 1));
   position: relative;
@@ -2727,7 +2737,6 @@ kbd {
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
   touch-action: none;
   cursor: pointer;
-  transition: --fill var(--t-panel) var(--easeout), --fill-from var(--t-panel) var(--easeout);
 }
 [data-theme="dark"] .effortTrack {
   --knob: var(--t1);
@@ -2742,47 +2751,29 @@ kbd {
   position: absolute;
   inset: -8px 0;
 }
-/* Each level's tone, its two colours registered so a change of level cross-fades, and a grain that thickens with
-   effort. */
-@property --fill {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
-@property --fill-from {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
+/* Each level thickens the grain: --grain is the wave crest's field, and a crest's dots cover d = g / (1 - g) of it
+   (screen of the field and the Bayer threshold, cut at one half), so Low's crests are a third full and Ultracode's
+   solid. */
 .effortTrack[data-tone="low"] {
-  --fill-from: var(--effort-low-from);
-  --fill: var(--effort-low);
-  --grain: 0.16;
+  --grain: 0.25;
 }
 .effortTrack[data-tone="medium"] {
-  --fill-from: var(--effort-medium-from);
-  --fill: var(--effort-medium);
-  --grain: 0.26;
+  --grain: 0.32;
 }
 .effortTrack[data-tone="high"] {
-  --fill-from: var(--effort-high-from);
-  --fill: var(--effort-high);
   --grain: 0.38;
 }
 .effortTrack[data-tone="max"] {
-  --fill-from: var(--effort-max-from);
-  --fill: var(--effort-max);
-  --grain: 0.5;
+  --grain: 0.44;
 }
 .effortTrack[data-tone="ultra"] {
-  --fill-from: var(--effort-max-from);
-  --fill: var(--effort-ultra);
-  --grain: 0.64;
+  --grain: 0.5;
 }
 /* Every moving part is a full-track layer slid by transform, so a drag or a landing never lays the track out again:
    the fill slides in under its clip (its right end always under the knob) while its colour and grain slide back the
-   same distance and stay put, so the gradient is revealed from the track's start, and the knob's layer carries the
-   round knob drawn at its left. */
+   same distance and stay put, so the fade is revealed from the track's start, and the knob's layer carries the
+   round knob drawn at its left. The fill's slides are whole pixels (rounded toward zero, so the two cancel exactly):
+   at rest its dots sit on the screen's pixels. */
 .effortTrack .fill {
   position: absolute;
   inset: 0;
@@ -2795,19 +2786,20 @@ kbd {
   inset: 0;
   border-radius: inherit;
   overflow: hidden;
-  transform: translateX(calc((100% - 2 * var(--edge)) * (var(--at) - 1)));
+  transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (var(--at) - 1)), 1px));
   transition: transform var(--t-sheet) var(--settle);
 }
 .effortTrack .fill > i::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(in oklch 90deg, var(--fill-from), var(--fill));
-  transform: translateX(calc((100% - 2 * var(--edge)) * (1 - var(--at))));
+  background: linear-gradient(in oklch 90deg, var(--effort-start), var(--effort-mid) 60%, var(--effort-end));
+  transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (1 - var(--at))), 1px));
   transition: transform var(--t-sheet) var(--settle);
 }
-/* The grain: the dither's dots in the surface's own ink, strong and faint in ripples that roll out from below the
-   track's start, one band (--ripple) a loop. */
+/* The grain: ripples that roll out from below the track's start (--ripple, one band a loop), drawn by ordered
+   dithering. The wave's field is screened with the Bayer thresholds and contrast cuts each cell to on or off, so a
+   crest is denser dots, never fainter ones; the dots are the surface's own ink (white on light, black on dark). */
 @property --ripple {
   syntax: "<length>";
   inherits: false;
@@ -2822,14 +2814,23 @@ kbd {
   content: "";
   position: absolute;
   inset: 0;
-  background: repeating-radial-gradient(circle at 0% 180%, var(--bg) var(--ripple), transparent calc(var(--ripple) + 8px), transparent calc(var(--ripple) + 12px), var(--bg) calc(var(--ripple) + 20px));
+  --crest: color-mix(in srgb, white calc(var(--grain) * 100%), black);
+  background-color: black;
+  background-image: repeating-radial-gradient(circle at 0% 180%, var(--crest) var(--ripple), black calc(var(--ripple) + 10px), var(--crest) calc(var(--ripple) + 20px)), var(--bayer);
+  background-position: 0 0, var(--bayer-at);
+  background-size: 100% 100%, var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile), var(--tile) var(--tile);
+  background-blend-mode: screen;
+  filter: contrast(255);
+  mix-blend-mode: screen;
+  opacity: 0.5;
   animation: ripple 2.8s linear infinite;
-  mask-image: var(--dither);
-  mask-size: 4px 4px;
-  mask-position: 0 0, 2px 2px;
-  opacity: var(--grain);
-  transform: translateX(calc((100% - 2 * var(--edge)) * (1 - var(--at))));
-  transition: transform var(--t-sheet) var(--settle), opacity var(--t-panel) var(--easeout);
+  transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (1 - var(--at))), 1px));
+  transition: transform var(--t-sheet) var(--settle);
+}
+[data-theme="dark"] .effortTrack .fill > i::after {
+  filter: contrast(255) invert(1);
+  mix-blend-mode: multiply;
+  opacity: 0.42;
 }
 .effortTrack .knob {
   position: absolute;
