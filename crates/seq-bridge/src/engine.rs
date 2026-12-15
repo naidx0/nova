@@ -719,6 +719,12 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             Api::thread_switch_now(get(p, "thread_id")?);
             Value::Null
         }
+        "thread_limit_targets" => json!(api.thread_limit_targets(get(p, "thread_id")?)?),
+        "thread_limit_switch" => {
+            api.thread_limit_switch(get(p, "thread_id")?, get(p, "to")?)?;
+            Value::Null
+        }
+        "thread_auto_resume" => json!(api.thread_auto_resume(get(p, "thread_id")?, get(p, "on")?)?),
         "tickets_file" => json!(api
             .tickets_file(get(p, "thread_id")?, get(p, "rows")?)
             .map_err(|err| err.message)?),

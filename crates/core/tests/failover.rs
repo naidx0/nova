@@ -49,6 +49,30 @@ fn the_apps_switch_is_what_every_project_follows() {
     assert!(!s.failover_enabled("C:/work/new").unwrap());
 }
 
+/// Settings > Usage > Continuity: a turn a plan limit ends runs again at the reset unless the person turned that off.
+#[test]
+fn auto_resume_on_reset_is_on_until_turned_off() {
+    let s = Store::memory_db().unwrap();
+    assert!(s.auto_resume().unwrap(), "on by default");
+    s.set_auto_resume(false).unwrap();
+    assert!(!s.auto_resume().unwrap());
+    s.set_auto_resume(true).unwrap();
+    assert!(s.auto_resume().unwrap());
+}
+
+/// The app's backup order for a failover: unset is detection order; kinds are trimmed, lower-cased and kept once.
+#[test]
+fn the_apps_backup_order_is_empty_until_set_and_cleaned() {
+    let s = Store::memory_db().unwrap();
+    assert!(s.failover_backups().unwrap().is_empty());
+    let o = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+    s.set_failover_backups(&o(&["Codex", " claude ", "codex", ""]))
+        .unwrap();
+    assert_eq!(s.failover_backups().unwrap(), o(&["codex", "claude"]));
+    s.set_failover_backups(&[]).unwrap();
+    assert!(s.failover_backups().unwrap().is_empty());
+}
+
 #[test]
 fn failover_order_is_unset_by_default_stored_per_project_and_clearable() {
     let s = Store::memory_db().unwrap();

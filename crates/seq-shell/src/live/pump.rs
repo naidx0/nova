@@ -311,9 +311,11 @@ impl fo::Host for LiveHost {
         self.live.account_for(self.thread_id, agent).account_id
     }
 
-    /// T-198: every agent out of usage pauses the thread until the reset (rollback: `SEQ_NO_PAUSE` set, today's error).
+    /// T-198: every agent out of usage pauses the thread until the reset (rollback: `SEQ_NO_PAUSE` set, today's error),
+    /// unless the person turned "Auto-resume paused turns after usage resets" off: then the limit ends the turn.
     fn pauses(&self) -> bool {
         std::env::var_os("SEQ_NO_PAUSE").is_none()
+            && self.live.store.guard().auto_resume().unwrap_or(true)
     }
 
     /// The completion gate's record: kept for this run's settle summary, which `thread://settlement` carries and the

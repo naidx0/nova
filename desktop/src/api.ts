@@ -107,6 +107,10 @@ export const initial = {
 export type Prefs = typeof initial & {
   lowPower?: boolean;
   keybinds?: Record<string, string>;
+  // Settings > Usage > Continuity, kept by the engine: turns read them.
+  auto_resume_on_reset?: boolean;
+  auto_failover?: boolean;
+  failover_order?: string[];
 };
 export type SetPref = (patch: Partial<Prefs>) => void;
 declare global {
@@ -1204,6 +1208,9 @@ export interface DesktopRpc {
   thread_settle: [{ thread_id: number; settled: boolean }, boolean];
   thread_settle_summary: [{ thread_id: number }, Data | null];
   thread_switch_now: [{ thread_id: number }, null];
+  thread_limit_targets: [{ thread_id: number }, Array<string>];
+  thread_limit_switch: [{ thread_id: number; to: string }, null];
+  thread_auto_resume: [{ thread_id: number; on: boolean }, import("./limit_card").LimitHold | null];
   tickets_file: [{ thread_id: number; rows: Array<Data> }, Array<Data>];
   tickets_propose: [{ thread_id: number; pilot?: string | null }, Array<Data>];
   tool_switches_get: [NoArgs, Data];

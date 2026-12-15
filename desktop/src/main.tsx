@@ -135,6 +135,7 @@ const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
 const Changed = lazy(() => loadBench().then((m) => ({ default: m.Changed })));
 const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads })));
 import { Quota, Footer, PlanBreakdown, windowsOf } from "./quota";
+import { ThreadLimit } from "./limit_card";
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
 let palette: Pick<typeof import("cmdk"), "Command"> | undefined;
@@ -2496,6 +2497,9 @@ function App() {
                       </div>
                     ))}
                   </div>
+                )}
+                {thread && (
+                  <ThreadLimit thread={thread} hold={detail.data?.detail.limit} refresh={refresh} report={report} />
                 )}
                 <div className="composer">
                   <textarea

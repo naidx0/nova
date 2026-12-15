@@ -1784,11 +1784,13 @@ pub(crate) async fn start_bound_turn(
                     let _ = lv2.store.lock().unwrap().set_status(thread_id, "failed");
                 }
                 // A turn the usage limit ended (failover and the in-turn pause had their say first)
-                // runs again by itself at the reset the limit named (114; `resume_at` is epoch ms). A friend's does
-                // not: the resume is the owner's own held turn, so the friend sends it again.
+                // runs again by itself at the reset the limit named (114; `resume_at` is epoch ms), while the person
+                // keeps "Auto-resume" on. A friend's does not: the resume is the owner's own held turn, so the friend
+                // sends it again.
                 let friend = peer && !device;
-                if let (seq_providers::failover::Outcome::Limit(message), false) =
-                    (&final_outcome, friend)
+                let auto = lv2.store.lock().unwrap().auto_resume().unwrap_or(true);
+                if let (seq_providers::failover::Outcome::Limit(message), false, true) =
+                    (&final_outcome, friend, auto)
                 {
                     if let Some(at) = sequence_core::failover::reset_at(message)
                         .map(|s| s * 1_000)

@@ -180,7 +180,7 @@ impl Live {
 
     /// Other agents this thread could continue on (see [`failover_candidates`]), each with the account it was checked
     /// on: the take-over opens on that account or not at all.
-    pub(super) fn failover_candidates(
+    pub(crate) fn failover_candidates(
         &self,
         current: &str,
         thread_id: i64,
@@ -562,9 +562,13 @@ pub fn failover_candidates_with(
 /// `Live::account_for` picks (a pin, else the nearest default, else the first account). `order` is the user's fallback
 /// order for the project: listed agents come first in that order, the rest in detection order. An account on the
 /// person's own endpoint (a paid key) is a candidate only when `order` names its agent: never a silent fallback.
-/// The failover chain chosen for `agent` on Settings > Agents, as a candidate order; `None` when none is chosen.
+/// The failover chain chosen for `agent` on Settings > Agents, else the app's backup order from Settings > Usage
+/// (without `agent` itself), as a candidate order; `None` when neither is chosen.
 pub fn agent_order(store: &sequence_core::Store, agent: &str) -> Option<Vec<String>> {
-    let chain = crate::agents::failover_chain(store, agent);
+    let mut chain = crate::agents::failover_chain(store, agent);
+    if chain.is_empty() {
+        chain = crate::agents::clean_chain(agent, store.failover_backups().unwrap_or_default());
+    }
     (!chain.is_empty()).then_some(chain)
 }
 

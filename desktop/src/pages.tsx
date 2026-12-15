@@ -824,6 +824,57 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
   );
 }
 
+type ContinuityPrefs = Pick<Prefs, "auto_resume_on_reset" | "auto_failover" | "failover_order">;
+/** Settings > Usage > Continuity: what happens when a provider's plan runs out mid-turn. Failover is opt-in and goes
+ * only to another provider the person signed in to, never to a second account of the same one. */
+export function ContinuityView({
+  prefs,
+  providers,
+  save,
+}: {
+  prefs: ContinuityPrefs;
+  providers: string[];
+  save: (patch: ContinuityPrefs) => void;
+}) {
+  const resume = prefs.auto_resume_on_reset !== false;
+  const failover = prefs.auto_failover === true;
+  const first = prefs.failover_order?.find((p) => providers.includes(p)) || "";
+  return (
+    <section className="group continuity" aria-label="Continuity">
+      <div className="line continuityHead">
+        <b>Continuity</b>
+        <span className="muted">When a plan runs out mid-turn</span>
+      </div>
+      <Row title="Auto-resume paused turns after usage resets"
+        note="A turn stopped by a usage limit starts again by itself when that limit resets.">
+        <Toggle name="Auto-resume paused turns after usage resets" checked={resume}
+          change={() => save({ auto_resume_on_reset: !resume })} />
+      </Row>
+      <Row title="Auto-failover to another signed-in provider at 100%"
+        note="Continues the turn on a different provider you are signed in to. Never rotates between accounts of the same provider.">
+        <Toggle name="Auto-failover to another signed-in provider at 100%" checked={failover}
+          change={() => save({ auto_failover: !failover })} />
+      </Row>
+      {failover && providers.length > 1 && (
+        <Row title="Backup provider" note="Tried first when another provider runs out.">
+          <SelectPill label="Backup provider" value={first}
+            options={[{ value: "", label: "Any signed in" }, ...providers.map((p) => ({ value: p, label: label(p) }))]}
+            onChange={(v) => save({ failover_order: v ? [v] : [] })} />
+        </Row>
+      )}
+    </section>
+  );
+}
+function Continuity({ providers }: { providers: string[] }) {
+  const [rev, bump] = useState(0);
+  const prefs = useQuery<ContinuityPrefs>("settings", {}, rev);
+  if (!prefs.data) return null;
+  return (
+    <ContinuityView prefs={prefs.data} providers={providers}
+      save={(patch) => void rpc("settings.save", { patch }).then(() => bump((n) => n + 1))} />
+  );
+}
+
 export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }) {
   const [days, pick] = useState(7);
   const [chosen, show] = useState<UsageTab>();
@@ -856,7 +907,10 @@ export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }
         </div>
       </div>
       {tab === "Limits" ? (
-        <Limits limits={limits} refresh={refresh} />
+        <>
+          <Limits limits={limits} refresh={refresh} />
+          <Continuity providers={[...new Set(limits.map((a) => a.provider as string))]} />
+        </>
       ) : (
         <>
           <UsageTop view={view} />

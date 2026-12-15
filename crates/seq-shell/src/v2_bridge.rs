@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub mod defaults;
+pub mod limits;
 pub mod mesh;
 pub mod stations;
 pub use defaults::{V2ModelDefaults, V2ModelPick};
@@ -185,6 +186,8 @@ pub struct V2ThreadDetail {
     pub turn_started_at_ms: Option<i64>,
     /// The step the running turn is on now; `None` between steps and at rest.
     pub step: Option<V2StepClock>,
+    /// A turn a plan limit stopped: the card over the composer. `None` when no limit holds the thread.
+    pub limit: Option<limits::V2LimitHold>,
 }
 
 /// One plan limit under the chat box: how much of an account's tightest current window is used, in thousandths
@@ -776,6 +779,7 @@ fn build_thread_detail(
         limits: limit_bars(plan_limits, &thread.agent),
         turn_started_at_ms,
         step,
+        limit: limits::thread_hold(s, &thread, now),
     })
 }
 

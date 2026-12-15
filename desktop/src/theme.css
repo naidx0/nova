@@ -2029,6 +2029,103 @@ article :not(pre) > code {
   background: var(--s2);
   color: var(--t1);
 }
+/* A turn a usage limit stopped: one translucent card over the composer, square at the tight radius, with opaque
+   square answers under it. */
+.limitHold {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 12px 12px 12px 14px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--s1) 72%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  backdrop-filter: blur(16px) saturate(1.2);
+  font-size: var(--f13);
+  color: var(--t2);
+}
+.limitHoldHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.limitHoldHead > svg {
+  flex: none;
+  color: var(--t1);
+}
+.limitHoldText {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.limitHoldText b {
+  font-weight: 500;
+  color: var(--t1);
+}
+.limitHoldText .muted {
+  font-size: var(--f12);
+  font-variant-numeric: tabular-nums;
+}
+.limitHoldState {
+  flex: none;
+  font-size: var(--f12);
+  font-weight: 500;
+  color: var(--t3);
+}
+.limitHoldState[data-armed="true"] {
+  color: var(--t1);
+}
+.limitHoldActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.limitHoldActions button {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-xs);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-size: var(--f12);
+  color: var(--t1);
+}
+.limitHoldActions button.primary {
+  border-radius: var(--r-xs);
+  box-shadow: none;
+}
+.limitHoldActions .limitHoldAuto {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.limitHoldAuto i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--t3);
+  transition: background var(--t-hover) ease-out;
+}
+.limitHoldAuto[aria-pressed="true"] i {
+  background: var(--t1);
+  box-shadow: none;
+}
+/* Settings > Usage > Continuity: the same translucent card, under the plan limits. */
+.continuity {
+  margin-top: 16px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--s1) 72%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  backdrop-filter: blur(16px) saturate(1.2);
+}
+.continuityHead {
+  gap: 8px;
+}
+.continuityHead b {
+  font-weight: 500;
+  color: var(--t1);
+}
 /* The prompt box under a side thread: the chatbox's own box, smaller, sent to that thread in place. */
 .sideComposer {
   display: flex;

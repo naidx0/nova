@@ -796,4 +796,49 @@ test("a document of blocks reaches the preview pane whole, for the pane to draw 
   assert.deepEqual(pages.previewOf({ kind: "code", language: "json" }, doc), { markdown: doc });
   // Other JSON stays a code block.
   assert.match((pages.previewOf({ kind: "code", language: "json" }, '{"a":1}') as { markdown: string }).markdown, /^~~~json\n/);
+const limitCard = await import("../src/limit_card");
+const MIN = 60_000;
+
+test("the limit card counts down to the reset in hours and minutes", () => {
+  assert.equal(limitCard.resetsIn(74 * MIN, 0), "Resets in 1h 14m");
+  assert.equal(limitCard.resetsIn(60 * MIN, 0), "Resets in 1h");
+  assert.equal(limitCard.resetsIn(30_000, 0), "Resets in 1m", "never 0 while time is left");
+  assert.equal(limitCard.resetsIn(-5, 0), "Resets in 1m");
+  assert.equal(limitCard.resetsIn((2 * 1440 + 3 * 60) * MIN, 0), "Resets in 2d 3h");
+});
+
+test("the limit card says whether the turn resumes by itself and offers only another provider", () => {
+  const hold = { provider: "claude", resets_at_ms: 74 * MIN, armed: true, waiting: false };
+  const render = (h: typeof hold, targets: string[]) => renderToStaticMarkup(
+    <limitCard.LimitCard hold={h} targets={targets} now={0} onAuto={() => {}} onSwitch={() => {}} onDismiss={() => {}} />,
+  );
+  const armed = render(hold, ["codex"]);
+  assert.match(armed, /Claude reached its usage limit/);
+  assert.match(armed, /Resets in 1h 14m/);
+  assert.match(armed, /Auto-resume armed/);
+  assert.match(armed, /aria-pressed="true"[^>]*>.*Auto-resume on reset/);
+  assert.match(armed, /Switch to Codex now/);
+  assert.match(armed, />Dismiss</);
+  const paused = render({ ...hold, armed: false }, []);
+  assert.match(paused, /Paused at limit/);
+  assert.match(paused, /aria-pressed="false"/);
+  assert.doesNotMatch(paused, /Switch to/, "no other provider is signed in");
+  assert.doesNotMatch(render(hold, ["claude"]), /Switch to/, "never the provider that is out of usage");
+  assert.doesNotMatch(armed, /style=|\u00b7/);
+});
+
+test("Continuity: auto-resume on, failover opt-in and cross-provider, a backup pick only with two providers", () => {
+  const render = (prefs: Record<string, unknown>, providers: string[]) => renderToStaticMarkup(
+    <pages.ContinuityView prefs={prefs} providers={providers} save={() => {}} />,
+  );
+  const fresh = render({}, ["claude", "codex"]);
+  assert.match(fresh, /Auto-resume paused turns after usage resets/);
+  assert.match(fresh, /aria-label="Auto-resume paused turns after usage resets" aria-checked="true"/);
+  assert.match(fresh, /aria-label="Auto-failover to another signed-in provider at 100%" aria-checked="false"/);
+  assert.match(fresh, /Never rotates between accounts of the same provider/);
+  assert.doesNotMatch(fresh, /Backup provider/, "failover is off");
+  const on = render({ auto_failover: true, failover_order: ["codex"] }, ["claude", "codex"]);
+  assert.match(on, /Backup provider/);
+  assert.match(on, />Codex</);
+  assert.doesNotMatch(render({ auto_failover: true }, ["claude"]), /Backup provider/, "one provider has no backup");
 });
