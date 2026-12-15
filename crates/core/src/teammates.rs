@@ -286,6 +286,8 @@ fn valid_color(c: &str) -> bool {
 
 /// The longest a Pilot's name may be.
 pub const NAME_MAX: usize = 32;
+/// The multiline identity and scope a Pilot carries into its own turns.
+pub const ROLE_MAX: usize = 2000;
 
 /// What a name may hold besides letters and digits: `-`, `_` and `'` anywhere; the rest only after its first word,
 /// since the first word is the Pilot's "@" handle and its id (a route, a connector scope, a file stem).
@@ -345,9 +347,11 @@ pub fn validate(
     let id = editing
         .map(|t| t.id.clone())
         .unwrap_or_else(|| handle.clone());
-    let role: String = d.role.split_whitespace().collect::<Vec<_>>().join(" ");
-    if role.chars().count() > 48 {
-        return Err("Keep the role to 48 characters.".into());
+    let role = d.role.trim().to_owned();
+    if role.chars().count() > ROLE_MAX {
+        return Err(format!(
+            "Keep the identity and scope to {ROLE_MAX} characters."
+        ));
     }
     let color = if d.color.trim().is_empty() {
         default_color()
@@ -524,6 +528,21 @@ pub fn profile(t: &Teammate, project: Option<&std::path::Path>) -> String {
     crate::pilots::profile_block(t, &skills)
 }
 
+/// A roster entry describes a handoff without copying a multiline prompt into other agents' turns.
+pub(crate) fn routing_summary(t: &Teammate) -> String {
+    t.routing
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&t.role)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(280)
+        .collect()
+}
+
 /// The lines a lead's turn is told about the workspace's teammates (inside `<sequence>`): whom to hand what, and how. `None`
 /// when there are none.
 pub fn lead_note(all: &[Teammate]) -> Option<String> {
@@ -536,15 +555,12 @@ pub fn lead_note(all: &[Teammate]) -> Option<String> {
         "AI teammates in this workspace. Hand one work with the delegate tool of the seq server and teammate set to its id (no agent or model needed: it runs on its own); the person can also name them with @:",
     );
     for t in all {
-        let why = t
-            .routing
-            .as_deref()
-            .filter(|r| !r.is_empty())
-            .unwrap_or(if t.role.is_empty() {
-                "general help"
-            } else {
-                &t.role
-            });
+        let summary = routing_summary(t);
+        let why = if summary.is_empty() {
+            "general help"
+        } else {
+            &summary
+        };
         s.push_str(&format!(
             "\n- {} (teammate \"{}\", @{}): {}",
             t.name,
@@ -1117,6 +1133,25 @@ impl Store {
         validate_tools(t).map_err(|_| rusqlite::Error::InvalidQuery)?;
         write_teammate(&self.conn, t)?;
         crate::memlayers::oplog::pilot_logged(&self.conn, &t.id, Some(t))
+    }
+
+    /// Save the profile and its local DM together. A failed greeting must leave the handle free to retry.
+    pub fn save_teammate_profile(
+        &self,
+        t: &Teammate,
+        workspace: Option<&str>,
+        update_dm: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        self.put_teammate(t).map_err(|e| e.to_string())?;
+        if let Some(home) = workspace {
+            self.mem_set_home(&crate::memlayers::Who::Teammate(t.id.clone()), Some(home))?;
+        }
+        update_dm()?;
+        tx.commit().map_err(|e| e.to_string())
     }
 
     pub fn remove_teammate(&self, id: &str) -> Result<bool> {
@@ -1852,6 +1887,29 @@ mod tests {
             .contains("already called @juniper"));
         assert!(check_name("Claude", &[]).unwrap_err().contains("@claude"));
         assert_eq!(check_name("  ", &[]).unwrap_err(), "Give it a name.");
+    }
+
+    #[test]
+    fn failed_pilot_greeting_leaves_the_handle_available() {
+        let s = Store::memory_db().unwrap();
+        let t = validate(&draft("Delta"), None, &[]).unwrap();
+        let failed = s.save_teammate_profile(&t, None, || Err("greeting failed".into()));
+        assert_eq!(failed.unwrap_err(), "greeting failed");
+        assert!(s.teammate(&t.id).unwrap().is_none());
+        s.save_teammate_profile(&t, None, || Ok(())).unwrap();
+        assert_eq!(s.teammate(&t.id).unwrap(), Some(t));
+    }
+
+    #[test]
+    fn pilot_identity_preserves_paragraphs_and_counts_characters() {
+        let mut d = draft("Delta");
+        d.role = format!("Review\n\n{}", "\u{e9}".repeat(1992));
+        let t = validate(&d, None, &[]).unwrap();
+        assert_eq!(t.role, d.role);
+        assert_eq!(routing_summary(&t), "Review");
+        assert!(crate::pilots::profile_block(&t, &[]).contains(&d.role));
+        d.role.push('!');
+        assert!(validate(&d, Some(&t), &[]).unwrap_err().contains("2000"));
     }
 
     #[test]

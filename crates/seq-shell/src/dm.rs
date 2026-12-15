@@ -232,7 +232,8 @@ impl Api {
         }
         let project = project.filter(|p| !p.trim().is_empty());
         let id = open(&s, &t, project.as_deref())?;
-        Ok(json!({ "thread_id": id, "teammate": crate::teammates::view(&t) }))
+        let project = s.thread(id).map_err(e)?.and_then(|thread| thread.project);
+        Ok(json!({ "thread_id": id, "project": project, "teammate": crate::teammates::view(&t) }))
     }
 }
 

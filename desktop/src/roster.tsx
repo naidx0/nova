@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Hash, ChevronDown } from "./icons";
 import { label, rpc, type Data, type Model, type Pilot, type Provider } from "./api";
-import { Item, Menu, under, type Point } from "./menu";
+import { Item, Menu, type Point } from "./menu";
 import { loop } from "./motion";
 import { Effort } from "./main";
 import bots from "./bots.json";
@@ -17,8 +17,7 @@ export const pages = [
   ...customize,
 ];
 
-// Role presets for a new Pilot: a name, the job in at most 48 characters (the
-// store's limit) and the channel seat it fits.
+// Presets keep the job short enough to fit on a card.
 export const roles: { name: string; seat: string; role: string }[] = bots.roles;
 
 // A Pilot's id is the first word of its name, lower case (the store's handle),
@@ -224,10 +223,12 @@ export function profilePatch(pilot: Data, permission: string, mark?: Data) {
   return patch;
 }
 
+const colours = ["Blue", "Green", "Orange", "Amber", "Rose", "Cyan", "Moss", "Slate", "Navy", "Jade"];
+
 function appearance(id: string, mark?: Data) {
   const n = seed(id);
   const shape = bots.shapes.find((s) => s.id === mark?.bot?.preset) || bots.shapes[n % bots.shapes.length];
-  return { shape, colour: (mark?.colour ?? (n >>> 4)) % 3 };
+  return { shape, colour: mark?.colour == null ? (n >>> 4) % 3 : mark.colour % colours.length };
 }
 
 export function PilotLook({ id, mark, change }: { id: string; mark?: Data; change: (mark: Data) => void }) {
@@ -236,6 +237,7 @@ export function PilotLook({ id, mark, change }: { id: string; mark?: Data; chang
   return (
     <div className="pilotLook">
       <div role="group" aria-label="Pilot shape">
+        <small>Shape</small>
         {bots.shapes.map((s) => {
           const next = { ...base, bot: { preset: s.id } };
           return <button key={s.id} type="button" aria-label={label(s.id)} title={label(s.id)}
@@ -245,7 +247,8 @@ export function PilotLook({ id, mark, change }: { id: string; mark?: Data; chang
         })}
       </div>
       <div role="group" aria-label="Pilot color">
-        {["Blue", "Green", "Orange"].map((name, i) => (
+        <small>Color</small>
+        {colours.map((name, i) => (
           <button key={i} type="button" aria-label={name + " color"} aria-pressed={colour === i}
             onClick={() => change({ ...base, colour: i })}>
             <i className={"bot color" + i} />
@@ -423,59 +426,6 @@ export function ModelEffortMenu({
 export function modelOf(provider: Provider | undefined, id?: string) {
   const models = provider?.models || [];
   return models.find((m) => m.id === (id || "default")) || (!id ? models[0] : undefined);
-}
-
-// One pill for a Pilot's model and effort, in its details and its editor.
-export function ModelEffort({
-  provider,
-  model,
-  effort,
-  change,
-  disabled,
-}: {
-  provider?: Provider;
-  model?: string;
-  effort?: string;
-  change: (choice: { model: string; effort?: string }) => void;
-  disabled?: boolean;
-}) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [at, show] = useState<Point>();
-  const current = modelOf(provider, model);
-  const levels = current?.efforts || [];
-  const level = effort && levels.includes(effort) ? effort : current?.recommended || levels[0];
-  return (
-    <>
-      <button
-        ref={trigger}
-        type="button"
-        className="pill modelEffort"
-        aria-label="Model and effort"
-        aria-expanded={!!at}
-        data-trigger
-        disabled={disabled || !provider?.models.length}
-        onClick={() => show(at ? undefined : under(trigger.current!))}
-      >
-        <b className="truncate">{modelLabel(current) || model || "Default model"}</b>
-        {level && <span className="meLevel">{effortName(levels, level)}</span>}
-        <ChevronDown className="muted size-3!" />
-      </button>
-      {at && provider && (
-        <ModelEffortMenu
-          provider={provider}
-          model={current}
-          effort={level}
-          at={at}
-          className="modelEffortMenu"
-          close={() => show(undefined)}
-          change={(choice, done) => {
-            change(choice);
-            if (done) show(undefined);
-          }}
-        />
-      )}
-    </>
-  );
 }
 
 export function PilotModel({ pilot, provider, refresh, open, show }: {

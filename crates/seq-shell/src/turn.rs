@@ -994,18 +994,22 @@ pub(crate) async fn start_bound_turn(
     // #1042: a Pilot's run (DM, @-mention, aside, Home ticket, automation) at or over its spend limit starts nothing; the
     // thread says why and the caller gets the same line. A reply typed in a Pilot's side thread runs as that Pilot
     // (`apply_thread_setup` below finds it by the thread's marker), so it is checked too.
-    {
+    let pilot_thread = {
         let data = app.live.get().map(|l| l.data.clone());
         let s = app.store.lock().unwrap();
         let pilot = match &mate {
             Some(t) => Some(t.id.clone()),
             None => teammates::of_thread(&s, thread_id).map(|t| t.id),
         };
-        if let Some(Err(why)) = pilot.map(|id| crate::home::pilot_cap(&s, data.as_deref(), &id)) {
+        if let Some(Err(why)) = pilot
+            .as_deref()
+            .map(|id| crate::home::pilot_cap(&s, data.as_deref(), id))
+        {
             let _ = s.add_message(thread_id, "agent", "error", &why);
             return Err(why);
         }
-    }
+        dm_mate.is_some() || (mate.is_none() && pilot.is_some())
+    };
     // A workspace policy that bars this agent, or a workspace or policy that cannot be read, refuses the turn before
     // anything is stored or started (lane p7); the same record pins the run's ceiling once it has a run id.
     let barred =
@@ -1046,10 +1050,24 @@ pub(crate) async fn start_bound_turn(
         .lock()
         .unwrap()
         .thread(thread_id)
-        .ok()
-        .flatten()
+        .map_err(e)?
         .and_then(|t| t.project);
-    let mut project = turn_folder(project, stored, unattended)?;
+    // Explicit Pilot folders win over the active project. The home directory itself holds
+    // protected settings, so general conversations share a separate, unbound workspace.
+    let mut project = if pilot_thread && !peer && !device && !unattended {
+        match turn_folder(stored, project, true)? {
+            Some(folder) => Some(folder),
+            None => {
+                let live = app.live.get().ok_or("The run engine is not ready.")?;
+                let root = live.home.join("Nova Workspace");
+                sequence_core::runfolder::check(&root)?;
+                std::fs::create_dir_all(&root).map_err(e)?;
+                Some(root.to_string_lossy().into_owned())
+            }
+        }
+    } else {
+        turn_folder(project, stored, unattended)?
+    };
     // A project folder that is gone stops the turn before anything is stored or started.
     if project.is_some() {
         control::project_dir(&project)?;

@@ -1169,7 +1169,11 @@ mod tests {
         assert_eq!(err, "That computer is unlinked.");
         assert_eq!(threads(), before, "no thread was made");
         // The Pilot row gone, the pin is stale: the list says so.
-        api.store.lock().unwrap().remove_teammate("studio").unwrap();
+        // An offline computer cannot open a DM. Its Pilot can still be removed locally.
+        assert!(api.teammate_dm("studio".into(), None).is_err());
+        assert!(api.teammate_remove("studio".into()).unwrap());
+        assert!(!api.teammate_remove("studio".into()).unwrap());
+        assert!(api.store.lock().unwrap().thread(on_x).unwrap().is_some());
         assert!(!api.thread_computers().unwrap()[&on_x].linked);
         let _ = std::fs::remove_dir_all(&dir);
     }

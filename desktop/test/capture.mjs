@@ -826,8 +826,53 @@ try {
   await click("Workspace");
   await snap("activity");
   await page.locator(".sidebar").getByText("Pico", { exact: true }).waitFor();
+  const pilotEditor = page.locator(".pilotSheet");
+  const short = await page.context().newCDPSession(page);
+  async function checkPilotFooter() {
+    await short.send("Emulation.setDeviceMetricsOverride", { width: 940, height: 300, deviceScaleFactor: 0, mobile: false });
+    const result = await pilotEditor.evaluate(sheet => {
+      const body = sheet.querySelector(".sheetMain");
+      const buttons = [...sheet.querySelectorAll(".dialogFoot button")];
+      const visible = () => buttons.every(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return y >= 0 && y + height <= innerHeight &&
+          button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      body.scrollTop = 0;
+      const before = buttons.length === 2 && visible();
+      body.scrollTop = body.scrollHeight;
+      return { before, scrolled: body.scrollTop > 0, after: visible() };
+    });
+    assert.deepEqual(result, { before: true, scrolled: true, after: true }, "Both Pilot actions stay in view as the fields scroll");
+    await short.send("Emulation.clearDeviceMetricsOverride");
+  }
+  await click("Add Pilot");
+  await page.getByLabel("Pilot name").fill("Scout");
+  await checkPilotFooter();
+  await pilotEditor.getByRole("button", { name: "Cancel" }).click();
+  // Deletion must work even for a Pilot that cannot open a DM on this computer.
+  const ember = page.locator(".pilotLink").getByText("Ember", { exact: true });
+  await ember.click({ button: "right" });
+  await btn("Delete Pilot");
+  await page.getByText(/Delete Ember\?/).waitFor();
+  assert.equal(await page.locator(".profile").count(), 0, "Delete never opens a DM");
+  await page.locator(".dialog .danger").click();
+  await ember.waitFor({ state: "detached" });
   await page.locator(".sidebar").getByText("Pico", { exact: true }).click();
   await page.locator(".profile").waitFor();
+  await page.locator(".profile").getByText("Edit", { exact: true }).click();
+  await pilotEditor.getByText("Project folder", { exact: true }).waitFor();
+  assert.equal(await pilotEditor.locator(".dialogFoot .primary").evaluate(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), true, "Save is visible before scrolling");
+  await checkPilotFooter();
+  await short.detach();
+  await pilotEditor.locator(".dialogFoot .primary").click();
+  await pilotEditor.waitFor({ state: "detached" });
+  const editedPico = (await call("home")).pilots.find(p => p.name === "Pico");
+  assert.equal(editedPico.model, model);
+  assert.ok(!editedPico.effort, "Saving the profile keeps automatic effort");
   assert.equal(
     await page.locator(".transcript .changed").count(),
     0,
