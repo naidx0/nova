@@ -32,6 +32,13 @@ export function Meter({ value, cells }: { value?: number; cells: number }) {
   );
 }
 
+function UsageRing({ percent, context }: { percent?: number; context?: boolean }) {
+  return (
+    <span className={context ? "usageRing context" : "usageRing"} aria-hidden
+      style={percent === undefined ? undefined : { "--used": percent + "%" } as React.CSSProperties} />
+  );
+}
+
 function SolidBar({ percent, mark }: { percent?: number; mark?: number }) {
   return (
     <span className="solidBar" aria-hidden>
@@ -201,12 +208,14 @@ export function Footer({
   open,
   children,
   covered,
+  expanded = false,
 }: Props & {
   provider?: string;
   account?: string;
   detail?: Data;
   children?: React.ReactNode;
   covered?: boolean;
+  expanded?: boolean;
 }) {
   const plans = limits.filter(
     (a) => a.provider === provider && (!account || a.account_id === account),
@@ -224,18 +233,22 @@ export function Footer({
     <footer inert={covered}>
       {children}
       <div className="grow" />
-      <button className="footMeters" data-trigger onClick={open} title={describe(plans)}>
-        {provider ? nameOf(provider) : "Plan"}
-        <SolidBar percent={plan} />
-        {plan !== undefined && <Figure value={plan} suffix="%" />}
-      </button>
-      {detail && (
-        <span className="context" title={tip} aria-label={tip}>
-          Context
-          <SolidBar percent={context} mark={mark} />
-          {context !== undefined && <Figure value={context} suffix="%" />}
+      <button className="footMeters" data-trigger data-provider={provider?.split("@")[0]} onClick={open}
+        aria-expanded={expanded} aria-label={describe(plans) + (detail ? ". " + tip : "")}>
+        <UsageRing percent={plan} />
+        {detail && <UsageRing context percent={context} />}
+        <span className="meterDetails" role="tooltip">
+          <span>{provider ? nameOf(provider) : "Plan"}</span>
+          <SolidBar percent={plan} />
+          {plan === undefined ? "Unavailable" : <Figure value={plan} suffix="%" />}
+          {detail && <>
+            <span>Context</span>
+            <SolidBar percent={context} mark={mark} />
+            {context === undefined ? "Unavailable" : <Figure value={context} suffix="%" />}
+            {mark !== undefined && <small>Compacts at {Math.round(mark * 100)}%</small>}
+          </>}
         </span>
-      )}
+      </button>
     </footer>
   );
 }

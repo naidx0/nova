@@ -118,6 +118,11 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   );
   assert.match(footer, /62%/);
   assert.match(footer, /Context 25%/);
+  assert.match(footer, /class="footMeters"[^>]*aria-label="[^"]*Claude[^"]*62%[^"]*Context 25%/);
+  assert.match(footer, /class="usageRing"[^>]*--used:62%/);
+  assert.match(footer, /class="usageRing context"[^>]*--used:25%/);
+  assert.match(footer, /class="meterDetails" role="tooltip"[^]*?Claude[^]*?62%[^]*?Context[^]*?25%/);
+  assert.match(rule(".meterDetails"), /display: none/);
   assert.deepEqual([...footer.matchAll(/class="solidBar"[^>]*><i style="width:(\d+)%"/g)].map(m => m[1]), ["62", "25"]);
   assert.doesNotMatch(footer, /class="meter"|quotaGrid/);
   assert.doesNotMatch(footer, /84%/);
@@ -362,7 +367,8 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   assert.match(rule(".composeBar"), /\n\s*padding: 0 var\(--cz-in\);/);
   const strip = rule("footer");
   assert.match(strip, /\n\s*padding: 0;/, "the strip adds no inset of its own");
-  assert.match(rule("footer > :is(button, .context)"), /\n\s*padding: 0 var\(--cz-in\);/);
+  // Both readings share one button, still aligned with the send control.
+  assert.match(rule("footer > button"), /\n\s*padding: 0 var\(--cz-in\);/);
   const gap = px(strip, "margin-top");
   assert.ok(gap >= 6 && gap <= 8, "the strip sits 6 to 8px under the composer, not " + gap);
 });

@@ -646,15 +646,19 @@ main,
   grid-template-columns: repeat(10, var(--square, 8px));
   gap: 2px;
 }
+.footMeters[data-provider="claude"],
 .quotaGrid[data-provider="claude"] {
   --quota: var(--u0);
 }
+.footMeters[data-provider="codex"],
 .quotaGrid[data-provider="codex"] {
   --quota: var(--add-text);
 }
+.footMeters[data-provider="gemini"],
 .quotaGrid[data-provider="gemini"] {
   --quota: var(--mark-azure);
 }
+.footMeters[data-provider="antigravity"],
 .quotaGrid[data-provider="antigravity"] {
   --quota: var(--mark-cyan);
 }
@@ -1240,7 +1244,7 @@ footer {
   color: var(--t3);
   font-size: 11.5px;
 }
-footer > :is(button, .context) {
+footer > button {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -1268,8 +1272,8 @@ footer .branch:not(:disabled):hover {
 footer .branch:disabled {
   color: var(--t3);
 }
-footer .footMeters,
-footer .context {
+footer .footMeters {
+  position: relative;
   color: var(--t3);
   border-radius: var(--pill);
   flex: none;
@@ -1283,9 +1287,52 @@ footer .footMeters[data-trigger]:focus-visible {
 footer[inert] {
   visibility: hidden;
 }
+.usageRing {
+  width: 14px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(var(--quota, var(--u1)) var(--used), var(--s3) 0);
+  mask: radial-gradient(transparent 45%, currentColor 50%);
+}
+.usageRing.context {
+  --quota: var(--t2);
+}
+.usageRing:not([style]) {
+  border: 1px dashed var(--t3);
+}
+.meterDetails {
+  display: none;
+  position: absolute;
+  z-index: 70;
+  right: 0;
+  bottom: calc(100% + 6px);
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px;
+  color: var(--t1);
+  font-size: var(--f12);
+  text-align: left;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-card);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  pointer-events: none;
+}
+.footMeters[aria-expanded="false"]:is(:hover, :focus-visible) .meterDetails {
+  display: grid;
+}
+.meterDetails .fig {
+  text-align: right;
+}
+.meterDetails small {
+  grid-column: 1 / -1;
+  color: var(--t2);
+  font-size: var(--f11);
+}
 .solidBar {
   position: relative;
-  width: 48px;
+  width: 72px;
   height: 4px;
   background: var(--s3);
   border-radius: var(--pill);
@@ -1296,6 +1343,9 @@ footer[inert] {
   border-radius: inherit;
   background: var(--t2);
   transition: width var(--t-panel) var(--soft);
+}
+.meterDetails > .solidBar:nth-child(2) i {
+  background: var(--quota, var(--t2));
 }
 .solidBar .mark {
   position: absolute;
@@ -1323,7 +1373,7 @@ footer[inert] {
   background: var(--warn);
 }
 @container (max-width:420px) {
-  footer > :is(button, .context) {
+  footer > button {
     padding-inline: 4px;
     gap: 3px;
   }
@@ -1333,10 +1383,6 @@ footer[inert] {
   footer > :last-child {
     padding-right: var(--cz-in);
   }
-  footer .solidBar {
-    width: 32px;
-  }
-  footer .footMeters .fig,
   footer .branch .truncate {
     display: none;
   }

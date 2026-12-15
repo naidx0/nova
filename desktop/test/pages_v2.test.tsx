@@ -191,6 +191,21 @@ test("Usage is Tokens and Limits: cost rides with the tokens, the waffle stands 
   assert.doesNotMatch(limits, /aria-label="Range"/);
 });
 
+test("Limits aligns Session and Weekly across accounts even when peak windows differ", () => {
+  const session = { label: "Session", used_pct: 20 };
+  const weekly = { label: "Weekly", used_pct: 85 };
+  const html = renderToStaticMarkup(<pages.Limits limits={[
+    { provider: "claude", account_id: "one", windows: [weekly, session] },
+    { provider: "codex", account_id: "two", windows: [{ ...weekly, used_pct: 10 }, session] },
+    { provider: "gemini", account_id: "three", windows: [weekly] },
+    { provider: "antigravity", account_id: "four", windows: [{ ...session, label: "Monthly" }] },
+  ]} />);
+  assert.match(html, /Claude Session[^]*Claude Weekly[^]*Codex Session[^]*Codex Weekly/);
+  assert.match(html, /Gemini[^]*Session[^]*Not reported[^]*Gemini Weekly/);
+  assert.match(html, /Antigravity Monthly/);
+  assert.equal(html.match(/role="meter"/g)?.length, 6);
+});
+
 test("Limits: pace ticks for reported windows, a quiet line for an account with none", () => {
   const now = Date.now();
   const html = renderToStaticMarkup(

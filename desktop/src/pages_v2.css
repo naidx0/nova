@@ -332,7 +332,7 @@ header .chTile {
 .limitGrid {
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  container-type: inline-size;
 }
 .limitCard {
   display: grid;
@@ -348,6 +348,23 @@ header .chTile {
 }
 .limitCard > :not(.um) {
   grid-column: 1 / -1;
+}
+@container (min-width: 800px) {
+  .limitGrid .limitCard {
+    grid-template-columns: minmax(132px, 1fr) repeat(2, minmax(0, 2fr));
+    gap: 4px 20px;
+  }
+  .limitGrid .limitHead {
+    grid-column: 1;
+    flex-wrap: wrap;
+    margin: 8px 0;
+  }
+  .limitGrid .limitCard .um:nth-child(even) {
+    grid-column: 2;
+  }
+  .limitGrid .limitCard .limitMuted:not(.um) {
+    grid-column: 2 / -1;
+  }
 }
 .limitHead {
   display: flex;
@@ -419,6 +436,10 @@ header .chTile {
   gap: 4px 12px;
   padding-block: 8px;
   font-size: var(--f13);
+}
+.limitCard .um.limitMuted {
+  display: flex;
+  justify-content: space-between;
 }
 .limitCard .um-f {
   font-size: var(--f14);
@@ -1143,6 +1164,6 @@ button.connectUrl {
 }
 
 /* The composer's plan and context meters print their figure beside the bars. */
-:root footer :is(.footMeters, .context) .fig {
+:root footer .footMeters .fig {
   color: var(--t2);
 }

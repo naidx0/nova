@@ -2555,6 +2555,7 @@ function App() {
                 {coding && !beside && (
                   <Footer
                     covered={!!drawn && !!drawer}
+                    expanded={popup === "Plan"}
                     provider={provider?.id}
                     account={active?.id}
                     limits={limits}

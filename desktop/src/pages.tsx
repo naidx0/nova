@@ -591,7 +591,11 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
           const key = a.provider + "/" + a.account_id;
           const windows = windowsOf(a).sort((x, y) => y.used_pct - x.used_pct);
           const raw = (a.windows || [a.session, a.weekly].filter(Boolean)) as Data[];
-          const shown = all === key ? windows : windows.slice(0, 4);
+          // Keep comparable windows in the same column even when a different one is closest to its limit.
+          const slots = ["Session", "Weekly"].map((name) => windows.find((w) => w.label === name));
+          const aligned = limits.length > 1 && slots.some(Boolean);
+          const ordered = aligned ? [...slots, ...windows.filter((w) => !slots.includes(w))] : windows;
+          const shown = all === key ? ordered : ordered.slice(0, 4);
           return (
             <section className="limitCard" key={key}>
               <div className="limitHead">
@@ -599,12 +603,14 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
                 <span className="muted truncate">{a.account_label}</span>
                 {a.plan && <Badge>{a.plan}</Badge>}
               </div>
-              {shown.map((w) => (
+              {shown.map((w, i) => w ? (
                 <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} />
+              ) : (
+                <div key={i} className="um limitMuted"><span>{i ? "Weekly" : "Session"}</span>Not reported</div>
               ))}
-              {windows.length > 4 && (
+              {ordered.length > 4 && (
                 <button className="more" aria-expanded={all === key} onClick={() => expand(all === key ? "" : key)}>
-                  {all === key ? "Show fewer" : "Show " + (windows.length - 4) + " more"}
+                  {all === key ? "Show fewer" : "Show " + (ordered.length - 4) + " more"}
                   <ChevronDown />
                 </button>
               )}
