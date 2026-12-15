@@ -1198,6 +1198,8 @@ test('inline definitions align their icons and text with the surrounding line', 
   try {
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({width, height: 800});
+      // Let the viewport gutters and paragraph wrapping settle before measuring the baseline.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       const offsets = await page.locator('.term button').evaluateAll(buttons => buttons.map(button => {
         const center = rect => rect.top + rect.height / 2;
         const marker = document.createElement('span');

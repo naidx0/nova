@@ -782,6 +782,7 @@
 .live-dot { width: .56em; height: .56em; margin-inline: .22em; border-radius: 50%; background: var(--link); }
 .flight-stage { background: var(--ink); }
 #threads {
+  display: block;
   --text3: color-mix(in srgb, var(--paper) 63%, transparent);
   --text: var(--paper);
   position: relative;
@@ -826,7 +827,8 @@
   #control-panel a:nth-child(even) { --dx: -14px; }
   #control-panel a:nth-child(n+3) { --dy: -14px; }
   @keyframes reveal-card { from { opacity: 0; transform: translate(var(--dx, 0), var(--dy, 6px)); } }
-  .desktop .shimmer { animation-duration: 1.45s; }
+  .desktop .shimmer { animation: live-sweep 1.2s linear infinite; }
+  @keyframes live-sweep { from { background-position: 100% 0; } to { background-position: 0 0; } }
   .desktop .shimmer, #threads .shimmer { background-image: linear-gradient(105deg, var(--text3) 30%, var(--text) 49% 52%, var(--text3) 70%); }
   [data-playing="true"] .live-dot { animation: pulse-live 840ms ease-in-out infinite alternate; }
   @keyframes pulse-live { from { opacity: .42; } to { opacity: 1; } }
@@ -839,7 +841,7 @@
   .research[data-playing="true"][data-step="4"] .thread-ticket { animation: task-move 520ms 470ms var(--ease) both; }
   .research[data-step="3"] .composer a { color: var(--link); }
   @keyframes task-tap { from { translate: 120px -85px; } 30%, 85% { opacity: 1; } 50%, to { translate: 0 0; } 62% { scale: .75; } }
-  @keyframes task-move { from { opacity: .1; transform: translate(4%, -120%) scale(.84); } }
+  @keyframes task-move { from { opacity: 0; transform: translate(2%, -45%) scale(.94); } }
 }
 @media (max-width: 900px) {
   .introduction { padding-block: 65px; }
