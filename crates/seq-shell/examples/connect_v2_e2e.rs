@@ -65,14 +65,16 @@ fn wait<T>(peers: &Peers, stage: &str, mut poll: impl FnMut(&mut Machine) -> R<O
 fn join(peers: &Peers, code: &str) -> R<()> {
     for accept in [false, true] {
         let mut step = Some(peers.with(|m| m.redeem_start(code, accept, now_ms()))?);
-        let answer = wait(peers, "pairing response", |m| match step.take().unwrap() {
-            Redeemed::Done(value) => Ok(Some(value)),
-            Redeemed::Again(mut ticket) => {
-                step = Some(match ticket.poll() {
-                    Some(reply) => m.redeem_finish(ticket, reply, now_ms())?,
-                    None => Redeemed::Again(ticket),
-                });
-                Ok(None)
+        let answer = wait(peers, "pairing response", |m| {
+            match step.take().ok_or("Missing pairing response")? {
+                Redeemed::Done(value) => Ok(Some(value)),
+                Redeemed::Again(mut ticket) => {
+                    step = Some(match ticket.poll() {
+                        Some(reply) => m.redeem_finish(ticket, reply, now_ms())?,
+                        None => Redeemed::Again(ticket),
+                    });
+                    Ok(None)
+                }
             }
         })?;
         if (!accept && !answer["offer"].is_object()) || (accept && answer["reply"] != "pending") {
@@ -260,7 +262,7 @@ fn run(dir: &Path, args: &[&str], publish: impl FnOnce(&str) -> R<()>) -> R<Valu
             &peers,
             &env,
             other,
-            get("--revision").unwrap(),
+            get("--revision").ok_or("Missing --revision")?,
             check.unwrap_or_default(),
         )?
     };
