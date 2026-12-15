@@ -14,11 +14,12 @@ function WindowBar({ channel = false }: { channel?: boolean }) {
   );
 }
 
-function Message({ from, visible = true, children }: { from: 'You' | 'Atlas' | 'Maya Chen'; visible?: boolean; children: ReactNode }) {
+function Message({ from, visible = true, typing, children }: { from: 'You' | 'Atlas' | 'Maya Chen'; visible?: boolean; typing?: string; children: ReactNode }) {
   return (
     <div className="message" data-speaker={from} data-visible={visible}>
       {from !== 'You' && <div className="sender"><i className={from === 'Atlas' ? 'atlas' : 'maya'} />{from}</div>}
       <div className="bubble">{children}</div>
+      {typing && <div className="typing" aria-hidden="true"><i /><i /><i />{typing} typing</div>}
     </div>
   );
 }
@@ -30,7 +31,7 @@ export function Briefing() {
         <div className="narration">
           <span><Drone />01 / Project Kite / Simulation</span>
           <h2>Land on a moving pad.</h2>
-          <p>You ask <Term name="Codex" /> to train a drone in a simulator. Each time it gets closer to the pad, it earns points.</p>
+          <p>You ask <Term name="Codex" /> to train a drone in a simulator. The closer it gets to the pad, the more points it earns.</p>
           <p>On flight 42, Kite finds a shortcut. It hovers 40 cm above the pad and keeps scoring.</p>
         </div>
         <figure className="studio">
@@ -47,22 +48,22 @@ export function Briefing() {
 
 export function Team() {
   const { ref, step, playing } = useScene<HTMLElement>(4, [850, 1500, 1500, 0], 3, .35, true);
+  const typing = (index: number) => playing && step === index ? ['Atlas', 'Maya', 'You'][index] : undefined;
   return (
     <section id="workspace" className="chapter reverse">
       <div className="narration">
         <span><UsersThree />02 / Team chat</span>
         <h2>Meet Atlas.</h2>
         <p>Atlas is your <Term name="Pilot" />, an AI teammate in Nova. Ask a question in the team chat and Atlas can check the code while you talk.</p>
-        <p>Maya sets a speed limit. Now Atlas has a way to test a safe landing.</p>
+        <p>Maya, your teammate, sets a speed limit. Atlas turns her message into a test.</p>
       </div>
       <figure ref={ref} className="studio" data-step={step} data-playing={playing}>
         <div className="window">
           <WindowBar channel />
-          <Message from="You">@Atlas Why won’t Kite touch down?</Message>
-          <Message from="Atlas" visible={step >= 1}>I checked <code>reward.ts</code>. Every second near the pad earns points. Hovering pays more than landing.</Message>
-          <Message from="Maya Chen" visible={step >= 2}>Only count a landing if the skids touch the pad below 0.2 m/s.</Message>
+          <Message from="You" typing={typing(0)}>@Atlas Why won’t Kite touch down?</Message>
+          <Message from="Atlas" visible={step >= 1} typing={typing(1)}>I checked <code>reward.ts</code>. Every second near the pad earns points. Hovering pays more than landing.</Message>
+          <Message from="Maya Chen" visible={step >= 2} typing={typing(2)}>Only count a landing if the skids touch the pad below 0.2 m/s.</Message>
           <Message from="You" visible={step >= 3}>@Atlas Test Maya’s rule on flight 42.</Message>
-          {playing && step < 3 && <div className="typing" aria-hidden="true"><i /><i /><i />{['Atlas', 'Maya', 'You'][step]} typing</div>}
         </div>
       </figure>
     </section>

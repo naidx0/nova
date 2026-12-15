@@ -397,6 +397,9 @@
 .jobs [data-done="true"] :is(svg, small) { color: var(--ok); }
 
 .rig video {
+  aspect-ratio: 1.95;
+  object-fit: cover;
+  object-position: center 65%;
   display: block;
   width: 100%;
 }
@@ -440,12 +443,17 @@
 .tools figcaption svg { font-size: 24px; color: var(--link); }
 .tools figcaption code { display: block; color: var(--text2); margin-top: 3px; }
 .memory > svg { display: block; margin: 24px auto; width: 100%; }
-.query text { fill: var(--text); font-size: 19px; }
-.query text + text { fill: var(--text2); font: 15px var(--mono); }
+.query text { fill: var(--text); font-size: 21px; }
+.query text + text { fill: var(--text2); font: 17px var(--mono); }
 .query path, .query use { fill: none; stroke: var(--hair); }
 .query[data-on="true"] use { stroke: var(--link); stroke-width: 3; stroke-dasharray: 10 38; }
 .memory output { text-align: center; }
-.memory output svg { flex: none; color: var(--link); }
+[data-mode="dark"] .layer image { filter: invert(1); }
+.layer { color: var(--text3); }
+.layer[data-on="true"] { color: var(--link); }
+.query[data-on="false"] { opacity: .42; }
+.memory .question { margin-right: 0; border-radius: var(--r-field) var(--r-field) 4px; }
+.desktop .memory output { margin-left: 0; border-radius: 4px var(--r-field) var(--r-field); }
 .revisions { display: flex; gap: 4px; margin: 18px 0; }
 .revisions span { flex: 1; text-align: center; background: var(--sidebar); padding: 9px 0; font-size: clamp(11px, 1.15vw, 15px); }
 .revisions [data-tested="true"] { color: var(--text3); }
@@ -461,10 +469,10 @@
 
   .memory[data-playing="true"] .query use { animation: retrieve 1.1s linear infinite; }
   @keyframes retrieve { to { stroke-dashoffset: -96; } }
-  .memory[data-playing="true"] svg > g:last-child > g { animation: separate 5.3s var(--ease) infinite; }
-  .memory svg > g:last-child > g:first-child { --lift: 16px; }
-  .memory svg > g:last-child > g:last-child { --lift: -16px; }
-  @keyframes separate { 30%, 62% { translate: 0 var(--lift, 0); } }
+  .memory[data-playing="true"] :is(.query, .layer) { transition: opacity 450ms, transform 650ms var(--ease), color 400ms; }
+  .memory[data-playing="true"] .layer[data-on="false"] { opacity: .28; transform: translate(14px, 20px); }
+  .memory[data-playing="true"] .layer[data-on="true"] { animation: link-layer 680ms var(--ease); }
+  @keyframes link-layer { 40% { filter: drop-shadow(0 0 6px var(--link)); } }
 }
 @media (max-width: 900px) {
   .desktop .studio, .desktop .drafting, .desktop .phone-stage, .tools, .memory { width: min(100%, 600px); justify-self: center; }
@@ -472,7 +480,10 @@
 @media (max-width: 540px) {
   .desktop .tools, .desktop .memory { padding: 6% 0; }
   .desktop .instruction, .desktop .question, .desktop .memory output { padding: 12px; font-size: 13px; gap: 6px; }
+  .query text { font-size: 25px; }
+  .query text + text { font-size: 21px; }
   .desktop .tools figcaption code { font-size: 11px; }
+  .desktop .tool-stage { min-height: 205px; }
 }
 
 .channel { height: fit-content; max-width: 22em; background: var(--ground); padding: 18px; color: var(--text2); }
@@ -538,7 +549,7 @@
 .window-bar svg { font-size: 1.2em; color: var(--text2); }
 .window-bar span { color: var(--text2); margin-right: 10px; }
 .window-bar i { width: 9px; height: 9px; background: var(--border); border-radius: 50%; box-shadow: 15px 0 var(--border), 30px 0 var(--border); margin-right: 44px; }
-.message { margin: 1em var(--inset); }
+.window .message { position: relative; margin: 1em var(--inset); }
 .sender, .typing { display: flex; gap: 7px; align-items: center; font-size: .85em; font-weight: 550; margin-bottom: 6px; }
 .atlas, .maya { display: inline-block; width: 1.12em; height: 1.12em; flex: none; }
 .atlas {
@@ -562,8 +573,8 @@
   border-radius: var(--r-field) var(--r-field) 4px var(--r-field);
 }
 .bubble code { color: var(--link); }
-#workspace .window { padding-bottom: 28px; }
-.typing { position: absolute; left: var(--inset); bottom: 8px; gap: 4px; color: var(--text2); }
+#workspace .window { padding-block: 8px; }
+.typing { position: absolute; left: 0; top: calc(100% + 12px); gap: 4px; color: var(--text2); }
 .typing i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
 .typing i:last-child { margin-right: 4px; }
 .desktop[data-moving="true"] [data-visible="false"] { visibility: hidden; opacity: 0; transform: translateY(10px); }

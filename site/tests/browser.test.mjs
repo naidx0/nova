@@ -59,8 +59,8 @@ after(async () => {
 });
 
 /** Opens `route` and collects what went wrong while it was open. A browser refusing the app link is not the page's fault. */
-async function open(route, { width = 1280, height = 800, reducedMotion = 'reduce', colorScheme = 'light', userAgent, permissions } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion, colorScheme, ...(userAgent ? { userAgent } : {}), ...(permissions ? { permissions } : {}) });
+async function open(route, { width = 1280, height = 800, reducedMotion = 'reduce', colorScheme = 'light', hasTouch = false, userAgent, permissions } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion, colorScheme, hasTouch, ...(userAgent ? { userAgent } : {}), ...(permissions ? { permissions } : {}) });
   const page = await ctx.newPage();
   // Capture the actual handoff before Chrome can launch an installed app or redact the URL in its error.
   if (route.startsWith('/join')) {
@@ -1017,6 +1017,7 @@ test('the desktop landing tells the story in a live workspace and switches theme
     const light = await surface();
     await page.getByRole('button', { name: 'Switch to dark' }).click();
     assert.equal(await page.getAttribute('html', 'data-mode'), 'dark');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#workspace .window')).backgroundColor === 'rgb(18, 18, 18)');
     assert.notEqual(await surface(), light);
     await page.locator('.hero a[href="#project"]').click();
     assert.equal(new URL(page.url()).hash, '#project');
@@ -1025,7 +1026,7 @@ test('the desktop landing tells the story in a live workspace and switches theme
   }
 });
 
-test('inline definitions open on hover, keyboard and tap without shifting the story', { skip }, async () => {
+test('inline definitions open on hover and keyboard focus and close on Escape', { skip }, async () => {
   const { page, close } = await open('/');
   try {
     const term = page.getByRole('button', { name: 'Parallax', exact: true });
@@ -1041,17 +1042,25 @@ test('inline definitions open on hover, keyboard and tap without shifting the st
     await tip.waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await tip.count(), 0);
-    await page.setViewportSize({width: 320, height: 600});
+  } finally {
+    await close();
+  }
+});
+
+test('inline definitions fit on a small touch screen without shifting the story', { skip }, async () => {
+  const { page, close } = await open('/', { width: 320, height: 600, hasTouch: true });
+  try {
+    const tip = page.getByRole('tooltip');
     const terms = page.locator('.narration button');
     assert.ok(await terms.count() >= 5);
     for (const button of await terms.all()) {
       await button.evaluate(b => b.scrollIntoView({ block: 'center', behavior: 'instant' }));
       const before = await button.boundingBox();
-      await button.click();
+      await button.tap();
       const box = await tip.boundingBox();
       assert.ok(box && box.x >= 0 && box.x + box.width <= 320 && box.y >= 0 && box.y + box.height <= 600);
       assert.deepEqual(await button.boundingBox(), before);
-      await page.mouse.click(1, 1);
+      await page.touchscreen.tap(1, 1);
       assert.equal(await tip.count(), 0);
     }
   } finally {
@@ -1097,6 +1106,9 @@ test('runtime figures distinguish fields, command counts and first-check timings
     assert.equal(await plots.count(), 3);
     assert.match(await plots.first().innerText(), /Chat history/);
     assert.equal(await page.locator('.memory .query').count(), 3);
+    assert.equal(await page.locator('.memory .layer[data-on="true"]').count(), 3);
+    assert.match(await page.locator('.memory output').textContent(), /reward.ts/);
+    assert.match(await page.locator('.diff').textContent(), /contact && speed < 0.2/);
     assert.deepEqual(await plots.locator('figure').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), [
       'Handoff fields retained', 'Commands run', 'Time to first check',
     ]);

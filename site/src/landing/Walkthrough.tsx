@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Bell, Brain as BrainIcon, Check, DesktopTower, GitBranch, GitFork, Play, ArrowRight, Terminal, Cube, MagnifyingGlass, Hash, Database } from '@phosphor-icons/react';
+import { Bell, Brain as BrainIcon, Check, DesktopTower, GitBranch, GitFork, Play, ArrowRight, Terminal, Cube, MagnifyingGlass, Hash } from '@phosphor-icons/react';
 import { Benchmark } from './Benchmark';
 import { useScene } from './motion';
 import { Briefing, Report, Team } from './Conversation';
@@ -84,49 +84,53 @@ function Threads() {
 }
 
 const records = [
-  ['Maya in #flight-lab', 'Touch < 0.2 m/s'],
-  ['Flight 42', '40 cm / no contact'],
+  ['Maya’s rule', 'Below 0.2 m/s'],
+  ['Flight 42', '40 cm hover'],
   ['reward.ts', 'File changed'],
 ];
 
 function Brain() {
-  const { ref, step, playing } = useScene<HTMLDivElement>(4, [900, 900, 900, 2600]);
+  const { ref, step, playing } = useScene<HTMLDivElement>(4, [750, 750, 900, 3400]);
   return (
     <section id="brain-v2" className="chapter reverse">
       <div className="narration">
         <span><BrainIcon />04 / Project memory</span>
-        <h2>Pick up the next day.</h2>
-        <p>Start a new session. <Term name="Brain" /> brings back Maya’s rule and the failed replay. It also spots an overnight edit to the reward code, so Atlas knows to check it again.</p>
+        <h2>Pick up where you left off.</h2>
+        <p>The next morning, <Term name="Brain" /> brings Maya’s rule and the replay into a new session. It flags an overnight edit to the reward code. Does the fix still work?</p>
         <Benchmark name="brain" />
       </div>
       <div className="memory" ref={ref} data-step={step} data-playing={playing}>
         <div className="question">Atlas, what’s left to check?</div>
-        <svg viewBox="0 0 560 292" role="img" aria-label="Brain gathers three project records for a new session">
+        <svg viewBox="0 0 560 314" role="img" aria-label="Brain connects Maya’s rule, the replay and the edited file to the new session.">
           <defs>
-            <pattern id="bits" width="6" height="6" patternUnits="userSpaceOnUse">
-              <rect width="3" height="3" fill="currentColor" opacity=".45" />
+            <pattern id="bits" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="skewY(25)">
+              <rect width="3" height="3" fill="currentColor" />
             </pattern>
+            <path id="plane" d="M0 -57 116 0 0 57 -116 0Z" />
           </defs>
           {records.map(([label, text], i) => (
             <g className="query" key={label} data-on={i <= step}>
-              <text x="10" y={52 + 85 * i}>{label}</text>
-              <text x="10" y={76 + 85 * i}>{text}</text>
-              <path id={'stream' + i} d={`M209 ${62 + i * 85} C285 ${62 + i * 85} 284 147 367 147`} />
+              <text x="8" y={46 + 102 * i}>{label}</text>
+              <text x="8" y={73 + 102 * i}>{text}</text>
+              <path id={'stream' + i} d={`M185 ${55 + i * 102} H216 L263 ${93 + i * 64} H308`} />
               <use href={'#stream' + i} />
             </g>
           ))}
-          <g transform="translate(438 145)" stroke="currentColor" fill="var(--ground)">
-            {[46, 0, -46].map((y, i) => (
-              <g key={y} transform={'translate(0 ' + y + ')'}>
-                <path d="M-76 -11v28a76 23 0 0 0 152 0v-28" />
-                <path d="M-76 -11v28a76 23 0 0 0 152 0v-28" fill="url(#bits)" />
-                <ellipse cy="-11" rx="76" ry="23" />
-                <circle cx="48" cy="17" r="4" fill={i <= step ? 'var(--link)' : 'var(--ground)'} stroke="none" />
+          {records.map(([label], i) => (
+            <g key={label} transform={'translate(424 ' + (93 + 64 * i) + ')'}>
+              <g className="layer" data-on={i <= step}>
+                <path d="M-116 0 0 57 116 0V10L0 67 -116 10Z" fill="var(--selected)" stroke="currentColor" />
+                <use href="#plane" fill="var(--ground)" stroke="currentColor" />
+                <use href="#plane" fill="url(#bits)" opacity=".42" />
+                <path d="M-100 0 0 49 100 0" stroke="currentColor" fill="none" />
+                <rect x="-30" y="-30" width="60" height="60" transform="scale(1 .5) rotate(45)" fill="var(--ground)" stroke="currentColor" />
+                <image href="/desktop/orbital-aperture.svg" x="-26" y="-14" width="52" height="28" preserveAspectRatio="none" />
+                <path d="M42 41 61 32M66 30 71 27" stroke="currentColor" strokeWidth="4" />
               </g>
-            ))}
-          </g>
+            </g>
+          ))}
         </svg>
-        <output><Database />{['Reading the team chat', 'Finding the failed run', 'Checking the file', 'reward.ts changed. I’ll rerun flight 42.'][step]}</output>
+        <output><i className="atlas" />{['Reading Maya’s message…', 'Opening flight 42…', 'Checking reward.ts…', 'reward.ts changed. I’ll rerun flight 42.'][step]}</output>
       </div>
     </section>
   );
