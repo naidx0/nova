@@ -34,12 +34,12 @@ test("tokens.json is theme.css's light and dark tokens, exactly", () => {
   assert.notDeepEqual(TOKENS.dark, drifted);
 });
 
-test("the book's Pilots are bots.json's ten shapes and three colour classes theme.css draws", () => {
+test("the book's Pilots are bots.json's ten shapes and ten colour classes theme.css draws", () => {
   const shapes = JSON.parse(read("desktop/src/bots.json")).shapes.map((s) => s.id);
   assert.equal(shapes.length, 10);
   assert.deepEqual(TOKENS.pilots.shapes, shapes);
   for (const s of shapes) assert.ok(BOOK.includes(s), `BRAND.md names the ${s} shape`);
-  assert.equal(TOKENS.pilots.colours.length, 3);
+  assert.equal(TOKENS.pilots.colours.length, 10);
   for (const { class: cls, token } of TOKENS.pilots.colours) {
     const rule = CSS.match(new RegExp(`\\.${cls}\\s*\\{[^}]*\\}`))?.[0] ?? "";
     assert.ok(rule.includes(`var(${token})`), `.${cls} is drawn in ${token}: ${rule}`);

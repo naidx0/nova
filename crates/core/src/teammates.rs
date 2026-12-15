@@ -1855,6 +1855,17 @@ mod tests {
     }
 
     #[test]
+    fn pilot_identity_preserves_paragraphs_and_counts_characters() {
+        let mut d = draft("Delta");
+        d.role = format!("Review\n\n{}", "\u{e9}".repeat(1992));
+        let t = validate(&d, None, &[]).unwrap();
+        assert_eq!(t.role, d.role);
+        assert!(crate::pilots::profile_block(&t, &[]).contains(&d.role));
+        d.role.push('!');
+        assert!(validate(&d, Some(&t), &[]).unwrap_err().contains("2000"));
+    }
+
+    #[test]
     fn colour_agent_and_model_are_checked() {
         let mut d = draft("Miso");
         d.color = "blue".into();

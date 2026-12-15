@@ -330,7 +330,7 @@ test("a menu dropped from a button anchors Floating UI to the button, a context 
   assert.deepEqual(pointer, { x: 5, y: 6, width: 0, height: 0, left: 5, top: 6, right: 5, bottom: 6 });
 });
 
-test("the shape set is the friendly ten, and role presets fit the store's 48 characters", () => {
+test("the shape set is the friendly ten, and role presets stay short enough for a card", () => {
   assert.deepEqual(
     bots.shapes.map((s: { id: string }) => s.id),
     ["lozenge", "orb", "block", "diamond", "hexagon", "octagon", "capsule", "pentagon", "prism", "chevron"],
@@ -443,6 +443,9 @@ test("New Pilot is three short steps with a live card; Edit shows them all", () 
   assert.match(create, /<legend>Name it<\/legend>/);
   assert.doesNotMatch(create, /<legend>Give it a job<\/legend>/);
   assert.match(create, />Continue</);
+  assert.match(create, /aria-label="Pilot shape"/);
+  assert.match(create, /aria-label="Pilot color"/);
+  assert.equal((create.match(/ color" aria-pressed=/g) || []).length, 10);
   assert.match(create, /aria-label="Preview"/);
   const edit = station({ edit: "Edit Pilot", pilot: home.pilots[1] });
   for (const field of ["Pilot access", "Pilot shape", "Pilot color", "Model and effort"])
@@ -452,7 +455,12 @@ test("New Pilot is three short steps with a live card; Edit shows them all", () 
   assert.match(edit, />Save</);
   assert.match(edit, /People call it @docs in any channel\./);
   // theme.css's .count is the floating badge; the role counter stays under its field.
-  assert.match(edit, /class="muted roleCount">16 of 48</);
+  assert.match(edit, /<textarea[^>]*maxLength="2000"[^>]*aria-label="Identity and scope"/i);
+  assert.doesNotMatch(edit, /class="muted roleCount"/);
+  const long = station({ edit: "Edit Pilot", pilot: { ...home.pilots[1], role: "a".repeat(1950) } });
+  assert.match(long, /class="muted roleCount">1950 of 2000</);
+  assert.match(edit, /Working folder/);
+  assert.doesNotMatch(edit, /aria-label="Runs on"/);
   assert.doesNotMatch(edit, /class="muted count"/);
 });
 

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { mkdtempSync, rmSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,7 @@ async function session(t, registry = "") {
     fileURLToPath(import.meta.url),
   );
   env.SEQUENCE_ID_URL = registry;
+  env.FAKE_PROMPT_LOG = join(world, "prompts.jsonl");
   const child = spawn(resolve("target/debug/seq-bridge"), [], {
     env,
     windowsHide: true,
@@ -71,7 +72,7 @@ async function session(t, registry = "") {
     });
   }
   await call("project", { path: project, name: "Studio" });
-  return { call, project, events, socket, unasked };
+  return { call, project, events, socket, unasked, env };
 }
 
 test(
@@ -398,6 +399,53 @@ test("skill edits round-trip paused instructions and refuse stale or unlisted fi
   await assert.rejects(call("skill_text", { ...spec, dir: "linked" }));
   await call("skill_remove", spec);
   await assert.rejects(call("skill_text", spec));
+});
+
+test("a new Pilot greets once, keeps its mark and supports a local folder override", async (t) => {
+  const { call, project, env } = await session(t);
+  const mark = { family: "lines", lines: 3, angle: 0, colour: 9, bot: { preset: "orb" } };
+  const draft = { name: "Finch", agent: "claude", mark };
+  const { id } = await call("pilot", { draft });
+  const dm = () => call("dm", { id });
+  const thread = String((await dm()).thread_id);
+  const messages = async () => (await call("detail", { thread })).messages;
+  const [hello] = await messages();
+  assert.equal(hello?.role, "agent");
+  assert.equal(hello.kind, "text");
+  assert.match(hello.body, /Finch/);
+  assert.equal(existsSync(env.FAKE_PROMPT_LOG), false);
+  assert.equal((await call("home")).pilots.find(p => p.id === id).mark.colour, 9);
+  await call("pilot", { id, draft, project });
+  assert.equal((await dm()).project, project);
+  await call("pilot", { id, draft, project: null });
+  assert.equal((await dm()).project, null);
+  assert.deepEqual(await messages(), [hello]);
+  assert.equal(await call("teammate_remove", { id }), true);
+  assert.equal(await call("teammate_remove", { id }), false);
+  assert.deepEqual(await messages(), [hello]);
+});
+
+test("first Pilot message without a project runs in the profile home with the full identity", async (t) => {
+  const { call, env } = await session(t);
+  const draft = { name: "Finch", agent: "claude", role: "Review changes" };
+  const { id } = await call("pilot", { draft });
+  const thread = String((await call("dm", { id })).thread_id);
+  await call("message", { thread, pilot: id, text: "What can you help with?" });
+  for (let i = 0; i < 200 && !existsSync(env.FAKE_PROMPT_LOG); i++) await delay(25);
+  const first = path => JSON.parse(readFileSync(path, "utf8").split("\n")[0]);
+  const { cwd } = first(env.FAKE_SPAWN_LOG);
+  assert.equal(resolve(cwd), resolve(env.HOME));
+  assert.ok(first(env.FAKE_PROMPT_LOG).text.includes(draft.role));
+  assert.equal((await call("dm", { id })).project, null);
+});
+
+test("Pilot identity keeps its paragraphs through create and edit", async (t) => {
+  const { call } = await session(t);
+  const draft = { name: "Finch", agent: "claude", role: "Review changes.\n\n" + "Check for broken links. ".repeat(65).trim() };
+  const saved = await call("pilot", { draft });
+  assert.equal(saved.role, draft.role);
+  draft.role += "\nAsk before publishing.";
+  assert.equal((await call("pilot", { id: saved.id, draft })).role, draft.role);
 });
 
 test("channel roster keeps pending invitations separate from joined Pilots", async (t) => {
