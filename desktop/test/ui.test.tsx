@@ -389,10 +389,11 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   assert.match(rule(".composeBar"), /\n\s*padding: 0 var\(--cz-in\);/);
   const strip = rule("footer");
   assert.match(strip, /\n\s*padding: 0;/, "the strip adds no inset of its own");
-  // Both readings share one button, still aligned with the send control.
+  // Keep the last meter aligned with the send control.
+  assert.match(rule("footer .footMeters:last-child"), /margin-right: var\(--cz-in\)/);
   assert.match(rule("footer > button"), /\n\s*padding: 0 var\(--cz-in\);/);
   const gap = px(strip, "margin-top");
-  assert.ok(gap >= 6 && gap <= 8, "the strip sits 6 to 8px under the composer, not " + gap);
+  assert.equal(gap, 8, "leave breathing room between the input and footer");
 });
 
 test("the reply sets on whole-pixel lines, and a step that settles rises in on the compositor", () => {
