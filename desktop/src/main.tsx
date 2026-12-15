@@ -1037,7 +1037,8 @@ function App() {
   );
   const current = home.workbench.threads.find((t) => t.id === thread);
   const branchName = current?.branch || head.data || "Working tree";
-  // The channel or Pilot in front of the person is read too: its messages are marked seen as they come.
+  // The channel or Pilot in front of the person is read too: each newer row of it (a reply streams in as several) is
+  // marked seen as it comes.
   const reading = [...home.channels, ...home.pilots].find((r) => r.last?.thread === +thread!)?.last;
   useEffect(() => {
     const front = () => {
@@ -1048,7 +1049,7 @@ function App() {
     front();
     window.addEventListener("focus", front);
     return () => window.removeEventListener("focus", front);
-  }, [current?.id, current?.status, current?.last_at_ms, reading?.unread]);
+  }, [current?.id, current?.status, current?.last_at_ms, reading?.timestamp]);
   const channel = channels.get("n" + thread);
   const changes = useQuery<Change[]>(
     current || panel?.tool === "Changes" ? "changes" : "",
