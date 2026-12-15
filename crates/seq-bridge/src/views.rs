@@ -220,13 +220,6 @@ pub fn search(api: &Api, p: &Value) -> R<Value> {
 mod tests {
     use super::*;
     use seq_usage::{LimitKind, Window};
-    struct Folder(std::path::PathBuf);
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn api(dir: &std::path::Path) -> Api {
         let (hub, _) =
             sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
@@ -246,12 +239,10 @@ mod tests {
     #[test]
     fn memory_health_shows_stale_anchors_and_a_recheck_counts_them() {
         use sequence_core::memlayers::{CodeAnchor, Layer, MemOpts, Origin, Place, Who};
-        let dir =
-            Folder(std::env::temp_dir().join(format!("nova-views-{}", getrandom::u64().unwrap())));
-        std::fs::create_dir_all(&dir.0).unwrap();
-        let api = api(&dir.0);
-        let repo = dir.0.to_str().unwrap().to_owned();
-        let file = dir.0.join("api.rs");
+        let dir = tempfile::tempdir().unwrap();
+        let api = api(dir.path());
+        let repo = dir.path().to_str().unwrap().to_owned();
+        let file = dir.path().join("api.rs");
         std::fs::write(&file, "original").unwrap();
         let thread = {
             let s = api.store.lock().unwrap();
@@ -313,10 +304,8 @@ mod tests {
 
     #[test]
     fn remote_jobs_say_unavailable_without_the_device_mesh() {
-        let dir =
-            Folder(std::env::temp_dir().join(format!("nova-jobs-{}", getrandom::u64().unwrap())));
-        std::fs::create_dir_all(&dir.0).unwrap();
-        let api = api(&dir.0);
+        let dir = tempfile::tempdir().unwrap();
+        let api = api(dir.path());
         assert_eq!(
             remote_jobs(&api).unwrap(),
             json!({"available":false,"jobs":[]}),
