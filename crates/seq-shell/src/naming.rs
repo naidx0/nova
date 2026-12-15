@@ -107,7 +107,7 @@ pub fn title_run(available: &[String]) -> Option<(&'static str, Vec<String>)> {
     Some((agent, args))
 }
 
-/// The store key of who names threads (Settings, Coding apps): an agent's id, or nothing for each thread's own agent.
+/// The preferred naming agent in Settings. An empty value uses the lightweight model order.
 pub const NAMER: &str = "naming.agent";
 
 /// The cheap model a thread is named with and its flags: the person's pick (`picked`) when that agent names, else the
@@ -152,7 +152,7 @@ impl Api {
         s.kv(NAMER).ok().flatten().filter(|a| !a.trim().is_empty())
     }
 
-    /// Picks the agent that names threads; `None` goes back to each thread's own agent.
+    /// Pick the first agent to try. `None` restores the lightweight model order.
     pub fn set_thread_namer(&self, agent: Option<&str>) -> Result<(), String> {
         self.store
             .lock()
@@ -235,13 +235,12 @@ pub(crate) async fn name_on(
         let Ok(account) = lv.try_account_for(thread_id, agent) else {
             continue;
         };
+        if (agent != own && !accounts.contains(&account.account_id))
+            || !lv
+                .store
+                .lock()
+                .is_ok_and(|s| may_read(&s, thread_id, &account))
         {
-            let s = lv.store.lock().unwrap();
-            if !may_read(&s, thread_id, &account) {
-                continue;
-            }
-        }
-        if agent != own && !accounts.contains(&account.account_id) {
             continue;
         }
         let Some(provider) = models.provider(agent) else {
