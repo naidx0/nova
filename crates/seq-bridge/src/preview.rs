@@ -419,7 +419,8 @@ impl Link {
             url: None,
             viewport: String::new(),
             opened: false,
-            shared: true,
+            // Fail closed: nobody's preview is shared until the person turns sharing on.
+            shared: false,
             next: 0,
             waiting: Vec::new(),
         }))
@@ -467,7 +468,7 @@ impl Link {
         let (id, answer) = {
             let mut s = self.0.lock().map_err(e)?;
             if !s.shared {
-                return Err("The person stopped agents inspecting the preview".into());
+                return Err("The preview is not shared with agents: the person turns that on in the Browser tab".into());
             }
             let url = s.url.as_deref().ok_or("No build preview is open")?;
             let web = url.starts_with("http://") || url.starts_with("https://");
@@ -509,6 +510,27 @@ impl Link {
 }
 
 static LINK: Link = Link::new();
+
+/// The build preview as agents inspect it (the `preview_inspect` tool, through the app's harness): `link`'s refusals,
+/// then the host's answer within `wait`.
+pub fn inspector(
+    link: &'static Link,
+    events: Arc<dyn Events>,
+    wait: Duration,
+) -> seq_shell::live::PreviewInspect {
+    Arc::new(move |what| link.inspect(what, &*events, wait))
+}
+
+/// Give the engine's agents the shared preview: `preview_inspect` asks [`LINK`], as the host's own calls do.
+pub fn serve(api: &Api) {
+    if let Some(live) = api.live.get() {
+        let _ = live.preview.set(inspector(
+            &LINK,
+            api.events.clone(),
+            Duration::from_secs(10),
+        ));
+    }
+}
 
 /// The `preview.*` calls of the desktop bridge.
 pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
@@ -765,6 +787,74 @@ mod tests {
         assert_eq!(link.status()["viewport"], "tablet");
         let _ = link.inspect("state", &events, quick);
         assert_eq!(events.0.lock().expect("heard").len(), 2);
+    }
+
+    /// Fail closed: a preview nobody has shared yet is no agent's to inspect. The engine starts with sharing off, says so,
+    /// and refuses before the host is asked, however local the page.
+    #[test]
+    fn sharing_starts_off_and_nothing_is_inspected_until_the_person_turns_it_on() {
+        let link = Link::new();
+        let events = Heard::default();
+        assert_eq!(link.status()["shared"], false);
+        link.set_state(
+            Some("http://localhost:5173/".into()),
+            "desktop".into(),
+            true,
+        );
+        let refused = link
+            .inspect("dom", &events, Duration::from_millis(50))
+            .expect_err("not shared yet");
+        assert!(refused.contains("not shared"), "{refused}");
+        assert!(events.0.lock().expect("heard").is_empty());
+        // Once the person shares it, the host is asked (positive control).
+        link.share(true);
+        let _ = link.inspect("dom", &events, Duration::from_millis(50));
+        assert_eq!(events.0.lock().expect("heard").len(), 1);
+    }
+
+    /// The agents' side of the link (the `preview_inspect` tool): what it answers is the shared preview's, through the
+    /// same refusals, and every look it takes reaches the host as the `preview.inspect` event that lights the Browser's
+    /// "Agent inspecting" badge.
+    #[test]
+    fn the_agents_inspector_asks_the_host_only_while_the_preview_is_shared() {
+        let link: &'static Link = Box::leak(Box::new(Link::new()));
+        let events = Arc::new(Heard::default());
+        let inspect = inspector(link, events.clone(), Duration::from_secs(10));
+        // Nothing open, then open but not shared: refused, the host never asked.
+        assert!(inspect("dom").is_err());
+        link.set_state(
+            Some("http://127.0.0.1:3000/".into()),
+            "desktop".into(),
+            true,
+        );
+        assert!(inspect("dom")
+            .expect_err("not shared")
+            .contains("not shared"));
+        assert!(events.0.lock().expect("heard").is_empty());
+        // Shared: the host is asked and its answer is the tool's.
+        link.share(true);
+        let waiting = {
+            let inspect = inspect.clone();
+            std::thread::spawn(move || inspect("state"))
+        };
+        let id = loop {
+            if let Some((topic, p)) = events.0.lock().expect("heard").last() {
+                assert_eq!(topic, "preview.inspect");
+                assert_eq!(p["what"], "state");
+                break p["id"].as_u64().expect("id");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        link.answer(id, Ok(json!({"title":"App"})))
+            .expect("answered");
+        assert_eq!(
+            waiting.join().expect("joined").expect("state")["title"],
+            "App"
+        );
+        // Stopped again: refused at once.
+        link.share(false);
+        assert!(inspect("console").is_err());
+        assert_eq!(events.0.lock().expect("heard").len(), 1);
     }
 
     #[test]

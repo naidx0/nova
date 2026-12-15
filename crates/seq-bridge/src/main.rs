@@ -186,6 +186,7 @@ async fn run() -> R<()> {
     let admission = Admission::new();
     // The person's dev server ends with the bridge, however the loop below ends.
     let _previews = preview::Teardown;
+    preview::serve(&app.api);
     loop {
         // In this order: a call's reply waits for the events it emitted, so a turn's events land before its answer.
         let out = tokio::select! {

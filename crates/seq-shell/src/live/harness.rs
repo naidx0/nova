@@ -488,6 +488,12 @@ impl Harness for AppHarness {
             brain,
             corpus,
             research: own && chats && !read_only && caller.depth == 0,
+            // The person's own build preview, where the desktop app shows one: never a friend's run, a teammate's
+            // direct message or a read only run. Whether the person shares it is judged at each look.
+            preview: !read_only
+                && !dm
+                && !self.0.hub.is_peer(&caller.run_id)
+                && self.0.preview.get().is_some(),
             read_only,
         }
     }
@@ -2161,6 +2167,27 @@ impl Harness for AppHarness {
         .await
         .map_err(|e| HarnessError::Failed(e.to_string()))?
         .map_err(HarnessError::Failed)
+    }
+
+    /// A look at the build preview, through the desktop bridge's link: refused for a run that may not have it, and by the
+    /// link itself while the person does not share it. The link waits on the host, so the look runs off the runtime.
+    async fn preview_inspect(&self, caller: &Caller, what: &str) -> Result<Value, HarnessError> {
+        if !self.caps(caller).await.preview {
+            return Err(HarnessError::Failed(
+                "this run cannot inspect the build preview".into(),
+            ));
+        }
+        let inspect = self
+            .0
+            .preview
+            .get()
+            .cloned()
+            .ok_or_else(|| HarnessError::Failed("this app shows no build preview".into()))?;
+        let what = what.to_string();
+        crate::rt::spawn_blocking(move || inspect(&what))
+            .await
+            .map_err(|e| HarnessError::Failed(e.to_string()))?
+            .map_err(HarnessError::Failed)
     }
 
     async fn browser(&self, caller: &Caller, a: &BrowserArgs) -> Result<BrowserOut, HarnessError> {
