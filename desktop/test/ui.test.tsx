@@ -737,30 +737,72 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.match(box, /<button type="submit" class="send" aria-label="Send" disabled="">/, "nothing to send yet");
   assert.match(renderToStaticMarkup(<app.SideComposer title="x" running={false} send={async () => {}} />),
     /placeholder="Follow up on this side thread"/);
-  assert.match(rule(".sideComposer"), /\n\s*border-radius: var\(--r-ctl\);/);
+  // It is the chatbox's own box, smaller: the same fill, edge and corners as the composer.
+  assert.match(rule(".sideComposer"), /\n\s*border-radius: var\(--r-cz\);/);
 });
 
-test("Overview sits beside a centred column wherever 560px of it fits, and floats over a dimmed chat elsewhere", () => {
-  assert.equal(app.overviewFits(1143), false);
-  assert.equal(app.overviewFits(1144), true);
-  // Beside Overview the column narrows evenly on both sides, so it stays centred and never runs under the panel.
-  assert.match(rule(".chat.beside .measure"), /\n\s*max-width: min\(744px, 100cqi - 2 \* var\(--ow\)\);/);
+test("Overview sits beside the full column only, and floats over a veiled chat elsewhere; the chatbox never changes", () => {
+  // 744px column, 28px gutters and a 264px Overview on each side: below that it is a drawer, and the column and
+  // composer keep their width and place whatever Overview does.
+  assert.equal(app.overviewFits(1327), false);
+  assert.equal(app.overviewFits(1328), true);
+  assert.doesNotMatch(css, /\.beside|100cqi - 2 \* var\(--ow\)/, "nothing narrows the column for Overview");
   assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
   assert.match(css, /\n\s*--veil: color-mix\(in srgb, var\(--bg2\) 55%, transparent\);/);
-  // Its sections are cards of their own, apart, with no rules between them.
+  // Its sections are flat cards of their own, apart, with no rules or hairlines between them.
   const section = rule(".overview .ovSection");
-  assert.match(section, /\n\s*border-radius: var\(--r-ctl\);/);
-  assert.match(section, /\n\s*background: color-mix\(in srgb, var\(--s1\) 55%, transparent\);/);
+  assert.match(section, /\n\s*border-radius: var\(--r-xs\);/);
+  assert.match(section, /\n\s*background: color-mix\(in srgb, var\(--s1\) 70%, transparent\);/);
   assert.match(section, /\n\s*margin-bottom: 12px;/);
+  assert.doesNotMatch(section, /box-shadow|border:/);
   assert.doesNotMatch(css, /\.ovSection \+ \.ovSection \{[^}]*border-top/);
 });
 
-test("artifact launchers, approvals and the files card are opaque cards with tight corners, never pills", () => {
-  for (const card of [".artifactChip", ".approval", ".transcript .changed"]) {
+test("artifact launchers, approvals, the files card and the waiting line are flat square cards, never pills", () => {
+  // As the site's actions and Tesla's: an opaque fill, no border, 4px corners, generous padding.
+  for (const card of [".artifactChip", ".changed,\n.approval", ".waitingOn"]) {
     const r = rule(card);
-    assert.match(r, /\n\s*border-radius: var\(--r-ctl\);/, card);
-    assert.match(r, /\n\s*background: var\(--card18\);/, card);
+    assert.match(r, /\n\s*border-radius: var\(--r-xs\);/, card);
+    assert.match(r, /\n\s*background: var\(--s1\);/, card);
+    assert.match(r, /\n\s*border: 0;/, card);
+    assert.doesNotMatch(r, /box-shadow/, card);
   }
-  assert.match(rule(".artifactChip"), /\n\s*padding: 10px 14px;/);
-  assert.match(rule(".artifactChip"), /\n\s*box-shadow: inset 0 0 0 1px var\(--line2\);/);
+  assert.match(rule(".artifactChip"), /\n\s*padding: 10px 16px;/);
+  assert.match(rule(".artifactChip:hover"), /\n\s*background: var\(--s2\);/);
+  // An approval keeps the one attention ink, as a bar on its leading edge.
+  assert.match(css, /\n\.approval \{\n  max-height: 30vh;[^}]*\n  box-shadow: inset 2px 0 0 var\(--plan\);/);
+  assert.doesNotMatch(css, /\n\.transcript \.changed \{[^}]*(border-radius|background)/, "the files card takes the shared card");
+});
+
+test("Overview names each subagent's model first, then what it works on", () => {
+  const agents = [{ id: "7", title: "Fix the flaky test", model: "Opus", running: true }, { id: "8", title: "", model: "Haiku", done: true }];
+  const html = renderToStaticMarkup(<bench.Overview thread={{}} machine="This computer" branch="main" changes={[]} agents={agents}
+    pending={[]} plans={[]} open={none} close={none} />);
+  assert.match(html, /<span class="ovModel">Opus<\/span>Fix the flaky test/);
+  assert.match(html, />Haiku</, "a subagent with no title is its model");
+  assert.match(rule(".ovModel"), /var\(--mono\)/);
+});
+
+test("an agent's questions pop up one at a time, each answer a flat tile, then go together", () => {
+  const question = {
+    item: { id: 3, thread_id: 7, label: "Question", tool: "AskUserQuestion" }, vendor: true, fields: [
+      { id: "store", label: "Which store?", type: "pick", options: ["SQLite", "Postgres"] },
+      { id: "extras", label: "Which extras?", type: "picks", options: ["Backups", "Metrics"] },
+      { id: "name", label: "Name it" },
+    ],
+  };
+  const html = renderToStaticMarkup(<app.Approval question={question} refresh={none} />);
+  assert.match(html, /^<form class="approval ask enter">/);
+  assert.match(html, /<span class="askStep num">1 of 3<\/span>/);
+  assert.match(html, /<fieldset><legend>Which store\?<\/legend><label class="askOption"><input required="" type="radio" name="store" value="SQLite"\/><span>SQLite<\/span><\/label>/);
+  assert.match(html, /<fieldset hidden=""><legend>Which extras\?/, "later questions wait their turn");
+  assert.match(html, /<button type="button" class="primary">Next<\/button>/);
+  assert.doesNotMatch(html, />Back<|Send answers/);
+  const one = renderToStaticMarkup(<app.Approval question={{ ...question, fields: question.fields.slice(0, 1) }} refresh={none} />);
+  assert.doesNotMatch(one, /askStep|>Next</);
+  assert.match(one, /Send answers/);
+  assert.match(rule(".ask .askOption"), /\n\s*border-radius: var\(--r-xs\);/);
+  assert.match(rule(".approval button"), /\n\s*border-radius: var\(--r-xs\);/, "its actions are square too");
+  assert.match(rule(".ask fieldset[hidden]"), /display: none/);
+  assert.match(rule(".approval.ask"), /\n\s*box-shadow: inset 2px 0 0 var\(--plan\), var\(--pop-shadow\);/, "it floats over the composer");
 });

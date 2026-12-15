@@ -295,7 +295,9 @@ function leave(row: Element | null, then: () => Promise<unknown>) {
     .then(then)
     .then(() => setTimeout(() => el.isConnected && back(), 4000), back);
 }
-function Approval({
+// A tool call to approve, or an agent's questions: those pop up over the composer one at a time, each answer a tile,
+// and go back together.
+export function Approval({
   question,
   refresh,
 }: {
@@ -303,6 +305,16 @@ function Approval({
   refresh: () => void;
 }) {
   const { item: q, fields, vendor } = question;
+  const [at, go] = useState(0);
+  const count: number = fields?.length ?? 0;
+  const last = count <= 1 || at === count - 1;
+  // The next question opens only once this one is answered; the browser says what is missing.
+  const next = (form: HTMLFormElement) => {
+    const set = form.querySelectorAll("fieldset")[at];
+    const missing = [...(set?.elements ?? [])].find((el) => !(el as HTMLInputElement).checkValidity());
+    if (missing) (missing as HTMLInputElement).reportValidity();
+    else go(at + 1);
+  };
   const answer = async (decision: string, answers?: Data) => {
     await call("answer", {
       decision,
@@ -314,7 +326,7 @@ function Approval({
   };
   return (
     <form
-      className="approval"
+      className={fields ? "approval ask enter" : "approval"}
       onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
@@ -329,22 +341,29 @@ function Approval({
         );
       }}
     >
-      <b>{vendor && fields ? "Question" : /exitplanmode/i.test(q.tool) ? "Leave plan mode" : q.label}</b>
+      {fields ? (
+        <div className="askHead">
+          <b>{vendor ? "Question" : q.label}</b>
+          {count > 1 && <span className="askStep num">{at + 1 + " of " + count}</span>}
+        </div>
+      ) : (
+        <b>{/exitplanmode/i.test(q.tool) ? "Leave plan mode" : q.label}</b>
+      )}
       {!vendor && question.once && <p>{question.once}</p>}
       {fields ? (
-        fields.map((v: Data) => (
-          <fieldset key={v.id}>
+        fields.map((v: Data, i: number) => (
+          <fieldset key={v.id} hidden={i !== at}>
             <legend>{v.label}</legend>
             {v.options ? (
               v.options.map((o: string) => (
-                <label key={o}>
+                <label key={o} className="askOption">
                   <input
                     required={v.type === "pick"}
                     type={v.type === "pick" ? "radio" : "checkbox"}
                     name={v.id}
                     value={o}
                   />
-                  {o}
+                  <span>{o}</span>
                 </label>
               ))
             ) : (
@@ -364,9 +383,14 @@ function Approval({
         {!vendor && question.once === null && (
           <button type="button" onClick={() => answer("always")}>Always allow</button>
         )}
-        <button disabled={vendor && !fields} className="primary">
-          {vendor ? "Send answers" : "Approve"}
-        </button>
+        {at > 0 && <button type="button" onClick={() => go(at - 1)}>Back</button>}
+        {last ? (
+          <button disabled={vendor && !fields} className="primary">
+            {vendor ? "Send answers" : "Approve"}
+          </button>
+        ) : (
+          <button type="button" className="primary" onClick={(e) => next(e.currentTarget.form!)}>Next</button>
+        )}
       </div>
     </form>
   );
@@ -557,8 +581,8 @@ function autoMark(path: string): Mark {
   h = Math.abs(h);
   return { tone: tones[h % tones.length], pattern: patterns[(h >> 3) % patterns.length] };
 }
-// The narrowest column Overview may sit beside: 560px between 28px gutters and a 264px Overview on each side.
-export const overviewFits = (width: number) => width >= 560 + 2 * 28 + 2 * 264;
+// Overview sits beside the chat where the full 744px column, its 28px gutters and a 264px Overview each side fit.
+export const overviewFits = (width: number) => width >= 744 + 2 * 28 + 2 * 264;
 // A follow-up to a side thread goes to that thread: an empty model and effort keep the ones it runs on, and a running
 // side thread takes it as a steer (the bridge's send).
 export const sideSend = (id: string, text: string) => ({ thread_id: id, worktree: false, model: "", effort: "", text: text.trim() });
@@ -826,10 +850,9 @@ function App() {
     clearTimeout(peekTimer.current);
     peekTimer.current = window.setTimeout(() => peek(on), on ? 300 : 160);
   };
-  // Overview sits beside the chat wherever the column keeps at least 560px between its 28px gutters and a 264px
-  // Overview on each side: the column narrows evenly (theme.css, .chat.beside), so it stays centred and never runs
-  // under the panel. Elsewhere Overview is a drawer over a dimmed chat. Measured on whichever element draws the
-  // workspace: a plain one at launch, the panes' group once it loads.
+  // Overview sits beside the chat only where the full 744px column, its 28px gutters and a 264px Overview on each side
+  // all fit: the column and the composer never narrow or move. Elsewhere Overview is a drawer over a veiled chat.
+  // Measured on whichever element draws the workspace: a plain one at launch, the panes' group once it loads.
   const room = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
     const observer = new ResizeObserver(() => fit(overviewFits(el.clientWidth)));
@@ -2183,8 +2206,7 @@ function App() {
       {createPortal(
         <>
           {starter ? (
-            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")
-              + (beside ? " beside" : "")}>
+            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}>
               {newThread ? (
                 <div className="welcome measure">
                   <div

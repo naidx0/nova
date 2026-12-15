@@ -233,7 +233,9 @@ test("the log keeps one rhythm: prose and thoughts carry no stray margins of the
   assert.match(block(".steps .stepList"), /\n\s*gap: 2px;/);
   assert.match(block(".steps .said article > *"), /\n\s*margin-block: 0;/);
   assert.match(block(".steps .said"), /\n\s*padding: 4px 8px 4px 23px;/, "prose lines up with the verbs, past the icon column");
-  assert.match(block(".steps .thought p"), /\n\s*margin: 2px 0 4px 18px;/);
+  assert.match(block(".steps .thought p"), /\n\s*margin: 0 0 0 18px;\n\s*padding: 2px 0 4px 12px;/, "a closed thought adds no height");
+  assert.match(renderToStaticMarkup(<Log rows={["Weighing the two stores."]} />),
+    /<div class="fold" data-open="false" inert=""><div><p>Weighing the two stores\.<\/p><\/div><\/div>/, "the paragraph's box is not the fold's row");
   assert.doesNotMatch(css, /\n\.steps \.thought p \{\n\s*margin: 4px 0 10px 18px;/, "no second, looser thought margin");
   assert.match(block(".steps .aside em"), /tabular-nums/);
 });
@@ -241,7 +243,7 @@ test("the log keeps one rhythm: prose and thoughts carry no stray margins of the
 test("a turn waiting on its subagents says so, never Thinking", () => {
   const agents = [
     { id: "7", title: "Fix the flaky test", running: true },
-    { id: "8", title: "Draft the notes", running: true },
+    { id: "8", title: "Draft the notes", model: "Sonnet", running: true },
     { id: "9", title: "Old work", running: false, done: true },
   ];
   const user = { id: 0, role: "user", kind: "text", body: "go" };
@@ -257,6 +259,8 @@ test("a turn waiting on its subagents says so, never Thinking", () => {
   assert.match(bar, /^<div class="waitingOn" role="status">/);
   assert.match(bar, /Waiting on 2 subagents/);
   assert.match(bar, /Draft the notes/, "the newest running subagent");
+  assert.match(bar, /<span class="model">Sonnet<\/span><span class="what truncate" title="Draft the notes">Draft the notes<\/span>/,
+    "the model working is named first");
   assert.match(bar, />Details<\/button>/);
   assert.match(bar, />Stop<\/button>/);
   assert.match(renderToStaticMarkup(<WaitingOn agents={agents.slice(0, 1)} details={() => {}} stop={() => {}} />), /Waiting on 1 subagent</);

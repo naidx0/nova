@@ -1820,8 +1820,8 @@ article :not(pre) > code {
   font-style: italic;
 }
 .steps .thought p {
-  margin: 2px 0 4px 18px;
-  padding-left: 12px;
+  margin: 0 0 0 18px;
+  padding: 2px 0 4px 12px;
   border-left: 1px solid var(--line2);
   font-size: var(--f13);
   font-style: italic;
@@ -1938,10 +1938,10 @@ article :not(pre) > code {
   min-width: 0;
   min-height: 40px;
   margin-top: 4px;
-  padding: 0 6px 0 12px;
-  border-radius: var(--r-ctl);
-  background: var(--card18);
-  box-shadow: inset 0 0 0 1px var(--line2);
+  padding: 0 6px 0 14px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--s1);
   font-size: var(--f13);
   color: var(--t2);
 }
@@ -1953,6 +1953,16 @@ article :not(pre) > code {
   font-weight: 500;
   color: var(--t1);
   font-variant-numeric: tabular-nums;
+}
+/* The model working is named first, in the code face, wherever a subagent shows. */
+.waitingOn .model,
+.ovModel {
+  flex: none;
+  font: var(--f12) var(--mono);
+  color: var(--t2);
+}
+.ovModel {
+  margin-right: 8px;
 }
 .waitingOn .what {
   min-width: 0;
@@ -1966,18 +1976,18 @@ article :not(pre) > code {
   color: var(--t2);
 }
 .waitingOn button:hover {
-  background: var(--s1);
+  background: var(--s2);
   color: var(--t1);
 }
-/* The prompt box under a side thread: the side thread's own composer, sent to it in place. */
+/* The prompt box under a side thread: the chatbox's own box, smaller, sent to that thread in place. */
 .sideComposer {
   display: flex;
   flex: none;
   align-items: flex-end;
   gap: 6px;
   padding: 6px;
-  border-radius: var(--r-ctl);
-  background: var(--card18);
+  border-radius: var(--r-cz);
+  background: var(--bg);
   box-shadow: inset 0 0 0 1px var(--line2);
   transition: box-shadow var(--t-hover) var(--easeout);
 }
@@ -2048,14 +2058,12 @@ article :not(pre) > code {
 }
 .changed,
 .approval {
-  border: 1px solid var(--line2);
-  border-radius: var(--r-ctl);
+  border: 0;
+  border-radius: var(--r-xs);
   padding: 6px 10px;
-  background: var(--card18);
+  background: var(--s1);
 }
 .changed {
-  background: var(--card18);
-  border-color: var(--line);
   padding: 4px 8px;
 }
 .changed .line button {
@@ -2073,26 +2081,26 @@ article :not(pre) > code {
   width: 14px;
   height: 14px;
 }
-/* What a turn made opens from a card, not a pill: an opaque surface with a hairline edge and tight corners, its icon
-   and title centred in generous padding. Approvals, the files card and the waiting line share the surface. */
+/* What a turn made opens from a card, as the site's actions: an opaque fill, no border, 4px corners, its icon and
+   title centred in generous padding. Approvals, the files card and the waiting line share the surface. */
 .artifactChip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
   min-height: 40px;
   margin: 0 8px 12px 0;
-  padding: 10px 14px;
-  border-radius: var(--r-ctl);
-  background: var(--card18);
-  box-shadow: inset 0 0 0 1px var(--line2);
+  padding: 10px 16px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--s1);
   font-size: var(--f13);
   font-weight: 500;
   line-height: 1.4;
   color: var(--t1);
 }
 .artifactChip:hover {
-  background: var(--s1);
+  background: var(--s2);
 }
 .artifactChip > svg {
   width: 15px;
@@ -2280,12 +2288,79 @@ button.artifactCard:not(:disabled):hover,
   max-height: 30vh;
   overflow: auto;
   margin-bottom: 12px;
-  padding: 12px 14px;
-  border-color: var(--plan);
+  padding: 14px 16px;
+  box-shadow: inset 2px 0 0 var(--plan);
 }
 .approval label,
 .approval input {
   margin: 6px;
+}
+/* An agent's questions pop up over the composer, one at a time: the question, its answers as flat tiles, then Next
+   until the last sends them all. */
+.approval.ask {
+  margin-bottom: 10px;
+  background: var(--pop);
+  box-shadow: inset 2px 0 0 var(--plan), var(--pop-shadow);
+}
+.approval button {
+  border-radius: var(--r-xs);
+}
+.askHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: var(--f13);
+}
+.askStep {
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.ask fieldset {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+}
+.ask fieldset[hidden] {
+  display: none;
+}
+.ask legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-size: var(--f14);
+  font-weight: 500;
+  color: var(--t1);
+}
+.ask .askOption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 14px;
+  border-radius: var(--r-xs);
+  background: var(--s1);
+  font-size: var(--f13);
+  color: var(--t1);
+  cursor: pointer;
+  transition: background-color var(--t-hover) var(--easeout);
+}
+.ask .askOption:hover {
+  background: var(--s2);
+}
+.ask .askOption:has(input:checked) {
+  background: var(--planw);
+}
+.ask .askOption input {
+  margin: 0;
+  accent-color: var(--plan);
+}
+.ask fieldset > input {
+  width: 100%;
+  margin: 0;
 }
 .dialog,
 .sheet,
@@ -3655,11 +3730,7 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
   --ow: 264px;
   --veil: color-mix(in srgb, var(--bg2) 55%, transparent);
 }
-/* Beside Overview the column narrows evenly on both sides, down to 560px (main.tsx overviewFits), so it and the
-   composer stay centred and never run under the panel. */
-.chat.beside .measure {
-  max-width: min(744px, 100cqi - 2 * var(--ow));
-}
+
 .overview {
   position: absolute;
   top: 0;
@@ -3714,10 +3785,9 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
 /* Each section is a card of its own, apart from the next: Environment, Changed, Agents, Context, Plan Usage. */
 .overview .ovSection {
   margin-bottom: 12px;
-  padding: 4px 4px 6px;
-  border-radius: var(--r-ctl);
-  background: color-mix(in srgb, var(--s1) 55%, transparent);
-  box-shadow: inset 0 0 0 1px var(--line);
+  padding: 6px 4px 8px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--s1) 70%, transparent);
 }
 .overview .ovSection h4 {
   height: 26px;
@@ -4471,9 +4541,6 @@ button.filehead .stats,
 .transcript .changed {
   margin: 4px 0 24px;
   padding: 6px 10px;
-  border-color: var(--line2);
-  border-radius: var(--r-ctl);
-  background: var(--card18);
 }
 .transcript .changed .line {
   min-height: 34px;

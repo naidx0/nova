@@ -446,8 +446,11 @@ function Thought({ text }: { text: string }) {
         {!open && <span className="what truncate">{text.split("\n")[0]}</span>}
         <ChevronRight className="caret" />
       </button>
+      {/* The paragraph sits in a bare box: a closed fold's row would count its padding. */}
       <div className="fold" data-open={open} inert={!open}>
-        <p>{text.trim()}</p>
+        <div>
+          <p>{text.trim()}</p>
+        </div>
       </div>
     </div>
   );
@@ -705,6 +708,7 @@ export function WaitingOn({ agents, details, stop }: {
     <div className="waitingOn" role="status">
       <Ring />
       <span className="verb">{"Waiting on " + agents.length + (agents.length === 1 ? " subagent" : " subagents")}</span>
+      {newest.model && <span className="model">{newest.model}</span>}
       <span className="what truncate" title={newest.title}>{newest.title || newest.model}</span>
       <button type="button" onClick={() => details(newest.id)}>Details</button>
       <button type="button" onClick={stop}>Stop</button>
