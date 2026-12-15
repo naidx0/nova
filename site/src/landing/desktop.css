@@ -483,7 +483,7 @@
   .query text { font-size: 25px; }
   .query text + text { font-size: 21px; }
   .desktop .tools figcaption code { font-size: 11px; }
-  .desktop .tool-stage { min-height: 205px; }
+  .desktop .tool-stage { width: 100%; min-height: 205px; }
 }
 
 .channel { height: fit-content; max-width: 22em; background: var(--ground); padding: 18px; color: var(--text2); }
