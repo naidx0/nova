@@ -982,7 +982,7 @@ export function Overview({
                 <Row
                   key={a.id}
                   icon={Icon}
-                  label={a.title || a.model}
+                  label={a.title && a.model ? <><span className="ovModel">{a.model}</span>{a.title}</> : a.title || a.model}
                   value={<span className={state.replace(" ", "")}>{state}</span>}
                   onClick={() => open({ tool: "Side thread", name: a.id })}
                 />

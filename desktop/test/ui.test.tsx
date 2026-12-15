@@ -472,7 +472,9 @@ test("the live glyphs are dot-matrix reels: whole-pixel dots, distinct frames, a
   assert.match(block(".spin"), /overflow: hidden/);
 });
 
-test("the shimmer is a soft 72px band of neutral ink, 30 steps over 2.4s, said once", () => {
+// The sweep glides (it was 30 steps, held still in low power, and a long turn read as stalled): it now runs on the
+// loop's own timing, linear at full motion and on the shared 20 fps grid in low power.
+test("the shimmer is a soft 72px band of neutral ink gliding over 2.4s, said once, in low power too", () => {
   const html = renderToStaticMarkup(<Shimmer text="Working" />);
   assert.equal(html.replace(/<[^>]+>/g, ""), "Working", "the words are said once");
   assert.match(html, /<span class="glint" aria-hidden="true"><i data-text="Working"><\/i><i data-text="Working"><\/i><\/span>/);
@@ -480,7 +482,11 @@ test("the shimmer is a soft 72px band of neutral ink, 30 steps over 2.4s, said o
   assert.match(shimmer, /--band: 72px/);
   assert.match(shimmer, /--sweep: 2400ms/);
   assert.match(shimmer, /color: var\(--t1\)/, "held still, the words take the peak ink");
-  assert.match(block('[data-motion="full"] .shimmer'), /color: var\(--t2\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    color: var\(--t2\);/);
+  assert.doesNotMatch(css, /\[data-motion="full"\] \.(shimmer|glint)/, "low power keeps the band moving");
+  const source = readFileSync(new URL("../src/icons.tsx", import.meta.url), "utf8");
+  const effect = source.slice(source.indexOf("export function Shimmer"), source.indexOf("return (", source.indexOf("export function Shimmer")));
+  assert.doesNotMatch(effect, /steps\(|hold/, "no stepped or held sweep");
   assert.match(block(".glint > i::after"), /color: var\(--t1\)/);
   const band = css.slice(css.indexOf("/* The one line happening now shimmers"), css.indexOf(".paint0 {"));
   assert.doesNotMatch(band, /--sky|--plan|--avatar|#[0-9a-f]{3,6}\b|hsl|oklch/i, "no hue in the band");
@@ -719,4 +725,86 @@ test("the build preview bar marks the chosen width, counts the console's errors 
   assert.doesNotMatch(bar("desktop", { errors: 0, warnings: 0, total: 4 }), /<b /);
   // An open console takes its room from the page, below it.
   assert.match(rule(".viewport:has(+ .consoleDrawer)"), /margin-bottom: 0/);
+});
+
+test("a side thread takes a follow-up in place, sent to that side thread on the model it already runs", () => {
+  assert.deepEqual(app.sideSend("7", "  try the other store "),
+    { thread_id: "7", worktree: false, model: "", effort: "", text: "try the other store" });
+  const box = renderToStaticMarkup(<app.SideComposer title="Fix the flaky test" running send={async () => {}} />);
+  assert.match(box, /^<form class="sideComposer"/);
+  assert.match(box, /aria-label="Message Fix the flaky test"/);
+  assert.match(box, /placeholder="Steer this side thread"/);
+  assert.match(box, /<button type="submit" class="send" aria-label="Send" disabled="">/, "nothing to send yet");
+  assert.match(renderToStaticMarkup(<app.SideComposer title="x" running={false} send={async () => {}} />),
+    /placeholder="Follow up on this side thread"/);
+  // It is the chatbox's own box, smaller: the same fill, edge and corners as the composer.
+  assert.match(rule(".sideComposer"), /\n\s*border-radius: var\(--r-cz\);/);
+});
+
+test("Overview sits beside the full column only, and floats over a veiled chat elsewhere; the chatbox never changes", () => {
+  // 744px column, 28px gutters and a 264px Overview on each side: below that it is a drawer, and the column and
+  // composer keep their width and place whatever Overview does.
+  assert.equal(app.overviewFits(1327), false);
+  assert.equal(app.overviewFits(1328), true);
+  assert.doesNotMatch(css, /\.beside|100cqi - 2 \* var\(--ow\)/, "nothing narrows the column for Overview");
+  assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
+  assert.match(css, /\n\s*--veil: color-mix\(in srgb, var\(--bg2\) 55%, transparent\);/);
+  // Its sections are flat cards of their own, apart, with no rules or hairlines between them.
+  const section = rule(".overview .ovSection");
+  assert.match(section, /\n\s*border-radius: var\(--r-xs\);/);
+  assert.match(section, /\n\s*background: color-mix\(in srgb, var\(--s1\) 70%, transparent\);/);
+  assert.match(section, /\n\s*margin-bottom: 12px;/);
+  assert.doesNotMatch(section, /box-shadow|border:/);
+  assert.doesNotMatch(css, /\.ovSection \+ \.ovSection \{[^}]*border-top/);
+});
+
+test("artifact launchers, approvals, the files card and the waiting line are flat square cards, never pills", () => {
+  // As the site's actions and Tesla's: an opaque fill, no border, 4px corners, generous padding.
+  for (const card of [".artifactChip", ".changed,\n.approval", ".waitingOn"]) {
+    const r = rule(card);
+    assert.match(r, /\n\s*border-radius: var\(--r-xs\);/, card);
+    assert.match(r, /\n\s*background: var\(--s1\);/, card);
+    assert.match(r, /\n\s*border: 0;/, card);
+    assert.doesNotMatch(r, /box-shadow/, card);
+  }
+  assert.match(rule(".artifactChip"), /\n\s*padding: 10px 16px;/);
+  assert.match(rule(".artifactChip:hover"), /\n\s*background: var\(--s2\);/);
+  // Pop-ups wear no coloured side bar, and a launcher no clip glyph: the title is enough.
+  assert.doesNotMatch(css, /inset 2px 0 0 var\(--plan\)/);
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(main, /Paperclip/);
+  assert.doesNotMatch(css, /\n\.transcript \.changed \{[^}]*(border-radius|background)/, "the files card takes the shared card");
+});
+
+test("Overview names each subagent's model first, then what it works on", () => {
+  const agents = [{ id: "7", title: "Fix the flaky test", model: "Opus", running: true }, { id: "8", title: "", model: "Haiku", done: true }];
+  const html = renderToStaticMarkup(<bench.Overview thread={{}} machine="This computer" branch="main" changes={[]} agents={agents}
+    pending={[]} plans={[]} open={none} close={none} />);
+  assert.match(html, /<span class="ovModel">Opus<\/span>Fix the flaky test/);
+  assert.match(html, />Haiku</, "a subagent with no title is its model");
+  assert.match(rule(".ovModel"), /var\(--mono\)/);
+});
+
+test("an agent's questions pop up one at a time, each answer a flat tile, then go together", () => {
+  const question = {
+    item: { id: 3, thread_id: 7, label: "Question", tool: "AskUserQuestion" }, vendor: true, fields: [
+      { id: "store", label: "Which store?", type: "pick", options: ["SQLite", "Postgres"] },
+      { id: "extras", label: "Which extras?", type: "picks", options: ["Backups", "Metrics"] },
+      { id: "name", label: "Name it" },
+    ],
+  };
+  const html = renderToStaticMarkup(<app.Approval question={question} refresh={none} />);
+  assert.match(html, /^<form class="approval ask enter">/);
+  assert.match(html, /<span class="askStep num">1 of 3<\/span>/);
+  assert.match(html, /<fieldset><legend>Which store\?<\/legend><label class="askOption"><input required="" type="radio" name="store" value="SQLite"\/><span>SQLite<\/span><\/label>/);
+  assert.match(html, /<fieldset hidden=""><legend>Which extras\?/, "later questions wait their turn");
+  assert.match(html, /<button type="button" class="primary">Next<\/button>/);
+  assert.doesNotMatch(html, />Back<|Send answers/);
+  const one = renderToStaticMarkup(<app.Approval question={{ ...question, fields: question.fields.slice(0, 1) }} refresh={none} />);
+  assert.doesNotMatch(one, /askStep|>Next</);
+  assert.match(one, /Send answers/);
+  assert.match(rule(".ask .askOption"), /\n\s*border-radius: var\(--r-xs\);/);
+  assert.match(rule(".approval button"), /\n\s*border-radius: var\(--r-xs\);/, "its actions are square too");
+  assert.match(rule(".ask fieldset[hidden]"), /display: none/);
+  assert.match(rule(".approval.ask"), /\n\s*box-shadow: var\(--pop-shadow\);/, "it floats over the composer");
 });

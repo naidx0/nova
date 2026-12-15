@@ -5,13 +5,16 @@ import {
   AlertCircle,
   Brain,
   CheckCircle,
+  Clock,
   Dots,
   Wave,
   Ring,
+  Ping,
   Shimmer,
   ChevronRight,
   FileCode2,
   Globe,
+  MessageSquare,
   Search,
   Sliders,
   SquarePen,
@@ -166,12 +169,11 @@ export const Message = memo(function Message({
     if (!user && !markdown) void loadMarkdown().then(() => loaded(true));
   }, [user]);
   if (user) {
+    // A long prompt keeps every word: closed, it stops at six lines and its last two fade out (theme.css).
     const long = text.length > 700 || text.split("\n").length > 10;
     return (
-      <div className="prompt">
-        {long && !more
-          ? text.split("\n").slice(0, 10).join("\n").slice(0, 700) + "…"
-          : text}
+      <div className="prompt" data-fold={long ? (more ? "open" : "closed") : undefined}>
+        <div className="promptText">{text}</div>
         {long && (
           <button onClick={() => set(!more)}>
             Show {more ? "less" : "more"}
@@ -204,7 +206,7 @@ export const duration = (n: number) =>
     : n >= 60
       ? Math.floor(n / 60) + "m " + (n % 60) + "s"
       : n + "s";
-export type StepKind = "read" | "search" | "edit" | "run" | "web" | "tool" | "think";
+export type StepKind = "read" | "search" | "edit" | "run" | "web" | "tool" | "agent" | "wait" | "think";
 export type Step = {
   kind: StepKind;
   verb: string;
@@ -222,7 +224,8 @@ export type Step = {
 };
 // A step as the transcript hands it over: its stored text, whether the agent reported it failed, and whether it is
 // words the agent said on the way.
-export type StepInput = string | { text: string; failed?: boolean; said?: boolean };
+// `kind` is the step event's own kind: a row the agent ran as a step is a step, never prose, whatever its label says.
+export type StepInput = string | { text: string; failed?: boolean; said?: boolean; kind?: string };
 // Drivers write a step as "Label  target  detail" with a past-tense label; the
 // first word names the glyph and the present tense the live line says.
 const verbs: Record<string, [StepKind, string]> = {
@@ -258,7 +261,24 @@ const verbs: Record<string, [StepKind, string]> = {
   Entered: ["tool", "Entering"],
   Left: ["tool", "Leaving"],
   Watched: ["tool", "Watching"],
+  Waited: ["wait", "Waiting"],
+  Started: ["tool", "Starting"],
+  Delegated: ["agent", "Delegating"],
+  Messaged: ["tool", "Messaging"],
+  Posted: ["tool", "Posting"],
+  Asked: ["tool", "Asking"],
+  Remembered: ["tool", "Remembering"],
+  Changed: ["tool", "Changing"],
+  Set: ["tool", "Setting"],
+  Archived: ["tool", "Archiving"],
+  Took: ["tool", "Taking"],
+  Clicked: ["tool", "Clicking"],
+  Typed: ["tool", "Typing"],
+  Pressed: ["tool", "Pressing"],
+  Scrolled: ["tool", "Scrolling"],
 };
+// Steps that hand work to another thread or subagent, in the words the drivers write them (crates/core/src/event.rs).
+const handoff = /^(Delegated\b|Started a (thread|subagent)\b|Opened a sub-thread\b|Messaged a thread\b)/;
 export const glyphs: Record<StepKind, React.ComponentType> = {
   read: FileCode2,
   search: Search,
@@ -266,6 +286,8 @@ export const glyphs: Record<StepKind, React.ComponentType> = {
   run: Terminal,
   web: Globe,
   tool: Sliders,
+  agent: MessageSquare,
+  wait: Clock,
   think: Brain,
 };
 // Prose that happens to open with a verb is a thought: labels are short and unpunctuated.
@@ -277,7 +299,7 @@ export function parseStep(row: string): Step {
   if (!hit || label.length > 48 || /[.:;!?,]$/.test(label))
     return { kind: "think", verb: "Thought", now: "Thinking", what: "", more: "", text: row };
   return {
-    kind: /\bweb\b/.test(label) ? "web" : hit[0],
+    kind: /\bweb\b/.test(label) ? "web" : handoff.test(label) ? "agent" : hit[0],
     verb: label,
     now: hit[1] + label.slice(word.length),
     what: parts[1]?.trim() ?? "",
@@ -285,12 +307,38 @@ export function parseStep(row: string): Step {
     text: row,
   };
 }
+// The event kinds the drivers send, as the log draws them.
+const eventKinds: Record<string, StepKind> = {
+  read: "read", search: "search", edit: "edit", term: "run", web: "web", tool: "tool", computer: "tool",
+};
+// A step event whose label no verb above knows still reads as a step of its kind: label, target and detail.
+function asStep(text: string, kind?: string): Step {
+  const step = parseStep(text);
+  if (step.kind !== "think" || !kind || kind === "think") return step;
+  const [label, what = "", ...more] = text.split(/ {2,}/);
+  return { kind: eventKinds[kind] ?? "tool", verb: label.trim(), now: label.trim(), what: what.trim(), more: more.join("  ").trim(), text };
+}
+// Control lines an agent writes for its host app, such as `::browser-complete{title="..."}`: never words for the person.
+const directive = /^[ \t]*::[a-z][\w-]*\{[^}\n]*\}[ \t]*(?:\r?\n|$)/gm;
+export const withoutDirectives = (text: string) => text.replace(directive, "");
 const toStep = (row: StepInput): Step => {
   if (typeof row === "string") return parseStep(row);
-  if (row.said) return { kind: "think", verb: "Said", now: "Writing", what: "", more: "", text: row.text, said: true };
-  const step = parseStep(row.text);
+  if (row.said)
+    return { kind: "think", verb: "Said", now: "Writing", what: "", more: "", text: withoutDirectives(row.text), said: true };
+  const step = asStep(row.text, row.kind);
   return row.failed ? { ...step, failed: true, failures: 1 } : step;
 };
+// The kind a stored step event says it is.
+const eventKind = (row: Data): string | undefined => {
+  if (row.kind !== "step") return undefined;
+  try {
+    const kind = JSON.parse(row.body)?.kind;
+    return typeof kind === "string" ? kind : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const rowStep = (row: Data) => asStep(storedText(row), eventKind(row));
 // A failed tool call, an error, or a call the person declined: the row a transcript must never fold away.
 const failedRow = (row: Data) => {
   if (row.kind === "error") return true;
@@ -304,7 +352,7 @@ const work = (m: Data) => m.role !== "user" && ["step", "thinking", "error"].inc
 // The steps of one turn, as Steps takes them: each tool call once, at its latest state.
 export const stepRows = (turn: Data[]): StepInput[] =>
   mergeSteps(turn.filter(work))
-    .map((m) => ({ text: storedText(m), failed: failedRow(m) }))
+    .map((m) => ({ text: storedText(m), failed: failedRow(m), kind: eventKind(m) }))
     .filter((r) => r.text);
 // The same step over and over is one row with a count, and says how many of its runs failed; thoughts in a row read
 // as one.
@@ -399,8 +447,11 @@ function Thought({ text }: { text: string }) {
         {!open && <span className="what truncate">{text.split("\n")[0]}</span>}
         <ChevronRight className="caret" />
       </button>
+      {/* The paragraph sits in a bare box: a closed fold's row would count its padding. */}
       <div className="fold" data-open={open} inert={!open}>
-        <p>{text.trim()}</p>
+        <div>
+          <p>{text.trim()}</p>
+        </div>
       </div>
     </div>
   );
@@ -418,6 +469,7 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
   const Glyph = !now ? glyphs[step.kind]
     : step.kind === "think" ? Wave
     : step.kind === "search" || step.now.startsWith("Searching") ? Dots
+    : step.kind === "wait" ? Ping
     : Ring;
   // A live thought streams under its line instead of repeating its first words beside it.
   const what = step.kind === "think" ? (now ? "" : step.text.split("\n")[0]) : step.what;
@@ -532,11 +584,13 @@ const thinking: Step = { kind: "think", verb: "Thought", now: "Thinking", what: 
 // Live: earlier steps fold under a count, the last one stays, then the one line happening now.
 // Done: one line, how long and what it did; it opens to every step. Folds stay mounted
 // once opened so closing animates instead of vanishing.
-export function Steps({ rows, seconds, active, hideThinking, root }: {
+export function Steps({ rows, seconds, active, hideThinking, root, waiting }: {
   rows: StepInput[];
   seconds: number;
   active?: boolean;
   hideThinking?: boolean;
+  // While the turn waits on its subagents, this line stands where the step happening now would.
+  waiting?: React.ReactNode;
   // The project folder a step's relative path is in.
   root?: string;
 }) {
@@ -582,7 +636,7 @@ export function Steps({ rows, seconds, active, hideThinking, root }: {
           </>
         )}
         {done.slice(-1).map((s) => <Row key={older.length} step={s} root={root} />)}
-        <Row key="now" step={live} clock={clock} root={root} />
+        {waiting ?? <Row key="now" step={live} clock={clock} root={root} />}
       </div>
     );
   }
@@ -623,11 +677,53 @@ export function liveVerb(turn: Data[]) {
     if (row.kind === "text") return "Writing";
     if (row.kind === "thinking") return "Thinking";
     if (row.kind === "step") {
-      const step = parseStep(storedText(row));
+      const step = rowStep(row);
       return step.kind === "think" ? "Thinking" : step.now.split(" ")[0];
     }
   }
   return "Thinking";
+}
+// The subagents a live turn is waiting on: its newest step hands work off or waits, and some still run. A turn that
+// moved on to anything else is working, not waiting.
+export function waitingOn(turn: Data[], agents: Data[]): Data[] {
+  const running = agents.filter((a) => a.running);
+  if (!running.length) return [];
+  const rows = mergeSteps(turn);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.role === "user" || ["text", "thinking", "error"].includes(row.kind)) return [];
+    if (row.kind === "step") {
+      const kind = rowStep(row).kind;
+      return kind === "wait" || kind === "agent" ? running : [];
+    }
+  }
+  return [];
+}
+// The calm line a turn shows while its subagents work: how many, the newest one, and a way to it or to stop them.
+export function WaitingOn({ agents, details, stop }: {
+  agents: Data[];
+  details: (id: string) => void;
+  stop: () => void;
+}) {
+  const newest = agents.at(-1)!;
+  return (
+    <div className="waitingOn" role="status">
+      <Ping />
+      <span className="verb">{"Waiting on " + agents.length + (agents.length === 1 ? " subagent" : " subagents")}</span>
+      {newest.model && <span className="model">{newest.model}</span>}
+      <span className="what truncate" title={newest.title}>{newest.title || newest.model}</span>
+      <button type="button" onClick={() => details(newest.id)}>Details</button>
+      <button type="button" onClick={stop}>Stop</button>
+    </div>
+  );
+}
+// One glyph per live state, never shared: thinking waves, searching scans, working (running, writing) orbits, and
+// waiting on another thread pings.
+export function liveGlyph(verb: string) {
+  if (verb === "Thinking") return <Wave />;
+  if (verb === "Searching") return <Dots />;
+  if (verb === "Waiting") return <Ping />;
+  return <Ring />;
 }
 // The line under a live turn: what it is doing, shimmering, and how long the turn has run, a tick a second.
 export function Working({ since, verb }: { since?: number; verb: string }) {
@@ -647,7 +743,7 @@ export function Working({ since, verb }: { since?: number; verb: string }) {
   }, [start]);
   return (
     <div className="working">
-      <Ring />
+      {liveGlyph(verb)}
       <Shimmer key={verb} text={verb} />
       <span className="elapsed num">{duration(Math.max(0, Math.floor((now - start) / 1000)))}</span>
     </div>
@@ -748,14 +844,15 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
     const prior = rows[i - 1];
     if (m.kind === "text" && m.role !== "user") {
       if (prior?.kind === "text" && prior.role !== "user" && (prior.author ?? prior.role) === (m.author ?? m.role)) return;
-      if (i < end && runs[run]?.trim()) log.push({ text: runs[run], said: true });
+      const said = withoutDirectives(runs[run] ?? "");
+      if (i < end && said.trim()) log.push({ text: said, said: true });
       if (i < end) run++;
     } else if (work(m)) {
       const text = storedText(m);
-      if (text) log.push({ text, failed: failedRow(m) });
+      if (text) log.push({ text, failed: failedRow(m), kind: eventKind(m) });
     }
   });
-  let reply = runs.slice(run);
+  let reply = runs.slice(run).map(withoutDirectives);
   const last = log.findLastIndex((r) => typeof r !== "string" && r.said);
   if (!active && !reply.length && last >= 0) reply = [(log.splice(last, 1)[0] as { text: string }).text];
   return { rows, log, reply, visuals };
