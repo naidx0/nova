@@ -2510,6 +2510,20 @@ function App() {
                     ))}
                   </div>
                 )}
+                {!!pictures.length && (
+                  <div className="draftImages">
+                    {pictures.map((file, i) => (
+                      <button key={i} disabled={busy} aria-label={"Remove " + file.name}
+                        onClick={() => {
+                          updatePictures((files) => files.filter((_, index) => index !== i));
+                          input.current?.focus();
+                        }}>
+                        <Thumbnail file={file} />
+                        <X />
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="composer"
                   onDragOver={(e) => {
                     if (e.dataTransfer.types.includes("Files")) e.preventDefault();
@@ -2521,20 +2535,6 @@ function App() {
                     input.current?.focus();
                   }}
                 >
-                  {!!pictures.length && (
-                    <div className="draftImages">
-                      {pictures.map((file, i) => (
-                        <button key={i} disabled={busy} aria-label={"Remove " + file.name}
-                          onClick={() => {
-                            updatePictures((files) => files.filter((_, index) => index !== i));
-                            input.current?.focus();
-                          }}>
-                          <Thumbnail file={file} />
-                          <X />
-                        </button>
-                      ))}
-                    </div>
-                  )}
                   <textarea
                     onPaste={(e) => {
                       if (busy) {

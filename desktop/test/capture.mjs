@@ -966,6 +966,10 @@ try {
   await page.waitForFunction(() => document.querySelectorAll(".draftImages img").length === 2 &&
     [...document.querySelectorAll(".draftImages img")].every((img) => img.naturalWidth === 80));
   await snap("images");
+  const strip = await page.locator(".draftImages").boundingBox();
+  const composer = await page.locator(".composer").boundingBox();
+  assert.ok(strip.y + strip.height <= composer.y, "the previews sit above the composer");
+  assert.equal((await page.locator(".draftImages img").first().boundingBox()).width, 48);
   await btn("Remove drop.png");
   assert.equal(await page.locator(".draftImages img").count(), 1);
   assert.equal(await page.locator(".composer textarea").inputValue(), "");
