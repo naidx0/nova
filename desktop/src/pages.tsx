@@ -2285,7 +2285,11 @@ function PilotSheet({
         id: pilot?.id,
         space: pilot ? undefined : space?.id,
         project: folder,
-        draft: { ...(pilot || {}), agent, model: current?.id, effort: level, name: name.trim(), role: role.trim(), mark },
+        draft: {
+          ...pilot,
+          ...(!pilot || choice ? { agent, model: current?.id, effort: level } : {}),
+          name: name.trim(), role: role.trim(), mark,
+        },
       });
       if (pilot) {
         const patch = profilePatch(pilot, permission);

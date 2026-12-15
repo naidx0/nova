@@ -799,6 +799,18 @@ try {
   await ember.waitFor({ state: "detached" });
   await page.locator(".sidebar").getByText("Pico", { exact: true }).click();
   await page.locator(".profile").waitFor();
+  await page.locator(".profile").getByText("Edit", { exact: true }).click();
+  const pilotEditor = page.locator(".pilotSheet");
+  await pilotEditor.getByText("Project folder", { exact: true }).waitFor();
+  assert.equal(await pilotEditor.locator(".dialogFoot .primary").evaluate(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), true, "Save is visible before scrolling");
+  await pilotEditor.locator(".dialogFoot .primary").click();
+  await pilotEditor.waitFor({ state: "detached" });
+  const editedPico = (await call("home")).pilots.find(p => p.name === "Pico");
+  assert.equal(editedPico.model, model);
+  assert.ok(!editedPico.effort, "Saving the profile keeps automatic effort");
   assert.equal(
     await page.locator(".transcript .changed").count(),
     0,

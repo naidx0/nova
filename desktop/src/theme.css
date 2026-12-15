@@ -3810,6 +3810,20 @@ button.filehead .stats,
   gap: 9px;
   padding: 7px;
 }
+/* Keep the actions in reach when the full editor needs to scroll. */
+:root .dialog.pilotSheet {
+  max-height: 92vh;
+}
+.pilotSheet .sheetMain {
+  padding-bottom: 0;
+  scroll-padding-bottom: 72px;
+}
+.pilotSheet .dialogFoot {
+  position: sticky;
+  bottom: 0;
+  padding-bottom: 20px;
+  background: var(--bg);
+}
 .pilotFolder {
   display: flex;
   align-items: center;
