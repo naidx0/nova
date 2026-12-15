@@ -6,6 +6,7 @@ const {
   ipcMain,
   dialog,
   Menu,
+  nativeTheme,
   session,
   shell,
 } = require("electron");
@@ -21,7 +22,7 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
-const { fit, ring, level, snapshot } = require("./preview.cjs");
+const { fit, ring, level, snapshot, artifact, SURFACES } = require("./preview.cjs");
 let google;
 // A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
 // fresh one. The debug engine refuses to start without one.
@@ -242,14 +243,16 @@ async function inspect({ id, what } = {}) {
 }
 async function preview(spec) {
   if (!spec) return dispose();
-  const { url, html, rect, dark, viewport: width = "desktop" } = spec;
-  const target =
-    html != null
-      ? "data:text/html;charset=utf-8," + encodeURIComponent(html)
-      : new URL(url).href;
+  const { url, html, rect, viewport: width = "desktop" } = spec;
+  // An artifact wears Nova's theme unless its own colours need a light page (preview.cjs `artifact`).
+  const page = html != null ? artifact(String(html), !!spec.dark, nativeTheme.shouldUseDarkColors) : undefined;
+  const dark = page ? page.dark : !!spec.dark;
+  const target = page
+    ? "data:text/html;charset=utf-8," + encodeURIComponent(page.html)
+    : new URL(url).href;
   if (html == null && !/^https?:\/\//.test(target))
     throw Error("Only HTTP and HTTPS pages are supported");
-  const bg = dark ? "#0c0c0c" : "#ffffff";
+  const bg = SURFACES[dark ? "dark" : "light"].bg;
   if (!pane || source !== target) {
     dispose();
     // One in-memory session serves every preview and is wiped between pages: a session made per page is never freed.
@@ -384,6 +387,17 @@ app
       webPreferences: { ...isolated, preload: join(__dirname, "preload.cjs") },
     });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    // Back and Forward the window hears itself: a keyboard's browser keys and a mouse's side buttons as app commands
+    // (Windows, Linux), and a trackpad swipe (macOS).
+    const nav = (by) => win.webContents.send("event", { topic: "nav", payload: { by } });
+    win.on("app-command", (_, command) => {
+      if (command === "browser-backward") nav(-1);
+      else if (command === "browser-forward") nav(1);
+    });
+    win.on("swipe", (_, direction) => {
+      if (direction === "left") nav(-1);
+      else if (direction === "right") nav(1);
+    });
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.webContents.on("render-process-gone", () => app.quit());
     win.on("close", () => {

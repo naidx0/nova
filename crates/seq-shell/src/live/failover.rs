@@ -232,9 +232,22 @@ impl Live {
         found
     }
 
+    /// A background request may use another provider only on an added, signed-in plan.
+    pub(crate) fn title_accounts(&self) -> Vec<String> {
+        use sequence_core::accounts::{ConnectedAs, SignIn};
+        self.accounts
+            .with(|db| db.by_provider().unwrap_or_default())
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|p| p.accounts)
+            .filter(|a| a.connected_as == ConnectedAs::CliSignIn && a.sign_in == SignIn::SignedIn)
+            .map(|a| a.id)
+            .collect()
+    }
+
     /// The agents of `have` (a service's agents, in the person's order for it) a turn on `current` can move to: found
     /// on this computer and not barred by the thread's workspace, as a failover candidate is.
-    pub(super) fn service_candidates(
+    pub(crate) fn service_candidates(
         &self,
         have: &[&str],
         current: &str,

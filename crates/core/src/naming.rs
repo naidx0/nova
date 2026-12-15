@@ -343,27 +343,66 @@ const EMPTY_NAMES: &[&str] = &[
     "introduction",
 ];
 
+/// A local name when no CLI answered. Prefer a short reply heading, otherwise
+/// keep the request's content words, dropping conversational lead-ins.
+pub fn fallback_title(request: &str, reply: &str) -> String {
+    if let Some(heading) = reply
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .filter(|l| l.starts_with('#') || l.starts_with("**"))
+        .and_then(clean_title)
+        .filter(|s| (3..=6).contains(&s.split_whitespace().count()))
+    {
+        return heading;
+    }
+    let line = request
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let subject = line
+        .split_once(" - ")
+        .filter(|(_, tail)| tail.split_whitespace().count() >= 3)
+        .map_or(line, |(_, tail)| tail);
+    const FILLER: &[&str] = &[
+        "hi", "hello", "hey", "please", "can", "could", "would", "you", "we", "i", "me", "my",
+        "our", "want", "need", "help", "to", "a", "an", "the", "is", "are", "for", "with", "on",
+        "in", "of", "and", "how", "do", "this", "it",
+    ];
+    let mut words = Vec::new();
+    for word in subject.split_whitespace() {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '+' | '#'));
+        let lower = word.to_ascii_lowercase();
+        if words.len() >= 3 && matches!(lower.as_str(), "for" | "and" | "with") {
+            break;
+        }
+        if !word.is_empty() && !FILLER.contains(&lower.as_str()) {
+            words.push(word);
+            if words.len() == 6 {
+                break;
+            }
+        }
+    }
+    clean_title(&words.join(" ")).unwrap_or_else(|| "New conversation".into())
+}
+
 /// The model's answer as a title: its first line, without a "Title:" lead, quotes, markdown marks or end punctuation, at
 /// most 7 words and 48 characters, with a capital first letter. `None` when nothing meaningful is left (an empty answer, a
 /// greeting, a refusal-length paragraph), so the chat keeps "New chat" and is named after a later turn instead.
 pub fn clean_title(raw: &str) -> Option<String> {
     let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let mut s = line.to_string();
+    let mut s: String = line
+        .chars()
+        .filter(|c| !matches!(c, '"' | '“' | '”' | '`' | '*' | '#' | '_'))
+        .collect();
+    s = s.trim_start_matches([' ', '-', '>', '\'', '‘']).to_owned();
     for lead in ["title:", "name:", "chat name:", "chat title:"] {
         if s.to_lowercase().starts_with(lead) {
             s = s[lead.len()..].trim().to_string();
         }
     }
-    let s: String = s
-        .chars()
-        .filter(|c| !matches!(c, '"' | '\u{201c}' | '\u{201d}' | '`' | '*' | '#' | '_'))
-        .collect();
-    let s = s
-        .trim()
-        .trim_matches(|c: char| {
-            c == '\'' || c == '.' || c == '!' || c == '?' || c == ':' || c == ','
-        })
-        .trim();
+    let s = s.trim_matches(|c: char| c.is_whitespace() || "'’.,!?:;…–—-".contains(c));
     let words: Vec<&str> = s.split_whitespace().collect();
     if words.is_empty() || words.len() > 7 {
         return None;
@@ -372,7 +411,7 @@ pub fn clean_title(raw: &str) -> Option<String> {
     if out.chars().count() > 48 {
         let cut: String = out.chars().take(49).collect();
         out = match cut.rfind(' ') {
-            Some(at) if at > 20 => cut[..at].to_string(),
+            Some(at) => cut[..at].to_string(),
             _ => cut.chars().take(48).collect(),
         };
     }
@@ -463,8 +502,25 @@ mod tests {
     }
 
     #[test]
+    fn local_titles_prefer_short_headings_over_the_prompt() {
+        let ask = "please fix the login redirect on the settings page";
+        assert_eq!(
+            fallback_title(ask, "## Login redirect loop"),
+            "Login redirect loop"
+        );
+        assert_eq!(
+            fallback_title(ask, "I will look into that."),
+            "Fix login redirect settings page"
+        );
+    }
+
+    #[test]
     fn an_answer_becomes_a_short_title_or_nothing() {
         for (raw, want) in [
+            (
+                "### **Title:** “fix login redirect!”",
+                Some("Fix login redirect"),
+            ),
             ("Fix the login redirect", Some("Fix the login redirect")),
             ("Title: \"Landing page copy\".", Some("Landing page copy")),
             (

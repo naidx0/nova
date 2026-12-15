@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useSyncExternalStore } from "react";
-import { Menu, Item } from "./menu";
+import { Menu, Item, under, type Point } from "./menu";
 import { lazy, Suspense } from "react";
 import {
   FileCode2,
@@ -35,6 +35,7 @@ import {
   toolIcons,
 } from "./icons";
 import { SelectPill } from "./select_pill";
+import { blockPage, BlockView } from "./blocks";
 import {
   call,
   reason,
@@ -365,10 +366,14 @@ function Browser({
     resync.current = sync;
     const observer = new ResizeObserver(sync);
     observer.observe(host.current!);
+    // A theme flip redraws the page on the new surface.
+    const theme = new MutationObserver(sync);
+    theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     window.addEventListener("resize", sync);
     return () => {
       resync.current = undefined;
       observer.disconnect();
+      theme.disconnect();
       window.removeEventListener("resize", sync);
       window.nova.preview(null);
     };
@@ -808,11 +813,14 @@ export function Workbench({
         </div>
       ))}
       {artifact && tool === "Browser" && <Browser html={panel.html} hidden={hidden} />}
-      {tool === "Preview" && (
-        <div className="scroll">
-          <Message user={false} text={panel.markdown || ""} />
-        </div>
-      )}
+      {tool === "Preview" && (() => {
+        const page = blockPage(panel.markdown);
+        return (
+          <div className="scroll">
+            {page ? <BlockView page={page} project={scope.project} /> : <Message user={false} text={panel.markdown || ""} />}
+          </div>
+        );
+      })()}
     </aside>
   );
 }
@@ -877,6 +885,36 @@ const stateIcon: Record<string, React.ComponentType> = {
   Done: CheckCircle,
   Stopped: Square,
 };
+// A thread's side threads, from a button in its header: their list floats under it, so nothing sits over the chat.
+export function SideThreads({ agents, pending, open }: { agents: Data[]; pending: Data[]; open: (p: Panel) => void }) {
+  const [at, aim] = useState<Point>();
+  if (!agents.length) return null;
+  return (
+    <>
+      <button className="tb" data-trigger aria-expanded={!!at}
+        onClick={(e) => aim(at ? undefined : under(e.currentTarget))}>
+        <MessageSquare />
+        {agents.length} side {agents.length === 1 ? "thread" : "threads"}
+      </button>
+      {at && (
+        <Menu label="Side threads" at={at} close={() => aim(undefined)}>
+          <div className="menu-h">Side threads</div>
+          {agents.map((a) => {
+            const state = agentState(a, pending);
+            return (
+              <Item key={a.id} icon={stateIcon[state]} label={a.title || a.model || "Side thread"}
+                hint={[state, a.title && a.model].filter(Boolean).join(" / ")}
+                onClick={() => {
+                  aim(undefined);
+                  open({ tool: "Side thread", name: a.id });
+                }} />
+            );
+          })}
+        </Menu>
+      )}
+    </>
+  );
+}
 function UsageRow({ label, percent }: { label: string; percent?: number }) {
   return (
     <div className="usageRow">

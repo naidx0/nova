@@ -91,6 +91,9 @@ mod failover;
 #[path = "fake_agent.rs"]
 mod fake_agent;
 
+#[path = "file_image.rs"]
+mod file_image;
+
 #[path = "file_preview.rs"]
 mod file_preview;
 

@@ -70,10 +70,13 @@ pub struct Preview {
 
 const PREVIEW_MAX: usize = 256 * 1024;
 
-/// Open `path` (relative to `root`, or absolute) when it is a regular file inside `root` after links are followed.
-/// Anything else (outside, missing, a FIFO or device) is an error with a plain sentence.
-pub fn preview_in(root: &std::path::Path, path: &str) -> Result<Preview, String> {
-    use std::io::Read;
+/// `path` (relative to `root`, or absolute) when it is a regular file inside `root` after links are followed: the
+/// real file, its metadata and its path from `root`, `/` separated. Anything else (outside, missing, a FIFO or
+/// device) is an error with a plain sentence.
+fn contained(
+    root: &std::path::Path,
+    path: &str,
+) -> Result<(std::path::PathBuf, std::fs::Metadata, String), String> {
     let root = std::fs::canonicalize(root).map_err(|_| "The project folder is gone".to_string())?;
     let wanted = std::path::Path::new(path);
     let joined = if wanted.is_absolute() {
@@ -94,6 +97,13 @@ pub fn preview_in(root: &std::path::Path, path: &str) -> Result<Preview, String>
         .strip_prefix(&root)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default();
+    Ok((real, meta, rel))
+}
+
+/// Open `path` when it is a regular file inside `root` ([`contained`]).
+pub fn preview_in(root: &std::path::Path, path: &str) -> Result<Preview, String> {
+    use std::io::Read;
+    let (real, meta, rel) = contained(root, path)?;
     let mut buf = Vec::new();
     std::fs::File::open(&real)
         .and_then(|f| f.take(PREVIEW_MAX as u64).read_to_end(&mut buf))
@@ -113,4 +123,31 @@ pub fn preview_in(root: &std::path::Path, path: &str) -> Result<Preview, String>
         truncated,
         binary: false,
     })
+}
+
+const IMAGE_MAX: u64 = 8 * 1024 * 1024;
+
+/// The picture at `path` when it is an image file inside `root` ([`contained`]), by its extension: its MIME type and
+/// its bytes, at most 8 MB.
+pub fn image_in(root: &std::path::Path, path: &str) -> Result<(&'static str, Vec<u8>), String> {
+    let (real, meta, _) = contained(root, path)?;
+    let ext = real
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        _ => return Err(format!("{path} is not an image")),
+    };
+    if meta.len() > IMAGE_MAX {
+        return Err(format!("{path} is too large to show"));
+    }
+    let bytes = std::fs::read(&real).map_err(|e| format!("Could not read {path}: {e}"))?;
+    Ok((mime, bytes))
 }
