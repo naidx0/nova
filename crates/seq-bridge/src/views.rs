@@ -13,19 +13,62 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
         .map_err(e)?
         .unwrap_or_default();
     if let Some(patch) = patch {
-        for (key, value) in patch.as_object().ok_or("Expected settings object")? {
-            if !valid_setting(key, value) {
+        let patch = patch.as_object().ok_or("Expected settings object")?;
+        // Every key is checked before anything is written: a wrong one changes nothing.
+        for (key, value) in patch {
+            if !valid_setting(key, value) && !valid_continuity(key, value) {
                 return Err(format!("Invalid setting {key}"));
             }
-            prefs.insert(key.clone(), value.clone());
+        }
+        for (key, value) in patch {
+            match key.as_str() {
+                "auto_resume_on_reset" => db.set_auto_resume(value == true).map_err(e)?,
+                "auto_failover" => db.set_failover_default(value == true).map_err(e)?,
+                "failover_order" => {
+                    let order: Vec<String> = serde_json::from_value(value.clone()).map_err(e)?;
+                    db.set_failover_backups(&order).map_err(e)?
+                }
+                _ => {
+                    prefs.insert(key.clone(), value.clone());
+                }
+            }
         }
         db.set_kv(KEY, &serde_json::to_string(&prefs).map_err(e)?)
             .map_err(e)?;
         drop(db);
         api.events
             .emit("settings://changed", json!({"desktop":true}));
+        return settings(api, None);
     }
+    // Continuity (Settings > Usage) lives in the engine's own settings, which turns read: never in the desktop's.
+    prefs.insert(
+        "auto_resume_on_reset".into(),
+        json!(db.auto_resume().map_err(e)?),
+    );
+    prefs.insert(
+        "auto_failover".into(),
+        json!(db.failover_default().map_err(e)?),
+    );
+    prefs.insert(
+        "failover_order".into(),
+        json!(db.failover_backups().map_err(e)?),
+    );
     Ok(Value::Object(prefs))
+}
+
+/// Settings > Usage > Continuity: resume a turn a limit stopped when usage resets, fail over to another signed-in
+/// provider (off until turned on; never another account of the same one) and the order to try them in.
+fn valid_continuity(key: &str, value: &Value) -> bool {
+    match key {
+        "auto_resume_on_reset" | "auto_failover" => value.is_boolean(),
+        "failover_order" => value.as_array().is_some_and(|rows| {
+            rows.len() <= 32
+                && rows
+                    .iter()
+                    .all(|k| k.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 80))
+        }),
+        _ => false,
+    }
 }
 
 /// Whether `value` is a valid desktop preference `key`; an unknown key never is.
@@ -316,6 +359,39 @@ mod tests {
             "never an empty list passed off as the truth"
         );
         assert!(api.job_review("x").is_err(), "a review fails closed");
+    }
+
+    /// Continuity is read from and saved to the engine's settings: auto-failover off until turned on, auto-resume on,
+    /// no backup order; a wrong value changes nothing, and none of it lands in the desktop's preferences.
+    #[test]
+    fn continuity_settings_round_trip_through_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = api(dir.path());
+        let read = settings(&api, None).unwrap();
+        assert_eq!(read["auto_failover"], false, "opt-in: off by default");
+        assert_eq!(read["auto_resume_on_reset"], true);
+        assert_eq!(read["failover_order"], json!([]));
+        assert!(settings(&api, Some(&json!({"auto_failover": true, "theme": "neon"}))).is_err());
+        assert!(
+            !api.store.lock().unwrap().failover_default().unwrap(),
+            "nothing was written"
+        );
+        let saved = settings(
+            &api,
+            Some(
+                &json!({"auto_failover": true, "auto_resume_on_reset": false,
+                "failover_order": ["Codex", "claude"], "theme": "dark"}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(saved["auto_failover"], true);
+        assert_eq!(saved["auto_resume_on_reset"], false);
+        assert_eq!(saved["failover_order"], json!(["codex", "claude"]));
+        assert_eq!(saved["theme"], "dark");
+        let s = api.store.lock().unwrap();
+        assert!(s.failover_default().unwrap() && !s.auto_resume().unwrap());
+        let prefs = s.kv("desktop.preferences").unwrap().unwrap();
+        assert!(!prefs.contains("auto_failover"), "{prefs}");
     }
 
     #[test]

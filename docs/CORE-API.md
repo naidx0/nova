@@ -248,7 +248,8 @@ Per-project setting "Fail over to another agent", **default off**, stored in the
 
 - Triggers: the CLI's own limit error (Claude `Claude AI usage limit reached|<reset>` result error, Codex `error` notification with `usageLimitExceeded`; both arrive as `AgentEvent::Error` whose text matches `sequence_core::failover::is_limit_message`: exact plan-limit phrases such as "usage limit", "5-hour limit reached" or "weekly limit reached"; Claude's current "You've hit your limit" and "You're out of extra usage", Gemini's "Quota exceeded" and `RESOURCE_EXHAUSTED` over ACP; a transient "Rate limit reached ... tokens per min" or "Context limit reached" is not one; after a Claude `rate_limit_event` whose own `status` is `rejected`, the turn's next error is a limit whatever its words, prefixed "Claude <window> usage limit reached: ").
 - Candidates, asked only when a trigger fires, from existing detection and sign-in status: a CLI found on PATH that Sequence can run in a chat (`seq_providers::chat_runnable`: claude, codex, or an ACP agent it knows how to start — gemini, opencode), of a different provider than the one that hit its limit, whose account is signed in by the CLI's own status command or its login marker's existence (file existence when no account is registered), and with no usage window at 100 %. The account is the one the thread already uses for that provider (its pin, else the provider's first account). If that account is signed out, the provider is skipped; a second account of it is never tried. Credential files are never read.
-- Order: detection order. An agent tried earlier in the turn is not offered again, so a second limit with nowhere left shows the limit error and ends the turn.
+- Order: the project's order, else the chain set for the agent on Settings > Agents, else the app's backup order (`Store::failover_backups`, kv `failover.order`, set from Settings > Usage > Continuity), else detection order. An agent tried earlier in the turn is not offered again, so a second limit with nowhere left shows the limit error and ends the turn.
+- Auto-resume (`Store::auto_resume`, kv `limits.auto_resume`, **default on**; Settings > Usage > Continuity and the limit card): on, a turn a limit ended writes its reset into `turn_next.resume_at` (114) and the in-turn pause waits for the reset; off, neither: the limit ends the turn as it was. Stop (`stop_thread`, so `v2_stop_thread` and the desktop's `stop`) and a new prompt both cancel a timed resume.
 - Context: `sequence_core::context::pack_handoff` (memory, history, the interrupted request, the reply written so far, and a note to continue without repeating finished work). The `user` argument is the raw request, not the prompt already packed for the first agent (`pack_handoff` unwraps a packed prompt to its request, so memory and history are never counted or sent twice).
 - Triggers, same flow and same candidates (another provider only, never another account): the CLI gives up on a rate limit (`AgentEvent::Error` matching `is_rate_limit_message`: "rate limit", "too many requests", "overloaded"; a line that says the CLI is "retrying" is not one), and a crash (the session's process closed its output without a result: each driver sends one `AgentEvent::Exit { code: null }` when it does, and a failed first prompt counts too). The note names the cause: "Claude was rate limited. Continuing on Codex." or "Claude stopped. Continuing on Codex." (`note_why`). With nowhere to go a crash shows the error "Claude stopped unexpectedly." and ends the turn (before, it never ended); a rate limit shows as sent.
 - Threshold notifications are consumed without interrupting or switching an active turn, regardless of account. Choosing a provider for a later turn based on a threshold is not implemented in this slice.
@@ -508,6 +509,34 @@ the plan limits of the thread's agent's provider (the agent id up to `@`, `:`, `
 reported one, in `plan_limits` order: its tightest current window's use in thousandths, 0 to 1000. No percentage text:
 the view draws a bar of `used_permille / 1000`. `usage_label` and `usage_pct` (every provider's tightest) stay for
 older views.
+
+### The limit card (`seq_shell::v2_bridge::limits`)
+
+`v2_thread_detail.limit` is `{provider, resets_at_ms, armed, waiting, switch_to?}` while a plan limit holds the thread,
+else null. It is read from the thread's newest rows: the turn's last word is a plan-limit `error`
+(`is_limit_message`) on a thread at rest (not working, not stopped) whose reset (`turn_next.resume_at`, else the
+message's own `reset_at`) is still ahead, or a `paused` row the running turn still waits in (`waiting: true`, `armed:
+true`, `switch_to` from it). A newer prompt, reply, `failover` or `provider_switch` row means none. `provider` is the
+turn's last `provider_switch` target, else the thread's agent. `armed` is true when the turn goes on by itself at the
+reset.
+
+| Desktop method (`engine.rs`) | params | result |
+|---|---|---|
+| `thread_limit_targets` | `{thread_id}` | `string[]`: providers "Switch now" may take: `Live::failover_candidates` for the held provider (another provider, signed in, with room; never another account of the same one); while waiting, the pause's `switch_to` |
+| `thread_limit_switch` | `{thread_id, to}` | `null`. `to` must be one of the targets, else an error and nothing moves. Waiting: `thread_switch_now`. Ended: under one store lock the hold must still be the very limit row it was read from, then the timed resume is cleared, `to` becomes the thread's agent (`turn_clear_model`), a `failover` note row is stored and the thread is `queued` (a send in the gap queues behind it); the last prompt runs again on `to`, on the account `to` was just checked on, with live `thread://event`s |
+| `thread_auto_resume` | `{thread_id, on}` | the hold after it. Sets `Store::set_auto_resume(on)` and, for an ended turn, `turn_resume_at(resets_at_ms)` or clears it; turning it off while waiting stops the turn |
+
+### CLI updates (`seq_shell::agents`)
+
+The background check (`seq_clis::Clis::tick`, at launch and every 6 hours in the app) caches the newest version of each
+CLI and acts on its policy (`seq_clis::ToolPolicy`). Settings > Providers reads that cache and sets the policy; it never
+asks the network itself. A CLI is named as its provider card is (`cursor`), and kept by the check under its tool name
+(`cursor-agent`).
+
+| Desktop method (`engine.rs`) | params | result |
+|---|---|---|
+| `cli_updates` | `{}` | `{name, version, latest, available, auto, can_update}[]`, one per installed CLI: `version` read with `--version`, `latest` the newest the check found (null before its first look or when it found none), `available` when `latest` is newer, `auto` when its policy is `auto_when_idle`, `can_update` when it has its own update command (`seq_clis::update_hint`, run by `cli_update`) |
+| `cli_auto_update` | `{name, on}` | `null`. On sets the policy to `auto_when_idle` (the check updates it once no turn runs on it); off sets `notify` |
 
 The new-thread computer picker passes a linked device key and the folder on that device. Machine
 requests carry no Pilot identity. A named Pilot keeps its stable UID, instructions, model and tool
@@ -5546,6 +5575,10 @@ use a string `thread` while shell operations take numeric `thread_id`.
 
 - `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
   preference, key bindings and `hidden` (the provider ids the model picker leaves out). Model defaults and per-thread permissions use the engine's own validated setters.
+  Continuity rides the same calls but is kept by the engine, never in `desktop.preferences`: `auto_resume_on_reset`
+  (`Store::auto_resume`, default true), `auto_failover` (`Store::failover_default`, default false: opt-in, another
+  provider only) and `failover_order` (`Store::failover_backups`, kinds, default `[]`). A save checks every key first,
+  so one invalid key writes nothing, and answers with the settings as stored.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.

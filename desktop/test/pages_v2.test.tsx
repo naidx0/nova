@@ -816,3 +816,103 @@ test("a document of blocks reaches the preview pane whole, for the pane to draw 
   // Other JSON stays a code block.
   assert.match((pages.previewOf({ kind: "code", language: "json" }, '{"a":1}') as { markdown: string }).markdown, /^~~~json\n/);
 });
+
+const limitCard = await import("../src/limit_card");
+const MIN = 60_000;
+
+test("the limit card counts down to the reset in hours and minutes", () => {
+  assert.equal(limitCard.resetsIn(74 * MIN, 0), "Resets in 1h 14m");
+  assert.equal(limitCard.resetsIn(60 * MIN, 0), "Resets in 1h");
+  assert.equal(limitCard.resetsIn(30_000, 0), "Resets in 1m", "never 0 while time is left");
+  // Was "Resets in 1m": a reset already past froze the card on a minute that never ran out. It says so instead.
+  assert.equal(limitCard.resetsIn(-5, 0), "Limit reset");
+  assert.equal(limitCard.resetsIn(0, 0), "Limit reset");
+  assert.equal(limitCard.resetsIn((2 * 1440 + 3 * 60) * MIN, 0), "Resets in 2d 3h");
+  const reset = Date.UTC(2030, 0, 1, 12);
+  assert.equal(limitCard.resetsIn(reset, reset - 30 * 1440 * MIN), "Resets Jan 1", "past a week, the date");
+});
+
+test("the limit card says whether the turn resumes by itself and offers only another provider", () => {
+  const hold = { provider: "claude", resets_at_ms: 74 * MIN, armed: true, waiting: false };
+  const render = (h: typeof hold, targets: string[]) => renderToStaticMarkup(
+    <limitCard.LimitCard hold={h} targets={targets} now={0} onAuto={() => {}} onSwitch={() => {}} onDismiss={() => {}} />,
+  );
+  const armed = render(hold, ["codex"]);
+  assert.match(armed, /Claude reached its usage limit/);
+  assert.match(armed, /Resets in 1h 14m/);
+  assert.match(armed, /Auto-resume armed/);
+  assert.match(armed, /aria-pressed="true"[^>]*>.*Auto-resume on reset/);
+  assert.match(armed, /Switch to Codex now/);
+  assert.match(armed, />Dismiss</);
+  const paused = render({ ...hold, armed: false }, []);
+  assert.match(paused, /Paused at limit/);
+  assert.match(paused, /aria-pressed="false"/);
+  assert.doesNotMatch(paused, /Switch to/, "no other provider is signed in");
+  assert.doesNotMatch(render(hold, ["claude"]), /Switch to/, "never the provider that is out of usage");
+  assert.doesNotMatch(armed, /style=|\u00b7/);
+});
+
+test("a limit whose reset has passed says so, and the card wakes for each minute up to it, then no more", () => {
+  const hold = { provider: "claude", resets_at_ms: 1_000, armed: false, waiting: false };
+  const html = renderToStaticMarkup(
+    <limitCard.LimitCard hold={hold} targets={[]} now={2_000} onAuto={() => {}} onSwitch={() => {}} onDismiss={() => {}} />,
+  );
+  assert.match(html, /Limit reset/);
+  assert.doesNotMatch(html, /Resets in/);
+  assert.equal(limitCard.untilChange(90 * 1000, 0), 30_000, "to the next whole minute");
+  assert.equal(limitCard.untilChange(60 * 1000, 0), 60_000);
+  assert.equal(limitCard.untilChange(1_000, 0), 1_000, "the last wake is the reset itself");
+  assert.equal(limitCard.untilChange(1_000, 1_000), undefined, "past the reset nothing wakes it again");
+});
+
+test("Continuity: auto-resume on, failover opt-in and cross-provider, a backup pick only with two providers", () => {
+  const render = (prefs: Record<string, unknown>, providers: string[]) => renderToStaticMarkup(
+    <pages.ContinuityView prefs={prefs} providers={providers} save={() => {}} />,
+  );
+  const fresh = render({}, ["claude", "codex"]);
+  assert.match(fresh, /Auto-resume paused turns after usage resets/);
+  assert.match(fresh, /aria-label="Auto-resume paused turns after usage resets" aria-checked="true"/);
+  assert.match(fresh, /aria-label="Auto-failover to another signed-in provider at 100%" aria-checked="false"/);
+  assert.match(fresh, /Never rotates between accounts of the same provider/);
+  assert.doesNotMatch(fresh, /Backup provider/, "failover is off");
+  const on = render({ auto_failover: true, failover_order: ["codex"] }, ["claude", "codex"]);
+  assert.match(on, /Backup provider/);
+  assert.match(on, />Codex</);
+  assert.doesNotMatch(render({ auto_failover: true }, ["claude"]), /Backup provider/, "one provider has no backup");
+});
+
+test("a provider's CLI shows its version, an update when one is found, and whether it updates by itself", () => {
+  const render = (cli: Record<string, unknown>, busy = "") => renderToStaticMarkup(
+    <pages.CliUpdateRows
+      cli={{ name: "claude", available: false, auto: false, can_update: true, ...cli }}
+      name="Claude Code" busy={busy} update={() => {}} auto={() => {}} />,
+  );
+  const found = render({ version: "2.1.4", latest: "2.1.9", available: true });
+  assert.match(found, /Version 2\.1\.4/);
+  assert.match(found, /Version 2\.1\.9 is available\./);
+  assert.match(found, /class="primary"[^>]*>Update to 2\.1\.9</);
+  assert.match(found, /aria-label="Update Claude Code automatically" aria-checked="false"/);
+  const current = render({ version: "2.1.9", latest: "2.1.9", auto: true });
+  assert.match(current, /Up to date\./);
+  assert.match(current, />Update now</);
+  assert.match(current, /aria-label="Update Claude Code automatically" aria-checked="true"/);
+  assert.match(render({ version: "2.1.4" }), /Checked for a new version at launch and every 6 hours\./);
+  assert.match(render({}), /Version unknown/);
+  assert.doesNotMatch(render({ version: "1", can_update: false }), /Update now/, "no update command, no button");
+  const running = render({ version: "2.1.4", latest: "2.1.9", available: true }, "Updating Claude Code");
+  assert.match(running, /disabled=""[^>]*>Updating…</);
+});
+
+test("a CLI whose version could not be read is never called up to date", () => {
+  const render = (cli: Record<string, unknown>) => renderToStaticMarkup(
+    <pages.CliUpdateRows
+      cli={{ name: "claude", available: false, auto: false, can_update: true, ...cli }}
+      name="Claude Code" busy="" update={() => {}} auto={() => {}} />,
+  );
+  const known = render({ latest: "2.1.9" });
+  assert.match(known, /Version unknown/);
+  assert.match(known, /Latest is 2\.1\.9\./);
+  assert.doesNotMatch(known, /Up to date/);
+  assert.match(known, />Update now</, "it can still be updated");
+  assert.match(render({}), /Checked for a new version at launch and every 6 hours\./);
+});

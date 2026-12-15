@@ -300,6 +300,10 @@ pub struct Live {
     pub(crate) alwayson: Arc<Notify>,
     /// Wakes background service loops when relevant state changes instead of polling at idle.
     pub(crate) resume_wake: Arc<Notify>,
+    /// A "Switch now" from the limit card, by thread: the agent it moves to, the account that agent was checked on, the
+    /// binding's token and when it was made. The thread's next open of that agent runs on that account or not at all, as
+    /// a take-over does; a binding older than [`SWITCH_BINDING_TTL`] has lapsed.
+    pub(crate) switch_checked: Mutex<HashMap<i64, SwitchBinding>>,
     pub(crate) pr_wake: Arc<Notify>,
     pub(crate) events_wake: Arc<Notify>,
     pub(crate) automations_wake: Arc<Notify>,
@@ -450,6 +454,19 @@ struct TurnStart {
     checked: std::collections::HashMap<String, String>,
 }
 
+/// The limit card's "Switch now" for one thread ([`Live::bind_switch`]).
+#[derive(Debug)]
+pub(crate) struct SwitchBinding {
+    pub(crate) agent: String,
+    pub(crate) account: String,
+    token: u64,
+    pub(crate) at: std::time::Instant,
+}
+
+/// How long a "Switch now" binding waits for the turn it started to open its agent: the turn opens it at once, so a
+/// binding older than this belongs to no turn.
+pub(crate) const SWITCH_BINDING_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// How long a turn waits for its checkpoint before it starts anyway.
 pub const CHECKPOINT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -543,6 +560,43 @@ impl Live {
     /// Wakes the always-on keep-awake watcher after a change to active runs, peers, or the keep-awake preference.
     pub fn notify_alwayson(&self) {
         self.alwayson.notify_one();
+    }
+
+    /// The limit card's "Switch now" on `thread_id`: its next open of `agent` runs on `account` or is refused.
+    /// Returns the binding's token, for [`Self::unbind_switch`].
+    pub(crate) fn bind_switch(&self, thread_id: i64, agent: &str, account: String) -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let token = NEXT.fetch_add(1, Ordering::Relaxed);
+        let binding = SwitchBinding {
+            agent: agent.to_string(),
+            account,
+            token,
+            at: std::time::Instant::now(),
+        };
+        (self.switch_checked.guard()).insert(thread_id, binding);
+        token
+    }
+
+    /// Drop the binding `token` made, if it is still there: never a newer one.
+    pub(crate) fn unbind_switch(&self, thread_id: i64, token: u64) {
+        let mut bound = self.switch_checked.guard();
+        if bound.get(&thread_id).is_some_and(|b| b.token == token) {
+            bound.remove(&thread_id);
+        }
+    }
+
+    /// "Switch now" on a turn waiting in its pause: its take-over of `agent` opens on `account`, the one `agent` was just
+    /// checked on, not the one it was checked on when the turn paused. False when no run of the thread waits here.
+    pub(crate) fn recheck_switch(&self, thread_id: i64, agent: &str, account: &str) -> bool {
+        let mut starts = self.starts.guard();
+        let mut found = false;
+        for (run_id, start) in starts.iter_mut() {
+            if sequence_core::runs::thread_id_from_run_id(run_id) == Some(thread_id) {
+                start.checked.insert(agent.to_string(), account.to_string());
+                found = true;
+            }
+        }
+        found
     }
 
     pub(crate) fn activate_run(&self, run_id: &str, thread_id: i64) -> bool {
@@ -759,6 +813,7 @@ impl Live {
             taps: Default::default(),
             alwayson: Arc::new(Notify::new()),
             resume_wake: Arc::new(Notify::new()),
+            switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
             events_wake: Arc::new(Notify::new()),
             automations_wake: Arc::new(Notify::new()),
@@ -848,7 +903,17 @@ impl Live {
         // A take-over runs on the account its candidate was checked on (signed in, plan and usage): one changed since
         // the check (a new pin or default) refuses it.
         let checked = (self.starts.guard().get(run_id)).and_then(|s| s.checked.get(agent).cloned());
-        if checked.is_some_and(|want| want != account_id) {
+        // The turn the limit card's "Switch now" started: the account its target was checked on, taken once.
+        let switched = {
+            let mut bound = self.switch_checked.guard();
+            match bound.get(&thread_id) {
+                Some(b) if b.agent == agent => (bound.remove(&thread_id))
+                    .filter(|b| b.at.elapsed() < SWITCH_BINDING_TTL)
+                    .map(|b| b.account),
+                _ => None,
+            }
+        };
+        if checked.or(switched).is_some_and(|want| want != account_id) {
             return Err(format!(
                 "{agent} cannot take over: its account changed after it was checked"
             ));

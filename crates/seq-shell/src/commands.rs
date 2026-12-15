@@ -1191,6 +1191,14 @@ impl Api {
 
     pub(crate) fn stop_thread(&self, thread_id: i64) -> R<()> {
         self.runs.stop_thread(thread_id);
+        // Stop also cancels a turn a usage limit left waiting for its reset.
+        if let Ok(s) = self.store.lock() {
+            if s.turn_next_get(thread_id)
+                .is_ok_and(|n| n.resume_at.is_some())
+            {
+                let _ = s.turn_resume_at(thread_id, None);
+            }
+        }
         let Some(live) = self.live.get().cloned() else {
             return Ok(());
         };

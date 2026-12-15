@@ -1669,6 +1669,10 @@ fn write_backup(conn: &Connection, dest: &Path, version: i64) -> std::result::Re
 
 /// The key the app's one failover switch is kept under ([`Store::failover_default`]).
 pub const FAILOVER_DEFAULT: &str = "failover.default";
+/// The app's backup order for a failover ([`Store::failover_backups`]): a JSON list of agent kinds.
+pub const FAILOVER_BACKUPS: &str = "failover.order";
+/// Whether a turn a plan limit ended runs again at the reset ([`Store::auto_resume`]): "0" is off.
+pub const AUTO_RESUME: &str = "limits.auto_resume";
 
 /// `project_settings.failover_order` (ticket 194): the user's fallback order for a project, a JSON list of agent kinds;
 /// NULL is detection order. Added by its own guarded step rather than a schema version, so a database that is already
@@ -5786,6 +5790,35 @@ impl Store {
                 params![enabled as i64, now()],
             )
             .map(|_| ())
+    }
+    /// The app's backup order (Settings, Usage): which signed-in agents a failover tries first when neither the project
+    /// nor the agent names an order. Empty is detection order.
+    pub fn failover_backups(&self) -> Result<Vec<String>> {
+        Ok(self
+            .kv(FAILOVER_BACKUPS)?
+            .and_then(|j| crate::json_from_str(&j).ok())
+            .unwrap_or_default())
+    }
+    /// Save the backup order: kinds trimmed and lower-cased, blanks and repeats dropped.
+    pub fn set_failover_backups(&self, order: &[String]) -> Result<()> {
+        let mut kinds: Vec<String> = vec![];
+        for k in order.iter().map(|k| k.trim().to_lowercase()) {
+            if !k.is_empty() && !kinds.contains(&k) {
+                kinds.push(k);
+            }
+        }
+        self.set_kv(
+            FAILOVER_BACKUPS,
+            &crate::json_to_string(&kinds).unwrap_or_default(),
+        )
+    }
+    /// Whether a turn a plan limit ended runs again by itself at the reset (Settings, Usage, and the limit card). On
+    /// until the person turns it off.
+    pub fn auto_resume(&self) -> Result<bool> {
+        Ok(self.kv(AUTO_RESUME)?.is_none_or(|v| v != "0"))
+    }
+    pub fn set_auto_resume(&self, enabled: bool) -> Result<()> {
+        self.set_kv(AUTO_RESUME, if enabled { "1" } else { "0" })
     }
     pub fn set_failover(&self, project: &str, enabled: bool) -> Result<()> {
         let t = now();

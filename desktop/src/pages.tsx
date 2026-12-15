@@ -55,6 +55,7 @@ import {
   type Model,
   type Pilot,
   type Provider,
+  type CliUpdate,
   providerModels,
   visibleProviders,
   type AnchorCount,
@@ -94,6 +95,8 @@ import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes, type 
 import { asTokens, asUsd, Figure, PlanWindow, Waffle, windowsOf, type Format } from "./quota";
 import "./pages_v2.css";
 import previewFrame from "./preview_frame.json";
+// The pages chunk's default is the limit card, which the thread view loads with them only when a limit holds a thread.
+export { ThreadLimit as default } from "./limit_card";
 function modelName(id: string) {
   return id
     .replace(/ \(default\)$/i, "")
@@ -827,6 +830,57 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
   );
 }
 
+type ContinuityPrefs = Pick<Prefs, "auto_resume_on_reset" | "auto_failover" | "failover_order">;
+/** Continuity, in Settings > Providers and Usage > Limits: what happens when a provider's plan runs out mid-turn. Failover is opt-in and goes
+ * only to another provider the person signed in to, never to a second account of the same one. */
+export function ContinuityView({
+  prefs,
+  providers,
+  save,
+}: {
+  prefs: ContinuityPrefs;
+  providers: string[];
+  save: (patch: ContinuityPrefs) => void;
+}) {
+  const resume = prefs.auto_resume_on_reset !== false;
+  const failover = prefs.auto_failover === true;
+  const first = prefs.failover_order?.find((p) => providers.includes(p)) || "";
+  return (
+    <section className="group continuity" aria-label="Continuity">
+      <div className="line continuityHead">
+        <b>Continuity</b>
+        <span className="muted">When a plan runs out mid-turn</span>
+      </div>
+      <Row title="Auto-resume paused turns after usage resets"
+        note="A turn stopped by a usage limit starts again by itself when that limit resets.">
+        <Toggle name="Auto-resume paused turns after usage resets" checked={resume}
+          change={() => save({ auto_resume_on_reset: !resume })} />
+      </Row>
+      <Row title="Auto-failover to another signed-in provider at 100%"
+        note="Continues the turn on a different provider you are signed in to. Never rotates between accounts of the same provider.">
+        <Toggle name="Auto-failover to another signed-in provider at 100%" checked={failover}
+          change={() => save({ auto_failover: !failover })} />
+      </Row>
+      {failover && providers.length > 1 && (
+        <Row title="Backup provider" note="Tried first when another provider runs out.">
+          <SelectPill label="Backup provider" value={first}
+            options={[{ value: "", label: "Any signed in" }, ...providers.map((p) => ({ value: p, label: label(p) }))]}
+            onChange={(v) => save({ failover_order: v ? [v] : [] })} />
+        </Row>
+      )}
+    </section>
+  );
+}
+function Continuity({ providers }: { providers: string[] }) {
+  const [rev, bump] = useState(0);
+  const prefs = useQuery<ContinuityPrefs>("settings", {}, rev);
+  if (!prefs.data) return null;
+  return (
+    <ContinuityView prefs={prefs.data} providers={providers}
+      save={(patch) => void rpc("settings.save", { patch }).then(() => bump((n) => n + 1))} />
+  );
+}
+
 export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }) {
   const [days, pick] = useState(7);
   const [chosen, show] = useState<UsageTab>();
@@ -859,7 +913,10 @@ export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }
         </div>
       </div>
       {tab === "Limits" ? (
-        <Limits limits={limits} refresh={refresh} />
+        <>
+          <Limits limits={limits} refresh={refresh} />
+          <Continuity providers={[...new Set(limits.map((a) => a.provider as string))]} />
+        </>
       ) : (
         <>
           <UsageTop view={view} />
@@ -4218,6 +4275,9 @@ function ProviderCard({
   signIn,
   addAccount,
   refresh,
+  cli,
+  updateCli,
+  autoUpdate,
 }: {
   id: string;
   provider?: Provider;
@@ -4229,6 +4289,9 @@ function ProviderCard({
   signIn: (account_id: string) => void;
   addAccount: () => void;
   refresh: () => void;
+  cli?: CliUpdate;
+  updateCli?: (name: string) => void;
+  autoUpdate?: (on: boolean) => void;
 }) {
   const [editing, edit] = useState("");
   const [draft, write] = useState("");
@@ -4257,6 +4320,7 @@ function ProviderCard({
           )}
         </span>
       </div>
+      {cli && <CliUpdateRows cli={cli} name={name} busy={busy} update={() => updateCli?.(name)} auto={autoUpdate} />}
       {accounts.map((a) => {
         const ready = a.sign_in === "signed_in";
         const title = a.name || a.identity || name;
@@ -4410,6 +4474,51 @@ function ProviderCard({
   );
 }
 
+/** A provider's CLI on its card: the version it runs against the newest Nova found, "Update", and whether it updates
+ * by itself once no chat is using it. */
+export function CliUpdateRows({
+  cli,
+  name,
+  busy,
+  update,
+  auto,
+}: {
+  cli: CliUpdate;
+  name: string;
+  busy: string;
+  update: () => void;
+  auto?: (on: boolean) => void;
+}) {
+  const updating = busy === "Updating " + name;
+  return (
+    <>
+      <Row
+        title={cli.version ? "Version " + cli.version : "Version unknown"}
+        note={
+          cli.available
+            ? "Version " + cli.latest + " is available."
+            : !cli.latest
+              ? "Checked for a new version at launch and every 6 hours."
+              : cli.version
+                ? "Up to date."
+                : "Latest is " + cli.latest + "."
+        }
+      >
+        {cli.can_update && (
+          <button className={cli.available ? "primary" : "pill"} disabled={!!busy} onClick={update}>
+            {updating ? "Updating…" : cli.available ? "Update to " + cli.latest : "Update now"}
+          </button>
+        )}
+      </Row>
+      {auto && (
+        <Row title="Update automatically" note={"Installs a new version of " + name + " once no chat is using it."}>
+          <Toggle name={"Update " + name + " automatically"} checked={cli.auto} change={() => auto(!cli.auto)} />
+        </Row>
+      )}
+    </>
+  );
+}
+
 export function ProviderSettings({
   startAdding = false,
   providers,
@@ -4513,6 +4622,23 @@ export function ProviderSettings({
     run("Checking provider", async () => {
       checked(await rpc("provider_status_check_one", { kind }));
       refresh();
+    });
+  }
+  // Each CLI's version against the newest the background check found; read again after an update or a new finding.
+  const [cliRev, recheck] = useState(0);
+  const clis = useQuery<CliUpdate[]>("cli_updates", {}, cliRev);
+  useEffect(
+    () =>
+      window.nova.listen(({ topic }) => {
+        if (topic.startsWith("clis://") || topic === "cli://update") recheck((n) => n + 1);
+      }),
+    [],
+  );
+  function updateCli(id: string, title: string) {
+    run("Updating " + title, async () => {
+      const version = await rpc("cli_update", { name: id });
+      show(title + (version ? " updated to " + version : " updated"));
+      recheck((n) => n + 1);
     });
   }
   // A card for every provider the model picker can list, and for any other that holds an account.
@@ -4730,6 +4856,14 @@ export function ProviderSettings({
                 check(id);
               }}
               refresh={refresh}
+              cli={clis.data?.find((c) => c.name === id)}
+              updateCli={(title) => updateCli(id, title)}
+              autoUpdate={(on) =>
+                run("Saving", async () => {
+                  await rpc("cli_auto_update", { name: id, on });
+                  recheck((n) => n + 1);
+                })
+              }
             />
           ))}
         </>
@@ -4977,6 +5111,10 @@ export function Settings({
               hidden={prefs.hidden}
               hide={(hidden) => save({ hidden })}
             />
+          )}
+          {/* Failover is between providers, so it is set where they are, as well as beside their limits in Usage. */}
+          {tab === "Providers" && (
+            <ContinuityView prefs={prefs} providers={providers.map((p) => p.id)} save={save} />
           )}
           {tab === "Computers & Mesh" && (
             <>

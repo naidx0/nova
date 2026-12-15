@@ -19,6 +19,15 @@ export type Model = {
   recommended?: string;
   label?: string;
 };
+/** One installed CLI on Settings > Providers: its version against the newest the background check found. */
+export type CliUpdate = {
+  name: string;
+  version?: string | null;
+  latest?: string | null;
+  available: boolean;
+  auto: boolean;
+  can_update: boolean;
+};
 export type Provider = {
   id: string;
   name: string;
@@ -115,6 +124,10 @@ export const initial = {
 export type Prefs = typeof initial & {
   lowPower?: boolean;
   keybinds?: Record<string, string>;
+  // Settings > Usage > Continuity, kept by the engine: turns read them.
+  auto_resume_on_reset?: boolean;
+  auto_failover?: boolean;
+  failover_order?: string[];
 };
 export type SetPref = (patch: Partial<Prefs>) => void;
 declare global {
@@ -897,7 +910,9 @@ export interface DesktopRpc {
     boolean,
   ];
   chat_set_topic: [{ chat_id: string; topic: string }, boolean];
+  cli_auto_update: [{ name: string; on: boolean }, null];
   cli_update: [{ name: string }, string | null];
+  cli_updates: [NoArgs, CliUpdate[]];
   compact_chat: [{ thread_id: number }, number];
   computer_frame: [{ who: string }, Data];
   computer_pause: [{ paused: boolean }, unknown];
@@ -1234,6 +1249,9 @@ export interface DesktopRpc {
   thread_settle: [{ thread_id: number; settled: boolean }, boolean];
   thread_settle_summary: [{ thread_id: number }, Data | null];
   thread_switch_now: [{ thread_id: number }, null];
+  thread_limit_targets: [{ thread_id: number }, Array<string>];
+  thread_limit_switch: [{ thread_id: number; to: string }, null];
+  thread_auto_resume: [{ thread_id: number; on: boolean }, import("./limit_card").LimitHold | null];
   tickets_file: [{ thread_id: number; rows: Array<Data> }, Array<Data>];
   tickets_propose: [{ thread_id: number; pilot?: string | null }, Array<Data>];
   tool_switches_get: [NoArgs, Data];

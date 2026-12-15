@@ -182,6 +182,51 @@ async fn a_limited_turn_resumes_itself_at_the_reset_and_a_stopped_threads_lapses
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Settings > Usage > Continuity with "Auto-resume" off: the limited turn ends as it was and arms no resume; turning it
+/// back on arms the next limited turn again (the control).
+#[tokio::test]
+async fn with_auto_resume_off_a_limited_turn_arms_no_resume() {
+    let dir = std::env::temp_dir().join(format!("seq-limit-noresume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let claude = fake_with_env(&dir, &[("FAKE_LIMIT", "1".into())]);
+    let (_live, api) = boot(&dir, claude);
+    for (auto, want) in [(false, None), (true, Some(RESET_MS))] {
+        api.store.lock().unwrap().set_auto_resume(auto).unwrap();
+        let t = project_thread(&api, &project);
+        api.run_agent(
+            t,
+            "say hi".into(),
+            "claude".into(),
+            Mode::Skip,
+            None,
+            None,
+            Some(project.to_string_lossy().into_owned()),
+            None,
+            None,
+            None,
+            quiet(),
+        )
+        .await
+        .unwrap();
+        wait_idle(&api, t).await;
+        for _ in 0..600 {
+            if !(api.store.lock().unwrap().turn_outcomes(t).unwrap()).is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        wait_resume_at(&api, t, want).await;
+        assert_eq!(
+            api.turn_next_get(t).unwrap().resume_at,
+            want,
+            "auto-resume {auto}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn said(api: &seq_shell::Api, thread: i64) -> String {
     api.store
         .lock()

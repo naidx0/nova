@@ -439,3 +439,26 @@ fn a_manual_update_waits_out_a_live_run_instead_of_installing() {
     let o = c.update(&i, &p, &Idle, &[], &opt).unwrap();
     assert_eq!(o.status, UpdateStatus::Failed, "{:?}", o.log);
 }
+
+/// The settings page reads the latest version the background check last found, never the network: nothing before the
+/// first check, the found version after it at any age, and nothing for a lookup that found none.
+#[test]
+fn the_latest_known_version_is_read_from_the_cache_alone() {
+    let c = Clis::memory().unwrap();
+    assert_eq!(c.latest_known("claude").unwrap(), None, "no check yet");
+    let h = MemHttp::default();
+    h.set_npm("@anthropic-ai/claude-code", "2.1.300");
+    c.latest_cached(&src(&h), "claude", T).unwrap();
+    c.latest_cached(&src(&h), "codex", T).unwrap();
+    let asked = h.asks();
+    assert_eq!(
+        c.latest_known("claude").unwrap().as_deref(),
+        Some("2.1.300")
+    );
+    assert_eq!(
+        c.latest_known("codex").unwrap(),
+        None,
+        "a lookup that found none"
+    );
+    assert_eq!(h.asks(), asked, "no request");
+}

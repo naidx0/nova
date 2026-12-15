@@ -224,7 +224,15 @@ test(
     };
     await call("settings.save", { patch });
     await call("settings.save", { patch: { wrap: false } });
-    assert.deepEqual(await call("settings"), { ...patch, wrap: false });
+    // `settings` also carries the engine's Continuity values (docs/CORE-API.md), here at their defaults: auto-resume
+    // on, failover off until the person turns it on, no backup order.
+    assert.deepEqual(await call("settings"), {
+      ...patch,
+      wrap: false,
+      auto_resume_on_reset: true,
+      auto_failover: false,
+      failover_order: [],
+    });
     assert.ok(events.some((e) => e.topic === "settings://changed"));
     await assert.rejects(call("settings.save", { patch: { wrap: "maybe" } }));
     await assert.rejects(call("settings.save", { patch: { modes: { claude: 1 } } }));

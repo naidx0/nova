@@ -651,6 +651,12 @@ for line in turns:
         out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
              "result": f"Claude AI usage limit reached|{RESET_5H}"})
         continue
+    # "USAGE LIMIT" in the person's own words (never the history a later turn carries): this turn ends on the plan's usage
+    # limit, as FAKE_LIMIT does, so a capture can show the limit card in the real app.
+    if "USAGE LIMIT" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S) and "Name this chat in 2 to 6 words" not in text:
+        out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
+             "result": f"Claude AI usage limit reached|{RESET_5H}"})
+        continue
     # FAKE_RATE_LIMIT: the CLI gives up on a rate limit (a 429 that outlived its retries), not a used-up plan.
     if os.environ.get("FAKE_RATE_LIMIT"):
         out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,

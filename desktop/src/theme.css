@@ -2059,6 +2059,121 @@ article :not(pre) > code {
   background: var(--s2);
   color: var(--t1);
 }
+/* A turn a usage limit stopped: a layer that comes out of the top of the chatbox, inset from its corners, on the
+   chatbox's own surface and outline. The words sit loose on it; the answers are small square buttons on the right. The
+   chatbox's top line closes it. */
+.limitHold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 var(--r-cz) -1px;
+  padding: 10px 10px 11px 14px;
+  border-radius: var(--r-card) var(--r-card) 0 0;
+  background: var(--bg2);
+  box-shadow:
+    inset 0 1px 0 var(--line2),
+    inset 1px 0 0 var(--line2),
+    inset -1px 0 0 var(--line2);
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.limitHold > svg {
+  flex: none;
+  color: var(--t2);
+}
+.limitHoldText {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.limitHoldText b {
+  font-size: var(--f13);
+  font-weight: 500;
+  color: var(--t1);
+}
+.limitHoldLine {
+  display: flex;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.limitHoldState[data-armed="true"] {
+  color: var(--t2);
+}
+.limitHoldActions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  margin-left: auto;
+}
+/* Big, square targets with the card's small type: easy to hit without shouting. Each answer brightens on hover and
+   gives under the press. */
+.limitHoldActions button,
+.limitHoldActions button.primary,
+.limitHoldActions button.primary:hover {
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: var(--r-sm);
+  font-size: var(--f12);
+}
+.limitHoldActions button {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  color: var(--t1);
+}
+.limitHoldActions button:not(:disabled):hover {
+  background: var(--s1);
+}
+.limitHoldActions button[aria-pressed="true"] {
+  background: var(--s2);
+}
+.limitHoldActions button[aria-pressed="true"]:hover {
+  background: var(--s3);
+}
+.limitHoldActions button.primary {
+  background: var(--t1);
+  box-shadow: none;
+  color: var(--bg);
+}
+.limitHoldActions button.primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--t1) 84%, var(--bg));
+}
+.limitHoldActions button:not(:disabled):active {
+  transform: scale(0.97);
+  transition-duration: var(--t-press);
+}
+.limitHoldActions .limitHoldAuto {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.limitHoldAuto i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--t3);
+  transition: background var(--t-hover) ease-out;
+}
+.limitHoldAuto[aria-pressed="true"] i {
+  background: var(--t1);
+  box-shadow: none;
+}
+/* Settings > Usage > Continuity: the same translucent card, under the plan limits. */
+.continuity {
+  margin-top: 16px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--s1) 72%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  backdrop-filter: blur(16px) saturate(1.2);
+}
+.continuityHead {
+  gap: 8px;
+}
+.continuityHead b {
+  font-weight: 500;
+  color: var(--t1);
+}
 /* The prompt box under a side thread: the chatbox's own box, smaller, sent to that thread in place. */
 .sideComposer {
   display: flex;
