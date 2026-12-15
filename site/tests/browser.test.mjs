@@ -1167,9 +1167,10 @@ test('runtime figures distinguish fields, command counts and first-check timings
       [row.children.length, row.querySelectorAll('[data-kept="true"]').length])), [[8, 3], [8, 8]]);
     assert.deepEqual(await plots.locator('.waffle').evaluateAll(rows => rows.map(row =>
       [...row.children].reduce((sum, cell) => sum + Number(cell.dataset.commands), 0))), [607, 338]);
+    // Check tenths of a millisecond. CSS serializes the percentage just below the half-ms boundary.
     assert.deepEqual(await plots.locator('.timeline').evaluateAll(rows => rows.map(row =>
-      [row.dataset.setup, row.dataset.total, Math.round(parseFloat(row.firstElementChild.style.width) * 3)])),
-      [['113.5', '253.5', 254], ['146.5', '167.5', 168]]);
+      [row.dataset.setup, row.dataset.total, Math.round(parseFloat(row.firstElementChild.style.width) * 30) / 10])),
+      [['113.5', '253.5', 253.5], ['146.5', '167.5', 167.5]]);
     assert.equal(await plots.locator('.fields i[title]').count(), 16);
     assert.equal(await plots.locator('details').count(), 0);
   } finally {
