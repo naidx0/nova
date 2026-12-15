@@ -1533,7 +1533,9 @@ fn a_restart_mid_sync_converges() {
             wait(90, || home.cmd(json!({ "cmd": "has_mem", "uid": uid }))
                 ["has"]
                 == true),
-            "the restarted side never got {uid}:\n{}",
+            "the restarted side never got {uid}:\nhome sync: {}\nlaptop sync: {}\n{}",
+            sync_of(&home),
+            sync_of(&laptop),
             home.tail()
         );
     }

@@ -64,6 +64,10 @@ npm start --prefix desktop                                            # Windows 
 - A pull request's title is `type(scope): what changes` and its body follows `.github/pull_request_template.md`
   (TL;DR, Problem, Cause, Change, Scope, Before and after, Verification), with no attribution footer; the `pr` workflow
   checks both (CONTRIBUTING.md).
+- Before opening a PR, set `PR_TITLE` and `PR_BODY` and run `node scripts/pr-shape.mjs` to check the 100-character
+  title limit and required sections.
+- In Node tests, canonicalize temporary directories with `realpathSync` when creating them. On macOS `/var` resolves
+  to `/private/var`.
 - The desktop proof uses the isolated world from `.claude/skills/verify-nova/`. Inspect every image under `target/proof/desktop/shots/`.
 
 ## Hard rules
