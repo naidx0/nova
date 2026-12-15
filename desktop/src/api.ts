@@ -18,6 +18,15 @@ export type Model = {
   recommended?: string;
   label?: string;
 };
+/** One installed CLI on Settings > Providers: its version against the newest the background check found. */
+export type CliUpdate = {
+  name: string;
+  version?: string | null;
+  latest?: string | null;
+  available: boolean;
+  auto: boolean;
+  can_update: boolean;
+};
 export type Provider = {
   id: string;
   name: string;
@@ -874,7 +883,9 @@ export interface DesktopRpc {
     boolean,
   ];
   chat_set_topic: [{ chat_id: string; topic: string }, boolean];
+  cli_auto_update: [{ name: string; on: boolean }, null];
   cli_update: [{ name: string }, string | null];
+  cli_updates: [NoArgs, CliUpdate[]];
   compact_chat: [{ thread_id: number }, number];
   computer_frame: [{ who: string }, Data];
   computer_pause: [{ paused: boolean }, unknown];

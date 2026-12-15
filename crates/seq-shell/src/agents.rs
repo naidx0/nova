@@ -259,6 +259,89 @@ impl Api {
     }
 }
 
+/// One installed CLI on Settings > Providers: its version, the newest the background check found, and whether it
+/// updates by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct V2CliUpdate {
+    pub name: String,
+    pub version: Option<String>,
+    /// The newest version the background check found (`None` before its first look, or when it found none).
+    pub latest: Option<String>,
+    /// `latest` is newer than `version`.
+    pub available: bool,
+    /// Updates by itself once no turn runs on it (`auto_when_idle`); otherwise the person is told and decides.
+    pub auto: bool,
+    /// The CLI has its own update command ([`seq_clis::update_hint`]) for "Update".
+    pub can_update: bool,
+}
+
+/// [`V2CliUpdate`] rows for `rows` (each CLI's version, as `cli_versions` reads it), from what `clis` holds.
+pub fn cli_update_rows(rows: &[seq_clis::CliVersion], clis: &seq_clis::Clis) -> Vec<V2CliUpdate> {
+    rows.iter()
+        .map(|r| {
+            let latest = clis.latest_known(&r.name).ok().flatten();
+            let available = match (&r.version, &latest) {
+                (Some(have), Some(new)) => {
+                    seq_clis::cmp_versions(new, have) == std::cmp::Ordering::Greater
+                }
+                _ => false,
+            };
+            V2CliUpdate {
+                name: r.name.clone(),
+                version: r.version.clone(),
+                latest,
+                available,
+                auto: clis.tool_policy(&r.name).ok() == Some(seq_clis::ToolPolicy::AutoWhenIdle),
+                can_update: seq_clis::update_hint(&r.name).is_some(),
+            }
+        })
+        .collect()
+}
+
+impl Api {
+    /// The CLI update store the background check writes (`clis.db` in the app's data folder).
+    fn clis(&self) -> R<seq_clis::Clis> {
+        let dir = self
+            .live
+            .get()
+            .map(|l| l.data.clone())
+            .unwrap_or_else(crate::live::data_dir);
+        seq_clis::Clis::open(dir.join("clis.db")).map_err(|e| e.to_string())
+    }
+
+    /// Settings > Providers: each installed CLI's version against the newest the background check found (no network
+    /// here), and whether it updates by itself.
+    pub async fn cli_updates(&self) -> R<Vec<V2CliUpdate>> {
+        let found = match self.live.get() {
+            Some(l) => l.detected(),
+            None => seq_clis::detect(),
+        };
+        let rows = crate::rt::spawn_blocking(move || {
+            crate::commands::cli_version_rows(&found, seq_clis::VERSION_TIMEOUT)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(cli_update_rows(&rows, &self.clis()?))
+    }
+
+    /// "Update automatically": on, the CLI updates by itself once no turn runs on it; off, the person is told about a
+    /// new version and decides.
+    pub fn cli_auto_update(&self, name: String, on: bool) -> R<()> {
+        set_auto_update(&self.clis()?, &name, on)
+    }
+}
+
+/// [`Api::cli_auto_update`] on `clis`: on is `auto_when_idle`, off is `notify` (never `off`, which hides the update).
+pub fn set_auto_update(clis: &seq_clis::Clis, name: &str, on: bool) -> R<()> {
+    let policy = if on {
+        seq_clis::ToolPolicy::AutoWhenIdle
+    } else {
+        seq_clis::ToolPolicy::Notify
+    };
+    clis.set_tool_policy(name, policy)
+        .map_err(|e| e.to_string())
+}
+
 /// The agent the thread's next turn runs on: the one a handoff named (taken once, so the turn after goes back to what
 /// the chat asks for), else `agent`.
 pub fn handed_to(store: &sequence_core::Store, thread_id: i64, agent: String) -> String {
@@ -590,6 +673,85 @@ mod agent_page_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings > Providers shows each CLI's version against the newest the background check found: newer is an
+    /// update, the same or older is not, an unknown version or no check yet is neither. "Update automatically" is the
+    /// tool's own policy and comes back as it was set.
+    #[test]
+    fn each_cli_shows_its_update_and_whether_it_updates_by_itself() {
+        let clis = seq_clis::Clis::memory().unwrap();
+        let http = FoundHttp;
+        let src = seq_clis::Sources {
+            http: &http,
+            registry: "http://npm",
+            github: "http://gh",
+        };
+        clis.latest_cached(&src, "claude", 1).unwrap();
+        clis.latest_cached(&src, "codex", 1).unwrap();
+        clis.set_tool_policy("codex", seq_clis::ToolPolicy::AutoWhenIdle)
+            .unwrap();
+        let rows = [
+            seq_clis::version_status("claude", Some("2.1.4")),
+            seq_clis::version_status("codex", Some("0.200.0")),
+            seq_clis::version_status("gemini", None),
+        ];
+        let got = cli_update_rows(&rows, &clis);
+        let view: Vec<_> = got
+            .iter()
+            .map(|r| {
+                (
+                    r.name.as_str(),
+                    r.latest.as_deref(),
+                    r.available,
+                    r.auto,
+                    r.can_update,
+                )
+            })
+            .collect();
+        assert_eq!(
+            view,
+            [
+                ("claude", Some("2.1.9"), true, false, true),
+                ("codex", Some("0.200.0"), false, true, true),
+                ("gemini", None, false, false, true),
+            ]
+        );
+    }
+
+    struct FoundHttp;
+    impl seq_clis::Http for FoundHttp {
+        fn get(&self, url: &str) -> seq_clis::Result<String> {
+            match url {
+                "http://npm/@anthropic-ai/claude-code/latest" => {
+                    Ok(r#"{"version":"2.1.9"}"#.into())
+                }
+                "http://npm/@openai/codex/latest" => Ok(r#"{"version":"0.200.0"}"#.into()),
+                _ => Err(seq_clis::Error::Http(format!("404 {url}"))),
+            }
+        }
+    }
+
+    /// The switch writes the tool's policy where the background check reads it: on updates by itself when idle, off
+    /// goes back to telling the person (never to not looking at all).
+    #[test]
+    fn update_automatically_sets_the_policy_the_check_reads() {
+        let clis = seq_clis::Clis::memory().unwrap();
+        set_auto_update(&clis, "claude", true).unwrap();
+        assert_eq!(
+            clis.tool_policy("claude").unwrap(),
+            seq_clis::ToolPolicy::AutoWhenIdle
+        );
+        assert_eq!(
+            clis.tool_policy("codex").unwrap(),
+            seq_clis::ToolPolicy::Notify,
+            "per CLI"
+        );
+        set_auto_update(&clis, "claude", false).unwrap();
+        assert_eq!(
+            clis.tool_policy("claude").unwrap(),
+            seq_clis::ToolPolicy::Notify
+        );
+    }
 
     #[test]
     fn the_view_carries_the_settings_flat_and_the_effective_table() {

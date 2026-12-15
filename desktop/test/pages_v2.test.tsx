@@ -861,3 +861,25 @@ test("Continuity: auto-resume on, failover opt-in and cross-provider, a backup p
   assert.match(on, />Codex</);
   assert.doesNotMatch(render({ auto_failover: true }, ["claude"]), /Backup provider/, "one provider has no backup");
 });
+
+test("a provider's CLI shows its version, an update when one is found, and whether it updates by itself", () => {
+  const render = (cli: Record<string, unknown>, busy = "") => renderToStaticMarkup(
+    <pages.CliUpdateRows
+      cli={{ name: "claude", available: false, auto: false, can_update: true, ...cli }}
+      name="Claude Code" busy={busy} update={() => {}} auto={() => {}} />,
+  );
+  const found = render({ version: "2.1.4", latest: "2.1.9", available: true });
+  assert.match(found, /Version 2\.1\.4/);
+  assert.match(found, /Version 2\.1\.9 is available\./);
+  assert.match(found, /class="primary"[^>]*>Update to 2\.1\.9</);
+  assert.match(found, /aria-label="Update Claude Code automatically" aria-checked="false"/);
+  const current = render({ version: "2.1.9", latest: "2.1.9", auto: true });
+  assert.match(current, /Up to date\./);
+  assert.match(current, />Update now</);
+  assert.match(current, /aria-label="Update Claude Code automatically" aria-checked="true"/);
+  assert.match(render({ version: "2.1.4" }), /Nova looks for a new version when it starts and every 6 hours\./);
+  assert.match(render({}), /Version unknown/);
+  assert.doesNotMatch(render({ version: "1", can_update: false }), /Update now/, "no update command, no button");
+  const running = render({ version: "2.1.4", latest: "2.1.9", available: true }, "Updating Claude Code");
+  assert.match(running, /disabled=""[^>]*>Updating…</);
+});

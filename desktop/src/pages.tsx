@@ -55,6 +55,7 @@ import {
   type Model,
   type Pilot,
   type Provider,
+  type CliUpdate,
   providerModels,
   type AnchorCount,
   type CapabilityCard,
@@ -4150,6 +4151,9 @@ function ProviderCard({
   signIn,
   addAccount,
   refresh,
+  cli,
+  updateCli,
+  autoUpdate,
 }: {
   id: string;
   provider?: Provider;
@@ -4161,6 +4165,9 @@ function ProviderCard({
   signIn: (account_id: string) => void;
   addAccount: () => void;
   refresh: () => void;
+  cli?: CliUpdate;
+  updateCli?: (name: string) => void;
+  autoUpdate?: (on: boolean) => void;
 }) {
   const [editing, edit] = useState("");
   const [draft, write] = useState("");
@@ -4189,6 +4196,7 @@ function ProviderCard({
           )}
         </span>
       </div>
+      {cli && <CliUpdateRows cli={cli} name={name} busy={busy} update={() => updateCli?.(name)} auto={autoUpdate} />}
       {accounts.map((a) => {
         const ready = a.sign_in === "signed_in";
         const title = a.name || a.identity || name;
@@ -4342,6 +4350,49 @@ function ProviderCard({
   );
 }
 
+/** A provider's CLI on its card: the version it runs against the newest Nova found, "Update", and whether it updates
+ * by itself once no chat is using it. */
+export function CliUpdateRows({
+  cli,
+  name,
+  busy,
+  update,
+  auto,
+}: {
+  cli: CliUpdate;
+  name: string;
+  busy: string;
+  update: () => void;
+  auto?: (on: boolean) => void;
+}) {
+  const updating = busy === "Updating " + name;
+  return (
+    <>
+      <Row
+        title={cli.version ? "Version " + cli.version : "Version unknown"}
+        note={
+          cli.available
+            ? "Version " + cli.latest + " is available."
+            : cli.latest
+              ? "Up to date."
+              : "Nova looks for a new version when it starts and every 6 hours."
+        }
+      >
+        {cli.can_update && (
+          <button className={cli.available ? "primary" : "pill"} disabled={!!busy} onClick={update}>
+            {updating ? "Updating…" : cli.available ? "Update to " + cli.latest : "Update now"}
+          </button>
+        )}
+      </Row>
+      {auto && (
+        <Row title="Update automatically" note={"Installs a new version of " + name + " once no chat is using it."}>
+          <Toggle name={"Update " + name + " automatically"} checked={cli.auto} change={() => auto(!cli.auto)} />
+        </Row>
+      )}
+    </>
+  );
+}
+
 export function ProviderSettings({
   startAdding = false,
   providers,
@@ -4445,6 +4496,23 @@ export function ProviderSettings({
     run("Checking provider", async () => {
       checked(await rpc("provider_status_check_one", { kind }));
       refresh();
+    });
+  }
+  // Each CLI's version against the newest the background check found; read again after an update or a new finding.
+  const [cliRev, recheck] = useState(0);
+  const clis = useQuery<CliUpdate[]>("cli_updates", {}, cliRev);
+  useEffect(
+    () =>
+      window.nova.listen(({ topic }) => {
+        if (topic.startsWith("clis://") || topic === "cli://update") recheck((n) => n + 1);
+      }),
+    [],
+  );
+  function updateCli(id: string, title: string) {
+    run("Updating " + title, async () => {
+      const version = await rpc("cli_update", { name: id });
+      show(title + (version ? " updated to " + version : " updated"));
+      recheck((n) => n + 1);
     });
   }
   // A card for every provider the model picker can list, and for any other that holds an account.
@@ -4662,6 +4730,14 @@ export function ProviderSettings({
                 check(id);
               }}
               refresh={refresh}
+              cli={clis.data?.find((c) => c.name === id)}
+              updateCli={(title) => updateCli(id, title)}
+              autoUpdate={(on) =>
+                run("Saving", async () => {
+                  await rpc("cli_auto_update", { name: id, on });
+                  recheck((n) => n + 1);
+                })
+              }
             />
           ))}
         </>

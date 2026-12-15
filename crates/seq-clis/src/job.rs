@@ -153,6 +153,20 @@ impl Clis {
         }))
     }
 
+    /// The latest version of `tool` the last lookup found, at any age, without asking the network: what the settings
+    /// page shows between the background checks. `None` before the first lookup and when it found nothing.
+    pub fn latest_known(&self, tool: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT version FROM cli_latest WHERE tool=?1",
+                [tool],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .filter(|v| !v.is_empty()))
+    }
+
     /// Whether [`tick`](Self::tick) checks at `now`: no check yet, or the last one is
     /// [`CHECK_EVERY_MS`] old (a deferred pass leaves it unset, so it comes round again).
     pub fn due(&self, now: i64) -> Result<bool> {

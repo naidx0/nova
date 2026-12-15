@@ -214,7 +214,9 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             json!(api.chat_set_role(get(p, "chat_id")?, get(p, "member_id")?, get(p, "role")?)?)
         }
         "chat_set_topic" => json!(api.chat_set_topic(get(p, "chat_id")?, get(p, "topic")?)?),
+        "cli_auto_update" => json!(api.cli_auto_update(get(p, "name")?, get(p, "on")?)?),
         "cli_update" => json!(block_on(api.cli_update(get(p, "name")?))?),
+        "cli_updates" => json!(block_on(api.cli_updates())?),
         "compact_chat" => json!(block_on(api.compact_chat(get(p, "thread_id")?))?),
         "computer_frame" => json!(api
             .computer_frame(s(p, "who")?)

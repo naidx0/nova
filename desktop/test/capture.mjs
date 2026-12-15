@@ -943,6 +943,11 @@ try {
           await page.locator(".sheet .continuity").innerText(),
           /Auto-failover to another signed-in provider/,
         );
+      if (name === "Providers")
+        assert.match(
+          await page.locator(".sheet").innerText(),
+          /Version [\s\S]*Update automatically/,
+        );
       await page.screenshot({
         path: join(
           evidence,
