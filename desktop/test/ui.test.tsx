@@ -142,7 +142,7 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   assert.match(rule("footer .footMeters"), /background: transparent/);
   assert.match(rule("footer .footMeters"), /border: 0/);
   assert.match(rule(".gaugeReading"), /justify-content: center/);
-  assert.match(footer, /class="gaugePace" style="left:1[56]\./);
+  assert.match(footer, /class="gaugePace" style="left:1[56]\.\d+%"/);
   assert.match(rule(".gaugePace"), /1px dotted/);
   assert.match(rule(".gaugeFill"), /color-mix\(in srgb, var\(--t2\) 90%/);
   assert.match(rule(".footMeters.context"), /--quota: var\(--mark-azure\)/);
