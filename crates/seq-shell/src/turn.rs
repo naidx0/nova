@@ -1052,15 +1052,19 @@ pub(crate) async fn start_bound_turn(
         .thread(thread_id)
         .map_err(e)?
         .and_then(|t| t.project);
-    // An explicit DM folder wins over the currently open project. A general Pilot uses the
-    // active project or this profile's home for this turn only, never the app's install folder.
+    // Explicit Pilot folders win over the active project. The home directory itself holds
+    // protected settings, so general conversations share a separate, unbound workspace.
     let mut project = if pilot_thread && !peer && !device && !unattended {
-        let active = project.filter(|p| !p.trim().is_empty()).or_else(|| {
-            app.live
-                .get()
-                .map(|lv| lv.home.to_string_lossy().into_owned())
-        });
-        turn_folder(stored, active, unattended)?
+        match turn_folder(stored, project, true)? {
+            Some(folder) => Some(folder),
+            None => {
+                let live = app.live.get().ok_or("The run engine is not ready.")?;
+                let root = live.home.join("Nova Workspace");
+                sequence_core::runfolder::check(&root)?;
+                std::fs::create_dir_all(&root).map_err(e)?;
+                Some(root.to_string_lossy().into_owned())
+            }
+        }
     } else {
         turn_folder(project, stored, unattended)?
     };

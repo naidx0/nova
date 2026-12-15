@@ -56,8 +56,8 @@ another one: the work shows as a sub-thread under its message, with its replies.
 
 In **Workspace**, choose **New Pilot**. Give it a name, pick its shape and color, and describe its job and limits
 in up to 2,000 characters. Choose a model and effort from the agents on this computer. The greeting is local and
-uses no model calls. You can message the Pilot immediately. It starts in the active project or your home folder.
-Use **Edit > Working folder** to choose a specific folder on this computer or return to **Automatic**.
+uses no model calls. You can message the Pilot immediately. It starts in the active project or a **Nova Workspace** folder in your home directory.
+Use **Project folder** in Details or Edit to choose a folder on this computer. **Clear** restores automatic selection.
 Right-click a Pilot and choose **Delete Pilot** to remove it even if its computer is asleep.
 
 **Export team** beside it writes your Pilots, their channels and routines into one `.nova-team.json` file; **Import

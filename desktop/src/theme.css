@@ -3816,8 +3816,14 @@ button.filehead .stats,
   flex-wrap: wrap;
   gap: 8px;
 }
-.pilotFolder .pill {
-  max-width: 60%;
+.pilotFolder > small {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  font-size: var(--f12);
+}
+.pilotFolder > span {
+  margin-right: auto;
+  font-weight: 500;
 }
 .pilotLook > div > small {
   grid-column: 1 / -1;

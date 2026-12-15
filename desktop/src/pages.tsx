@@ -2177,6 +2177,47 @@ function PilotSettings({ pilot, providers, refresh }: {
   );
 }
 
+function PilotFolder({ pilot, draft, change, refresh, rev }: {
+  pilot: Pilot;
+  draft?: string | null;
+  change?: (path: string | null) => void;
+  refresh?: () => void;
+  rev?: number;
+}) {
+  const dm = useQuery("dm", { id: pilot.id }, rev);
+  const path = draft === undefined ? dm.data?.project : draft;
+  const [saving, setSaving] = useState(false);
+  const [error, fail] = useState("");
+  async function pick(clear: boolean) {
+    setSaving(true);
+    fail("");
+    try {
+      const project = clear ? null : await window.nova.folder(false);
+      if (project === undefined) return;
+      if (change) change(project);
+      else {
+        await rpc("pilot", { id: pilot.id, draft: pilot, project });
+        refresh?.();
+      }
+    } catch (err) {
+      fail(reason(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <div className="pilotFolder">
+      <span>Project folder</span>
+      <button type="button" className="pill" disabled={saving} onClick={() => pick(false)}>
+        {path ? "Change folder" : "Choose project folder"}
+      </button>
+      {path && <button type="button" disabled={saving} onClick={() => pick(true)}>Clear</button>}
+      <small className="muted">{path || "Automatic (active project or Nova Workspace)"}</small>
+      {(error || dm.error) && <small role="alert">{error || dm.error}</small>}
+    </div>
+  );
+}
+
 const accessOptions = [
   { value: "", label: "Default" },
   { value: "read_only", label: "Read-only" },
@@ -2219,9 +2260,7 @@ function PilotSheet({
   const seat = available.find(p => p.id === selected.agent)
     || (pilot && providers.find(p => p.id === pilot.agent)) || available[0];
   const agent = seat?.id || "";
-  const dm = useQuery(pilot && !(pilot as Data).device ? "dm" : "", { id: pilot?.id });
   const [folder, bind] = useState<string | null>();
-  const path = folder === undefined ? dm.data?.project : folder;
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
   const handle = pilot?.id || handleOf(name);
@@ -2360,18 +2399,7 @@ function PilotSheet({
                 {permission === "full_autonomy" && permission !== (pilot as Data).permission &&
                   <small>Runs without asking and removes tool limits.</small>}
                 {!(pilot as Data).device && (
-                  <div className="pilotFolder">
-                    <span>Working folder</span>
-                    <button type="button" className="pill truncate" title={path || "Active project or home folder"}
-                      onClick={async () => {
-                        const picked = await window.nova.folder(false);
-                        if (picked) bind(picked);
-                      }}>
-                      {path ? path.split(/[\\/]/).pop() || path : "Automatic"}
-                    </button>
-                    {path && <button type="button" onClick={() => bind(null)}>Use automatic</button>}
-                    {dm.error && <small role="alert">{dm.error}</small>}
-                  </div>
+                  <PilotFolder pilot={pilot} draft={folder} change={bind} />
                 )}
               </>}
             </fieldset>
@@ -3552,6 +3580,7 @@ export function Station(props: PageProps) {
                   </span>
                   <span>{!!stats.last && <>Last active <Stamp at={stats.last} /></>}</span>
                 </div>
+                {!(pilot as Data).device && <PilotFolder key={pilot.id} pilot={pilot} rev={rev} refresh={refresh} />}
                 {(pilot as Data).permission && (
                   <p>
                     Pilot access /{" "}

@@ -496,7 +496,8 @@ impl Api {
         project: Option<Option<String>>,
     ) -> R<Teammate> {
         if let Some(folder @ Some(_)) = &project {
-            crate::control::project_dir(folder)?;
+            let path = crate::control::project_dir(folder)?;
+            sequence_core::runfolder::check(&path)?;
         }
         let t = {
             let s = self.store.lock().unwrap();
