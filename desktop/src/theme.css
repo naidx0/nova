@@ -3179,6 +3179,7 @@ button.sq.ghost {
   justify-content: center;
   border-color: transparent;
   background: transparent;
+  backdrop-filter: none;
   color: var(--t3);
 }
 button.sq.ghost svg {
