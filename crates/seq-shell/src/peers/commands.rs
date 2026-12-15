@@ -84,15 +84,20 @@ impl PeersApp {
         }
     }
 
-    /// The pump's own pass on the machine, without waking the pump. A circle it changed (one that came over the
-    /// network) wakes the device channel all the same: that reads its gate (`answering_keys`) only on a pass of its
-    /// own, and may have made it just before, with nothing due after.
+    /// Wake the device channel on membership changes and sync when the circle log grows.
+    /// A late device binding lets sync retry refused notes without changing any member key.
     pub(crate) fn with_pump<T>(&self, f: impl FnOnce(&mut Machine) -> R<T>) -> R<T> {
         let mut moved = false;
         let result = self.with_quiet(|m| {
-            let before = m.answering_keys();
+            let circle = |m: &Machine| {
+                (
+                    m.answering_keys(),
+                    m.social.circle().map(|c| c.entries().len()),
+                )
+            };
+            let before = circle(m);
             let result = f(m);
-            moved = m.answering_keys() != before;
+            moved = circle(m) != before;
             result
         });
         if moved {
