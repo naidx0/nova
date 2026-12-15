@@ -737,6 +737,31 @@ pub fn create_from(
     from_origin: bool,
     prefix: &str,
 ) -> Result<Worktree, String> {
+    create_inner(data, repo, thread_id, base, from_origin, prefix, false)
+}
+
+/// Only Git writes the remote checkout. Never follow a checked-in link to write workspace notes.
+pub fn prepare_remote(
+    data: &Path,
+    repo: &Path,
+    id: &str,
+    revision: &str,
+) -> Result<Worktree, String> {
+    if !subdir(repo)?.as_os_str().is_empty() || sha_of(repo, revision)? != revision {
+        return Err("Expected a repository root and full commit ID".into());
+    }
+    create_inner(data, repo, id, Some(revision), false, BRANCH_PREFIX, true)
+}
+
+fn create_inner(
+    data: &Path,
+    repo: &Path,
+    thread_id: &str,
+    base: Option<&str>,
+    from_origin: bool,
+    prefix: &str,
+    remote: bool,
+) -> Result<Worktree, String> {
     check_thread(thread_id)?;
     if !valid_prefix(prefix) {
         return Err(format!("{prefix} is not a branch prefix"));
@@ -759,6 +784,9 @@ pub fn create_from(
     let lock = repo_lock(&top);
     let _held = hold(&lock);
     if wt.path.exists() {
+        if remote {
+            return Err("Remote checkout already exists".into());
+        }
         return match checked(&wt) {
             Ok(()) => {
                 crate::workspace_md::created(&wt);
@@ -780,6 +808,9 @@ pub fn create_from(
     let path = wt.path.to_string_lossy().into_owned();
     let branch_ref = format!("refs/heads/{}", wt.branch);
     let reuse = ok(&top, &["show-ref", "--verify", "--quiet", &branch_ref])?;
+    if remote && (reuse || stale) {
+        return Err("Remote branch or registration already exists".into());
+    }
     let mut args = vec!["worktree", "add", "--quiet"];
     if stale {
         args.push("--force");
@@ -799,7 +830,9 @@ pub fn create_from(
         let _ = std::fs::remove_dir(&parent);
         return Err(format!("Could not make the worktree: {}", said(&out)));
     }
-    crate::workspace_md::created(&wt);
+    if !remote {
+        crate::workspace_md::created(&wt);
+    }
     Ok(wt)
 }
 
@@ -1959,4 +1992,12 @@ pub fn create_warm(
         false
     };
     Ok((wt, hit))
+}
+
+/// Verify the actual checkout after a remote preparation, including a pre-existing branch.
+pub fn verify_revision(wt: &Worktree, revision: &str) -> bool {
+    refuse_links(&wt.data, &wt.path).is_ok()
+        && registration(wt).is_ok_and(|b| b == Some(Some(wt.branch.clone())))
+        && sha_of(&wt.path, "HEAD").is_ok_and(|head| head == revision)
+        && uncommitted(&wt.path).is_ok_and(|v| v.is_empty())
 }

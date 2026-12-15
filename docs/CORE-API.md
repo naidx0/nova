@@ -4485,6 +4485,39 @@ than its window: an event that comes a window or more after its last batch goes 
 window after that batch. So a watcher on a direct link is at most one window behind, Claude's text or a CLI's per-token
 deltas alike, never the two windows added.
 
+## Linked worktree jobs (Connect v2)
+
+`Api::dispatch_job(target, job)` takes the target device key in hex and
+`{repo, revision, idempotency_key, expires_ms}`. Use the opaque repo ID advertised by the target, a full lowercase
+Git commit ID, 1 to 128 visible ASCII bytes for the key and a Unix millisecond deadline. The returned job ID scopes
+the key to the sending and receiving devices. Retrying identical input returns that ID. Reuse with different
+input fails. The worker prepares `seq/<first 40 characters of id>` in its own isolated worktree and checks the
+registration, HEAD and clean status. Only the locally chosen device work folder may be used, at a Git root.
+
+The circle-only `jobs-v2` channel carries requests, cumulative receipts and acknowledgements. Each has a
+`nova-job-v2` domain followed by a zero byte, the recipient's 32 bytes, JSON `{id,job,body}` and the sender's
+64-byte Ed25519 signature over all preceding bytes. Body is `{"Request":{"cancel":false}}`, `{"Receipt":[...]}`
+or `{"Ack":[...]}`. The same signed bytes can travel in a sealed mailbox drop when a link is down. Each side
+keeps pending work in peers.db. Offline delivery while both computers take turns sleeping requires configured
+mailboxes and their previously exchanged addresses. Otherwise the sender retries when running.
+
+States are `queued`, `dispatched`, `running`, `verifying`, then `completed`. The worker can instead report
+`blocked` for expiry, unavailable folder or interrupted execution, `cancelled` before claim, or `failed` for
+a preparation or check failure. `Api::cancel_job(id)` requests cancellation. The worker's durable claim wins a
+race with cancellation. Inspect an interrupted checkout before choosing another key.
+
+The shell answers these additional read methods over sealed env for linked devices. Only the original sender can
+read a worker's receipt. `Api::job_events(id, after)` and `Api::job_review(id)` also read the local copy offline.
+
+- `capabilities {client?}` returns `{device_id, os, installed_clis, shared_repos, online_state, transport_rung}`.
+  Client can be `web`, `phone` or `tablet` for a relay preference. Desktop defaults to the active LAN or direct
+  path, then relay. An absent path selects mailbox. The shell's `Api::device_capabilities(target)` refreshes
+  a connected peer's card. Offline it returns the last known OS, CLI names and repos, empty until first contact.
+- `job_events {id, after}` returns `{events, cursor}`. Start at zero. Persist the count after applying the
+  returned states. A cursor past the end fails. The local API returns just the states since that count.
+- `job_review {id}` returns `{what_changed, what_passed, needs_decision, next_action}` as two strings, a boolean
+  and a string. It contains no checkout path or process logs.
+
 ## Your computers as one place (`sequence_core::envapi`, `seq_peer::env`, `seq_shell::peers::env`)
 
 The computers of one device circle can see each other's threads, projects and folders. One computer asks another over

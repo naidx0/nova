@@ -722,6 +722,56 @@ impl Endpoint {
     }
 }
 
+/// A job or receipt carries its own signature even after transport sealing is removed.
+pub struct JobPacket;
+impl JobPacket {
+    pub const PREFIX: &'static [u8] = b"nova-job-v2\0";
+    pub fn sign(me: &crate::id::Identity, to: KeyId, body: &[u8]) -> Option<Vec<u8>> {
+        if body.len() > 8192 {
+            return None;
+        }
+        let mut out = [Self::PREFIX, &to.0, body].concat();
+        out.extend_from_slice(&me.sign(&out));
+        Some(out)
+    }
+    pub fn open(packet: &[u8], from: KeyId, to: KeyId) -> Option<&[u8]> {
+        let (msg, sig) = packet.split_at_checked(packet.len().checked_sub(64)?)?;
+        let body = msg
+            .strip_prefix(Self::PREFIX)?
+            .strip_prefix(to.0.as_slice())?;
+        (body.len() <= 8192 && crate::id::verify(&from, msg, sig.try_into().ok()?)).then_some(body)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransportRung {
+    Lan,
+    Direct,
+    Relay,
+    Mailbox,
+}
+
+pub fn transport_rung(path: Option<crate::transport::Rung>, thin: bool) -> TransportRung {
+    use crate::transport::Rung;
+    match path {
+        None => TransportRung::Mailbox,
+        Some(Rung::Lan) if !thin => TransportRung::Lan,
+        Some(Rung::Direct) if !thin => TransportRung::Direct,
+        Some(_) => TransportRung::Relay,
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CapabilityCard {
+    pub device_id: KeyId,
+    pub os: String,
+    pub installed_clis: Vec<String>,
+    pub shared_repos: Vec<String>,
+    pub online_state: String,
+    pub transport_rung: TransportRung,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1627,4 +1677,32 @@ mod tests {
             "the refused watch under its id is not served"
         );
     }
+}
+
+#[test]
+fn connect_job_signatures_and_transport_policy() {
+    use crate::id::Identity;
+    use crate::transport::Rung;
+    let a = Identity::from_seed(&[11; 32]);
+    let b = Identity::from_seed(&[12; 32]);
+    let signed = JobPacket::sign(&a, b.key(), b"test").unwrap();
+    assert_eq!(JobPacket::open(&signed, a.key(), b.key()).unwrap(), b"test");
+    assert!(JobPacket::open(&signed, b.key(), a.key()).is_none());
+    let mut forged = signed;
+    *forged.last_mut().unwrap() ^= 1;
+    assert!(JobPacket::open(&forged, a.key(), b.key()).is_none());
+    assert_eq!(transport_rung(None, false), TransportRung::Mailbox);
+    assert_eq!(transport_rung(Some(Rung::Lan), false), TransportRung::Lan);
+    assert_eq!(
+        transport_rung(Some(Rung::Direct), false),
+        TransportRung::Direct
+    );
+    assert_eq!(
+        transport_rung(Some(Rung::Direct), true),
+        TransportRung::Relay
+    );
+    assert_eq!(
+        transport_rung(Some(Rung::OwnRelay), false),
+        TransportRung::Relay
+    );
 }

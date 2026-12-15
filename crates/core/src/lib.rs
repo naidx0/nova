@@ -45,6 +45,7 @@ pub mod home;
 pub mod homeapi;
 pub mod inbox;
 pub mod ipc;
+pub mod jobs;
 pub mod legacy;
 pub(crate) mod lex;
 pub mod library;

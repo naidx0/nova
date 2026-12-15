@@ -1979,3 +1979,18 @@ fn warm_seed_is_bound_to_revision_and_bytes_and_never_overwrites() {
     assert!(!hit && !cold.path.join(".nova-cache").exists());
     main_clean(&work);
 }
+
+#[test]
+fn remote_preparation_only_checks_out_the_requested_commit() {
+    let t = Tmp::new("remote");
+    let work = repo(&t);
+    let data = data(&t);
+    let rev = out(&work, &["rev-parse", "HEAD"]);
+    let wt = worktree::prepare_remote(&data, &work, "remote", &rev).unwrap();
+    assert!(!wt.path.join(".sequence").exists());
+    assert!(worktree::verify_revision(&wt, &rev));
+    assert!(!worktree::verify_revision(&wt, &"0".repeat(40)));
+    std::fs::write(wt.path.join("README.md"), "edits").unwrap();
+    assert!(!worktree::verify_revision(&wt, &rev));
+    main_clean(&work);
+}

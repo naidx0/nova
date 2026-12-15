@@ -327,6 +327,29 @@ impl Serve for Answering<'_> {
 
     fn call_from(&self, from: KeyId, method: &str, args: &Value) -> Result<Value, Refusal> {
         self.served.fetch_add(1, SeqCst);
+        if matches!(method, "capabilities" | "job_review" | "job_events") {
+            return self
+                .peers
+                .with_quiet(|m| {
+                    if method == "capabilities" {
+                        let thin =
+                            matches!(args["client"].as_str(), Some("phone" | "web" | "tablet"));
+                        return Ok(json!(m.capabilities(from, thin)));
+                    }
+                    let id = args["id"].as_str().ok_or("Missing job id")?;
+                    m.job_party(id, from)?;
+                    if method == "job_review" {
+                        return Ok(json!(m.job_review(id)?));
+                    }
+                    let after = args["after"]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or("Missing cursor")?;
+                    let events = m.job_events(id, after)?;
+                    Ok(json!({"events":events,"cursor":after+events.len()}))
+                })
+                .map_err(|e| Refusal::new("invalid", e));
+        }
         if let Some(done) = super::host::answer(self.peers, method, args) {
             return done;
         }
