@@ -336,8 +336,12 @@ fn pump(
         }
         let Some(found) = url_in(text) else { return };
         let found = fixed.clone().unwrap_or(found);
+        // SERVER before the address, as `server_status` takes them: never the address first.
+        if !current(generation) {
+            return;
+        }
         let Ok(mut slot) = url.lock() else { return };
-        if slot.is_none() && current(generation) {
+        if slot.is_none() {
             *slot = Some(found.clone());
             events.emit("preview.server", json!({"state":"ready","url":found}));
         }
@@ -556,20 +560,34 @@ pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::time::Duration;
 
-    fn project(files: &[(&str, &str)]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+    /// A throwaway project folder, removed when the test ends.
+    struct TestDir(std::path::PathBuf);
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    impl std::ops::Deref for TestDir {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    fn project(files: &[(&str, &str)]) -> TestDir {
+        let dir = TestDir(std::env::temp_dir().join(format!(
             "seq-bridge-preview-{}",
             getrandom::u64().expect("random")
-        ));
+        )));
         for (name, body) in files {
             let path = dir.join(name);
             std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
             std::fs::write(path, body).expect("write");
         }
-        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::create_dir_all(&dir.0).expect("dir");
         dir
     }
 

@@ -117,7 +117,7 @@ async function engine() {
     }
     if (msg === null || typeof msg !== "object") return;
     if (msg.method === "event") {
-      if (msg.params?.topic === "preview.inspect") inspect(msg.params.payload);
+      if (msg.params?.topic === "preview.inspect") inspect(msg.params.payload ?? {});
       if (win && !win.isDestroyed()) win.webContents.send("event", msg.params);
       return;
     }

@@ -375,17 +375,20 @@ function Browser({
   }, [html, url, hidden, trail.load]);
   // A new width moves the page without loading it again.
   useEffect(() => resync.current?.(), [viewport]);
+  // The address follows the page only while this tab shows it; the console counts are this page's whether or not.
+  const shown = useRef(!hidden);
+  shown.current = !hidden;
   useEffect(() => {
-    if (html != null || hidden) return;
+    if (html != null) return;
     return window.nova.listen((ev) => {
-      if (ev.topic === "preview.url" && typeof (ev as { url?: unknown }).url === "string") {
+      if (ev.topic === "preview.url" && shown.current && typeof (ev as { url?: unknown }).url === "string") {
         write((ev as { url: string }).url);
       } else if (ev.topic === "preview.console") {
         const { errors = 0, warnings = 0, total = 0 } = ev as Partial<Counts>;
         count({ errors, warnings, total });
       }
     });
-  }, [html, hidden]);
+  }, [html]);
   const step = (by: number) => move((t) => ({ ...t, at: t.at + by }));
   return (
     <>
