@@ -175,7 +175,9 @@ try {
       probe.style.background = "var(" + (token[m.dataset.provider] ?? "--u1") + ")";
       const ink = getComputedStyle(probe).backgroundColor;
       probe.remove();
+      const reset = m.parentElement.querySelector(".um-reset");
       return m.getAttribute("role") === "meter" && m.dataset.provider &&
+        (!reset || reset.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(reset).lineHeight))) &&
         cells.length === 20 && cells[10].offsetTop > cells[0].offsetTop &&
         cells.every((c, i) => c.offsetWidth > 0 && c.offsetWidth === c.offsetHeight &&
           c.offsetTop === cells[i < 10 ? 0 : 10].offsetTop &&

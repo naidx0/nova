@@ -335,14 +335,19 @@ header .chTile {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
 }
 .limitCard {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 4px 28px;
   min-width: 0;
   padding: 14px 16px 12px;
   border-radius: var(--r-card);
   background: var(--card18);
   box-shadow: inset 0 0 0 1px var(--line);
+}
+.limitCard > :not(.um) {
+  grid-column: 1 / -1;
 }
 .limitHead {
   display: flex;
@@ -366,8 +371,11 @@ header .chTile {
   gap: 2px 8px;
   font-size: var(--f12);
 }
-.um + .um {
+.usageAccount .um + .um {
   margin-top: 12px;
+}
+.overview .um {
+  --square: 7px;
 }
 .um-l {
   overflow: hidden;

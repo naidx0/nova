@@ -49,6 +49,13 @@ export function span(ms: number) {
   return Math.max(1, Math.floor(s / 60)) + "m";
 }
 
+function resetLabel(at: number, now: number) {
+  if (!(at > now)) return "";
+  return at - now > 7 * 86400000
+    ? "Resets " + new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    : "Resets in " + span(at - now);
+}
+
 // Where a plan window stands against even pace: the tick is how much of the
 // window has passed, so usage past it runs out before the reset. A window with
 // no length or reset time has no pace, never a guessed one.
@@ -60,11 +67,10 @@ export type Pace = {
 export function pace(w: Data, now = Date.now()): Pace {
   const used = Math.max(0, Number(w.used_pct) || 0);
   const left = w.resets_at ? w.resets_at - now : undefined;
-  const resets = left !== undefined && left > 0 ? "Resets in " + span(left) : "";
   const length = w.window_mins * 60000;
   const tick = length > 0 && left !== undefined && left > 0 && left <= length ? 100 * (1 - left / length) : undefined;
   if (used >= 100) return { k: "out", tick, line: "Used up" };
-  if (tick === undefined) return { k: "unknown", line: resets };
+  if (tick === undefined) return { k: "unknown", line: resetLabel(w.resets_at, now) };
   if (used > tick + 5) return { k: "ahead", tick, line: "Above pace" };
   if (used < tick - 5) return { k: "under", tick, line: "Behind pace" };
   return { k: "on", tick, line: "On pace" };
@@ -77,7 +83,7 @@ export function PlanWindow({ provider, w, now = Date.now() }: { provider: string
   const p = pace(w, now);
   const used = Math.min(100, Math.max(0, w.used_pct));
   const name = windowLabel(w);
-  const reset = w.resets_at > now ? "Resets in " + span(w.resets_at - now) : "";
+  const reset = p.k === "unknown" ? p.line : resetLabel(w.resets_at, now);
   return (
     <div className={"um is-" + p.k} title={name + ": " + used + "% used" + (p.line ? ". " + p.line : "")}>
       <span className="um-l">{name}</span>
@@ -96,7 +102,7 @@ export function PlanWindow({ provider, w, now = Date.now() }: { provider: string
           );
         })}
       </span>
-      {reset && <small className="um-reset">{reset}</small>}
+      {reset && <small className="um-reset" title={new Date(w.resets_at).toLocaleString()}>{reset}</small>}
       {p.k !== "unknown" && <small className="um-p">{p.line}</small>}
     </div>
   );

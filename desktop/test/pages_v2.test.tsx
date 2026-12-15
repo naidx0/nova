@@ -49,6 +49,12 @@ test("pace: the tick is the share of the window gone, and the line says what tha
   assert.equal(unknown.k, "unknown");
   assert.equal(unknown.tick, undefined);
   assert.equal(unknown.line, "Resets in 1h 0m");
+  const distant = new Date(2030, 0, 8, 12).getTime();
+  const future = { label: "Weekly", used_pct: 30, window_mins: 10080, resets_at: distant };
+  assert.equal(quota.pace(future, now).tick, undefined);
+  const html = renderToStaticMarkup(<quota.PlanWindow provider="claude" w={future} now={now} />);
+  assert.match(html, />Resets Jan 8</);
+  assert.doesNotMatch(html, /Resets in \d{4,}d/);
 });
 
 test("plan grids fill one square per five points and preserve the exact reading", () => {

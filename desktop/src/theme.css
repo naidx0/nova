@@ -3393,7 +3393,7 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
 .usageRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto 4ch;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
   padding: 5px 8px;
   font-size: var(--f12);
@@ -3408,8 +3408,8 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
   grid-template-columns: repeat(10, auto);
 }
 .usageRow .meter i {
-  width: 5px;
-  height: 5px;
+  width: 7px;
+  height: 7px;
 }
 .filehead {
   position: sticky;
