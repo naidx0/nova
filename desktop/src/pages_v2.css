@@ -1163,11 +1163,6 @@ button.connectUrl {
   }
 }
 
-/* The composer's plan and context meters print their figure beside the bars. */
-:root footer .footMeters .fig {
-  color: var(--t2);
-}
-
 /* ---------- Control Plane: approvals, remote jobs, memory health ---------- */
 .approvalRow {
   display: flex;

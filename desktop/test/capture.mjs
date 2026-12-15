@@ -217,8 +217,8 @@ try {
         await page.waitForTimeout(550);
       }
       if (name === "footer-usage") {
-        await page.locator(".footMeters").hover();
-        await page.locator(".meterDetails").waitFor();
+        await page.locator(".footMeters.context").hover();
+        await page.waitForTimeout(300);
       } else if (name === "quota-tooltip") {
         await page.locator(".usageMeter").hover();
         await checkGrids(".usagePop");
@@ -669,18 +669,27 @@ try {
   assert.match(await foot.locator(".branch").innerText(), /^[\w./-]+$/, "the footer leads with the branch");
   assert.doesNotMatch(await foot.innerText(), /This computer/, "and never the computer");
   assert.equal(await foot.locator(".meter, .quotaGrid").count(), 0);
-  assert.equal(await foot.locator(".usageRing:visible").count(), 2);
-  assert.equal(await foot.locator(".footMeters").innerText(), "", "no always-visible percentages");
+  const gauges = foot.locator(".footMeters");
+  assert.equal(await gauges.count(), 2);
+  assert.equal(await foot.locator(".usageRing").count(), 0);
+  assert.ok(await gauges.evaluateAll((buttons) => buttons.every((b) => {
+    const fill = b.querySelector(".gaugeFill");
+    return b.offsetHeight === 28 && getComputedStyle(b).borderRadius === "4px" &&
+      (fill ? getComputedStyle(fill, "::after").width === "2px" &&
+        Math.abs(fill.getBoundingClientRect().width - b.clientWidth * parseFloat(b.style.getPropertyValue("--used")) / 100) < 1
+        : b.innerText.includes("—"));
+  })));
   await snap("footer-usage");
-  assert.ok(await foot.locator(".solidBar").evaluateAll((bars) =>
-    bars.length === 2 && bars.every((bar) => bar.offsetWidth > bar.offsetHeight && bar.offsetHeight > 0 &&
-      bar.querySelectorAll("i").length === 1 && getComputedStyle(bar.querySelector("i")).maskImage === "none")),
-    "both footer meters have one continuous fill");
-  await foot.locator(".footMeters").click();
-  await checkGrids(".usageMenu");
-  assert.ok(await foot.locator(".meterDetails").isHidden());
-  await page.keyboard.press("Escape");
-  await page.locator(".usageMenu").waitFor({ state: "detached" });
+  for (const gauge of await gauges.all()) {
+    await gauge.focus();
+    const alt = gauge.locator(".gaugeAlt");
+    if (await alt.count()) await page.waitForFunction((el) => getComputedStyle(el).opacity === "1", await alt.elementHandle());
+    await gauge.click();
+    await checkGrids(".usageMenu");
+    assert.equal(await gauge.getAttribute("aria-expanded"), "true");
+    await page.keyboard.press("Escape");
+    await page.locator(".usageMenu").waitFor({ state: "detached" });
+  }
   await page.mouse.move(0, 0);
   const [room, box, width] = await centres();
   assert.ok(Math.abs(room - box) <= 2, "chat box centred before Overview: " + room + " " + box);

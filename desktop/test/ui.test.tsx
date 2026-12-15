@@ -102,7 +102,7 @@ test("plan meters distinguish unreported limits from measured zero and scope the
       provider: "claude",
       windows: [
         { label: "Session", used_pct: 0 },
-        { label: "Weekly", used_pct: 62 },
+        { label: "Weekly", used_pct: 62, resets_at: Date.now() + 15121000 },
       ],
     },
     {
@@ -128,12 +128,20 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   );
   assert.match(footer, /62%/);
   assert.match(footer, /Context 25%/);
-  assert.match(footer, /class="footMeters"[^>]*aria-label="[^"]*Claude[^"]*62%[^"]*Context 25%/);
-  assert.match(footer, /class="usageRing"[^>]*--used:62%/);
-  assert.match(footer, /class="usageRing context"[^>]*--used:25%/);
-  assert.match(footer, /class="meterDetails" role="tooltip"[^]*?Claude[^]*?62%[^]*?Context[^]*?25%/);
-  assert.match(rule(".meterDetails"), /display: none/);
-  assert.deepEqual([...footer.matchAll(/class="solidBar"[^>]*><i style="width:(\d+)%"/g)].map(m => m[1]), ["62", "25"]);
+  // Each button now carries its own reading and accessible description.
+  assert.match(footer, /class="footMeters"[^>]*data-provider="claude"[^>]*aria-label="[^"]*Claude[^"]*62%/);
+  assert.match(footer, /class="footMeters context"[^>]*aria-label="Context 25%/);
+  assert.deepEqual([...footer.matchAll(/--used:(\d+)%/g)].map(m => m[1]), ["62", "25"]);
+  assert.match(footer, /Claude[^]*?62%[^]*?4h 12m[^]*?Context[^]*?25%[^]*?25 \/ 100/);
+  assert.doesNotMatch(footer, /usageRing|solidBar/);
+  assert.equal(px(rule(".gaugeFill::after"), "width"), 2);
+  assert.match(rule(".gaugeFill"), /width: var\(--used\)/);
+  assert.match(rule(".gaugeFill::before"), /radial-gradient\(currentColor 1px, transparent 0\)/);
+  assert.match(rule(".footMeters.context"), /--quota: var\(--mark-azure\)/);
+  assert.match(css, /\.footMeters\[data-provider="claude"\],[^}]*--quota: var\(--u0\)/);
+  assert.match(css, /\.footMeters\[data-provider="codex"\],[^}]*--quota: var\(--add-text\)/);
+  const unavailable = renderToStaticMarkup(<Footer limits={[]} open={open} />);
+  assert.doesNotMatch(unavailable, /gaugeFill|0%/);
   assert.doesNotMatch(footer, /class="meter"|quotaGrid/);
   assert.doesNotMatch(footer, /84%/);
   const unknown = renderToStaticMarkup(<Quota limits={[]} open={open} />);

@@ -1268,8 +1268,8 @@ input::placeholder {
 footer {
   display: flex;
   align-items: center;
-  gap: 2px;
-  height: 22px;
+  gap: 6px;
+  height: 28px;
   margin-top: 6px;
   padding: 0;
   color: var(--t3);
@@ -1305,85 +1305,68 @@ footer .branch:disabled {
 }
 footer .footMeters {
   position: relative;
-  color: var(--t3);
-  border-radius: var(--pill);
   flex: none;
-}
-footer .footMeters:not(:disabled):hover,
-footer .footMeters[data-trigger]:focus-visible {
-  background: var(--s1);
+  justify-content: center;
+  height: 28px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-xs);
+  background: var(--bg);
+  overflow: hidden;
   color: var(--t1);
+  font-size: var(--f11);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.footMeters.context {
+  --quota: var(--mark-azure);
+}
+footer .footMeters:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  border-color: var(--t3);
+}
+.gaugeFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--used);
+  color: var(--quota, var(--u1));
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  transition: width var(--t-panel) var(--soft);
+}
+.gaugeFill::before,
+.gaugeFill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.gaugeFill::before {
+  background: radial-gradient(currentColor 1px, transparent 0) 0 0 / 4px 4px;
+  opacity: 0.22;
+}
+.gaugeFill::after {
+  left: max(0px, 100% - 2px);
+  width: 2px;
+  background: currentColor;
+}
+.footMeters > span {
+  position: relative;
+  text-shadow: 0 0 2px var(--bg);
+}
+.gaugeValue {
+  display: grid;
+}
+.gaugeValue > span {
+  grid-area: 1 / 1;
+  transition: opacity var(--t-hover) var(--ease);
+}
+.gaugeAlt,
+.footMeters:is(:hover, :focus) .gaugeValue > span:has(+ .gaugeAlt) {
+  opacity: 0;
+}
+.footMeters:is(:hover, :focus) .gaugeAlt {
+  opacity: 1;
 }
 /* Keep the composer in place while Overview floats above it. */
 footer[inert] {
   visibility: hidden;
-}
-.usageRing {
-  width: 14px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: conic-gradient(var(--quota, var(--u1)) var(--used), var(--s3) 0);
-  mask: radial-gradient(transparent 45%, currentColor 50%);
-}
-.usageRing.context {
-  --quota: var(--t2);
-}
-.usageRing:not([style]) {
-  border: 1px dashed var(--t3);
-}
-.meterDetails {
-  display: none;
-  position: absolute;
-  z-index: 70;
-  right: 0;
-  bottom: calc(100% + 6px);
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 12px;
-  color: var(--t1);
-  font-size: var(--f12);
-  text-align: left;
-  border: 1px solid var(--line2);
-  border-radius: var(--r-card);
-  background: var(--pop);
-  box-shadow: var(--pop-shadow);
-  pointer-events: none;
-}
-.footMeters[aria-expanded="false"]:is(:hover, :focus-visible) .meterDetails {
-  display: grid;
-}
-.meterDetails .fig {
-  text-align: right;
-}
-.meterDetails small {
-  grid-column: 1 / -1;
-  color: var(--t2);
-  font-size: var(--f11);
-}
-.solidBar {
-  position: relative;
-  width: 72px;
-  height: 4px;
-  background: var(--s3);
-  border-radius: var(--pill);
-}
-.solidBar i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--t2);
-  transition: width var(--t-panel) var(--soft);
-}
-.meterDetails > .solidBar:nth-child(2) i {
-  background: var(--quota, var(--t2));
-}
-.solidBar .mark {
-  position: absolute;
-  top: -2px;
-  bottom: -2px;
-  width: 1px;
-  background: var(--t1);
 }
 .rail .meter {
   display: grid;
