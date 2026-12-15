@@ -133,6 +133,7 @@ const loadBench = () => import("./workbench");
 const Workbench = lazy(() => loadBench().then((m) => ({ default: m.Workbench })));
 const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
 const Changed = lazy(() => loadBench().then((m) => ({ default: m.Changed })));
+const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads })));
 import { Quota, Footer, PlanBreakdown, windowsOf } from "./quota";
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
@@ -2163,6 +2164,11 @@ function App() {
             </button>
           )}
           <div className="grow" />
+          {!!children.length && (
+            <Suspense fallback={null}>
+              <SideThreads agents={children} pending={home.pending} open={open} />
+            </Suspense>
+          )}
           {coding && current && targets.length > 0 && (
             <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
               onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
@@ -2256,39 +2262,6 @@ function App() {
                 </div>
               ) : (
                 <>
-                  {!!children.length && (
-                    <details className="agents measure">
-                      <summary>
-                        {children.length} side{" "}
-                        {children.length === 1 ? "thread" : "threads"}
-                      </summary>
-                      {children.map((a) => (
-                        <button
-                          key={a.id}
-                          onClick={() =>
-                            open({ tool: "Side thread", name: a.id })
-                          }
-                        >
-                          <Status
-                            status={
-                              home.pending.some(
-                                (q) => String(q.item.thread_id) === a.id,
-                              )
-                                ? "NeedsYou"
-                                : a.running
-                                  ? "Working"
-                                  : a.stopped
-                                    ? "Stopped"
-                                    : a.failed
-                                    ? "Failed"
-                                    : "Done"
-                            }
-                          />
-                          {a.title} {a.model}
-                        </button>
-                      ))}
-                    </details>
-                  )}
                   <Transcript
                     key={thread}
                     messages={messages}

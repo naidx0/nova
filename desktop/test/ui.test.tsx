@@ -808,3 +808,16 @@ test("an agent's questions pop up one at a time, each answer a flat tile, then g
   assert.match(rule(".ask fieldset[hidden]"), /display: none/);
   assert.match(rule(".approval.ask"), /\n\s*box-shadow: var\(--pop-shadow\);/, "it floats over the composer");
 });
+
+test("side threads open from a button in the thread's header, never a strip laid over the messages", () => {
+  const one = renderToStaticMarkup(<bench.SideThreads agents={[{ id: "7", title: "Fix the tests", model: "opus", running: true }]}
+    pending={[]} open={none} />);
+  assert.match(one, /^<button[^>]*class="tb"[^>]*aria-expanded="false"[^>]*>.*1 side thread<\/button>$/);
+  const two = renderToStaticMarkup(<bench.SideThreads agents={[{ id: "7" }, { id: "8" }]} pending={[]} open={none} />);
+  assert.match(two, />2 side threads<\/button>$/);
+  assert.equal(renderToStaticMarkup(<bench.SideThreads agents={[]} pending={[]} open={none} />), "");
+  const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /className="agents/, "no side-thread strip above the transcript");
+  const header = app.slice(app.indexOf("<header>"), app.indexOf("</header>"));
+  assert.match(header, /<SideThreads agents=\{children\}/);
+});
