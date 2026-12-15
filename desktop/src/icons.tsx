@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { loop, ms } from "./motion";
+import { loop } from "./motion";
 import { github } from "../../docs/design/v2/src/brand_logos18.json";
 
 // Phosphor Regular paths from the Brand Book and Round 18 ICONS maps.
@@ -415,19 +415,8 @@ export const reels = { orbit, swell, scan, ping };
 
 // The one line happening now shimmers: a soft band of the brightest ink glides through the words left to right, from
 // just before them to just past them, so a long run never looks stalled. The words are drawn once, in a gradient of
-// neutral ink clipped to them (theme.css .shimmer), and the band moves by the gradient's position. The tempo is
-// --sweep in theme.css; the shared loop (motion.ts) steps it at 20 fps in low power and holds it under reduced motion.
+// neutral ink clipped to them, and the band is a CSS animation of the gradient's position (theme.css .shimmer, its
+// tempo --sweep): stepped at 20 fps in low power, absent under reduced motion.
 export function Shimmer({ text, className }: { text: string; className?: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const duration = ms(getComputedStyle(el).getPropertyValue("--sweep"));
-    return loop([{ target: el, keyframes: [{ backgroundPosition: "100% 0" }, { backgroundPosition: "0% 0" }], duration }]);
-  }, [text]);
-  return (
-    <span ref={ref} className={className ? className + " shimmer" : "shimmer"}>
-      {text}
-    </span>
-  );
+  return <span className={className ? className + " shimmer" : "shimmer"}>{text}</span>;
 }

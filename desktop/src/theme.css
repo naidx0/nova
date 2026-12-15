@@ -4855,7 +4855,7 @@ button.filehead .stats,
   pointer-events: none;
 }
 /* The one line happening now shimmers, and only it: a soft band of the brightest ink glides through the words left to
-   right over 2.4s, from just before them to just past them (Shimmer in icons.tsx); low power steps it at 20 fps.
+   right over 2.4s, from just before them to just past them, as a CSS animation; low power steps it at 20 fps.
    The words are drawn once, in a gradient clipped to them three times their width: --t2 either side, --t1 at the
    band's peak, no hue. The fill, not the colour, goes clear, so a line's own colour rule never hides the band. Held
    still (reduced motion) the words take the peak ink. */
@@ -4869,6 +4869,19 @@ button.filehead .stats,
     -webkit-text-fill-color: transparent;
     background: linear-gradient(110deg, var(--t2) 30%, var(--t1) 50%, var(--t2) 70%) 0 0 / 300% 100%;
     background-clip: text;
+    animation: sweep var(--sweep) linear infinite;
+  }
+  /* Low power: the shared 20 fps grid (motion.ts), 48 steps over 2.4s. */
+  :root[data-motion="low"] .shimmer {
+    animation-timing-function: steps(48);
+  }
+}
+@keyframes sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
   }
 }
 .paint0 {
