@@ -24,6 +24,7 @@ const logos = await import("../src/connectors_logos");
 const file = (rel: string) => readFileSync(new URL("../" + rel, import.meta.url));
 const text = (rel: string) => file(rel).toString("utf8");
 
+// product-copy: begin (the app's own icon files)
 test("the app ships Nova's own icon: a PNG, a Windows .ico and a macOS .icns", () => {
   const png = file("icons/nova.png");
   assert.equal(png.subarray(1, 4).toString("latin1"), "PNG");
@@ -49,6 +50,8 @@ test("the window, the Dock and the packaged bundle wear Nova's icon, not Electro
   assert.match(pack, /CFBundleIconFile:\s*"nova\.icns"/, "the bundle names its own icon");
   assert.match(pack, /Resources", "nova\.icns"/, "and carries it in Resources");
 });
+
+// product-copy: end
 
 test("every listed provider has its own logo, drawn in the text colour", () => {
   for (const id of ["claude", "codex", "grok", "cursor", "opencode", "antigravity", "devin", "kiro", "fx", "pi"]) {
