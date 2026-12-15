@@ -3732,6 +3732,30 @@ button[role="switch"][aria-checked="true"] i {
 .viewport:has(+ .consoleDrawer) {
   margin-bottom: 0;
 }
+/* A page that did not load, in its place: which page, why, and a Retry. */
+.previewFailed {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: 360px;
+  padding: 16px;
+  text-align: center;
+  font-size: var(--f12);
+  background: var(--bg);
+}
+.previewFailed .muted {
+  overflow-wrap: anywhere;
+}
+.previewFailed button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.previewFailed svg {
+  width: 14px;
+  height: 14px;
+}
 /* The build preview's bar: Run or Stop, where the dev server is, the page's width, its console and agents' access. */
 .previewBar {
   display: flex;

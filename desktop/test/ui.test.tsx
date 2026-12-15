@@ -1002,6 +1002,42 @@ test("the build preview bar marks the chosen width, counts the console's errors 
   // An open console takes its room from the page, below it.
   assert.match(rule(".viewport:has(+ .consoleDrawer)"), /margin-bottom: 0/);
 });
+test("the share switch shows what the engine holds: a failed ask keeps the state it had and says why", async () => {
+  const fails = async () => {
+    throw Error("Engine unavailable");
+  };
+  // Turning sharing on fails: it stays off, never shown on while agents are refused.
+  assert.deepEqual(await bench.shareWith(true, false, fails), { shared: false, error: "Could not change agents' access: Engine unavailable" });
+  // Turning it off fails: it still shows on, so the person knows agents may still look.
+  assert.deepEqual(await bench.shareWith(false, true, fails), { shared: true, error: "Could not change agents' access: Engine unavailable" });
+  // The engine's answer wins over what was asked, and anything but a plain yes is off.
+  assert.deepEqual(await bench.shareWith(true, false, async () => ({ shared: false })), { shared: false });
+  assert.deepEqual(await bench.shareWith(true, false, async () => ({ shared: true })), { shared: true });
+  assert.deepEqual(await bench.shareWith(true, false, async () => ({})), { shared: false });
+  assert.deepEqual(await bench.shareWith(true, false, async () => null as never), { shared: false });
+});
+test("Stop marks the dev server stopped only once the engine stopped it", async () => {
+  const ready = { state: "ready" as const, url: "http://localhost:5173/" };
+  assert.deepEqual(await bench.stopServer(ready, async () => null), { server: { state: "stopped" } });
+  const failed = await bench.stopServer(ready, async () => {
+    throw Error("Access is denied");
+  });
+  assert.deepEqual(failed, { server: ready, error: "Could not stop the dev server: Access is denied" });
+});
+test("a preview that did not load shows why and a Retry over the page, not a blank pane", () => {
+  const html = renderToStaticMarkup(
+    <bench.LoadFailed failure={{ url: "http://localhost:5173/", description: "ERR_CONNECTION_REFUSED" }} retry={() => {}} />,
+  );
+  assert.match(html, /^<div class="previewFailed" role="alert">/);
+  assert.match(html, /localhost:5173 did not load/);
+  assert.match(html, /ERR_CONNECTION_REFUSED/);
+  assert.match(html, /<button type="button"><svg[^]*<span>Retry<\/span><\/button><\/div>$/);
+  assert.match(rule(".previewFailed"), /\n\s*background: var\(--bg\);/);
+  // The Browser draws it in the page's place whenever the host reports a failed load.
+  const bench_ = readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8");
+  assert.match(bench_, /ev\.topic === "preview\.failed"/);
+  assert.match(bench_, /\{failed && html == null && \(\n\s*<LoadFailed /);
+});
 
 test("a side thread takes a follow-up in place, sent to that side thread on the model it already runs", () => {
   assert.deepEqual(app.sideSend("7", "  try the other store "),

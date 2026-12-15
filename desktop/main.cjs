@@ -22,7 +22,7 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
-const { fit, ring, level, snapshot, artifact, SURFACES } = require("./preview.cjs");
+const { fit, ring, level, snapshot, artifact, SURFACES, failure } = require("./preview.cjs");
 const updater = require("./updater.cjs");
 let google;
 // A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
@@ -218,6 +218,11 @@ function watch(contents) {
     if (code === -3) return;
     logs.push("error", (mainFrame ? "The page failed to load: " : "A load failed: ") + description, url);
     note();
+    // The page itself did not load: its blank pane steps aside and the Browser shows why, with a Retry.
+    const failed = failure(code, description, url, mainFrame);
+    if (!failed || pane?.webContents !== contents) return;
+    pane?.setVisible(false);
+    if (win && !win.isDestroyed()) win.webContents.send("event", { topic: "preview.failed", ...failed });
   });
   contents.on("render-process-gone", (_, details) => {
     logs.push("error", "The page stopped: " + details.reason);

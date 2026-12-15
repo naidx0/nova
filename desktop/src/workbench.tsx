@@ -154,6 +154,39 @@ type Counts = { errors: number; warnings: number; total: number };
 type LogLine = { level: string; text: string; source?: string; at: number };
 type Server = { state: "idle" | "starting" | "ready" | "exited" | "stopped" | "failed"; url?: string; note?: string };
 const hostOf = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+// Agents' access as the engine holds it after asking for `on`: its answer (anything but a plain yes is off), or the state
+// it had when the ask failed, with why. The switch never shows what was asked for in place of what is.
+export async function shareWith(on: boolean, was: boolean, ask: (on: boolean) => Promise<Data>) {
+  try {
+    const link = await ask(on);
+    return { shared: link?.shared === true };
+  } catch (err) {
+    return { shared: was, error: "Could not change agents' access: " + reason(err) };
+  }
+}
+// Stop, marked stopped only once the engine stopped the dev server; a failed Stop keeps it running and says why.
+export async function stopServer(server: Server, ask: () => Promise<unknown>): Promise<{ server: Server; error?: string }> {
+  try {
+    await ask();
+    return { server: { state: "stopped" } };
+  } catch (err) {
+    return { server, error: "Could not stop the dev server: " + reason(err) };
+  }
+}
+type Failure = { url: string; description: string };
+// A page that did not load, drawn where the page would be, with a Retry.
+export function LoadFailed({ failure, retry }: { failure: Failure; retry: () => void }) {
+  return (
+    <div className="previewFailed" role="alert">
+      <b>{(hostOf(failure.url) || "The page") + " did not load"}</b>
+      <span className="muted">{failure.description}</span>
+      <button type="button" onClick={retry}>
+        <RefreshCw />
+        <span>Retry</span>
+      </button>
+    </div>
+  );
+}
 // The build preview's controls under the address bar: the project's dev server, run and stopped here and opened once it
 // prints its address; the width the page is shown at; the page's console; and whether agents may inspect the page, with
 // a badge and Stop while one does.
@@ -163,7 +196,9 @@ export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle
 }) {
   const [dev, setDev] = useState<Data | null>(null);
   const [server, setServer] = useState<Server>({ state: "idle" });
-  const [shared, share] = useState(true);
+  // Off until the engine says otherwise: the switch never shows agents allowed while they are refused.
+  const [shared, share] = useState(false);
+  const [trouble, warn] = useState<string>();
   const [looking, look] = useState<string>();
   const open = useRef(go);
   open.current = go;
@@ -175,10 +210,14 @@ export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle
       (info) => {
         if (!live) return;
         setDev(info.dev ?? null);
-        share(info.link?.shared !== false);
+        share(info.link?.shared === true);
         if (info.server) setServer({ state: info.server.url ? "ready" : "starting", url: info.server.url ?? undefined });
       },
-      () => live && setDev(null),
+      () => {
+        if (!live) return;
+        setDev(null);
+        share(false);
+      },
     );
     return () => {
       live = false;
@@ -204,6 +243,7 @@ export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle
     };
   }, []);
   async function run() {
+    warn(undefined);
     setServer({ state: "starting" });
     try {
       const started = await call<Data>("preview.run", scope);
@@ -216,13 +256,15 @@ export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle
     }
   }
   async function stop() {
-    await call("preview.stop").catch(() => {});
-    setServer({ state: "stopped" });
+    const done = await stopServer(server, () => call("preview.stop"));
+    setServer(done.server);
+    warn(done.error);
   }
   async function allow(on: boolean) {
-    const link = await call<Data>("preview.share", { on }).catch(() => undefined);
-    share(link ? link.shared !== false : on);
-    if (!on) look(undefined);
+    const done = await shareWith(on, shared, (next) => call<Data>("preview.share", { on: next }));
+    share(done.shared);
+    warn(done.error);
+    if (!done.shared) look(undefined);
   }
   const running = server.state === "starting" || server.state === "ready";
   const command = dev?.script ? dev.manager + " run " + dev.script : undefined;
@@ -247,7 +289,11 @@ export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle
           <span>Run preview</span>
         </button>
       ))}
-      {dev && status && (
+      {trouble ? (
+        <span className="previewState truncate" data-state="failed" role="alert" title={trouble}>
+          {trouble}
+        </span>
+      ) : dev && status && (
         <span className="previewState truncate" data-state={server.state} title={status}>
           {status}
         </span>
@@ -336,6 +382,7 @@ function Browser({
   const [viewport, choose] = useState<Viewport>("desktop");
   const [counts, count] = useState<Counts>({ errors: 0, warnings: 0, total: 0 });
   const [drawer, showDrawer] = useState(false);
+  const [failed, fail] = useState<Failure>();
   const width = useRef(viewport);
   width.current = viewport;
   const resync = useRef<() => void>(undefined);
@@ -347,6 +394,8 @@ function Browser({
       : { pages: [...t.pages.slice(0, t.at + 1), next], at: t.at + 1, load: t.load });
   }
   useEffect(() => go(start), [start]);
+  // Every load starts clear; the host says again if it fails.
+  useEffect(() => fail(undefined), [html, url, trail.load]);
   useEffect(() => {
     if (hidden || (!url && html == null)) return;
     const sync = () => {
@@ -395,6 +444,9 @@ function Browser({
       } else if (ev.topic === "preview.console") {
         const { errors = 0, warnings = 0, total = 0 } = ev as Partial<Counts>;
         count({ errors, warnings, total });
+      } else if (ev.topic === "preview.failed") {
+        const { url: at = "", description = "" } = ev as Partial<Failure>;
+        fail({ url: String(at), description: String(description) });
       }
     });
   }, [html]);
@@ -442,6 +494,9 @@ function Browser({
       )}
       <div className="viewport" ref={host} data-device={html == null && viewport !== "desktop" ? viewport : undefined}>
         {!url && html == null && <p className="muted">Open a page: type an address, run the preview, or click a link in the chat</p>}
+        {failed && html == null && (
+          <LoadFailed failure={failed} retry={() => go(failed.url || url)} />
+        )}
       </div>
       {html == null && drawer && <ConsoleDrawer counts={counts} close={() => showDrawer(false)} />}
     </>

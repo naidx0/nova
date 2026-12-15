@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-const { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES } = createRequire(import.meta.url)("../preview.cjs");
+const { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, failure } = createRequire(import.meta.url)("../preview.cjs");
 
 test("Desktop fills the pane; Tablet and Phone sit centred at their width, never wider than the pane", () => {
   const pane = { x: 600, y: 90, width: 700, height: 500 };
@@ -200,4 +200,23 @@ test("a page with its own dark styles sits on the surface the computer's setting
   assert.equal(artifact("<p>plain</p>", true, false).dark, true);
   assert.equal(artifact("<p>plain</p>", false, true).dark, false);
   assert.equal(artifact("<style>p{color:#222}</style>", true, true).dark, false);
+});
+
+test("a page that fails to load is reported with why; a replaced load or a frame inside it is not", () => {
+  assert.deepEqual(failure(-102, "ERR_CONNECTION_REFUSED", "http://localhost:5173/", true), {
+    url: "http://localhost:5173/",
+    description: "ERR_CONNECTION_REFUSED",
+  });
+  assert.deepEqual(failure(-105, "", "http://nowhere.test/", true), {
+    url: "http://nowhere.test/",
+    description: "The page did not load",
+  });
+  // -3 is a load the next navigation replaced; a frame inside the page failing leaves the page itself on screen.
+  assert.equal(failure(-3, "ERR_ABORTED", "http://localhost:5173/", true), null);
+  assert.equal(failure(-102, "ERR_CONNECTION_REFUSED", "http://ads.test/frame", false), null);
+  // The host hides the dead page and tells the Browser, which draws the failure and a Retry in its place.
+  const host = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
+  assert.match(host, /const failed = failure\(code, description, url, mainFrame\);/);
+  assert.match(host, /pane\?\.setVisible\(false\);/);
+  assert.match(host, /topic: "preview\.failed", \.\.\.failed/);
 });
