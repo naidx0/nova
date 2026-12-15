@@ -53,6 +53,7 @@ pub mod naming;
 pub mod new_project;
 pub mod node;
 pub mod oauth;
+pub mod parallax;
 pub mod peers;
 #[cfg(test)]
 mod pilot_morning_tests;
