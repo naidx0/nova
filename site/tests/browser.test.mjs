@@ -1022,27 +1022,26 @@ test('the desktop landing tells the story in a live workspace and switches theme
     assert.ok(await page.locator('#workspace').evaluate(el => !!(el.compareDocumentPosition(document.querySelector('#brief')) & Node.DOCUMENT_POSITION_FOLLOWING)));
     assert.equal(await chat.locator('.sender .pilot-face').count(), 3);
     assert.match(await page.locator('#brief .coding').innerText(), /Astra/);
-    // The inspector lives inside the coding example and opens only on request.
-    assert.equal(await page.locator('#brief details#threads:not([open])').count(), 1);
-    await page.locator('#threads summary').click();
-    assert.equal(await page.locator('#threads .window .jobs button').count(), 3);
-    assert.match(await page.locator('#threads .window').innerText(), /Iris/);
-    for (const job of await page.locator('#threads .jobs button').all()) {
-      await job.click();
-      assert.equal(await job.getAttribute('aria-pressed'), 'true');
-      assert.ok((await page.locator('#threads .trace-title').innerText()).includes(await job.locator('b').innerText()));
-    }
-    const events = page.locator('#threads .event');
-    assert.ok(await events.count() >= 6);
+    // The live timeline replaces the separate inspector. Every step is reachable on the preview.
+    assert.equal(await page.locator('#brief details, #brief .inspector').count(), 0);
+    assert.equal(await page.locator('#brief .rig #threads').count(), 1);
+    const events = page.locator('#threads button');
+    assert.equal(await events.count(), 8);
     for (const event of await events.all()) {
       await event.click();
       assert.equal(await event.getAttribute('aria-pressed'), 'true');
-      assert.equal(await page.locator('#threads .tool-output .window-bar').innerText(), await event.innerText());
+      assert.equal(await page.locator('#threads li:last-child').innerText(), await event.getAttribute('aria-label'));
     }
+    assert.match(await page.locator('#threads').innerText(), /Iris/);
+    assert.match(await page.locator('.closing').innerText(), /Free and open source/i);
+    assert.equal(await page.locator('.closing a[href$="/blob/main/LICENSE"]').count(), 1);
     assert.ok(await page.locator('footer a[href^="#"]').count() >= 5);
     assert.match(await page.locator('.closing [role="tooltip"]').textContent(), /Engineering Pack/);
     assert.ok(await page.locator('.sources a, footer a[href^="#"]').evaluateAll(links => links.every(a => document.querySelector(a.hash))));
-    assert.deepEqual(await page.locator('#threads li b').allTextContents(), ['Replay flight 42', 'Patch the reward', 'Verify 100 flights']);
+    const labels = await events.evaluateAll(btns => btns.map(btn => btn.getAttribute('aria-label')).join(' '));
+    assert.match(labels, /Replay.*flight 42.*reward.ts.*100 flights/i);
+    assert.deepEqual(await page.locator('.revision-head code').allTextContents(), ['main', 'kite/flight']);
+    assert.match(await page.locator('.traces').innerText(), /Before.*40 cm[\s\S]*After.*0 cm/);
     assert.equal(await page.locator('#patch .landings i').count(), 100);
     assert.equal(await page.locator('#patch .landings [data-landed="true"]').count(), 94);
     assert.match(await page.locator('#patch').innerText(), /0.16 m\/s/);
@@ -1121,9 +1120,9 @@ test('Control opens a navigable overview and Pilot research reaches a coding thr
       await page.keyboard.press('Escape');
       assert.ok(await panel.isHidden());
     }
-    // The nested activity history identifies the Pilot, while the coding pane identifies Codex.
-    assert.equal(await page.locator('#workspace .jobs, #brief .coding .pilot-face, #threads .jobs .pilot-face').count(), 0);
-    assert.equal(await page.locator('#threads .trace-title .pilot-face').count(), 1);
+    assert.equal(await page.locator('#workspace .jobs, #brief .coding-chat .pilot-face, #threads .jobs').count(), 0);
+    assert.equal(await page.locator('#research .research-doc li').count(), 3);
+    assert.match(await page.locator('#research .composer').innerText(), /landing.md/);
     assert.match(await page.locator('#research').innerText(), /landing.md/);
     await page.locator('#research .thread-ticket').click();
     assert.equal(new URL(page.url()).hash, '#brief');
@@ -1148,6 +1147,9 @@ test('the Pilot points at Task and the brief opens in a running coding thread', 
     await page.waitForFunction(() => document.querySelector('#research figure').dataset.playing === 'true');
     assert.ok(await sensors.isVisible());
     assert.match(await sensors.innerText(), /contact +false/);
+    assert.equal(await page.locator('.research .lookup .shimmer').count(), 1);
+    await page.waitForFunction(() => document.querySelector('#research figure').dataset.step === '2');
+    assert.match(await page.locator('.research-doc .shimmer').innerText(), /landing.md/);
     await page.waitForFunction(() => document.querySelector('#research figure').dataset.step === '3');
     assert.match(await sensors.innerText(), /contact +true/);
     await page.waitForFunction(() => {
@@ -1156,6 +1158,8 @@ test('the Pilot points at Task and the brief opens in a running coding thread', 
       return pointer.left > target.left && pointer.left < target.right &&
         pointer.top > target.top && pointer.top < target.bottom && Number(getComputedStyle(document.querySelector('.task-pointer')).opacity) > .7;
     }, null, { timeout: 1800 });
+    await page.waitForFunction(() => document.querySelector('#research figure').dataset.step === '4');
+    assert.match(await page.locator('#research .composer').innerText(), /landing.md/);
     await task.click();
     assert.equal(new URL(page.url()).hash, '#brief');
     await page.waitForFunction(() => document.querySelector('.coding .reply').dataset.visible === 'false');
@@ -1261,20 +1265,25 @@ test('chart labels and inline definitions fit on a small touch screen without sh
   }
 });
 
-test('the drone inspector fits every tool output inside the mobile panel', { skip }, async () => {
+test('the activity card overlaps the replay without covering the drone or telemetry', { skip }, async () => {
   const { page, close } = await open('/');
   try {
-    await page.locator('#threads summary').click();
-    for (const width of [320, 390, 620]) {
+    for (const width of [320, 390, 620, 960, 1400]) {
       await page.setViewportSize({width, height: 800});
-      const clipped = await page.locator('.tool-stage').evaluate(stage => {
-        const box = stage.getBoundingClientRect();
-        return [...stage.querySelectorAll(':scope > div > *')].filter(child => {
-          const rect = child.getBoundingClientRect();
-          return rect.top < box.top - 1 || rect.bottom > box.bottom + 1;
-        }).map(child => child.parentElement.className);
-      });
-      assert.deepEqual(clipped, [], width + 'px');
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const card = page.locator('.rig #threads');
+      assert.equal(await card.count(), 1);
+      const video = await page.locator('.rig video').boundingBox();
+      const meter = await page.locator('.telemetry').boundingBox();
+      const box = await card.boundingBox();
+      assert.ok(box.y > video.y + video.height * .55 && box.y < video.y + video.height);
+      assert.ok(box.y + box.height <= meter.y + 1);
+      assert.ok(box.x >= video.x && box.x + box.width <= video.x + video.width + 1);
+      for (const button of await card.locator('button').all()) {
+        await button.click();
+        assert.ok(await card.evaluate(el => [...el.querySelectorAll('li, button')].every(node =>
+          node.scrollWidth <= node.clientWidth + 1 && node.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1)));
+      }
     }
   } finally { await close(); }
 });
@@ -1284,11 +1293,14 @@ test('the drone walkthrough stays inline and can be explored without motion', { 
   try {
     assert.equal(await page.locator('#workspace a[href$=".webp"]').count(), 0);
     assert.equal(await page.locator('.rig video').evaluate(v => v.paused), true);
-    await page.locator('#threads summary').click();
+    const activity = page.locator('#threads button');
+    await activity.first().click();
     assert.match(await page.locator('#threads').innerText(), /Maya/);
-    assert.equal(await page.locator('#threads .scope svg').count(), 1);
-    assert.equal(await page.locator('#threads video').count(), 1);
-    assert.match(await page.locator('#threads .terminal').textContent(), /firecrawl/);
+    await activity.nth(1).click();
+    assert.match(await page.locator('#threads').innerText(), /MCP/);
+    assert.match(await page.locator('.research').innerText(), /Firecrawl/);
+    assert.equal(await page.locator('#brief video').count(), 1);
+    assert.equal(await page.locator('.rig .telemetry svg').count(), 1);
     assert.deepEqual(await page.locator('#plans ul:first-child li').allTextContents(), [...TOOLS.map(t => t.name), 'Gemini CLI', 'Kiro']);
     assert.equal(await page.locator('.hero p').innerText(), await page.locator('meta[name="description"]').getAttribute('content'));
     await page.evaluate(() => document.fonts.ready);
@@ -1353,14 +1365,17 @@ test('drone story plays on entry and pauses globally', { skip }, async () => {
     await page.waitForTimeout(250);
     assert.notEqual(await pixels() === start, true);
     assert.equal(await page.locator('#brief .rig video').count(), 1);
-    await page.locator('#threads summary').click();
-    for (const selector of ['.rig', '#workspace figure', '.tools', '.traces', '.network', '.phone']) {
+    for (const selector of ['.rig', '#workspace figure', '.coding', '.traces', '.network', '.phone']) {
       const scene = page.locator(selector);
       await scene.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.waitForFunction(s => document.querySelector(s).dataset.step === '1', selector, { timeout: 5500 });
-      if (selector === '.tools') {
+      if (selector === '.coding') {
         assert.match(await page.locator('#threads').innerText(), /MCP/);
-        await page.waitForFunction(() => document.querySelector('.scope video').currentTime > 0, null, { timeout: 6200 });
+        assert.ok(await page.locator('.coding-chat .shimmer').isVisible());
+        await page.waitForFunction(() => document.querySelector('.coding').dataset.step === '4', null, { timeout: 6200 });
+        assert.match(await page.locator('#threads').innerText(), /40 cm/);
+        await page.locator('.rig button[aria-label="Replay flight 42"]').click();
+        assert.equal(await scene.getAttribute('data-step'), '0');
       }
       if (selector === '.rig') {
         await page.waitForFunction(() => document.querySelector('.rig video').currentTime > 0);
