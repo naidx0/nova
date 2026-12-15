@@ -612,13 +612,14 @@ try {
   await layout("Unified");
   assert.equal(await page.locator(".changeIndex button").count(), 2);
   // A localhost link in a reply opens beside the chat in the Browser tab, next to the tab already open.
+  const address = (url) =>
+    page.waitForFunction((url) => document.querySelector("[aria-label=Address]")?.value === url, url);
   await page.locator("article a", { hasText: "http://localhost:4321" }).click();
   await page.getByRole("tab", { name: /Browser/ }).waitFor();
+  await address("http://localhost:4321");
   assert.equal(await page.getByLabel("Address").inputValue(), "http://localhost:4321");
   assert.equal(await page.getByRole("tab").count(), 2);
   await page.getByLabel("Address").fill("127.0.0.1:5173/docs");
-  const address = (url) =>
-    page.waitForFunction((url) => document.querySelector("[aria-label=Address]")?.value === url, url);
   await page.getByLabel("Address").press("Enter");
   await address("http://127.0.0.1:5173/docs");
   await click("Back");
