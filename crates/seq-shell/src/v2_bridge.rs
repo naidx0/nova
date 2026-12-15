@@ -1068,11 +1068,15 @@ impl Api {
             .filter(|t| coding_row(t))
             .map(|t| t.id)
             .collect();
-        let (started, side_devices, agents) = self
+        let (started, side_devices, agents, pins) = self
             .reads(move |s| {
                 let agents: HashMap<i64, String> = top_ids
+                    .iter()
+                    .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
+                    .collect();
+                let pins: HashMap<i64, String> = top_ids
                     .into_iter()
-                    .filter_map(|id| Some((id, s.thread_side(id).ok()??.agent)))
+                    .filter_map(|id| Some((id, crate::peers::devices::run_on(s, id)?)))
                     .collect();
                 let started: HashMap<i64, i64> = live_ids
                     .into_iter()
@@ -1085,7 +1089,7 @@ impl Api {
                         (!name.is_empty()).then_some((id, name))
                     })
                     .collect();
-                Ok::<_, String>((started, devices, agents))
+                Ok::<_, String>((started, devices, agents, pins))
             })
             .unwrap_or_default();
 
@@ -1114,13 +1118,15 @@ impl Api {
             } else {
                 0
             };
-            let (machine_name, machine_transport) = summary
-                .and_then(|r| r.host_device_id.as_deref())
-                .and_then(|k| device_by_key.get(k).copied())
-                .map_or_else(
-                    || (local_name.clone(), "local".to_string()),
-                    |dev| (dev.name.clone(), device_transport(dev)),
-                );
+            // The room's host, else the computer the thread is pinned to run on: either way its turns run there.
+            let host = summary.and_then(|r| r.host_device_id.as_deref());
+            let pin = pins.get(&t.id).map(String::as_str);
+            let (machine_name, machine_transport) =
+                match host.or(pin).and_then(|k| device_by_key.get(k).copied()) {
+                    Some(dev) => (dev.name.clone(), device_transport(dev)),
+                    None if pin.is_some() => ("Another computer".to_string(), "relay".to_string()),
+                    None => (local_name.clone(), "local".to_string()),
+                };
             let branch = t
                 .worktree
                 .as_ref()
@@ -2082,6 +2088,35 @@ mod tests {
         assert_eq!(api.v2_thread_detail(tid.to_string()).unwrap().seat, side);
         let snap = api.v2_workbench_snapshot().unwrap();
         assert_eq!(snap.threads[0].agent, "claude");
+    }
+
+    /// A thread pinned to run on a linked computer (`run_on`) is that computer's in its row, even with no room host,
+    /// so the composer keeps its agent instead of switching a thread this computer does not run.
+    #[test]
+    fn a_thread_pinned_to_another_computer_is_remote_in_its_row() {
+        let api = test_api();
+        let (pinned, here) = {
+            let s = api.store.lock().unwrap();
+            let pinned = s
+                .create_thread_as("Pinned", "codex", None, "chat", Some("/work/nova"))
+                .unwrap();
+            let here = s
+                .create_thread_as("Here", "codex", None, "chat", Some("/work/nova"))
+                .unwrap();
+            s.set_kv(&crate::peers::devices::run_on_key(pinned), "ab12cd34")
+                .unwrap();
+            (pinned, here)
+        };
+        let snap = api.v2_workbench_snapshot().unwrap();
+        let row = |id: i64| {
+            snap.threads
+                .iter()
+                .find(|t| t.id == id.to_string())
+                .unwrap()
+        };
+        assert_ne!(row(pinned).machine_transport, "local");
+        assert_eq!(row(pinned).machine_name, "Another computer");
+        assert_eq!(row(here).machine_transport, "local");
     }
 
     /// The thread's agent's limits only, each account's tightest window as thousandths (the view draws a bar and no

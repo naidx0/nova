@@ -1667,8 +1667,13 @@ pub enum RunRoute {
     Elsewhere(String),
 }
 
-fn run_on_key(thread_id: i64) -> String {
+pub(crate) fn run_on_key(thread_id: i64) -> String {
     format!("run_on:{thread_id}")
+}
+
+/// The linked computer thread `thread_id` is pinned to run on (Run here, New on another computer), if any.
+pub(crate) fn run_on(s: &sequence_core::store::Store, thread_id: i64) -> Option<String> {
+    (s.kv(&run_on_key(thread_id)).ok().flatten()).filter(|k| !k.trim().is_empty())
 }
 
 /// The folder a thread was started in on a linked computer (New on another computer): that computer's key and the
