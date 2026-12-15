@@ -1269,17 +1269,17 @@ test("the open channel or Pilot is marked seen up to the row its screen showed, 
 
 const source = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
 
-test("an open thread's composer shows the seat it runs on, never the pick made for New thread", () => {
+test("an open thread's composer shows the agent and model it runs on, never the pick made for New thread", () => {
   const global = { provider: "claude", model: "opus", effort: "high" };
-  const seat = { agent: "codex", model: "gpt-6", effort: "low" };
-  assert.deepEqual(app.threadPick(seat, undefined, global), { provider: "codex", model: "gpt-6", effort: "low" });
+  const runsOn = { agent: "codex", model: "gpt-6", effort: "low" };
+  assert.deepEqual(app.threadPick(runsOn, undefined, global), { provider: "codex", model: "gpt-6", effort: "low" });
   // A pick made inside the thread wins until the thread runs on it.
   const kept = { provider: "claude", model: "sonnet" };
-  assert.equal(app.threadPick(seat, kept, global), kept);
-  // A seat that names no model runs the app's default for that agent, or that agent's own first model.
+  assert.equal(app.threadPick(runsOn, kept, global), kept);
+  // A thread that names no model runs the app's default for that agent, or that agent's own first model.
   assert.equal(app.threadPick({ agent: "claude", model: "" }, undefined, global), global);
   assert.deepEqual(app.threadPick({ agent: "codex", model: "" }, undefined, global), { provider: "codex", model: "", effort: undefined });
-  // Before the thread has loaded there is no seat yet; the send waits for it (canSend needs detail).
+  // Before the thread has loaded nothing says what it runs on yet; the send waits for it (canSend needs detail).
   assert.equal(app.threadPick(undefined, undefined, global), global);
   assert.match(source, /lands === "thread" \? threadPick\(seat, picks\[thread!\], models\.data\?\.defaults\.default\) : pick/);
 });
