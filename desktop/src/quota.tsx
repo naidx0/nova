@@ -32,19 +32,26 @@ export function Meter({ value, cells }: { value?: number; cells: number }) {
   );
 }
 
-function UsageRing({ percent, context }: { percent?: number; context?: boolean }) {
+function Gauge({ label, percent, alternate, description, provider, open, expanded, mark, tick }: {
+  tick?: number;
+  mark?: number;
+  label: string; percent?: number; alternate?: string; description: string;
+  provider?: string; open: () => void; expanded: boolean;
+}) {
   return (
-    <span className={context ? "usageRing context" : "usageRing"} aria-hidden
-      style={percent === undefined ? undefined : { "--used": percent + "%" } as React.CSSProperties} />
-  );
-}
-
-function SolidBar({ percent, mark }: { percent?: number; mark?: number }) {
-  return (
-    <span className="solidBar" aria-hidden>
-      <i style={{ width: Math.min(100, Math.max(0, percent ?? 0)) + "%" }} />
+    <button className={label === "Context" ? "footMeters context" : "footMeters"}
+      data-trigger data-provider={provider} onClick={open} aria-expanded={expanded}
+      aria-label={description + (alternate ? ". " + alternate : "")}
+      style={percent === undefined ? undefined : { "--used": Math.min(100, Math.max(0, percent)) + "%" } as React.CSSProperties}>
+      {percent !== undefined && <i className="gaugeFill" aria-hidden />}
       {mark !== undefined && <b className="mark" style={{ left: Math.min(100, mark * 100) + "%" }} />}
-    </span>
+      {tick !== undefined && <i className="gaugePace" style={{ left: tick + "%" }} />}
+      <span className="gaugeReading">
+        <span>{label}</span>
+        {percent === undefined ? "—" : percent + "%"}
+      </span>
+      {alternate && <span className="gaugeAlt">{alternate}</span>}
+    </button>
   );
 }
 
@@ -228,7 +235,10 @@ export function Footer({
   const plans = limits.filter(
     (a) => a.provider === provider && (!account || a.account_id === account),
   );
-  const plan = peak(plans);
+  const highest = plans.flatMap(windowsOf).sort((a, b) => b.used_pct - a.used_pct)[0];
+  const plan = highest && Math.round(highest.used_pct);
+  const now = Date.now();
+  const id = provider?.split("@")[0];
   const context = contextPercent(detail);
   const compact = compactAt(provider, detail?.context_max, detail?.context_compact);
   const mark = compact && detail?.context_max ? compact / detail.context_max : undefined;
@@ -241,22 +251,13 @@ export function Footer({
     <footer inert={covered}>
       {children}
       <div className="grow" />
-      <button className="footMeters" data-trigger data-provider={provider?.split("@")[0]} onClick={open}
-        aria-expanded={expanded} aria-label={describe(plans) + (detail ? ". " + tip : "")}>
-        <UsageRing percent={plan} />
-        {detail && <UsageRing context percent={context} />}
-        <span className="meterDetails" role="tooltip">
-          <span>{provider ? nameOf(provider) : "Plan"}</span>
-          <SolidBar percent={plan} />
-          {plan === undefined ? "Unavailable" : <Figure value={plan} suffix="%" />}
-          {detail && <>
-            <span>Context</span>
-            <SolidBar percent={context} mark={mark} />
-            {context === undefined ? "Unavailable" : <Figure value={context} suffix="%" />}
-            {mark !== undefined && <small>Compacts at {Math.round(mark * 100)}%</small>}
-          </>}
-        </span>
-      </button>
+      <Gauge label={id ? nameOf(id) : "Plan"} provider={id} percent={plan} tick={highest && pace(highest, now).tick}
+        alternate={highest?.resets_at > now ? span(highest.resets_at - now) : undefined}
+        description={describe(plans)} open={open} expanded={expanded} />
+      {detail && <Gauge label="Context" percent={context} description={tip} mark={mark}
+        alternate={context === undefined ? undefined :
+          (shortCount(detail.context_used) + " / " + shortCount(detail.context_max)).toLowerCase()}
+        open={open} expanded={expanded} />}
     </footer>
   );
 }
