@@ -5,24 +5,29 @@ use seq_peer::env::{transport_rung, CapabilityCard, JobPacket, TransportRung};
 use seq_peer::id::{sha256_hex, KeyId};
 use seq_peer::transport::{Received, Route, Rung, Transport};
 use sequence_core::{
-    jobs::{History, Job, Review, State},
+    jobs::{Check, History, Job, Review, State},
+    process::{hide_console, run_bounded},
     worktree,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::Path,
+    process::Command,
     sync::mpsc::{self, Receiver, TryRecvError},
+    time::Duration,
 };
 
 pub(super) const CHANNEL: &str = "jobs-v2";
 const RETRY: i64 = 15_000;
 
+type WorkerEvent = (State, Option<Check>);
+
 #[derive(Default)]
 pub(super) struct Jobs {
     pub(super) channel: Option<Box<dyn Transport>>,
     due: BTreeMap<String, i64>,
-    worker: Option<(String, Receiver<State>)>,
+    worker: Option<(String, Receiver<WorkerEvent>)>,
 }
 impl Jobs {
     pub(super) fn deadline(&self) -> Option<i64> {
@@ -39,6 +44,8 @@ struct Record {
     history: History,
     cancel: bool,
     acked: bool,
+    #[serde(default)]
+    check: Option<Check>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -51,23 +58,54 @@ struct Message {
 enum Body {
     Request { cancel: bool },
     Receipt(History),
+    Checked(History, Check),
     Ack(History),
 }
 
-fn job_id(from: KeyId, to: KeyId, job: &Job) -> String {
-    sha256_hex(&[
-        b"nova-worktree-v2",
-        &from.0,
-        &to.0,
-        job.idempotency_key.as_bytes(),
-    ])
+fn job_id(from: KeyId, to: KeyId, key: &str) -> String {
+    sha256_hex(&[b"nova-worktree-v2", &from.0, &to.0, key.as_bytes()])
 }
 
 fn repo_id(path: &Path) -> String {
     sha256_hex(&[b"nova-work-folder", path.as_os_str().as_encoded_bytes()])
 }
 
+fn run_check(dir: &Path, argv: &[String], timeout: Duration) -> Check {
+    let mut cmd = Command::new(&argv[0]);
+    hide_console(&mut cmd);
+    cmd.current_dir(dir).args(&argv[1..]).env_clear();
+    // Keep tool lookup and platform basics, excluding inherited credentials and Git overrides.
+    for name in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "SEQUENCE_DEBUG_PROFILE",
+        "SEQUENCE_DATA",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    match run_bounded(cmd, timeout, 64 * 1024) {
+        Err(_) => Check::StartFailed,
+        Ok(o) if o.timed_out => Check::TimedOut,
+        Ok(o) if o.truncated => Check::OutputLimit,
+        Ok(o) => o.code.map(Check::Exit).unwrap_or(Check::Interrupted),
+    }
+}
+
 impl Machine {
+    #[cfg(feature = "testing")]
+    pub fn received_job(&self, from: KeyId, key: &str) -> R<Option<(String, bool)>> {
+        let id = job_id(from, self.key(), key);
+        Ok(self.db.job::<Record>(&id)?.map(|r| (id, r.acked)))
+    }
+
     fn path_to(&self, key: KeyId) -> Option<Rung> {
         self.net
             .peers()
@@ -141,7 +179,7 @@ impl Machine {
         if !self.answering_keys().contains(&to) || !job.valid() {
             return Err("Invalid job or unlinked target".into());
         }
-        let id = job_id(self.key(), to, &job);
+        let id = job_id(self.key(), to, &job.idempotency_key);
         if let Some(r) = self.db.job::<Record>(&id)? {
             if r.job != job {
                 return Err("Idempotency key already used".into());
@@ -158,6 +196,7 @@ impl Machine {
                 history: History::default(),
                 cancel: false,
                 acked: false,
+                check: None,
             },
         )?;
         Ok(id)
@@ -185,7 +224,8 @@ impl Machine {
         Ok(Review::of(
             &r.history,
             &format!("seq/{}", &id[..40]),
-            &r.job.revision,
+            &r.job,
+            r.check,
         ))
     }
 
@@ -248,8 +288,12 @@ impl Machine {
         if old.as_ref().is_some_and(|r| r.job != job) {
             return Ok(());
         }
+        let check = match &body {
+            Body::Checked(_, result) => Some(*result),
+            _ => None,
+        };
         match body {
-            Body::Request { cancel } if id == job_id(from, self.key(), &job) => {
+            Body::Request { cancel } if id == job_id(from, self.key(), &job.idempotency_key) => {
                 let mut r = old.unwrap_or_else(|| Record {
                     version: 0,
                     from,
@@ -258,6 +302,7 @@ impl Machine {
                     history: History::default(),
                     cancel: false,
                     acked: false,
+                    check: None,
                 });
                 r.history.advance(State::Dispatched);
                 let cancelled = cancel && r.history.advance(State::Cancelled);
@@ -268,16 +313,29 @@ impl Machine {
                     self.jobs.due.insert(id, 0);
                 }
             }
-            Body::Receipt(history) if id == job_id(self.key(), from, &job) => {
+            Body::Receipt(history) | Body::Checked(history, _)
+                if id == job_id(self.key(), from, &job.idempotency_key) =>
+            {
                 let Some(mut r) = old else { return Ok(()) };
+                if let Some(result) = check {
+                    if job.check_argv.is_empty()
+                        || result.state() != history.state()
+                        || !history.events().contains(&State::Verifying)
+                    {
+                        return Ok(());
+                    }
+                } else if !job.check_argv.is_empty() && history.state() == State::Completed {
+                    return Ok(());
+                }
                 if r.history.merge(&history) {
+                    r.check = check;
                     self.save_record(&id, &mut r)?;
                 }
                 if r.history.state().terminal() {
                     self.send_job(from, &id, &job, Body::Ack(r.history))?;
                 }
             }
-            Body::Ack(history) if id == job_id(from, self.key(), &job) => {
+            Body::Ack(history) if id == job_id(from, self.key(), &job.idempotency_key) => {
                 if let Some(mut r) = old {
                     if !r.acked && r.history.state().terminal() && r.history == history {
                         r.acked = true;
@@ -307,20 +365,26 @@ impl Machine {
         let (tx, rx) = mpsc::channel();
         let data = self.dir.clone();
         let revision = r.job.revision.clone();
+        let argv = r.job.check_argv.clone();
         let thread = id[..40].to_owned();
         let started = std::thread::Builder::new()
             .name("peer-worktree".into())
             .spawn(move || {
-                let result = worktree::prepare_remote(&data, &repo, &thread, &revision).ok();
-                let passed = result.is_some_and(|wt| {
-                    let _ = tx.send(State::Verifying);
-                    worktree::verify_revision(&wt, &revision)
-                });
-                let _ = tx.send(if passed {
-                    State::Completed
-                } else {
-                    State::Failed
-                });
+                let verified = worktree::prepare_remote(&data, &repo, &thread, &revision)
+                    .ok()
+                    .filter(|wt| {
+                        tx.send((State::Verifying, None)).is_ok()
+                            && worktree::verify_revision(wt, &revision)
+                    });
+                let result = match verified {
+                    None => (State::Failed, None),
+                    Some(_) if argv.is_empty() => (State::Completed, None),
+                    Some(wt) => {
+                        let check = run_check(&wt.path, &argv, Duration::from_secs(120));
+                        (check.state(), Some(check))
+                    }
+                };
+                let _ = tx.send(result);
             });
         if started.is_ok() {
             self.jobs.worker = Some((id.into(), rx));
@@ -364,11 +428,12 @@ impl Machine {
                     if *running == id {
                         let next = match rx.try_recv() {
                             Ok(s) => Some(s),
-                            Err(TryRecvError::Disconnected) => Some(State::Blocked),
+                            Err(TryRecvError::Disconnected) => Some((State::Blocked, None)),
                             Err(TryRecvError::Empty) => None,
                         };
-                        if let Some(next) = next {
+                        if let Some((next, check)) = next {
                             if r.history.advance(next) {
+                                r.check = check;
                                 self.save_record(&id, &mut r)?;
                             }
                             if next.terminal() {
@@ -391,7 +456,10 @@ impl Machine {
                 let body = if sending {
                     Body::Request { cancel: r.cancel }
                 } else {
-                    Body::Receipt(r.history)
+                    match r.check {
+                        Some(check) => Body::Checked(r.history, check),
+                        None => Body::Receipt(r.history),
+                    }
                 };
                 self.send_job(other, &id, &r.job, body)?;
             }
@@ -467,6 +535,30 @@ mod tests {
     use seq_peer::{circle::Circle, id::Identity};
 
     #[test]
+    fn connect_check_limits_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = ["git", "diff", "--no-index", "empty", "large"].map(String::from);
+        std::fs::write(dir.path().join("empty"), "").unwrap();
+        std::fs::write(dir.path().join("large"), "x".repeat(100_000)).unwrap();
+        assert_eq!(
+            run_check(dir.path(), &args, Duration::ZERO),
+            Check::TimedOut
+        );
+        assert_eq!(
+            run_check(dir.path(), &args, Duration::from_secs(10)),
+            Check::OutputLimit
+        );
+        assert_eq!(
+            run_check(
+                dir.path(),
+                &["nova-missing-check-2468".into()],
+                Duration::from_secs(10)
+            ),
+            Check::StartFailed
+        );
+    }
+
+    #[test]
     fn connect_job_crash_after_claim_and_stale_writer_cannot_execute_again() {
         let tmp = tempfile::tempdir().unwrap();
         let vault = MemVault::default();
@@ -492,8 +584,52 @@ mod tests {
             revision: "b".repeat(40),
             idempotency_key: "crash".into(),
             expires_ms: 1000,
+            check_argv: vec!["git".into(), "status".into()],
         };
-        let id = job_id(sender.key(), worker.key(), &job);
+        // In the reverse direction, even the correct signer must prove a successful check.
+        let sent = worker.dispatch_job(sender.key(), job.clone()).unwrap();
+        let mut history = History::default();
+        for state in [
+            State::Dispatched,
+            State::Running,
+            State::Verifying,
+            State::Completed,
+        ] {
+            assert!(history.advance(state));
+        }
+        let target = worker.key();
+        let receipt = |body| {
+            JobPacket::sign(
+                &sender,
+                target,
+                &crate::json_to_vec(&Message {
+                    id: sent.clone(),
+                    job: job.clone(),
+                    body,
+                })
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        for invalid in [
+            Body::Receipt(history.clone()),
+            Body::Checked(history.clone(), Check::TimedOut),
+        ] {
+            worker.receive_job(sender.key(), &receipt(invalid)).unwrap();
+            assert_eq!(worker.job_events(&sent, 0).unwrap(), [State::Queued]);
+        }
+        worker
+            .receive_job(
+                sender.key(),
+                &receipt(Body::Checked(history, Check::Exit(0))),
+            )
+            .unwrap();
+        assert!(worker
+            .job_review(&sent)
+            .unwrap()
+            .what_passed
+            .contains("git (exit 0)"));
+        let id = job_id(sender.key(), worker.key(), &job.idempotency_key);
         let request = |cancel| {
             JobPacket::sign(
                 &sender,
@@ -518,6 +654,11 @@ mod tests {
         drop(worker);
         for _ in 0..2 {
             let mut worker = open();
+            assert!(worker
+                .job_review(&sent)
+                .unwrap()
+                .what_passed
+                .contains("git (exit 0)"));
             worker.receive_job(sender.key(), &stop).unwrap();
             worker.receive_job(sender.key(), &start).unwrap();
             assert_eq!(

@@ -152,3 +152,8 @@ seq-shell = { path = ".", features = ["testing"] }
 seq-peer = { path = "../seq-peer", features = ["insecure-relay-tls"] }
 # The two-process device-link proof (tests/two_computers.rs) runs iroh's own local relay server.
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "test-utils"] }
+
+[[example]]
+name = "connect_v2_e2e"
+required-features = ["peers"]
+test = true

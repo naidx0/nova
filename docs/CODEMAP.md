@@ -98,7 +98,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/homeapi.rs` | the Home and Factory back ends as JSON commands (`seqd home`), over the app store, the factory store and the spend |
 | `crates/core/src/inbox.rs` | durable inbox for handoffs between the agents of one chat |
 | `crates/core/src/ipc.rs` | local IPC between seqd mcp and the process that owns the harness (Unix socket, or TCP plus token on Windows) |
-| `crates/core/src/jobs.rs` | pinned worktree jobs, legal transitions, receipt cursors and the review summary |
+| `crates/core/src/jobs.rs` | pinned worktree jobs, bounded check arguments, legal transitions, receipt cursors and check reviews |
 | `crates/core/src/legacy.rs` | the pre-rename names accepted for one grace release: old command names, JSON keys and scope prefixes mapped to their pilot forms |
 | `crates/core/src/lex.rs` | the shell reader: splits a command line into words and pipeline parts (POSIX and PowerShell) and names the program each part runs |
 | `crates/core/src/library.rs` | a Pilot's Library: the docs it wrote and the links it shared, newest first, a link to a listed doc once |
@@ -357,7 +357,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the app's back end without GPUI, linking by device code and a typed yes, or by the GitHub account (`--github`) |
 | `crates/seq-shell/src/oauth.rs` | oauth_start, oauth_finish (sends oauth://done) and oauth_cancel for Settings > Providers |
 | `crates/seq-shell/src/parallax.rs` | isolated command captures, output normalization and regression replay |
-| `crates/seq-shell/src/peers/` | peer chats: store, vault glue, the network behind a trait, the commands and the pump that turns their events into the Api's events |
+| `crates/seq-shell/src/peers/` | peer chats, device pairing, network adapters and durable checked jobs (exercised by seq-shell/examples/connect_v2_e2e.rs) |
 | `crates/seq-shell/src/pilot_morning_tests.rs` | the "Takes initiative" card's Api tests: no run means `None`, the newest self-started run wins, a person's run does not count, results cap and map, unknown slug is `None` |
 | `crates/seq-shell/src/pr_watch.rs` | watching a thread's pull request until green or merged: one note per verdict change, fix turns for a red check or a conflict (three at most) |
 | `crates/seq-shell/src/provider_env.rs` | a provider's own environment variables (Settings, Providers): names and plain values on the device's store, a secret's value in the OS credential store only, added to each session it starts |
