@@ -101,8 +101,9 @@ function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
       "$app = Join-Path $root 'sequence.exe'",
       "$open = $true",
       "try {",
-      `  Wait-Process -Id ${Number(pid)} -Timeout ${Number(wait)} -ErrorAction SilentlyContinue`,
+      // One deadline for both waits, so the whole wait stays within `wait` seconds.
       `  $until = (Get-Date).AddSeconds(${Number(wait)})`,
+      `  Wait-Process -Id ${Number(pid)} -Timeout ${Number(wait)} -ErrorAction SilentlyContinue`,
       "  do {",
       "    $left = Get-Process sequence, seqd, seq-bridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root + '\\', [StringComparison]::OrdinalIgnoreCase) }",
       "    if (-not $left) { break }",
@@ -117,13 +118,14 @@ function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
       "    $got = @(Get-ChildItem -LiteralPath $root -Recurse -Force -File).Count",
       "    if (-not (Test-Path -LiteralPath $app) -or $got -ne $want) { throw 'The new Nova did not go in whole.' }",
       "  } catch {",
+      "    $open = $false",
       "    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }",
       "    Rename-Item -LiteralPath $old -NewName (Split-Path -Leaf $root)",
       "    throw",
       "  }",
       "  Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue",
       "} finally {",
-      `  if ($open -and (Test-Path -LiteralPath $app)) { Start-Process -FilePath $app${hidden ? " -WindowStyle Hidden" : ""} }`,
+      `  if ($open -and (Test-Path -LiteralPath $app)) { Start-Process -FilePath $app${hidden ? " -WindowStyle Hidden" : ""}; 'opened' }`,
       "}",
     ].join("\n");
     return {

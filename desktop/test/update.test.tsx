@@ -229,6 +229,7 @@ test("Windows: the new install goes in whole and the old one is removed after", 
   const run = runWindows(updater.swap("win32", { pid: dead(), staged, root, wait: 1, hidden: true }));
   assert.equal(run.status, 0, run.stderr);
   assert.equal(read(join(root, "version.txt")), "new");
+  assert.match(run.stdout, /opened/, "the new install opens");
   assert.equal(existsSync(join(root, "stale.txt")), false, "the old install's files do not linger");
   assert.equal(existsSync(root + ".old"), false);
 });
@@ -240,6 +241,7 @@ test("Windows: a copy that fails puts the old install back whole", { skip: !onWi
     if (staged === "no-app") put(from, ["seqd.exe"]);
     const run = runWindows(updater.swap("win32", { pid: dead(), staged: from, root, wait: 1, hidden: true }));
     assert.notEqual(run.status, 0, staged);
+    assert.doesNotMatch(run.stdout, /opened/, staged + ": nothing opens after a rollback");
     assert.equal(read(join(root, "version.txt")), "old", staged);
     assert.equal(existsSync(join(root, "seqd.exe")), true, staged);
     assert.equal(existsSync(root + ".old"), false, staged);
@@ -254,8 +256,12 @@ test("Windows: an app still running after the wait leaves the install untouched"
   copyFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "PING.EXE"), join(root, "sequence.exe"));
   const live = spawn(join(root, "sequence.exe"), ["-n", "30", "127.0.0.1"], { windowsHide: true, stdio: "ignore" });
   try {
-    const run = runWindows(updater.swap("win32", { pid: live.pid, staged, root, wait: 1, hidden: true }));
+    // The app's pid and the engine pair share one deadline: the whole wait is `wait` seconds, not twice that.
+    const started = Date.now();
+    const run = runWindows(updater.swap("win32", { pid: live.pid, staged, root, wait: 4, hidden: true }));
+    assert.ok(Date.now() - started < 7500, `waited ${Date.now() - started} ms`);
     assert.notEqual(run.status, 0);
+    assert.doesNotMatch(run.stdout, /opened/);
     assert.equal(read(join(root, "version.txt")), "old");
     assert.equal(existsSync(root + ".old"), false);
   } finally {
@@ -418,6 +424,19 @@ test("a computer that never says the new version within the deadline is Failed, 
   const late = ui.settle(fleet, old, "0.3.3", start + ui.FLEET_DEADLINE + 1);
   assert.equal(late[key].state, "Failed");
   assert.equal(Object.values(late).some((r) => r.state === "Updating"), false, "nothing left to poll for");
+});
+
+test("a machine list that cannot be read still ends in Failed at the deadline", async () => {
+  const key = "aa".repeat(32);
+  const start = 1_000_000;
+  const fleet: Fleet = { [key]: { name: "Studio", state: "Updating", since: start } };
+  const failing = async (): Promise<ConnectMachine[]> => { throw Error("unreachable"); };
+  const early = await ui.pollFleet(failing, "0.3.3", () => start + ui.FLEET_DEADLINE - 1);
+  assert.equal(early(fleet)[key].state, "Updating");
+  const late = await ui.pollFleet(failing, "0.3.3", () => start + ui.FLEET_DEADLINE + 1);
+  assert.equal(late(fleet)[key].state, "Failed");
+  const ok = await ui.pollFleet(async () => [machine({ key, version: "0.3.3" })], "0.3.3", () => start);
+  assert.equal(ok(fleet)[key].state, "Updated");
 });
 
 test("the window's update calls: check waits for the check out and shows no internals, refresh and install go through", async () => {

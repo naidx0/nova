@@ -62,6 +62,16 @@ export function settle(fleet: Fleet, rows: ConnectMachine[], version: string, no
   return next;
 }
 
+/**
+ * One read of the machine list, as the change it makes to the fleet. A read that fails still counts toward the
+ * deadline, so a computer that cannot be read turns Failed instead of being polled for ever.
+ */
+export const pollFleet = (read: () => Promise<ConnectMachine[]>, version: string, now = Date.now) =>
+  read().then(
+    (list) => (f: Fleet) => settle(f, list, version, now()),
+    () => (f: Fleet) => settle(f, [], version, now()),
+  );
+
 export function UpdateSheet({ offer, step, install, refresh, clear, rows, close, openExternal }: {
   offer: UpdateOffer;
   step: Step;
@@ -83,10 +93,9 @@ export function UpdateSheet({ offer, step, install, refresh, clear, rows, close,
     if (!waiting) return;
     let live = true, timer: ReturnType<typeof setTimeout>;
     const read = () => {
-      timer = setTimeout(() => connect.machines().then(
-        (list) => live && setFleet((f) => settle(f, list, offer.latest)),
-        () => {},
-      ).finally(() => live && read()), 5000);
+      timer = setTimeout(() => pollFleet(connect.machines, offer.latest).then((next) => {
+        if (live) setFleet(next);
+      }).finally(() => live && read()), 5000);
     };
     read();
     return () => {
