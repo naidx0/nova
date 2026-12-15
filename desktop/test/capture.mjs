@@ -201,6 +201,18 @@ try {
           (!c.classList.contains("on") || getComputedStyle(c).backgroundColor === ink));
     })), scope + " shows two rows of ten provider-coloured squares, five points each");
   };
+  // A measure once the layout has settled: after a resize the panes and the column move for a few frames, so wait
+  // until two measures, each two animation frames apart, agree.
+  const steady = async (measure) => {
+    let last = "";
+    for (let i = 0; i < 60; i++) {
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const now = JSON.stringify(await measure());
+      if (now === last) return JSON.parse(now);
+      last = now;
+    }
+    throw Error("the layout never settled: " + last);
+  };
   const snap = async (name) => {
     for (const theme of ["light", "dark"]) {
       if ((await page.locator("html").getAttribute("data-theme")) !== theme)
@@ -387,9 +399,9 @@ try {
   );
   await page.locator(".streaming").waitFor();
   await page.screenshot({ path: join(evidence, "shots", "live.png") });
-  // The shimmer sweeps: both its windows and the copy inside each run.
-  assert.equal(await page.locator(".working .glint").evaluate((el) =>
-    el.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length), 4);
+  // The shimmer sweeps: its one band runs.
+  assert.equal(await page.locator(".working .shimmer").evaluate((el) =>
+    el.getAnimations().filter((a) => a.playState === "running").length), 1);
   // Every loader in view moves, however many show one: no cap on rows.
   const loaders = await page.evaluate(() =>
     [...document.querySelectorAll(".spin:not(.rest)")].filter((s) => s.offsetWidth).map((s) =>
@@ -673,8 +685,8 @@ try {
         ?.textContent.split("terminal-ready-check").length >= 3,
   );
   await click("Close tools");
-  // Overview never moves the chat box off centre: a drawer over the chat's right edge at ordinary widths, beside the
-  // full column where the window has room. The footer line shows the branch, never the computer.
+  // Overview never narrows the chat box: a drawer over the chat's right edge in a narrow window, docked beside the full
+  // column, which moves left of it, where the window has room. The footer line shows the branch, never the computer.
   const centres = () =>
     page.evaluate(() => {
       const box = (q) => document.querySelector(q).getBoundingClientRect();
@@ -732,7 +744,12 @@ try {
     await page.locator(".usageMenu").waitFor({ state: "detached" });
   }
   await page.mouse.move(0, 0);
-  const [room, box, width] = await centres();
+  // Narrower than the column, its gutters and Overview (main.tsx overviewFits), Overview is a drawer.
+  const wide = await page.context().newCDPSession(page);
+  const height = await page.evaluate(() => innerHeight);
+  await wide.send("Emulation.setDeviceMetricsOverride", { width: 1200, height, deviceScaleFactor: 0, mobile: false });
+  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+  const [room, box, width] = await steady(centres);
   assert.ok(Math.abs(room - box) <= 2, "chat box centred before Overview: " + room + " " + box);
   await btn("Overview");
   await page.locator('.overview[data-drawer="open"]').waitFor();
@@ -743,7 +760,7 @@ try {
     return { right: Math.round(c.right - o.right), top: Math.round(o.top - c.top), width: Math.round(o.width) };
   });
   assert.deepEqual(drawn, { right: 8, top: 8, width: 264 }, "the drawer rests 8px inside the chat's right edge");
-  assert.deepEqual(await centres(), [room, box, width], "the drawer moves nothing under it");
+  assert.deepEqual(await steady(centres), [room, box, width], "the drawer moves nothing under it");
   assert.ok(await foot.isHidden(), "the open drawer replaces the footer");
   assert.equal(await foot.getAttribute("inert"), "", "the covered footer takes no focus");
   await snap("overview-drawer");
@@ -754,19 +771,26 @@ try {
   await page.locator('.overview[data-drawer="open"]').waitFor();
   await page.mouse.move(400, 500);
   await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
-  const wide = await page.context().newCDPSession(page);
-  const height = await page.evaluate(() => innerHeight);
-  await wide.send("Emulation.setDeviceMetricsOverride", { width: 1760, height, deviceScaleFactor: 0, mobile: false });
-  await page.locator(".overview").waitFor({ state: "detached" });
-  const [, , wideWidth] = await centres();
-  await btn("Overview");
-  await page.locator(".center .overview:not([data-drawer])").waitFor();
-  const [room2, box2, width2] = await centres();
-  assert.ok(Math.abs(room2 - box2) <= 2, "chat box centred beside Overview: " + room2 + " " + box2);
-  assert.equal(width2, wideWidth, "the column keeps its full width beside Overview");
-  assert.ok(await page.evaluate(() =>
-    document.querySelector(".overview").getBoundingClientRect().left >=
-      document.querySelector(".composer").getBoundingClientRect().right), "Overview clears the chat box");
+  // Docked, the column keeps its full width and moves into the room left of Overview: at the default 1440px window
+  // with the sidebar open, and wider.
+  const beside = () =>
+    page.evaluate(() => {
+      const box = (q) => document.querySelector(q).getBoundingClientRect();
+      const w = box(".workspace"), o = box(".overview"), c = box(".composer");
+      return [Math.round((w.left + o.left) / 2), Math.round(c.left + c.width / 2), Math.round(c.width), o.left >= c.right];
+    });
+  for (const size of [1440, 1760]) {
+    await wide.send("Emulation.setDeviceMetricsOverride", { width: size, height, deviceScaleFactor: 0, mobile: false });
+    await page.locator(".overview").waitFor({ state: "detached" });
+    const [, , wideWidth] = await steady(centres);
+    await btn("Overview");
+    await page.locator(".center .overview:not([data-drawer])").waitFor();
+    const [room2, box2, width2, clear] = await steady(beside);
+    assert.ok(Math.abs(room2 - box2) <= 2, "chat box centred left of Overview: " + room2 + " " + box2);
+    assert.equal(width2, wideWidth, "the column keeps its full width beside Overview");
+    assert.ok(clear, "Overview clears the chat box");
+    if (size === 1440) await btn("Overview");
+  }
   assert.equal(await foot.count(), 0);
   assert.doesNotMatch(await page.locator(".overview").innerText(), /Tools/);
   assert.match(await page.locator(".overview").innerText(), /Plan Usage/);
@@ -1018,11 +1042,17 @@ try {
       await page.waitForTimeout(550);
       if (name === "General")
         assert.match(await page.locator(".sheet").innerText(), /1 project\b/);
-      if (name === "Providers")
-        assert.match(
-          await page.locator(".sheet .continuity").innerText(),
-          /Auto-failover to another signed-in provider/,
-        );
+      if (name === "Providers") {
+        const continuity = page.locator(".sheet .continuity");
+        assert.match(await continuity.innerText(), /Auto-failover to another signed-in provider/);
+        assert.match(await continuity.innerText(), /Never rotates between accounts of the same provider/);
+        await continuity.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(evidence, "shots", "continuity-" + theme + ".png") });
+        // Back to the top for the Providers shot.
+        await continuity.evaluate((el) => { for (let p = el.parentElement; p; p = p.parentElement) p.scrollTop = 0; });
+        await page.waitForTimeout(200);
+      }
       if (name === "Providers")
         assert.match(
           await page.locator(".sheet").innerText(),
@@ -1107,7 +1137,8 @@ try {
   assert.deepEqual(readFileSync(path.startsWith('"') ? JSON.parse(path) : path), bytes);
   await page.locator(".transcript article").nth(replies).waitFor();
   await page.locator(".working").waitFor({ state: "detached" });
-  // A turn a usage limit stops: the card over the composer with its reset, then its answers. Continuity under Usage.
+  // A turn a usage limit stops: the card over the composer with its reset, then its answers. Continuity is in Settings,
+  // not under Usage's limits.
   await click("Threads");
   await page.locator(".threadRow .threadLink").first().click();
   await page.locator("textarea").fill("USAGE LIMIT");
@@ -1124,9 +1155,9 @@ try {
   await hold.waitFor({ state: "detached" });
   await click("Usage");
   await page.locator(".usagePop .usageOpen").click();
-  await page.locator(".continuity").scrollIntoViewIfNeeded();
-  assert.match(await page.locator(".continuity").innerText(), /Never rotates between accounts of the same provider/);
-  await snap("continuity");
+  await page.locator(".usage").waitFor();
+  assert.equal(await page.locator(".usage .continuity").count(), 0, "Continuity is not under Usage");
+  // Continuity is shot in Settings > Providers with the other settings, each theme set before Settings opens.
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {

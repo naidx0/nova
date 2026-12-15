@@ -5,8 +5,8 @@
 #
 # It needs an Apple silicon Mac (Intel Macs are not supported), downloads Nova-<triple>.zip and its checksum, checks
 # the SHA-256 before anything is unpacked, puts Nova.app in ~/Applications (or --prefix) and opens it. An app already
-# there (or the old SequenceNova.app) is replaced only when it is Nova. The app is not signed yet (docs/SIGNING.md); a
-# download made by curl carries no quarantine flag, so it opens with a double-click or `open`. A first install opens on
+# there (or the old SequenceNova.app) is replaced only when it is Nova. The app is signed ad hoc, not with a Developer
+# ID (docs/SIGNING.md); its quarantine flag is cleared, so it opens with a double-click or `open`. A first install opens on
 # the first-run screens; your data stays where it is unless you ask for --fresh.
 #
 # Flags (after `sh -s --` when piped): --prefix <dir>, --dry-run (say what it would do and stop), --no-open,
@@ -108,6 +108,8 @@ if [ -e "$PREFIX/$APP" ]; then
   rm -rf "$PREFIX/$APP"
 fi
 mv "$new" "$PREFIX/$APP"
+# A zip a browser fetched, then handed to SEQ_BASE_URL, keeps its quarantine flag: clear it so Gatekeeper does not ask.
+xattr -dr com.apple.quarantine "$PREFIX/$APP" 2>/dev/null || true
 # The app was SequenceNova.app before Nov 21 2026: retire that copy, only when it is ours (same id), so one Nova is left.
 old="$PREFIX/SequenceNova.app"
 if [ -e "$old" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$old/Contents/Info.plist" 2>/dev/null || true)" = "$ID" ]; then

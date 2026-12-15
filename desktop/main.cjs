@@ -439,7 +439,8 @@ app
     lock(session.defaultSession, true);
     const mac = process.platform === "darwin";
     if (!mac) Menu.setApplicationMenu(null);
-    app.dock?.setIcon(join(__dirname, "icons", "nova.png"));
+    // A packaged Nova.app shows its bundle's own nova.icns; only a source run would show Electron's.
+    if (!app.isPackaged) app.dock?.setIcon(join(__dirname, "icons", "nova.png"));
     win = new BrowserWindow({
       width: 1440,
       height: 940,

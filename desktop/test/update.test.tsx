@@ -304,9 +304,10 @@ function bundle(root: string, tag: string) {
   put(root, ["Contents/MacOS/sequence"], tag);
 }
 function runSh(plan: { args: string[] }, opened: string) {
-  // A stand-in `open` that records what it was asked to open.
+  // A stand-in `open` that records what it was asked to open, and an `xattr` that records what it was asked to clear.
   const bin = world();
   writeFileSync(join(bin, "open"), '#!/bin/sh\nprintf "%s" "$1" > "' + opened.replace(/\\/g, "/") + '"\n', { mode: 0o755 });
+  writeFileSync(join(bin, "xattr"), '#!/bin/sh\nprintf "%s|" "$@" > "' + opened.replace(/\\/g, "/") + '.xattr"\n', { mode: 0o755 });
   return spawnSync("sh", plan.args, {
     encoding: "utf8",
     env: { ...process.env, PATH: bin + delimiter + process.env.PATH },
@@ -322,6 +323,8 @@ test("macOS: the new bundle goes in, then the old one goes", { skip: !hasSh && "
   assert.equal(read(join(root, "Contents/MacOS/sequence")), "new");
   assert.equal(existsSync(root + ".old"), false);
   assert.ok(read(opened)?.endsWith("Example.app"), "the new app opens");
+  // A downloaded update carries the quarantine flag: left on, Gatekeeper asked about the app again after every update.
+  assert.ok(read(opened + ".xattr")?.match(/^-dr\|com\.apple\.quarantine\|.*Example\.app\|$/), "the moved-in app's quarantine is cleared");
 });
 
 test("macOS: a new bundle that cannot move in leaves the old one in place", { skip: !hasSh && "sh" }, () => {

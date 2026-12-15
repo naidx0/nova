@@ -60,3 +60,14 @@ writeFileSync(
     main: "main.cjs",
   }),
 );
+// Copying Electron.app, renaming its executable and adding seq-bridge and seqd broke Electron's signature, and macOS
+// then asked again and again whether to trust sequence and seq-bridge. Once nothing else changes, sign ad hoc again:
+// the inner programs first, then the bundle that seals them (its identifier is Info.plist's app.sequence.next).
+if (mac) {
+  const app = join(stage, "Nova.app");
+  const sign = (...args) => execFileSync("codesign", ["--force", ...args], { windowsHide: true });
+  sign("--sign", "-", join(bin, "seq-bridge"));
+  sign("--sign", "-", join(bin, "seqd"));
+  sign("--deep", "--sign", "-", app);
+  execFileSync("codesign", ["--verify", "--deep", "--strict", app], { windowsHide: true });
+}

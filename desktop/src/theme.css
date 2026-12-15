@@ -2174,56 +2174,34 @@ article :not(pre) > code {
   font-weight: 500;
   color: var(--t1);
 }
-/* The prompt box under a side thread: the chatbox's own box, smaller, sent to that thread in place. */
+/* The prompt box under a side thread mirrors the chat's composer: .composer's own fill, edge and focus, the chat
+   composer's corners, inset and round send, and nothing under it. */
 .sideComposer {
+  --cz-in: 7px;
   display: flex;
   flex: none;
   align-items: flex-end;
   gap: 6px;
-  padding: 6px;
-  border-radius: var(--r-cz);
-  background: var(--bg);
-  box-shadow: inset 0 0 0 1px var(--line2);
-  transition: box-shadow var(--t-hover) var(--easeout);
-}
-.sideComposer:focus-within {
-  box-shadow: inset 0 0 0 1px var(--t3);
+  padding: var(--cz-in);
+  border-radius: 22px;
 }
 .sideComposer textarea {
   flex: 1;
+  width: auto;
   min-width: 0;
-  min-height: 28px;
+  min-height: 30px;
   max-height: 160px;
-  padding: 5px 6px;
-  border: 0;
-  outline: none;
-  resize: none;
-  field-sizing: content;
-  background: transparent;
-  font: var(--f13) / 1.4 var(--sans);
-  color: var(--t1);
-}
-.sideComposer textarea::placeholder {
-  color: var(--t3);
+  padding: 4px;
 }
 .sideComposer .send {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  min-height: 28px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
-  border-radius: var(--r-sm);
-  background: var(--t1);
-  color: var(--bg);
-}
-.sideComposer .send:disabled {
-  background: var(--s2);
-  color: var(--quiet);
-}
-.sideComposer .send svg {
-  width: 14px;
-  height: 14px;
+  border-radius: 50%;
+  flex: none;
 }
 .working > .spin {
   color: var(--t1);
@@ -2276,8 +2254,8 @@ article :not(pre) > code {
   width: 14px;
   height: 14px;
 }
-/* What a turn made opens from a card, as the site's actions: an opaque fill, no border, 4px corners, no glyph, its
-   title centred in generous padding. Approvals, the files card and the waiting line share the surface. */
+/* What a turn made opens from a card, as the site's actions: an opaque fill, no border, 4px corners, its kind's glyph
+   and its title centred in generous padding. Approvals, the files card and the waiting line share the surface. */
 .artifactChip {
   display: inline-flex;
   align-items: center;
@@ -2296,6 +2274,19 @@ article :not(pre) > code {
 }
 .artifactChip:hover {
   background: var(--s2);
+}
+.artifactChip > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--t2);
+}
+/* The launchers sit close under the reply: its own bottom padding and its last block's margin stacked 28px. */
+article:has(+ .artifactChip) {
+  padding-bottom: 12px;
+}
+article:has(+ .artifactChip) > :last-child {
+  margin-bottom: 0;
 }
 /* An artifact as a card: the top half is a miniature of the page at half
    scale, fading into the card's own surface; the bottom half names it. */
@@ -2896,7 +2887,8 @@ kbd {
    same distance and stay put, so the fade is revealed from the track's start. The knob is one knob wide and
    slides by the track's own width (100cqw, the content box, is the knob's whole run plus one dot), so nothing ever
    sticks out past the track's ends: a focused stop never scrolls the picker sideways. The fill's slides are whole pixels (rounded toward zero, so the two cancel exactly):
-   at rest its dots sit on the screen's pixels. */
+   at rest its dots sit on the screen's pixels, and the rounded edge stays under the knob. Each layer keeps its own
+   compositor layer (will-change), so a drag never repaints the track. */
 .effortTrack .fill {
   position: absolute;
   inset: 0;
@@ -2910,6 +2902,7 @@ kbd {
   border-radius: inherit;
   overflow: hidden;
   transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (var(--at) - 1)), 1px));
+  will-change: transform;
   transition: transform var(--t-sheet) var(--settle);
 }
 .effortTrack .fill > i::before {
@@ -2918,6 +2911,7 @@ kbd {
   inset: 0;
   background: linear-gradient(in oklch 90deg, var(--effort-start), var(--effort-mid) 60%, var(--effort-end));
   transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (1 - var(--at))), 1px));
+  will-change: transform;
   transition: transform var(--t-sheet) var(--settle);
 }
 /* The grain: an even grid of dots in the surface's own ink, with ripples rolling out from below the track's start
@@ -2942,6 +2936,7 @@ kbd {
   mask-size: calc(3 * var(--cell)) calc(3 * var(--cell));
   animation: ripple 3.2s linear infinite;
   transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (1 - var(--at))), 1px));
+  will-change: transform;
   transition: transform var(--t-sheet) var(--settle);
 }
 .effortTrack .knob {
@@ -2954,6 +2949,7 @@ kbd {
   background: var(--knob);
   box-shadow: var(--knob-shadow);
   transform: translate(calc((100cqw - var(--dot)) * var(--at)), -50%);
+  will-change: transform;
   transition: transform var(--t-sheet) var(--settle), box-shadow var(--t-hover) ease-out;
   pointer-events: none;
 }
@@ -3557,6 +3553,12 @@ button[role="switch"][aria-checked="true"] i {
    end opens another tool. */
 .benchHead {
   position: relative;
+}
+/* An artifact sits 24px in from the pane's edges, its title over it: 12px past the pane's own 12px. An HTML page's
+   body margin gives it the same room (preview.cjs). */
+.benchHead[data-artifact],
+.bench > .artifactPage {
+  padding-inline: 12px;
 }
 .ptab {
   display: flex;
@@ -4201,11 +4203,15 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
   width: 100%;
   font: var(--f12) var(--mono);
 }
-/* Overview never moves the chat box. Where the window has room (main.tsx measures it) it sits beside the full 744px
-   column; elsewhere it is a drawer over the chat's right edge that slides in on --drawer and away again when shut. */
+/* Overview never narrows the chat box. Where the window has room (main.tsx measures it) it docks beside the full 744px
+   column, which moves left of it; elsewhere it is a drawer over the chat's right edge that slides in on --drawer and
+   away again when shut. */
 .workspace {
   --ow: 264px;
   --veil: color-mix(in srgb, var(--bg2) 55%, transparent);
+}
+.chat[data-beside] {
+  padding-right: calc(28px + var(--ow));
 }
 
 .overview {
@@ -4848,53 +4854,34 @@ button.filehead .stats,
   padding: 8px 12px;
   pointer-events: none;
 }
-/* The one line happening now shimmers, and only it: a soft 72px band of the brightest ink glides across the words
-   left to right over 2.4s, from just before them to just past them (Shimmer in icons.tsx); low power steps it at
-   20 fps. Neutral greys only: --t2 at rest, --t1 at the band's peak, no hue. Only composited transforms move, so
-   nothing repaints. Held still (reduced motion) the words take the peak ink. */
+/* The one line happening now shimmers, and only it: a soft band of the brightest ink glides through the words left to
+   right over 2.4s, from just before them to just past them, as a CSS animation; low power steps it at 20 fps.
+   The words are drawn once, in a gradient clipped to them three times their width: --t2 either side, --t1 at the
+   band's peak, no hue. The fill, not the colour, goes clear, so a line's own colour rule never hides the band. Held
+   still (reduced motion) the words take the peak ink. */
 .shimmer {
-  position: relative;
   display: inline-block;
-  overflow: clip;
   color: var(--t1);
   --sweep: 2400ms;
-  --band: 72px;
-}
-.glint {
-  display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .shimmer {
-    color: var(--t2);
+    -webkit-text-fill-color: transparent;
+    background: linear-gradient(110deg, var(--t2) 30%, var(--t1) 50%, var(--t2) 70%) 0 0 / 300% 100%;
+    background-clip: text;
+    animation: sweep var(--sweep) linear infinite;
   }
-  .glint {
-    display: block;
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
+  /* Low power: the shared 20 fps grid (motion.ts), 48 steps over 2.4s. */
+  :root[data-motion="low"] .shimmer {
+    animation-timing-function: steps(48);
   }
-  /* Each window is half the band, its weights at 0, 10.8, 25.2 and 36px: 0, .12, .55 and 1 on the way up, the
-     same back down on the second. */
-  .glint > i {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: calc(var(--band) / 2);
-    overflow: hidden;
-    mask-image: linear-gradient(90deg, transparent, rgb(0 0 0 / 0.12) 30%, rgb(0 0 0 / 0.55) 70%, rgb(0 0 0));
+}
+@keyframes sweep {
+  from {
+    background-position: 100% 0;
   }
-  .glint > i + i {
-    mask-image: linear-gradient(90deg, rgb(0 0 0), rgb(0 0 0 / 0.55) 30%, rgb(0 0 0 / 0.12) 70%, transparent);
-  }
-  .glint > i::after {
-    content: attr(data-text);
-    position: absolute;
-    top: 0;
-    left: 0;
-    color: var(--t1);
-    font-style: normal;
-    white-space: nowrap;
+  to {
+    background-position: 0% 0;
   }
 }
 .paint0 {

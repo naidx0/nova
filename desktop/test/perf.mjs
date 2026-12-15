@@ -228,7 +228,7 @@ async function run(i) {
     const rate = (a, b, k) => (b[k] - a[k]) / (b.Timestamp - a.Timestamp);
     // PERF_DEBUG=1: the same quiet turn with each kind of motion stopped in turn, to see what each costs.
     if (process.env.PERF_DEBUG) {
-      for (const css of ["/* all on */", ".glint,.glint::after{animation:none!important}", ".spin i{animation:none!important}", "*,*::after{animation:none!important}"]) {
+      for (const css of ["/* all on */", ".shimmer{animation:none!important}", ".spin i{animation:none!important}", "*,*::after{animation:none!important}"]) {
         const tag = await page.addStyleTag({ content: "/* " + css + " */" + (css.includes("{") ? css : "") });
         await page.waitForTimeout(300);
         const b = await busy();

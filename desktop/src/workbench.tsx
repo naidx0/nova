@@ -751,7 +751,7 @@ export function Workbench({
   }
   return (
     <aside className="bench">
-      <div className="benchHead">
+      <div className="benchHead" data-artifact={artifact || undefined}>
         {artifact || sideThread ? (
           <div className="line min-w-0 grow">
             {artifact ? <Artifact /> : <MessageSquare />}
@@ -820,7 +820,7 @@ export function Workbench({
       {tool === "Preview" && (() => {
         const page = blockPage(panel.markdown);
         return (
-          <div className="scroll">
+          <div className="scroll artifactPage">
             {page ? <BlockView page={page} project={scope.project} /> : <Message user={false} text={panel.markdown || ""} />}
           </div>
         );

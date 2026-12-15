@@ -102,7 +102,8 @@ function artifact(html, dark, system = dark) {
   const own = coloured(html);
   const mode = (!own ? dark : darkAware(html) && system) ? "dark" : "light";
   const s = SURFACES[mode];
-  let base = `:where(:root){color-scheme:${mode};background:${s.bg};color:${s.fg}}`;
+  // The browser's 8px body margin set a page against the pane's divider: 24px each side, unless the page sets its own.
+  let base = `:where(:root){color-scheme:${mode};background:${s.bg};color:${s.fg}}:where(body){margin:16px 24px}`;
   if (!own)
     base +=
       ':where(body){font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}' +

@@ -442,6 +442,45 @@ test("the effort slider glides on the compositor under one fade and an even, qui
     assert.match(rule(selector), /\n\s*transform: translateX\(round\(to-zero, /, selector);
 });
 
+test("a drag of the effort knob measures the track once, then slides it with no layout read and no render per move", () => {
+  // Jittery at 120Hz: every pointer move read the track's box and style (a forced layout) and re-rendered the slider.
+  const slid: string[] = [];
+  const near: (number | undefined)[] = [];
+  let measured = 0;
+  const track = {
+    getBoundingClientRect: () => (measured++, { left: 20, width: 300 }),
+    style: { setProperty: (name: string, value: string) => void slid.push(name + "=" + value) },
+  };
+  const drag = app.effortDrag((stop) => near.push(stop));
+  drag.down(track, 20 + 17, 5, 34);
+  for (let x = 37; x <= 320; x += 0.5) drag.move(track, x);
+  assert.equal(measured, 1, "measured once, on the press");
+  assert.ok(slid.length > 500 && slid.every((s) => s.startsWith("--i=")), "every move slides the knob itself");
+  assert.ok(slid.some((s) => !Number.isInteger(Number(s.slice(4)))), "between stops the knob follows the pointer");
+  assert.deepEqual(near, [0, 1, 2, 3, 4], "the nearest stop is told only when it changes");
+  assert.equal(drag.up(track), 4, "let go, it lands on the nearest stop");
+  assert.equal(slid.at(-1), "--i=4");
+  assert.equal(near.at(-1), undefined, "and the drag is over");
+  const after = slid.length;
+  drag.move(track, 60);
+  assert.equal(slid.length, after, "a move with no press does nothing");
+  assert.equal(drag.up(track), undefined);
+  drag.down(track, 200, 5, 34);
+  drag.cancel(track, 1);
+  assert.equal(slid.at(-1), "--i=1", "a cancelled drag goes back to the level it had");
+  assert.equal(near.at(-1), undefined);
+  assert.equal(measured, 2);
+  // The slider hands its moves to that drag and keeps layout reads out of them.
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  const effort = main.slice(main.indexOf("export function Effort("), main.indexOf("\nfunction UsageList("));
+  const move = effort.slice(effort.indexOf("onPointerMove="), effort.indexOf("onPointerUp="));
+  assert.match(move, /drag\.current!\.move\(/);
+  assert.doesNotMatch(move, /getBoundingClientRect|getComputedStyle|useState|move\(stop/);
+  // Each moving layer keeps its own compositor layer, so a drag never repaints the track.
+  for (const selector of [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"])
+    assert.match(rule(selector), /\n\s*will-change: transform;/, selector);
+});
+
 test("the rail's usage is a solid bar per plan, filled on the compositor, never the footer's tiny waffle", () => {
   const limits = [
     { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 0 }, { label: "Weekly", used_pct: 62 }] },
@@ -605,25 +644,32 @@ test("the live glyphs are dot-matrix reels: whole-pixel dots, distinct frames, a
   assert.match(block(".spin"), /overflow: hidden/);
 });
 
-// The sweep glides (it was 30 steps, held still in low power, and a long turn read as stalled): it now runs on the
-// loop's own timing, linear at full motion and on the shared 20 fps grid in low power.
-test("the shimmer is a soft 72px band of neutral ink gliding over 2.4s, said once, in low power too", () => {
+// The sweep glides (it was 30 steps, held still in low power, and a long turn read as stalled): it runs on the loop's
+// own timing, linear at full motion and on the shared 20 fps grid in low power.
+// Changed expectation: the band was two windows over copies of the words, slid by transforms; on a Retina screen the
+// copies sat a fraction of a pixel off the words and read as a jagged double. The words are now drawn once, in a
+// gradient of neutral ink clipped to them, and the band glides through by the gradient's position.
+test("the shimmer is one soft band of neutral ink gliding through the words over 2.4s, drawn once, in low power too", () => {
   const html = renderToStaticMarkup(<Shimmer text="Working" />);
-  assert.equal(html.replace(/<[^>]+>/g, ""), "Working", "the words are said once");
-  assert.match(html, /<span class="glint" aria-hidden="true"><i data-text="Working"><\/i><i data-text="Working"><\/i><\/span>/);
+  assert.equal(html, '<span class="shimmer">Working</span>', "the words are said and drawn once");
+  assert.equal(renderToStaticMarkup(<Shimmer text="Running" className="verb" />), '<span class="verb shimmer">Running</span>');
   const shimmer = block(".shimmer");
-  assert.match(shimmer, /--band: 72px/);
   assert.match(shimmer, /--sweep: 2400ms/);
   assert.match(shimmer, /color: var\(--t1\)/, "held still, the words take the peak ink");
-  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    color: var\(--t2\);/);
-  assert.doesNotMatch(css, /\[data-motion="full"\] \.(shimmer|glint)/, "low power keeps the band moving");
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    -webkit-text-fill-color: transparent;\n    background: linear-gradient\(110deg, var\(--t2\) 30%, var\(--t1\) 50%, var\(--t2\) 70%\) 0 0 \/ 300% 100%;\n    background-clip: text;/);
+  assert.doesNotMatch(css, /\.glint|data-text/, "no copies of the words");
+  assert.doesNotMatch(css, /\[data-motion="full"\] \.shimmer/, "low power keeps the band moving");
+  // Changed expectation: the sweep ran as a script animation, which `animation: none` (the perf probe's control) cannot
+  // stop. It is a CSS animation: left to right, linear at full motion, on the shared 20 fps grid in low power (48 steps
+  // over 2.4s), and absent under reduced motion.
   const source = readFileSync(new URL("../src/icons.tsx", import.meta.url), "utf8");
-  const effect = source.slice(source.indexOf("export function Shimmer"), source.indexOf("return (", source.indexOf("export function Shimmer")));
-  assert.doesNotMatch(effect, /steps\(|hold/, "no stepped or held sweep");
-  assert.match(block(".glint > i::after"), /color: var\(--t1\)/);
+  const shimmerSrc = source.slice(source.indexOf("export function Shimmer"), source.indexOf("\n}\n", source.indexOf("export function Shimmer")));
+  assert.doesNotMatch(shimmerSrc, /useEffect|animate|loop\(/, "no script animation");
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{[^}]*\n    animation: sweep var\(--sweep\) linear infinite;/);
+  assert.match(css, /@keyframes sweep \{\n  from \{\n    background-position: 100% 0;\n  \}\n  to \{\n    background-position: 0% 0;/);
+  assert.match(css, /\n  :root\[data-motion="low"\] \.shimmer \{\n    animation-timing-function: steps\(48\);/);
   const band = css.slice(css.indexOf("/* The one line happening now shimmers"), css.indexOf(".paint0 {"));
   assert.doesNotMatch(band, /--sky|--plan|--avatar|#[0-9a-f]{3,6}\b|hsl|oklch/i, "no hue in the band");
-  assert.match(band, /0\.12\) 30%, rgb\(0 0 0 \/ 0\.55\) 70%/, "T3's soft stops");
 });
 
 test("a loop that steps itself keeps its steps in low power, and others step on the shared 50ms grid", async () => {
@@ -818,6 +864,76 @@ test("what the agent says between its steps reads inside the work log, and only 
   assert.match(block(".steps .said"), /color: var\(--t2\)/);
 });
 
+test("a published drawing or page of blocks is stored as code, and still gets its launcher and glyph", async () => {
+  // The engine keeps a published SVG, CSV or JSON as kind "code" with no path (core artifacts.rs publish), and a drawn
+  // .svg file as kind "code" with its path. Skipping every "code" row hid their launchers.
+  const { artifactsByTurn, ArtifactChip } = await import("../src/message");
+  const icons = await import("../src/icons");
+  const a = (id: number, title: string, path: string, language: string) => ({ id, turn_id: 5, title, path, kind: "code", language });
+  const turn = artifactsByTurn([
+    a(1, "Flow", "", "svg"),
+    a(2, "Launch report", "", "json"),
+    a(3, "Rollout table", "", "csv"),
+    a(4, "logo", "assets/logo.svg", "text"),
+    a(5, "Drive", "src/drive/Drive.tsx", "tsx"),
+    a(6, "package", "package.json", "json"),
+  ]).get(5)!;
+  assert.deepEqual(turn.map((x) => x.id), [1, 2, 3, 4], "edited code files still make none");
+  const glyph = (Icon: React.ComponentType) => renderToStaticMarkup(<Icon />);
+  const chip = (x: (typeof turn)[number]) => renderToStaticMarkup(<ArtifactChip artifact={x} label={x.title} onOpen={() => {}} />);
+  assert.ok(chip(turn[0]).includes(glyph(icons.ImageGlyph)), "a published SVG is a drawing");
+  assert.ok(chip(turn[1]).includes(glyph(icons.Artifact)), "published JSON is a document of blocks");
+  assert.ok(chip(turn[2]).includes(glyph(icons.Artifact)), "published CSV is a table");
+  assert.ok(chip(turn[3]).includes(glyph(icons.ImageGlyph)), "a drawn .svg file");
+  // A drawing opens as a page in Browser, never as Markdown text.
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  assert.match(main, /a\.kind === "html" \|\| a\.language === "html" \|\| artifactGlyph\(a\) === ImageGlyph/);
+});
+
+test("each artifact launcher wears its kind's glyph before its title, and sits close under the reply", async () => {
+  const { ArtifactChip } = await import("../src/message");
+  const icons = await import("../src/icons");
+  const a = (title: string, path: string, kind: string, language?: string) =>
+    ({ id: 1, turn_id: 5, title, path, kind, ...(language ? { language } : {}) });
+  const glyph = (Icon: React.ComponentType) => renderToStaticMarkup(<Icon />);
+  const cases: [ReturnType<typeof a>, React.ComponentType, string][] = [
+    [a("Micro-drone RL starter brief", "brief.html", "html"), icons.Globe, "an HTML file"],
+    [a("Landing", "", "page"), icons.Globe, "a page"],
+    [a("Landing", "site/index.htm", "file"), icons.Globe, "an .htm path"],
+    [a("Flow", "flow.svg", "svg"), icons.ImageGlyph, "an SVG"],
+    [a("Shot", "shots/home.PNG", "file"), icons.ImageGlyph, "a picture by its path"],
+    [a("Map", "", "diagram"), icons.ImageGlyph, "a diagram"],
+    [a("Board", "", "canvas"), icons.ImageGlyph, "a canvas"],
+    [a("Output", "out/", "file"), icons.FolderOpen, "a folder by its trailing slash"],
+    [a("Output", "out", "folder"), icons.FolderOpen, "a folder"],
+    [a("Patch", "fix.diff", "diff"), icons.FileCode2, "a diff"],
+    [a("Script", "train.py", "file"), icons.FileCode2, "a script"],
+    [a("Config", "", "file", "json"), icons.FileCode2, "JSON by its language"],
+    [a("Notes", "notes.md", "markdown"), icons.Artifact, "Markdown"],
+    [a("Brief", "", "blocks"), icons.Artifact, "a block document"],
+    [a("Paper", "paper.pdf", "file"), icons.Artifact, "a PDF"],
+    [a("Something", "", ""), icons.Artifact, "anything else"],
+  ];
+  const all = [icons.Globe, icons.ImageGlyph, icons.FolderOpen, icons.FileCode2, icons.Artifact].map(glyph);
+  for (const [item, Icon, why] of cases) {
+    const html = renderToStaticMarkup(<ArtifactChip artifact={item} label={item.title} onOpen={() => {}} />);
+    assert.ok(html.startsWith('<button class="artifactChip">' + glyph(Icon)), why + ": " + html);
+    assert.ok(html.endsWith(item.title + "</button>"), why + " keeps its title");
+    assert.equal(all.filter((g) => html.includes(g)).length, 1, why + " wears one glyph");
+  }
+  // The glyph is the text's colour at a glyph's size; the card stays flat and square (the test below).
+  const svg = rule(".artifactChip > svg");
+  assert.match(svg, /\n\s*width: 16px;\n\s*height: 16px;/);
+  assert.match(svg, /\n\s*flex: none;/);
+  assert.match(svg, /\n\s*color: var\(--t2\);/);
+  // A reply's own bottom padding and its last paragraph's margin stacked 28px above the launchers; above a launcher the
+  // reply keeps 12px.
+  const above = rule("article:has(+ .artifactChip)");
+  assert.match(above, /\n\s*padding-bottom: 12px;/);
+  assert.match(rule("article:has(+ .artifactChip) > :last-child"), /\n\s*margin-bottom: 0;/);
+  assert.doesNotMatch(css, /\u00b7/, "no middle dots");
+});
+
 test("a code file a turn edited makes no chip: Files changed already lists it, so only pages and docs do", async () => {
   const { artifactsByTurn } = await import("../src/message");
   const a = (id: number, title: string, path: string, kind: string) => ({ id, turn_id: 5, title, path, kind });
@@ -864,21 +980,36 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.deepEqual(app.sideSend("7", "  try the other store "),
     { thread_id: "7", worktree: false, model: "", effort: "", text: "try the other store" });
   const box = renderToStaticMarkup(<app.SideComposer title="Fix the flaky test" running send={async () => {}} />);
-  assert.match(box, /^<form class="sideComposer"/);
+  // Changed expectation: it was a box of its own, squarer than the chat's with a square send, and read as another
+  // control. It now wears the chat composer's own box and round send, with nothing under it.
+  assert.match(box, /^<form class="composer sideComposer"/);
   assert.match(box, /aria-label="Message Fix the flaky test"/);
   assert.match(box, /placeholder="Steer this side thread"/);
-  assert.match(box, /<button type="submit" class="send" aria-label="Send" disabled="">/, "nothing to send yet");
+  assert.match(box, /<button type="submit" class="primary send" aria-label="Send" disabled="">/, "nothing to send yet");
+  assert.doesNotMatch(box, /composeBar|footer|branch/i, "no strip under it");
   assert.match(renderToStaticMarkup(<app.SideComposer title="x" running={false} send={async () => {}} />),
     /placeholder="Follow up on this side thread"/);
-  // It is the chatbox's own box, smaller: the same fill, edge and corners as the composer.
-  assert.match(rule(".sideComposer"), /\n\s*border-radius: var\(--r-cz\);/);
+  // The fill, edge and focus are .composer's own (light and dark); the corners, inset and send match the chat's.
+  const side = rule(".sideComposer"), chat = rule(".chat:not(.new) .composer");
+  assert.equal(side.match(/\n\s*border-radius: ([^;]+);/)?.[1], chat.match(/\n\s*border-radius: ([^;]+);/)?.[1]);
+  assert.match(side, /\n\s*padding: var\(--cz-in\);/);
+  assert.match(rule(".composerArea"), new RegExp("\\n\\s*" + side.match(/\n\s*(--cz-in: [^;]+;)/)![1].replace(/[()]/g, "\\$&")));
+  assert.doesNotMatch(side, /background|box-shadow/, "it takes the composer's own");
+  const send = rule(".sideComposer .send"), chatSend = rule(".composeBar .add,\n.composeBar .send");
+  for (const prop of ["width", "height"]) assert.equal(px(send, prop), px(chatSend, prop), prop);
+  assert.match(send, /\n\s*border-radius: 50%;/);
+  assert.equal(px(rule(".sideComposer textarea"), "min-height"), px(rule(".chat:not(.new) .composer textarea"), "min-height"));
 });
 
-test("Overview sits beside the full column only, and floats over a veiled chat elsewhere; the chatbox never changes", () => {
-  // 744px column, 28px gutters and a 264px Overview on each side: below that it is a drawer, and the column and
-  // composer keep their width and place whatever Overview does.
-  assert.equal(app.overviewFits(1327), false);
-  assert.equal(app.overviewFits(1328), true);
+test("Overview docks beside the full column at a usual window width, and floats over a veiled chat below it", () => {
+  // Changed expectation: this used to ask for a 264px Overview on each side of the centred column (1328px of workspace,
+  // about a 1640px window: a full screen on a 14 inch laptop), so people could hardly ever dock it. Overview is one
+  // panel, on the right: it docks where the 744px column, its 28px gutters and one Overview fit, and the column moves
+  // left of it, never narrower.
+  assert.equal(app.overviewFits(1063), false);
+  assert.equal(app.overviewFits(1064), true);
+  assert.ok(app.overviewFits(1440 - 304 - 2), "the default 1440px window with the default sidebar docks it");
+  assert.match(rule(".chat[data-beside]"), /\n\s*padding-right: calc\(28px \+ var\(--ow\)\);/, "the column clears it");
   assert.doesNotMatch(css, /\.beside|100cqi - 2 \* var\(--ow\)/, "nothing narrows the column for Overview");
   assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
   assert.match(css, /\n\s*--veil: color-mix\(in srgb, var\(--bg2\) 55%, transparent\);/);
@@ -889,6 +1020,30 @@ test("Overview sits beside the full column only, and floats over a veiled chat e
   assert.match(section, /\n\s*margin-bottom: 12px;/);
   assert.doesNotMatch(section, /box-shadow|border:/);
   assert.doesNotMatch(css, /\.ovSection \+ \.ovSection \{[^}]*border-top/);
+});
+
+test("a press on the Overview button opens or shuts the drawer at once, whatever a hover timed before it", (t) => {
+  // A hover peeks after a rest. A peek timed before a press used to land after it: shut with a press, the drawer came
+  // back as a peek.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let drawer: "" | "peek" | "open" = "";
+  const moves = app.drawerMoves((next) => (drawer = next(drawer)), { current: 0 });
+  moves.press(true);
+  assert.equal(drawer, "open");
+  moves.peek(false);
+  moves.peek(true);
+  moves.press(false);
+  t.mock.timers.tick(1000);
+  assert.equal(drawer, "", "the pointer left and came back, then pressed to shut: it stays shut");
+  moves.peek(true);
+  t.mock.timers.tick(300);
+  assert.equal(drawer, "peek", "a rest on the button peeks");
+  moves.press(true);
+  moves.peek(false);
+  t.mock.timers.tick(1000);
+  assert.equal(drawer, "open", "leaving does not shut a drawer pressed open");
+  moves.press(false);
+  assert.equal(drawer, "");
 });
 
 test("artifact launchers, approvals, the files card and the waiting line are flat square cards, never pills", () => {
@@ -902,7 +1057,7 @@ test("artifact launchers, approvals, the files card and the waiting line are fla
   }
   assert.match(rule(".artifactChip"), /\n\s*padding: 10px 16px;/);
   assert.match(rule(".artifactChip:hover"), /\n\s*background: var\(--s2\);/);
-  // Pop-ups wear no coloured side bar, and a launcher no clip glyph: the title is enough.
+  // Pop-ups wear no coloured side bar, and a launcher no clip glyph: it wears its kind's glyph (the test above).
   assert.doesNotMatch(css, /inset 2px 0 0 var\(--plan\)/);
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(main, /Paperclip/);

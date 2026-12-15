@@ -49,6 +49,7 @@ import {
   Sliders,
   Avatar,
   Artifact,
+  ImageGlyph,
   Activity,
   SquarePen,
   Repo,
@@ -107,6 +108,8 @@ import {
   Steps,
   WaitingOn,
   waitingOn,
+  ArtifactChip,
+  artifactGlyph,
   artifactsByTurn,
   chipLabel,
   liveVerb,
@@ -648,39 +651,75 @@ export function effortStop(x: number, left: number, width: number, knob: number,
   const edge = knob / 2;
   return Math.min(1, Math.max(0, (x - left - edge) / (width - 2 * edge))) * (n - 1);
 }
+type EffortTrack = {
+  getBoundingClientRect(): { left: number; width: number };
+  style: { setProperty(name: string, value: string): void };
+};
+// A drag of the effort knob, kept off layout and off React: the track is measured once when pressed, then each move
+// only sets --i on the track (the knob and fill slide on the compositor) and tells `near` the nearest stop when it
+// changes. Let go, the knob lands on that stop.
+export function effortDrag(near: (stop: number | undefined) => void) {
+  let held: { left: number; width: number; knob: number; n: number; i: number; stop?: number } | undefined;
+  const slide = (el: EffortTrack, x: number) => {
+    const h = held!;
+    h.i = effortStop(x, h.left, h.width, h.knob, h.n);
+    el.style.setProperty("--i", String(h.i));
+    if (Math.round(h.i) !== h.stop) near((h.stop = Math.round(h.i)));
+  };
+  const end = (el: EffortTrack, i: number) => {
+    held = undefined;
+    el.style.setProperty("--i", String(i));
+    near(undefined);
+  };
+  return {
+    down(el: EffortTrack, x: number, n: number, knob: number) {
+      const r = el.getBoundingClientRect();
+      held = { left: r.left, width: r.width, knob, n, i: 0 };
+      slide(el, x);
+    },
+    move(el: EffortTrack, x: number) {
+      if (held) slide(el, x);
+    },
+    up(el: EffortTrack) {
+      if (!held) return;
+      const stop = Math.round(held.i);
+      end(el, stop);
+      return stop;
+    },
+    cancel(el: EffortTrack, at: number) {
+      if (held) end(el, at);
+    },
+  };
+}
 // Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
 // Each stop is a radio, so the level is said and picked the same way a row of buttons was.
 export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
   const at = Math.max(0, levels.indexOf(value));
-  // While dragged the knob follows the pointer between stops; let go, it springs to the nearest one.
-  const [drag, move] = useState<number>();
-  const shown = drag ?? at;
-  const near = Math.round(shown);
-  const stop = (el: HTMLElement, x: number) => {
-    const r = el.getBoundingClientRect();
-    return effortStop(x, r.left, r.width, parseFloat(getComputedStyle(el).getPropertyValue("--knob-size")) || 0, levels.length);
-  };
+  // While dragged the knob follows the pointer between stops (effortDrag sets --i itself, so React's --i stays the
+  // level's); let go, it glides to the nearest one.
+  const [held, hold] = useState<number>();
+  const drag = useRef<ReturnType<typeof effortDrag>>(undefined);
+  drag.current ??= effortDrag(hold);
+  const near = held ?? at;
   return (
     <div
       className="effortTrack"
       role="radiogroup"
       aria-label="Effort"
-      data-drag={drag === undefined ? undefined : ""}
-      style={{ "--i": shown, "--n": levels.length } as React.CSSProperties}
+      data-drag={held === undefined ? undefined : ""}
+      style={{ "--i": at, "--n": levels.length } as React.CSSProperties}
       onPointerDown={(e) => {
         if (e.button) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        move(stop(e.currentTarget, e.clientX));
+        const el = e.currentTarget;
+        el.setPointerCapture(e.pointerId);
+        drag.current!.down(el, e.clientX, levels.length, parseFloat(getComputedStyle(el).getPropertyValue("--knob-size")) || 0);
       }}
-      onPointerMove={(e) => {
-        if (drag !== undefined) move(stop(e.currentTarget, e.clientX));
+      onPointerMove={(e) => drag.current!.move(e.currentTarget, e.clientX)}
+      onPointerUp={(e) => {
+        const stop = drag.current!.up(e.currentTarget);
+        if (stop !== undefined && levels[stop] !== value) pick(levels[stop]);
       }}
-      onPointerUp={() => {
-        if (drag === undefined) return;
-        move(undefined);
-        if (levels[near] !== value) pick(levels[near]);
-      }}
-      onPointerCancel={() => move(undefined)}
+      onPointerCancel={(e) => drag.current!.cancel(e.currentTarget, at)}
       onKeyDown={(e) => {
         const n = levels.length;
         const next = ({
@@ -736,8 +775,27 @@ function autoMark(path: string): Mark {
   h = Math.abs(h);
   return { tone: tones[h % tones.length], pattern: patterns[(h >> 3) % patterns.length] };
 }
-// Overview sits beside the chat where the full 744px column, its 28px gutters and a 264px Overview each side fit.
-export const overviewFits = (width: number) => width >= 744 + 2 * 28 + 2 * 264;
+// Overview docks beside the chat where the full 744px column, its 28px gutters and the 264px Overview fit; the column
+// moves left of it (theme.css .chat[data-beside]) and never narrows.
+export const overviewFits = (width: number) => width >= 744 + 2 * 28 + 264;
+type Drawer = "" | "peek" | "open";
+// The Overview drawer's moves: a rest on its button peeks, a press opens or shuts it at once. A press cancels a pending
+// hover, so a peek timed before the press never lands after it.
+export function drawerMoves(slide: (next: (d: Drawer) => Drawer) => void, timer: { current: number }) {
+  return {
+    peek(on: boolean) {
+      clearTimeout(timer.current);
+      timer.current = window.setTimeout(
+        () => slide((d) => (on ? d || "peek" : d === "peek" ? "" : d)),
+        on ? 300 : 240,
+      );
+    },
+    press(open: boolean) {
+      clearTimeout(timer.current);
+      slide(() => (open ? "open" : ""));
+    },
+  };
+}
 // A follow-up to a side thread goes to that thread: an empty model and effort keep the ones it runs on, and a running
 // side thread takes it as a steer (the bridge's send).
 export const sideSend = (id: string, text: string) => ({ thread_id: id, worktree: false, model: "", effort: "", text: text.trim() });
@@ -756,7 +814,7 @@ export function SideComposer({ title, running, send }: {
     send(say).then(() => type(""), () => {}).finally(() => setBusy(false));
   };
   return (
-    <form className="sideComposer" onSubmit={(e) => {
+    <form className="composer sideComposer" onSubmit={(e) => {
       e.preventDefault();
       submit();
     }}>
@@ -769,7 +827,7 @@ export function SideComposer({ title, running, send }: {
             submit();
           }
         }} />
-      <button type="submit" className="send" aria-label="Send" disabled={!say.trim() || busy}>
+      <button type="submit" className="primary send" aria-label="Send" disabled={!say.trim() || busy}>
         <ArrowUp />
       </button>
     </form>
@@ -894,20 +952,19 @@ function Transcript({
               ])}
               {visuals.filter((v) => v.at >= reply.length).map((v) => <Visual key={v.key} data={v.data} />)}
               {chips.get(first.id)?.map((a, _, turnChips) => (
-                <button
+                <ArtifactChip
                   key={a.id}
-                  className="artifactChip"
-                  onClick={async () => {
+                  artifact={a}
+                  label={chipLabel(a, turnChips)}
+                  onOpen={async () => {
                     const content = await call("artifact", { id: a.id });
                     open(
-                      a.kind === "html" || a.language === "html" || a.path.endsWith(".html")
+                      a.kind === "html" || a.language === "html" || artifactGlyph(a) === ImageGlyph || a.path.endsWith(".html")
                         ? { tool: "Browser", name: a.title || a.path, html: content }
                         : { tool: "Preview", name: a.title || a.path, markdown: content },
                     );
                   }}
-                >
-                  {chipLabel(a, turnChips)}
-                </button>
+                />
               ))}
             </section>
           );
@@ -1018,8 +1075,8 @@ function App() {
     clearTimeout(peekTimer.current);
     peekTimer.current = window.setTimeout(() => peek(on), on ? 300 : 160);
   };
-  // Overview sits beside the chat only where the full 744px column, its 28px gutters and a 264px Overview on each side
-  // all fit: the column and the composer never narrow or move. Elsewhere Overview is a drawer over a veiled chat.
+  // Overview docks beside the chat where the full column, its gutters and Overview fit (overviewFits): the column and
+  // the composer move left of it and never narrow. Elsewhere Overview is a drawer over a veiled chat.
   // Measured on whichever element draws the workspace: a plain one at launch, the panes' group once it loads.
   const room = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
@@ -1029,15 +1086,9 @@ function App() {
   }, []);
   const [roomy, fit] = useState(true);
   // The drawer opens from the Overview button, or peeks while the pointer rests on the button or the drawer.
-  const [drawer, slide] = useState<"" | "peek" | "open">("");
+  const [drawer, slide] = useState<Drawer>("");
   const slideTimer = useRef(0);
-  const peekOverview = (on: boolean) => {
-    clearTimeout(slideTimer.current);
-    slideTimer.current = window.setTimeout(
-      () => slide((d) => (on ? d || "peek" : d === "peek" ? "" : d)),
-      on ? 300 : 240,
-    );
-  };
+  const { peek: peekOverview, press: pressOverview } = drawerMoves(slide, slideTimer);
   useEffect(() => slide(""), [roomy]);
   const [rename, setRename] = useState<Thread>();
   const [creating, setCreating] = useState(false);
@@ -1240,7 +1291,7 @@ function App() {
   const sideStart = useMemo(() => sideWidth.current, [sidebar]);
   const beside = coding && current && overview && !panel && roomy;
   const drawn = coding && current && !panel && !roomy;
-  const reveal = (on: boolean) => (roomy ? pinOverview(on) : slide(on ? "open" : ""));
+  const reveal = (on: boolean) => (roomy ? pinOverview(on) : pressOverview(on));
   // An open drawer shuts on a press anywhere outside it and its button.
   useEffect(() => {
     if (drawer !== "open") return;
@@ -2426,7 +2477,8 @@ function App() {
       {createPortal(
         <>
           {starter ? (
-            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}>
+            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}
+              data-beside={beside || undefined}>
               {newThread ? (
                 <div className="welcome measure">
                   <div

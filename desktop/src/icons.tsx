@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { loop, ms } from "./motion";
+import { loop } from "./motion";
 import { github } from "../../docs/design/v2/src/brand_logos18.json";
 
 // Phosphor Regular paths from the Brand Book and Round 18 ICONS maps.
@@ -118,6 +118,10 @@ export const RefreshCw = glyph(
 );
 export const Artifact = glyph(
   "M216,40H72A16,16,0,0,0,56,56V72H40A16,16,0,0,0,24,88V200a16,16,0,0,0,16,16H184a16,16,0,0,0,16-16V184h16a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM184,88v16H40V88Zm0,112H40V120H184v80Zm32-32H200V88a16,16,0,0,0-16-16H72V56H216Z",
+);
+// A picture or a drawing an artifact launcher opens (Phosphor Image).
+export const ImageGlyph = glyph(
+  "M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V158.75l-26.07-26.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L40,149.37V56ZM40,172l52-52,80,80H40Zm176,28H194.63l-36-36,20-20L216,181.38V200ZM144,100a12,12,0,1,1,12,12A12,12,0,0,1,144,100Z",
 );
 export const Sliders = glyph(
   "M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H135a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16Zm64-24A16,16,0,1,1,88,80,16,16,0,0,1,104,64ZM216,168H199a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16h97a32,32,0,0,0,62,0h17a8,8,0,0,0,0-16Zm-48,24a16,16,0,1,1,16-16A16,16,0,0,1,168,192Z",
@@ -409,39 +413,10 @@ export const Dots = ({ className }: Sheet) => <Matrix reel={scan} kind="dots" cl
 export const Ping = ({ className }: Sheet) => <Matrix reel={ping} kind="ping" className={className} />;
 export const reels = { orbit, swell, scan, ping };
 
-// The one line happening now shimmers: a soft 72px band of the brightest ink glides across the words left to right,
-// from just before them to just past them, so a long run never looks stalled. The band is two 36px windows, its rising
-// and falling shoulder, each over its own copy of the words in the bright ink: a window slides right while its copy
-// slides back, so the words hold still and only composited transforms move. The copies come from data-text, so the
-// line's text is said once. The tempo is --sweep in theme.css; low power steps it on the shared 20 fps grid
-// (motion.ts) and reduced motion holds the words still.
+// The one line happening now shimmers: a soft band of the brightest ink glides through the words left to right, from
+// just before them to just past them, so a long run never looks stalled. The words are drawn once, in a gradient of
+// neutral ink clipped to them, and the band is a CSS animation of the gradient's position (theme.css .shimmer, its
+// tempo --sweep): stepped at 20 fps in low power, absent under reduced motion.
 export function Shimmer({ text, className }: { text: string; className?: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const glint = ref.current;
-    if (!glint) return;
-    const style = getComputedStyle(glint);
-    const width = glint.parentElement!.offsetWidth;
-    const band = parseFloat(style.getPropertyValue("--band"));
-    const step = { duration: ms(style.getPropertyValue("--sweep")) };
-    const x = (px: number) => ({ transform: "translateX(" + px + "px)" });
-    return loop(
-      [...glint.children].flatMap((target, half) => {
-        const from = -band + (half * band) / 2;
-        return [
-          { target, keyframes: [x(from), x(width + from + band)], ...step },
-          { target, keyframes: [x(-from), x(-width - from - band)], pseudoElement: "::after", ...step },
-        ];
-      }),
-    );
-  }, [text]);
-  return (
-    <span className={className ? className + " shimmer" : "shimmer"}>
-      {text}
-      <span ref={ref} className="glint" aria-hidden>
-        <i data-text={text} />
-        <i data-text={text} />
-      </span>
-    </span>
-  );
+  return <span className={className ? className + " shimmer" : "shimmer"}>{text}</span>;
 }

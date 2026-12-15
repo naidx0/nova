@@ -17,7 +17,10 @@ before signing began, is dropped without a word; any other tag on a failing rele
 
 ## What is not
 
-- The app is not code signed (no Apple Developer ID, no Authenticode), so the first open asks once (`docs/INSTALL.md`).
+- The app has no Apple Developer ID or Authenticode signature, so the first open asks once (`docs/INSTALL.md`). The
+  Mac bundle is signed ad hoc (`desktop/package.mjs`): packaging changes Electron's bundle, and a bundle whose signature
+  no longer matches made macOS ask again about `sequence` and `seq-bridge`. `scripts/install.sh` and the in-app update
+  clear the quarantine flag from the app they move in.
 - The installers (`scripts/install.sh`, `scripts/install.ps1`) check only a sha256 published in the same place as the
   archive: whoever can change the release can change both.
 - A feed can always withhold. Whoever controls it can stop offering updates or keep offering an older signed one, and
