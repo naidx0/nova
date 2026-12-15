@@ -887,6 +887,24 @@ try {
   }
   await range.getByRole("button", { name: "7d", exact: true }).click();
   await page.mouse.move(0, 0);
+  // An update waits: the cloud button sits right above Usage, and its sheet rolls up every skipped release.
+  const cloud = page.locator(".rail .updateRail");
+  await cloud.waitFor();
+  assert.equal(await cloud.getAttribute("title"), "Update to v" + ahead(3));
+  assert.equal(await page.locator(".rail .updateRail + .usageDock").count(), 1);
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    await cloud.click();
+    const sheet = page.getByRole("dialog", { name: "Update Nova" });
+    await sheet.waitFor();
+    assert.deepEqual(await sheet.locator("h3").allInnerTexts(), [3, 2, 1].map((n) => "v" + ahead(n)));
+    assert.equal(await sheet.getByRole("button", { name: "Update this computer" }).count(), 1);
+    assert.equal(await sheet.getByText("Update all online machines").count(), 0, "no other computer is online");
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(evidence, "shots", "update-" + theme + ".png") });
+    await sheet.getByTitle("Close").click();
+    await sheet.waitFor({ state: "detached" });
+  }
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     await click("Settings");
@@ -965,24 +983,6 @@ try {
     await page.locator(".working").waitFor({ state: "detached" });
   }
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
-  // An update waits: the cloud button sits right above Usage, and its sheet rolls up every skipped release.
-  const cloud = page.locator(".rail .updateRail");
-  await cloud.waitFor();
-  assert.equal(await cloud.getAttribute("title"), "Update to v" + ahead(3));
-  assert.equal(await page.locator(".rail .updateRail + .usageDock").count(), 1);
-  for (const theme of ["light", "dark"]) {
-    await setTheme(theme);
-    await cloud.click();
-    const sheet = page.getByRole("dialog", { name: "Update Nova" });
-    await sheet.waitFor();
-    assert.deepEqual(await sheet.locator("h3").allInnerTexts(), [3, 2, 1].map((n) => "v" + ahead(n)));
-    assert.equal(await sheet.getByRole("button", { name: "Update this computer" }).count(), 1);
-    assert.equal(await sheet.getByText("Update all online machines").count(), 0, "no other computer is online");
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: join(evidence, "shots", "update-" + theme + ".png") });
-    await sheet.getByTitle("Close").click();
-    await sheet.waitFor({ state: "detached" });
-  }
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {
   console.error(String(err));
