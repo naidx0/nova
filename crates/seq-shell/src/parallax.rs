@@ -51,10 +51,14 @@ pub fn capture(spec: &Spec) -> io::Result<Capture> {
     }
     let mut command = Command::new(program);
     hide_console(&mut command);
+    command.args(args).current_dir(&root).env_clear();
+    #[cfg(windows)]
+    for key in ["SystemRoot", "WINDIR", "SYSTEMDRIVE", "ComSpec"] {
+        if let Some(val) = std::env::var_os(key) {
+            command.env(key, val);
+        }
+    }
     command
-        .args(args)
-        .current_dir(&root)
-        .env_clear()
         .envs(&spec.env)
         .env("PARALLAX_CONFIG", crate::json_to_string(&spec.config)?)
         .env("TMPDIR", &root)
