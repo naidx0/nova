@@ -1,0 +1,117 @@
+.desktop {
+  --read: var(--desktop);
+  --wash: color-mix(in srgb, var(--text) 6%, transparent);
+  --edge: clamp(24px, 6vw, 100px);
+  max-width: 1600px;
+  margin: auto;
+  padding-inline: var(--edge);
+  font: 500 14px/1.5 var(--read);
+  letter-spacing: -.02em;
+}
+.desktop :where(header, footer, nav, .utilities, .actions, .selector, [role="group"], a, button) {
+  display: flex;
+  align-items: center;
+}
+.desktop header, .desktop footer, .selector {
+  justify-content: space-between;
+  gap: 24px;
+}
+.desktop header { height: 88px; }
+.desktop nav { gap: 36px; }
+.desktop a { gap: 4px; }
+.desktop .utilities { gap: 12px; }
+.desktop .utilities button { justify-content: center; width: 40px; height: 40px; }
+.desktop :is(nav, footer) .icon { transform: rotate(45deg); }
+.desktop nav a, .desktop footer a:not(.lockup) { color: var(--text2); }
+.desktop :is(nav, footer) a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
+.desktop .action, .selector button {
+  justify-content: center;
+  gap: 10px;
+  height: 46px;
+  padding-inline: 22px;
+  background: var(--wash);
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+}
+.desktop .utilities .action { height: 38px; padding-inline: 18px; }
+.desktop .action:hover, .utilities button:hover, .selector button:hover { background: var(--border); }
+.desktop .primary { color: var(--ground); background: var(--text); }
+.desktop .primary:hover { background: var(--text2); }
+.desktop .actions { gap: 12px; margin-top: 36px; }
+.desktop .actions a:last-child .icon { transform: rotate(180deg); }
+.desktop .hero, .desktop #connect {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+}
+.desktop .hero { min-height: clamp(570px, 73svh, 850px); padding-block: 36px 64px; }
+.desktop h1, .desktop h2 {
+  font-weight: 500;
+  font-size: clamp(54px, 5.45vw, 88px);
+  line-height: 1.04;
+  letter-spacing: -.055em;
+}
+.desktop p { font-size: clamp(17px, 1.4vw, 21px); color: var(--text2); font-weight: 400; line-height: 1.52; }
+.desktop .hero p { max-width: 25em; margin-top: 24px; text-wrap: pretty; }
+.desktop .aperture {
+  position: relative;
+  width: 100%;
+  max-width: 680px;
+  justify-self: center;
+  background: radial-gradient(circle, var(--border) .8px, transparent 1px) center / 16px 16px;
+}
+.desktop .aperture::before, .desktop .aperture::after {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  border-top: 1px dashed var(--border);
+}
+.desktop .aperture::after { transform: rotate(90deg); }
+.desktop .aperture img { position: relative; width: 100%; height: auto; z-index: 1; filter: invert(1); }
+[data-mode="dark"] .desktop .aperture img { filter: none; }
+.desktop #workspace, .desktop #connect, .desktop footer { border-top: 1px solid var(--border); }
+.desktop #workspace { padding-block: 36px 72px; }
+.desktop .selector { margin-bottom: 28px; }
+.desktop .selector h2 { font-size: 32px; letter-spacing: -.04em; }
+.desktop .selector button { padding-inline: 18px; height: 40px; color: var(--text2); border-color: transparent; background: transparent; }
+.desktop .selector button[aria-pressed="true"], .desktop .selector button:hover { background: var(--wash); color: var(--text); }
+.desktop figure { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.desktop figure a { cursor: zoom-in; }
+.desktop figure a:focus-visible { outline-offset: -3px; }
+.desktop figure img { width: 100%; height: auto; }
+.desktop figcaption { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.desktop #workspace p { text-align: center; margin-top: 22px; font-size: 16px; }
+.desktop #connect { padding-block: clamp(56px, 9vw, 144px); gap: 48px; }
+.desktop #connect h2 { font-size: clamp(40px, 4.3vw, 68px); max-width: 12em; }
+.desktop #connect .action { width: fit-content; margin-top: 24px; }
+.desktop footer { padding-block: 40px; flex-wrap: wrap; }
+.desktop footer .lockup { margin-right: auto; }
+@media (max-width: 1050px) {
+  .desktop { --edge: 4vw; }
+  .desktop .hero { grid-template-columns: 54% 46%; }
+  .desktop .hero p { max-width: 90%; }
+  .desktop .action { padding-inline: 14px; }
+}
+@media (max-width: 800px) {
+  .desktop { --edge: 6vw; }
+  .desktop header { height: 72px; }
+  .desktop nav { display: none; }
+  .desktop .lockup { font-size: 25px; }
+  .desktop .hero, .desktop #connect { grid-template-columns: 1fr; gap: 36px; }
+  .desktop .hero { padding-block: 54px 32px; }
+  .desktop h1 { font-size: clamp(38px, 10.8vw, 72px); }
+  .desktop .hero p { max-width: 27em; margin-top: 18px; }
+  .desktop .actions { margin-top: 24px; gap: 8px; }
+  .desktop .actions a { padding-inline: 10px; font-size: 13px; gap: 6px; }
+  .desktop .aperture { width: min(100%, 440px); }
+  .desktop .selector { align-items: start; flex-direction: column; gap: 16px; margin-bottom: 16px; }
+  .desktop .selector button { padding-inline: 12px; }
+  .desktop #workspace { padding-block: 32px; }
+  .desktop footer { gap: 16px; font-size: 13px; }
+  .desktop footer .lockup { width: 100%; }
+}
+@media (max-width: 380px) {
+  .desktop .actions a .icon { display: none; }
+  .desktop .actions a { padding-inline: 8px; }
+  .desktop .selector button { padding-inline: 8px; }
+}

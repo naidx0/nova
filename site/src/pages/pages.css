@@ -1,19 +1,17 @@
-/*
- * The two small pages (install, join): the sign-in sheet of the book. A card on the sky: the day
- * plate in light, the night plate in dark, following the system.
- */
 .small {
   min-height: 100svh;
   display: grid;
   place-items: center;
   padding: 24px 16px;
-  background: #bfe1ff url('/brand/sky-day.jpg') center / cover no-repeat fixed;
-}
-:root[data-mode='dark'] .small {
-  background-color: #121212;
-  background-image: url('/brand/sky-night.jpg');
+  --display: var(--desktop);
+  --read: var(--desktop);
+  --r-card: 8px;
+  --r-field: 4px;
+  --r-pill: 4px;
+  background: radial-gradient(circle, var(--border) .8px, transparent 1px) center / 16px 16px;
 }
 .card {
+  border: 1px solid var(--border);
   width: 100%;
   max-width: 480px;
   display: grid;
@@ -28,10 +26,6 @@
   justify-content: space-between;
   align-items: center;
   margin-bottom: 16px;
-}
-.card-top .pilot {
-  width: 64px;
-  height: 64px;
 }
 .card h1 {
   font: 500 clamp(32px, 8vw, 40px) / 1.05 var(--display);

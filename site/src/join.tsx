@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@/brand/Icon';
-import { Pilot } from '@/brand/Pilot';
 import { Card, mount } from '@/pages/shell';
 import { inviteCode, prettyCode } from '@/pages/invite';
 
@@ -56,7 +55,7 @@ function Join() {
 
   if (!code) {
     return (
-      <Card pilot={<Pilot who="messenger" live />}>
+      <Card>
         <h1 id="bad">That is not a Nova invite.</h1>
         <p>The link is missing its code, or the code was cut short. Ask the person who sent it for a new link.</p>
         <a className="back" href="/">
@@ -75,7 +74,7 @@ function Join() {
   };
 
   return (
-    <Card pilot={<Pilot who="messenger" mood={state === 'opening' ? 'thinking' : state === 'opened' ? 'happy' : 'idle'} live />}>
+    <Card>
       <h1>You are invited.</h1>
       <p id="state" className="working-line" data-state={state} data-done={state !== 'opening'} role="status">
         {state === 'opening' && (

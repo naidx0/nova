@@ -102,8 +102,9 @@ test('the landing loads clean, from this origin only', { skip }, async () => {
     await page.waitForLoadState('networkidle');
     assert.deepEqual(problems, []);
     assert.ok(requests.length > 5);
+    assert.ok(!requests.some(url => url.includes('/sky-')));
     for (const r of requests) assert.ok(r.startsWith(site.origin) || r.startsWith('data:') || r.startsWith('blob:'), `loaded from another origin: ${r}`);
-    assert.equal(await page.title(), 'Sequence Nova: good company');
+    assert.equal(await page.title(), 'Nova — One workspace for your coding agents');
     assert.equal(await page.locator('h1').count(), 1, 'one h1');
   } finally {
     await close();
@@ -112,7 +113,7 @@ test('the landing loads clean, from this origin only', { skip }, async () => {
 
 test('nothing gives the page a sideways scroll, from a small phone to a desktop', { skip }, async () => {
   for (const width of [320, 390, 768, 1024, 1440]) {
-    for (const route of ['/', '/install', `/join#${CODE}`]) {
+    for (const route of ['/', '/?demo', '/install', `/join#${CODE}`]) {
       const { page, close } = await open(route, { width, height: 800 });
       try {
         const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -136,7 +137,7 @@ async function say(page, text, then) {
 const sideNames = (page, section) => page.locator(`.hl-side .nv-sec:has(.nv-sec-name:text-is("${section}"))`).locator('.nv-two b, .nv-row > span:last-child, .nv-crow b').allTextContents();
 
 test('the page opens on Nova and a question already asked; the first answer opens the app in a window that floats, and the page still scrolls under it', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     // Nova's name in the greeting is the logo itself, and it is read out as the name. No mark floats over the headline.
     assert.match(await page.textContent('h1'), /^(Morning|Afternoon|Evening)\. I’m \.$/);
@@ -192,7 +193,7 @@ test('the page opens on Nova and a question already asked; the first answer open
 });
 
 test('typing with nothing clicked goes into Nova’s box: the words land there and a space does not scroll the page away', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'nothing is focused when the page opens');
     await page.keyboard.type('claude and devin');
@@ -216,7 +217,7 @@ test('typing with nothing clicked goes into Nova’s box: the words land there a
 });
 
 test('five answers build the company: the sidebar fills, each answer opens its thing, one approval is asked, and the receipt lists it all', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     const pane = () => page.innerText('.hl-pane-in > .t-label');
     assert.deepEqual(await sideNames(page, 'Pilots'), ['Nova']);
@@ -275,7 +276,7 @@ test('five answers build the company: the sidebar fills, each answer opens its t
 });
 
 test('Nova reads what is typed, asks again when it cannot, takes one step back, and the mark in the top bar starts over', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     await say(page, 'purple elephants', 'plans');
     assert.match(await page.locator('.hl-feed .nv-bub').last().innerText(), /didn’t catch a plan/);
@@ -313,7 +314,7 @@ test('Nova reads what is typed, asks again when it cannot, takes one step back, 
 });
 
 test('after the setup every row opens: a hire answers one job, a channel has people and Pilots in it, a thread opens beside it, and a friend’s Pilot asks yours', { skip }, async () => {
-  const { page, problems, close } = await open('/', { width: 1440, height: 900 });
+  const { page, problems, close } = await open('/?demo', { width: 1440, height: 900 });
   try {
     await say(page, '', 'team');
     await say(page, 'a team', 'jobs');
@@ -374,7 +375,7 @@ test('after the setup every row opens: a hire answers one job, a channel has peo
 });
 
 test('one person can still add a friend, and the friend’s Pilot talks to theirs', { skip }, async () => {
-  const { page, close } = await open('/');
+  const { page, close } = await open('/?demo');
   try {
     for (const then of ['team', 'jobs', 'brain', 'rules']) await say(page, '', then);
     await say(page, 'full access', 'done');
@@ -390,7 +391,7 @@ test('one person can still add a friend, and the friend’s Pilot talks to their
 });
 
 test('left alone with motion allowed, Nova answers its own questions until the visitor takes over', { skip }, async () => {
-  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  const { page, close } = await open('/?demo', { reducedMotion: 'no-preference' });
   try {
     assert.equal(await page.getAttribute('.hl', 'data-phase'), 'arrival');
     await page.waitForSelector('.hl[data-showing="true"]', { timeout: 15000 });
@@ -406,7 +407,7 @@ test('left alone with motion allowed, Nova answers its own questions until the v
     await close();
   }
   // With motion reduced it waits: the check above can fail.
-  const still = await open('/');
+  const still = await open('/?demo');
   try {
     await still.page.waitForTimeout(1200);
     assert.equal(await still.page.getAttribute('.hl', 'data-phase'), 'arrival');
@@ -416,7 +417,7 @@ test('left alone with motion allowed, Nova answers its own questions until the v
 });
 
 test('the four cards: any subscription on a dial, Pilots that talk to Pilots, the rest of your tools, and every device in step', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     await bring(page, '#company', 20);
     const cards = page.locator('#company .mw-card');
@@ -492,7 +493,7 @@ test('the four cards: any subscription on a dial, Pilots that talk to Pilots, th
 });
 
 test('the company brain is a search that works: it arrives with a question asked, cites where each answer came from, and says nothing when it has no source', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     await bring(page, '.mw-brain', 80);
     const input = page.locator('.mw-ask-box input');
@@ -535,7 +536,7 @@ test('the company brain is a search that works: it arrives with a question asked
 });
 
 test('the page ends on what stays yours and one way in', { skip }, async () => {
-  const { page, close } = await open('/');
+  const { page, close } = await open('/?demo');
   try {
     assert.deepEqual((await page.locator('.mw-yours b').allTextContents()).map((t) => t.trim()), ['Your own sign-in', 'On your computer', 'Sealed end to end', 'One click to join']);
     assert.doesNotMatch(await page.innerText('#yours'), /no nova account|nothing to sign up/i, 'the page does not say there is no account');
@@ -578,7 +579,7 @@ test('the page ends on what stays yours and one way in', { skip }, async () => {
 });
 
 test('the comparison is a chart of marks against kinds of tool, each with the products it means, and a line opens its sentence', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     await bring(page, '.cmp', 100);
     const rows = page.locator('.cmp-row:not(.cmp-head)');
@@ -621,7 +622,7 @@ const sideways = (page) =>
 
 test('on a phone nothing is cut off at the edge and nothing scrolls sideways, closed or with everything open', { skip }, async () => {
   for (const width of [320, 390]) {
-    const { page, close } = await open('/', { width, height: 800 });
+    const { page, close } = await open('/?demo', { width, height: 800 });
     try {
       assert.deepEqual(await sideways(page), [], `at ${width}`);
       // Open what opens: a tool on the dial, a plug, a decision on the phone, one line of the chart, then the app itself with a team in it.
@@ -689,7 +690,7 @@ async function installFaults(page, os) {
 test('no page shouts, and only /install prints a command or links a download', { skip }, async () => {
   assert.deepEqual(shouts('Good company.\nIt works!\nPlain words.'), ['It works!'], 'the check does catch a shout');
   const DOWNLOADS = 'a[download], a[href$=".dmg"], a[href$=".exe"], a[href$=".msi"], a[href$=".zip"], a[href$=".AppImage"], a[href$=".deb"], a[href*="/releases"]';
-  for (const route of ['/', '/install', `/join#${CODE}`, '/join#nope']) {
+  for (const route of ['/', '/?demo', '/install', `/join#${CODE}`, '/join#nope']) {
     const { page, close } = await open(route);
     try {
       if (route.startsWith('/join#7')) await page.waitForSelector('#missing', { timeout: 6000 });
@@ -813,7 +814,7 @@ test('/join without a real code says so and offers the way back', { skip }, asyn
 test('the cards and the close stand on the page’s own hills: day in light, night in dark', { skip }, async () => {
   const grounds = {};
   for (const colorScheme of ['light', 'dark']) {
-    const { page, close } = await open('/', { colorScheme });
+    const { page, close } = await open('/?demo', { colorScheme });
     try {
       grounds[colorScheme] = await page.evaluate(() => [...document.querySelectorAll('.mw-card, .mw-closing')].map((el) => getComputedStyle(el).backgroundColor));
       assert.equal(await page.locator('.nv-night').count(), 0, 'nothing on the page is pinned to the night');
@@ -829,7 +830,7 @@ test('the cards and the close stand on the page’s own hills: day in light, nig
 
 test('nothing a visitor has to read is clipped or broken: the brain’s question on a phone, a line of the chart on a desktop', { skip }, async () => {
   for (const width of [390, 360, 320]) {
-    const { page, close } = await open('/', { width, height: 844 });
+    const { page, close } = await open('/?demo', { width, height: 844 });
     try {
       await page.waitForSelector('.mw-ask-box input');
       for (const q of ASKS) {
@@ -842,7 +843,7 @@ test('nothing a visitor has to read is clipped or broken: the brain’s question
     }
   }
   for (const width of [1280, 1440]) {
-    const { page, close } = await open('/', { width, height: 900 });
+    const { page, close } = await open('/?demo', { width, height: 900 });
     try {
       await page.waitForSelector('.cmp-toggle');
       const tall = await page.locator('.cmp-toggle').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height > 40).map((el) => el.textContent.trim()));
@@ -867,11 +868,11 @@ test('the page starts in its own mode and fetches one sky: the night’s in dark
     page.on('request', (r) => /\/brand\/sky-/.test(r.url()) && skies.push(r.url().split('/').pop()));
     // The mode is on the page before any stylesheet or script of ours has arrived.
     await page.route(/\/assets\//, (r) => r.abort());
-    await page.goto(`${site.origin}/`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${site.origin}/?demo`, { waitUntil: 'domcontentloaded' });
     assert.equal(await page.getAttribute('html', 'data-mode'), opts.colorScheme);
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), opts.colorScheme === 'dark' ? 'rgb(18, 18, 18)' : 'rgb(191, 225, 255)');
     await page.unroute(/\/assets\//);
-    await page.goto(`${site.origin}/`, { waitUntil: 'networkidle' });
+    await page.goto(`${site.origin}/?demo`, { waitUntil: 'networkidle' });
     assert.deepEqual([...new Set(skies)], [want], JSON.stringify(opts));
     await ctx.close();
   }
@@ -892,13 +893,13 @@ test('the sections under the talk arrive after it, and an address that names one
   }
 });
 
-test('the tab and the home screen show the n: every icon a page names is there', { skip }, async () => {
+test('the desktop landing uses the aperture and every page ships its icons', { skip }, async () => {
   for (const route of ['/', '/install', '/join']) {
     const html = await (await fetch(`${site.origin}${route}`)).text();
     const icons = [...html.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"/g)].map((m) => m[1]);
     assert.ok(icons.length >= 3, route);
     for (const href of icons) {
-      assert.match(href, /^\/brand\/nova-icon-/, `${route} names ${href}`);
+      assert.match(href, /^\/desktop\/(favicon\.svg|icon-(32|180)\.png)$/, `${route} names ${href}`);
       assert.equal((await fetch(`${site.origin}${href}`)).status, 200, href);
     }
   }
@@ -924,8 +925,8 @@ test('an address the old site had lands on the front page', { skip }, async () =
   const { page, close } = await open('/factory');
   try {
     assert.equal(new URL(page.url()).pathname, '/');
-    assert.match(await page.textContent('h1'), /I’m \.$/);
-    assert.equal(await page.getAttribute('h1 .hl-name', 'aria-label'), 'Nova');
+    assert.equal(await page.innerText('h1'), 'One workspace.\nEvery agent.');
+    assert.equal(await page.getAttribute('.lockup', 'aria-label'), 'Nova');
   } finally {
     await close();
   }
@@ -934,7 +935,7 @@ test('an address the old site had lands on the front page', { skip }, async () =
 
 test('with motion reduced the page rests: nothing loops and nothing turns by itself', { skip }, async () => {
   const top = (page) => page.getAttribute('.mw-dial-tile[aria-pressed="true"]', 'aria-label');
-  const { page, close } = await open('/');
+  const { page, close } = await open('/?demo');
   try {
     await bring(page, '#company', 20);
     const before = await top(page);
@@ -946,7 +947,7 @@ test('with motion reduced the page rests: nothing loops and nothing turns by its
     await close();
   }
   // With motion allowed the same dial does turn, so the check above can fail.
-  const moving = await open('/', { reducedMotion: 'no-preference' });
+  const moving = await open('/?demo', { reducedMotion: 'no-preference' });
   try {
     await bring(moving.page, '#company', 20);
     const before = await top(moving.page);
@@ -957,7 +958,7 @@ test('with motion reduced the page rests: nothing loops and nothing turns by its
 });
 
 test('the page has one mode: the switch in the footer turns the greeting’s nova too', { skip }, async () => {
-  const { page, problems, close } = await open('/', { colorScheme: 'dark' });
+  const { page, problems, close } = await open('/?demo', { colorScheme: 'dark' });
   try {
     const look = () => page.evaluate(() => ({ mode: document.documentElement.dataset.mode, nova: getComputedStyle(document.querySelector('.hl-name')).color }));
     assert.deepEqual(await look(), { mode: 'dark', nova: 'rgb(245, 245, 245)' }, 'by night nova is set in paper');
@@ -969,6 +970,29 @@ test('the page has one mode: the switch in the footer turns the greeting’s nov
     await page.waitForFunction(() => document.documentElement.dataset.mode === 'dark');
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.hl-name')).color === 'rgb(245, 245, 245)', null, { timeout: 3000 });
     assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('the desktop landing switches actual workspace captures and theme', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    assert.equal(await page.locator('.hero a[href="/install"]').count(), 1);
+    assert.equal(await page.locator('.hero a[href="#workspace"]').count(), 1);
+    const controls = page.locator('#workspace button');
+    assert.equal(await controls.count(), 3);
+    for (const button of await controls.all()) {
+      await button.click();
+      assert.equal(await button.getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('#workspace figure figcaption').innerText(), await button.innerText());
+    }
+    await page.getByRole('button', { name: 'Switch to dark' }).click();
+    assert.equal(await page.getAttribute('html', 'data-mode'), 'dark');
+    await page.locator('.hero a[href="#workspace"]').click();
+    assert.equal(new URL(page.url()).hash, '#workspace');
+    await page.locator('#workspace img').evaluate(img => img.decode());
+    assert.match(await page.locator('#workspace img').getAttribute('src'), /-dark.webp$/);
   } finally {
     await close();
   }
