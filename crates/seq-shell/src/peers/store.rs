@@ -66,6 +66,8 @@ impl PeerDb {
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=FULL;
              CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER NOT NULL, active INTEGER NOT NULL, record TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS jobs_active ON jobs(active) WHERE active=1;
              CREATE TABLE IF NOT EXISTS chats(chat_id TEXT PRIMARY KEY, role TEXT NOT NULL, saved TEXT NOT NULL,
                  meta TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS log(chat_id TEXT NOT NULL, seq INTEGER NOT NULL, entry TEXT NOT NULL,
@@ -77,6 +79,50 @@ impl PeerDb {
         conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA}"))
             .map_err(e)?;
         Ok(PeerDb { conn })
+    }
+
+    pub(super) fn active_jobs(&self) -> R<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM jobs WHERE active=1")
+            .map_err(e)?;
+        let rows = stmt.query_map([], |r| r.get(0)).map_err(e)?;
+        rows.collect::<Result<_, _>>().map_err(e)
+    }
+
+    pub(super) fn job<T: DeserializeOwned>(&self, id: &str) -> R<Option<T>> {
+        let row: Option<String> = self
+            .conn
+            .query_row("SELECT record FROM jobs WHERE id=?1", [id], |r| r.get(0))
+            .optional()
+            .map_err(e)?;
+        row.map(|s| crate::json_from_str(&s).map_err(|e| e.to_string()))
+            .transpose()
+    }
+
+    // A stale reader must never claim a job twice, even with two connections to peers.db.
+    pub(super) fn save_job(
+        &self,
+        id: &str,
+        version: u64,
+        active: bool,
+        record: &impl Serialize,
+    ) -> R<()> {
+        let json = crate::json_to_string(record).map_err(|e| e.to_string())?;
+        let sql = if version == 1 {
+            "INSERT OR IGNORE INTO jobs(id,version,active,record) VALUES(?1,?2,?3,?4)"
+        } else {
+            "UPDATE jobs SET version=?2,active=?3,record=?4 WHERE id=?1 AND version=?2-1"
+        };
+        if self
+            .conn
+            .execute(sql, params![id, version, active, json])
+            .map_err(e)?
+            != 1
+        {
+            return Err("Job already changed".into());
+        }
+        Ok(())
     }
 
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> R<Option<T>> {

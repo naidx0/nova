@@ -721,3 +721,361 @@ fn a_stale_copy_drops_over_the_channel_only_for_the_old_host() {
     );
     assert_eq!(state(&studio), Some(HostState::Active));
 }
+
+#[test]
+fn connect_job_is_picked_up_from_mail_with_a_resumable_receipt() {
+    use crate::peers::mailbox::MemPost;
+    use sequence_core::jobs::{Job, State};
+    let net = MemNetwork::new();
+    let post = MemPost::default();
+    let a = pc("sender", &net);
+    let b = pc("worker", &net);
+    circle(&[&a, &b]);
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        sequence_core::process::hide_console(&mut command);
+        let o = command
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&b.app)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{:?}", o.stderr);
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "README.md"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+
+    let now = now_ms();
+    for (p, other, url) in [(&a, &b, "https://a.example"), (&b, &a, "https://b.example")] {
+        p.peers
+            .with(|m| {
+                m.set_mailboxes(Box::new(post.client()));
+                m.set_mailbox(Some(url), now)?;
+                assert!(m.social.link_device(seq_peer::social::DeviceLink {
+                    key: other.key,
+                    name: "Linked".into(),
+                    since: now,
+                    host: false,
+                    kind: Default::default(),
+                    expires_at: None
+                }));
+                m.sync_links();
+                m.choose_device_folder(p.app.clone(), now)?;
+                for _ in 0..5 {
+                    m.pump(now)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    for _ in 0..20 {
+        for p in [&a, &b] {
+            p.peers.with(|m| m.pump(now)).unwrap();
+        }
+    }
+    assert_eq!(
+        a.peers
+            .with(|m| Ok(m.mail.addrs.get(&b.key).cloned()))
+            .unwrap()
+            .as_deref(),
+        Some("https://b.example")
+    );
+    net.cut(a.key, b.key);
+    let repo = b
+        .peers
+        .with(|m| Ok(m.capabilities(a.key, false).shared_repos[0].clone()))
+        .unwrap();
+    let job = Job {
+        repo,
+        revision: git(&["rev-parse", "HEAD"]),
+        idempotency_key: "pickup".into(),
+        expires_ms: now + 60000,
+    };
+    let id = a
+        .peers
+        .with(|m| {
+            let id = m.dispatch_job(b.key, job.clone())?;
+            assert_eq!(id, m.dispatch_job(b.key, job.clone())?);
+            let mut bad = job.clone();
+            bad.repo = "0".repeat(64);
+            assert!(m.dispatch_job(b.key, bad).is_err());
+            m.pump(now)?;
+            Ok(id)
+        })
+        .unwrap();
+    assert_eq!(post.kept("https://b.example", &b.key), 1);
+    let until = std::time::Instant::now() + WAIT;
+    loop {
+        b.peers.with(|m| m.pump(now_ms() + 100)).unwrap();
+        if b.peers
+            .with(
+                |m| Ok(m.job_events(&id, 0).unwrap_or_default().last() == Some(&State::Completed)),
+            )
+            .unwrap()
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    a.peers
+        .with(|m| {
+            for _ in 0..8 {
+                m.pump(now + 200)?;
+            }
+            assert_eq!(
+                m.job_events(&id, 2)?,
+                [State::Running, State::Verifying, State::Completed]
+            );
+            assert!(m.job_events(&id, 5)?.is_empty());
+            assert!(m.job_events(&id, 6).is_err());
+            assert!(!m.job_review(&id)?.what_passed.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        git(&["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        2
+    );
+    net.mend(a.key, b.key);
+    let h = start(&a);
+    start(&b);
+    let mut samples = [vec![], vec![]];
+    for n in 0..41 {
+        for i in [n % 2, 1 - n % 2] {
+            let after = i * 4;
+            let t = std::time::Instant::now();
+            let reply = h
+                .call(b.key, "job_events", json!({"id":id,"after":after}), WAIT)
+                .unwrap();
+            let elapsed = t.elapsed().as_micros();
+            let events = reply["events"].as_array().unwrap();
+            assert_eq!(events.len(), 5 - after);
+            assert_eq!(events.last().unwrap(), "completed");
+            if n > 0 {
+                samples[i].push((elapsed, crate::json_to_vec(&reply).unwrap().len()));
+            }
+        }
+    }
+    for (i, mut times) in samples.into_iter().enumerate() {
+        times.sort();
+        println!(
+            "reconnect cursor={} median={} us reply={} bytes",
+            4 * i,
+            (times[19].0 + times[20].0) / 2,
+            times[19].1
+        );
+    }
+}
+
+/// One job, two machines and arbitrary copies of every prefix sent. Exhaust to a fixed point.
+#[test]
+fn connect_job_exhaustive() {
+    use sequence_core::jobs::{History, State::*};
+    use std::collections::HashSet;
+    #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+    struct Model {
+        asleep: bool,
+        mail: u8,
+        worker: Option<History>,
+        claimed: bool,
+        effects: u8,
+        sender: History,
+        consumed: Vec<sequence_core::jobs::State>,
+    }
+    let mut start = Model::default();
+    start.sender.advance(Dispatched);
+    let mut seen = HashSet::from([start.clone()]);
+    let mut queue = VecDeque::from([start]);
+    let mut edges = 0;
+    let mut resumes = 0;
+    while let Some(m) = queue.pop_front() {
+        let mut edge = |n: Model| {
+            edges += 1;
+            assert!(n.effects <= 1);
+            if let Some(h) = &m.worker {
+                if h.state().terminal() {
+                    assert_eq!(n.worker, m.worker);
+                }
+            }
+            assert!(n.sender.events().starts_with(&m.consumed));
+            if m.sender.state().terminal() {
+                assert_eq!(m.sender, n.sender);
+            }
+            if let Some(h) = &n.worker {
+                // A successful reconnect from every reachable cursor reconstructs the exact journal.
+                resumes += 1;
+                let mut resumed = n.sender.clone();
+                resumed.merge(h);
+                let mut read = n.consumed.clone();
+                read.extend_from_slice(resumed.after(read.len()).unwrap());
+                assert_eq!(read, h.events());
+                assert!(resumed.after(read.len()).unwrap().is_empty());
+            }
+            if seen.insert(n.clone()) {
+                queue.push_back(n);
+            }
+        };
+        for packet in [1, 2] {
+            let mut n = m.clone();
+            n.mail |= packet;
+            edge(n);
+            let mut n = m.clone();
+            n.mail &= !packet;
+            edge(n);
+            if !m.asleep && m.mail & packet != 0 {
+                let mut n = m.clone();
+                let h = n.worker.get_or_insert_with(|| m.sender.clone());
+                if packet == 2 {
+                    h.advance(Cancelled);
+                }
+                edge(n);
+            }
+        }
+        let mut n = m.clone();
+        n.asleep = !m.asleep;
+        edge(n);
+        // Crash on either side of the effect. The durable claim survives,
+        // but the in-process permission to start Git is gone.
+        let mut n = m.clone();
+        n.claimed = false;
+        if let Some(h) = &mut n.worker {
+            h.recover();
+        }
+        edge(n);
+        for cursor in m.consumed.len()..=m.sender.events().len() {
+            let mut n = m.clone();
+            n.consumed
+                .extend_from_slice(&m.sender.events()[m.consumed.len()..cursor]);
+            edge(n);
+        }
+        if let Some(h) = &m.worker {
+            let mut prefix = History::default();
+            for &event in h.events().iter().skip(1) {
+                prefix.advance(event);
+                let mut n = m.clone();
+                n.sender.merge(&prefix);
+                edge(n);
+            }
+            if !m.asleep {
+                if m.claimed {
+                    let mut n = m.clone();
+                    n.effects += 1;
+                    n.claimed = false;
+                    edge(n);
+                }
+                for event in [Running, Verifying, Completed, Failed, Blocked, Cancelled] {
+                    if m.claimed && event == Verifying {
+                        continue;
+                    }
+                    let mut n = m.clone();
+                    if n.worker.as_mut().unwrap().advance(event) {
+                        n.claimed = event == Running;
+                    }
+                    edge(n);
+                }
+            }
+        }
+    }
+    assert!(seen
+        .iter()
+        .any(|m| m.sender.state() == Completed && m.consumed.len() == 5 && m.effects == 1));
+    assert!(seen
+        .iter()
+        .any(|m| m.sender.state() == Cancelled && m.effects == 0));
+    println!(
+        "connect fixed point: {} states, {edges} edges, {resumes} resumes",
+        seen.len()
+    );
+}
+
+#[test]
+fn connect_job_direct_cancel_expiry_and_review() {
+    use sequence_core::jobs::{Job, State};
+    let net = MemNetwork::new();
+    let a = pc("sender", &net);
+    let b = pc("worker", &net);
+    circle(&[&a, &b]);
+    b.peers
+        .with(|m| {
+            m.choose_device_folder(b.app.clone(), now_ms())?;
+            m.set_device_agents(vec![("fake".into(), "Fake".into(), "fake".into())]);
+            Ok(())
+        })
+        .unwrap();
+    let h = start(&a);
+    start(&b);
+    let card = h.call(b.key, "capabilities", json!({}), WAIT).unwrap();
+    assert_eq!(card["installed_clis"], json!(["fake"]));
+    assert_eq!(card["transport_rung"], "lan");
+    let api = api_of(&a);
+    let job = Job {
+        repo: card["shared_repos"][0].as_str().unwrap().into(),
+        revision: "0".repeat(40),
+        idempotency_key: "expired".into(),
+        expires_ms: 1,
+    };
+    let expired = api.dispatch_job(&b.key.to_hex(), job.clone()).unwrap();
+    let cancelled = api
+        .dispatch_job(
+            &b.key.to_hex(),
+            Job {
+                idempotency_key: "cancel".into(),
+                ..job
+            },
+        )
+        .unwrap();
+    api.cancel_job(&cancelled).unwrap();
+    for i in 0..15 {
+        for p in [&a, &b] {
+            p.peers.with(|m| m.pump(now_ms() + i * 16000)).unwrap();
+        }
+        if api.job_events(&expired, 2).unwrap() == [State::Blocked]
+            && api.job_events(&cancelled, 2).unwrap() == [State::Cancelled]
+        {
+            break;
+        }
+    }
+    assert_eq!(api.job_events(&cancelled, 2).unwrap(), [State::Cancelled]);
+    let review = h
+        .call(b.key, "job_review", json!({"id":expired}), WAIT)
+        .unwrap();
+    assert_eq!(review["needs_decision"], true);
+    assert_eq!(review, json!(api.job_review(&expired).unwrap()));
+    assert_eq!(
+        h.call(b.key, "job_events", json!({"id":expired,"after":2}), WAIT)
+            .unwrap(),
+        json!({"events":["blocked"],"cursor":3})
+    );
+
+    let target = b.key.to_hex();
+    let live = api.device_capabilities(&target).unwrap();
+    assert_eq!(live.installed_clis, ["fake"]);
+    net.cut(a.key, b.key);
+    let cached = api.device_capabilities(&target).unwrap();
+    assert_eq!(cached.shared_repos, live.shared_repos);
+    assert_eq!(cached.online_state, "offline");
+    assert_eq!(
+        api.env_call(&target, "capabilities", json!({})).unwrap(),
+        json!(cached)
+    );
+    assert_eq!(cached.transport_rung, seq_peer::env::TransportRung::Mailbox);
+}

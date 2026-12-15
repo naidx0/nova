@@ -301,6 +301,15 @@ impl crate::Api {
     /// Ask the person's computer `key` (its key, in hex) to answer `command` with `args` (docs/CORE-API.md "Your
     /// computers as one place"). It waits for the answer, so the app calls it off the window's thread.
     pub fn env_call(&self, key: &str, command: &str, args: Value) -> crate::R<Value> {
+        if command == "capabilities" {
+            let mut card = self.device_capabilities(key)?;
+            if matches!(args["client"].as_str(), Some("phone" | "web" | "tablet"))
+                && card.online_state == "online"
+            {
+                card.transport_rung = seq_peer::env::TransportRung::Relay;
+            }
+            return Ok(json!(card));
+        }
         let host = KeyId::from_hex(key).ok_or(NOT_A_COMPUTER)?;
         let env = (self.peers().ok())
             .and_then(|p| p.env().cloned())
@@ -327,6 +336,29 @@ impl Serve for Answering<'_> {
 
     fn call_from(&self, from: KeyId, method: &str, args: &Value) -> Result<Value, Refusal> {
         self.served.fetch_add(1, SeqCst);
+        if matches!(method, "capabilities" | "job_review" | "job_events") {
+            return self
+                .peers
+                .with_quiet(|m| {
+                    if method == "capabilities" {
+                        let thin =
+                            matches!(args["client"].as_str(), Some("phone" | "web" | "tablet"));
+                        return Ok(json!(m.capabilities(from, thin)));
+                    }
+                    let id = args["id"].as_str().ok_or("Missing job id")?;
+                    m.job_party(id, from)?;
+                    if method == "job_review" {
+                        return Ok(json!(m.job_review(id)?));
+                    }
+                    let after = args["after"]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or("Missing cursor")?;
+                    let events = m.job_events(id, after)?;
+                    Ok(json!({"events":events,"cursor":after+events.len()}))
+                })
+                .map_err(|e| Refusal::new("invalid", e));
+        }
         if let Some(done) = super::host::answer(self.peers, method, args) {
             return done;
         }

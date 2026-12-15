@@ -98,6 +98,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/homeapi.rs` | the Home and Factory back ends as JSON commands (`seqd home`), over the app store, the factory store and the spend |
 | `crates/core/src/inbox.rs` | durable inbox for handoffs between the agents of one chat |
 | `crates/core/src/ipc.rs` | local IPC between seqd mcp and the process that owns the harness (Unix socket, or TCP plus token on Windows) |
+| `crates/core/src/jobs.rs` | pinned worktree jobs, legal transitions, receipt cursors and the review summary |
 | `crates/core/src/legacy.rs` | the pre-rename names accepted for one grace release: old command names, JSON keys and scope prefixes mapped to their pilot forms |
 | `crates/core/src/lex.rs` | the shell reader: splits a command line into words and pipeline parts (POSIX and PowerShell) and names the program each part runs |
 | `crates/core/src/library.rs` | a Pilot's Library: the docs it wrote and the links it shared, newest first, a link to a listed doc once |

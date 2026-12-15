@@ -737,6 +737,31 @@ pub fn create_from(
     from_origin: bool,
     prefix: &str,
 ) -> Result<Worktree, String> {
+    create_inner(data, repo, thread_id, base, from_origin, prefix, false)
+}
+
+/// Only Git writes the remote checkout. Never follow a checked-in link to write workspace notes.
+pub fn prepare_remote(
+    data: &Path,
+    repo: &Path,
+    id: &str,
+    revision: &str,
+) -> Result<Worktree, String> {
+    if !subdir(repo)?.as_os_str().is_empty() || sha_of(repo, revision)? != revision {
+        return Err("Expected a repository root and full commit ID".into());
+    }
+    create_inner(data, repo, id, Some(revision), false, BRANCH_PREFIX, true)
+}
+
+fn create_inner(
+    data: &Path,
+    repo: &Path,
+    thread_id: &str,
+    base: Option<&str>,
+    from_origin: bool,
+    prefix: &str,
+    remote: bool,
+) -> Result<Worktree, String> {
     check_thread(thread_id)?;
     if !valid_prefix(prefix) {
         return Err(format!("{prefix} is not a branch prefix"));
@@ -759,6 +784,9 @@ pub fn create_from(
     let lock = repo_lock(&top);
     let _held = hold(&lock);
     if wt.path.exists() {
+        if remote {
+            return Err("Remote checkout already exists".into());
+        }
         return match checked(&wt) {
             Ok(()) => {
                 crate::workspace_md::created(&wt);
@@ -780,6 +808,9 @@ pub fn create_from(
     let path = wt.path.to_string_lossy().into_owned();
     let branch_ref = format!("refs/heads/{}", wt.branch);
     let reuse = ok(&top, &["show-ref", "--verify", "--quiet", &branch_ref])?;
+    if remote && (reuse || stale) {
+        return Err("Remote branch or registration already exists".into());
+    }
     let mut args = vec!["worktree", "add", "--quiet"];
     if stale {
         args.push("--force");
@@ -799,7 +830,9 @@ pub fn create_from(
         let _ = std::fs::remove_dir(&parent);
         return Err(format!("Could not make the worktree: {}", said(&out)));
     }
-    crate::workspace_md::created(&wt);
+    if !remote {
+        crate::workspace_md::created(&wt);
+    }
     Ok(wt)
 }
 
@@ -1882,4 +1915,89 @@ fn check_state(c: &serde_json::Value) -> &'static str {
     } else {
         "pending"
     }
+}
+
+/// One trusted build output. Capture immediately after a successful build for this revision and toolchain.
+#[derive(Debug)]
+pub struct WarmSeed {
+    source: PathBuf,
+    revision: String,
+    digest: [u8; 32],
+}
+
+fn artifact_digest(path: &Path) -> std::io::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    if !path.symlink_metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut hash = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
+    Ok(hash.finalize().into())
+}
+
+impl WarmSeed {
+    pub fn capture(source: &Path, revision: &str) -> Result<Self, String> {
+        let digest = artifact_digest(source).map_err(|e| e.to_string())?;
+        Ok(Self {
+            source: real(source)?,
+            revision: revision.into(),
+            digest,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn clone_into(&self, wt: &Worktree) -> bool {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let cache = wt.path.join(".nova-cache");
+        let dest = cache.join(self.source.file_name().unwrap());
+        let (Ok(src), Ok(dst)) = (
+            CString::new(self.source.as_os_str().as_bytes()),
+            CString::new(dest.as_os_str().as_bytes()),
+        ) else {
+            return false;
+        };
+        if std::fs::create_dir(&cache).is_err() {
+            return false;
+        }
+        // SAFETY: both strings stay alive and NUL-terminated. clonefile creates exclusively or fails.
+        if unsafe { libc::clonefile(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
+            if artifact_digest(&dest).ok() == Some(self.digest) {
+                return true;
+            }
+            let _ = std::fs::remove_file(dest);
+        }
+        let _ = std::fs::remove_dir(cache);
+        false
+    }
+}
+
+/// Opt in to seeding an ignored cache. A miss leaves the ordinary Git checkout usable.
+pub fn create_warm(
+    data: &Path,
+    repo: &Path,
+    thread_id: &str,
+    base: &str,
+    seed: &WarmSeed,
+) -> Result<(Worktree, bool), String> {
+    let wt = create(data, repo, thread_id, Some(base))?;
+    #[cfg(target_os = "macos")]
+    let hit = matches!(seed.revision.len(), 40 | 64)
+        && sha_of(&wt.path, "HEAD").ok().as_ref() == Some(&seed.revision)
+        && ok(&wt.path, &["check-ignore", "-q", ".nova-cache/"]).unwrap_or(false)
+        && uncommitted(&wt.path).is_ok_and(|v| v.is_empty())
+        && seed.clone_into(&wt);
+    #[cfg(not(target_os = "macos"))]
+    let hit = {
+        let _ = (&seed.source, &seed.revision, &seed.digest);
+        false
+    };
+    Ok((wt, hit))
+}
+
+/// Verify the actual checkout after a remote preparation, including a pre-existing branch.
+pub fn verify_revision(wt: &Worktree, revision: &str) -> bool {
+    refuse_links(&wt.data, &wt.path).is_ok()
+        && registration(wt).is_ok_and(|b| b == Some(Some(wt.branch.clone())))
+        && sha_of(&wt.path, "HEAD").is_ok_and(|head| head == revision)
+        && uncommitted(&wt.path).is_ok_and(|v| v.is_empty())
 }

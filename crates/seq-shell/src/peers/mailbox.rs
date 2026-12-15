@@ -426,6 +426,12 @@ impl Machine {
                             junk.push(item.id);
                             continue;
                         };
+                        if plain.starts_with(seq_peer::env::JobPacket::PREFIX) {
+                            if self.receive_job(item.from, &plain).is_ok() {
+                                self.mail.taken.push(item.id);
+                            }
+                            continue;
+                        }
                         let Ok(o) = SignedEnvelope::open(&plain) else {
                             junk.push(item.id);
                             continue;
