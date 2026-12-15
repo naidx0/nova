@@ -1059,6 +1059,21 @@ test('the desktop landing tells the story in a live workspace and switches theme
   }
 });
 
+test('the replay toolbar icons stay compact above the full-width altitude chart', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    for (const width of [1400, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      const { icons, chart } = await page.locator('.rig').evaluate(el => ({
+        icons: [...el.querySelectorAll('.window-bar svg')].map(icon => icon.getBoundingClientRect().width).filter(Boolean),
+        chart: el.querySelector('.telemetry svg').getBoundingClientRect().width,
+      }));
+      assert.ok(icons.length > 0 && icons.every(n => n < 28), icons.join(','));
+      assert.ok(chart > 100);
+    }
+  } finally { await close(); }
+});
+
 test('intro emphasis waits for the center of the viewport', { skip }, async () => {
   const { page, close } = await open('/', { reducedMotion: 'no-preference' });
   try {
@@ -1102,7 +1117,9 @@ test('Control opens a navigable overview and Pilot research reaches a coding thr
       await page.keyboard.press('Escape');
       assert.ok(await panel.isHidden());
     }
-    assert.equal(await page.locator('#workspace .jobs, #brief .pilot-face, #threads .jobs .pilot-face').count(), 0);
+    // The nested activity history identifies the Pilot, while the coding pane identifies Codex.
+    assert.equal(await page.locator('#workspace .jobs, #brief .coding .pilot-face, #threads .jobs .pilot-face').count(), 0);
+    assert.equal(await page.locator('#threads .trace-title .pilot-face').count(), 1);
     assert.match(await page.locator('#research').innerText(), /landing.md/);
     await page.locator('#research .thread-ticket').click();
     assert.equal(new URL(page.url()).hash, '#brief');
