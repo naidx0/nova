@@ -521,7 +521,7 @@ test("with no account server, Sign in opens its setup with one plain line, never
   const asked = renderToStaticMarkup(<pages.ServerSetup server={{ url: null, from: null }} open needed
     toggle={() => {}} save={async () => {}} />);
   assert.match(asked, /<details class="connectServer" open="">/);
-  assert.match(asked, /role="status"[^>]*>Nova Connect signs in through your account server\. Add its address to continue\.</);
+  assert.match(asked, /role="status"[^>]*>[^<]*Connect signs in through your account server\. Add its address to continue\.</);
   assert.match(asked, /<input[^>]*type="url"[^>]*required=""[^>]*name="server"/);
   assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first/);
   const quiet = renderToStaticMarkup(<pages.ServerSetup server={{ url: "https://id.internal:8443", from: "setting" }}

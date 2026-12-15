@@ -124,8 +124,9 @@
   --effort-medium: var(--mark-azure);
   --effort-high: var(--mark-ember);
   --effort-max: var(--mark-violet);
-  /* A 4px ordered-dither tile (Bayer, two dots in sixteen), used as a mask for grain. */
-  --dither: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 2h1v1H2z'/%3E%3C/svg%3E");
+  /* An ordered-dither tile (Bayer, two dots in sixteen) as a mask for grain: a 1px corner, twice, offset by half a
+     4px tile (.effortTrack .fill > i::after sets the size and offsets). */
+  --dither: conic-gradient(at 1px 1px, transparent 75%, black 0), conic-gradient(at 1px 1px, transparent 75%, black 0);
   /* The strip macOS keeps for its traffic lights above the rail (main.cjs trafficLightPosition centres them in it). */
   --mac-bar: 48px;
   color-scheme: light;
@@ -2780,6 +2781,7 @@ kbd {
   background: var(--bg);
   mask-image: var(--dither);
   mask-size: 4px 4px;
+  mask-position: 0 0, 2px 2px;
   opacity: var(--grain);
   transform: translateX(calc((100% - 2 * var(--edge)) * (1 - var(--at))));
   transition: transform var(--t-sheet) var(--settle), opacity var(--t-panel) var(--easeout);

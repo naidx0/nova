@@ -385,7 +385,8 @@ test("the effort slider glides on the compositor in its level's colour, under a 
   // The grain is the dither pattern punched in the surface's own ink, so it reads in either theme.
   assert.match(rule(".effortTrack .fill > i::after"), /\n\s*mask-image: var\(--dither\);/);
   assert.match(rule(".effortTrack .fill > i::after"), /\n\s*background: var\(--bg\);/);
-  assert.match(css, /\n  --dither: url\("data:image\/svg\+xml,[^"]+"\);/);
+  assert.match(css, /\n  --dither: conic-gradient\(at 1px 1px, transparent 75%, black 0\), conic-gradient\(at 1px 1px, transparent 75%, black 0\);/);
+  assert.match(rule(".effortTrack .fill > i::after"), /\n\s*mask-position: 0 0, 2px 2px;/);
 });
 
 test("the rail's usage is a solid bar per plan, filled on the compositor, never the footer's tiny waffle", () => {
