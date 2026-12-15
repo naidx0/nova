@@ -722,6 +722,8 @@ mod tests {
     #[test]
     fn an_agent_inspects_only_a_local_or_person_opened_preview_the_person_shares() {
         let link = Link::new();
+        // Changed contract: sharing starts off (fail closed); this test is about what a shared preview allows.
+        link.share(true);
         let events = Heard::default();
         let quick = Duration::from_millis(50);
         // Nothing open.
@@ -768,6 +770,8 @@ mod tests {
     #[test]
     fn the_hosts_answer_reaches_the_waiting_agent_and_stop_fails_it_closed() {
         let link = Arc::new(Link::new());
+        // Changed contract: sharing starts off (fail closed); this test is about what a shared preview allows.
+        link.share(true);
         link.set_state(
             Some("http://127.0.0.1:3000/".into()),
             "desktop".into(),
