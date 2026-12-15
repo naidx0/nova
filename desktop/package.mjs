@@ -5,6 +5,7 @@ import {
   renameSync,
   writeFileSync,
   existsSync,
+  readFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,9 +48,15 @@ renameSync(
 copy(bridge, join(bin, "seq-bridge" + suffix));
 copy(daemon, join(bin, "seqd" + suffix));
 mkdirSync(resources, { recursive: true });
-for (const f of ["main.cjs", "preload.cjs", "google.cjs", "preview.cjs", "icons", "dist", "node_modules/ws"])
+for (const f of ["main.cjs", "preload.cjs", "google.cjs", "preview.cjs", "updater.cjs", "icons", "dist", "node_modules/ws"])
   copy(join(src, f), join(resources, f));
 writeFileSync(
   join(resources, "package.json"),
-  JSON.stringify({ name: "nova", productName: "Nova", main: "main.cjs" }),
+  // The release version (Cargo.toml's workspace), which the in-app update compares against the releases feed.
+  JSON.stringify({
+    name: "nova",
+    productName: "Nova",
+    version: /^version\s*=\s*"([^"]+)"/m.exec(readFileSync(join(src, "..", "Cargo.toml"), "utf8"))[1],
+    main: "main.cjs",
+  }),
 );

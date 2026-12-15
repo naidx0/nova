@@ -130,11 +130,13 @@ function Slot({ host }: { host: HTMLElement }) {
 }
 // Tools, the Overview and a turn's changed files are not drawn at launch: they load after the first paint.
 const loadBench = () => import("./workbench");
+const UpdateSheet = lazy(() => import("./update_sheet").then((m) => ({ default: m.UpdateSheet })));
 const Workbench = lazy(() => loadBench().then((m) => ({ default: m.Workbench })));
 const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
 const Changed = lazy(() => loadBench().then((m) => ({ default: m.Changed })));
 const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads })));
 import { Quota, Footer, PlanBreakdown, windowsOf } from "./quota";
+import { UpdateRail, useUpdate } from "./update";
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
 let palette: Pick<typeof import("cmdk"), "Command"> | undefined;
@@ -1170,6 +1172,14 @@ function App() {
   // The listener is set up once; what it reads about the open screen comes through here.
   const now = useRef({ thread, threads: home.workbench.threads, speakers, go, travel });
   now.current = { thread, threads: home.workbench.threads, speakers, go, travel };
+  const updates = useUpdate(() => ({ thread, page }));
+  useEffect(() => {
+    // After an update the app opens again where it was: the thread, else the page.
+    window.nova.update?.("resume").then((s) => {
+      if (s?.thread) now.current.go("Thread", s.thread);
+      else if (s?.page) now.current.go(s.page);
+    }, () => {});
+  }, []);
   // A run that ends in a thread nobody is looking at says so, with a way straight to it.
   const finished = (id?: string) => {
     const { thread, threads, speakers, go } = now.current;
@@ -1839,7 +1849,7 @@ function App() {
         if (suggesting && !(e.target as Element).closest(".suggest, .composer textarea")) hush(text);
         if (
           popup &&
-          !["Settings", "Search", "Archive", "Rename", "Clone", "New local"].includes(popup) &&
+          !["Settings", "Search", "Archive", "Rename", "Clone", "New local", "Update"].includes(popup) &&
           !(e.target as Element).closest(".menu,[data-trigger],.usageDock")
         )
           menu("");
@@ -1907,6 +1917,8 @@ function App() {
           <Sliders />
         </button>
         <div className="grow" />
+        <UpdateRail offer={updates.offer} expanded={popup === "Update"}
+          open={() => menu(popup === "Update" ? "" : "Update")} />
         <div className="usageDock" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
           <Quota limits={limits} open={() => menu(popup === "Usage" ? "" : "Usage")} />
           {(peeking || popup === "Usage") && (
@@ -2717,6 +2729,12 @@ function App() {
           )}
         </>,
         hosts.center,
+      )}
+      {popup === "Update" && updates.offer && (
+        <Suspense fallback={null}>
+          <UpdateSheet offer={updates.offer} step={updates.step} install={updates.install} clear={updates.clear}
+            rows={link.rows} close={() => menu("")} openExternal={(url) => void window.nova.openExternal(url)} />
+        </Suspense>
       )}
       {["Archive", "Rename", "Clone", "New local"].includes(popup) && (
         <div className="mask" onMouseDown={(e) => {

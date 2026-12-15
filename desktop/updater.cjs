@@ -1,0 +1,146 @@
+// The in-app update, on the host's side. The engine checks the releases feed and downloads (crates/seq-shell/src/
+// update.rs: only a release whose nova.json a release key signed counts, and its archive is refused unless its size and
+// SHA-256 match that manifest). Here: the notes of every release since this one, rolled up; the swap of the verified
+// folder into the install once this app has quit; and the thread to reopen after it.
+
+/** A release version as three numbers, or null for anything else (a prerelease, a nightly, a typo). */
+function semver(tag) {
+  const m = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(String(tag ?? "").trim());
+  return m ? m.slice(1).map(Number) : null;
+}
+
+function compare(a, b) {
+  const x = semver(a),
+    y = semver(b);
+  if (!x || !y) throw Error("Not a release version: " + (x ? b : a));
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  return 0;
+}
+
+const NOTES_PER_RELEASE = 6;
+const plain = (s) =>
+  s
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+const cut = (s) => (s.length > 120 ? s.slice(0, 119).trimEnd() + "…" : s);
+
+/** A release's notes as short highlights: its bullets (a bold lead stands for its bullet), else its sentences. */
+function notes(text) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const bullets = lines.map((l) => /^\s*[-*]\s+(.*)$/.exec(l)?.[1]).filter(Boolean);
+  const items = bullets.length
+    ? bullets.map((b) => /^\*\*(.+?)\*\*/.exec(b)?.[1] ?? b.split(/(?<=[.!?])\s/)[0])
+    : plain(lines.filter((l) => !/^\s*#/.test(l)).join(" ")).split(/(?<=[.!?])\s+(?=[A-Z])/);
+  return items
+    .map((s) => cut(plain(s).replace(/[.:]$/, "")))
+    .filter(Boolean)
+    .slice(0, NOTES_PER_RELEASE);
+}
+
+/**
+ * The engine's check (`update_check`: verified releases, newest first) against the running version: every release a
+ * person skipped, newest first, each with its highlights. Null when nothing is newer or the feed was refused.
+ */
+function rollup(checked, current) {
+  if (!checked || checked.refused || !semver(current) || !Array.isArray(checked.releases)) return null;
+  const newer = checked.releases
+    .filter((r) => semver(r?.version) && compare(r.version, current) > 0)
+    .sort((a, b) => compare(b.version, a.version));
+  if (!newer.length) return null;
+  const latest = newer[0].version.replace(/^v/, "");
+  return {
+    current: current.replace(/^v/, ""),
+    latest,
+    url: "https://github.com/naidx0/nova/releases/tag/v" + latest,
+    releases: newer.map((r) => ({ version: r.version.replace(/^v/, ""), notes: notes(r.notes) })),
+    release: newer[0],
+  };
+}
+
+/** What a whole Nova holds once unpacked, as the installers check it. */
+const WHOLE = {
+  win32: ["sequence.exe", "seqd.exe", "seq-bridge.exe", "resources/app/main.cjs"],
+  darwin: ["Nova.app/Contents/MacOS/sequence", "Nova.app/Contents/MacOS/seq-bridge", "Nova.app/Contents/Resources/app/main.cjs"],
+};
+
+/** The parts of a whole Nova missing under `root`, as `exists` sees them; every part on a system Nova cannot update. */
+function missing(platform, root, exists) {
+  const want = WHOLE[platform];
+  if (!want) return ["a build for this system"];
+  return want.filter((p) => !exists(root + "/" + p));
+}
+
+/** Where the running app lives: the folder of sequence.exe, or the Nova.app bundle around the executable. */
+function installRoot(platform, execPath) {
+  const parts = execPath.split(/[\\/]/);
+  if (platform === "win32") return parts.slice(0, -1).join("\\");
+  if (platform === "darwin") {
+    const at = parts.findLastIndex((p) => p.endsWith(".app"));
+    if (at < 0) throw Error("Nova is not running from an app bundle");
+    return parts.slice(0, at + 1).join("/");
+  }
+  throw Error("Nova does not update itself on this system yet");
+}
+
+/** The detached step that swaps the verified Nova in once this one has quit, then opens it again. */
+function swap(platform, { pid, staged, root }) {
+  if (platform === "win32") {
+    const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+    // Waits for this app and its engine pair to leave the install folder, as install.ps1 does, then copies over it.
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      `$root = [IO.Path]::GetFullPath(${q(root)})`,
+      `Wait-Process -Id ${Number(pid)} -Timeout 30 -ErrorAction SilentlyContinue`,
+      "for ($i = 0; $i -lt 60; $i++) {",
+      "  $left = Get-Process sequence, seqd, seq-bridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) }",
+      "  if (-not $left) { break }",
+      "  Start-Sleep -Milliseconds 500",
+      "}",
+      `try { Get-ChildItem -LiteralPath ${q(staged)} -Force | Copy-Item -Destination $root -Recurse -Force }`,
+      "finally { Start-Process -FilePath (Join-Path $root 'sequence.exe') }",
+    ].join("\n");
+    return {
+      command: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", script],
+    };
+  }
+  if (platform === "darwin") {
+    // Paths go in as arguments, never into the script's text. The old bundle comes back if the new one cannot move in.
+    const script =
+      'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; ' +
+      'rm -rf "$3.old" && mv "$3" "$3.old" && { mv "$2/Nova.app" "$3" || mv "$3.old" "$3"; }; rm -rf "$3.old"; open "$3"';
+    return { command: "/bin/sh", args: ["-c", script, "nova-update", String(Number(pid)), staged, root] };
+  }
+  throw Error("Nova does not update itself on this system yet");
+}
+
+/** What the app reopens after an update: the thread and page that were open, and nothing else. */
+function resumeState(value) {
+  const thread = typeof value?.thread === "string" && /^\d{1,19}$/.test(value.thread) ? value.thread : undefined;
+  const page = typeof value?.page === "string" && /^[A-Za-z ]{1,32}$/.test(value.page) ? value.page : undefined;
+  return thread || page ? { thread, page } : null;
+}
+
+/**
+ * Update this computer to `found`: the engine downloads and verifies it, the unpacked folder must be a whole Nova, and
+ * only then is the open thread saved, the swap started and the app quit. Any failure before the swap leaves the running
+ * install as it was. Every effect is handed in, so tests run it with fakes.
+ */
+async function install({ found, resume, platform, packaged, pid, execPath, request, exists, saveResume, launch, quit }) {
+  if (!found?.release) throw Error("Nova is up to date");
+  const staged = await request("update_download", { release: found.release });
+  if (typeof staged !== "string" || !staged) throw Error("The download did not finish; nothing was installed");
+  if (missing(platform, staged, exists).length) throw Error("The download is not a whole Nova; nothing was installed");
+  if (!packaged)
+    throw Error("Downloaded and verified. A source run does not replace itself: install the app to update in place.");
+  const plan = swap(platform, { pid, staged, root: installRoot(platform, execPath) });
+  const state = resumeState(resume);
+  if (state) saveResume(state);
+  launch(plan);
+  quit();
+  return { version: found.latest };
+}
+
+module.exports = { semver, compare, notes, rollup, missing, installRoot, swap, resumeState, install };

@@ -312,6 +312,8 @@ export function makeWorld(run, o, script) {
     SEQUENCE_DEBUG_PROFILE: world, SEQUENCE_DATA: path.join(world, "data"),
     SEQUENCE_SCRIPT: path.join(evidence, "script.txt"), SEQUENCE_SCRIPT_OUT: path.join(evidence, "shots"),
     NOVA_CRASH_DIR: path.join(evidence, "crash"),
+    // The desktop host never reads the releases feed in a run (desktop/main.cjs).
+    NOVA_DISABLE_UPDATE_CHECK: "1",
     FAKE_SHOT: "1",
     // The fake ACP agent offers its models in `session/new`, as an ACP agent does: the picker lists them once asked.
     FAKE_ACP_MODELS: "1",
