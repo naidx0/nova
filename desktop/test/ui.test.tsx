@@ -659,11 +659,15 @@ test("the shimmer is one soft band of neutral ink gliding through the words over
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    -webkit-text-fill-color: transparent;\n    background: linear-gradient\(110deg, var\(--t2\) 30%, var\(--t1\) 50%, var\(--t2\) 70%\) 0 0 \/ 300% 100%;\n    background-clip: text;/);
   assert.doesNotMatch(css, /\.glint|data-text/, "no copies of the words");
   assert.doesNotMatch(css, /\[data-motion="full"\] \.shimmer/, "low power keeps the band moving");
+  // Changed expectation: the sweep ran as a script animation, which `animation: none` (the perf probe's control) cannot
+  // stop. It is a CSS animation: left to right, linear at full motion, on the shared 20 fps grid in low power (48 steps
+  // over 2.4s), and absent under reduced motion.
   const source = readFileSync(new URL("../src/icons.tsx", import.meta.url), "utf8");
-  const effect = source.slice(source.indexOf("export function Shimmer"), source.indexOf("return (", source.indexOf("export function Shimmer")));
-  assert.match(effect, /loop\(\[\{ target: [^,]+, keyframes: \[\{ backgroundPosition: "100% 0" \}, \{ backgroundPosition: "0% 0" \}\]/,
-    "the band crosses left to right on the shared loop (low power steps it, reduced motion holds it)");
-  assert.doesNotMatch(effect, /steps\(|hold|offsetWidth|translate/, "no stepped or held sweep, and no measuring");
+  const shimmerSrc = source.slice(source.indexOf("export function Shimmer"), source.indexOf("\n}\n", source.indexOf("export function Shimmer")));
+  assert.doesNotMatch(shimmerSrc, /useEffect|animate|loop\(/, "no script animation");
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{[^}]*\n    animation: sweep var\(--sweep\) linear infinite;/);
+  assert.match(css, /@keyframes sweep \{\n  from \{\n    background-position: 100% 0;\n  \}\n  to \{\n    background-position: 0% 0;/);
+  assert.match(css, /\n  :root\[data-motion="low"\] \.shimmer \{\n    animation-timing-function: steps\(48\);/);
   const band = css.slice(css.indexOf("/* The one line happening now shimmers"), css.indexOf(".paint0 {"));
   assert.doesNotMatch(band, /--sky|--plan|--avatar|#[0-9a-f]{3,6}\b|hsl|oklch/i, "no hue in the band");
 });

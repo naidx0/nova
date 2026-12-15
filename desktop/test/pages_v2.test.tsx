@@ -273,13 +273,16 @@ test("Limits shows only the providers that report a limit, and one line when non
     { provider: "grok", account_id: "c", windows: [], state: { state: "unknown" } },
     { provider: "devin", account_id: "d" },
     { provider: "codex", account_id: "e", windows: [{ ...weekly, used_pct: 12 }] },
-    // A window that reset since the last reading still reported one: its card waits for the next reading.
-    { provider: "gemini", account_id: "f", windows: [{ ...weekly, resets_at: now - 1000 }] },
+    // Changed expectation: a window that reset since the last reading comes from the engine as no windows and
+    // state.why "lapsed" (seq-shell accounts.rs), not as an expired window. It reported one, so its card stays.
+    { provider: "gemini", account_id: "f", windows: [], state: { state: "unknown", why: "lapsed" } },
+    // Never read, or a probe that found no plan limits: no card.
+    { provider: "kiro", account_id: "g", windows: [], state: { state: "unknown", why: "never_read" } },
   ]} />);
   assert.equal(html.match(/class="limitCard"/g)?.length, 3);
   assert.match(html, /Claude[^]*Codex[^]*Gemini/);
   assert.match(html, /Reset since the last reading/);
-  assert.doesNotMatch(html, /Antigravity|Grok|Devin|did not report|reports no plan limits/);
+  assert.doesNotMatch(html, /Antigravity|Grok|Devin|Kiro|did not report|reports no plan limits/);
   // When no provider reports a limit, one line says so, with Add account.
   const quiet = renderToStaticMarkup(<pages.Limits limits={[
     { provider: "antigravity", account_id: "b", windows: [], state: { state: "unknown" } },
@@ -297,13 +300,20 @@ test("Continuity lives in Settings, beside the providers, and no longer under Us
   assert.match(src, /\{tab === "Providers" && \(\n\s*<ContinuityView prefs=\{prefs\}/, "Settings > Providers does");
 });
 
-test("an artifact always previews as something: whole pages, no browser margin, never a blank frame", () => {
+test("an artifact always previews as something: whole pages, 24px of room each side, never a blank frame", () => {
+  // Changed expectation: the frame zeroed the body's margin, which also overrode the pane's 24px of room (preview.cjs)
+  // and left an HTML page opened from Artifacts against the pane's divider. The frame now gives the body that room
+  // itself; a page's own CSS still wins, it comes later.
   const fragment = pages.previewOf({ language: "html" }, "<h1>Hi</h1>");
   assert.ok("html" in fragment);
   assert.match(fragment.html, /^<!doctype html><html><head><meta charset="utf-8">/);
-  assert.match(fragment.html, /<style>html,body\{margin:0\}<\/style><\/head><body><h1>Hi<\/h1>/);
+  assert.match(fragment.html, /<style>html\{margin:0\}body\{margin:16px 24px\}<\/style><\/head><body><h1>Hi<\/h1>/);
+  assert.doesNotMatch(fragment.html, /body\{margin:0\}|html,body/, "nothing zeroes the body's room");
   const page = pages.framedHtml('<html><head><title>Site</title></head><body><p>x</p></body></html>');
-  assert.match(page, /<head><style>html,body\{margin:0\}<\/style><title>Site/);
+  assert.match(page, /<head><style>html\{margin:0\}body\{margin:16px 24px\}<\/style><title>Site/);
+  // A picture's stage fills the frame edge to edge: its own rule, later, takes the room back.
+  const stage = pages.previewOf({ kind: "code", language: "svg", title: "Logo" }, '<svg viewBox="0 0 1 1"></svg>');
+  assert.ok("html" in stage && stage.html.indexOf("body{margin:0}") > stage.html.indexOf("body{margin:16px 24px}"));
   const spa = pages.framedHtml('<!doctype html><html><head></head><body><div id="root"></div><script type="module" src="/assets/index.js"></script></body></html>');
   assert.match(spa, /builds itself from its project/);
   assert.match(spa, /\/assets\/index\.js/);
