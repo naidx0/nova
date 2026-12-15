@@ -4942,7 +4942,7 @@ checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
 
 [[package]]
 name = "seq-accounts"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -4960,7 +4960,7 @@ dependencies = [
 
 [[package]]
 name = "seq-bridge"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "async-channel",
  "dirs",
@@ -4986,7 +4986,7 @@ dependencies = [
 
 [[package]]
 name = "seq-clis"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "fs2",
  "jiff",
@@ -5003,7 +5003,7 @@ dependencies = [
 
 [[package]]
 name = "seq-corpus-net"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "seq-peer",
  "sequence-core",
@@ -5013,11 +5013,11 @@ dependencies = [
 
 [[package]]
 name = "seq-guards"
-version = "0.2.3"
+version = "0.3.0"
 
 [[package]]
 name = "seq-http-bridge"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "reqwest",
@@ -5031,7 +5031,7 @@ dependencies = [
 
 [[package]]
 name = "seq-id"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "rusqlite",
@@ -5041,7 +5041,7 @@ dependencies = [
 
 [[package]]
 name = "seq-idd"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "ring",
@@ -5055,7 +5055,7 @@ dependencies = [
 
 [[package]]
 name = "seq-mcp"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -5076,7 +5076,7 @@ dependencies = [
 
 [[package]]
 name = "seq-peer"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -5105,7 +5105,7 @@ dependencies = [
 
 [[package]]
 name = "seq-providers"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -5133,7 +5133,7 @@ dependencies = [
 
 [[package]]
 name = "seq-relay"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "ed25519-dalek",
  "futures-util",
@@ -5151,7 +5151,7 @@ dependencies = [
 
 [[package]]
 name = "seq-shell"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -5204,7 +5204,7 @@ dependencies = [
 
 [[package]]
 name = "seq-sync"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "seq-peer",
@@ -5215,7 +5215,7 @@ dependencies = [
 
 [[package]]
 name = "seq-usage"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "jiff",
  "notify",
@@ -5227,7 +5227,7 @@ dependencies = [
 
 [[package]]
 name = "seq-vault"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "dbus",
  "dbus-secret-service",
@@ -5237,7 +5237,7 @@ dependencies = [
 
 [[package]]
 name = "sequence-core"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "ed25519-dalek",
@@ -5258,7 +5258,7 @@ dependencies = [
 
 [[package]]
 name = "sequence-daemon"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "futures",
