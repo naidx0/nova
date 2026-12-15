@@ -4,13 +4,14 @@ import { useScene } from './motion';
 import { Kite } from './Kite';
 
 const investigation = [
-  ['chat', 'Chat', ChatCircle, 'Astra plots the flight in chat. The drone follows the moving pad, then stops descending. At 40 cm, it’s still earning points.'],
-  ['pilot', 'Pilot', Robot, 'You ask Atlas, the team’s flight-testing Pilot, to replay 100 approaches. Flight 42 fails every time.'],
-  ['team', 'Team', UsersThree, 'In #flight-lab, Maya reviews the replay with Atlas. She asks for two checks at touchdown, contact with the pad and a descent slower than 0.2 m/s.'],
+  ['chat', 'Chat', ChatCircle, 'Astra plots the approach in chat. Kite stalls 40 cm above the pad. You ask Atlas, your flight-testing Pilot, to research why.'],
+  ['pilot', 'Pilot', Robot, 'Atlas compares 100 flight logs with the reward code. On flight 42, a long hover earns more points than a quick landing.'],
+  ['team', 'Team', UsersThree, 'Atlas shares the replay in #flight-lab. Maya sets the rule for the next run. The landing gear must touch the pad at less than 0.2 m/s.'],
 ] as const;
 const results = [
   ['changes', 'Changes', GitDiff, 'Review the patch beside the original conversation. The reward now checks for contact and limits vertical speed. A test catches hovering.'],
-  ['thread', 'Results', ChartLine, 'After 2,400 training episodes, Kite lands on 94 of 100 test flights. Six misses go back to Atlas for review.'],
+  ['thread', 'Results', ChartLine, 'After 2,400 training episodes, Kite lands on 94 of 100 test flights. The chart appears beside the code that produced it.'],
+  ['report', 'Report', UsersThree, 'Atlas posts the evidence in #flight-lab. Flight 42 touched down at 0.16 m/s. Maya asks to keep the six misses for the next round.'],
 ] as const;
 
 function Workspace({ mode, review = false }: { mode: string; review?: boolean }) {
@@ -20,8 +21,8 @@ function Workspace({ mode, review = false }: { mode: string; review?: boolean })
   return (
     <section id={review ? 'patch' : 'workspace'} className="chapter studio">
       <div className="narration">
-        <span>{review ? <Code /> : <UsersThree />}{review ? '05 / Code review' : '02 / Kite Robotics'}</span>
-        <h2>{review ? 'From hovering to touchdown.' : 'Bring your Pilot into the team chat.'}</h2>
+        <span>{review ? <Code /> : <UsersThree />}{review ? '06 / Evidence' : '02 / Kite Robotics'}</span>
+        <h2>{review ? 'Show Maya what changed.' : 'Ask a Pilot to investigate.'}</h2>
         <div role="group" aria-label={review ? 'Patch and results' : 'Workspace view'} className="selector">
           {views.map(([key, label, Symbol], index) => (
             <button key={key} type="button" aria-pressed={index === view} onClick={() => select(index)}>
@@ -39,6 +40,38 @@ function Workspace({ mode, review = false }: { mode: string; review?: boolean })
   );
 }
 
+const jobs = ['Replay flight 42', 'Patch the reward', 'Verify 100 flights'];
+const states = [
+  ['Replaying', 'Queued', 'Queued'],
+  ['Reproduced', 'Investigating', 'Queued'],
+  ['Trace saved', 'Reviewing code', 'Waiting for patch'],
+];
+
+function Threads({ mode }: { mode: string }) {
+  const { ref, step } = useScene<HTMLElement>(states.length, [1300, 1700, 3200]);
+  return (
+    <section className="chapter studio reverse" id="threads">
+      <div className="narration">
+        <span><GitBranch />03 / Pilot threads</span>
+        <h2>From a team decision to three threads.</h2>
+        <p>Ask Atlas to use Maya’s rule from #flight-lab. It opens a thread for each job. Follow the replay, inspect the patch and see which checks are waiting on code.</p>
+        <ol className="jobs">
+          {jobs.map((job, i) => (
+            <li key={job} data-done={i === 0 && step > 0} data-active={i === Math.min(1, step)}>
+              {i === 0 && step > 0 ? <Check /> : <GitBranch />}
+              <b>{job}</b>
+              <small>{states[step][i]}</small>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <figure ref={ref}>
+        <img width="1130" height="900" src={`/desktop/monitor-${mode}.webp`} alt="Atlas reports the replay, reward patch and verification threads in Nova." />
+      </figure>
+    </section>
+  );
+}
+
 const evidence = [
   ['Flight 42', 'Atlas records a hover at 40 cm.'],
   ['src/flight/reward.ts', 'Brain links the finding to the reward code.'],
@@ -51,9 +84,9 @@ function Brain() {
   return (
     <section id="brain-v2" className="chapter reverse">
       <div className="narration">
-        <span><BrainIcon />03 / Brain</span>
+        <span><BrainIcon />04 / Brain</span>
         <h2>Pick up where Atlas left off.</h2>
-        <p>You open a new session the next morning. Brain brings back the failed flight, the file Atlas traced it to and Maya’s rule. If that file has changed, Nova flags the old finding for review.</p>
+        <p>The next morning, a new session opens with the failed flight, the file Atlas traced it to and Maya’s rule. Brain links each finding to the code so it can flag anything that needs another look.</p>
         <Benchmark name="brain" />
       </div>
       <div className="memory drafting" ref={ref}>
@@ -76,7 +109,7 @@ function Parallax() {
   return (
     <section id="parallax" className="chapter">
       <div className="narration">
-        <span><GitBranch />04 / Parallax</span>
+        <span><GitBranch />05 / Parallax</span>
         <h2>Which change taught Kite to hover?</h2>
         <p>Parallax replays flight 42 against groups of code changes. The failure follows the reward calculation, even when the wind and pad speed stay the same.</p>
         <Benchmark name="parallax" />
@@ -111,9 +144,9 @@ function Connect() {
   return (
     <section id="connect" className="chapter reverse">
       <div className="narration">
-        <span><DesktopTower />06 / Nova Connect</span>
+        <span><DesktopTower />07 / Nova Connect</span>
         <h2>Take the lab with you.</h2>
-        <p>From your laptop, send the full test suite to a paired workstation. Close the lid. When you reconnect, the results are waiting in the same workspace.</p>
+        <p>Send the final build checks to your paired workstation and close your laptop. Reconnect later to see the result in the same workspace.</p>
         <Benchmark name="worktree" />
       </div>
       <div ref={ref} className="network drafting" data-step={step}>
@@ -152,9 +185,9 @@ function Phone() {
   return (
     <section id="notify" className="chapter">
       <div className="narration">
-        <span><Bell />07 / Mobile concept</span>
+        <span><Bell />08 / Mobile concept</span>
         <h2>Approve the build on the way home.</h2>
-        <p>The last check finishes on your way home. Tap the notification to review the results and approve the simulator build for Maya.</p>
+        <p>The check passes as you leave the lab. Tap the notification to see the results and approve the simulator build for Maya.</p>
       </div>
       <div className="phone-stage">
         <div ref={ref} className="phone" data-playing={playing} data-step={step} data-open={step > 0}>
@@ -186,10 +219,11 @@ export function Walkthrough({ mode }: { mode: string }) {
     <>
       <div className="systems" id="project">
         <h2>Trust Nova to tackle your hardest challenges.</h2>
+        <p>Follow a simulated project from the first prompt to a team build.</p>
       </div>
       <section className="chapter briefing" id="brief">
         <div className="narration">
-          <span><Drone />01 / Project Kite / Simulated case study</span>
+          <span><Drone />01 / Project Kite / Simulation</span>
           <h2>Teach a drone to land on a moving pad.</h2>
           <p>You ask GPT‑6.3 Astra to build a simulator in Nova and train a neural network with reinforcement learning. The first model learns a shortcut.</p>
           <p>It scores points without ever landing.</p>
@@ -197,6 +231,7 @@ export function Walkthrough({ mode }: { mode: string }) {
         <Kite />
       </section>
       <Workspace mode={mode} />
+      <Threads mode={mode} />
       <Brain />
       <Parallax />
       <Workspace mode={mode} review />

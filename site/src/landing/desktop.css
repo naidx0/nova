@@ -130,7 +130,7 @@
 .desktop .selector { margin-top: 28px; gap: 6px; }
 .desktop .selector button { height: 40px; padding-inline: clamp(8px, 1vw, 16px); gap: 6px; color: var(--text2); }
 .desktop .selector button:is(:hover,[aria-pressed="true"]) { background: var(--border); color: var(--text); border-color: var(--text3); }
-.desktop .studio .narration p { min-height: 7.6em; }
+.desktop .studio:not(.reverse) .narration p { min-height: 7.6em; }
 .desktop .studio figure {
   overflow: hidden;
   position: relative;
@@ -236,7 +236,8 @@
 .desktop .closing a { width: fit-content; margin: 36px auto 0; }
 @media (prefers-reduced-motion: no-preference) {
   .desktop .action, .desktop button { transition: background-color 160ms, color 160ms; }
-  .desktop .phone { transition: transform 450ms var(--ease); }
+  .desktop[data-moving="true"] .phone { transition: transform 400ms var(--ease); }
+  .desktop[data-moving="true"] .phone .alert { transition: transform 280ms var(--ease), border-color 200ms; }
   .desktop[data-moving="true"] .studio figure img { animation: arrive 320ms var(--ease); }
   .desktop[data-moving="true"] .trace { stroke-dasharray: 1; animation: plot 1550ms linear; }
   @keyframes plot { from { stroke-dashoffset: 1; } }
@@ -264,7 +265,7 @@
   .desktop .narration { max-width: 540px; }
   .desktop .studio figure { margin-right: 0; padding-inline: 2%; }
   .desktop .studio figure img { width: 100%; mask-image: none; }
-  .desktop .studio .narration p { min-height: 6em; }
+  .desktop .studio:not(.reverse) .narration p { min-height: 6em; }
   .desktop .rig, .desktop .drafting, .desktop .phone-stage { width: min(100%, 580px); justify-self: center; }
 }
 @media (max-width: 540px) {
@@ -438,7 +439,7 @@
 .desktop .phone .alert {
   background: color-mix(in srgb, var(--ink) 76%, transparent);
   box-shadow: 0 16px 48px color-mix(in srgb, var(--ink) 30%, transparent);
-  transition: transform 280ms var(--ease), border-color 200ms;
+
 }
 .desktop .phone .alert:not(:disabled):is(:hover,:focus-visible),
 .desktop .phone[data-step="1"] .alert { transform: translateZ(60px) scale(1.03); border-color: var(--sky); }
@@ -448,5 +449,22 @@
 @media (max-width: 400px) {
   .desktop .selector button { padding-inline: 7px; font-size: 13px; }
   .desktop .narration > span { gap: 6px; font-size: 11px; }
-  .desktop .studio .narration p { min-height: 8em; }
+  .desktop .studio:not(.reverse) .narration p { min-height: 8em; }
+  .desktop #patch .selector button { font-size: 12px; gap: 4px; padding-inline: 5px; }
+}
+.jobs { margin-top: 28px; list-style: none; padding: 0; }
+.jobs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  border-top: 1px solid var(--border);
+}
+.jobs b { font-weight: 500; }
+.jobs small { color: var(--text2); margin-left: auto; }
+.jobs [data-active="true"] :is(svg, small) { color: var(--link); }
+.jobs [data-done="true"] :is(svg, small) { color: var(--ok); }
+@media (min-width: 901px) {
+  .desktop .studio.reverse figure { margin: 0 0 0 calc(-1 * var(--edge)); padding-inline: 0 5%; }
+  .desktop .studio.reverse img { margin-left: -2%; mask-image: linear-gradient(-90deg, transparent, black 8%); }
 }

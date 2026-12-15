@@ -1012,6 +1012,11 @@ test('the desktop landing switches actual workspace captures and theme', { skip 
       assert.equal(await button.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('#workspace figure figcaption').innerText(), await button.innerText());
     }
+    assert.deepEqual(await page.locator('#threads li b').allTextContents(), ['Replay flight 42', 'Patch the reward', 'Verify 100 flights']);
+    await page.locator('#threads img').evaluate(img => img.decode());
+    await page.getByRole('button', { name: 'Report' }).click();
+    await page.locator('#patch img').evaluate(img => img.decode());
+    assert.match(await page.locator('#patch img').getAttribute('src'), /report-light.webp$/);
     await page.getByRole('button', { name: 'Switch to dark' }).click();
     assert.equal(await page.getAttribute('html', 'data-mode'), 'dark');
     await page.locator('.hero a[href="#project"]').click();
