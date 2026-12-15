@@ -54,6 +54,9 @@ pub struct V2ThreadRow {
     pub started_at_ms: Option<i64>,
     pub machine_name: String,
     pub machine_transport: String,
+    /// The agent the thread runs on now (`Store::thread_side`), for the row's provider mark.
+    #[serde(default)]
+    pub agent: String,
     pub branch: String,
     pub diff_add: u32,
     pub diff_del: u32,
@@ -188,6 +191,9 @@ pub struct V2ThreadDetail {
     pub step: Option<V2StepClock>,
     /// A turn a plan limit stopped: the card over the composer. `None` when no limit holds the thread.
     pub limit: Option<limits::V2LimitHold>,
+    /// The agent, model and effort the thread runs on now (`Store::thread_side`): what its composer shows until the
+    /// person picks another.
+    pub seat: sequence_core::context_handoff::Side,
 }
 
 /// One plan limit under the chat box: how much of an account's tightest current window is used, in thousandths
@@ -765,6 +771,14 @@ fn build_thread_detail(
     let working = ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);
     let turn_started_at_ms = working.then(|| turn_started_at(s, tid)).flatten();
     let step = if working { open_step(s, tid) } else { None };
+    let seat =
+        s.thread_side(tid)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| sequence_core::context_handoff::Side {
+                agent: thread.agent.clone(),
+                ..Default::default()
+            });
 
     Ok(V2ThreadDetail {
         thread_id: tid.to_string(),
@@ -776,10 +790,11 @@ fn build_thread_detail(
         context_max,
         usage_label,
         usage_pct,
-        limits: limit_bars(plan_limits, &thread.agent),
+        limits: limit_bars(plan_limits, &seat.agent),
         turn_started_at_ms,
         step,
         limit: limits::thread_hold(s, &thread, now),
+        seat,
     })
 }
 
@@ -1047,8 +1062,18 @@ impl Api {
             .filter(|t| t.parent_id.is_some())
             .map(|t| t.id)
             .collect();
-        let (started, side_devices) = self
+        let top_ids: Vec<i64> = snap
+            .threads
+            .iter()
+            .filter(|t| coding_row(t))
+            .map(|t| t.id)
+            .collect();
+        let (started, side_devices, agents) = self
             .reads(move |s| {
+                let agents: HashMap<i64, String> = top_ids
+                    .into_iter()
+                    .filter_map(|id| Some((id, s.thread_side(id).ok()??.agent)))
+                    .collect();
                 let started: HashMap<i64, i64> = live_ids
                     .into_iter()
                     .filter_map(|id| turn_started_at(s, id).map(|at| (id, at)))
@@ -1060,7 +1085,7 @@ impl Api {
                         (!name.is_empty()).then_some((id, name))
                     })
                     .collect();
-                Ok::<_, String>((started, devices))
+                Ok::<_, String>((started, devices, agents))
             })
             .unwrap_or_default();
 
@@ -1126,6 +1151,10 @@ impl Api {
                 started_at_ms,
                 machine_name,
                 machine_transport,
+                agent: agents
+                    .get(&t.id)
+                    .cloned()
+                    .unwrap_or_else(|| t.agent.clone()),
                 branch,
                 diff_add,
                 diff_del,
@@ -2019,6 +2048,40 @@ mod tests {
         }
         let d = api.v2_thread_detail(bare.to_string()).unwrap();
         assert_eq!((d.context_used, d.context_max), (0, 0));
+    }
+
+    /// The composer of a thread shows the seat it runs on, and its sidebar row that seat's agent: its own agent before a
+    /// turn, then the seat that ran its last chat turn, model and effort included, never the app's default pick.
+    #[test]
+    fn the_detail_and_row_name_the_seat_the_thread_runs_on() {
+        use sequence_core::context_handoff::{Seat, Side};
+        let api = test_api();
+        let tid = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread_as("Seat", "codex", None, "chat", Some("/work/nova"))
+            .unwrap();
+        let d = api.v2_thread_detail(tid.to_string()).unwrap();
+        assert_eq!(d.seat.agent, "codex");
+        assert_eq!(d.seat.model, "");
+        let side = Side {
+            agent: "claude".into(),
+            model: "opus".into(),
+            effort: Some("high".into()),
+        };
+        {
+            let s = api.store.lock().unwrap();
+            let msg = s.add_message(tid, "user", "text", "hi").unwrap();
+            let seat = Seat {
+                agent: "claude".into(),
+                account: "home".into(),
+            };
+            s.handoff_begin(tid, &seat, &side, msg).unwrap();
+        }
+        assert_eq!(api.v2_thread_detail(tid.to_string()).unwrap().seat, side);
+        let snap = api.v2_workbench_snapshot().unwrap();
+        assert_eq!(snap.threads[0].agent, "claude");
     }
 
     /// The thread's agent's limits only, each account's tightest window as thousandths (the view draws a bar and no

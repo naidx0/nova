@@ -508,7 +508,10 @@ none yet, both values are zero and no context meter is shown), and `limits: [{pr
 the plan limits of the thread's agent's provider (the agent id up to `@`, `:`, `-` or `/`), one per account that
 reported one, in `plan_limits` order: its tightest current window's use in thousandths, 0 to 1000. No percentage text:
 the view draws a bar of `used_permille / 1000`. `usage_label` and `usage_pct` (every provider's tightest) stay for
-older views.
+older views. `seat: {agent, model?, effort?}` (`Store::thread_side`) is what the thread runs on now: the seat that ran
+its last chat turn (after failover, the agent that finished it), else its last turn's agent and model, else its own
+agent. The thread's agent in `limits` is this `seat.agent`, and so is a workbench row's `agent` (its provider mark). The composer of an open thread shows `seat` until the person
+picks another model there; a pick in a thread never changes the app's default.
 
 ### The limit card (`seq_shell::v2_bridge::limits`)
 
