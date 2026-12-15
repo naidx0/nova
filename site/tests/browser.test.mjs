@@ -998,6 +998,12 @@ test('the desktop landing switches actual workspace captures and theme', { skip 
   try {
     assert.equal(await page.locator('.hero a[href="/install"]').count(), 1);
     assert.equal(await page.locator('.hero a[href="#project"]').count(), 1);
+    const drawing = await page.locator('#workspace figure').evaluate(el => ({
+      grid: getComputedStyle(el).backgroundImage,
+      scale: el.querySelector('img').clientWidth / el.clientWidth,
+    }));
+    assert.match(drawing.grid, /radial-gradient/);
+    assert.ok(drawing.scale >= .9 && drawing.scale <= 1.1);
     const controls = page.locator('#workspace button');
     assert.equal(await controls.count(), 3);
     for (const button of await controls.all()) {

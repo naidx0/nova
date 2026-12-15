@@ -130,14 +130,23 @@
 .desktop .studio .narration p { min-height: 6em; }
 .desktop .studio figure {
   overflow: hidden;
-  aspect-ratio: 1.32;
+  position: relative;
+  padding: clamp(24px, 4vw, 64px) 0 clamp(24px, 4vw, 64px) 5%;
   margin-right: calc(-1 * var(--edge));
-  border: 1px solid var(--border);
-  border-right: none;
-  border-radius: 8px 0 0 8px;
-  mask-image: linear-gradient(to bottom, black 87%, transparent);
+  background:
+    radial-gradient(circle, var(--hair) 1px, transparent 1.2px) 0 0 / 16px 16px,
+    linear-gradient(var(--wash) 1px, transparent 1px) 8px 8px / 80px 80px,
+    linear-gradient(90deg, var(--wash) 1px, transparent 1px) 8px 8px / 80px 80px;
+  mask-image: linear-gradient(transparent, black 12% 80%, transparent);
 }
-.desktop .studio figure img { width: 104%; max-width: none; height: auto; margin-left: -4%; }
+.desktop .studio figure img {
+  width: 102%;
+  max-width: none;
+  height: auto;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  mask-image: linear-gradient(90deg, transparent, black 8%);
+}
 .desktop .studio figcaption { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .desktop .systems { padding-bottom: 0; }
 .desktop #brain-v2 { border-top: none; }
@@ -273,7 +282,8 @@
   .desktop .chapter { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .desktop .reverse .narration { order: 0; }
   .desktop .narration { max-width: 540px; }
-  .desktop .studio figure { aspect-ratio: 1.27; margin-right: 0; border-right: 1px solid var(--border); border-radius: 6px; }
+  .desktop .studio figure { margin-right: 0; padding-inline: 2%; }
+  .desktop .studio figure img { width: 100%; mask-image: none; }
   .desktop .studio .narration p { min-height: 4.6em; }
   .desktop .rig, .desktop .drafting, .desktop .phone-stage { width: min(100%, 580px); justify-self: center; }
 }
