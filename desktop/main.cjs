@@ -19,7 +19,7 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
-const { fit, ring, level, snapshot } = require("./preview.cjs");
+const { fit, ring, level, snapshot, artifact, SURFACES } = require("./preview.cjs");
 let google;
 // A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
 // fresh one. The debug engine refuses to start without one.
@@ -240,14 +240,16 @@ async function inspect({ id, what } = {}) {
 }
 async function preview(spec) {
   if (!spec) return dispose();
-  const { url, html, rect, dark, viewport: width = "desktop" } = spec;
-  const target =
-    html != null
-      ? "data:text/html;charset=utf-8," + encodeURIComponent(html)
-      : new URL(url).href;
+  const { url, html, rect, viewport: width = "desktop" } = spec;
+  // An artifact wears Nova's theme unless its own colours need a light page (preview.cjs `artifact`).
+  const page = html != null ? artifact(String(html), !!spec.dark) : undefined;
+  const dark = page ? page.dark : !!spec.dark;
+  const target = page
+    ? "data:text/html;charset=utf-8," + encodeURIComponent(page.html)
+    : new URL(url).href;
   if (html == null && !/^https?:\/\//.test(target))
     throw Error("Only HTTP and HTTPS pages are supported");
-  const bg = dark ? "#0c0c0c" : "#ffffff";
+  const bg = SURFACES[dark ? "dark" : "light"].bg;
   if (!pane || source !== target) {
     dispose();
     // One in-memory session serves every preview and is wiped between pages: a session made per page is never freed.
@@ -287,6 +289,14 @@ async function preview(spec) {
     };
     pane.webContents.on("did-navigate", reportUrl);
     pane.webContents.on("did-navigate-in-page", reportUrl);
+    // An artifact's own prefers-color-scheme styles follow the surface it was given, not the computer's setting.
+    if (page)
+      try {
+        pane.webContents.debugger.attach();
+        await pane.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }],
+        });
+      } catch {}
     win.contentView.addChildView(pane);
     source = target;
     opened = html == null ? target : undefined;

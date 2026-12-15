@@ -365,10 +365,14 @@ function Browser({
     resync.current = sync;
     const observer = new ResizeObserver(sync);
     observer.observe(host.current!);
+    // A theme flip redraws the page on the new surface.
+    const theme = new MutationObserver(sync);
+    theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     window.addEventListener("resize", sync);
     return () => {
       resync.current = undefined;
       observer.disconnect();
+      theme.disconnect();
       window.removeEventListener("resize", sync);
       window.nova.preview(null);
     };

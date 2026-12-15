@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-const { VIEWPORTS, fit, ring, level, snapshot } = createRequire(import.meta.url)("../preview.cjs");
+import { readFileSync } from "node:fs";
+const { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES } = createRequire(import.meta.url)("../preview.cjs");
 
 test("Desktop fills the pane; Tablet and Phone sit centred at their width, never wider than the pane", () => {
   const pane = { x: 600, y: 90, width: 700, height: 500 };
@@ -81,5 +82,95 @@ test("a page snapshot for an agent never carries a password, card or one-time co
     assert.doesNotThrow(() => new Function("return (" + snapshot.toString() + ")")());
   } finally {
     Object.assign(g, saved);
+  }
+});
+
+// WCAG relative luminance and contrast of two #rrggbb colours.
+function contrast(a: string, b: string) {
+  const lum = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+const token = (block: string, name: string) => {
+  const start = css.indexOf(block + " {");
+  return css.slice(start, css.indexOf("\n}", start)).match(new RegExp("\\n\\s*" + name + ":\\s*([^;]+);"))?.[1];
+};
+
+test("an artifact's surfaces are the app's own tokens, and their ink reads at AAA contrast on both", () => {
+  for (const [mode, block] of [["light", ":root"], ["dark", ':root[data-theme="dark"]']] as const) {
+    const s = SURFACES[mode];
+    assert.equal(s.bg, token(block, "--bg"), mode + " --bg");
+    assert.equal(s.fg, token(block, "--t1"), mode + " --t1");
+    assert.equal(s.muted, token(block, "--t2"), mode + " --t2");
+    assert.equal(s.code, token(block, "--s1"), mode + " --s1");
+    assert.equal(s.link, token(block, "--sky"), mode + " --sky");
+    assert.equal(s.line, token(block, "--line2"), mode + " --line2");
+    assert.ok(contrast(s.fg, s.bg) >= 7, mode + " body text " + contrast(s.fg, s.bg));
+    assert.ok(contrast(s.muted, s.bg) >= 4.5, mode + " muted text");
+    assert.ok(contrast(s.link, s.bg) >= 4.5, mode + " links");
+    assert.ok(contrast(s.fg, s.code) >= 7, mode + " code");
+  }
+});
+
+test("an unstyled artifact in dark mode draws light ink on the app's dark surface, never the browser's black on dark", () => {
+  const page = artifact("<!doctype html><html><head><title>Quarterly plan</title></head><body><h1>Roadmap</h1><table><tr><td>a</td></tr></table></body></html>", true);
+  assert.equal(page.dark, true);
+  const base = page.html.match(/<head><style data-nova-base>([^<]*)<\/style><title>Quarterly plan/)?.[1];
+  assert.ok(base, "the base comes first in the head, so the page's own CSS still wins");
+  assert.match(base!, /color-scheme:dark/);
+  assert.match(base!, new RegExp("background:" + SURFACES.dark.bg));
+  assert.match(base!, new RegExp("color:" + SURFACES.dark.fg));
+  assert.match(base!, new RegExp(":where\\(a\\)\\{color:" + SURFACES.dark.link));
+  assert.match(base!, /:where\(th,td\)\{border:1px solid/);
+  assert.match(base!, /:where\(pre,code\)\{[^}]*background:/);
+  assert.doesNotMatch(base!, /#000\b|black/);
+  // Zero specificity: any rule the page writes beats the app's.
+  for (const rule of base!.split("}").filter(Boolean)) assert.match(rule, /^:where\(/, rule);
+  // A fragment gets a whole document around it.
+  const fragment = artifact("<h1>Hi</h1>", true);
+  assert.match(fragment.html, /^<!doctype html><html><head><style data-nova-base>[^<]*color-scheme:dark[^<]*<\/style><\/head><body><h1>Hi<\/h1>/);
+  const bare = artifact("<html><body>x</body></html>", true);
+  assert.match(bare.html, /^<html><head><style data-nova-base>/);
+});
+
+test("in light mode every artifact sits on the app's light surface", () => {
+  for (const html of ["<p>plain</p>", "<style>body{color:#222}</style><p>styled</p>"]) {
+    const page = artifact(html, false);
+    assert.equal(page.dark, false);
+    assert.match(page.html, /color-scheme:light/);
+    assert.match(page.html, new RegExp("background:" + SURFACES.light.bg));
+    assert.match(page.html, new RegExp("color:" + SURFACES.light.fg));
+  }
+});
+
+test("a page that colours itself for a light background keeps a light surface in dark mode, so its own ink stays readable", () => {
+  for (const html of [
+    "<style>body{font-family:Inter;color:#1a1a1a}.card{background:#fff}</style><h1>Quarterly plan</h1>",
+    '<p style="color: #333">inline ink</p>',
+    '<table bgcolor="#ffffff"><tr><td>legacy</td></tr></table>',
+    '<link rel="stylesheet" href="https://cdn.example/site.css"><p>external</p>',
+    '<script src="https://cdn.tailwindcss.com"></script><p class="text-gray-900">utility classes</p>',
+  ]) {
+    const page = artifact(html, true);
+    assert.equal(page.dark, false, html);
+    assert.match(page.html, /color-scheme:light/, html);
+    assert.match(page.html, new RegExp("background:" + SURFACES.light.bg), html);
+  }
+});
+
+test("a page with its own dark styles follows the app's dark theme", () => {
+  for (const html of [
+    "<style>body{color:#111}@media (prefers-color-scheme: dark){body{background:#000;color:#eee}}</style>",
+    "<style>:root{color-scheme:light dark;color:#111}</style>",
+    '<meta name="color-scheme" content="dark light"><style>body{color:#111}</style>',
+  ]) {
+    const page = artifact(html, true);
+    assert.equal(page.dark, true, html);
+    assert.match(page.html, /color-scheme:dark/, html);
   }
 });
