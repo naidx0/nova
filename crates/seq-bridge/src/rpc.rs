@@ -7,6 +7,22 @@ use std::sync::Arc;
 pub type CodeLogin =
     Arc<sequence_core::sync::Mutex<Option<(String, seq_shell::providers::CodeLoginHandle)>>>;
 
+/// Channels or Pilots as the sidebar lists them, each with `last`: its thread's newest message, null when none.
+fn with_last<T: serde::Serialize>(
+    rows: Vec<T>,
+    thread: impl Fn(&T) -> Option<i64>,
+    snap: &seq_shell::sidebar::SidebarSnapshot,
+) -> Vec<Value> {
+    rows.into_iter()
+        .map(|row| {
+            let last = thread(&row).and_then(|t| snap.last_messages.get(&t));
+            let mut v = json!(row);
+            v["last"] = json!(last);
+            v
+        })
+        .collect()
+}
+
 fn thread_of(req: &seq_shell::v2_bridge::V2PromptRequest) -> Option<i64> {
     req.thread_id.as_deref()?.trim().parse().ok()
 }
@@ -134,11 +150,12 @@ pub fn dispatch(
                     json!({"item":item,"fields":fields,"vendor":vendor,"once":once})
                 })
                 .collect::<Vec<_>>();
+            let snap = api.sidebar_summary_snapshot();
             json!({
                 "workbench":&*api.v2_workbench_snapshot()?,
                 "projects":api.projects_list()?,
-                "pilots":api.teammates_list(None)?,
-                "channels":api.chats_list()?,
+                "pilots":with_last(api.teammates_list(None)?, |p| snap.pilot_dm_ids.get(&p.id).copied(), &snap),
+                "channels":with_last(api.chats_list()?, |c| c.id.strip_prefix('n')?.parse().ok(), &snap),
                 "spaces":api.workspaces_list(Some("me".into()))?,
                 "pending":pending
             })
@@ -630,4 +647,54 @@ pub fn dispatch(
             result
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use seq_shell::sidebar::{LastMessage, SidebarSnapshot};
+    use serde_json::json;
+
+    /// `home` gives each channel and Pilot its newest message, found by the channel's thread or the Pilot's DM.
+    #[test]
+    fn home_rows_carry_their_newest_message() {
+        let mut snap = SidebarSnapshot::default();
+        let said = |thread_id, sender_name: &str, preview: &str| LastMessage {
+            thread_id,
+            message_id: 40,
+            sender_name: sender_name.into(),
+            preview: preview.into(),
+            timestamp: 1_700_000_000_000,
+            unread: 2,
+        };
+        snap.last_messages
+            .insert(7, said(7, "Maya", "hi how are you guys"));
+        snap.last_messages
+            .insert(9, said(9, "Ada", "Shipped the fix."));
+        snap.pilot_dm_ids.insert("ada".into(), 9);
+        let channels = super::with_last(
+            vec![
+                json!({"id": "n7", "title": "general"}),
+                json!({"id": "n8", "title": "quiet"}),
+            ],
+            |c| c["id"].as_str()?.strip_prefix('n')?.parse().ok(),
+            &snap,
+        );
+        assert_eq!(
+            channels[0]["last"],
+            json!({"thread_id": 7, "message_id": 40, "sender_name": "Maya", "preview": "hi how are you guys",
+                   "timestamp": 1_700_000_000_000_i64, "unread": 2})
+        );
+        assert_eq!(channels[0]["title"], "general");
+        assert_eq!(channels[1]["last"], json!(null), "no message yet");
+        let pilots = super::with_last(
+            vec![
+                json!({"id": "ada", "name": "Ada"}),
+                json!({"id": "wren", "name": "Wren"}),
+            ],
+            |p| snap.pilot_dm_ids.get(p["id"].as_str()?).copied(),
+            &snap,
+        );
+        assert_eq!(pilots[0]["last"]["preview"], "Shipped the fix.");
+        assert_eq!(pilots[1]["last"], json!(null));
+    }
 }

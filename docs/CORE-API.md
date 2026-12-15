@@ -3878,7 +3878,7 @@ started it; what follows are its replies.
 | Command | args | returns |
 |---|---|---|
 | `thread_unread` | `{ thread_ids? }` | `Unread[]`: the given threads, else every thread that is not a side thread, by id |
-| `thread_mark_seen` | `{ thread_id, message_id? }` | `Unread` after the mark; `message_id` absent: the thread's newest. The mark never moves back; a message of another thread is `invalid`, an unknown thread `not_found`; `thread://unread` |
+| `thread_mark_seen` | `{ thread_id, message_id? }` | `Unread` after the mark; `message_id` absent: the thread's newest. The mark never moves back; a message of another thread is `invalid`, an unknown thread `not_found`; a `message_id` no longer stored (a streamed reply's piece folded into its last row) marks up to the thread's newest message before it; `thread://unread` |
 | `thread_replies_summary` | `{ message_ids }` | `Replies[]` in the order asked; an unknown message is `not_found` |
 
 The shell emits `thread://unread` with `thread_unread { thread_ids: [id] }` after `thread_mark_seen` (the hook) and when a
@@ -5548,6 +5548,16 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.
+- `home` lists `channels` (each a `Chat`) and `pilots` (each a `Teammate`), and each carries `last`: the newest
+  message of the channel's thread or the Pilot's DM, or null when nothing has been said there. `last` is
+  `{thread_id, message_id, sender_name, preview, timestamp, unread}`: `message_id` is the thread's newest text or
+  turn-end row when it was read (it moves with every row a reply streams in), `sender_name` is "You" for the person,
+  else the Pilot's or member's name ("" when the author has none here), `preview` the message's first line with words
+  (at most 140 characters), `timestamp` when the message started (ms; a streamed reply keeps it through its fold, so
+  one reply is one new message), `unread` the messages the person has not seen there. It is read from the sidebar
+  snapshot, off the writer. `thread_mark_seen({thread_id, message_id})` marks the thread seen up to that row and
+  returns `Unread`; the app sends the `last` it shows while the channel or Pilot is open, so a message that came after
+  that read stays unread.
 - `prs({refresh?})` is `v2_github_snapshot`. `refresh: true` runs `v2_github_forget` first, so Git and `gh`'s sign-in
   are asked again.
 - `accounts://connect` and `connectors://sign_in` carry an id and progress step. A code login takes a matching

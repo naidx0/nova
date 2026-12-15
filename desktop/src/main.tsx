@@ -81,7 +81,9 @@ import {
   olderModels,
   modelLabels,
   visibleProviders,
+  said,
   type Home,
+  type Last,
   type Data,
   type Prefs,
   type Panel,
@@ -274,6 +276,23 @@ export function rowState(t: { status: string; last_at_ms?: number }, needs: bool
 export function ago(at?: number, now = Date.now()) {
   const s = Math.max(0, (now - (at || now)) / 1000);
   return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
+}
+// A channel's or a Pilot's sidebar row: its tile, its name with when it last moved and a dot while unread, and its
+// newest message (`quiet` when nothing has been said).
+export function Room({ face, name, last, quiet, open, ...rest }: {
+  face: React.ReactNode; name: string; last?: Last | null; quiet: string; open: boolean;
+} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button className="wide pilotLink" aria-pressed={open} {...rest}>
+      {face}
+      <span className="room">
+        <b>{name}</b>
+        {last && <time>{ago(last.timestamp)}</time>}
+        {!open && !!last?.unread && <i className="dot" />}
+        <small>{last ? said(last) : quiet}</small>
+      </span>
+    </button>
+  );
 }
 // When a plan window resets: in 1h 20m within a day, else its weekday and time.
 const resets = (at: number, now = Date.now()) =>
@@ -1144,12 +1163,19 @@ function App() {
   );
   const current = home.workbench.threads.find((t) => t.id === thread);
   const branchName = current?.branch || head.data || "Working tree";
+  // The channel or Pilot in front of the person is read too: on each newer row of it (a reply streams in as several),
+  // it is marked seen up to the row this read of home showed, never past it.
+  const reading = [...home.channels, ...home.pilots].find((r) => r.last?.thread_id === +thread!)?.last;
   useEffect(() => {
-    const front = () => !document.hidden && document.hasFocus() && look(current);
+    const front = () => {
+      if (document.hidden || !document.hasFocus()) return;
+      look(current);
+      if (reading?.unread) void rpc("thread_mark_seen", reading);
+    };
     front();
     window.addEventListener("focus", front);
     return () => window.removeEventListener("focus", front);
-  }, [current?.id, current?.status, (current as Data | undefined)?.last_at_ms]);
+  }, [current?.id, current?.status, current?.last_at_ms, reading?.message_id]);
   const channel = channels.get("n" + thread);
   const changes = useQuery<Change[]>(
     current || panel?.tool === "Changes" ? "changes" : "",
@@ -1309,20 +1335,15 @@ function App() {
   };
 
   // The listener is set up once; what it reads about the open screen comes through here.
-  const now = useRef({ thread, threads: home.workbench.threads, speakers, go, travel });
-  now.current = { thread, threads: home.workbench.threads, speakers, go, travel };
-  // A run that ends in a thread nobody is looking at says so, with a way straight to it.
-  const finished = (id?: string) => {
-    const { thread, threads, speakers, go } = now.current;
-    const t = threads.find((t) => t.id === id);
-    if (!t || (id === thread && document.hasFocus())) return;
-    const said = (speakers[t.id] || "Agent") + " finished";
-    notify((toast) => toast(said, {
-      description: t.title,
-      duration: toastTime(said, t.title),
-      action: { label: "Open", onClick: () => now.current.go("Thread", t.id) },
-    }));
-  };
+  const now = useRef({ go, travel });
+  now.current = { go, travel };
+  // What moved out of the person's sight since the last read of home says so, one toast each with a way straight to
+  // it: a coding thread that asks, finishes or fails, and a channel or Pilot with a new message.
+  const read = useRef<Home>(undefined);
+  useEffect(() => {
+    const was = read.current, is = (read.current = snapshots.data), open = document.hasFocus() && thread;
+    if (is && was) void loadBench().then((b) => b.tell(was, is, open, speakers, now.current.go));
+  }, [snapshots.data]);
 
   const [drafts] = useState(new Map<string, string>());
   const [photos, setPhotos] = useState(new Map<string, File[]>());
@@ -1402,10 +1423,7 @@ function App() {
         const pending = batch[id] ??= { text: "" };
         pending.text += event.delta;
       } else {
-        if (topic === "thread://event" && event?.type === "done") {
-          settings((n) => n + 1);
-          finished(id);
-        }
+        if (topic === "thread://event" && event?.type === "done") settings((n) => n + 1);
         if (id && endsStream(event))
           (batch[id] ??= { text: "" }).finished = revision.current + 1;
         update();
@@ -2198,15 +2216,15 @@ function App() {
                 </div>
                 {!home.channels.length && <p>No channels yet</p>}
                 {home.channels.map((c) => (
-                  <button
+                  <Room
                     key={c.id}
-                    className="wide"
-                    aria-pressed={c === channel}
+                    face={<ChannelTile />}
+                    name={c.title}
+                    last={c.last}
+                    quiet="No messages yet"
+                    open={c === channel}
                     onClick={() => go("Thread", c.id.slice(1))}
-                  >
-                    <ChannelTile />
-                    {c.title}
-                  </button>
+                  />
                 ))}
                 <div className="line">
                   <h4>Pilots</h4>
@@ -2218,25 +2236,19 @@ function App() {
                   </button>
                 </div>
                 {home.pilots.map((p) => (
-                  <button
+                  <Room
                     key={p.id}
-                    className="wide pilotLink"
-                    aria-pressed={p === pilot}
+                    face={<Bot id={p.id} />}
+                    name={p.name}
+                    last={p.last}
+                    quiet={activity.data?.status.find((r: Data) => r.id === p.id)?.task || p.role}
+                    open={p === pilot}
                     onClick={() => messagePilot(p.id)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       aimPilot({ id: p.id, at: pointOf(e) });
                     }}
-                  >
-                    <Bot id={p.id} />
-                    <span className="truncate">
-                      <span>{p.name}</span>
-                      <small className="truncate">
-                        {activity.data?.status.find((r: Data) => r.id === p.id)
-                          ?.task || p.role}
-                      </small>
-                    </span>
-                  </button>
+                  />
                 ))}
               </div>
             </>

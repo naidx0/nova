@@ -107,6 +107,46 @@ header .chTile {
   font-size: 12.5px;
   color: var(--t3);
 }
+/* A channel's tile carries the same weight as a Pilot's face; both rows read name, then what was said last. */
+:root .workspaceList .chTile {
+  width: 30px;
+  height: 30px;
+}
+.room {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.room b,
+.room small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room b {
+  font-weight: 500;
+}
+.room small {
+  grid-column: 1 / -1;
+}
+.room time {
+  font-size: var(--f12);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--t3);
+}
+.room .dot {
+  background: var(--sky);
+}
+:root .workspaceList .pilotLink:has(.dot) b {
+  font-weight: 600;
+}
+:root .workspaceList .pilotLink:has(.dot) small {
+  color: var(--t2);
+}
 
 /* ---------- Segmented controls ---------- */
 .segs {

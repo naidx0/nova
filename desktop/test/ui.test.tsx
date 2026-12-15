@@ -332,6 +332,7 @@ g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListen
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 const app = await import("../src/main");
 const bench = await import("../src/workbench");
+const { said } = await import("../src/api");
 const none = () => {};
 const access = {
   provider: "claude",
@@ -996,4 +997,93 @@ test("an artifact made of blocks draws each block, never its JSON", async () => 
   // The drawer hands a block document to this view and anything else to the Markdown reply.
   const bench = readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8");
   assert.match(bench, /blockPage\(panel\.markdown\)/);
+});
+
+test("a channel row and a Pilot row both show their tile, their name and the newest message", () => {
+  const last = { thread_id: 7, message_id: 40, sender_name: "Maya", preview: "hi how are you guys", timestamp: Date.now() - 120e3, unread: 2 };
+  const channel = renderToStaticMarkup(
+    <app.Room face={<span className="chTile" />} name="general" last={last} quiet="No messages yet" open={false} />,
+  );
+  assert.match(channel, /class="chTile"/);
+  assert.match(channel, /<b>general<\/b>/);
+  assert.match(channel, /Maya: hi how are you guys/);
+  assert.match(channel, /<time>2m<\/time>/, "when it was said");
+  assert.match(channel, /class="dot"/, "an unread message shows the dot");
+  const quiet = renderToStaticMarkup(<app.Room face={null} name="general" quiet="No messages yet" open={false} />);
+  assert.match(quiet, /<small>No messages yet<\/small>/, "an empty channel says so quietly");
+  assert.doesNotMatch(quiet, /class="dot"/);
+  const pilot = renderToStaticMarkup(
+    <app.Room face={null} name="Ada" last={{ ...last, sender_name: "Ada", preview: "Shipped the fix." }} quiet="Reviewer" open />,
+  );
+  assert.match(pilot, /Ada: Shipped the fix\./, "a Pilot row reads its DM the same way");
+  assert.doesNotMatch(pilot, /class="dot"/, "the open row is being read");
+  assert.match(renderToStaticMarkup(<app.Room face={null} name="Ada" quiet="Reviewer" open={false} />), />Reviewer</,
+    "a Pilot with no messages shows its role");
+  // The person's own line has no sender to repeat when the store has no name for it.
+  assert.equal(said({ ...last, sender_name: "" }), "hi how are you guys");
+});
+
+test("channels, Pilots and coding threads tell the person the same way when something moves out of sight", () => {
+  const room = (thread_id: number, timestamp: number, unread: number, message_id = 40) =>
+    ({ thread_id, message_id, sender_name: "Maya", preview: "hi how are you guys", timestamp, unread });
+  const row = (id: string, status: string, last_at_ms = 1) => ({ id, title: "Fix login", status, last_at_ms });
+  const home = (at: number, unread: number, status: string, pilotAt = 1, last_at_ms = 1) => ({
+    projects: [], spaces: [], pending: [],
+    workbench: { threads: [row("3", status, last_at_ms)] },
+    channels: [{ id: "n7", title: "general", last: room(7, at, unread) }],
+    pilots: [{ id: "ada", name: "Ada", role: "Reviewer", agent: "claude", last: room(9, pilotAt, pilotAt > 1 ? 1 : 0) }],
+  }) as any;
+  const was = home(1, 0, "Working");
+  assert.deepEqual(bench.news(was, was), [], "nothing moved");
+  assert.deepEqual(bench.news(was, home(5, 1, "Working")), [
+    { title: "#general", note: "Maya: hi how are you guys", page: "Thread", thread: "7" },
+  ]);
+  assert.deepEqual(bench.news(was, home(5, 1, "Working"), "7"), [], "the channel being read says nothing");
+  assert.deepEqual(bench.news(was, home(5, 0, "Working")), [], "a line already seen, or the person's own, is no news");
+  assert.deepEqual(bench.news(was, home(1, 0, "Working", 5)), [
+    { title: "Ada", note: "Maya: hi how are you guys", page: "Pilots", thread: "9" },
+  ]);
+  const who = { "3": "Claude" };
+  assert.deepEqual(bench.news(was, home(1, 0, "Done"), undefined, who), [
+    { title: "Claude finished", note: "Fix login", page: "Thread", thread: "3" },
+  ]);
+  assert.deepEqual(bench.news(was, home(1, 0, "Failed")), [
+    { title: "Agent failed", note: "Fix login", page: "Thread", thread: "3" },
+  ]);
+  assert.deepEqual(bench.news(was, home(1, 0, "NeedsYou")), [
+    { title: "Needs you", note: "Fix login", page: "Thread", thread: "3" },
+  ]);
+  assert.deepEqual(bench.news(was, home(1, 0, "Done"), "3"), [], "the open thread is being watched");
+  const done = home(1, 0, "Done");
+  assert.deepEqual(bench.news(done, home(1, 0, "Done", 1, 9)).length, 1, "a finished thread that ran again says so again");
+  assert.deepEqual(bench.news(done, done), [], "a thread that stays finished says it once");
+});
+
+test("a Pilot reply that streams in as several rows and then folds raises one toast", () => {
+  const pilot = (last: object | null) => ({
+    projects: [], spaces: [], pending: [], channels: [], workbench: { threads: [] },
+    pilots: [{ id: "ada", name: "Ada", role: "Reviewer", agent: "claude", last }],
+  }) as any;
+  const reply = (message_id: number, preview: string) =>
+    ({ thread_id: 9, message_id, sender_name: "Ada", preview, timestamp: 5000, unread: 1 });
+  // What home says on each refresh: the person's question, then the reply's rows as they stream, then its fold. The
+  // reply keeps the time it started; only its newest row moves.
+  const reads = [
+    pilot({ thread_id: 9, message_id: 3, sender_name: "You", preview: "How did it go?", timestamp: 4000, unread: 0 }),
+    pilot(reply(10, "The title")),
+    pilot(reply(11, "The title change is in")),
+    pilot(reply(12, "The title change is in place.")),
+    pilot(reply(13, "The title change is in place.")),
+  ];
+  const toasts = reads.slice(1).flatMap((now, i) => bench.news(reads[i], now));
+  assert.deepEqual(toasts, [{ title: "Ada", note: "Ada: The title", page: "Pilots", thread: "9" }]);
+});
+
+test("the open channel or Pilot is marked seen up to the row its screen showed, on every newer row", () => {
+  const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  // The `last` on screen goes as is: thread_mark_seen reads its thread_id and message_id, so a row that came after
+  // that read stays unread.
+  assert.match(app, /rpc\("thread_mark_seen", reading\)/);
+  // Keyed on the newest row, which every streamed row moves; a count or a start time can stand still while rows land.
+  assert.match(app, /current\?\.last_at_ms, reading\?\.message_id\]\)/);
 });
