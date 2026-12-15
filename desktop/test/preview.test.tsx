@@ -117,6 +117,23 @@ test("an artifact's surfaces are the app's own tokens, and their ink reads at AA
   }
 });
 
+test("an artifact's page keeps 24px of room from the pane's edges unless it sets its own", () => {
+  // The browser's 8px body margin left a page's headings, diagrams and tables against the pane's divider and edge.
+  const base = (html: string) => artifact(html, false).html.match(/<style data-nova-base>([^<]*)<\/style>/)![1];
+  for (const html of ["<h1>Plan</h1>", "<html><head><style>h1{color:navy}</style></head><body><h1>Plan</h1></body></html>"])
+    assert.match(base(html), /:where\(body\)\{margin:16px 24px\}/, "styled or not");
+  // Zero specificity, first in the head: a page that sets its own margin (a full-bleed page) keeps it.
+  const own = artifact("<html><head><style>body{margin:0}</style></head><body>x</body></html>", false).html;
+  assert.ok(own.indexOf(":where(body){margin:16px 24px}") < own.indexOf("body{margin:0}"));
+  // The pane's own preview of a document and its header take the same room.
+  const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  const rule = (selector: string) => css.slice(css.indexOf("\n" + selector + " {\n"), css.indexOf("\n}", css.indexOf("\n" + selector + " {\n")));
+  assert.match(rule(".benchHead[data-artifact],\n.bench > .artifactPage"), /\n\s*padding-inline: 12px;/, "12px past the pane's own 12px");
+  const bench = readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8");
+  assert.match(bench, /<div className="benchHead" data-artifact=\{artifact \|\| undefined\}>/);
+  assert.match(bench, /<div className="scroll artifactPage">/);
+});
+
 test("an unstyled artifact in dark mode draws light ink on the app's dark surface, never the browser's black on dark", () => {
   const page = artifact("<!doctype html><html><head><title>Quarterly plan</title></head><body><h1>Roadmap</h1><table><tr><td>a</td></tr></table></body></html>", true);
   assert.equal(page.dark, true);

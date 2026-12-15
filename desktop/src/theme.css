@@ -3554,6 +3554,12 @@ button[role="switch"][aria-checked="true"] i {
 .benchHead {
   position: relative;
 }
+/* An artifact sits 24px in from the pane's edges, its title over it: 12px past the pane's own 12px. An HTML page's
+   body margin gives it the same room (preview.cjs). */
+.benchHead[data-artifact],
+.bench > .artifactPage {
+  padding-inline: 12px;
+}
 .ptab {
   display: flex;
   flex: none;
