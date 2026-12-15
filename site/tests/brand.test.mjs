@@ -2,7 +2,7 @@
  * THE SITE FOLLOWS THE BOOK. The brand book in docs/brand/concepts/good-company is the source: the logo
  * files are the book's files byte for byte, the live wordmark's geometry is read out of them, icons carry
  * the names icons.json allows, every colour in the source is a colour the book names, the type is the
- * book's three faces served from this origin, and the twelve Pilots are the book's twelve.
+ * book's four faces served from this origin, and the twelve Pilots are the book's twelve.
  *
  * What it reads: site/src, the three html pages, public/brand and public/fonts, against the book's json
  * and logo folder. It does not look at pixels; tests/browser.test.mjs drives the built pages.
@@ -97,26 +97,26 @@ test('every colour in the source is one the book names', () => {
   assert.ok(!book.has('#8b5cf6'), 'purple is not in the book');
 });
 
-test('three typefaces, served from this origin, used only through the three tokens', () => {
+test('four typefaces, served from this origin, used only through tokens', () => {
   const css = read(SITE, 'src/brand/brand.css');
   const faces = [...css.matchAll(/@font-face\s*{[^}]*font-family:\s*'([^']+)'[^}]*url\('([^']+)'\)/g)].map((m) => ({ family: m[1], file: m[2] }));
-  assert.deepEqual(faces.map((f) => f.family).sort(), ['Funnel Display', 'Geist Mono', 'Inter Tight']);
+  assert.deepEqual(faces.map((f) => f.family).sort(), ['Funnel Display', 'Geist', 'Geist Mono', 'Inter Tight']);
   for (const f of faces) {
     assert.match(f.file, /^\/fonts\/[\w-]+\.woff2$/, `${f.family} is served from /fonts`);
     assert.ok(fs.existsSync(path.join(SITE, 'public', f.file)), `${f.file} is missing`);
   }
   const shipped = fs.readdirSync(path.join(SITE, 'public/fonts')).sort();
-  assert.deepEqual(shipped, ['LICENSES.txt', ...faces.map((f) => path.basename(f.file))].sort(), 'public/fonts holds the three faces and their licence, nothing else');
+  assert.deepEqual(shipped, ['LICENSES.txt', ...faces.map((f) => path.basename(f.file))].sort(), 'public/fonts holds the four faces and their licence, nothing else');
   // The Open Font License asks that its text and each copyright notice travel with the files.
   const licence = read(SITE, 'public/fonts/LICENSES.txt');
   assert.match(licence, /SIL OPEN FONT LICENSE Version 1\.1/);
   for (const f of faces) assert.ok(licence.includes(`${f.family} (${path.basename(f.file)})`), `${f.family} is named in LICENSES.txt`);
-  assert.equal(licence.match(/^Copyright \d{4} The .+ Project Authors/gm)?.length, 3, 'three copyright notices');
-  // A family is named in brand.css (the faces and the three tokens) and nowhere else.
+  assert.equal(licence.match(/^Copyright \d{4} The .+ Project Authors/gm)?.length, 4, 'four copyright notices');
+  // A family is named in brand.css (the faces and the four tokens) and nowhere else.
   for (const f of HAND_WRITTEN.filter((x) => x.endsWith('.css') && x !== 'src/brand/brand.css')) {
     const text = read(SITE, f);
-    assert.doesNotMatch(text, /font-family:\s*(?!var\(--(display|read|mono)\))/, `${f}: a font-family that is not a brand token`);
-    for (const m of text.matchAll(/\bfont:\s*([^;]+);/g)) assert.match(m[1], /var\(--(display|read|mono)\)|inherit/, `${f}: font: ${m[1]}`);
+    assert.doesNotMatch(text, /font-family:\s*(?!var\(--(display|read|mono|desktop)\))/, `${f}: a font-family that is not a brand token`);
+    for (const m of text.matchAll(/\bfont:\s*([^;]+);/g)) assert.match(m[1], /var\(--(display|read|mono|desktop)\)|inherit/, `${f}: font: ${m[1]}`);
   }
 });
 

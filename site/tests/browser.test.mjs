@@ -59,13 +59,26 @@ after(async () => {
 });
 
 /** Opens `route` and collects what went wrong while it was open. A browser refusing the app link is not the page's fault. */
-async function open(route, { width = 1280, height = 800, reducedMotion = 'reduce', colorScheme = 'light', userAgent, permissions } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion, colorScheme, ...(userAgent ? { userAgent } : {}), ...(permissions ? { permissions } : {}) });
+async function open(route, { width = 1280, height = 800, reducedMotion = 'reduce', colorScheme = 'light', hasTouch = false, userAgent, permissions } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion, colorScheme, hasTouch, ...(userAgent ? { userAgent } : {}), ...(permissions ? { permissions } : {}) });
   const page = await ctx.newPage();
+  // Capture the actual handoff before Chrome can launch an installed app or redact the URL in its error.
+  if (route.startsWith('/join')) {
+    await page.addInitScript(() => {
+      window.inviteAttempts = [];
+      document.addEventListener('click', (event) => {
+        const link = event.target.closest('a');
+        if (link?.protocol === 'sequence:') {
+          event.preventDefault();
+          window.inviteAttempts.push(link.href);
+        }
+      }, true);
+    });
+  }
   const problems = [];
   const requests = [];
   page.on('console', (m) => {
-    if (m.type() === 'error' && !/sequence:\/\/join/.test(m.text())) problems.push(`console: ${m.text()}`);
+    if (m.type() === 'error') problems.push(`console: ${m.text()}`);
   });
   page.on('pageerror', (e) => problems.push(`error: ${e}`));
   page.on('requestfailed', (r) => {
@@ -102,8 +115,9 @@ test('the landing loads clean, from this origin only', { skip }, async () => {
     await page.waitForLoadState('networkidle');
     assert.deepEqual(problems, []);
     assert.ok(requests.length > 5);
+    assert.ok(!requests.some(url => url.includes('/sky-')));
     for (const r of requests) assert.ok(r.startsWith(site.origin) || r.startsWith('data:') || r.startsWith('blob:'), `loaded from another origin: ${r}`);
-    assert.equal(await page.title(), 'Sequence Nova: good company');
+    assert.equal(await page.title(), 'Nova — One workspace for your coding agents');
     assert.equal(await page.locator('h1').count(), 1, 'one h1');
   } finally {
     await close();
@@ -112,7 +126,7 @@ test('the landing loads clean, from this origin only', { skip }, async () => {
 
 test('nothing gives the page a sideways scroll, from a small phone to a desktop', { skip }, async () => {
   for (const width of [320, 390, 768, 1024, 1440]) {
-    for (const route of ['/', '/install', `/join#${CODE}`]) {
+    for (const route of ['/', '/?demo', '/install', `/join#${CODE}`]) {
       const { page, close } = await open(route, { width, height: 800 });
       try {
         const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -136,7 +150,7 @@ async function say(page, text, then) {
 const sideNames = (page, section) => page.locator(`.hl-side .nv-sec:has(.nv-sec-name:text-is("${section}"))`).locator('.nv-two b, .nv-row > span:last-child, .nv-crow b').allTextContents();
 
 test('the page opens on Nova and a question already asked; the first answer opens the app in a window that floats, and the page still scrolls under it', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     // Nova's name in the greeting is the logo itself, and it is read out as the name. No mark floats over the headline.
     assert.match(await page.textContent('h1'), /^(Morning|Afternoon|Evening)\. I’m \.$/);
@@ -192,7 +206,7 @@ test('the page opens on Nova and a question already asked; the first answer open
 });
 
 test('typing with nothing clicked goes into Nova’s box: the words land there and a space does not scroll the page away', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'nothing is focused when the page opens');
     await page.keyboard.type('claude and devin');
@@ -216,7 +230,7 @@ test('typing with nothing clicked goes into Nova’s box: the words land there a
 });
 
 test('five answers build the company: the sidebar fills, each answer opens its thing, one approval is asked, and the receipt lists it all', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     const pane = () => page.innerText('.hl-pane-in > .t-label');
     assert.deepEqual(await sideNames(page, 'Pilots'), ['Nova']);
@@ -275,7 +289,7 @@ test('five answers build the company: the sidebar fills, each answer opens its t
 });
 
 test('Nova reads what is typed, asks again when it cannot, takes one step back, and the mark in the top bar starts over', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     await say(page, 'purple elephants', 'plans');
     assert.match(await page.locator('.hl-feed .nv-bub').last().innerText(), /didn’t catch a plan/);
@@ -313,7 +327,7 @@ test('Nova reads what is typed, asks again when it cannot, takes one step back, 
 });
 
 test('after the setup every row opens: a hire answers one job, a channel has people and Pilots in it, a thread opens beside it, and a friend’s Pilot asks yours', { skip }, async () => {
-  const { page, problems, close } = await open('/', { width: 1440, height: 900 });
+  const { page, problems, close } = await open('/?demo', { width: 1440, height: 900 });
   try {
     await say(page, '', 'team');
     await say(page, 'a team', 'jobs');
@@ -374,7 +388,7 @@ test('after the setup every row opens: a hire answers one job, a channel has peo
 });
 
 test('one person can still add a friend, and the friend’s Pilot talks to theirs', { skip }, async () => {
-  const { page, close } = await open('/');
+  const { page, close } = await open('/?demo');
   try {
     for (const then of ['team', 'jobs', 'brain', 'rules']) await say(page, '', then);
     await say(page, 'full access', 'done');
@@ -390,7 +404,7 @@ test('one person can still add a friend, and the friend’s Pilot talks to their
 });
 
 test('left alone with motion allowed, Nova answers its own questions until the visitor takes over', { skip }, async () => {
-  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  const { page, close } = await open('/?demo', { reducedMotion: 'no-preference' });
   try {
     assert.equal(await page.getAttribute('.hl', 'data-phase'), 'arrival');
     await page.waitForSelector('.hl[data-showing="true"]', { timeout: 15000 });
@@ -406,7 +420,7 @@ test('left alone with motion allowed, Nova answers its own questions until the v
     await close();
   }
   // With motion reduced it waits: the check above can fail.
-  const still = await open('/');
+  const still = await open('/?demo');
   try {
     await still.page.waitForTimeout(1200);
     assert.equal(await still.page.getAttribute('.hl', 'data-phase'), 'arrival');
@@ -416,7 +430,7 @@ test('left alone with motion allowed, Nova answers its own questions until the v
 });
 
 test('the four cards: any subscription on a dial, Pilots that talk to Pilots, the rest of your tools, and every device in step', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     await bring(page, '#company', 20);
     const cards = page.locator('#company .mw-card');
@@ -492,7 +506,7 @@ test('the four cards: any subscription on a dial, Pilots that talk to Pilots, th
 });
 
 test('the company brain is a search that works: it arrives with a question asked, cites where each answer came from, and says nothing when it has no source', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     await bring(page, '.mw-brain', 80);
     const input = page.locator('.mw-ask-box input');
@@ -535,7 +549,7 @@ test('the company brain is a search that works: it arrives with a question asked
 });
 
 test('the page ends on what stays yours and one way in', { skip }, async () => {
-  const { page, close } = await open('/');
+  const { page, close } = await open('/?demo');
   try {
     assert.deepEqual((await page.locator('.mw-yours b').allTextContents()).map((t) => t.trim()), ['Your own sign-in', 'On your computer', 'Sealed end to end', 'One click to join']);
     assert.doesNotMatch(await page.innerText('#yours'), /no nova account|nothing to sign up/i, 'the page does not say there is no account');
@@ -578,7 +592,7 @@ test('the page ends on what stays yours and one way in', { skip }, async () => {
 });
 
 test('the comparison is a chart of marks against kinds of tool, each with the products it means, and a line opens its sentence', { skip }, async () => {
-  const { page, problems, close } = await open('/');
+  const { page, problems, close } = await open('/?demo');
   try {
     await bring(page, '.cmp', 100);
     const rows = page.locator('.cmp-row:not(.cmp-head)');
@@ -621,7 +635,7 @@ const sideways = (page) =>
 
 test('on a phone nothing is cut off at the edge and nothing scrolls sideways, closed or with everything open', { skip }, async () => {
   for (const width of [320, 390]) {
-    const { page, close } = await open('/', { width, height: 800 });
+    const { page, close } = await open('/?demo', { width, height: 800 });
     try {
       assert.deepEqual(await sideways(page), [], `at ${width}`);
       // Open what opens: a tool on the dial, a plug, a decision on the phone, one line of the chart, then the app itself with a team in it.
@@ -651,11 +665,14 @@ test('every link goes somewhere: a chapter that exists, a page that answers, or 
     const links = await page.locator('a[href]').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
     assert.ok(links.length >= 10, `the page has ${links.length} links`);
     const pages = new Set();
+    const outside = new Set();
     for (const href of new Set(links)) {
       if (href.startsWith('#')) assert.equal(await page.locator(`[id="${href.slice(1)}"]`).count(), 1, `${href} has no target`);
       else if (href.startsWith('/')) pages.add(href);
-      else assert.equal(href, REPO, `unknown outside link ${href}`);
+      else outside.add(href);
     }
+    // The free and open source statement links directly to Nova's license.
+    assert.deepEqual(outside, new Set([REPO, REPO + '/blob/main/LICENSE']));
     assert.ok(pages.has('/install') && pages.has('/join'), 'the landing links to both small pages');
     for (const p of pages) {
       const res = await fetch(site.origin + p, { redirect: 'manual' });
@@ -689,7 +706,7 @@ async function installFaults(page, os) {
 test('no page shouts, and only /install prints a command or links a download', { skip }, async () => {
   assert.deepEqual(shouts('Good company.\nIt works!\nPlain words.'), ['It works!'], 'the check does catch a shout');
   const DOWNLOADS = 'a[download], a[href$=".dmg"], a[href$=".exe"], a[href$=".msi"], a[href$=".zip"], a[href$=".AppImage"], a[href$=".deb"], a[href*="/releases"]';
-  for (const route of ['/', '/install', `/join#${CODE}`, '/join#nope']) {
+  for (const route of ['/', '/?demo', '/install', `/join#${CODE}`, '/join#nope']) {
     const { page, close } = await open(route);
     try {
       if (route.startsWith('/join#7')) await page.waitForSelector('#missing', { timeout: 6000 });
@@ -789,7 +806,11 @@ test('/join shows the code, tries the app, and says what to do when nothing open
     await page.waitForSelector('#missing', { timeout: 6000 });
     assert.equal(await page.getAttribute('#state', 'data-state'), 'missing');
     assert.equal(await page.getAttribute('#missing a', 'href'), '/install');
+    const attempts = () => page.evaluate(() => window.inviteAttempts);
+    const target = `sequence://join/${CODE}`;
+    assert.deepEqual(await attempts(), [target]);
     await page.click('#retry');
+    assert.deepEqual(await attempts(), [target, target]);
     assert.equal(await page.getAttribute('#state', 'data-state'), 'opening', 'Open again tries again');
     assert.deepEqual(problems, []);
   } finally {
@@ -802,6 +823,7 @@ test('/join without a real code says so and offers the way back', { skip }, asyn
     const { page, close } = await open(route);
     try {
       assert.equal(await page.locator('#bad').count(), 1, route);
+      assert.deepEqual(await page.evaluate(() => window.inviteAttempts), []);
       assert.equal(await page.locator('#code').count(), 0, route);
       assert.equal(await page.getAttribute('a.back', 'href'), '/');
     } finally {
@@ -813,7 +835,7 @@ test('/join without a real code says so and offers the way back', { skip }, asyn
 test('the cards and the close stand on the page’s own hills: day in light, night in dark', { skip }, async () => {
   const grounds = {};
   for (const colorScheme of ['light', 'dark']) {
-    const { page, close } = await open('/', { colorScheme });
+    const { page, close } = await open('/?demo', { colorScheme });
     try {
       grounds[colorScheme] = await page.evaluate(() => [...document.querySelectorAll('.mw-card, .mw-closing')].map((el) => getComputedStyle(el).backgroundColor));
       assert.equal(await page.locator('.nv-night').count(), 0, 'nothing on the page is pinned to the night');
@@ -829,7 +851,7 @@ test('the cards and the close stand on the page’s own hills: day in light, nig
 
 test('nothing a visitor has to read is clipped or broken: the brain’s question on a phone, a line of the chart on a desktop', { skip }, async () => {
   for (const width of [390, 360, 320]) {
-    const { page, close } = await open('/', { width, height: 844 });
+    const { page, close } = await open('/?demo', { width, height: 844 });
     try {
       await page.waitForSelector('.mw-ask-box input');
       for (const q of ASKS) {
@@ -842,7 +864,7 @@ test('nothing a visitor has to read is clipped or broken: the brain’s question
     }
   }
   for (const width of [1280, 1440]) {
-    const { page, close } = await open('/', { width, height: 900 });
+    const { page, close } = await open('/?demo', { width, height: 900 });
     try {
       await page.waitForSelector('.cmp-toggle');
       const tall = await page.locator('.cmp-toggle').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height > 40).map((el) => el.textContent.trim()));
@@ -867,11 +889,11 @@ test('the page starts in its own mode and fetches one sky: the night’s in dark
     page.on('request', (r) => /\/brand\/sky-/.test(r.url()) && skies.push(r.url().split('/').pop()));
     // The mode is on the page before any stylesheet or script of ours has arrived.
     await page.route(/\/assets\//, (r) => r.abort());
-    await page.goto(`${site.origin}/`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${site.origin}/?demo`, { waitUntil: 'domcontentloaded' });
     assert.equal(await page.getAttribute('html', 'data-mode'), opts.colorScheme);
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), opts.colorScheme === 'dark' ? 'rgb(20, 20, 20)' : 'rgb(191, 225, 255)');
     await page.unroute(/\/assets\//);
-    await page.goto(`${site.origin}/`, { waitUntil: 'networkidle' });
+    await page.goto(`${site.origin}/?demo`, { waitUntil: 'networkidle' });
     assert.deepEqual([...new Set(skies)], [want], JSON.stringify(opts));
     await ctx.close();
   }
@@ -892,13 +914,13 @@ test('the sections under the talk arrive after it, and an address that names one
   }
 });
 
-test('the tab and the home screen show the n: every icon a page names is there', { skip }, async () => {
+test('the desktop landing uses the aperture and every page ships its icons', { skip }, async () => {
   for (const route of ['/', '/install', '/join']) {
     const html = await (await fetch(`${site.origin}${route}`)).text();
     const icons = [...html.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"/g)].map((m) => m[1]);
     assert.ok(icons.length >= 3, route);
     for (const href of icons) {
-      assert.match(href, /^\/brand\/nova-icon-/, `${route} names ${href}`);
+      assert.match(href, /^\/desktop\/(favicon\.svg|icon-(32|180)\.png)$/, `${route} names ${href}`);
       assert.equal((await fetch(`${site.origin}${href}`)).status, 200, href);
     }
   }
@@ -924,8 +946,8 @@ test('an address the old site had lands on the front page', { skip }, async () =
   const { page, close } = await open('/factory');
   try {
     assert.equal(new URL(page.url()).pathname, '/');
-    assert.match(await page.textContent('h1'), /I’m \.$/);
-    assert.equal(await page.getAttribute('h1 .hl-name', 'aria-label'), 'Nova');
+    assert.equal(await page.innerText('h1'), 'One workspace.\nEvery agent.');
+    assert.equal(await page.getAttribute('.lockup', 'aria-label'), 'Nova');
   } finally {
     await close();
   }
@@ -934,7 +956,7 @@ test('an address the old site had lands on the front page', { skip }, async () =
 
 test('with motion reduced the page rests: nothing loops and nothing turns by itself', { skip }, async () => {
   const top = (page) => page.getAttribute('.mw-dial-tile[aria-pressed="true"]', 'aria-label');
-  const { page, close } = await open('/');
+  const { page, close } = await open('/?demo');
   try {
     await bring(page, '#company', 20);
     const before = await top(page);
@@ -946,7 +968,7 @@ test('with motion reduced the page rests: nothing loops and nothing turns by its
     await close();
   }
   // With motion allowed the same dial does turn, so the check above can fail.
-  const moving = await open('/', { reducedMotion: 'no-preference' });
+  const moving = await open('/?demo', { reducedMotion: 'no-preference' });
   try {
     await bring(moving.page, '#company', 20);
     const before = await top(moving.page);
@@ -957,7 +979,7 @@ test('with motion reduced the page rests: nothing loops and nothing turns by its
 });
 
 test('the page has one mode: the switch in the footer turns the greeting’s nova too', { skip }, async () => {
-  const { page, problems, close } = await open('/', { colorScheme: 'dark' });
+  const { page, problems, close } = await open('/?demo', { colorScheme: 'dark' });
   try {
     const look = () => page.evaluate(() => ({ mode: document.documentElement.dataset.mode, nova: getComputedStyle(document.querySelector('.hl-name')).color }));
     assert.deepEqual(await look(), { mode: 'dark', nova: 'rgb(245, 245, 245)' }, 'by night nova is set in paper');
@@ -969,6 +991,526 @@ test('the page has one mode: the switch in the footer turns the greeting’s nov
     await page.waitForFunction(() => document.documentElement.dataset.mode === 'dark');
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.hl-name')).color === 'rgb(245, 245, 245)', null, { timeout: 3000 });
     assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('the desktop landing tells the story in a live workspace and switches theme', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    assert.equal(await page.locator('.hero a[href="/install"]').count(), 1);
+    for (const button of await page.locator('.hero .action').all()) {
+      assert.ok(await button.evaluate(b => b.clientHeight >= 48 && getComputedStyle(b).borderWidth === '0px'));
+    }
+    assert.equal(await page.locator('.hero a[href="#project"]').count(), 1);
+    // The channel admits human avatars, never full screenshot panels.
+    assert.equal(await page.locator('#workspace img:not(.maya), #threads img, #patch img:not(.maya), .selector').count(), 0);
+    assert.ok(await page.locator('#workspace img.maya').evaluateAll(rows => rows.length >= 2 && rows.every(img => img.naturalWidth && img.width <= 36)));
+    const faces = await page.locator('#workspace .sender .pilot-face').evaluateAll(nodes =>
+      nodes.map(el => [getComputedStyle(el).color, el.firstElementChild.getAttribute('d')]));
+    assert.notEqual(faces[0][0], faces[1][0]);
+    assert.notEqual(faces[0][1], faces[1][1]);
+    assert.equal(await page.locator('header .lockup canvas').count(), 1);
+    assert.equal(await page.locator('.chapter .narration > span').count(), 0);
+    assert.match(await page.locator('#project small').innerText(), /Engineering case study/i);
+    assert.equal(await page.locator('#brief .coding video').count(), 1);
+    assert.ok(await page.locator('.rig video').evaluate(v => v.playbackRate >= 1.5));
+    const chat = page.locator('#workspace figure');
+    assert.match(await chat.evaluate(el => getComputedStyle(el).backgroundImage), /radial-gradient/);
+    assert.deepEqual(await chat.locator('[data-speaker]').evaluateAll(rows => rows.map(r => r.dataset.speaker)),
+      ['Maya Chen', 'You', 'Maya Chen', 'You', 'Atlas', 'Iris', 'Atlas']);
+    assert.match(await chat.innerText(), /0.2 m\/s/);
+    assert.match(await page.locator('#project').innerText(), /reinforcement learning/i);
+    assert.ok(await page.locator('#workspace').evaluate(el => !!(el.compareDocumentPosition(document.querySelector('#brief')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    assert.equal(await chat.locator('.sender .pilot-face').count(), 3);
+    assert.match(await page.locator('#brief .coding').innerText(), /Astra/);
+    // The live timeline replaces the separate inspector. Every step is reachable on the preview.
+    assert.equal(await page.locator('#brief details, #brief .inspector').count(), 0);
+    assert.equal(await page.locator('#brief .rig #threads').count(), 1);
+    const events = page.locator('#threads button');
+    assert.equal(await events.count(), 8);
+    for (const event of await events.all()) {
+      await event.click();
+      assert.equal(await event.getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('#threads li:last-child').innerText(), await event.getAttribute('aria-label'));
+    }
+    assert.match(await page.locator('#threads').innerText(), /Iris/);
+    assert.match(await page.locator('.closing').innerText(), /Free and open source/i);
+    assert.equal(await page.locator('.closing a[href$="/blob/main/LICENSE"]').count(), 1);
+    assert.ok(await page.locator('footer a[href^="#"]').count() >= 5);
+    assert.match(await page.locator('.closing [role="tooltip"]').textContent(), /Engineering Pack/);
+    assert.ok(await page.locator('.sources a, footer a[href^="#"]').evaluateAll(links => links.every(a => document.querySelector(a.hash))));
+    const labels = await events.evaluateAll(btns => btns.map(btn => btn.getAttribute('aria-label')).join(' '));
+    assert.match(labels, /Replay.*flight 42.*reward.ts.*100 flights/i);
+    assert.deepEqual(await page.locator('.revision-head code').allTextContents(), ['main', 'kite/flight']);
+    assert.match(await page.locator('.traces').innerText(), /Before.*40 cm[\s\S]*After.*0 cm/);
+    assert.equal(await page.locator('#patch .landings i').count(), 100);
+    assert.equal(await page.locator('#patch .landings [data-landed="true"]').count(), 94);
+    assert.match(await page.locator('#patch').innerText(), /0.16 m\/s/);
+    const surface = () => chat.locator('.window').evaluate(el => getComputedStyle(el).backgroundColor);
+    const light = await surface();
+    await page.getByRole('button', { name: 'Switch to dark' }).click();
+    assert.equal(await page.getAttribute('html', 'data-mode'), 'dark');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#workspace .window')).backgroundColor === 'rgb(20, 20, 20)');
+    assert.notEqual(await surface(), light);
+    await page.locator('.hero a[href="#project"]').click();
+    assert.equal(new URL(page.url()).hash, '#project');
+  } finally {
+    await close();
+  }
+});
+
+test('the replay toolbar icons stay compact above the full-width altitude chart', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    for (const width of [1400, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      // Chrome can still use the previous viewport's vw gutters on the first frame.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const { icons, chart } = await page.locator('.rig').evaluate(el => ({
+        icons: [...el.querySelectorAll('.window-bar svg')].map(icon => icon.getBoundingClientRect().width).filter(Boolean),
+        chart: el.querySelector('.telemetry svg').getBoundingClientRect().width,
+      }));
+      assert.ok(icons.length > 0 && icons.every(n => n < 28), icons.join(','));
+      assert.ok(chart > 100, width + 'px chart ' + chart);
+    }
+  } finally { await close(); }
+});
+
+test('intro emphasis waits for the center of the viewport', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    for (const width of [1400, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      const weight = ratio => page.locator('.statement h2').evaluate(async (el, r) => {
+        const rect = el.getBoundingClientRect();
+        window.scrollBy({top: rect.top + rect.height / 2 - innerHeight * r, behavior: 'instant'});
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        return [...el.querySelectorAll('.read-word')].map(w => Number(getComputedStyle(w).fontWeight));
+      }, ratio);
+      assert.ok((await weight(.8)).every(w => w === 400));
+      assert.ok((await weight(.5)).some(w => w > 540));
+      assert.ok((await weight(.2)).every(w => w === 475));
+    }
+  } finally { await close(); }
+});
+
+test('Control opens a navigable overview and Pilot research reaches a coding thread', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const control = page.getByRole('button', { name: 'Control', exact: true });
+    assert.equal(await control.count(), 1);
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      // Settle viewport-relative padding before we measure what opening Control moves.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await control.evaluate(el => el.scrollIntoView({block: 'center', behavior: 'instant'}));
+      const before = await control.boundingBox();
+      await control.click();
+      assert.deepEqual(await control.boundingBox(), before);
+      assert.equal(await control.getAttribute('aria-expanded'), 'true');
+      const panel = page.locator('#control-panel');
+      assert.ok(await panel.isVisible());
+      assert.equal(await panel.locator('a').count(), 4);
+      assert.ok(await panel.evaluate(el => {
+        const h = document.querySelector('.statement h2').getBoundingClientRect();
+        return [...el.children].every(card => {
+          const r = card.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth && (r.bottom <= h.top || r.top >= h.bottom || r.right <= h.left || r.left >= h.right);
+        });
+      }));
+      await page.keyboard.press('Escape');
+      assert.ok(await panel.isHidden());
+    }
+    assert.equal(await page.locator('#workspace .jobs, #brief .coding-chat .pilot-face, #threads .jobs').count(), 0);
+    assert.equal(await page.locator('#research .research-doc li').count(), 3);
+    assert.match(await page.locator('#research .composer').innerText(), /landing.md/);
+    assert.match(await page.locator('#research').innerText(), /landing.md/);
+    await page.locator('#research .thread-ticket').click();
+    assert.equal(new URL(page.url()).hash, '#brief');
+    assert.match(await page.locator('#brief .coding').innerText(), /landing.md/);
+    assert.match(await page.locator('#parallax').innerText(), /Git/);
+    // Replay is the primary action in this preview. The fix is inspected under Parallax.
+    assert.equal(await page.getByRole('button', { name: 'Source', exact: true }).count(), 0);
+    assert.match(await page.locator('#parallax .diff').innerText(), /reward/);
+    await page.getByRole('button', { name: 'Replay flight 42', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.rig video').currentTime > 0);
+    assert.ok(await page.locator('#brief .rig video').isVisible());
+  } finally { await close(); }
+});
+
+test('the Pilot points at Task and the brief opens in a running coding thread', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    const task = page.locator('#research').getByRole('link', { name: 'Task', exact: true });
+    assert.equal(await task.count(), 1);
+    await task.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const sensors = page.locator('#research pre');
+    await page.waitForFunction(() => document.querySelector('#research figure').dataset.playing === 'true');
+    assert.ok(await sensors.isVisible());
+    assert.match(await sensors.innerText(), /contact +false/);
+    assert.equal(await page.locator('.research .lookup .shimmer').count(), 1);
+    await page.waitForFunction(() => document.querySelector('#research figure').dataset.step === '2');
+    assert.match(await page.locator('.research-doc .shimmer').innerText(), /landing.md/);
+    await page.waitForFunction(() => document.querySelector('#research figure').dataset.step === '3');
+    assert.match(await sensors.innerText(), /contact +true/);
+    await page.waitForFunction(() => {
+      const pointer = document.querySelector('.task-pointer').getBoundingClientRect();
+      const target = document.querySelector('#research .composer a').getBoundingClientRect();
+      return pointer.left > target.left && pointer.left < target.right &&
+        pointer.top > target.top && pointer.top < target.bottom && Number(getComputedStyle(document.querySelector('.task-pointer')).opacity) > .7;
+    }, null, { timeout: 1800 });
+    await page.waitForFunction(() => document.querySelector('#research figure').dataset.step === '4');
+    assert.match(await page.locator('#research .composer').innerText(), /landing.md/);
+    await task.click();
+    assert.equal(new URL(page.url()).hash, '#brief');
+    await page.waitForFunction(() => document.querySelector('.coding .reply').dataset.visible === 'false');
+    await page.waitForFunction(() => document.querySelector('.coding .reply').dataset.visible === 'true', null, { timeout: 5000 });
+    assert.match(await page.locator('.coding .reply').innerText(), /40 cm/);
+  } finally { await close(); }
+});
+
+test('dark mode uses neutral ink on the print and the aperture responds to the pointer', { skip }, async () => {
+  const { page, close } = await open('/', {colorScheme: 'dark', reducedMotion: 'no-preference'});
+  try {
+    const hero = page.locator('.hero canvas');
+    const blue = () => hero.evaluate(el => {
+      const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      return pixels.some((v, i) => i % 4 === 2 && v - pixels[i - 2] > 40);
+    });
+    assert.ok(!await blue());
+    const bounds = await hero.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width * .74, bounds.y + bounds.height * .26);
+    await page.waitForTimeout(350);
+    assert.ok(await blue());
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(1050);
+    assert.ok(!await blue());
+    const plate = page.locator('#project canvas');
+    await plate.scrollIntoViewIfNeeded();
+    assert.ok(await plate.evaluate(el => {
+      const rgba = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      return rgba.every((v, i) => i % 4 !== 2 || Math.abs(v - rgba[i - 2]) < 5);
+    }));
+  } finally { await close(); }
+});
+
+test('inline definitions align their icons and text with the surrounding line', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({width, height: 800});
+      // Let the viewport gutters and paragraph wrapping settle before measuring the baseline.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const offsets = await page.locator('.term button').evaluateAll(buttons => buttons.map(button => {
+        const center = rect => rect.top + rect.height / 2;
+        const marker = document.createElement('span');
+        marker.style.cssText = 'display:inline-block;width:0;vertical-align:baseline';
+        button.parentElement.after(marker);
+        const line = marker.getBoundingClientRect().top;
+        marker.remove();
+        const label = document.createRange();
+        label.selectNodeContents(button.lastChild);
+        const box = button.getBoundingClientRect();
+        return [Math.abs(center(box) - center(button.firstElementChild.getBoundingClientRect())),
+          Math.abs(center(box) - center(label.getBoundingClientRect())), Math.abs(line - center(box) - parseFloat(getComputedStyle(button).fontSize) * .36)];
+      }));
+      for (const shifts of offsets) assert.ok(shifts.every(x => x < 1.75), width + 'px ' + shifts);
+    }
+  } finally { await close(); }
+});
+
+test('inline definitions open on hover and keyboard focus and close on Escape', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const term = page.getByRole('button', { name: 'Parallax', exact: true });
+    assert.equal(await term.count(), 1);
+    const tip = page.getByRole('tooltip');
+    assert.equal(await tip.count(), 0);
+    await term.hover();
+    assert.match(await tip.innerText(), /changes/);
+    assert.equal(await tip.evaluate(el => getComputedStyle(el).borderRadius), '0px');
+    assert.match(await page.locator('#brief .term').filter({ hasText: 'Codex' }).locator('[role="tooltip"]').textContent(), /subscription/);
+    assert.equal(await tip.getAttribute('id'), await term.getAttribute('aria-describedby'));
+    await page.mouse.move(0, 0);
+    assert.equal(await tip.count(), 0);
+    await term.focus();
+    await tip.waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await tip.count(), 0);
+  } finally {
+    await close();
+  }
+});
+
+test('chart labels and inline definitions fit on a small touch screen without shifting the story', { skip }, async () => {
+  const { page, close } = await open('/', { width: 320, height: 600, hasTouch: true });
+  try {
+    const tip = page.getByRole('tooltip');
+    const labelsFit = await page.locator('.traces svg text').evaluateAll(labels => labels.every(label => {
+      const box = label.getBBox();
+      return box.x >= 0 && box.x + box.width <= label.ownerSVGElement.viewBox.baseVal.width;
+    }));
+    assert.ok(labelsFit, 'altitude and touchdown labels must fit at phone width');
+    const terms = page.locator('.narration .term button');
+    assert.ok(await terms.count() >= 5);
+    for (const button of await terms.all()) {
+      await button.evaluate(b => b.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      const before = await button.boundingBox();
+      await button.tap();
+      const box = await tip.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= 320 && box.y >= 0 && box.y + box.height <= 600);
+      assert.deepEqual(await button.boundingBox(), before);
+      await page.touchscreen.tap(1, 1);
+      assert.equal(await tip.count(), 0);
+    }
+  } finally {
+    await close();
+  }
+});
+
+test('the activity card overlaps the replay without covering the drone or telemetry', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    for (const width of [320, 390, 620, 960, 1400]) {
+      await page.setViewportSize({width, height: 800});
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const card = page.locator('.rig #threads');
+      assert.equal(await card.count(), 1);
+      const video = await page.locator('.rig video').boundingBox();
+      const meter = await page.locator('.telemetry').boundingBox();
+      const box = await card.boundingBox();
+      assert.ok(box.y > video.y + video.height * .55 && box.y < video.y + video.height);
+      assert.ok(box.y + box.height <= meter.y + 1);
+      assert.ok(box.x >= video.x && box.x + box.width <= video.x + video.width + 1);
+      for (const button of await card.locator('button').all()) {
+        await button.click();
+        assert.ok(await card.evaluate(el => [...el.querySelectorAll('li, button')].every(node =>
+          node.scrollWidth <= node.clientWidth + 1 && node.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1)));
+      }
+    }
+  } finally { await close(); }
+});
+
+test('the drone walkthrough stays inline and can be explored without motion', { skip }, async () => {
+  const { page, problems, close } = await open('/');
+  try {
+    assert.equal(await page.locator('#workspace a[href$=".webp"]').count(), 0);
+    assert.equal(await page.locator('.rig video').evaluate(v => v.paused), true);
+    const activity = page.locator('#threads button');
+    await activity.first().click();
+    assert.match(await page.locator('#threads').innerText(), /Maya/);
+    await activity.nth(1).click();
+    assert.match(await page.locator('#threads').innerText(), /MCP/);
+    assert.match(await page.locator('.research').innerText(), /Firecrawl/);
+    assert.equal(await page.locator('#brief video').count(), 1);
+    assert.equal(await page.locator('.rig .telemetry svg').count(), 1);
+    assert.deepEqual(await page.locator('#plans ul:first-child li').allTextContents(), [...TOOLS.map(t => t.name), 'Gemini CLI', 'Kiro']);
+    assert.equal(await page.locator('.hero p').innerText(), await page.locator('meta[name="description"]').getAttribute('content'));
+    await page.evaluate(() => document.fonts.ready);
+    assert.deepEqual(await page.evaluate(() => ['h1', '.hero p', '.action', '.desktop code'].map(s =>
+      getComputedStyle(document.querySelector(s)).fontFamily.split(',')[0].replaceAll('"', ''))), ['Geist', 'Geist', 'Geist', 'Geist Mono']);
+    assert.equal(await page.locator('#project input, #parallax button:not([aria-describedby]), #connect button:not([aria-describedby])').count(), 0);
+    assert.match(await page.locator('#brief').innerText(), /drone/i);
+    assert.match(await page.locator('#connect output').innerText(), /passed/i);
+    assert.match(await page.locator('#parallax output').innerText(), /landed/i);
+    await page.locator('#notify button').click();
+    assert.match(await page.locator('.alert').innerText(), /Approve/);
+    await page.locator('#notify button').click();
+    assert.match(await page.locator('.alert').innerText(), /complete/i);
+    assert.equal(await page.locator('.desktop a[href$=".webp"]').count(), 0);
+    assert.ok(await page.locator('#notify').isVisible());
+    assert.equal(await page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').length), 0);
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('runtime figures distinguish fields, command counts and first-check timings', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const plots = page.locator('.benchmark');
+    assert.equal(await plots.count(), 3);
+    assert.match(await plots.first().innerText(), /Chat history/);
+    assert.equal(await page.locator('.memory .query').count(), 3);
+    assert.equal(await page.locator('.memory .layer[data-on="true"]').count(), 3);
+    assert.match(await page.locator('.memory output').textContent(), /reward.ts/);
+    assert.match(await page.locator('.diff').textContent(), /contact && speed < 0.2/);
+    assert.deepEqual(await plots.locator('figure').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), [
+      'Handoff fields retained', 'Commands run', 'Time to first check',
+    ]);
+    assert.deepEqual(await plots.locator('data').evaluateAll(nodes => nodes.map(node => Number(node.value))), [3, 8, 607, 338, 253.5, 167.5]);
+    assert.deepEqual(await plots.first().locator('.fields').evaluateAll(rows => rows.map(row =>
+      [row.children.length, row.querySelectorAll('[data-kept="true"]').length])), [[8, 3], [8, 8]]);
+    assert.deepEqual(await plots.locator('.waffle').evaluateAll(rows => rows.map(row =>
+      [...row.children].reduce((sum, cell) => sum + Number(cell.dataset.commands), 0))), [607, 338]);
+    // Check tenths of a millisecond. CSS serializes the percentage just below the half-ms boundary.
+    assert.deepEqual(await plots.locator('.timeline').evaluateAll(rows => rows.map(row =>
+      [row.dataset.setup, row.dataset.total, Math.round(parseFloat(row.firstElementChild.style.width) * 30) / 10])),
+      [['113.5', '253.5', 253.5], ['146.5', '167.5', 167.5]]);
+    assert.equal(await plots.locator('.fields i[title]').count(), 16);
+    assert.equal(await plots.locator('details').count(), 0);
+  } finally {
+    await close();
+  }
+});
+
+test('drone story plays on entry and pauses globally', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    assert.equal(await page.locator('header .lockup span').evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.equal(await page.locator('.aperture img').count(), 0);
+    const field = page.locator('.hero canvas');
+    assert.equal(await field.count(), 1);
+    const pixels = () => field.evaluate(el => el.getContext('2d').getImageData(
+      Math.floor(el.width * .72), Math.floor(el.height * .32), 90, 90).data.join());
+    const start = await pixels();
+    await page.waitForTimeout(250);
+    assert.notEqual(await pixels() === start, true);
+    assert.equal(await page.locator('#brief .rig video').count(), 1);
+    for (const selector of ['.rig', '#workspace figure', '.coding', '.traces', '.network', '.phone']) {
+      const scene = page.locator(selector);
+      await scene.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await page.waitForFunction(s => document.querySelector(s).dataset.step === '1', selector, { timeout: 5500 });
+      if (selector === '.coding') {
+        assert.match(await page.locator('#threads').innerText(), /MCP/);
+        assert.ok(await page.locator('.coding-chat .shimmer').isVisible());
+        await page.waitForFunction(() => document.querySelector('.coding').dataset.step === '4', null, { timeout: 6200 });
+        assert.match(await page.locator('#threads').innerText(), /40 cm/);
+        await page.locator('.rig button[aria-label="Replay flight 42"]').click();
+        assert.equal(await scene.getAttribute('data-step'), '0');
+      }
+      if (selector === '.rig') {
+        await page.waitForFunction(() => document.querySelector('.rig video').currentTime > 0);
+      }
+      if (selector === '#workspace figure') {
+        assert.ok(await scene.locator('[data-speaker="Atlas"]').first().isVisible());
+        assert.ok(await scene.locator('[data-speaker="Maya Chen"]').first().isVisible());
+        assert.ok(await scene.locator('[data-speaker="Iris"]').isHidden());
+        await page.waitForFunction(() => document.querySelectorAll('#workspace .bubble .word').length > 4
+          && Array.from(document.querySelectorAll('#workspace .message[data-visible="true"] .word')).some(w => Number(getComputedStyle(w).opacity) < 1));
+        assert.ok(await page.locator('.rig video').evaluate(v => v.paused));
+      }
+    }
+    await page.locator('.alert').click();
+    await page.locator('.pipeline').waitFor({timeout: 2000});
+    await page.getByRole('button', { name: 'Pause motion' }).click();
+    const still = await page.locator('.phone').getAttribute('data-step');
+    await page.waitForTimeout(3200);
+    assert.equal(await page.locator('.phone').getAttribute('data-step'), still);
+    await page.getByRole('button', { name: 'Play motion' }).click();
+    await page.waitForFunction(n => document.querySelector('.phone').dataset.step !== n, still);
+  } finally {
+    await close();
+  }
+});
+
+test('scrolling into a benchmark preserves the full command counts', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    const figure = page.locator('#parallax figure');
+    await figure.evaluate(el => window.scrollBy({top: el.getBoundingClientRect().bottom - innerHeight + 60, behavior: 'instant'}));
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.deepEqual(await figure.locator('.waffle').evaluateAll(rows => rows.map(r => getComputedStyle(r).clipPath)), ['none', 'none']);
+    const [before, after] = await figure.locator('.waffle').evaluateAll(rows => rows.map(row =>
+      [...row.querySelectorAll('i')].reduce((total, bar) => total + bar.getBoundingClientRect().width, 0)));
+    assert.ok(before > 0 && Math.abs(after / before - 338 / 607) < 0.005);
+  } finally {
+    await close();
+  }
+});
+
+test('the Kite print resolves to two inks and reveals the simulator on hover', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const plate = page.locator('#project canvas');
+    assert.equal(await plate.count(), 1);
+    await plate.scrollIntoViewIfNeeded();
+    const colors = () => plate.evaluate(el => {
+      const rgba = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      return new Set(new Uint32Array(rgba.buffer)).size;
+    });
+    await page.waitForFunction(() => document.querySelector('#project canvas').width > 300);
+    assert.equal(await colors(), 2);
+    await plate.hover();
+    assert.ok(await colors() > 50);
+    await page.mouse.move(1, 1);
+    assert.equal(await colors(), 2);
+  } finally { await close(); }
+});
+
+test('the footer draws the Nova blueprint and reacts to the pointer', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    const word = page.getByRole('link', { name: 'Nova, back to top' });
+    const canvas = word.locator('canvas');
+    assert.equal(await canvas.count(), 1);
+    await word.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.waitForFunction(() => document.querySelector('.signature canvas').width > 300);
+    const tinted = () => canvas.evaluate(el => {
+      const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      let blue = 0, ink = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 3] > 64) ink++;
+        if (pixels[i + 2] - pixels[i] > 35) blue++;
+      }
+      return { blue, coverage: ink / (pixels.length / 4) };
+    });
+    const still = await tinted();
+    assert.ok(still.coverage > .1 && still.coverage < .48);
+    assert.equal(still.blue, 0);
+    await canvas.hover({position: {x: 24, y: 55}});
+    await page.waitForTimeout(250);
+    assert.ok((await tinted()).blue > 40);
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(750);
+    assert.deepEqual(await tinted(), still);
+    await word.click();
+    assert.equal(new URL(page.url()).hash, '#top');
+  } finally { await close(); }
+});
+
+test('the hero keeps the header aperture legible inside moving data and holds its pose when paused', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const hero = page.locator('.hero canvas');
+    // Compare the resting globe to the actual header mask. A plain sphere has no blade contrast.
+    const contrast = () => hero.evaluate(async el => {
+      const logo = new Image();
+      logo.src = getComputedStyle(document.querySelector('header .lockup span')).maskImage.slice(5, -2);
+      await logo.decode();
+      const mask = document.createElement('canvas');
+      mask.width = mask.height = 100;
+      const ctx = mask.getContext('2d');
+      ctx.drawImage(logo, 0, 0, 100, 100);
+      const shape = ctx.getImageData(0, 0, 100, 100).data;
+      const radius = Math.min(el.width * .176, el.height * .38);
+      const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      const sums = [0, 0], counts = [0, 0];
+      for (let y = 0; y < el.height; y++) for (let x = 0; x < el.width; x++) {
+        const u = (x - el.width * .74) / (radius * .95);
+        const v = (y - el.height * .49) / (radius * .95);
+        if (u * u + v * v > .95) continue;
+        const cell = Math.floor(50 + v * 50) * 100 + Math.floor(50 + u * 50);
+        const blade = Number(shape[4 * cell + 3] > 128);
+        sums[blade] += pixels[4 * (y * el.width + x) + 3];
+        counts[blade]++;
+      }
+      return sums[1] / counts[1] - sums[0] / counts[0];
+    });
+    assert.ok(await contrast() > 65, 'the eight blades stand out from the surrounding dots');
+    const frame = () => hero.evaluate(el => el.toDataURL());
+    const initial = await frame();
+    await page.getByRole('button', { name: 'Play motion' }).click();
+    await page.waitForTimeout(2200);
+    await page.getByRole('button', { name: 'Pause motion' }).click();
+    assert.ok(await contrast() > 65, 'data flows around the upright aperture');
+    const paused = await frame();
+    assert.ok(initial !== paused);
+    await page.waitForTimeout(220);
+    assert.ok(paused === await frame());
   } finally {
     await close();
   }

@@ -4,6 +4,13 @@
  * reads the built stylesheet back against that file). Nothing is invented in this file.
  */
 @font-face {
+  font-family: 'Geist';
+  src: url('/fonts/geist-latin-wght-normal.woff2') format('woff2-variations');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
   font-family: 'Funnel Display';
   src: url('/fonts/funnel-display-latin-wght-normal.woff2') format('woff2-variations');
   font-weight: 300 800;
@@ -62,6 +69,7 @@
   --approval: rgba(20, 20, 20, 0.035);
   --float: 0 10px 26px rgba(20, 20, 20, 0.16);
 
+  --desktop: 'Geist', system-ui, sans-serif;
   --display: 'Funnel Display', 'Inter Tight', system-ui, sans-serif;
   --read: 'Inter Tight', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -404,4 +412,18 @@ button.mark,
   background: currentColor;
   -webkit-mask: url('/logos/github.svg') center / contain no-repeat;
   mask: url('/logos/github.svg') center / contain no-repeat;
+}
+
+.lockup {
+  display: flex;
+  align-items: center;
+  font: 500 29px/1 var(--desktop);
+  letter-spacing: -.035em;
+  gap: .3em;
+}
+.lockup span {
+  width: 1em;
+  height: 1em;
+  background: currentColor;
+  mask: url('/desktop/orbital-aperture.svg') center / contain no-repeat;
 }
