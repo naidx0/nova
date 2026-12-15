@@ -89,8 +89,9 @@ A Pilot is drawn as a geometric silhouette with two eyes, on a 100 by 100 grid, 
 
 - **Ten shapes**, in `desktop/src/bots.json`: lozenge, orb, block, diamond, hexagon, octagon, capsule, pentagon, prism,
   chevron. A Pilot without a chosen shape gets one from its id, so it looks the same on every screen and computer.
-- **Three colours**, picked in the Pilot's profile: Blue (`.color0`, drawn in `--plan`), Green (`.color1`, `--add-text`)
-  and Orange (`.color2`, `--u0`).
+- **Ten colours** are available when creating and editing a Pilot. Blue, Green and Orange keep their
+  original indices, followed by Amber, Rose, Cyan, Moss, Slate, Navy and Jade. Each uses a theme token.
+  The sidebar draws the mark at 36 px.
 - **Moods move the eyes and body**, not the colour: idle, working (reading, writing, searching, handing off), waiting
   (a small cue at the top right) and a short happy hop when work finishes.
 - People are never drawn as Pilots: a person keeps their own avatar.

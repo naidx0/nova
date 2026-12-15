@@ -37,6 +37,20 @@ pub struct Replies {
     pub preview: Vec<ReplyPreview>,
 }
 
+/// The newest message of a thread ([`Store::last_message`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LastSaid {
+    /// The member who said it; `None` for the person in their own thread or an unsigned agent.
+    pub author: Option<String>,
+    /// A person said it, not an agent.
+    pub person: bool,
+    pub text: String,
+    /// When it started: its first row's time, which a streamed reply keeps through its fold.
+    pub at: i64,
+    /// The thread's newest text or turn-end row when it was read: how far a screen showing it has shown.
+    pub id: i64,
+}
+
 /// One message as a person reads it.
 pub(crate) struct Said {
     /// The newest row the message joined (`msg:` items mark the thread seen to it).
@@ -264,17 +278,27 @@ impl Store {
     /// nothing has been said. The last of [`Store::said`]'s tail, read newest row first and only back to where that
     /// message starts: the sidebar asks it of every thread, so it never reads a whole thread.
     pub fn last_said(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
+        Ok(self.last_message(thread_id)?.map(|m| m.text))
+    }
+
+    /// [`Store::last_said`] with who said it, when it started, and the newest row read.
+    pub fn last_message(&self, thread_id: i64) -> rusqlite::Result<Option<LastSaid>> {
         let mut st = self.conn.prepare_cached(
-            "SELECT role, kind, author, body FROM messages
+            "SELECT role, kind, author, body, created_at, id FROM messages
              WHERE thread_id=?1 AND kind IN ('text','exit') ORDER BY id DESC LIMIT ?2",
         )?;
         let mut rows = st.query(params![thread_id, ROWS_MAX])?;
-        // The agent whose streamed rows make the message so far.
+        // The newest row read, when the message so far started, and the agent whose streamed rows make it.
+        let (mut at, mut id) = (0, 0);
         let mut by: Option<Option<String>> = None;
         let mut parts: Vec<String> = vec![];
+        let mut person = false;
         while let Some(r) = rows.next()? {
             let (role, kind, author): (String, String, Option<String>) =
                 (r.get(0)?, r.get(1)?, r.get(2)?);
+            if id == 0 {
+                id = r.get(5)?;
+            }
             if kind == "exit" {
                 // A turn's end after the message ends nothing; one before it is where it starts.
                 if by.is_some() {
@@ -282,24 +306,37 @@ impl Store {
                 }
                 continue;
             }
-            let person = role == "user";
+            let from_person = role == "user";
             match &by {
                 None => {
                     parts.push(text_of(&r.get::<_, String>(3)?));
+                    at = r.get(4)?;
                     // A person's text is a message of its own.
-                    if person {
+                    if from_person {
+                        person = true;
+                        by = Some(author);
                         break;
                     }
                     by = Some(author);
                 }
-                Some(a) if !person && *a == author => parts.push(text_of(&r.get::<_, String>(3)?)),
+                Some(a) if !from_person && *a == author => {
+                    parts.push(text_of(&r.get::<_, String>(3)?));
+                    at = r.get(4)?;
+                }
                 Some(_) => break,
             }
         }
-        Ok((!parts.is_empty()).then(|| parts.into_iter().rev().collect()))
+        Ok(by.map(|author| LastSaid {
+            author,
+            person,
+            text: parts.into_iter().rev().collect(),
+            at,
+            id,
+        }))
     }
 
     /// The person has seen `thread_id` up to `message_id` (its newest message when absent). The mark never moves back.
+    /// A `message_id` no longer stored (folded away since it was shown) marks up to the thread's newest message before it.
     pub fn thread_mark_seen(
         &self,
         thread_id: i64,
@@ -311,17 +348,27 @@ impl Store {
             )));
         }
         let upto: i64 = match message_id {
-            Some(m) => self
+            Some(m) => match self
                 .conn
-                .query_row(
-                    "SELECT id FROM messages WHERE id=?1 AND thread_id=?2",
-                    params![m, thread_id],
-                    |r| r.get(0),
-                )
+                .query_row("SELECT thread_id FROM messages WHERE id=?1", [m], |r| {
+                    r.get::<_, i64>(0)
+                })
                 .optional()?
-                .ok_or_else(|| {
-                    ApiError::invalid(format!("Message {m} is not in thread {thread_id}."))
-                })?,
+            {
+                Some(t) if t == thread_id => m,
+                Some(_) => {
+                    return Err(ApiError::invalid(format!(
+                        "Message {m} is not in thread {thread_id}."
+                    )))
+                }
+                // Gone since the person was shown it (a reply's pieces fold into its last row): the thread's newest
+                // message before it, never one that came after.
+                None => self.conn.query_row(
+                    "SELECT COALESCE(MAX(id),0) FROM messages WHERE thread_id=?1 AND id<?2",
+                    params![thread_id, m],
+                    |r| r.get(0),
+                )?,
+            },
             None => self.conn.query_row(
                 "SELECT COALESCE(MAX(id),0) FROM messages WHERE thread_id=?1",
                 [thread_id],
@@ -863,6 +910,106 @@ mod tests {
         assert_eq!(last(members).as_deref(), Some("mate:ada"));
         assert_eq!(last(ended).as_deref(), Some("bye"));
         assert_eq!(last(stepped).as_deref(), Some("Looking. Found it."));
+    }
+
+    /// A channel's or a Pilot's row says who spoke last and when: the newest message's author, whether the person said
+    /// it, and the time of its newest row.
+    #[test]
+    fn last_message_says_who_spoke_last_and_when() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        assert_eq!(s.last_message(t).unwrap(), None);
+        s.add_message_by(t, "user", "text", "hi how are you guys", Some("maya"))
+            .unwrap();
+        let said = s.last_message(t).unwrap().unwrap();
+        assert_eq!(said.author.as_deref(), Some("maya"));
+        assert!(said.person);
+        assert_eq!(said.text, "hi how are you guys");
+        s.add_message_by(t, "assistant", "text", "On it. ", Some("mate:ada"))
+            .unwrap();
+        s.add_message_by(t, "assistant", "text", "Done.", Some("mate:ada"))
+            .unwrap();
+        let said = s.last_message(t).unwrap().unwrap();
+        assert_eq!(
+            (said.author.as_deref(), said.person, said.text.as_str()),
+            (Some("mate:ada"), false, "On it. Done.")
+        );
+        // Dated by its first row and named by its newest: the toast and the seen mark key on these.
+        let (started, newest): (i64, i64) = s
+            .conn
+            .query_row(
+                "SELECT MIN(created_at), MAX(id) FROM messages WHERE thread_id=?1 AND author='mate:ada'",
+                [t],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((said.at, said.id), (started, newest));
+    }
+
+    /// A reply streams in as several rows and then folds into its last one with its first row's time. Through both, the
+    /// message keeps the time it started, so neither a row that streams in nor the fold reads as a new message; its id
+    /// is the newest row, which moves with every row and survives the fold.
+    #[test]
+    fn a_streamed_reply_keeps_its_start_while_it_streams_and_after_it_folds() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "go").unwrap();
+        s.add_text_events(t, &["The ".into()]).unwrap();
+        s.conn
+            .execute(
+                "UPDATE messages SET created_at=1000 WHERE thread_id=?1 AND role='agent'",
+                [t],
+            )
+            .unwrap();
+        let first = s.last_message(t).unwrap().unwrap();
+        assert_eq!(first.at, 1000);
+        s.add_text_events(t, &["answer.".into()]).unwrap();
+        let streaming = s.last_message(t).unwrap().unwrap();
+        assert_eq!(streaming.text, "The answer.");
+        assert_eq!(
+            streaming.at, 1000,
+            "a row that streams in is the same message"
+        );
+        assert!(streaming.id > first.id, "and moves its newest row");
+        s.add_message(t, "agent", "exit", "{}").unwrap();
+        crate::store::fold_ended_replies(&s.conn).unwrap();
+        let rows: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE thread_id=?1 AND role='agent' AND kind='text'",
+                [t],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1, "the reply folded");
+        let folded = s.last_message(t).unwrap().unwrap();
+        assert_eq!(
+            (folded.text.as_str(), folded.at),
+            ("The answer.", 1000),
+            "the fold keeps the start"
+        );
+        assert!(folded.id >= streaming.id);
+    }
+
+    /// The app marks a thread seen up to the newest row it showed. A row folded away since reads as the thread's newest
+    /// message before it, so the mark never passes what was on screen and a message that came after stays unread.
+    #[test]
+    fn seen_up_to_a_shown_row_that_is_gone_since() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let first = s
+            .add_message_by(t, "user", "text", "first", Some("maya"))
+            .unwrap();
+        let shown = s
+            .add_message_by(t, "user", "text", "second", Some("maya"))
+            .unwrap();
+        s.add_message_by(t, "user", "text", "after the screen", Some("maya"))
+            .unwrap();
+        s.conn
+            .execute("DELETE FROM messages WHERE id=?1", [shown])
+            .unwrap();
+        let u = s.thread_mark_seen(t, Some(shown)).unwrap();
+        assert_eq!((u.last_seen_id, u.unread), (first, 1));
     }
 
     /// The sidebar asks every thread for its last line on each rebuild, so the line reads that message's rows, not

@@ -81,7 +81,9 @@ import {
   olderModels,
   modelLabels,
   visibleProviders,
+  said,
   type Home,
+  type Last,
   type Data,
   type Prefs,
   type Panel,
@@ -276,6 +278,23 @@ export function rowState(t: { status: string; last_at_ms?: number }, needs: bool
 export function ago(at?: number, now = Date.now()) {
   const s = Math.max(0, (now - (at || now)) / 1000);
   return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
+}
+// A channel's or a Pilot's sidebar row: its tile, its name with when it last moved and a dot while unread, and its
+// newest message (`quiet` when nothing has been said).
+export function Room({ face, name, last, quiet, open, ...rest }: {
+  face: React.ReactNode; name: string; last?: Last | null; quiet: string; open: boolean;
+} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button className="wide pilotLink" aria-pressed={open} {...rest}>
+      {face}
+      <span className="room">
+        <b>{name}</b>
+        {last && <time>{ago(last.timestamp)}</time>}
+        {!open && !!last?.unread && <i className="dot" />}
+        <small>{last ? said(last) : quiet}</small>
+      </span>
+    </button>
+  );
 }
 // When a plan window resets: in 1h 20m within a day, else its weekday and time.
 const resets = (at: number, now = Date.now()) =>
@@ -498,6 +517,128 @@ export function ModeSlots({ access, current, pick, step }: {
   );
 }
 export { olderModels };
+// The composer and Pilot editor share the picker. Only the composer changes account defaults.
+export function ModelPicker({
+  provider, providers, model, effort, selectModel, close, at, stars = [], save, sub,
+  mode, moding = false, showModes = () => {}, modeTrigger, children,
+}: {
+  provider: Provider;
+  providers: Provider[];
+  model: Model;
+  effort: string;
+  selectModel: (p: Provider, m: Model, effort?: string) => void;
+  close: () => void;
+  at?: Point;
+  stars?: string[];
+  save?: (patch: Partial<Prefs>) => void;
+  sub?: (id: string) => Data | undefined;
+  mode?: Mode;
+  moding?: boolean;
+  showModes?: (on: boolean) => void;
+  modeTrigger?: React.Ref<HTMLButtonElement>;
+  children?: React.ReactNode;
+}) {
+  const [listing, list] = useState(false);
+  const [olderOpen, openOlder] = useState<string[]>([]);
+  function modelRow(p: Provider, m: Model) {
+    const key = p.id + "/" + m.id,
+      star = stars.includes(key);
+    return (
+      <div className="flex modelRow" key={key}>
+        <button
+          className="grow"
+          data-current={(provider === p && m === model) || undefined}
+          onClick={() => {
+            selectModel(p, m);
+            list(false);
+          }}
+        >
+          <span className="truncate">{modelLabels(p.models).get(m.id) || m.name}</span>
+          {provider === p && m === model && <Check />}
+        </button>
+        {save && <button
+          aria-pressed={star}
+          title="Favorite model"
+          onClick={() =>
+            save({
+              stars: star
+                ? stars.filter((k) => k !== key)
+                : [...stars, key],
+            })
+          }
+        >
+          <Star />
+        </button>}
+      </div>
+    );
+  }
+  return (
+    <Menu label="Model" keepOpenOnPick className="picker" at={at} close={close}>
+      <div className="pickBody">
+        {listing ? (
+          <>
+            <div className="pickBar">
+              <button title="Back to effort" onClick={() => list(false)}>
+                <ArrowLeft />
+              </button>
+              <b>Select model</b>
+            </div>
+            <div className="scroll pickList">
+              {stars.length > 0 && <h4>Favorites</h4>}
+              {providers.flatMap((p) =>
+                p.models
+                  .filter((m) => stars.includes(p.id + "/" + m.id))
+                  .map((m) => modelRow(p, m)),
+              )}
+              {providers.filter((p) => p.models.length).map((p) => {
+                const old = olderModels(p.models);
+                const rest = p.models.filter((m) => !stars.includes(p.id + "/" + m.id));
+                const shown = olderOpen.includes(p.id) || (provider === p && old.has(model?.id));
+                return (
+                  <section key={p.id} className="pickProvider">
+                    <h4>
+                      {p.name}
+                      <small>{sub?.(p.id)?.plan || sub?.(p.id)?.name || p.plan}</small>
+                    </h4>
+                    {rest.filter((m) => !old.has(m.id)).map((m) => modelRow(p, m))}
+                    {rest.some((m) => old.has(m.id)) && (
+                      <>
+                        <button type="button" className="olderToggle" aria-expanded={shown}
+                          onClick={() => openOlder(shown ? olderOpen.filter((id) => id !== p.id) : [...olderOpen, p.id])}>
+                          <ChevronRight className="caret" />
+                          Older models
+                        </button>
+                        {shown && rest.filter((m) => old.has(m.id)).map((m) => modelRow(p, m))}
+                      </>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <>
+            <PickHead
+              level={effort ? effortLabel(effort, model.efforts) : "Model"}
+              model={(model.label || model.name || model.id).replace(/ \(default\)$/i, "")}
+              mode={mode}
+              modes={moding}
+              showModes={showModes}
+              list={() => list(true)}
+              reset={!model?.recommended || effort === model.recommended
+                ? undefined
+                : () => selectModel(provider, model, model.recommended)}
+              trigger={modeTrigger}
+            />
+            {children ? children : (model?.efforts.length ?? 0) > 1 && (
+              <Effort levels={model.efforts} value={effort} pick={(e) => selectModel(provider, model, e)} />
+            )}
+          </>
+        )}
+      </div>
+    </Menu>
+  );
+}
 // Where a press at `x` falls on an effort track (`left`, `width`) of `n` stops, as a fractional stop: the knob's centre
 // rests half a knob (theme.css --knob-size) in from each end, so the stops are read from there.
 export function effortStop(x: number, left: number, width: number, knob: number, n: number) {
@@ -794,7 +935,12 @@ function Thumbnail({ file }: { file: File }) {
   return <img ref={img} alt={file.name} />;
 }
 function App() {
-  const [edit, form] = useState("");
+  const [edit, setEdit] = useState("");
+  const [rosterTarget, targetPilot] = useState<string>();
+  function form(action: string, id?: string) {
+    targetPilot(id);
+    setEdit(action);
+  }
   const [task, setTask] = useState(false);
   const [details, showDetails] = useState(true);
   const [shelvesClosed, collapse] = useState<string[]>(["Settled"]);
@@ -861,7 +1007,6 @@ function App() {
   }
   const [marking, setMarking] = useState<string>();
   // The model picker opens on effort; the model name opens the full list, and the permission glyph the modes.
-  const [listing, list] = useState(false);
   const [moding, showModes] = useState(false);
   const modeTrigger = useRef<HTMLButtonElement>(null);
   const peekTimer = useRef(0);
@@ -1020,12 +1165,19 @@ function App() {
   );
   const current = home.workbench.threads.find((t) => t.id === thread);
   const branchName = current?.branch || head.data || "Working tree";
+  // The channel or Pilot in front of the person is read too: on each newer row of it (a reply streams in as several),
+  // it is marked seen up to the row this read of home showed, never past it.
+  const reading = [...home.channels, ...home.pilots].find((r) => r.last?.thread_id === +thread!)?.last;
   useEffect(() => {
-    const front = () => !document.hidden && document.hasFocus() && look(current);
+    const front = () => {
+      if (document.hidden || !document.hasFocus()) return;
+      look(current);
+      if (reading?.unread) void rpc("thread_mark_seen", reading);
+    };
     front();
     window.addEventListener("focus", front);
     return () => window.removeEventListener("focus", front);
-  }, [current?.id, current?.status, (current as Data | undefined)?.last_at_ms]);
+  }, [current?.id, current?.status, current?.last_at_ms, reading?.message_id]);
   const channel = channels.get("n" + thread);
   const changes = useQuery<Change[]>(
     current || panel?.tool === "Changes" ? "changes" : "",
@@ -1142,7 +1294,7 @@ function App() {
     "This computer";
   const activity = useQuery(work ? "activity" : "", {}, rev);
   async function messagePilot(id: string) {
-    const dm = await call("dm", { id, project: scope.project });
+    const dm = await call("dm", { id });
     go("Pilots", String(dm.thread_id));
     showDetails(true);
   }
@@ -1153,6 +1305,8 @@ function App() {
   async function pilotAct(id: string, action: string) {
     aimPilot(undefined);
     if (action === "Connectors") return go("Connectors");
+    // Removing a local profile does not require a DM with its computer.
+    if (action === "Delete Pilot") return form(action, id);
     await messagePilot(id);
     if (action !== "Message") form(action);
   }
@@ -1163,6 +1317,7 @@ function App() {
     project: scope.project,
     home,
     providers,
+    hidden: prefs.hidden,
     spaceId,
     selectSpace,
     refresh,
@@ -1175,26 +1330,22 @@ function App() {
     channel,
     activity: activity.data,
     edit,
+    rosterTarget,
     form,
     messagePilot,
     open,
   };
 
   // The listener is set up once; what it reads about the open screen comes through here.
-  const now = useRef({ thread, threads: home.workbench.threads, speakers, go, travel });
-  now.current = { thread, threads: home.workbench.threads, speakers, go, travel };
-  // A run that ends in a thread nobody is looking at says so, with a way straight to it.
-  const finished = (id?: string) => {
-    const { thread, threads, speakers, go } = now.current;
-    const t = threads.find((t) => t.id === id);
-    if (!t || (id === thread && document.hasFocus())) return;
-    const said = (speakers[t.id] || "Agent") + " finished";
-    notify((toast) => toast(said, {
-      description: t.title,
-      duration: toastTime(said, t.title),
-      action: { label: "Open", onClick: () => now.current.go("Thread", t.id) },
-    }));
-  };
+  const now = useRef({ go, travel });
+  now.current = { go, travel };
+  // What moved out of the person's sight since the last read of home says so, one toast each with a way straight to
+  // it: a coding thread that asks, finishes or fails, and a channel or Pilot with a new message.
+  const read = useRef<Home>(undefined);
+  useEffect(() => {
+    const was = read.current, is = (read.current = snapshots.data), open = document.hasFocus() && thread;
+    if (is && was) void loadBench().then((b) => b.tell(was, is, open, speakers, now.current.go));
+  }, [snapshots.data]);
 
   const [drafts] = useState(new Map<string, string>());
   const [photos, setPhotos] = useState(new Map<string, File[]>());
@@ -1274,10 +1425,7 @@ function App() {
         const pending = batch[id] ??= { text: "" };
         pending.text += event.delta;
       } else {
-        if (topic === "thread://event" && event?.type === "done") {
-          settings((n) => n + 1);
-          finished(id);
-        }
+        if (topic === "thread://event" && event?.type === "done") settings((n) => n + 1);
         if (id && endsStream(event))
           (batch[id] ??= { text: "" }).finished = revision.current + 1;
         update();
@@ -1490,7 +1638,8 @@ function App() {
       }
       if (!task && (channel || detail.data?.pilot)) {
         await call(channel ? "post" : "message", {
-          ...scope,
+          thread,
+          project: channel ? scope.project : project || undefined,
           text: prompt,
           pilot: detail.data?.pilot,
         });
@@ -1714,39 +1863,6 @@ function App() {
         settings((n) => n + 1),
       );
   };
-  const [olderOpen, openOlder] = useState<string[]>([]);
-  function modelRow(p: Provider, m: Model) {
-    const key = p.id + "/" + m.id,
-      star = prefs.stars.includes(key);
-    return (
-      <div className="flex modelRow" key={key}>
-        <button
-          className="grow"
-          data-current={(provider === p && m === model) || undefined}
-          onClick={() => {
-            selectModel(p, m);
-            list(false);
-          }}
-        >
-          <span className="truncate">{modelLabels(p.models).get(m.id) || m.name}</span>
-          {provider === p && m === model && <Check />}
-        </button>
-        <button
-          aria-pressed={star}
-          title="Favorite model"
-          onClick={() =>
-            save({
-              stars: star
-                ? prefs.stars.filter((k) => k !== key)
-                : [...prefs.stars, key],
-            })
-          }
-        >
-          <Star />
-        </button>
-      </div>
-    );
-  }
   function useProject(path: string) {
     repo(path);
     computer("local");
@@ -2105,15 +2221,15 @@ function App() {
                 </div>
                 {!home.channels.length && <p>No channels yet</p>}
                 {home.channels.map((c) => (
-                  <button
+                  <Room
                     key={c.id}
-                    className="wide"
-                    aria-pressed={c === channel}
+                    face={<ChannelTile />}
+                    name={c.title}
+                    last={c.last}
+                    quiet="No messages yet"
+                    open={c === channel}
                     onClick={() => go("Thread", c.id.slice(1))}
-                  >
-                    <ChannelTile />
-                    {c.title}
-                  </button>
+                  />
                 ))}
                 <div className="line">
                   <h4>Pilots</h4>
@@ -2125,25 +2241,19 @@ function App() {
                   </button>
                 </div>
                 {home.pilots.map((p) => (
-                  <button
+                  <Room
                     key={p.id}
-                    className="wide pilotLink"
-                    aria-pressed={p === pilot}
+                    face={<Bot id={p.id} />}
+                    name={p.name}
+                    last={p.last}
+                    quiet={activity.data?.status.find((r: Data) => r.id === p.id)?.task || p.role}
+                    open={p === pilot}
                     onClick={() => messagePilot(p.id)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       aimPilot({ id: p.id, at: pointOf(e) });
                     }}
-                  >
-                    <Bot id={p.id} />
-                    <span className="truncate">
-                      <span>{p.name}</span>
-                      <small className="truncate">
-                        {activity.data?.status.find((r: Data) => r.id === p.id)
-                          ?.task || p.role}
-                      </small>
-                    </span>
-                  </button>
+                  />
                 ))}
               </div>
             </>
@@ -2426,84 +2536,28 @@ function App() {
                   </Menu>
                 )}
                 {popup === "Models" && (
-                  <Menu label="Model" keepOpenOnPick className="picker" close={() => {
-                    menu("");
-                    showModes(false);
-                  }}>
-                    <div className="pickBody">
-                      {listing ? (
-                        <>
-                          <div className="pickBar">
-                            <button title="Back to effort" onClick={() => list(false)}>
-                              <ArrowLeft />
-                            </button>
-                            <b>Select model</b>
-                          </div>
-                          <div className="scroll pickList">
-                            {prefs.stars.length > 0 && <h4>Favorites</h4>}
-                            {visibleProviders(providers, prefs.hidden, provider?.id).flatMap((p) =>
-                              p.models
-                                .filter((m) => prefs.stars.includes(p.id + "/" + m.id))
-                                .map((m) => modelRow(p, m)),
-                            )}
-                            {visibleProviders(providers, prefs.hidden, provider?.id).filter((p) => p.models.length).map((p) => {
-                              const old = olderModels(p.models);
-                              const rest = p.models.filter((m) => !prefs.stars.includes(p.id + "/" + m.id));
-                              const shown = olderOpen.includes(p.id) || (provider === p && old.has(model?.id));
-                              return (
-                                <section key={p.id} className="pickProvider">
-                                  <h4>
-                                    {p.name}
-                                    <small>{sub(p.id)?.plan || sub(p.id)?.name || p.plan}</small>
-                                  </h4>
-                                  {rest.filter((m) => !old.has(m.id)).map((m) => modelRow(p, m))}
-                                  {rest.some((m) => old.has(m.id)) && (
-                                    <>
-                                      <button type="button" className="olderToggle" aria-expanded={shown}
-                                        onClick={() => openOlder(shown ? olderOpen.filter((id) => id !== p.id) : [...olderOpen, p.id])}>
-                                        <ChevronRight className="caret" />
-                                        Older models
-                                      </button>
-                                      {shown && rest.filter((m) => old.has(m.id)).map((m) => modelRow(p, m))}
-                                    </>
-                                  )}
-                                </section>
-                              );
-                            })}
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <PickHead
-                            level={effort ? effortLabel(effort, model.efforts) : "Model"}
-                            model={modelName}
-                            mode={coding ? mode : undefined}
-                            modes={moding}
-                            showModes={showModes}
-                            list={() => list(true)}
-                            reset={!model?.recommended || effort === model.recommended
-                              ? undefined
-                              : () => selectModel(provider, model, model.recommended)}
-                            trigger={modeTrigger}
-                          />
-                          {moding && coding && access.data && mode ? (
-                            <ModeSlots
-                              access={access.data}
-                              current={mode}
-                              step={setMode}
-                              pick={(id) => {
-                                void setMode(id);
-                                showModes(false);
-                                modeTrigger.current?.focus();
-                              }}
-                            />
-                          ) : (model?.efforts.length ?? 0) > 1 && (
-                            <Effort levels={model.efforts} value={effort} pick={(e) => selectModel(provider, model, e)} />
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </Menu>
+                  <ModelPicker
+                    provider={provider} providers={visibleProviders(providers, prefs.hidden, provider.id)} model={model} effort={effort}
+                    selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
+                    mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
+                    close={() => {
+                      menu("");
+                      showModes(false);
+                    }}
+                  >
+                    {moding && coding && access.data && mode && (
+                      <ModeSlots
+                        access={access.data}
+                        current={mode}
+                        step={setMode}
+                        pick={(id) => {
+                          void setMode(id);
+                          showModes(false);
+                          modeTrigger.current?.focus();
+                        }}
+                      />
+                    )}
+                  </ModelPicker>
                 )}
                 {suggesting && (
                   <div
@@ -2630,7 +2684,6 @@ function App() {
                       // Shift+Tab opens the permission modes in the effort picker; there it steps through them.
                       if (e.key === "Tab" && e.shiftKey && coding && mode) {
                         e.preventDefault();
-                        list(false);
                         showModes(true);
                         menu("Models");
                         return;
@@ -2710,7 +2763,6 @@ function App() {
                         data-trigger
                         aria-expanded={popup === "Models"}
                         onClick={() => {
-                          list(false);
                           showModes(false);
                           menu(popup ? "" : "Models");
                         }}

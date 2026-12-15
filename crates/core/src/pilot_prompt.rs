@@ -230,13 +230,7 @@ impl PilotPromptInput {
                 name: other.name.clone(),
                 // Prompts call a Pilot by its name's handle; delegation names its id (a renamed Pilot keeps its id).
                 handle: handle_of(&other.name),
-                summary: other
-                    .routing
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&other.role)
-                    .to_string(),
+                summary: crate::teammates::routing_summary(other),
                 is_device: other.device.is_some(),
             })
             .collect();

@@ -1807,7 +1807,8 @@ and role at the top of its prompt.
 // "routines": [{ "trigger": { "kind": "schedule", "freq": "weekdays", "time": "09:00" },
 //                "watch": ["github:owner/repo"], "may": "suggest",
 //                "budget": { "runs_per_day": 4, "facts_per_run": 12 }, "project": "/src/app", "enabled": true }]
-// Draft (what the form sends): { name, role, color, head, agent, model?, effort?, tools? }. Refused with a sentence: an empty tools list ("tools: an empty list is ambiguous: omit the key for no limit, or name a tool"), an empty name or
+// The desktop Pilot form accepts a multiline role (identity and scope, up to 2000 characters).
+// Draft (what the form sends): { name, role, color, head, agent, model?, effort?, tools?, mark? }. Refused with a sentence: an empty tools list ("tools: an empty list is ambiguous: omit the key for no limit, or name a tool"), an empty name or
 // one over 32 characters, a first word an agent or the viewer answers to (claude, codex, gemini, opencode, cursor, grok, me,
 // auto, everyone, sequence) or another teammate already has, a colour that is not #RRGGBB, an agent Sequence cannot run, a
 // model or effort `providers::delegate_args` refuses.
@@ -1818,8 +1819,8 @@ and role at the top of its prompt.
 | App command | args | returns |
 |---|---|---|
 | `teammates_list` | `{ workspace?: string }` | `Teammate[]`, oldest first; with a workspace, only profiles homed there (profiles without a recorded home are excluded) |
-| `teammate_save` | `{ draft, id?, workspace?: string }` | the saved `Teammate` (no `id`: a new one; routing and routine are kept on an edit); when `workspace` is present it becomes the profile home; `teammates://changed` |
-| `teammate_remove` | `{ id }` | `bool` |
+| `teammate_save` | `{ draft, id?, workspace?: string, project?: string or null }` | the saved `Teammate` (no `id`: a new one; routing and routine are kept on an edit); when `workspace` is present it becomes the profile home. The desktop `pilot` call uses `space` for this field and accepts a validated `draft.mark`. Creation stores one local agent greeting in the DM without a run. A `project` sets the DM working folder on this computer, null clears it, and omission keeps it. Unbound DMs use the active project or `~/Nova Workspace` on each turn. Emits `teammates://changed` |
+| `teammate_remove` | `{ id }` | `bool`. Removal is local and needs no connection to the Pilot's computer. Synced profiles log a removal for the next sync. |
 | `teammate_routine_set` | `{ id, routine? }` | the `Teammate`; `null` clears it. Refused: on without a prompt, no interval, event or `at`, an interval under 5 minutes, an unknown event, `at` with an interval, an `at.time` that is not `HH:MM` (24 h), a weekday over 6 |
 | `teammate_ask` | `{ thread_id, teammate, prompt, mode }` | `{ thread_id, task_id }`: the prompt is stored in the chat, then a side thread of it runs the teammate, judged in `mode` (the person's mode for that chat); `thread://spawned` as for `delegate` |
 | `routine_runs` | `{ teammate?, limit? }` | `RoutineRun[]`, newest first |
@@ -1885,7 +1886,7 @@ leaves DM threads out: a DM is reached through its teammate's row.
 
 | App command | args | returns |
 |---|---|---|
-| `teammate_dm` | `{ teammate, project? }` | `{ thread_id, teammate: { id, name, role, color, head } }`. Refused: an unknown teammate ("That teammate is gone."), a device teammate (it answers on its own computer). |
+| `teammate_dm` | `{ teammate, project? }` | `{ thread_id, project: string or null, teammate: { id, name, role, color, head } }`. Refused: an unknown teammate ("That teammate is gone."), a device teammate (it answers on its own computer). |
 
 - **Every turn in a DM is the teammate's own**: `start_turn` reads
   the DM mapping, sets `teammate` to the DM's and judges the run in **Ask** whatever mode was sent, and the turn's
@@ -3877,7 +3878,7 @@ started it; what follows are its replies.
 | Command | args | returns |
 |---|---|---|
 | `thread_unread` | `{ thread_ids? }` | `Unread[]`: the given threads, else every thread that is not a side thread, by id |
-| `thread_mark_seen` | `{ thread_id, message_id? }` | `Unread` after the mark; `message_id` absent: the thread's newest. The mark never moves back; a message of another thread is `invalid`, an unknown thread `not_found`; `thread://unread` |
+| `thread_mark_seen` | `{ thread_id, message_id? }` | `Unread` after the mark; `message_id` absent: the thread's newest. The mark never moves back; a message of another thread is `invalid`, an unknown thread `not_found`; a `message_id` no longer stored (a streamed reply's piece folded into its last row) marks up to the thread's newest message before it; `thread://unread` |
 | `thread_replies_summary` | `{ message_ids }` | `Replies[]` in the order asked; an unknown message is `not_found` |
 
 The shell emits `thread://unread` with `thread_unread { thread_ids: [id] }` after `thread_mark_seen` (the hook) and when a
@@ -5548,6 +5549,16 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.
+- `home` lists `channels` (each a `Chat`) and `pilots` (each a `Teammate`), and each carries `last`: the newest
+  message of the channel's thread or the Pilot's DM, or null when nothing has been said there. `last` is
+  `{thread_id, message_id, sender_name, preview, timestamp, unread}`: `message_id` is the thread's newest text or
+  turn-end row when it was read (it moves with every row a reply streams in), `sender_name` is "You" for the person,
+  else the Pilot's or member's name ("" when the author has none here), `preview` the message's first line with words
+  (at most 140 characters), `timestamp` when the message started (ms; a streamed reply keeps it through its fold, so
+  one reply is one new message), `unread` the messages the person has not seen there. It is read from the sidebar
+  snapshot, off the writer. `thread_mark_seen({thread_id, message_id})` marks the thread seen up to that row and
+  returns `Unread`; the app sends the `last` it shows while the channel or Pilot is open, so a message that came after
+  that read stays unread.
 - `prs({refresh?})` is `v2_github_snapshot`. `refresh: true` runs `v2_github_forget` first, so Git and `gh`'s sign-in
   are asked again.
 - `accounts://connect` and `connectors://sign_in` carry an id and progress step. A code login takes a matching

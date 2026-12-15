@@ -552,7 +552,7 @@ fn texts(f: &TeamFile) -> Vec<Text<'_>> {
             routine,
         } = p;
         let of = |what: &str| format!("{name}'s {what}");
-        v.push(text(of("role"), role, 48, false));
+        v.push(text(of("role"), role, crate::teammates::ROLE_MAX, true));
         v.push(text(of("job"), job, 600, true));
         v.extend(instructions.as_deref().map(|s| {
             text(
