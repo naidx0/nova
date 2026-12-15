@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bell, Brain as BrainIcon, ChatCircle, Check, Code, DesktopTower, Drone, GitDiff, GitBranch, NavigationArrow, UsersThree, ChartLine, Play, ArrowRight, Cursor, Terminal, Cube, MagnifyingGlass, Hash, Database } from '@phosphor-icons/react';
 import { Benchmark } from './Benchmark';
 import { useScene } from './motion';
@@ -55,46 +55,63 @@ function Workspace({ mode, review = false }: { mode: string; review?: boolean })
 const jobs = ['Replay flight 42', 'Patch the reward', 'Verify 100 flights'];
 const trace = [
   [Hash, 'Read #flight-lab', 'Maya / Count gentle contact only'],
+  [Terminal, 'Look up the simulator docs', 'Firecrawl via MCP / Contact events'],
   [MagnifyingGlass, 'Search flight logs', '100 records / Flight 42 matched'],
   [Cube, 'Inspect the model', 'CAD via MCP / Landing gear'],
-  [Terminal, 'Run the replay', 'kite replay 42 / No contact'],
+  [Terminal, 'Replay flight 42', 'No contact / Reward still rising'],
   [GitBranch, 'Open three threads', 'Replay saved / Patch in progress'],
 ] as const;
 
 function Threads({ mode }: { mode: string }) {
-  const { ref, step, playing } = useScene<HTMLElement>(trace.length, [1800, 1400, 1900, 1550, 3000], 4);
+  const { ref, step, playing } = useScene<HTMLElement>(trace.length, [2100, 1600, 1700, 3200, 1700, 3100], 5);
   const [Symbol, action, result] = trace[step];
+  const model = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = model.current!;
+    if (playing && step === 3) {
+      video.currentTime = 0;
+      void video.play().catch(() => { /* The gap measurement remains available. */ });
+    }
+    return () => video.pause();
+  }, [step, playing]);
   return (
     <section className="chapter reverse" id="threads">
       <div className="narration">
         <span><GitBranch />03 / Pilot threads</span>
         <h2>Watch Atlas work.</h2>
-        <p>Atlas reads the team chat, opens the landing gear model through an MCP connection and runs the simulator. Follow each job in its own thread.</p>
+        <p>Atlas reads Maya’s message, checks the landing gear and runs the simulator. Each job has its own thread. You can open one to see what Atlas found.</p>
         <ol className="jobs">
           {jobs.map((job, i) => (
-            <li key={job} data-done={i === 0 && step >= 3} data-active={i === (step >= 3 ? 1 : 0)}>
-              {i === 0 && step >= 3 ? <Check /> : <GitBranch />}
+            <li key={job} data-done={i === 0 && step >= 4} data-active={i === (step >= 4 ? 1 : 0)}>
+              {i === 0 && step >= 4 ? <Check /> : <GitBranch />}
               <b>{job}</b>
-              <small>{i === 0 ? (step < 3 ? 'Investigating' : 'Reproduced') : i === 1 && step >= 3 ? 'In progress' : 'Queued'}</small>
+              <small>{i === 0 ? (step < 4 ? 'Investigating' : 'Reproduced') : i === 1 && step >= 4 ? 'In progress' : 'Queued'}</small>
             </li>
           ))}
         </ol>
       </div>
       <figure ref={ref} className="tools" data-step={step} data-playing={playing}>
         <div className="instruction"><NavigationArrow weight="fill" />Atlas, test Maya’s landing rule.</div>
-        <div className="tool-stage">
+        <div className="tool-stage" aria-hidden="true">
+          <div className="terminal">
+            <code><Terminal /> firecrawl_search</code>
+            <code>“simulator landing gear contact”</code>
+            <code>↳ docs / contact events</code>
+            <code>↳ docs / vertical speed</code>
+          </div>
+          <div className="replay">
+            <code><Terminal /> kite replay 42</code>
+            <code>pad_speed　　　 2.00 m/s</code>
+            <code>height　　　　　0.40 m</code>
+            <code>contact　　　　 false</code>
+          </div>
           <div className="channel"><Hash /> flight-lab<blockquote>“Under 0.2 m/s at touchdown. Keep the moving pad in the test.”</blockquote><small>Maya Chen</small></div>
           <img loading="lazy" src={`/desktop/monitor-${mode}.webp`} width="1130" height="900" alt="Atlas tracks three jobs in Nova." />
           <div className="scope" aria-hidden="true">
+            <video ref={model} muted playsInline preload="none" src="/desktop/inspection.mp4" />
             <svg viewBox="0 0 480 240" fill="none" stroke="currentColor">
-              {Array.from({ length: 9 }, (_, i) => <ellipse key={i} cx="240" cy={150 + i * 3} rx="134" ry="42" opacity={1 - i / 10} />)}
-              <g className="gear" strokeWidth="2">
-                <path d="M171 54L150 108L255 132L274 79M206 39L185 91L290 115L309 64M150 108L185 91M255 132L290 115" />
-                <path d="M132 105L268 136M169 87L306 119" strokeWidth="5" />
-                <path d="M167 39L201 24L321 49L283 70Z M167 39V54L283 85L321 64V49M283 70V85" />
-              </g>
-              <path d="M304 116H383M371 116V173M317 173H383" stroke="var(--link)" strokeDasharray="3 3" />
-              <g stroke="none" fill="var(--link)"><text x="382" y="151">40 cm</text></g>
+              <path d="M272 152H383M371 152V205M170 205H383" stroke="var(--link)" strokeDasharray="3 3" />
+              <text x="382" y="185" fill="var(--link)" stroke="none">40 cm</text>
             </svg>
             <div className="scanner" />
           </div>

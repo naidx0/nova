@@ -1036,8 +1036,10 @@ test('the drone walkthrough stays inline and can be explored without motion', { 
   try {
     assert.equal(await page.locator('#workspace a[href$=".webp"]').count(), 0);
     assert.equal(await page.locator('.rig video').evaluate(v => v.paused), true);
-    assert.match(await page.locator('#threads').innerText(), /MCP/);
+    assert.match(await page.locator('#threads').innerText(), /Maya/);
     assert.equal(await page.locator('#threads .scope svg').count(), 1);
+    assert.equal(await page.locator('#threads video').count(), 1);
+    assert.match(await page.locator('#threads .terminal').textContent(), /firecrawl/);
     assert.deepEqual(await page.locator('#plans ul:first-child li').allTextContents(), [...TOOLS.map(t => t.name), 'Gemini CLI', 'Kiro']);
     assert.equal(await page.locator('.hero p').innerText(), await page.locator('meta[name="description"]').getAttribute('content'));
     await page.evaluate(() => document.fonts.ready);
@@ -1083,18 +1085,24 @@ test('runtime figures distinguish fields, command counts and first-check timings
 test('drone story plays on entry and pauses globally', { skip }, async () => {
   const { page, close } = await open('/', { reducedMotion: 'no-preference' });
   try {
-    assert.equal(await page.locator('.aperture img').evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.equal(await page.locator('header .lockup span').evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.equal(await page.locator('.aperture img').count(), 0);
     const field = page.locator('.hero canvas');
     assert.equal(await field.count(), 1);
-    const pixels = () => field.evaluate(el => el.toDataURL().slice(-30000));
+    const pixels = () => field.evaluate(el => el.getContext('2d').getImageData(
+      Math.floor(el.width * .72), Math.floor(el.height * .32), 90, 90).data.join());
     const start = await pixels();
     await page.waitForTimeout(250);
     assert.notEqual(await pixels() === start, true);
     assert.equal(await page.locator('#brief video').count(), 1);
-    for (const selector of ['.rig', '#workspace figure', '.traces', '.network', '.phone']) {
+    for (const selector of ['.rig', '#workspace figure', '.tools', '.traces', '.network', '.phone']) {
       const scene = page.locator(selector);
       await scene.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.waitForFunction(s => document.querySelector(s).dataset.step === '1', selector, { timeout: 5500 });
+      if (selector === '.tools') {
+        assert.match(await page.locator('#threads').innerText(), /MCP/);
+        await page.waitForFunction(() => document.querySelector('.scope video').currentTime > 0, null, { timeout: 6200 });
+      }
       if (selector === '.rig') {
         await page.waitForFunction(() => document.querySelector('.rig video').currentTime > 0);
       }
@@ -1122,6 +1130,7 @@ test('scrolling into a benchmark preserves both bar lengths', { skip }, async ()
     const figure = page.locator('#parallax figure');
     await figure.evaluate(el => window.scrollBy({top: el.getBoundingClientRect().bottom - innerHeight + 60, behavior: 'instant'}));
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.deepEqual(await figure.locator('.waffle').evaluateAll(rows => rows.map(r => getComputedStyle(r).clipPath)), ['none', 'none']);
     const [before, after] = await figure.locator('.waffle i').evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().width));
     assert.ok(before > 0 && Math.abs(after / before - 338 / 607) < 0.005);
   } finally {

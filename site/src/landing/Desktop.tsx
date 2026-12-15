@@ -52,9 +52,6 @@ export function Desktop() {
               <a className="action" href="#project">See it in action<ArrowDown size={16} /></a>
             </div>
           </div>
-          <div className="aperture" aria-hidden="true">
-            <img src="/desktop/aperture.png" alt="" width="1000" height="1000" />
-          </div>
         </section>
         <section id="plans">
           <h2>Bring your own subscription.</h2>
