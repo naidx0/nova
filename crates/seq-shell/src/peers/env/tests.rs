@@ -732,7 +732,14 @@ fn connect_job_is_picked_up_from_mail_with_a_resumable_receipt() {
     let b = pc("worker", &net);
     circle(&[&a, &b]);
     let git = |args: &[&str]| {
-        let o = std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        sequence_core::process::hide_console(&mut command);
+        let o = command
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .current_dir(&b.app)
             .args(args)
             .output()
@@ -1066,5 +1073,9 @@ fn connect_job_direct_cancel_expiry_and_review() {
     let cached = api.device_capabilities(&target).unwrap();
     assert_eq!(cached.shared_repos, live.shared_repos);
     assert_eq!(cached.online_state, "offline");
+    assert_eq!(
+        api.env_call(&target, "capabilities", json!({})).unwrap(),
+        json!(cached)
+    );
     assert_eq!(cached.transport_rung, seq_peer::env::TransportRung::Mailbox);
 }

@@ -413,7 +413,16 @@ impl crate::Api {
             Ok(m.path_to(key))
         })?;
         if path.is_some() {
-            let value = self.env_call(target, "capabilities", serde_json::json!({}))?;
+            let value = peers
+                .env()
+                .ok_or(super::env::NOT_READY)?
+                .call(
+                    key,
+                    "capabilities",
+                    serde_json::json!({}),
+                    seq_peer::env::TIMEOUT,
+                )
+                .map_err(|e| e.message)?;
             let card: CapabilityCard = serde_json::from_value(value).map_err(|e| e.to_string())?;
             if card.device_id != key {
                 return Err("Wrong device".into());

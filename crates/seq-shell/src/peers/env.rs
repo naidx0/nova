@@ -301,6 +301,15 @@ impl crate::Api {
     /// Ask the person's computer `key` (its key, in hex) to answer `command` with `args` (docs/CORE-API.md "Your
     /// computers as one place"). It waits for the answer, so the app calls it off the window's thread.
     pub fn env_call(&self, key: &str, command: &str, args: Value) -> crate::R<Value> {
+        if command == "capabilities" {
+            let mut card = self.device_capabilities(key)?;
+            if matches!(args["client"].as_str(), Some("phone" | "web" | "tablet"))
+                && card.online_state == "online"
+            {
+                card.transport_rung = seq_peer::env::TransportRung::Relay;
+            }
+            return Ok(json!(card));
+        }
         let host = KeyId::from_hex(key).ok_or(NOT_A_COMPUTER)?;
         let env = (self.peers().ok())
             .and_then(|p| p.env().cloned())

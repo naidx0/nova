@@ -3,7 +3,9 @@ use sequence_core::worktree::{create, create_warm, WarmSeed};
 use std::{fs, path::Path, process::Command, time::Instant};
 
 fn rustc(dir: &Path, args: &[&str]) {
-    assert!(Command::new("rustc")
+    let mut command = Command::new("rustc");
+    sequence_core::process::hide_console(&mut command);
+    assert!(command
         .current_dir(dir)
         .args(args)
         .status()
@@ -29,7 +31,9 @@ fn main() {
     let repo = temp.path().join("repo");
     fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
-        let o = Command::new("git")
+        let mut command = Command::new("git");
+        sequence_core::process::hide_console(&mut command);
+        let o = command
             .current_dir(&repo)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env(
