@@ -796,6 +796,8 @@ test("a document of blocks reaches the preview pane whole, for the pane to draw 
   assert.deepEqual(pages.previewOf({ kind: "code", language: "json" }, doc), { markdown: doc });
   // Other JSON stays a code block.
   assert.match((pages.previewOf({ kind: "code", language: "json" }, '{"a":1}') as { markdown: string }).markdown, /^~~~json\n/);
+});
+
 const limitCard = await import("../src/limit_card");
 const MIN = 60_000;
 
