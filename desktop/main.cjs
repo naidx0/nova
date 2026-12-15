@@ -334,6 +334,8 @@ function appVersion() {
 const updatesOff = process.env.NOVA_DISABLE_UPDATE_CHECK === "1";
 const fixture = app.isPackaged ? undefined : process.env.NOVA_UPDATE_FIXTURE;
 let found, installing, poller;
+// The check last started: the window's first ask waits for it, so an answer sent before it listened is not lost.
+let lastCheck = Promise.resolve();
 const shown = (f) => f && { current: f.current, latest: f.latest, url: f.url, releases: f.releases };
 function tellUi(topic, payload) {
   if (win && !win.isDestroyed()) win.webContents.send("event", { topic, payload });
@@ -474,7 +476,7 @@ app
     });
     handle("update", (op, arg) => {
       // What the last check found; the window hears of the next one as update://available.
-      if (op === "check") return shown(found) ?? null;
+      if (op === "check") return lastCheck.then(() => shown(found) ?? null);
       if (op === "refresh") return poller ? poller.now() : checkUpdates();
       if (op === "install") return installUpdate(arg);
       if (op === "resume") return takeResume();
@@ -497,7 +499,7 @@ app
     await win.loadURL(entry);
     win.show();
     // At launch and every four hours; Check now in the sheet shares a check already out.
-    poller = updater.poll(checkUpdates);
+    poller = updater.poll(() => (lastCheck = checkUpdates()));
   })
   .catch(() => {
     console.error("Nova could not start");
