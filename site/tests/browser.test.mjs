@@ -1118,6 +1118,23 @@ test('chart labels and inline definitions fit on a small touch screen without sh
   }
 });
 
+test('the drone inspector fits every tool output inside the mobile panel', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    for (const width of [320, 390, 620]) {
+      await page.setViewportSize({width, height: 800});
+      const clipped = await page.locator('.tool-stage').evaluate(stage => {
+        const box = stage.getBoundingClientRect();
+        return [...stage.querySelectorAll(':scope > div > *')].filter(child => {
+          const rect = child.getBoundingClientRect();
+          return rect.top < box.top - 1 || rect.bottom > box.bottom + 1;
+        }).map(child => child.parentElement.className);
+      });
+      assert.deepEqual(clipped, [], width + 'px');
+    }
+  } finally { await close(); }
+});
+
 test('the drone walkthrough stays inline and can be explored without motion', { skip }, async () => {
   const { page, problems, close } = await open('/');
   try {

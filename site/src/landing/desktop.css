@@ -398,7 +398,7 @@
 }
 .question { background: var(--text); color: var(--ground); }
 
-.tool-stage { position: relative; width: 100%; flex: 1; min-height: 240px; overflow: hidden; }
+.tool-stage { position: relative; width: 100%; flex: 1; min-height: 320px; overflow: hidden; }
 .tool-stage > * { position: absolute; inset: 0; margin: auto; width: 100%; opacity: 0; }
 .tools[data-step="0"] .channel, .tools[data-step="1"] .terminal, .tools[data-step="2"] .logs,
 .tools[data-step="3"] .scope, .tools[data-step="4"] .replay, .tools[data-step="5"] .handoff,
@@ -406,9 +406,9 @@
 .logs { display: grid; align-content: center; justify-items: center; mask-image: linear-gradient(transparent, black 38% 65%, transparent); }
 .desktop .logs code { color: var(--text3); font-size: clamp(11px, 1.3vw, 18px); padding: 2px 12px; }
 .desktop .logs code:nth-child(5) { color: var(--link); background: var(--sidebar); }
-.scope { display: grid; align-items: center; background: var(--ground); }
+.scope { display: grid; max-width: 560px; grid-template-rows: minmax(0, 1fr); align-items: center; background: var(--ground); }
 .scope svg { position: absolute; width: 100%; }
-.scope video { width: 100%; mix-blend-mode: screen; }
+.scope video { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; mix-blend-mode: screen; }
 [data-mode="light"] .scope video { filter: invert(1); mix-blend-mode: multiply; }
 .terminal, .replay { display: grid; align-content: center; justify-content: center; }
 .desktop :is(.terminal, .replay) code {
