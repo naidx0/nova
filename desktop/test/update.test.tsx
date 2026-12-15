@@ -252,15 +252,17 @@ test("Windows: an app still running after the wait leaves the install untouched"
   const w = world(), root = join(w, "Example"), staged = join(w, "install");
   windowsInstall(root, "old");
   windowsInstall(staged, "new");
-  // A process named sequence.exe running from the install, as the app would be.
-  copyFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "PING.EXE"), join(root, "sequence.exe"));
-  const live = spawn(join(root, "sequence.exe"), ["-n", "30", "127.0.0.1"], { windowsHide: true, stdio: "ignore" });
+  // A process named sequence.exe running from the install, as the app would be. Node runs from any folder; a system
+  // tool copied out of System32 may not.
+  copyFileSync(process.execPath, join(root, "sequence.exe"));
+  const live = spawn(join(root, "sequence.exe"), ["-e", "setTimeout(() => {}, 60000)"], { windowsHide: true, stdio: "ignore" });
   try {
     // The app's pid and the engine pair share one deadline: the whole wait is `wait` seconds, not twice that.
     const started = Date.now();
     const run = runWindows(updater.swap("win32", { pid: live.pid, staged, root, wait: 4, hidden: true }));
     assert.ok(Date.now() - started < 7500, `waited ${Date.now() - started} ms`);
-    assert.notEqual(run.status, 0);
+    assert.equal(live.exitCode, null, "the stand-in app was running for the whole swap");
+    assert.notEqual(run.status, 0, run.stdout + run.stderr);
     assert.doesNotMatch(run.stdout, /opened/);
     assert.equal(read(join(root, "version.txt")), "old");
     assert.equal(existsSync(root + ".old"), false);

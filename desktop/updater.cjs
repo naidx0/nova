@@ -107,7 +107,7 @@ function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
       "  do {",
       "    $left = Get-Process sequence, seqd, seq-bridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root + '\\', [StringComparison]::OrdinalIgnoreCase) }",
       "    if (-not $left) { break }",
-      "    Start-Sleep -Milliseconds 250",
+      "    Start-Sleep -Milliseconds ([Math]::Max(0, [Math]::Min(250, ($until - (Get-Date)).TotalMilliseconds)))",
       "  } while ((Get-Date) -lt $until)",
       "  if ($left) { $open = $false; throw 'Nova is still running; the update was not installed.' }",
       "  if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }",
