@@ -2509,6 +2509,25 @@ mod tests {
     }
 
     #[test]
+    fn room_review_deadline_still_delivers_ready_acceptance() {
+        let (mut t, link, request) = pending_room();
+        let end = link["expires_at"].as_i64().unwrap();
+        t.a.approve_join(&request, true, end - 1).unwrap();
+        t.b.pump(end - 1).unwrap();
+        t.a.pump(end - 1).unwrap();
+        assert_eq!(t.b.waits(), 1);
+        t.b.pump(end).unwrap();
+        assert_eq!(t.b.waits(), 0);
+        let events = t.b.take_events();
+        assert!(
+            events
+                .iter()
+                .any(|(n, v)| n == "peers://redeemed" && v["reply"] == "accepted"),
+            "ready acceptance must not be discarded at deadline: {events:?}"
+        );
+    }
+
+    #[test]
     fn room_review_revocation_stops_guest_retries() {
         let (mut t, link, _) = pending_room();
         assert!(t.a.revoke_invite(link["id"].as_str().unwrap(), t.now));

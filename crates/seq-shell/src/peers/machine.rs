@@ -2967,6 +2967,22 @@ impl Machine {
             self.net.peers().into_iter().map(|p| p.key).collect()
         };
         for (i, w) in self.waiting.iter_mut().enumerate() {
+            if let Some(p) = w.poll.as_mut() {
+                if let Some(r) = p.poll() {
+                    w.poll = None;
+                    w.next_at = if std::mem::take(&mut w.again) {
+                        now
+                    } else {
+                        now + REDEEM_RETRY_MS
+                    };
+                    if let Ok(reply) = r {
+                        if !matches!(reply, RedeemReply::Pending { .. }) {
+                            done.push((i, reply));
+                            continue;
+                        }
+                    }
+                }
+            }
             if w.room_deadline.is_some_and(|end| now >= end) {
                 done.push((
                     i,
@@ -2982,21 +2998,7 @@ impl Machine {
                 w.again = w.poll.is_some();
             }
             w.up = up;
-            if let Some(p) = w.poll.as_mut() {
-                if let Some(r) = p.poll() {
-                    w.poll = None;
-                    w.next_at = if std::mem::take(&mut w.again) {
-                        now
-                    } else {
-                        now + REDEEM_RETRY_MS
-                    };
-                    if let Ok(reply) = r {
-                        if !matches!(reply, RedeemReply::Pending { .. }) {
-                            done.push((i, reply));
-                        }
-                    }
-                }
-            } else if now >= w.next_at {
+            if w.poll.is_none() && now >= w.next_at {
                 w.poll = Some(self.net.redeem(&w.code, None, &w.step));
             }
         }
