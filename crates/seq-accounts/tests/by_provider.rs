@@ -705,3 +705,85 @@ fn a_named_providers_account_is_never_its_harness_clis_default() {
     let claude = s.add("claude", "Work", None, false).unwrap();
     assert!(s.set_default("global", "codex", &claude.id).is_err());
 }
+
+/// A login signed out outside Nova (the CLI's own logout) takes its identity and plan with it: the next status that
+/// reads signed out clears both, so a paid plan never stays on a signed-out row.
+#[test]
+fn a_sign_out_outside_nova_clears_identity_and_plan_at_the_next_status() {
+    let s = open("external-sign-out");
+    let a = s.add("claude", "Work", None, false).unwrap();
+    let claude = fake("fake-claude");
+    std::fs::write(a.home.join(".signed-in"), "").unwrap();
+    std::fs::write(
+        a.home.join(".fake-status.json"),
+        r#"{"email": "ana@work.test", "subscriptionType": "pro"}"#,
+    )
+    .unwrap();
+    s.status(&a.id, Some(&claude)).unwrap();
+    let got = s.get(&a.id).unwrap();
+    assert_eq!(
+        got.plan.as_deref(),
+        Some("Claude Pro"),
+        "control: read while signed in"
+    );
+    std::fs::remove_file(a.home.join(".signed-in")).unwrap();
+    let st = s.status(&a.id, Some(&claude)).unwrap();
+    assert_eq!(st.state, SignInState::SignedOut);
+    let got = s.get(&a.id).unwrap();
+    assert_eq!((got.identity, got.plan), (None, None));
+}
+
+/// Settings and a run read one default per row. A default an older build kept under `codex` for an OpenRouter
+/// account is OpenRouter's default in both, and a default since chosen for OpenRouter wins over it in both.
+#[test]
+fn a_legacy_and_an_explicit_named_provider_default_resolve_the_same_in_settings_and_runs() {
+    let d = std::env::temp_dir().join(format!("seqa-byprov-legacy-named-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let s = Accounts::open(d.join("data"), d.join("home"))
+        .unwrap()
+        .with_store(Box::new(seq_vault::MemStore::default()));
+    let endpoint = || {
+        s.add_provider_endpoint(
+            "codex",
+            "OpenRouter",
+            "https://openrouter.ai/api/v1",
+            None,
+            "vendor/model",
+            "chat",
+        )
+        .unwrap()
+    };
+    let (r1, r2) = (endpoint(), endpoint());
+    let cli = s.add("codex", "Personal", None, false).unwrap();
+    let group = format!("{CUSTOM_PREFIX}{}", slug("OpenRouter"));
+    let global = vec!["global".to_string()];
+    let shown = |s: &Accounts, row: &str| {
+        let rows = s.by_provider().unwrap();
+        let p = rows.iter().find(|p| p.provider == row).unwrap();
+        p.accounts.iter().find(|a| a.is_default).unwrap().id.clone()
+    };
+    // As an older build wrote it: the OpenRouter account's default under its harness.
+    rusqlite::Connection::open(d.join("data").join("accounts.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO account_defaults VALUES('global', 'codex', ?1)",
+            [&r2.id],
+        )
+        .unwrap();
+    assert_eq!(
+        shown(&s, &group),
+        r2.id,
+        "Settings marks the legacy default"
+    );
+    assert_eq!(s.default_for(&global, &group).unwrap(), Some(r2.id.clone()));
+    assert_eq!(
+        (shown(&s, "codex"), s.default_for(&global, "codex").unwrap()),
+        (cli.id.clone(), None)
+    );
+    // Chosen since: OpenRouter's own default wins over the legacy row, in both.
+    s.set_default("global", &group, &r1.id).unwrap();
+    assert_eq!(shown(&s, &group), r1.id);
+    assert_eq!(s.default_for(&global, &group).unwrap(), Some(r1.id.clone()));
+    assert_eq!(s.default_for(&global, "codex").unwrap(), None);
+    let _ = std::fs::remove_dir_all(&d);
+}

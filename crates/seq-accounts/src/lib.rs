@@ -1182,28 +1182,41 @@ impl Accounts {
     /// workspace, global). A thread's pin always comes before this; this never looks at usage. A row an older build
     /// kept under the harness for a named provider's account is not that harness's default ([`Self::set_default`]).
     pub fn default_for(&self, scopes: &[String], provider: &str) -> Result<Option<String>> {
-        // A default naming an account that cannot be read stays the answer: running it fails, never a fall to the next.
-        let its = |id: &String| match self.get(id) {
-            Ok(a) => a.group() == provider,
-            Err(_) => true,
-        };
+        let rows = self.effective_defaults()?;
         for scope in scopes {
             // Rows written before the Captain -> Pilot rename carry `captain:<id>`: read them, never write them.
             for scope in std::iter::once(scope.clone()).chain(legacy_twin(scope)) {
-                let hit: Option<String> = self
-                    .db
-                    .query_row(
-                        "SELECT account_id FROM account_defaults WHERE scope=?1 AND provider=?2",
-                        params![scope, provider],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                if let Some(id) = hit.filter(its) {
-                    return Ok(Some(id));
+                if let Some((.., id)) = rows.iter().find(|(s, g, _)| *s == scope && g == provider) {
+                    return Ok(Some(id.clone()));
                 }
             }
         }
         Ok(None)
+    }
+
+    /// Every default as (scope, row, account), the row being the one its account lists under ([`Account::group`]), so
+    /// Settings and a run read the same one. A row an older build kept under the harness for a named provider's
+    /// account counts for that provider, and loses to one kept under the provider itself. A default whose account
+    /// cannot be read keeps its stored provider: running it fails, never a fall to the next account.
+    fn effective_defaults(&self) -> Result<Vec<(String, String, String)>> {
+        let all = self.list()?;
+        let mut out: Vec<(String, String, String, bool)> = vec![];
+        for d in self.defaults()? {
+            let group = all
+                .iter()
+                .find(|a| a.id == d.account_id)
+                .map_or_else(|| d.provider.clone(), Account::group);
+            let own = group == d.provider;
+            match out
+                .iter_mut()
+                .find(|(s, g, ..)| *s == d.scope && *g == group)
+            {
+                Some(row) if own && !row.3 => *row = (d.scope, group, d.account_id, own),
+                Some(_) => {}
+                None => out.push((d.scope, group, d.account_id, own)),
+            }
+        }
+        Ok(out.into_iter().map(|(s, g, a, _)| (s, g, a)).collect())
     }
 
     /// The first-added account that lists under `provider` ([`Account::group`]): the one a chat on it runs on when the
@@ -1339,19 +1352,10 @@ impl Accounts {
                 })
             })
             .collect::<Result<_>>()?;
-        let defaults: Vec<(String, String, String)> = self
-            .defaults()?
-            .into_iter()
-            .map(|d| {
-                let provider = all
-                    .iter()
-                    .find(|a| a.id == d.account_id)
-                    .map(Account::group)
-                    .unwrap_or(d.provider);
-                (d.scope, provider, d.account_id)
-            })
-            .collect();
-        Ok(sequence_core::accounts::by_provider(rows, &defaults))
+        Ok(sequence_core::accounts::by_provider(
+            rows,
+            &self.effective_defaults()?,
+        ))
     }
 
     /// The sign-in Settings > Providers draws for `a`: what the CLI's status last reported (the daemon checks every
@@ -1662,7 +1666,13 @@ impl Accounts {
             _ => {}
         }
         let plan = st.plan.as_ref().map(|p| p.name.clone());
-        if st.identity.is_some() && st.identity != a.identity {
+        if st.state == SignInState::SignedOut {
+            // Signed out, here or by the CLI's own logout: no login names an identity or a plan any more.
+            self.db.execute(
+                "UPDATE accounts SET identity=NULL, plan=NULL WHERE id=?1",
+                [id],
+            )?;
+        } else if st.identity.is_some() && st.identity != a.identity {
             // Someone else's login: the plan is the one it reported, never the last login's.
             self.db.execute(
                 "UPDATE accounts SET identity=?2, plan=?3 WHERE id=?1",

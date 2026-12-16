@@ -178,8 +178,8 @@ pub fn probe_all(
         .collect()
 }
 
-/// One account's Refresh in Settings > Providers: its CLI's own status again (sign-in, identity, plan) and, for a CLI
-/// account whose provider reports them, its plan limits into `usage`. Only that account is asked. `program` is its
+/// One account's Refresh in Settings > Providers: its CLI's own status again (sign-in, identity, plan) and, for a Claude
+/// or Codex CLI account, its plan limits as its CLI reports them into `usage`. Only that account is asked. `program` is its
 /// provider's installed CLI (`None`: not installed, so only what needs no CLI is read). Returns the account as stored.
 pub fn refresh_account(
     db: &seq_accounts::Accounts,
@@ -191,7 +191,10 @@ pub fn refresh_account(
 ) -> crate::R<Account> {
     let a = db.get(id).map_err(crate::e)?;
     db.status(id, program).map_err(crate::e)?;
-    if let Some(usage) = usage.filter(|_| a.kind == AccountKind::Cli && probes(&a.provider)) {
+    // Only the probes the CLI itself answers (Claude's initialize, Codex's app-server): Antigravity's and Gemini's read
+    // the sign-in kept in the account's profile, which Refresh never does (AGENTS.md rule 6).
+    let cli_answers = matches!(a.provider.as_str(), "claude" | "codex");
+    if let Some(usage) = usage.filter(|_| a.kind == AccountKind::Cli && cli_answers) {
         record(usage, &a.provider, id, prober.probe(&a), now);
     }
     db.get(id).map_err(crate::e)
@@ -585,6 +588,33 @@ mod tests {
         assert!(
             refresh_account(&accounts, Some(&u), &Asked(&asked), None, "acc_nobody", 5).is_err()
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Refresh asks a CLI and reads no file: Antigravity's and Gemini's quota probes read the sign-in kept in the
+    /// account's profile, so Refresh never runs them on those accounts (AGENTS.md rule 6). A Claude account, which its
+    /// CLI answers for, is still asked.
+    #[test]
+    fn refreshing_an_account_never_runs_a_probe_that_reads_a_credential_file() {
+        let d = std::env::temp_dir().join(format!("seqs-refresh-no-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let accounts = seq_accounts::Accounts::open(d.join("data"), d.join("home")).unwrap();
+        let u = usage("refresh-no-file");
+        let asked = sequence_core::sync::Mutex::new(vec![]);
+        struct Asked<'a>(&'a sequence_core::sync::Mutex<Vec<String>>);
+        impl Prober for Asked<'_> {
+            fn probe(&self, a: &Account) -> Result<LimitsAnswer, String> {
+                self.0.lock().unwrap().push(a.provider.clone());
+                Err("x".into())
+            }
+        }
+        for provider in ["antigravity", "gemini", "claude"] {
+            let a = accounts.add(provider, provider, None, false).unwrap();
+            refresh_account(&accounts, Some(&u), &Asked(&asked), None, &a.id, 5).unwrap();
+            let probed = u.probe_reason(&a.id).is_some();
+            assert_eq!(probed, provider == "claude", "{provider}");
+        }
+        assert_eq!(*asked.lock().unwrap(), ["claude"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 
