@@ -318,6 +318,7 @@ mod tests {
         let (_dir, api) = api();
         let start = std::time::Instant::now();
         let v = ping_within(api.clone(), KEYS[1], |_, _| {
+            // wait: simulates a slow registry call exceeding the 3s PING_WAIT deadline
             std::thread::sleep(Duration::from_secs(10));
             Ok("Studio".into())
         })

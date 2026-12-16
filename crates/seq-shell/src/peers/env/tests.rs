@@ -1426,6 +1426,7 @@ fn a_computer_revoked_while_its_ping_waits_gets_no_diagnostics() {
     // Tower never answers, so the ping is still waiting when this computer revokes it.
     let peers = air.peers.clone();
     let revoke = std::thread::spawn(move || {
+        // wait: revokes the peer mid-ping while the 3s ping wait is in flight
         std::thread::sleep(Duration::from_millis(300));
         peers.connect.update(&[]);
     });
