@@ -19,7 +19,15 @@ fn start(dir: &Path, net: &MemNetwork, vault: Arc<MemVault>, name: &'static str)
             home: dir.to_owned(),
             guard_id: None,
         },
-        Some(Box::new(Vec::new)),
+        Some(Box::new(|| {
+            vec![sequence_core::detect::DetectedCli {
+                kind: "codex".into(),
+                name: "Codex".into(),
+                path: Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/fixtures/fake-bins/fake-codex")
+                    .with_extension(if cfg!(windows) { "cmd" } else { "" }),
+            }]
+        })),
         Arc::new(move |dir| {
             let net = net.clone();
             commands::start_with(
@@ -48,6 +56,7 @@ fn call(app: &Booted, method: &str, args: Value) -> Result<Value, String> {
 fn state(app: &Booted) -> Value {
     call(app, "room.state", json!({})).unwrap()
 }
+#[track_caller]
 fn wait(mut f: impl FnMut() -> bool) {
     let start = Instant::now();
     while !f() {
@@ -271,6 +280,306 @@ fn room_link_without_accounts_survives_restart() {
     assert!(messages(&b, &tid).is_empty());
     isolated(&a);
     isolated(&b);
+    stop(b);
+    stop(a);
+}
+
+#[test]
+fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("host"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("guest"), &net, Arc::default(), "Birch");
+    let tid = a
+        .api
+        .store
+        .lock()
+        .unwrap()
+        .create_thread_as(
+            "Review",
+            "codex",
+            None,
+            "chat",
+            Some(root.path().to_str().unwrap()),
+        )
+        .unwrap();
+    let thread = tid.to_string();
+    let append = |role: &str, body: &str| {
+        a.api
+            .store
+            .lock()
+            .unwrap()
+            .add_message(tid, role, "text", body)
+            .unwrap()
+    };
+    append("user", "Review this change");
+    append("agent", "First");
+    append("agent", " part");
+    call(
+        &a,
+        "send",
+        json!({"thread_id":thread,"text":"hold","model":"","effort":"","permission_mode":"auto"}),
+    )
+    .unwrap();
+    wait(|| {
+        let db = a.api.store.lock().unwrap();
+        let rows = db.messages(tid, 0, 100).unwrap();
+        assert!(
+            !rows.iter().any(|m| m.kind == "error" || m.kind == "exit"),
+            "{rows:?}"
+        );
+        rows.iter().filter(|r| r.kind == "text").count() >= 5
+    });
+    let api = a.api.clone();
+    let run = api
+        .live
+        .get()
+        .unwrap()
+        .runs
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, t)| **t == tid)
+        .unwrap()
+        .0
+        .clone();
+    let answered = seq_shell::rt::spawn(async move {
+        api.hub
+            .ask_person(&run, "Write", json!({"path":"sample.txt"}))
+            .await
+    });
+    wait(|| !a.api.approvals_pending().is_empty());
+    let link = call(&a, "session.share", json!({"thread":thread,"consent":true})).unwrap();
+    call(
+        &b,
+        "room.invite.preview",
+        json!({"code":link["code"],"consent":true}),
+    )
+    .unwrap();
+    call(&b, "room.invite.redeem", json!({"code":link["code"]})).unwrap();
+    wait(|| state(&a)["pending"][0]["request"].is_string());
+    call(
+        &a,
+        "room.join.answer",
+        json!({"request":state(&a)["pending"][0]["request"],"yes":true}),
+    )
+    .unwrap();
+    wait(|| state(&b)["rooms"][0]["link"] == "online");
+    let guest = state(&b)["rooms"][0]["thread"].clone();
+    let snapshot = || call(&b, "session.snapshot", json!({"thread":guest})).unwrap();
+    let first = snapshot();
+    assert_eq!(first["messages"][1]["body"], "First part");
+    assert!(first["run_id"].is_string());
+    assert!(first["approvals"][0]["id"].is_string());
+    assert!(first["messages"][3]["body"].is_string());
+    let last = snapshot();
+    assert_eq!(last["messages"], snapshot()["messages"]);
+    assert_eq!(
+        last["messages"],
+        call(&a, "session.snapshot", json!({"thread":thread})).unwrap()["messages"]
+    );
+    assert_eq!(last["messages"][1]["body"], "First part");
+    assert_eq!(last["access"], "view");
+    let key = &last["me"];
+    let change = |access: &str| {
+        call(
+            &a,
+            "session.member.set_access",
+            json!({"thread":thread,"member":key,"access":access}),
+        )
+        .unwrap()
+    };
+    let control = |method: &str| {
+        call(
+            &b,
+            method,
+            json!({"thread":guest,"text":"Next","run_id":"expired","approval_id":"old","decision":"always"}),
+        )
+    };
+    assert!(control("session.send").is_err());
+    assert!(control("session.stop").is_err());
+    assert!(control("session.answer").is_err());
+    let answer = |decision: &str| {
+        call(
+            &b,
+            "session.answer",
+            json!({"thread":guest,"run_id":first["run_id"],"approval_id":first["approvals"][0]["id"],"decision":decision}),
+        )
+    };
+    let halt = || {
+        call(
+            &b,
+            "session.stop",
+            json!({"thread":guest,"run_id":first["run_id"]}),
+        )
+    };
+    assert!(answer("allow").is_err());
+    assert!(halt().is_err());
+    change("control");
+    assert!(answer("always").is_err());
+    std::thread::scope(|scope| {
+        let left = scope.spawn(|| answer("allow"));
+        let right = call(
+            &a,
+            "answer",
+            json!({"thread":thread,"id":first["approvals"][0]["id"],"decision":"deny"}),
+        );
+        assert_ne!(left.join().unwrap().is_ok(), right.is_ok());
+    });
+    let _ = seq_shell::rt::block_on(answered).unwrap();
+    assert!(snapshot()["approvals"].as_array().unwrap().is_empty());
+    let api = a.api.clone();
+    let run = first["run_id"].as_str().unwrap().to_string();
+    let other = seq_shell::rt::spawn(async move {
+        api.hub
+            .ask_person(&run, "Write", json!({"path":"another.txt"}))
+            .await
+    });
+    wait(|| !a.api.approvals_pending().is_empty());
+    let next = snapshot()["approvals"][0]["id"].clone();
+    assert!(answer("deny").is_err());
+    assert_eq!(
+        call(
+            &b,
+            "session.answer",
+            json!({"thread":guest,"run_id":first["run_id"],"approval_id":next,"decision":"allow"})
+        )
+        .unwrap(),
+        true
+    );
+    assert_eq!(
+        seq_shell::rt::block_on(other).unwrap(),
+        sequence_core::approval::Decision::Allow
+    );
+    append("agent", " continued");
+    assert!(snapshot()["messages"][3]["body"]
+        .as_str()
+        .unwrap()
+        .ends_with(" continued"));
+    std::thread::scope(|scope| {
+        let guest_send = scope.spawn(|| {
+            call(
+                &b,
+                "session.send",
+                json!({"thread":guest,"text":"Review spacing"}),
+            )
+        });
+        call(
+            &a,
+            "send",
+            json!({"thread_id":thread,"text":"Review labels","model":"","effort":""}),
+        )
+        .unwrap();
+        guest_send.join().unwrap().unwrap();
+    });
+    halt().unwrap();
+    wait(|| {
+        let s = snapshot();
+        s["messages"].as_array().unwrap().len() >= 8 && s["run_id"].is_null()
+    });
+    let final_view = snapshot();
+    for prompt in ["Review spacing", "Review labels"] {
+        assert_eq!(
+            final_view["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["body"] == prompt)
+                .count(),
+            1
+        );
+    }
+    assert_eq!(
+        final_view["messages"],
+        call(&a, "session.snapshot", json!({"thread":thread})).unwrap()["messages"]
+    );
+    call(
+        &a,
+        "send",
+        json!({"thread_id":thread,"text":"hold","model":"","effort":""}),
+    )
+    .unwrap();
+    wait(|| snapshot()["run_id"].is_string());
+    assert!(halt().is_err());
+    call(
+        &b,
+        "session.stop",
+        json!({"thread":guest,"run_id":snapshot()["run_id"]}),
+    )
+    .unwrap();
+    assert_eq!(snapshot()["access"], "control");
+    assert!(control("session.stop").is_err());
+    assert!(control("session.answer").is_err());
+    call(
+        &b,
+        "session.presence",
+        json!({"thread":guest,"state":"typing"}),
+    )
+    .unwrap();
+    assert_eq!(
+        call(&a, "session.snapshot", json!({"thread":thread})).unwrap()["presence"]
+            [key.as_str().unwrap()],
+        "typing"
+    );
+    let identity = |app: &Booted| {
+        app.api
+            .live
+            .get()
+            .unwrap()
+            .peers
+            .get()
+            .unwrap()
+            .with(|m| Ok(m.key()))
+            .unwrap()
+    };
+    let (host_key, guest_key) = (identity(&a), identity(&b));
+    net.cut(host_key, guest_key);
+    assert!(
+        call(&a, "session.snapshot", json!({"thread":thread})).unwrap()["presence"]
+            [key.as_str().unwrap()]
+        .is_null()
+    );
+    append("user", "While away");
+    assert!(net.mend(host_key, guest_key));
+    let recovered = snapshot();
+    assert_eq!(recovered["messages"], snapshot()["messages"]);
+    assert_eq!(
+        recovered["messages"],
+        call(&a, "session.snapshot", json!({"thread":thread})).unwrap()["messages"]
+    );
+    assert_eq!(
+        recovered["messages"].as_array().unwrap().last().unwrap()["body"],
+        "While away"
+    );
+    assert!(call(&a, "home", json!({})).unwrap()["channels"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        call(&b, "home", json!({})).unwrap()["workbench"]["sessions"][guest.as_str().unwrap()],
+        "member"
+    );
+    let authored = call(&a, "detail", json!({"thread":thread})).unwrap();
+    assert!(authored["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["author"] == "Birch" && row["body"] == "Review spacing"));
+    change("view");
+    assert!(control("session.send").is_err());
+    call(&a, "session.unshare", json!({"thread":thread})).unwrap();
+    assert!(control("session.send").is_err());
+    assert_eq!(
+        a.api
+            .store
+            .lock()
+            .unwrap()
+            .thread(tid)
+            .unwrap()
+            .unwrap()
+            .kind,
+        "chat"
+    );
     stop(b);
     stop(a);
 }

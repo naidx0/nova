@@ -207,7 +207,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-bridge/src/engine.rs` | Allowlist of named engine operations and the arguments each takes over IPC |
 | `crates/seq-bridge/src/files.rs` | Scoped project reads, working tree comparison and command execution |
 | `crates/seq-bridge/src/preview.rs` | The Browser build preview: the project's dev server run and stopped for the person, and the fail-closed link an agent inspects the preview through |
-| `crates/seq-bridge/src/room_tests.rs` | Isolated room invitations, admission, message delivery and restart without accounts |
+| `crates/seq-bridge/src/room_tests.rs` | Live coding sessions, isolated room invitations, admission, message delivery and restart without accounts |
 | `crates/seq-bridge/src/rpc.rs` | Desktop commands translated to the shell API |
 | `crates/seq-bridge/src/teach.rs` | Validates and writes personal skills and project rules exported by the Browser recorder |
 | `crates/seq-bridge/src/teach_fs.rs` | Opens export directories without following links and publishes documents inside them |
@@ -387,7 +387,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the headless engine, linking by device code and a typed yes, or by the GitHub account (`--github`) |
 | `crates/seq-shell/src/oauth.rs` | oauth_start, oauth_finish (sends oauth://done) and oauth_cancel for Settings > Providers |
 | `crates/seq-shell/src/parallax.rs` | Parallax and Witness shell API, isolated command captures, output normalization and regression replay |
-| `crates/seq-shell/src/peers/` | Connect previews and handoff in `connect.rs`, peer chats: store, vault glue, the network behind a trait, the commands and the pump that turns their events into the Api's events, and durable checked jobs in `jobs.rs` (exercised by seq-shell/examples/connect_v2_e2e.rs) |
+| `crates/seq-shell/src/peers/` | Live coding thread snapshots and signed controls in `session.rs`, Connect previews and handoff in `connect.rs`, peer chats: store, vault glue, the network behind a trait, the commands and the pump that turns their events into the Api's events, and durable checked jobs in `jobs.rs` (exercised by seq-shell/examples/connect_v2_e2e.rs) |
 | `crates/seq-shell/src/pilot_morning_tests.rs` | the "Takes initiative" card's Api tests: no run means `None`, the newest self-started run wins, a person's run does not count, results cap and map, unknown slug is `None` |
 | `crates/seq-shell/src/pr_watch.rs` | watching a thread's pull request until green or merged: one note per verdict change, fix turns for a red check or a conflict (three at most) |
 | `crates/seq-shell/src/provider_env.rs` | a provider's own environment variables (Settings, Providers): names and plain values on the device's store, a secret's value in the OS credential store only, added to each session it starts |

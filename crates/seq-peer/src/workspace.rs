@@ -217,7 +217,7 @@ pub fn is_read_only_git(args: &[&str]) -> bool {
     };
     match args {
         ["status", "--porcelain=v2", "--branch"] | ["status", "-sb"] => true,
-        ["remote", "get-url", "origin"] => true,
+        ["remote", "get-url", "origin"] | ["config", "--get", "user.name"] => true,
         [a, b, c] => [*a, *b, *c] == FETCH_ARGS,
         [a, b, c, remote] => [*a, *b, *c] == FETCH_ARGS && remote_ok(remote),
         _ => false,

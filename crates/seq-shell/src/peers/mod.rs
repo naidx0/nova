@@ -23,6 +23,7 @@ pub mod net;
 mod ops;
 pub mod runner;
 pub mod sanitize;
+pub mod session;
 pub mod store;
 pub mod sync;
 mod teams;
@@ -69,5 +70,14 @@ pub mod testing {
                 .insert(label.into(), *seed);
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod session_contract {
+    #[test]
+    fn expired_people_are_absent() {
+        assert!(super::session::present(100, 101));
+        assert!(!super::session::present(100, 10100));
     }
 }

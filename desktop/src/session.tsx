@@ -1,0 +1,117 @@
+import { useEffect, useState, useRef } from "react";
+import { Monitor, Repo, GitBranch } from "./icons";
+import { rpc, reason, type Data } from "./api";
+
+export function Execution({ session: s }: { session: Data }) {
+  const x = s.execution;
+  return <div className="measure py-2 text-sm">
+    <div className="flex items-center flex-wrap gap-x-4 gap-y-1">
+      <b className="flex items-center gap-1"><Monitor />{x.machine}</b>
+      <span className="flex items-center gap-1"><Repo />{x.folder}</span>
+      <span className="capitalize">{x.provider}</span>
+      <span className="muted">Billed to {x.billing}</span>
+      <span className="muted flex items-center gap-1"><GitBranch />Git {x.git}</span>
+      <span>{x.connectors.join(", ")}</span>
+    </div>
+    <div className="muted mt-1" aria-live="polite">{s.members.filter((m: Data) => m.key !== s.me && s.presence[m.key]).map((m: Data) =>
+      <span className="mr-3" key={m.key}>{m.name} is {s.presence[m.key] === "typing" ? "typing…" : "viewing"}</span>)}</div>
+  </div>;
+}
+
+export function Manage({ thread, close, revision }: { thread: string; close: () => void; revision: number }) {
+  const [s, set] = useState<Data>();
+  const [error, fail] = useState("");
+  const read = () => rpc("session.snapshot", { thread }).then(set, e => fail(reason(e)));
+  useEffect(() => {
+    void read();
+  }, [thread, revision]);
+  return <section className="my-3">
+    <p className="muted">Only let people you trust send prompts. They use your tool permissions, Git identity and connected services.</p>
+    {s?.members.filter((m: Data) => m.key !== s.me).map((m: Data) =>
+      <label key={m.key}>{m.name}<select value={m.access} onChange={e =>
+        rpc("session.member.set_access", { thread, member: m.key, access: e.target.value }).then(read, err => fail(reason(err)))}>
+        <option value="view">View only</option><option value="send">Send prompts</option>
+        <option value="control">Send, stop and decide once</option>
+      </select></label>)}
+    <button type="button" className="sq" onClick={() => rpc("session.unshare", { thread }).then(close, e => fail(reason(e)))}>Stop sharing</button>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
+export default function Session({ thread, guest, typing }: { thread: string; guest: boolean; typing: number }) {
+  const [s, show] = useState<Data>();
+  const [text, type] = useState("");
+  const [error, fail] = useState("");
+  const [busy, work] = useState(false);
+  const writing = useRef(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useEffect(() => {
+    if (scroll.current && follow.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [s]);
+  useEffect(() => {
+    writing.current = !!typing || !!text;
+    const timer = setTimeout(() => { writing.current = false; }, 3000);
+    return () => clearTimeout(timer);
+  }, [text, typing]);
+  useEffect(() => {
+    let live = true, timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const next = await rpc("session.presence", { thread, state: writing.current ? "typing" : "viewing" });
+        if (live) show(next);
+      } catch {
+        if (live) show(undefined);
+      }
+      if (live) timer = setTimeout(read, guest ? 450 : 1200);
+    }
+    void read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      void rpc("session.presence", { thread, state: "away" }).catch(() => {});
+    };
+  }, [thread, guest]);
+  async function act(op: Promise<boolean>, sent = false) {
+    work(true);
+    fail("");
+    try { await op; if (sent) type(""); }
+    catch (e) { fail(reason(e)); }
+    finally { work(false); }
+  }
+  if (!s) return <p className="measure muted">Connecting to the shared thread…</p>;
+  const control = s.access === "control";
+  return <>
+    <Execution session={s} />
+    {guest && <>
+      <div className="grow overflow-auto" ref={scroll} onScroll={({ currentTarget: el }) => {
+        follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64;
+      }}>
+        <div className="measure">
+          {s.messages.map((m: Data) => <section key={m.id} className="py-3">
+            <b>{m.author}</b><p className="whitespace-pre-wrap break-words">{m.body}</p>
+          </section>)}
+          {s.run_id && <small className="muted">Working…</small>}
+        </div>
+      </div>
+      <div className="measure composerArea">
+        {s.approvals.map((q: Data) => <div className="line" key={q.id}>{q.label}
+          {control && (["deny", "allow"] as const).map(decision => <button className="sq" disabled={busy} key={decision}
+            onClick={() => act(rpc("session.answer", { thread, decision, run_id: s.run_id, approval_id: q.id }))}>
+            {decision === "deny" ? "Deny" : "Allow once"}</button>)}</div>)}
+        {error && <p role="alert">{error}</p>}
+        {s.access === "view" ? <p className="muted">View only. {s.host} can give you access to the agent.</p> :
+          <form className="composer" onSubmit={e => { e.preventDefault(); if (!busy && text.trim()) void act(rpc("session.send", { thread, text }), true); }}>
+            <textarea className="w-full" value={text} disabled={busy} onChange={e => type(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
+              placeholder={"Ask " + s.execution.provider + " on " + s.execution.machine} />
+            <div className="dialogFoot">
+              {control && s.run_id && <button type="button" className="sq" disabled={busy}
+                onClick={() => act(rpc("session.stop", { thread, run_id: s.run_id }))}>Stop</button>}
+              <button className="sq solid" disabled={busy || !text.trim()}>Send</button>
+            </div>
+          </form>}
+      </div>
+    </>}
+  </>;
+}

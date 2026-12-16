@@ -106,7 +106,7 @@ export type Pilot = {
   routine?: Data;
 };
 export type Home = {
-  workbench: { threads: Thread[] };
+  workbench: { threads: Thread[]; sessions?: Record<string, "host" | "member"> };
   projects: { name: string; path: string }[];
   pending: Data[];
   spaces: Data[];
@@ -624,6 +624,14 @@ export type PreviewLink = { shared: boolean; url: string | null; viewport: strin
 type RoomLink = { id: string; link: string; code: string; expires_at: number };
 type RoomTarget = { title: string; chat_id: string };
 export interface DesktopRpc {
+  "session.share": [{ thread: string; consent: boolean }, RoomLink];
+  "session.snapshot": [{ thread: string }, Data];
+  "session.presence": [{ thread: string; state: string }, Data];
+  "session.send": [{ thread: string; text: string }, boolean];
+  "session.stop": [{ thread: string; run_id: string }, boolean];
+  "session.answer": [{ thread: string; run_id: string; approval_id: string; decision: "allow" | "deny" }, boolean];
+  "session.member.set_access": [{ thread: string; member: string; access: string }, boolean];
+  "session.unshare": [{ thread: string }, boolean];
   "room.state": [{}, {
     notice: string | null;
     rooms: { thread: string; chat_id: string; role: string; link: string }[];

@@ -56,6 +56,9 @@ pub const DOWNLOAD_CACHE: u64 = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MemberEvent {
+    SessionReply {
+        reply: String,
+    },
     Welcome {
         epoch: u64,
     },
@@ -1210,6 +1213,11 @@ impl MemberSession {
         self.author(Frame::TeamNote { note }, now)
     }
 
+    /// A signed request to the host, outside the channel log.
+    pub fn session_request(&mut self, request: String, now: i64) {
+        self.push_control(Frame::SessionRequest { request }, now);
+    }
+
     /// This person's presence in the chat. What they are doing (`doing`) is profile information: it is left out
     /// unless everyone in the chat may see it ([`MemberSession::set_share_activity`]), so it never reaches a stranger.
     pub fn send_presence(&mut self, mut presence: Presence, now: i64) {
@@ -1884,6 +1892,7 @@ impl MemberSession {
                 }
             }
             Frame::BlobWant { want } => self.serve(want, now),
+            Frame::SessionReply { reply } => self.events.push(MemberEvent::SessionReply { reply }),
             Frame::ReadWant { want } => {
                 if want.valid() {
                     self.events.push(MemberEvent::ReadWant { want });

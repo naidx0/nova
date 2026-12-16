@@ -574,7 +574,8 @@ for line in sys.stdin:
         # A slow startup read answers only late in the turn: after its own fresher rateLimits/updated.
         if held_limits is not None: out({"id": held_limits, "result": {"rateLimits": rate_limits(15)}}); held_limits = None
         # "hold" as a word keeps the turn open; a handoff's own frame ("the folder holds their state now") does not.
-        if not re.search(r"\bhold\b", text):
+        # Replaying an earlier held turn in the history must not hold its follow-up too.
+        if not re.search(r"\bhold\b", text.rpartition("</history>")[2]):
             note("turn/completed", {"turn": {"id": turn, "status": "completed"}})
     elif meth == "thread/compact/start":  # the app-server's own compaction runs as a turn with no input
         turn = f"turn_{threads}_compact"

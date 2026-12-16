@@ -282,3 +282,9 @@ invite (`invite_chat_person`, `invite_to_chat`), and each person-to-person line 
 (`peer_notice_sink`, which notifies and logs). The store logs each Pilot's finished reply once where its turn ends
 (`Store::log_pilot_reply`: a run's `done` or `exit`, a kept Pilot's `done`, a remote receipt, a thread-tool post). The peer pump imports every chat `peers.db` holds into `rooms` when it
 starts (`PeerDb::import_into_rooms`). A front end reads none of it yet (docs/CORE-API.md "Rooms").
+
+### Live coding threads
+
+`peers::commands::share_session` opens a coding invitation on the execution computer.
+`peers::session::binding` resolves the local row and `peers::session::dispatch` routes the session methods
+in CORE-API through its host. The guest has a separate local row and no local agent.

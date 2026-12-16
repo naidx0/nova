@@ -857,6 +857,13 @@ pub enum Frame {
         #[serde(default)]
         resend: bool,
     },
+    /// Signed coding commands and cursor reads. Replies come only from the host.
+    SessionRequest {
+        request: String,
+    },
+    SessionReply {
+        reply: String,
+    },
     /// Asker to the answering computer: one bounded read of its own memory (MEMORY-SYNC S10 remote session and
     /// brain queries). Unsequenced and idempotent like `HistoryWant`; the answer is a `ReadReply` with the same
     /// `req`. The answering machine's grant records decide, never pairing alone.
@@ -916,6 +923,8 @@ impl Frame {
             Frame::History { .. } => "history",
             Frame::HoldRefused { .. } => "hold_refused",
             Frame::LogAck { .. } => "log_ack",
+            Frame::SessionRequest { .. } => "session_request",
+            Frame::SessionReply { .. } => "session_reply",
             Frame::ReadWant { .. } => "read_want",
             Frame::ReadReply { .. } => "read_reply",
         }

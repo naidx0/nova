@@ -418,6 +418,7 @@ pub struct Machine {
     /// Keys let in only because a join here waits on their yes: a maker that never says yes is not "removed".
     allowed_for_wait: HashSet<KeyId>,
     kept: HashSet<KeyId>,
+    pub(super) sessions: super::session::Sessions,
     events: Vec<(String, Value)>,
     runs: Vec<RunRequest>,
     /// Prompts whose run has shown no event yet, by `chat/run`, as stored: a run the app closed before it began is
@@ -751,6 +752,7 @@ impl Machine {
             allowed: HashSet::new(),
             allowed_for_wait: HashSet::new(),
             kept: HashSet::new(),
+            sessions: Default::default(),
             events: vec![],
             runs: vec![],
             queued: BTreeMap::new(),
@@ -3173,6 +3175,7 @@ impl Machine {
         let title = h.s.roster().title.clone();
         for ev in evs {
             match ev {
+                HostEvent::SessionRequest{key,request}=>self.sessions.inbox.push((chat.into(),key,request)),
                 HostEvent::JoinRequest {
                     key,
                     name,
@@ -3204,6 +3207,10 @@ impl Machine {
                 ),
                 HostEvent::Held { held, prompt, why } => self.on_held(chat, held, &prompt, why),
                 HostEvent::Roster { changes } => {
+                    if let Some(host)=self.hosted(chat){
+                        let people=host.roster().people.iter().map(|p|p.key).collect::<Vec<_>>();
+                        self.sessions.roster_changed(chat,&people);
+                    }
                     self.emit("peer://roster", json!({ "chat_id": chat, "changes": changes }))
                 }
                 HostEvent::Message {
@@ -3328,6 +3335,7 @@ impl Machine {
         let mut followed = false;
         for ev in evs {
             match ev {
+                MemberEvent::SessionReply { reply } => self.sessions.reply(chat, &reply),
                 MemberEvent::Welcome { epoch } => {
                     if self.access_asked.remove(chat).is_some() {
                         self.emit(

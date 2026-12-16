@@ -95,6 +95,10 @@ pub(crate) fn ahead(at: i64, clock: i64) -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostEvent {
+    SessionRequest {
+        key: KeyId,
+        request: String,
+    },
     /// An unknown key asked to join (policy HOLD), or presented an invite secret that is not auto-accept
     /// (`via_invite`). The owner or an admin may `admit` it.
     JoinRequest {
@@ -2223,6 +2227,12 @@ impl HostSession {
         }
     }
 
+    pub fn session_reply(&mut self, to: KeyId, reply: String, now: i64) {
+        if self.roster.person_by_key(&to).is_some() {
+            self.send_frame(to, Frame::SessionReply { reply }, now);
+        }
+    }
+
     fn on_chunk(&mut self, key: KeyId, chunk: BlobChunk, now: i64) {
         let Some(u) = self.uploads.get_mut(&chunk.hash) else {
             return;
@@ -2479,6 +2489,20 @@ impl HostSession {
                 });
                 return;
             }
+        }
+        // A coding invitation grants no channel posting, agent registration or document rights.
+        if self.roster.chat_id.starts_with("r:s")
+            && !matches!(
+                o.payload.frame,
+                Frame::SessionRequest { .. }
+                    | Frame::LogAck { .. }
+                    | Frame::MemberOp {
+                        op: MemberOp::Leave,
+                        ..
+                    }
+            )
+        {
+            return;
         }
         let key = o.key;
         let seq = o.payload.seq;
@@ -3143,6 +3167,16 @@ impl HostSession {
             why: why.into(),
         };
         match &o.payload.frame {
+            Frame::SessionRequest { request }
+                if request.len() <= 32768
+                    && sent_at.abs_diff(now) < 30000
+                    && self.fresh(key, "session", sent_at, now) =>
+            {
+                self.events.push(HostEvent::SessionRequest {
+                    key,
+                    request: request.clone(),
+                });
+            }
             Frame::LogAck { upto, resend } => {
                 let oldest = self.log.front().map_or(self.head + 1, |k| k.seq);
                 let mut gone = None;
@@ -5572,6 +5606,34 @@ mod read_tests {
         )
         .unwrap()
         .to_bytes()
+    }
+
+    #[test]
+    fn coding_control_is_signed_and_cannot_be_replayed() {
+        let owner = Identity::from_seed(&[1; 32]);
+        let member = Identity::from_seed(&[2; 32]);
+        let mut host = open(&owner);
+        let k = knock(&mut host, 2, 5000);
+        host.admit(&k, 5100).unwrap();
+        host.take_events();
+        let bytes = member_frame(
+            &member,
+            &host,
+            Frame::SessionRequest {
+                request: "stop".into(),
+            },
+            6000,
+        );
+        for _ in 0..2 {
+            host.handle(k, &bytes, &mut crate::prompt::NoSink, 6000);
+        }
+        assert_eq!(
+            host.take_events()
+                .iter()
+                .filter(|e| matches!(e,HostEvent::SessionRequest{key,..} if *key==k))
+                .count(),
+            1
+        );
     }
 
     #[test]

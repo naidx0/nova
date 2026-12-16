@@ -140,6 +140,8 @@ pub fn dispatch(
         Ok::<_, String>(peers)
     };
     Ok(match method {
+        "session.share" => rooms::share_session(api, room_peers(true)?, id()?)?,
+        m if m.starts_with("session.") => seq_shell::peers::session::dispatch(api, id()?, m, p)?,
         "room.state" => rooms::room_state(api)?,
         "room.invite.create" => rooms::create_room_link(api, room_peers(true)?, id()?)?,
         "chat_invite_person" if p.get("member").is_none() => {
@@ -194,8 +196,22 @@ pub fn dispatch(
                 })
                 .collect::<Vec<_>>();
             let snap = api.sidebar_summary_snapshot();
+            let mut workbench = json!(&*api.v2_workbench_snapshot()?);
+            let mut sessions = json!({});
+            for room in rooms::room_state(api)?["rooms"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if room["shared"] == true {
+                    if let Some(id) = room["thread"].as_str() {
+                        sessions[id] = room["role"].clone();
+                    }
+                }
+            }
+            workbench["sessions"] = sessions;
             json!({
-                "workbench":&*api.v2_workbench_snapshot()?,
+                "workbench":workbench,
                 "projects":api.projects_list()?,
                 "pilots":with_last(api.teammates_list(None)?, |p| snap.pilot_dm_ids.get(&p.id).copied(), &snap),
                 "channels":with_last(api.chats_list()?, |c| c.id.strip_prefix('n')?.parse().ok(), &snap),
@@ -240,13 +256,39 @@ pub fn dispatch(
                     })
                     .collect())
             })?;
-            json!({"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":api.thread_messages(tid,None,None)?,"artifacts":artifacts})
+            let rows = api.thread_messages(tid, None, None)?;
+            let mut messages = json!(&rows);
+            if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+                let authors = api
+                    .store
+                    .lock()
+                    .map_err(e)?
+                    .message_authors_in(tid, first.id, last.id)
+                    .map_err(e)?;
+                for (id, name) in authors {
+                    if let Ok(index) = rows.binary_search_by_key(&id, |r| r.id) {
+                        messages[index]["author"] = json!(name);
+                    }
+                }
+            }
+            json!({"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts})
         }
         "artifact" => json!(seq_shell::rt::block_on(
             api.artifact_content(p["id"].as_i64().ok_or("Missing artifact")?)
         )?),
         "send" => {
             let req: seq_shell::v2_bridge::V2PromptRequest = from_value(p).map_err(e)?;
+            if let Some(tid) = thread_of(&req) {
+                if seq_shell::peers::session::binding(api, tid)?.is_some() {
+                    seq_shell::peers::session::dispatch(
+                        api,
+                        tid,
+                        "session.send",
+                        json!({"text":req.text,"model":req.model,"effort":req.effort,"provider":req.provider}),
+                    )?;
+                    return Ok(json!(tid.to_string()));
+                }
+            }
             let (tid, row) = send(api, req.clone())?;
             if let (Some(t), Some(row)) = (thread_of(&req), row) {
                 // The message is queued already, so the send stands: a row another sender took is sent by it.
