@@ -213,6 +213,10 @@ impl Live {
         let start = (self.starts.guard().get(run_id).cloned()).ok_or_else(|| {
             format!("{agent} cannot take over: this turn's start was not recorded")
         })?;
+        // Connector fallback also comes here, even when project failover is off.
+        if start.provider_pinned {
+            return Err("A continuation can only run on its selected provider.".into());
+        }
         if let Some(dir) = &start.project {
             if !dir.is_dir() {
                 return Err(format!(

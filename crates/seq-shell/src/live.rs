@@ -477,6 +477,7 @@ fn tap_out(watchers: &[Tap], thread: i64, ev: &AgentEvent, uid: Option<String>, 
 #[derive(Clone, Default, Debug, PartialEq)]
 struct TurnStart {
     agent: String,
+    provider_pinned: bool,
     project: Option<PathBuf>,
     model: Option<String>,
     effort: Option<String>,
@@ -970,6 +971,7 @@ impl Live {
             run_id.to_string(),
             TurnStart {
                 agent: agent.to_string(),
+                provider_pinned: matches!(how, Opening::Continuation(_)),
                 project: project.clone(),
                 model,
                 effort,

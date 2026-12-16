@@ -1482,11 +1482,15 @@ async fn only_the_persons_own_command_goes_bare() {
 }
 
 async fn held_checkpoint(dir: &Path, api: &seq_shell::Api) -> (i64, i64) {
+    hold_request(dir, api, "fix the failing alpha test").await
+}
+
+async fn hold_request(dir: &Path, api: &seq_shell::Api, ask: &str) -> (i64, i64) {
     std::fs::write(dir.join("claude.env"), "export FAKE_HOLD=1\n").unwrap();
     let t = thread(api, dir);
     api.run_agent(
         t,
-        "fix the failing alpha test".into(),
+        ask.into(),
         "claude".into(),
         Mode::Skip,
         Some("opus".into()),
@@ -1933,6 +1937,58 @@ async fn hotswap_reservation_prevents_a_timed_retry_from_claiming_the_prompt() {
     })
     .await;
     assert_eq!(prompts(&dir, "claude").len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_connector_failure_cannot_move_a_read_only_turn() {
+    pinned_connector(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_missing_connector_cannot_move_a_read_only_turn() {
+    pinned_connector(false).await;
+}
+
+async fn pinned_connector(connected: bool) {
+    let dir = scratch("swap-connector");
+    let (_live, api) = boot(&dir);
+    let (t, id) = hold_request(&dir, &api, "read my Gmail for the invoice, gmail fails").await;
+    connect_target(&dir, &api);
+    // Shot mode reads only the last instruction, hiding the failed tool call in the handoff.
+    std::fs::write(dir.join("codex.env"), "unset FAKE_SHOT\n").unwrap();
+    if connected {
+        std::fs::write(
+            dir.join("home/.codex/config.toml"),
+            "[mcp_servers.gmail]\nurl = \"https://gmailmcp.googleapis.com/mcp/v1\"\n",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        dir.join("claude.env"),
+        "export FAKE_MCP_LIST='claude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ✔ Connected'\n",
+    )
+    .unwrap();
+    api.store
+        .lock()
+        .unwrap()
+        .set_thread_permission_mode(t, "codex", "read-only")
+        .unwrap();
+    let before = prompts(&dir, "claude");
+    api.thread_hotswap(t, id, target()).await.unwrap();
+    wait_for("connector outcome", || {
+        rows(&api, t).iter().any(|m| m.kind == "error") || prompts(&dir, "claude") != before
+    })
+    .await;
+    assert_eq!(prompts(&dir, "claude"), before, "no connector takeover");
+    assert_eq!(prompts(&dir, "codex").len(), 1);
+    let messages = rows(&api, t);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.kind == "error" && m.body.contains("Gmail failed through Codex.")),
+        "{messages:?}"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
