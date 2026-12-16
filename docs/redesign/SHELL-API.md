@@ -289,3 +289,5 @@ starts (`PeerDb::import_into_rooms`). A front end reads none of it yet (docs/COR
 `peers::commands::share_session` opens a coding invitation on the execution computer.
 `peers::session::binding` resolves the local row and `peers::session::dispatch` routes the session methods
 in CORE-API through its host. The guest has a separate local row and no local agent.
+`peers::session_bench` answers a guest's read-only workspace requests (files, changes, terminal output, shared
+preview) after checking the live roster, and closes a removed guest's views.

@@ -34,6 +34,9 @@ pub(super) struct Sessions {
     pending: Pending,
     rooms: HashMap<String, Room>,
     last: i64,
+    pub(super) views: HashMap<String, HashMap<KeyId, super::session_bench::View>>,
+    pub(super) busy: HashMap<(String, KeyId), usize>,
+    pub(super) shares: HashMap<String, super::session_bench::Shares>,
 }
 #[derive(Default)]
 struct Room {
@@ -97,6 +100,7 @@ impl Sessions {
             room.grants.retain(|key, _| people.contains(key));
             room.presence.retain(|key, _| people.contains(key));
         }
+        super::session_bench::roster_changed(&mut self.views, chat, people);
     }
     pub fn reply(&mut self, chat: &str, raw: &str) {
         if let Ok((id, result)) = serde_json::from_str::<(String, R<Value>)>(raw) {
@@ -188,6 +192,8 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
                     if m.hosted(&chat).is_some() {
                         m.delete_chat(&chat, now)?;
                     }
+                    m.sessions.views.remove(&chat);
+                    m.sessions.shares.remove(&chat);
                     if let Some(mut room) = m.sessions.rooms.remove(&chat) {
                         room.cancel(api, |_| true)?;
                     }
@@ -197,13 +203,19 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
         }
         return unbind(api, tid, &chat);
     }
-    let peers = api.peers()?;
+    let bench = super::session_bench::is_bench(method);
+    let peers = match api.peers() {
+        Ok(p) if bench && !p.running() => return Err(super::session_bench::HOST_OFFLINE.into()),
+        Err(_) if bench => return Err(super::session_bench::HOST_OFFLINE.into()),
+        peers => peers?,
+    };
     let host = peers.with_quiet(|m| Ok(m.hosted(&chat).is_some().then(|| m.key())))?;
     if let Some(key) = host {
         return handle(api, &peers, &chat, key, method, &args);
     }
     let snapshot = matches!(method, "session.presence" | "session.snapshot");
-    if !snapshot && !matches!(method, "session.stop" | "session.send" | "session.answer") {
+    if !snapshot && !bench && !matches!(method, "session.stop" | "session.send" | "session.answer")
+    {
         return Err(DENIED.into());
     }
     args.as_object_mut().ok_or(CLOSED)?.remove("thread");
@@ -259,6 +271,9 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
         let _ = peers.with_quiet(|m| Ok(m.sessions.pending.remove(&key)));
         Err(error)
     };
+    if bench {
+        return super::session_bench::guest(method, &args, |a| exchange(a, frame));
+    }
     if !snapshot {
         return exchange(&args, frame);
     }
@@ -324,6 +339,9 @@ pub(super) fn receive(
     };
     if id.len() > 64 || !chat.starts_with("r:s") {
         return;
+    }
+    if super::session_bench::is_bench(&method) {
+        return super::session_bench::receive(api, peers, chat, key, (id, method, args), deadline);
     }
     let snapshot = matches!(method.as_str(), "session.presence" | "session.snapshot");
     let Ok(true) = peers.with_quiet(|m| {
@@ -400,8 +418,37 @@ fn host_call(
         .shared_thread(chat)
         .map_err(e)?
         .ok_or(CLOSED)?;
+    if method == "session.workspace.set" {
+        if owner != key {
+            return Err(DENIED.into());
+        }
+        return Ok(super::session_bench::set_shares(m, chat, p).json());
+    }
+    if method == "session.member.remove" {
+        let target = (p["member"].as_str().and_then(KeyId::from_hex))
+            .filter(|k| *k != owner && owner == key)
+            .ok_or(DENIED)?;
+        let id = member(target)?.id.clone();
+        m.member_op(chat, seq_peer::MemberOp::Remove { member_id: id }, now_ms())?;
+        // Their terminal and preview views close now, not when the roster change comes around.
+        if let Some(views) = m.sessions.views.get_mut(chat) {
+            views.remove(&target);
+        }
+        if let Some(room) = m.sessions.rooms.get_mut(chat) {
+            room.cancel(api, |q| q.by == target)?;
+            room.grants.remove(&target);
+        }
+        return Ok(json!(true));
+    }
     let machine = m.device_name();
     let connected = m.net.peers();
+    let workspace = m
+        .sessions
+        .shares
+        .get(chat)
+        .copied()
+        .unwrap_or_default()
+        .json();
     let room = m.sessions.rooms.entry(chat.into()).or_default();
     let grant = access(room, owner, key).to_owned();
     let now = now_ms();
@@ -562,7 +609,7 @@ fn host_call(
                 json!({"name":redact_secrets(&a.name),"key":a.key.to_hex(),"access":access(room,owner,a.key)})
             }).collect::<Vec<_>>();
             let mut result = json!({"shared":true, "host":host, "members":members, "presence":presence,
-                "access":grant, "me":key.to_hex(), "run_id":run});
+                "access":grant, "me":key.to_hex(), "run_id":run, "workspace":workspace});
             if grant != "view" {
                 result["machine"] = json!(redact_secrets(&machine));
             }

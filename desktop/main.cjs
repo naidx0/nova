@@ -82,6 +82,8 @@ const teach = teachCapture(ipcMain, (event) => {
   if (win && !win.isDestroyed()) win.webContents.send("event", event);
 });
 let paneTeachView, paneTarget, teachPreload, failedTarget = "";
+// The thread whose Browser tab shows the page: a live coding thread's guests see only their own thread's preview.
+let paneThread = null;
 const pending = new Map();
 function stop() {
   if (closing) return;
@@ -185,6 +187,7 @@ function dispose() {
   if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);
   pane = source = undefined;
   paneTeachView = paneTarget = teachPreload = undefined;
+  paneThread = null;
   tell(true);
 }
 const origin = (url) => {
@@ -205,6 +208,7 @@ function tell(moved) {
     url,
     viewport,
     opened: !!url && origin(url) === origin(opened),
+    thread: url ? paneThread : null,
   }).then(
     () => page.told(gen, true),
     () => page.told(gen, false),
@@ -350,10 +354,16 @@ async function preview(spec) {
     source = target;
     opened = html == null ? target : undefined;
     viewport = width;
+    paneThread = html == null && spec.thread ? String(spec.thread) : null;
     tell(true);
     pane.webContents.loadURL(target).catch(() => {});
   } else {
     pane.setBackgroundColor(bg);
+    const thread = html == null && spec.thread ? String(spec.thread) : null;
+    if (thread !== paneThread) {
+      paneThread = thread;
+      tell(true);
+    }
   }
   const [w, h] = win.getContentSize();
   if (

@@ -404,6 +404,8 @@ struct Shared {
     /// The page is the one the person opened, not one it went to by itself.
     opened: bool,
     shared: bool,
+    /// The thread whose Browser tab shows the page: what a live coding thread's guest may see is only its own.
+    thread: Option<i64>,
     /// The host's page generation: it moves on with every navigation, reload and close of the preview.
     page: u64,
     next: u64,
@@ -412,20 +414,33 @@ struct Shared {
     waiting: Vec<Look>,
 }
 
+/// Who looks: an agent, while the person shares the preview with agents, or a guest of a live coding thread, while
+/// the preview shows that thread (its session decides whether to share it at all).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Asker {
+    Agent,
+    Guest(i64),
+}
+
 struct Look {
     id: u64,
     page: u64,
     url: String,
+    asker: Asker,
     tx: mpsc::SyncSender<R<Value>>,
 }
 
-/// The page an agent may inspect now, or why not.
-fn eligible(s: &Shared) -> Result<&str, String> {
-    if !s.shared {
-        return Err(
+/// The page `asker` may inspect now, or why not.
+fn eligible(s: &Shared, asker: Asker) -> Result<&str, String> {
+    match asker {
+        Asker::Agent if !s.shared => return Err(
             "The preview is not shared with agents: the person turns that on in the Browser tab"
                 .into(),
-        );
+        ),
+        Asker::Guest(t) if s.thread != Some(t) => {
+            return Err("The preview shows another thread".into())
+        }
+        _ => (),
     }
     let url = s.url.as_deref().ok_or("No build preview is open")?;
     let web = url.starts_with("http://") || url.starts_with("https://");
@@ -451,6 +466,7 @@ impl Link {
             opened: false,
             // Fail closed: nobody's preview is shared until the person turns sharing on.
             shared: false,
+            thread: None,
             page: 0,
             next: 0,
             waiting: Vec::new(),
@@ -464,21 +480,35 @@ impl Link {
         }
     }
 
-    /// The preview the host shows now, as its page `page`; `None` when it closed. A look asked on another page fails:
-    /// its answer would be of a page nobody asked about. Requests arrive concurrently, so an update about an older page
-    /// than the one recorded changes nothing.
+    /// [`Link::set_page`] for a page no thread's Browser tab shows.
+    #[cfg(test)]
     pub fn set_state(&self, page: u64, url: Option<String>, viewport: String, opened: bool) {
+        self.set_page(page, url, viewport, opened, None);
+    }
+
+    /// The preview the host shows now, as its page `page`, and the thread whose Browser tab shows it; `None` when it
+    /// closed. A look asked on another page or thread fails: its answer would be of a page nobody asked about. Requests
+    /// arrive concurrently, so an update about an older page than the one recorded changes nothing.
+    pub fn set_page(
+        &self,
+        page: u64,
+        url: Option<String>,
+        viewport: String,
+        opened: bool,
+        thread: Option<i64>,
+    ) {
         let Ok(mut s) = self.0.lock() else { return };
         if page < s.page {
             return;
         }
         if url.is_none() {
             Self::fail_waiting(&mut s, "The preview closed");
-        } else if page != s.page || url != s.url {
+        } else if page != s.page || url != s.url || thread != s.thread {
             Self::fail_waiting(&mut s, "The preview moved to another page");
         }
         s.page = page;
         s.url = url;
+        s.thread = thread;
         s.viewport = viewport;
         s.opened = opened;
     }
@@ -488,6 +518,7 @@ impl Link {
         let Ok(mut s) = self.0.lock() else { return };
         s.url = None;
         s.opened = false;
+        s.thread = None;
         Self::fail_waiting(&mut s, why);
     }
 
@@ -509,19 +540,36 @@ impl Link {
 
     /// Ask the host for `what` of the preview (a `preview.inspect` event) and wait at most `wait` for its answer.
     pub fn inspect(&self, what: &str, events: &dyn Events, wait: Duration) -> R<Value> {
+        self.inspect_as(what, Asker::Agent, events, wait)
+    }
+
+    /// [`Link::inspect`] for `asker`.
+    pub fn inspect_as(
+        &self,
+        what: &str,
+        asker: Asker,
+        events: &dyn Events,
+        wait: Duration,
+    ) -> R<Value> {
         if !ASKS.contains(&what) {
             return Err("Ask for the preview's state, console, screenshot or dom".into());
         }
         let (id, page, answer) = {
             let mut s = self.0.lock().map_err(e)?;
-            let url = eligible(&s)?.to_owned();
+            let url = eligible(&s, asker)?.to_owned();
             if s.waiting.len() >= WAITING {
                 return Err("The preview is busy. Try again in a moment.".into());
             }
             s.next += 1;
             let (id, page) = (s.next, s.page);
             let (tx, rx) = mpsc::sync_channel(1);
-            s.waiting.push(Look { id, page, url, tx });
+            s.waiting.push(Look {
+                id,
+                page,
+                url,
+                asker,
+                tx,
+            });
             (id, page, rx)
         };
         events.emit("preview.inspect", json!({"id":id,"what":what,"gen":page}));
@@ -543,7 +591,9 @@ impl Link {
             .position(|l| l.id == id)
             .ok_or("No inspection is waiting")?;
         let look = s.waiting.swap_remove(at);
-        if page != look.page || s.page != look.page || eligible(&s).ok() != Some(look.url.as_str())
+        if page != look.page
+            || s.page != look.page
+            || eligible(&s, look.asker).ok() != Some(look.url.as_str())
         {
             let why = "The preview changed while it was inspected";
             let _ = look.tx.send(Err(why.into()));
@@ -566,6 +616,16 @@ pub fn inspector(
     Arc::new(move |what| link.inspect(what, &*events, wait))
 }
 
+/// The build preview as a live coding thread's guests see it: only while it shows their thread, answered within `wait`
+/// so the reply fits the session's own deadline.
+pub fn guest_inspector(
+    link: &'static Link,
+    events: Arc<dyn Events>,
+    wait: Duration,
+) -> seq_shell::live::GuestPreview {
+    Arc::new(move |what, thread| link.inspect_as(what, Asker::Guest(thread), &*events, wait))
+}
+
 /// Give the engine's agents the shared preview: `preview_inspect` asks [`LINK`], as the host's own calls do.
 pub fn serve(api: &Api) {
     if let Some(live) = api.live.get() {
@@ -573,6 +633,11 @@ pub fn serve(api: &Api) {
             &LINK,
             api.events.clone(),
             Duration::from_secs(10),
+        ));
+        let _ = live.guest_preview.set(guest_inspector(
+            &LINK,
+            api.events.clone(),
+            Duration::from_secs(3),
         ));
     }
 }
@@ -601,7 +666,14 @@ pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
             let gen = p["gen"].as_u64().ok_or("Missing gen")?;
             let url = p["url"].as_str().map(str::to_owned);
             let viewport = p["viewport"].as_str().unwrap_or("desktop").to_owned();
-            LINK.set_state(gen, url, viewport, p["opened"].as_bool().unwrap_or(false));
+            let thread = p["thread"].as_str().and_then(|t| t.parse().ok());
+            LINK.set_page(
+                gen,
+                url,
+                viewport,
+                p["opened"].as_bool().unwrap_or(false),
+                thread,
+            );
             Value::Null
         }
         "preview.share" => {
@@ -787,6 +859,51 @@ mod tests {
         fn emit(&self, topic: &str, payload: Value) {
             self.0.lock().expect("heard").push((topic.into(), payload));
         }
+    }
+
+    #[test]
+    fn a_guest_sees_only_the_preview_of_its_own_thread() {
+        let link = Arc::new(Link::new());
+        let events = Arc::new(Heard::default());
+        let quick = Duration::from_millis(50);
+        let site = || Some("http://localhost:5173/".to_owned());
+        let guest = |l: &Link| l.inspect_as("screenshot", Asker::Guest(7), &*events, quick);
+        assert!(guest(&link).is_err(), "nothing open");
+        // Another thread's page, or one no thread shows, is refused before the host is asked for anything.
+        for other in [Some(8), None] {
+            link.set_page(1, site(), "desktop".into(), false, other);
+            assert!(guest(&link).is_err(), "{other:?}");
+        }
+        assert!(events.0.lock().expect("heard").is_empty());
+        // Its own thread's page is asked for, whether or not agents may inspect it; agents still may not.
+        link.set_page(2, site(), "desktop".into(), false, Some(7));
+        assert!(link.inspect("state", &*events, quick).is_err());
+        let ask = || {
+            let (l, e) = (link.clone(), events.clone());
+            let before = e.0.lock().expect("heard").len();
+            let look = std::thread::spawn(move || {
+                l.inspect_as("state", Asker::Guest(7), &*e, Duration::from_secs(10))
+            });
+            let id = loop {
+                if let Some((_, v)) = events.0.lock().expect("heard").get(before) {
+                    break v["id"].as_u64().expect("id");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            (look, id)
+        };
+        let (look, id) = ask();
+        link.answer(id, 2, Ok(json!({"title":"Sample"})))
+            .expect("answered");
+        assert_eq!(
+            look.join().expect("joined").expect("state")["title"],
+            "Sample"
+        );
+        // The Browser tab moves to another thread while a look waits: it fails, and so does its late answer.
+        let (look, id) = ask();
+        link.set_page(2, site(), "desktop".into(), false, Some(8));
+        assert!(look.join().expect("joined").is_err());
+        assert!(link.answer(id, 2, Ok(json!({}))).is_err());
     }
 
     #[test]

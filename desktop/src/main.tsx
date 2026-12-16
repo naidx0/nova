@@ -85,6 +85,7 @@ import {
   samePick,
   said,
   label,
+  via,
   type Home,
   type Last,
   type Data,
@@ -1327,9 +1328,11 @@ function App() {
     offer({ thread: id, at });
     menu("Continue on");
   }
-  const scope = { thread, project: project || home.projects[0]?.path };
+  // A guest of a shared coding thread has no folder here: its workbench reads the host's through the session.
+  const guest = shared === "member";
+  const scope = { thread, project: guest ? undefined : project || home.projects[0]?.path, session: guest || undefined };
   const head = useQuery<string | null>(
-    scope.project || thread ? "branch" : "",
+    !guest && (scope.project || thread) ? "branch" : "",
     scope,
     rev,
   );
@@ -1360,7 +1363,7 @@ function App() {
   }, [current?.id, current?.status, current?.last_at_ms, reading?.message_id]);
   const channel = channels.get("n" + thread);
   const changes = useQuery<Change[]>(
-    current || panel?.tool === "Changes" ? "changes" : "",
+    current || panel?.tool === "Changes" ? via("changes", scope) : "",
     scope,
     rev,
   );
@@ -1377,7 +1380,7 @@ function App() {
   });
   const listed = useRef({ key: "", n: 0 });
   if (listing && listed.current.key !== listing) listed.current = { key: listing, n: listed.current.n + 1 };
-  const files = useQuery<string[]>(listing ? "files" : "", scope, listed.current.n);
+  const files = useQuery<string[]>(listing ? via("files", scope) : "", scope, listed.current.n);
   const fileList = useRef<string[]>(undefined);
   fileList.current = steadyList(fileList.current, files.data);
   const projectFiles = useMemo(

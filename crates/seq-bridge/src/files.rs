@@ -14,17 +14,30 @@ use std::{
 /// What a thread another computer runs is told when asked for its folder here.
 pub const NOT_LOCAL: &str = "That thread runs on another computer: its folder is there, not here.";
 
-/// Refuses thread `p.thread` when it is a copy of another computer's thread: nothing of this computer's folder at its
+/// What a guest's copy of a live coding thread is told when asked for its folder here: its files are the host's.
+pub const SHARED_GUEST: &str =
+    "This thread runs on the host's computer: its files open from there, not here.";
+
+/// Refuses thread `p.thread` when it is a guest's copy of a live coding thread, or when it is a copy of another computer's thread: nothing of this computer's folder at its
 /// path is listed, compared, run or written for it.
 pub fn here(api: &Api, p: &Value) -> R<()> {
     let Some(id) = p["thread"].as_str() else {
         return Ok(());
     };
     let id = id.parse::<i64>().map_err(e)?;
-    match api.store.lock().map_err(e)?.thread_owner(id).map_err(e)? {
-        Some(_) => Err(NOT_LOCAL.into()),
-        None => Ok(()),
+    let s = api.store.lock().map_err(e)?;
+    if s.thread_owner(id).map_err(e)?.is_some() {
+        return Err(NOT_LOCAL.into());
     }
+    let guest = s
+        .thread(id)
+        .map_err(e)?
+        .is_some_and(|t| t.agent == "shared")
+        && (s.shared_session_for(id).map_err(e)?).is_some_and(|c| c.starts_with("r:s"));
+    if guest {
+        return Err(SHARED_GUEST.into());
+    }
+    Ok(())
 }
 
 /// The folder a thread this computer runs works in, else the chosen project; never one for a copy ([`here`]).

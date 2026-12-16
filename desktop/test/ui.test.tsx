@@ -391,7 +391,8 @@ test("the chat lists a thread's files only when it has a folder, and rereads the
   assert.equal(app.steadyList(first, undefined), undefined);
   // The files read never follows the global revision, which ticks on every event of a live run.
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
-  assert.match(main, /useQuery<string\[\]>\(listing \? "files" : "", scope, listed\.current\.n\)/);
+  // A guest of a shared coding thread lists the host's files the same way, through the session (via).
+  assert.match(main, /useQuery<string\[\]>\(listing \? via\("files", scope\) : "", scope, listed\.current\.n\)/);
 });
 
 test("the permission mode sits beside effort's bolt in the picker, and opens the provider's modes there", () => {

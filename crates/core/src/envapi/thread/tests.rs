@@ -226,6 +226,142 @@ fn only_a_thread_this_computer_runs_names_its_folder_and_artifacts() {
     assert!(artifact_page(&s, &copy_uid, a.id, 0).is_err());
 }
 
+#[test]
+fn a_guest_names_only_plain_relative_paths() {
+    let f = folder();
+    let absolute = shown(&f.root.join("index.html"));
+    for bad in [
+        "",
+        "../beside/plans.png",
+        "shots/../../beside",
+        "./index.html",
+        &absolute,
+    ] {
+        assert_eq!(guest_path(bad).unwrap_err().message, NOT_IN_THREAD, "{bad}");
+    }
+    assert!(guest_path("shots/home.png").is_ok());
+}
+
+#[test]
+fn a_guest_reads_a_file_by_its_relative_name_and_never_learns_the_hosts_path() {
+    let f = folder();
+    let page = guest_file(&f.root, "index.html", 0, &[], FILE_MAX).unwrap();
+    assert_eq!(page.path, "index.html");
+    assert_eq!(page.bytes, b"<h1>Hello</h1>");
+    let gone = guest_file(&f.root, "gone.txt", 0, &[], FILE_MAX).unwrap_err();
+    assert_eq!((gone.code, gone.message.as_str()), ("not_found", NOT_THERE));
+    let small = guest_file(&f.root, "index.html", 0, &[], 4).unwrap_err();
+    assert_eq!(small.message, TOO_LARGE);
+    let absolute = shown(&f.root.join("index.html"));
+    assert_eq!(
+        guest_file(&f.root, &absolute, 0, &[], FILE_MAX)
+            .unwrap_err()
+            .message,
+        NOT_IN_THREAD
+    );
+    assert_eq!(
+        guest_file(&f.root, "../beside/plans.png", 0, &[], FILE_MAX)
+            .unwrap_err()
+            .message,
+        NOT_IN_THREAD
+    );
+}
+
+#[test]
+fn a_guest_never_sees_secrets_keys_git_or_sequences_own_folders() {
+    let f = folder();
+    std::fs::create_dir_all(f.root.join(".git")).unwrap();
+    std::fs::write(f.root.join(".git").join("config"), "[remote]").unwrap();
+    std::fs::write(f.root.join("deploy.pem"), "-----BEGIN-----").unwrap();
+    std::fs::write(f.root.join("id_ed25519"), "-----BEGIN-----").unwrap();
+    let own = std::slice::from_ref(&f.own);
+    for name in [
+        ".env",
+        ".git/config",
+        "deploy.pem",
+        "id_ed25519",
+        ".sequence/notes.txt",
+    ] {
+        assert!(!guest_may_see(&f.root, name, own), "{name}");
+        let e = guest_file(&f.root, name, 0, own, FILE_MAX).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("refused", SECRET), "{name}");
+    }
+    for name in ["index.html", "shots/home.png", ".env.example", "id_card.md"] {
+        assert!(guest_may_see(&f.root, name, own), "{name}");
+    }
+    // A thread that runs inside one of Sequence's own folders still shows its own files.
+    assert!(guest_may_see(&f.own, "notes.txt", own));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_guest_cannot_follow_a_link_out_of_the_threads_folder() {
+    let f = folder();
+    std::os::unix::fs::symlink(f.beside.join("plans.png"), f.root.join("plans.png")).unwrap();
+    std::os::unix::fs::symlink(&f.beside, f.root.join("linked")).unwrap();
+    for path in ["plans.png", "linked/plans.png"] {
+        let e = guest_file(&f.root, path, 0, &[], FILE_MAX).unwrap_err();
+        assert_eq!(e.message, NOT_IN_THREAD, "{path}");
+    }
+}
+
+#[test]
+fn a_guest_cannot_reach_git_or_a_key_through_a_windows_alias() {
+    let f = folder();
+    std::fs::create_dir_all(f.root.join(".git")).unwrap();
+    std::fs::write(f.root.join(".git").join("config"), "[remote]").unwrap();
+    std::fs::write(f.root.join("deploy.pem"), "-----BEGIN-----").unwrap();
+    for alias in [
+        "deploy.pem.",
+        "deploy.pem ",
+        "deploy.pem::$DATA",
+        ".git./config",
+        ".git /config",
+        "shots/home.png:hidden",
+    ] {
+        assert_eq!(
+            guest_path(alias).unwrap_err().message,
+            NOT_IN_THREAD,
+            "{alias}"
+        );
+        assert!(
+            guest_file(&f.root, alias, 0, &[], FILE_MAX).is_err(),
+            "{alias}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_guest_cannot_reach_git_or_a_key_through_a_link_inside_the_folder() {
+    let f = folder();
+    std::fs::create_dir_all(f.root.join(".git")).unwrap();
+    std::fs::write(f.root.join(".git").join("config"), "[remote]").unwrap();
+    std::fs::write(f.root.join("deploy.pem"), "-----BEGIN-----").unwrap();
+    std::os::unix::fs::symlink(f.root.join(".git").join("config"), f.root.join("notes.txt"))
+        .unwrap();
+    std::os::unix::fs::symlink(f.root.join("deploy.pem"), f.root.join("readme.md")).unwrap();
+    std::os::unix::fs::symlink(f.root.join(".git"), f.root.join("meta")).unwrap();
+    for path in ["notes.txt", "readme.md", "meta/config"] {
+        let e = guest_file(&f.root, path, 0, &[], FILE_MAX).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("refused", SECRET), "{path}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_guest_cannot_reach_git_through_a_short_name() {
+    let f = folder();
+    std::fs::create_dir_all(f.root.join(".git")).unwrap();
+    std::fs::write(f.root.join(".git").join("config"), "[remote]").unwrap();
+    // A volume without 8.3 names has no `GIT~1`: then there is nothing to reach and the read fails anyway.
+    let e = guest_file(&f.root, "GIT~1/config", 0, &[], FILE_MAX).unwrap_err();
+    assert_ne!(e.code, "ok");
+    if f.root.join("GIT~1").join("config").exists() {
+        assert_eq!(e.message, SECRET);
+    }
+}
+
 /// A folder of pasted pictures (one with a space in its path, as the app's own folder has), a folder beside it, and a
 /// store with thread "Pasted" whose prompt pasted `shot` and thread "Other" that pasted nothing.
 struct Pastes {

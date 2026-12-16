@@ -27,12 +27,17 @@ export function Manage({ thread, close, revision }: { thread: string; close: () 
   }, [thread, revision]);
   return <section className="my-3">
     <p className="muted">Only let people you trust send prompts. They use your tool permissions, Git identity and connected services.</p>
+    <p className="muted">Guests can browse this thread's files and uncommitted changes, read only.</p>
+    {([["terminal", "Let guests watch this thread's terminal output"], ["preview", "Let guests see this thread's preview"]] as const).map(([what, words]) =>
+      <label className="flex items-center gap-2" key={what}><input type="checkbox" checked={!!s?.workspace?.[what]} disabled={!s}
+        onChange={e => rpc("session.workspace.set", { thread, [what]: e.target.checked }).then(read, err => fail(reason(err)))} />{words}</label>)}
     {s?.members.filter((m: Data) => m.key !== s.me).map((m: Data) =>
       <label key={m.key}>{m.name}<select value={m.access} onChange={e =>
         rpc("session.member.set_access", { thread, member: m.key, access: e.target.value }).then(read, err => fail(reason(err)))}>
         <option value="view">View only</option><option value="send">Send prompts</option>
         <option value="control">Send, stop and decide once</option>
-      </select></label>)}
+      </select><button type="button" className="sq" onClick={() =>
+        rpc("session.member.remove", { thread, member: m.key }).then(read, e => fail(reason(e)))}>Remove</button></label>)}
     <button type="button" className="sq" onClick={() => rpc("session.unshare", { thread }).then(close, e => fail(reason(e)))}>Stop sharing</button>
     {error && <p role="alert">{error}</p>}
   </section>;

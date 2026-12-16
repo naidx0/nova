@@ -2527,7 +2527,17 @@ not grant consent. The listener resumes on launch for saved shared rooms. No roo
 | `session.stop` | `thread, run_id` | Stop exactly the named run. Requires control. |
 | `session.answer` | `thread, run_id, approval_id, decision` | First allow or deny wins for one tool call. Requires control. |
 | `session.member.set_access` | `thread, member, access` | Host grants view (default), send or control by member public key. Grants expire on host restart. |
-| `session.unshare` | `thread` | Host closes all access and links. The original thread stays local. |
+| `session.workspace.set` | `thread, terminal?: boolean, preview?: boolean` | Host only. Turns sharing this thread's terminal output or its preview with guests on or off and returns `{terminal, preview}`. Both start off and reset on host restart; off closes every guest's view of it at once. Files and uncommitted changes are always readable by members. Snapshots carry the same `workspace` object. |
+| `session.member.remove` | `thread, member` | Host removes a member by public key. Their queued prompts, terminal view and preview view close at once. |
+| `session.unshare` | `thread` | Host closes all access and links, and every guest's terminal and preview view. The original thread stays local. |
+| `session.files.list` | `thread` (a guest's copy) | The host's tracked and untracked files of the shared thread's worktree, else its project, at most 5,000 relative names. Git's own folder, secrets (`.env`, key files, credential folders) and Sequence's own folders never appear. |
+| `session.files.read` | `thread, name` | `{before, after, read_only: true}` for one relative name: after as the file is now, before as the folder's `HEAD` has it (empty when absent). Text only, 1 MiB at most, read in 256 KiB pages. Absolute paths, `.` or `..`, links leading out, secrets and Sequence's own folders are refused. |
+| `session.changes` | `thread` | The shared thread's uncommitted changes against its own `HEAD`, `{name, add, del}` rows as `changes` gives them, secrets left out. |
+| `session.terminal.open` | `thread` | Only while the host shares its terminal (`session.workspace.set`). Watch the host's newest terminal in the shared thread: `{handle, data, cursor, open, reset}` with up to 64 KiB of recent output, redacted. There is no input method. |
+| `session.terminal.read` | `thread, handle, cursor` | Output after `cursor`, in whole lines while the terminal is busy so a secret printed in two pieces is redacted whole (an unfinished line goes out after a second of quiet or past 4 KiB); `reset: true` returns the whole kept tail when the cursor fell behind. |
+| `session.preview.open` | `thread, url?` | Only while the host shares the preview with this session and its Browser tab shows this thread (`preview.state` carries `thread`): `{handle, url, title, viewport, image: {mime, data}}`. Whether agents may inspect the preview plays no part. A `url` other than the shown page is refused. |
+| `session.preview.read` | `thread, handle` | A new picture of the same shared preview. |
+| `session.terminal.close`, `session.preview.close` | `thread, handle` | Close that view. |
 | `room.state` | none | `{notice: string or null, rooms, pending, invites}`. Rooms are peer status rows with local `thread` strings. Pending holds only room code requests. Invites holds active `{id,target}` rows without codes. |
 | `room.invite.create` | `thread: string, consent?: boolean` | Single-use invitation `{id,code,link,kind,into,auto_accept:false,expires_at,uses:1}`. The link is `sequence://join/<code>`. Expires in ten minutes (Unix milliseconds), or on host restart. |
 | `chat_invite_person` | `chat_id: "n<thread>", consent?: boolean` without a member | Same live invitation as create for the channel. The legacy member form below records a local invitation. |
@@ -5796,8 +5806,8 @@ use a string `thread` while shell operations take numeric `thread_id`.
   that fails keeps the state the engine had and shows why; Stop marks the server stopped only once it stopped. The
   "Agent inspecting" badge shows for every `preview.inspect` event. `preview.stop` clears the link (no page) and fails
   every inspection still waiting. Each inspection belongs to the page it was asked on: `gen` is the host's page generation,
-  moved on with every new page, navigation (a reload too) and close, and a `preview.state` with a newer `gen` or another
-  `url` fails it at once; one with an older `gen` than the engine recorded is ignored (requests arrive concurrently).
+  moved on with every new page, navigation (a reload too) and close, and a `preview.state` with a newer `gen`, another
+  `url` or another `thread` (the thread whose Browser tab shows the page, null for none) fails it at once; one with an older `gen` than the engine recorded is ignored (requests arrive concurrently).
   `preview.answer` is taken only with the `gen` it was asked on, while that page still shows and may still be inspected.
   The host answers only for the page the engine recorded: until its `preview.state` for the current `gen` succeeds, or
   after one fails, every look is answered with an error. When the
@@ -5883,3 +5893,10 @@ and admission steps. A signed SessionRequest goes only to the host. Its SessionR
 A hash of the prior text prefix lets a reconnect resume with deltas or replace the view on mismatch.
 The snapshot covers the latest 10,000 text records, capped at 8 MiB on receipt. It excludes raw events, tool
 inputs and account configuration. ApprovalResponse remains display only.
+
+The workspace methods (`session.files.*`, `session.changes`, `session.terminal.*`, `session.preview.*`) travel as
+the same signed SessionRequest. The host checks the requester against the live roster before it reads and again
+before its reply leaves, takes the folder from its own store (the thread's worktree, else its project) and never from
+the request, and never answers through the device circle or Connect. A guest with no reply reads `Host offline`, one
+whose session ended reads `This shared thread is unavailable.`, and a guest's copy refuses `files`, `changes`, `read`,
+`branch`, terminals and previews of this computer's disk.

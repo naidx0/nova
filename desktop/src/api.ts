@@ -238,6 +238,11 @@ export const label = (s: string) => names[s] || s.charAt(0).toUpperCase() + s.sl
 export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces"];
 
 export type ProjectScope = { thread?: string; project?: string };
+// A guest of a shared coding thread (scope.session) reads the host's workspace through the session, never this disk.
+const viaSession = { files: "session.files.list", changes: "session.changes", read: "session.files.read" } as const;
+export const via = (method: keyof typeof viaSession, scope: Data) => (scope.session ? viaSession[method] : method);
+export type SessionTerminal = { handle?: string; data: string; cursor: number; open: boolean; reset: boolean };
+export type SessionPreview = { handle: string; url: string; title: string; image: { mime: string; data: string } };
 export type TerminalSession = {
   write(data: string): Promise<void>;
   resize(cols: number, rows: number): Promise<void>;
@@ -638,6 +643,17 @@ export interface DesktopRpc {
   "session.stop": [{ thread: string; run_id: string }, boolean];
   "session.answer": [{ thread: string; run_id: string; approval_id: string; decision: "allow" | "deny" }, boolean];
   "session.member.set_access": [{ thread: string; member: string; access: string }, boolean];
+  "session.member.remove": [{ thread: string; member: string }, boolean];
+  "session.workspace.set": [{ thread: string; preview?: boolean; terminal?: boolean }, { preview: boolean; terminal: boolean }];
+  "session.files.list": [{ thread: string }, string[]];
+  "session.files.read": [{ thread: string; name: string }, { before: string; after: string; read_only: true }];
+  "session.changes": [{ thread: string }, Change[]];
+  "session.terminal.open": [{ thread: string }, SessionTerminal];
+  "session.terminal.read": [{ thread: string; handle: string; cursor: number }, SessionTerminal];
+  "session.terminal.close": [{ thread: string; handle: string }, boolean];
+  "session.preview.open": [{ thread: string }, SessionPreview];
+  "session.preview.read": [{ thread: string; handle: string }, SessionPreview];
+  "session.preview.close": [{ thread: string; handle: string }, boolean];
   "session.unshare": [{ thread: string }, boolean];
   "room.state": [{}, {
     notice: string | null;
@@ -773,7 +789,7 @@ export interface DesktopRpc {
   ];
   "preview.run": [ProjectScope, { script: string | null; url: string | null }];
   "preview.stop": [NoArgs, null];
-  "preview.state": [{ gen: number; url: string | null; viewport?: string; opened?: boolean }, null];
+  "preview.state": [{ gen: number; url: string | null; viewport?: string; opened?: boolean; thread?: string | null }, null];
   "preview.share": [{ on: boolean }, PreviewLink];
   "preview.inspect": [{ what: "state" | "console" | "screenshot" | "dom" }, Data];
   "preview.answer": [{ id: number; gen: number; result?: Data; error?: string }, null];

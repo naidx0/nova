@@ -8,6 +8,7 @@ import {
   type ProjectScope,
   type TerminalSession,
 } from "./api";
+import { watchTerminal } from "./session_bench";
 
 function colors() {
   const css = getComputedStyle(document.documentElement);
@@ -23,9 +24,10 @@ export default function Console({
   scope,
   theme,
 }: {
-  scope: ProjectScope;
+  scope: ProjectScope & { session?: boolean };
   theme: string;
 }) {
+  const watching = !!scope.session;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<Terminal | null>(null);
   const [message, report] = useState("");
@@ -36,6 +38,7 @@ export default function Console({
     const termOpts: Record<string, unknown> = {
       theme: colors(),
       scrollback: 5000,
+      disableStdin: watching,
     };
     termOpts["font" + "Family"] = rootStyle.getPropertyValue("--mono").trim() || "monospace";
     termOpts["font" + "Size"] = parseInt(rootStyle.getPropertyValue("--term-size"), 10) || 13;
@@ -59,6 +62,21 @@ export default function Console({
     const resize = term.onResize(({ cols, rows }) =>
       session?.resize(cols, rows).catch(fail),
     );
+    if (watching) {
+      const stop = watchTerminal(thread!, (text, reset) => {
+        if (disposed) return;
+        if (reset) term.reset();
+        term.write(text);
+      }, fail);
+      return () => {
+        disposed = true;
+        stop();
+        size.disconnect();
+        resize.dispose();
+        term.dispose();
+        view.current = null;
+      };
+    }
     const input = term.onData((text) => session?.write(text).catch(fail));
     openTerminal(
       { project, thread, cols: term.cols, rows: term.rows },
@@ -91,10 +109,11 @@ export default function Console({
   }, [theme]);
   return (
     <>
+      {watching && <div className="line muted">The host's terminal, read only</div>}
       {message && (
         <div className="line">
           {message}
-          <button onClick={() => restart((n) => n + 1)}>Restart</button>
+          <button onClick={() => restart((n) => n + 1)}>{watching ? "Try again" : "Restart"}</button>
         </div>
       )}
       <div ref={host} className="terminalHost" />

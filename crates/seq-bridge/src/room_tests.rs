@@ -10,7 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn start(dir: &Path, net: &MemNetwork, vault: Arc<MemVault>, name: &'static str) -> Booted {
+pub(crate) fn start(
+    dir: &Path,
+    net: &MemNetwork,
+    vault: Arc<MemVault>,
+    name: &'static str,
+) -> Booted {
     let net = net.clone();
     boot::boot_with(
         Paths {
@@ -43,7 +48,7 @@ fn start(dir: &Path, net: &MemNetwork, vault: Arc<MemVault>, name: &'static str)
     .unwrap()
 }
 
-fn call(app: &Booted, method: &str, args: Value) -> Result<Value, String> {
+pub(crate) fn call(app: &Booted, method: &str, args: Value) -> Result<Value, String> {
     rpc::dispatch(
         &app.api,
         Default::default(),
@@ -53,11 +58,11 @@ fn call(app: &Booted, method: &str, args: Value) -> Result<Value, String> {
         args,
     )
 }
-fn state(app: &Booted) -> Value {
+pub(crate) fn state(app: &Booted) -> Value {
     call(app, "room.state", json!({})).unwrap()
 }
 #[track_caller]
-fn wait(mut f: impl FnMut() -> bool) {
+pub(crate) fn wait(mut f: impl FnMut() -> bool) {
     let start = Instant::now();
     while !f() {
         assert!(
@@ -67,7 +72,7 @@ fn wait(mut f: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(30));
     }
 }
-fn isolated(app: &Booted) {
+pub(crate) fn isolated(app: &Booted) {
     app.api
         .live
         .get()
@@ -93,7 +98,7 @@ fn messages(app: &Booted, thread: &Value) -> Vec<String> {
         .map(|m| m.body)
         .collect()
 }
-fn stop(app: Booted) {
+pub(crate) fn stop(app: Booted) {
     let peers = app.api.live.get().unwrap().peers.get().unwrap();
     peers.shutdown();
     assert!(
@@ -284,7 +289,7 @@ fn room_link_without_accounts_survives_restart() {
     stop(a);
 }
 
-fn identity(app: &Booted) -> seq_shell::peers::KeyId {
+pub(crate) fn identity(app: &Booted) -> seq_shell::peers::KeyId {
     app.api
         .live
         .get()
@@ -296,7 +301,7 @@ fn identity(app: &Booted) -> seq_shell::peers::KeyId {
         .unwrap()
 }
 
-fn join_session(a: &Booted, b: &Booted, thread: &str) -> Value {
+pub(crate) fn join_session(a: &Booted, b: &Booted, thread: &str) -> Value {
     let link = call(a, "session.share", json!({"thread":thread,"consent":true})).unwrap();
     call(
         b,

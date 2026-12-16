@@ -41,6 +41,8 @@ import { blockPage, BlockView } from "./blocks";
 import {
   call,
   reason,
+  rpc,
+  via,
   useQuery,
   tools,
   type Prefs,
@@ -49,9 +51,11 @@ import {
   type Change,
   type Data,
   type Home,
+  type SessionPreview,
   said,
 } from "./api";
 import { Meter, Figure, contextPercent, PlanBreakdown } from "./quota";
+import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
 import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, type Span } from "./message";
 const DiffEditor = lazy(() => import("./editor"));
@@ -436,6 +440,7 @@ function Browser({
       (window.nova.preview as (spec: unknown) => Promise<void>)({
         html,
         url,
+        thread: scope?.thread,
         dark,
         teachView,
         viewport: html == null ? width.current : "desktop",
@@ -461,7 +466,7 @@ function Browser({
       window.removeEventListener("resize", sync);
       window.nova.preview(null);
     };
-  }, [html, url, hidden, trail.load]);
+  }, [html, url, hidden, trail.load, scope?.thread]);
   // A new width moves the page without loading it again.
   useEffect(() => resync.current?.(), [viewport]);
   // The address follows the page only while this tab shows it; the console counts are this page's whether or not.
@@ -562,7 +567,7 @@ function Files({ scope, prefs, rev, name, line, changes, select }: {
   scope: Data; prefs: Prefs; rev: number; name?: string; line?: number;
   changes: Change[]; select: (path?: string) => void;
 }) {
-  const { data, error } = useQuery<string[]>("files", scope, rev);
+  const { data, error } = useQuery<string[]>(via("files", scope), scope, rev);
   const [filter, search] = useState("");
   const [limit, show] = useState(300);
   const [folds, fold] = useState<Record<string, boolean>>({});
@@ -614,14 +619,14 @@ function Files({ scope, prefs, rev, name, line, changes, select }: {
               onChange={(e) => { search(e.target.value); show(300); fold({}); }} />
           </label>
           <div className="scroll">
-            {error ? <p>{error}</p> : !data ? <small>Reading files…</small>
+            {error ? <Offline error={error} /> : !data ? <small>Reading files…</small>
               : !items.length ? <p>{query ? "No matching files" : "No files yet"}</p> : items.slice(0, limit)}
             {items.length > limit && <button onClick={() => show(limit + 300)}>Show more</button>}
           </div>
         </div>
         {selected && (
           <div className={"min-w-0 flex-1 flex-col @lg:flex @lg:pl-2 " + (name ? "flex" : "hidden")}>
-            <Editor key={selected} name={selected} line={selected === name ? line : undefined} {...{ scope, prefs, rev }} diff={false} editable>
+            <Editor key={selected} name={selected} line={selected === name ? line : undefined} {...{ scope, prefs, rev }} diff={false} editable={!scope.session}>
               <button className="@lg:hidden!" title="Back to files" onClick={() => select()}><ArrowLeft /></button>
               <span className="truncate mono" title={selected}>{selected}</span>
             </Editor>
@@ -710,6 +715,33 @@ export function Traces({ rows }: { rows: Data[] }) {
   );
 }
 const Console = lazy(() => import("./terminal"));
+export function Offline({ error }: { error: string }) {
+  const gone = offline(error);
+  if (!gone) return <p>{error}</p>;
+  return (
+    <div className="m-auto flex flex-col items-center gap-1 p-6 text-center" role="status">
+      <b>{gone.title}</b>
+      <p className="muted">{gone.body}</p>
+    </div>
+  );
+}
+// The preview the host shares, as the pictures it sends: a guest never opens the host's address, or any other.
+export function SharedPreview({ thread, hidden }: { thread: string; hidden: boolean }) {
+  const [frame, show] = useState<SessionPreview>();
+  const [error, fail] = useState("");
+  useEffect(() => {
+    if (hidden) return;
+    return watchPreview(thread, (next) => { show(next); fail(""); }, fail);
+  }, [thread, hidden]);
+  if (error) return <Offline error={error} />;
+  if (!frame) return <small>Opening the host's preview…</small>;
+  return (
+    <div className="scroll flex flex-col gap-2">
+      <div className="line"><Globe /><span className="truncate mono" title={frame.url}>{frame.url}</span><span className="muted">Read only</span></div>
+      <img className="w-full" alt={frame.title || "The host's preview"} src={"data:" + frame.image.mime + ";base64," + frame.image.data} />
+    </div>
+  );
+}
 export function Workbench({
   scope,
   teachProject,
@@ -796,7 +828,7 @@ export function Workbench({
               </button>
             </div>
             <div className="scroll" key={p.name}>
-              {error || (!rows.length && <p>No changes</p>)}
+              {error ? <Offline error={error} /> : !rows.length && <p>No changes</p>}
               {rows.length > 1 && (
                 <nav className="changeIndex" aria-label="Changed files">
                   {rows.map((c) => (
@@ -842,7 +874,9 @@ export function Workbench({
           </Suspense>
         );
       case "Browser":
-        return <Browser start={(p as Data).url} hidden={hidden || !front} scope={scope} teachProject={teachProject} />;
+        return scope.session
+          ? <SharedPreview thread={scope.thread} hidden={hidden || !front} />
+          : <Browser start={(p as Data).url} hidden={hidden || !front} scope={scope} teachProject={teachProject} />;
       case "Traces":
         return <Traces rows={traces} />;
     }

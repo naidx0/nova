@@ -150,6 +150,91 @@ pub fn thread_file(
     })
 }
 
+/// What a missing file a guest names is told: never the host's own path for it.
+pub const NOT_THERE: &str = "That file is not there.";
+
+/// The path a guest of a shared coding thread names: relative to the thread's folder and plain names only, so no
+/// absolute path, drive, `.` or `..` ever reaches the file system. No name ends in a dot or a space or holds a colon:
+/// Windows reads `deploy.pem.`, `.git /config` and `deploy.pem::$DATA` as the file without them.
+pub fn guest_path(path: &str) -> Result<&Path, ApiError> {
+    let p = Path::new(path);
+    let plain = |c: Component| match c {
+        Component::Normal(n) => n
+            .to_str()
+            .is_some_and(|n| !n.ends_with(['.', ' ']) && !n.contains(':')),
+        _ => false,
+    };
+    if path.is_empty() || path.len() > 4096 || !p.components().all(plain) {
+        return Err(ApiError::refused(NOT_IN_THREAD));
+    }
+    Ok(p)
+}
+
+/// A private key kept as a loose file in a project (`id_ed25519`, `server.pem`): never shown to a guest.
+fn key_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    matches!(ext, "pem" | "key" | "p12" | "pfx" | "jks" | "keystore")
+        || (name.starts_with("id_") && !name.contains('.'))
+}
+
+/// A name under a thread's folder that is in git's own folder or is a private key.
+fn hidden_name(rel: &Path) -> bool {
+    let in_git = (rel.components()).any(|c| c.as_os_str().eq_ignore_ascii_case(".git"));
+    let leaf = rel.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    in_git || key_file(leaf)
+}
+
+/// Whether a guest may see `name` (a [`guest_path`]) of the thread's folder `folder`: nothing in git's own folder,
+/// no secret ([`crate::secret_paths::secret_path`]) or private key, nothing in one of Sequence's own folders (`own`)
+/// unless the thread runs inside it.
+pub fn guest_may_see(folder: &Path, name: &str, own: &[PathBuf]) -> bool {
+    let Ok(rel) = guest_path(name) else {
+        return false;
+    };
+    let Some(root) = real(folder) else {
+        return false;
+    };
+    let at = root.join(rel);
+    !hidden_name(rel)
+        && !crate::secret_paths::secret_path(&at)
+        && !(own.iter().filter_map(|o| real(o)))
+            .any(|o| !root.starts_with(&o) && at.starts_with(&o))
+}
+
+/// A page of the file a guest names, from byte `offset`: a [`guest_path`] the guest may see ([`guest_may_see`]), then
+/// [`thread_file`]'s checks (links followed, still inside the folder), at most `max` bytes in all. The page names the
+/// file as the guest did, never by the host's own path.
+pub fn guest_file(
+    folder: &Path,
+    path: &str,
+    offset: u64,
+    own: &[PathBuf],
+    max: u64,
+) -> Result<Page, ApiError> {
+    guest_path(path)?;
+    if !guest_may_see(folder, path, own) {
+        return Err(ApiError::refused(SECRET));
+    }
+    let mut page = thread_file(folder, path, offset, own).map_err(|e| match e.code {
+        "not_found" => ApiError::not_found(NOT_THERE),
+        _ => e,
+    })?;
+    // The name as the file system resolved it (a link inside the folder, a Windows short name such as `GIT~1`) is held
+    // to the same rules as the name the guest gave.
+    let root = real(folder).ok_or_else(|| ApiError::not_found(NO_FOLDER))?;
+    let resolved = real(Path::new(&page.path)).ok_or_else(|| ApiError::not_found(NOT_THERE))?;
+    let rel = (resolved.strip_prefix(&root)).map_err(|_| ApiError::refused(NOT_IN_THREAD))?;
+    if hidden_name(rel) {
+        return Err(ApiError::refused(SECRET));
+    }
+    if page.total > max {
+        return Err(ApiError::refused(TOO_LARGE));
+    }
+    page.path = path.to_owned();
+    Ok(page)
+}
+
 /// Whether `name` is a picture's name as the app saves a pasted one: `<13 digits>-<24 hex>.<png|jpg|gif|webp>`.
 fn pasted_name(name: &str) -> bool {
     let Some((stem, ext)) = name.split_once('.') else {

@@ -89,7 +89,7 @@ fn size(p: &Value) -> R<PtySize> {
     })
 }
 
-fn stream(mut reader: impl Read, id: &str, tx: Sender<Value>) {
+pub(crate) fn stream(mut reader: impl Read, id: &str, tx: Sender<Value>) {
     let event = |topic: &str, data: &str| {
         tx.blocking_send(json!({
         "jsonrpc":"2.0","method":"event","params":{"topic":topic,"payload":{"id":id,"data":data}}
@@ -117,8 +117,14 @@ fn stream(mut reader: impl Read, id: &str, tx: Sender<Value>) {
                 }
             }
         }
-        if used > 0 && !event("terminal://data", &String::from_utf8_lossy(&buf[..used])) {
-            return;
+        if used > 0 {
+            let text = String::from_utf8_lossy(&buf[..used]);
+            // A guest of the thread this terminal runs in may watch its output (`session.terminal.*`), never type in it.
+            seq_shell::peers::session_bench::terminal_output(id, &text);
+            if !event("terminal://data", &text) {
+                seq_shell::peers::session_bench::terminal_closed(id);
+                return;
+            }
         }
         if n == 0 {
             break;
@@ -126,6 +132,7 @@ fn stream(mut reader: impl Read, id: &str, tx: Sender<Value>) {
         buf.copy_within(used..end, 0);
         carry = end - used;
     }
+    seq_shell::peers::session_bench::terminal_closed(id);
     event("terminal://exit", "");
 }
 
@@ -134,7 +141,12 @@ fn open(api: &Api, p: &Value, id: String, tx: Sender<Value>) -> R<Session> {
     if !root.is_absolute() || !root.is_dir() {
         return Err("Project folder unavailable".into());
     }
+    if let Some(thread) = p["thread"].as_str().and_then(|t| t.parse().ok()) {
+        seq_shell::peers::session_bench::terminal_opened(thread, &id);
+    }
+    let tail = id.clone();
     spawn(&root, size(p)?, id, tx)
+        .inspect_err(|_| seq_shell::peers::session_bench::terminal_closed(&tail))
 }
 
 /// The person's shell in `root` under a pseudoterminal of `size`, its output streamed as `id`'s events.
