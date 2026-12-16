@@ -77,6 +77,13 @@ test("a malformed or empty .ico fails the stamp instead of leaving an executable
   const firstPng = ico.subarray(ico.readUInt32LE(18), ico.readUInt32LE(18) + ico.readUInt32LE(14));
   assert.equal(firstPng.readUInt32BE(16), png.width, "a control: the first image of nova.ico");
   assert.ok(brandExe(exe, one(firstPng)).length > 0, "a control: one good image stamps");
+  const pngSigOnly = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const bmpHeaderOnly = Buffer.alloc(40);
+  bmpHeaderOnly.writeUInt32LE(40, 0);
+  bmpHeaderOnly.writeInt32LE(16, 4);
+  bmpHeaderOnly.writeInt32LE(32, 8);
+  bmpHeaderOnly.writeUInt16LE(1, 12);
+  bmpHeaderOnly.writeUInt16LE(32, 14);
   for (const [why, bad] of [
     ["no images", header(0)],
     ["not an icon", Buffer.concat([header(1, 2), Buffer.alloc(16)])],
@@ -84,6 +91,9 @@ test("a malformed or empty .ico fails the stamp instead of leaving an executable
     ["an empty image", one(Buffer.alloc(0))],
     ["an image past the end", one(firstPng, firstPng.length + 10)],
     ["neither PNG nor bitmap", one(Buffer.from("not an image at all"))],
+    ["PNG signature with no chunks", one(pngSigOnly)],
+    ["truncated PNG missing IEND", one(firstPng.subarray(0, firstPng.length - 4))],
+    ["truncated BMP header with no pixel data", one(bmpHeaderOnly)],
     ["empty bytes", Buffer.alloc(0)],
   ] as const)
     assert.throws(() => brandExe(exe, bad), /\.ico/, why);

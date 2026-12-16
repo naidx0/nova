@@ -7,7 +7,40 @@ const ENGLISH = { lang: 1033, codepage: 1200 };
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** Throws unless `ico` is an icon file whose every image lies inside it and is a PNG or a bitmap. */
+function validPng(image) {
+  if (image.length < 33 || !image.subarray(0, 8).equals(PNG)) return false;
+  let pos = 8;
+  let hasIhdr = false;
+  let hasIend = false;
+  while (pos + 12 <= image.length) {
+    const len = image.readUInt32BE(pos);
+    const type = image.toString("ascii", pos + 4, pos + 8);
+    const next = pos + 12 + len;
+    if (next > image.length) return false;
+    if (!hasIhdr) {
+      if (type !== "IHDR" || len !== 13) return false;
+      if (image.readUInt32BE(pos + 8) === 0 || image.readUInt32BE(pos + 12) === 0) return false;
+      hasIhdr = true;
+    }
+    if (type === "IEND") {
+      hasIend = len === 0 && next === image.length;
+      break;
+    }
+    pos = next;
+  }
+  return hasIhdr && hasIend;
+}
+
+function validBmp(image) {
+  if (image.length <= 40 || image.readUInt32LE(0) !== 40) return false;
+  const width = image.readInt32LE(4);
+  const height = image.readInt32LE(8);
+  const planes = image.readUInt16LE(12);
+  const bpp = image.readUInt16LE(14);
+  return width > 0 && height !== 0 && planes === 1 && [1, 4, 8, 16, 24, 32].includes(bpp);
+}
+
+/** Throws unless `ico` is an icon file whose every image lies inside it and is a complete PNG or DIB bitmap. */
 function checkIco(ico) {
   const b = Buffer.from(ico.buffer ?? ico, ico.byteOffset ?? 0, ico.byteLength);
   const bad = (why) => { throw Error(`not a usable .ico: ${why}`); };
@@ -20,7 +53,7 @@ function checkIco(ico) {
     const at = b.readUInt32LE(6 + 16 * i + 12);
     if (size === 0 || at < 6 + 16 * count || at + size > b.length) bad(`image ${i} lies outside the file`);
     const image = b.subarray(at, at + size);
-    if (!(image.subarray(0, 8).equals(PNG) || (size >= 4 && image.readUInt32LE(0) === 0x28))) bad(`image ${i} is neither PNG nor bitmap`);
+    if (!(validPng(image) || validBmp(image))) bad(`image ${i} is neither a complete PNG nor bitmap`);
   }
 }
 
