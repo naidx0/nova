@@ -1020,9 +1020,16 @@ impl Live {
         // The run's effective read only — its Pilot's own, its plan turn's or its being outside a coding thread — is
         // decided before its connectors launch, so the thread scope they carry says the same (the seq server's own
         // caps gate reads `Caps::read_only` again at every call and listing).
-        let read_only = self.hub.run_read_only(run_id) || self.hub.run_codes_elsewhere(run_id);
+        let held = self.hub.run_read_only(run_id);
+        let read_only = held || self.hub.run_codes_elsewhere(run_id);
+        // Strict loads only the servers Nova dispatches (`configure_connectors`). A run held to reads takes it: under
+        // bypassPermissions a user-configured write-capable MCP server could run the writes it is held from. A run
+        // outside a coding thread only hands its code off and keeps its other tools, among them Claude Code's own
+        // claude.ai connectors, which strict drops: Gmail, Drive, Calendar and Slack reach Pilots only through them
+        // (`through_agents`). The flag shapes the session identity, so a held turn never warms a writable session.
         let (launches, strict) =
             self.connector_launches(agent, thread_id, run_id, depth, mate, read_only);
+        let strict = strict || held;
         // Full auto, but a friend's run: its agent starts in its own asking mode and each ask reaches the person. A run
         // from the person's own paired computer is theirs.
         spec.asks = self.hub.is_friend(run_id);
@@ -1097,7 +1104,9 @@ impl Live {
             (launches, strict)
         } else {
             // The identity is not the turn's run id: its scope takes the turn's read only, not flags it never had.
-            self.connector_launches(agent, thread_id, &identity, depth, mate, read_only)
+            let (launches, strict) =
+                self.connector_launches(agent, thread_id, &identity, depth, mate, read_only);
+            (launches, strict || held)
         };
         let mut unclaimed =
             Unclaimed((identity != run_id).then(|| (self.as_ref(), identity.clone())));

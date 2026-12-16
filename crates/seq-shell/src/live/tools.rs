@@ -120,14 +120,12 @@ impl Live {
         let teammate = mate
             .map(str::to_string)
             .or_else(|| s.thread_teammate(thread_id).map(|t| t.id));
-        // Strict loads only the servers Nova dispatches (`configure_connectors`): a user-configured
-        // write-capable MCP server cannot run a read only run's writes under bypassPermissions either.
-        // The flag shapes the session identity, so a read only turn never warms a writable one.
-        let strict = read_only
-            || s.kv(sequence_core::connectors::STRICT_KEY)
-                .ok()
-                .flatten()
-                .is_some_and(|v| v == "1");
+        // The person's "use only Nova's list"; `open_with` adds a run held to reads.
+        let strict = s
+            .kv(sequence_core::connectors::STRICT_KEY)
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == "1");
         let seqd = self.seqd.to_string_lossy();
         let socket = self.socket.to_string_lossy();
         let workspace = s.thread_workspace(thread_id).ok().flatten();

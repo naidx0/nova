@@ -1,8 +1,8 @@
 //! No client IDs or client secrets: the person's agents drive the connections, one click, connecting with Claude,
 //! Codex or Antigravity. Gmail, Google Drive, Google Calendar and Slack reach Pilots through the person's agent: Claude
 //! Code's claude.ai connectors, which `claude mcp list` reports ([`crate::subscription`] reads it) and every Claude Code
-//! run loads (Nova's runs add `--strict-mcp-config` only when the person asked for Nova's list alone), or a server of
-//! the agent's own config for the service.
+//! run loads (Nova adds `--strict-mcp-config` only to a run held to reads, a friend's run, or when the person asked for
+//! Nova's list alone), or a server of the agent's own config for the service.
 
 /// The services Pilots reach through an agent, by their Tools row's id: claude.ai's name for each and its server's host.
 pub const SERVICES: [(&str, &str, &str); 4] = [
