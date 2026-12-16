@@ -53,6 +53,8 @@ import { Meter, Figure, contextPercent, PlanBreakdown } from "./quota";
 import { Bot } from "./roster";
 import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, type Span } from "./message";
 const DiffEditor = lazy(() => import("./editor"));
+// The artifact pane's actions load with the first artifact, not at launch (the inline visuals' chunk shares them).
+const ArtifactActions = lazy(() => import("./artifact_actions").then((m) => ({ default: m.ArtifactActions })));
 function Editor(props: React.ComponentProps<typeof DiffEditor>) {
   return (
     <Suspense fallback={<small>Opening file...</small>}>
@@ -143,7 +145,7 @@ export function watchOverlay(changed: () => void) {
   };
 }
 export const overlayOpen = () => overlaid;
-export const useOverlay = () => useSyncExternalStore(watchOverlay, overlayOpen);
+export const useOverlay = () => useSyncExternalStore(watchOverlay, overlayOpen, () => false);
 type Viewport = "desktop" | "tablet" | "phone";
 const VIEWPORTS: [Viewport, string, React.ComponentType][] = [
   ["desktop", "Desktop", Monitor],
@@ -463,8 +465,8 @@ function fileTree(paths: string[]) {
   }
   return root;
 }
-function Files({ scope, prefs, rev, name, changes, select }: {
-  scope: Data; prefs: Prefs; rev: number; name?: string;
+function Files({ scope, prefs, rev, name, line, changes, select }: {
+  scope: Data; prefs: Prefs; rev: number; name?: string; line?: number;
   changes: Change[]; select: (path?: string) => void;
 }) {
   const { data, error } = useQuery<string[]>("files", scope, rev);
@@ -526,7 +528,7 @@ function Files({ scope, prefs, rev, name, changes, select }: {
         </div>
         {selected && (
           <div className={"min-w-0 flex-1 flex-col @lg:flex @lg:pl-2 " + (name ? "flex" : "hidden")}>
-            <Editor key={selected} name={selected} {...{ scope, prefs, rev }} diff={false} editable>
+            <Editor key={selected} name={selected} line={selected === name ? line : undefined} {...{ scope, prefs, rev }} diff={false} editable>
               <button className="@lg:hidden!" title="Back to files" onClick={() => select()}><ArrowLeft /></button>
               <span className="truncate mono" title={selected}>{selected}</span>
             </Editor>
@@ -652,6 +654,7 @@ export function Workbench({
     if (kit) keep((list) => list.some((t) => t.tool === tool) ? list.map((t) => (t.tool === tool ? panel : t)) : [...list, panel]);
   }, [panel]);
   const [adding, add] = useState(false);
+  const pane = useRef<HTMLElement>(null);
   function shut(t: string) {
     const rest = tabs.filter((x) => x.tool !== t);
     keep(rest);
@@ -736,7 +739,7 @@ export function Workbench({
           </>
         );
       case "Files":
-        return <Files {...{ scope, prefs, rev, changes }} name={p.name} select={(n) => open({ tool: "Files", name: n })} />;
+        return <Files {...{ scope, prefs, rev, changes }} name={p.name} line={p.line} select={(n) => open({ tool: "Files", name: n })} />;
       case "Terminal":
         return (
           <Suspense fallback={<small>Opening terminal...</small>}>
@@ -750,10 +753,10 @@ export function Workbench({
     }
   }
   return (
-    <aside className="bench">
+    <aside className="bench" ref={pane}>
       <div className="benchHead" data-artifact={artifact || undefined}>
         {artifact || sideThread ? (
-          <div className="line min-w-0 grow">
+          <div className="line min-w-0 grow justify-start">
             {artifact ? <Artifact /> : <MessageSquare />}
             <b className="truncate">{artifact ? name || "Preview" : "Side thread"}</b>
           </div>
@@ -778,6 +781,14 @@ export function Workbench({
               <Plus />
             </button>
           </div>
+        )}
+        {artifact && (
+          <Suspense>
+            <ArtifactActions label="Artifact actions" target={pane}
+              copy={panel.source ?? panel.markdown ?? panel.html ?? ""}
+              external={panel.html == null ? undefined : () => void window.nova.openHtml(panel.html!).catch((e) =>
+                notify((toast) => toast("Could not open the page", { description: reason(e) })))} />
+          </Suspense>
         )}
         <button title={artifact ? "Close preview" : sideThread ? "Close side thread" : "Close tools"}
           className="ptabClose" onClick={() => open()}>

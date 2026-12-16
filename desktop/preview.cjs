@@ -1,4 +1,7 @@
 // The Browser tool's build preview, as rules main.cjs applies and tests read without Electron.
+const { mkdtemp, writeFile } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
 
 // Device widths in CSS pixels. Desktop fills the pane.
 const VIEWPORTS = { desktop: 0, tablet: 768, phone: 390 };
@@ -120,4 +123,24 @@ function artifact(html, dark, system = dark) {
       : "<!doctype html><html><head>" + tag + "</head><body>" + html + "</body></html>";
   return { html: page, dark: mode === "dark" };
 }
-module.exports = { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES };
+// What a session lets a page do. `app` is the app's own page, the one the main window loads, and only a session given it
+// grants anything: that page may write to the clipboard, and its top frame may take the screen to expand an artifact.
+// Every other permission, page and frame is denied, the build preview's included.
+function permits(permission, details, app) {
+  if (!app) return false;
+  const url = String(details?.requestingUrl || "").split(/[?#]/)[0];
+  if (url !== app || details?.isMainFrame !== true) return false;
+  return permission === "clipboard-sanitized-write" || permission === "fullscreen";
+}
+
+// An artifact's page for the system browser: a new folder only this user can read (mkdtemp makes it 0700) holding a
+// file made new (`wx` never opens one already there, a link included), so no other process can plant or read it.
+const PAGE_MAX = 32 * 1024 * 1024;
+async function writePage(html, root = tmpdir()) {
+  if (typeof html !== "string" || Buffer.byteLength(html, "utf8") > PAGE_MAX) throw Error("Not a page");
+  const file = join(await mkdtemp(join(root, "page-")), "page.html");
+  await writeFile(file, html, { flag: "wx", mode: 0o600 });
+  return file;
+}
+
+module.exports = { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage };

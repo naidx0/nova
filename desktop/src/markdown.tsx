@@ -50,7 +50,7 @@ export function FileCode({ text, files }: { text: string; files: ProjectFileList
   const hit = resolveFileRef(text, files.list);
   if (!hit) return <code>{text}</code>;
   return (
-    <button type="button" className="fileRef" title={"Open " + hit.path} onClick={() => files.open(hit.path)}>
+    <button type="button" className="fileRef" title={"Open " + hit.path} onClick={() => files.open(hit.path, hit.line)}>
       <code>{text}</code>
     </button>
   );

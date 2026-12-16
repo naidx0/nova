@@ -1,13 +1,24 @@
 import { useRef, useEffect, useState } from "react";
 import { call, reason, useQuery, type Data, type Prefs } from "./api";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import { javascript } from "@codemirror/lang-javascript";
+// A file opened at a line: the cursor at that line's start, scrolled to the middle of the view. A line past either end
+// lands on the nearest one.
+export function jumpTo(state: EditorState, line: number): TransactionSpec {
+  const at = state.doc.line(Math.min(Math.max(1, Math.floor(line)), state.doc.lines)).from;
+  return { selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) };
+}
 // A diff, or a file to read and edit. An edited file keeps its buffer when the file changes on disk underneath it,
 // and Save (or Ctrl+S) writes it through the engine, which says plainly when it will not write that file.
+function go(view: EditorView, line: number) {
+  view.dispatch(jumpTo(view.state, line));
+  view.focus();
+}
 export default function Editor({
   name,
+  line,
   scope,
   prefs,
   diff,
@@ -16,6 +27,7 @@ export default function Editor({
   children,
 }: {
   name: string;
+  line?: number;
   scope: Data;
   prefs: Prefs;
   diff: boolean;
@@ -94,7 +106,10 @@ export default function Editor({
                 : [],
             ],
           });
-    if (editor instanceof EditorView) view.current = editor;
+    if (editor instanceof EditorView) {
+      view.current = editor;
+      if (line != null) go(editor, line);
+    }
     return () => {
       // An edited buffer outlives a refresh of the file under it.
       if (editable && edited.current) return;
@@ -102,6 +117,10 @@ export default function Editor({
       view.current = null;
     };
   }, [data?.before, data?.after, prefs.wrap, prefs.split, prefs.words, diff, name, editable]);
+  // Another chip naming another line of the file already open moves the cursor there.
+  useEffect(() => {
+    if (view.current && line != null) go(view.current, line);
+  }, [line]);
   useEffect(() => () => view.current?.destroy(), []);
   if (!editable)
     return (

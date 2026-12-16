@@ -1033,6 +1033,15 @@ export function framedHtml(html: string) {
   return doc;
 }
 
+// The pane an artifact opens in: its page or document under its own title, with its content kept for Copy and Open in
+// browser.
+export function artifactPanel(a: Data, content: string): import("./api").Panel {
+  const shown = previewOf(a, content);
+  const name = String(a.title || a.key || "");
+  return "html" in shown
+    ? { tool: "Browser", name, html: shown.html, source: content }
+    : { tool: "Preview", name, markdown: shown.markdown, source: content };
+}
 // What the preview pane gets for an artifact's content: a page to draw, or
 // Markdown for everything that is text. A document of blocks goes as it is:
 // the pane draws its blocks (blocks.tsx). Content that is HTML or SVG renders
@@ -1152,9 +1161,7 @@ function Artifacts({
       mark(a.id);
       return;
     }
-    const shown = previewOf(a, String(content));
-    if ("html" in shown) open({ tool: "Browser", html: shown.html });
-    else open({ tool: "Preview", markdown: shown.markdown });
+    open(artifactPanel(a, String(content)));
   }
   return (
     <>

@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clampHeight, reasons, type InlineV1 } from "./inline_ui";
 import { compile } from "./inline_compile";
 import { frameCsp, frameScript } from "./genui_csp";
+import { ArtifactActions } from "./artifact_actions";
 import frameJs from "./genui-frame.js?raw";
 import frameCss from "./genui-frame.css?raw";
 
@@ -59,6 +60,7 @@ export default function GenUi({ data }: { data: InlineV1 }) {
   const [frame, setFrame] = useState<Frame>("loading");
   const [attempt, retry] = useState(0);
   const host = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const scene = result.ok ? result.scene : undefined;
   useEffect(() => {
     if (!scene) return;
@@ -161,7 +163,7 @@ export default function GenUi({ data }: { data: InlineV1 }) {
       ? reasons.frame
       : undefined;
   return (
-    <div className="genui" data-state={result.ok ? frame : "failed"}>
+    <div className="genui" ref={card} data-state={result.ok ? frame : "failed"}>
       <div className="genuiHead">
         <span className="genuiTitle truncate">{data.title}</span>
         <div className="genuiToggle" role="group" aria-label="View">
@@ -177,6 +179,7 @@ export default function GenUi({ data }: { data: InlineV1 }) {
             </button>
           ))}
         </div>
+        <ArtifactActions label="Visual actions" copy={data.html} target={card} />
       </div>
       <div className="genuiBody" ref={host} hidden={view !== "preview"} />
       {view === "source" && (
