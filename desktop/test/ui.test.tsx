@@ -835,7 +835,7 @@ test("an artifact launcher says its file's type: the file name it wrote, or its 
     // A title in words, a page of blocks and a folder stay as they are.
     [a("Launch report", "", "html", "html"), "Launch report", "a title in words"],
     [a("Micro-drone RL starter brief", "brief.html", "html", "html"), "Micro-drone RL starter brief", "a title in words over its file"],
-    [a("Brief", "", "page", "page"), "Brief", "a page of blocks is Nova's own document"],
+    [a("Brief", "", "page", "page"), "Brief", "a page of blocks stays bare"],
     [a("Output", "out/", "file"), "Output", "a folder by its trailing slash"],
     [a("out", "out", "folder"), "out", "a folder"],
     [a("", "site/index.html", "html"), "index.html", "no title"],
