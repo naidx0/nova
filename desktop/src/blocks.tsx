@@ -30,16 +30,18 @@ export function blockPage(content?: string): BlockDoc | undefined {
 
 // A picture from the chat's folder comes through the engine, which reads only files inside the project; a data: picture
 // draws as it is. One that cannot load says so in its place.
-// In a thread another computer runs, the picture comes from that computer.
-function Picture({ path, caption, project }: { path: string; caption: string; project?: string }) {
+// A page from a thread another computer runs (`thread`) shows its picture from that computer, whatever thread the
+// window has open now; whether that computer is reachable is known only while its thread is the open one.
+function Picture({ path, caption, project, thread }: { path: string; caption: string; project?: string; thread?: string }) {
   const inline = /^data:image\/[\w.+-]+;base64,/i.test(path) ? path : "";
-  const host = useContext(Host);
+  const open = useContext(Host);
+  const host = thread ? { thread, online: open?.thread === thread ? open.online : true } : null;
   const there = useHostPicture(inline ? null : host, path);
   const [own, set] = useState(inline);
   const [failed, fail] = useState(!path);
   const src = host && !inline ? there.src : own;
   useEffect(() => {
-    if (inline || !path || host) return;
+    if (inline || !path || thread) return;
     let live = true;
     call<{ mime: string; data: string }>("file_image", { path, project: project ?? null }).then(
       (r) => live && set("data:" + r.mime + ";base64," + r.data),
@@ -48,7 +50,7 @@ function Picture({ path, caption, project }: { path: string; caption: string; pr
     return () => {
       live = false;
     };
-  }, [path, project, inline, host]);
+  }, [path, project, inline, thread]);
   const name = path.startsWith("data:") ? "Image" : path.split(/[\\/]/).at(-1) || "Image";
   return (
     <figure className="blockImage">
@@ -120,7 +122,7 @@ function Table({ cols, rows }: { cols: unknown[]; rows: unknown[] }) {
   );
 }
 
-function Draw({ block: { kind, data }, project }: { block: Block; project?: string }) {
+function Draw({ block: { kind, data }, project, thread }: { block: Block; project?: string; thread?: string }) {
   switch (kind) {
     case "heading": {
       const level = data.level === 1 ? 1 : data.level === 3 ? 3 : 2;
@@ -142,7 +144,7 @@ function Draw({ block: { kind, data }, project }: { block: Block; project?: stri
     case "divider":
       return <div className="blockRule" role="separator" />;
     case "image":
-      return <Picture path={text(data.path ?? data.src)} caption={text(data.caption)} project={project} />;
+      return <Picture path={text(data.path ?? data.src)} caption={text(data.caption)} project={project} thread={thread} />;
     case "links":
     case "sources":
       return Array.isArray(data.items) ? <Links items={data.items} /> : null;
@@ -182,7 +184,8 @@ function Draw({ block: { kind, data }, project }: { block: Block; project?: stri
   );
 }
 
-export function BlockView({ page, project }: { page: BlockDoc; project?: string }) {
+// `thread`: the thread of another computer the page came from, so its pictures come from there.
+export function BlockView({ page, project, thread }: { page: BlockDoc; project?: string; thread?: string }) {
   return (
     <div className="blockPage">
       {(page.title || page.source) && (
@@ -191,7 +194,7 @@ export function BlockView({ page, project }: { page: BlockDoc; project?: string 
           {page.source && <small className="truncate">{page.source}</small>}
         </div>
       )}
-      {page.blocks.map((b, i) => <Draw key={i} block={b} project={project} />)}
+      {page.blocks.map((b, i) => <Draw key={i} block={b} project={project} thread={thread} />)}
     </div>
   );
 }

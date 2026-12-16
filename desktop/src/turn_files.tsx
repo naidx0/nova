@@ -46,6 +46,7 @@ export default function HostPicture({ host, path }: { host: ThreadHost; path: st
 // sandboxed Browser, anything else as a document. When it cannot be read the pane says why (Host computer offline).
 export async function openArtifact(a: TurnArtifact, content: Promise<string | null>, open: (p: Panel) => void) {
   const name = a.title || a.path;
+  const from = a.thread ? { thread: a.thread } : {};
   let page;
   try {
     page = (await content) ?? undefined;
@@ -54,7 +55,7 @@ export async function openArtifact(a: TurnArtifact, content: Promise<string | nu
   }
   open(
     a.kind === "html" || a.language === "html" || artifactGlyph(a) === ImageGlyph || a.path.endsWith(".html")
-      ? { tool: "Browser", name, html: page, source: page }
-      : { tool: "Preview", name, markdown: page, source: page },
+      ? { tool: "Browser", name, html: page, source: page, ...from }
+      : { tool: "Preview", name, markdown: page, source: page, ...from },
   );
 }

@@ -96,15 +96,30 @@ test("with the host off, a picture is not asked for and says so at once", () => 
   assert.equal(calls.length, 0);
 });
 
-test("a page of blocks in another computer's thread shows its picture's offline state, not a local file", () => {
+test("a page of blocks shows its pictures from the computer of the thread it came from, whatever thread is open now", () => {
   const doc = { blocks: [{ kind: "image", data: { path: "shots/home.png", caption: "Home" } }] };
-  const html = renderToStaticMarkup(
-    <Host.Provider value={offline}>
-      <BlockView page={doc} project="/Users/sam/app" />
-    </Host.Provider>,
-  );
-  assert.match(html, /Host computer offline/);
-  assert.doesNotMatch(html, /file:|Loading image/);
+  const page = (open: typeof online | null, thread?: string) =>
+    renderToStaticMarkup(
+      <Host.Provider value={open}>
+        <BlockView page={doc} project="/Users/sam/app" thread={thread} />
+      </Host.Provider>,
+    );
+  // From another computer's thread, open while that computer is off: its picture's place says so.
+  assert.match(page(offline, "7"), /Host computer offline/);
+  assert.doesNotMatch(page(offline, "7"), /file:|Loading image/);
+  // Left open after switching to a thread of yet another computer that is off: that one's state is not this page's.
+  assert.doesNotMatch(page({ thread: "9", online: false }, "7"), /Host computer offline/);
+  // From this computer's own thread, left open on another computer's thread: still read here, never from there.
+  assert.doesNotMatch(page(offline), /Host computer offline/);
+  assert.match(page(offline), /Loading image/);
+});
+
+test("an artifact of another computer's thread opens bound to that thread", async () => {
+  const opened: any[] = [];
+  const doc = JSON.stringify({ blocks: [] });
+  await openArtifact({ id: 5, turn_id: 3, title: "Notes", path: "notes.json", kind: "blocks", thread: "7" } as any, Promise.resolve(doc), (p) => opened.push(p));
+  assert.deepEqual(opened, [{ tool: "Preview", name: "Notes", markdown: doc, source: doc, thread: "7" }]);
+  assert.match(source("src/workbench.tsx"), /<BlockView page=\{page\} project=\{scope\.project\} thread=\{panel\.thread\} \/>/);
 });
 
 test("the missing picture's place wears theme tokens only", () => {

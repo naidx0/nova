@@ -133,6 +133,8 @@ export type Panel = {
   markdown?: string;
   // An artifact's own content, for Copy and Open in browser; `html` is the page the pane draws from it.
   source?: string;
+  // The thread of another computer the artifact came from: its pictures come from there.
+  thread?: string;
 };
 export const initial = {
   theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
