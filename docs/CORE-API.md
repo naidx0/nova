@@ -5430,8 +5430,8 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 |---|---|---|
 | `thread_file` | `{thread,path}`, `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
 | `artifact` | `{id,thread?}`; with the thread of a copy (the row's own `thread`), `id` is the host's artifact id | the content as a string |
-| `read` | as before; for a copy | `{before:null,after}`: the file as it is on the host; its git is not asked |
-| `detail` | as before | adds `host`: null for a thread this computer runs, else `{thread,online}`, `online` whether its computer is linked now. A copy's `artifacts` are the host's rows (no content), each with `turn` (the prompt's message uid), `turn_id` (that message's id here, null when it is not here) and `thread` (this copy's id, to ask for the content with); the list is asked again at most every 5 s (`thread_files::thread_artifacts_kept`), waits 5 s at most, and is the last one while the host cannot answer, none at first |
+| `read` | as before; for a copy | `{before:null,after}`: the file as it is on the host; its git is not asked. The window opens it read-only |
+| `detail` | as before | adds `host`: null for a thread this computer runs, else `{thread,online}`, `online` whether its computer is linked now and admitted here (Connect). A copy's `artifacts` are the host's rows (no content), each with `turn` (the prompt's message uid), `turn_id` (that message's id here, null when it is not here) and `thread` (this copy's id, to ask for the content with); the list is asked again at most every 5 s (`thread_files::thread_artifacts_kept`), waits 5 s at most, and is the last one while the host cannot answer, none at first |
 
 Only a regular file inside the thread's folder (its worktree, else its project) once links are followed is read, checked
 again by the handle once it is open; never a secret (`secret_paths`) nor inside one of Sequence's own folders below
@@ -5439,9 +5439,16 @@ that folder; a `..` part is refused before anything is resolved (`envapi::thread
 (PNG, JPEG, GIF, WebP) only when its bytes start with that format's header (`NOT_A_PICTURE`), a page (`.html`, `.htm`)
 or text only with no zero byte in its first 8 KiB (`NOT_SHOWN`), and at most 8 MiB (`FILE_MAX`, `TOO_LARGE`). Each
 answer carries at most 256 KiB (`PAGE`); this computer asks page by page and refuses pages that do not follow on, change
-type or length, or pass the cap, then checks the whole file's type against its bytes again. A copy whose computer has no
+type or length, carry less than 64 KiB before the last (so a whole file takes at most 128 asks), or pass the cap, then checks the whole file's type against its bytes again. A copy whose computer has no
 link now, does not answer, or is not yet named reads `thread_files::HOST_OFFLINE` ("Host computer offline"); nothing is
 read here in its place.
+
+A copy has no folder on this computer (`seq_bridge::files::here`): `files`, `changes`, `branch`, `branches`,
+`preview.detect`, `preview.run`, a terminal, `pilot.export` and `rules_save` (with `append` too) given its `thread`
+refuse with "That thread runs on another computer: its folder is there, not here." (`files::NOT_LOCAL`), whatever
+`project` they name; `search` lists no files for it, and `turnChanges` takes no line counts from this computer's git
+and names each file by its full path there. Nothing of a folder at the same
+path here is listed, run or written in its place.
 
 | Peer method (over the sealed `env` channel) | Args | Answer |
 |---|---|---|
