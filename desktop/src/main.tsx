@@ -2099,7 +2099,6 @@ function App() {
             </span>
             <span className="truncate rowTitle">{t.title}</span>
             <span className="rowMeta">
-              <Glyph id={t.agent} />
               <Monitor />
               <span className="truncate">
                 {t.machine_name || "This computer"}
@@ -2118,6 +2117,7 @@ function App() {
                   <GitPullRequest />#{t.pr_number}
                 </>
               )}
+              <Glyph id={t.agent} />
             </span>
           </button>
           <div className="pin">

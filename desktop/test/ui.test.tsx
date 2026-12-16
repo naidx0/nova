@@ -1578,7 +1578,16 @@ test("sidebar threads keep their agent's mark and the composer model button show
   await app.loadLogo();
   assert.match(renderToStaticMarkup(<app.Glyph id="codex@ab12cd34" />), /data-logo="codex"/);
   assert.equal(renderToStaticMarkup(<app.Glyph />), "");
-  assert.match(source, /<span className="rowMeta">\s*<Glyph id=\{t\.agent\} \/>/);
+  // The agent's mark closes the row's bottom line, pinned right under the time, so the left of that line is the
+  // computer alone. It never shrinks while a long computer name truncates beside it.
+  const bottom = source.match(/<span className="truncate rowTitle">\{t\.title\}<\/span>\s*<span className="rowMeta">([^]*?)<\/span>\s*<\/button>/)?.[1];
+  assert.ok(bottom, "the row's bottom line");
+  assert.match(bottom, /^\s*<Monitor \/>/);
+  assert.match(bottom, /<Glyph id=\{t\.agent\} \/>\s*$/);
+  assert.equal(bottom.match(/<Glyph/g)?.length, 1);
+  const mark = rule(".rowMeta .glyph");
+  assert.match(mark, /\n\s*margin-left: auto;/);
+  assert.match(mark, /\n\s*flex: none;/);
   const model = source.match(/<button\s+className="model"[^]*?<\/button>/)?.[0];
   assert.ok(model);
   assert.match(model, /\{modelName\}/);
