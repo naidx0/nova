@@ -83,6 +83,7 @@ import {
   modelLabels,
   visibleProviders,
   said,
+  label,
   type Home,
   type Last,
   type Data,
@@ -102,6 +103,11 @@ const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
 const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
 // The limit card loads with the pages, only when a usage limit holds the open thread.
 const ThreadLimit = lazy(loadPages);
+const Switches = lazy(() => import("./switches"));
+// Each agent's own mark: it loads with the pages, after the first paint.
+let Logo: typeof import("./connectors_logos").ProviderLogo | undefined;
+export const loadLogo = () => import("./connectors_logos").then((m) => (Logo = m.ProviderLogo));
+export const Glyph = ({ id }: { id?: string }) => (Logo && id ? <Logo id={id.split("@")[0]} className="glyph" /> : null);
 import {
   Message,
   Visual,
@@ -292,6 +298,62 @@ export function rowState(t: { status: string; last_at_ms?: number }, needs: bool
   const unseen = !open && (t.last_at_ms ?? 0) > seenAt;
   return unseen && (t.status === "Failed" || t.status === "Stopped" || t.status === "Done") ? t.status : "Idle";
 }
+// A turn waiting on its side threads is still running: Stop shows and Control counts it with the working ones.
+export const inTurn = (status?: string) => status === "Working" || status === "Waiting";
+// Where a model pick lands: an open thread keeps it for itself, New thread also makes it the app's default, and any
+// other composer (a task from a channel) uses it for its next send only.
+export const pickScope = (thread?: string, task?: boolean, newThread?: boolean) =>
+  thread && !task ? "thread" : newThread ? "default" : "draft";
+// What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
+// the app's default model for that agent when the seat names none. Never the app's pick for New thread.
+export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>
+  kept || (!seat?.agent || (!seat.model && fallback?.provider === seat.agent)
+    ? fallback
+    : { provider: seat.agent, model: seat.model, effort: seat.effort });
+// What a send that moves an open thread to another agent says first: a thread on another computer stays with its agent,
+// and a handoff hands the new agent the turns it missed. Nothing to say when the agent stays.
+export function switchNote(next: Data | undefined, from: string, to: string, computer?: string) {
+  if (from === to) return;
+  if (computer) return { block: true, text: computer + " runs this thread on " + label(from) + ". Pick " + label(from) + " to send." };
+  if (next?.next === "handoff")
+    return { text: "Sending moves this thread to " + label(to) + ". " + label(from) + "'s turns go with it as context." };
+}
+// What a confirmed switch stands for: the thread, the agent and model it runs on, the pick, and the thread's last move.
+// Any of them moving makes an earlier confirmation stale.
+export const handKey = (thread?: string, from?: Data, to?: string, model?: string, at?: number) =>
+  [thread, from?.agent, from?.model, to, model, at].join("/");
+// The providers a chosen computer offers: all of them on this computer, or when it has not said (`undefined`).
+// An explicitly advertised empty list (`[]`) offers none.
+export const offered = <P extends { id: string }>(list: P[], there?: { id: string }[]) =>
+  there ? list.filter((p) => there.some((o) => o.id === p.id)) : list;
+// Why New thread cannot send to the chosen computer: it does not run the picked agent, or none set up here.
+export function offerNote(list: { id: string }[], current = "", there?: { id: string }[], name = "That computer") {
+  if (!there || there.some((o) => o.id === current)) return;
+  return offered(list, there).length
+    ? name + " does not run " + label(current) + ". Pick another model."
+    : name + " runs none of the agents set up here. Choose another computer.";
+}
+// A failed handoff that was sent again reads once, as the new send: its divider, the message copy after it and that
+// turn's rows are not drawn (docs/CORE-API.md, "Send again"; Store::resent_messages finds the same copy).
+export function dropResent(rows: Data[]) {
+  const run = (r: Data) => {
+    try {
+      return JSON.parse(r.body)?.run;
+    } catch {}
+  };
+  const gone = new Set<number>();
+  rows.forEach((again, a) => {
+    if (again.kind !== "context_handoff_again") return;
+    const h = rows.findLastIndex((r, i) => i < a && r.kind === "context_handoff" && run(r) === run(again));
+    const c = rows.findIndex((r, i) => i > h && i < a && r.role === "user");
+    if (h < 0 || c < 0) return;
+    gone.add(rows[h].id);
+    for (let i = c; i < a && (i === c || rows[i].role !== "user"); i++) gone.add(rows[i].id);
+  });
+  return gone.size ? rows.filter((r) => !gone.has(r.id)) : rows;
+}
+// Whose plan the gauges under an open thread show: the thread's own agent (`detail.limits`), else the chip's.
+export const planOf = (bars?: Data[], chip?: string) => bars?.[0]?.provider || chip;
 // How long ago a thread last moved, in one unit: now, 9m, 2h, 1d.
 export function ago(at?: number, now = Date.now()) {
   const s = Math.max(0, (now - (at || now)) / 1000);
@@ -905,8 +967,9 @@ function Transcript({
   }
   const chips = artifactsByTurn(artifacts);
   const edits = new Map(turns.map((t) => [t.id, t.files]));
+  const shown = useMemo(() => dropResent(messages), [messages]);
   const groups: Data[][] = [];
-  for (const msg of messages) {
+  for (const msg of shown) {
     if (!groups.length || msg.role === "user") groups.push([]);
     groups.at(-1)!.push(msg);
   }
@@ -963,6 +1026,9 @@ function Transcript({
                   <Changed changes={edits.get(first.id)!} open={open} />
                 </Suspense>
               )}
+              <Suspense fallback={null}>
+                <Switches turn={turn} all={shown} />
+              </Suspense>
               {/* One keyed list: a visual keeps its frame when words arrive after it. */}
               {reply.flatMap((text, i) => [
                 ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
@@ -991,6 +1057,9 @@ function Transcript({
                   }}
                 />
               ))}
+              <Suspense fallback={null}>
+                <Switches turn={turn} all={shown} late />
+              </Suspense>
             </section>
           );
         })}
@@ -1033,7 +1102,7 @@ function App() {
   // of 232, 304 and 440px on a spring (theme.css, .split[data-snapping]); let go under 58px and it folds away.
   const [hosts] = useState(() => ({ side: host(), main: host(), center: host() }));
   const [, arrive] = useState(!!panes);
-  useEffect(() => void loadPanes().then(() => arrive(true)), []);
+  useEffect(() => void Promise.all([loadPanes(), loadLogo().catch(() => {})]).then(() => arrive(true)), []);
   const P = panes;
   const sidePanel = useRef<PanelImperativeHandle>(null);
   const split = useRef<HTMLDivElement>(null);
@@ -1187,7 +1256,17 @@ function App() {
   const models = useQuery("models", {}, config);
   const providers: Provider[] = models.data?.providers || [];
   const accounts: Data[] = models.data?.accounts || [];
-  const defaults = pick || models.data?.defaults.default;
+  const detail = useQuery(thread ? "detail" : "", { thread }, rev);
+  const seat: Data | undefined = detail.data?.detail.seat;
+  const [kept, pin] = useState<{ thread?: string; pick: Data }>();
+  const lands = pickScope(thread, task, page === "New thread");
+  const defaults =
+    (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
+    models.data?.defaults.default;
+  // Where the person is, for a send that awaits: a monotonic visit stops A -> B -> A from reusing a stale preview.
+  const place = useRef({ key: "", visit: 0 });
+  const here = page + "/" + thread;
+  if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
   const provider =
     providers.find((p) => p.id === defaults?.provider) ||
     providers.find((p) => p.id === "claude") ||
@@ -1204,6 +1283,7 @@ function App() {
       .find((a) => a.provider === id)
       ?.accounts.find((a: Data) => a.is_default);
   const active = sub(provider?.id);
+  const [handing, warn] = useState<{ key: string; text: string }>();
   const usage = useQuery("usage", {}, config);
   const fleet = useQuery("machines", {}, config);
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs", {}, rev + config);
@@ -1213,7 +1293,9 @@ function App() {
     const stats = legacy.find((r) => r.key === m.key || (m.this && r.this));
     return {
       running: [], queued: 0, ...stats, ...m, connection: m,
-      providers: m.providers.length ? m.providers.map((id) => ({ id })) : stats?.providers || [],
+      providers: Array.isArray(m.providers)
+        ? m.providers.map((id) => ({ id }))
+        : stats?.providers,
     };
   }) : legacy;
   const targets = link.status?.bound ? destinations(link.rows) : [];
@@ -1232,7 +1314,6 @@ function App() {
     scope,
     rev,
   );
-  const detail = useQuery(thread ? "detail" : "", { thread }, rev);
   const children: Data[] = detail.data?.detail.subagents || [];
   const child =
     panel?.tool === "Side thread"
@@ -1243,6 +1324,7 @@ function App() {
     (q) => child && String(q.item.thread_id) === child.id,
   );
   const current = home.workbench.threads.find((t) => t.id === thread);
+  const hand = handKey(thread, seat, provider?.id, model?.id, current?.last_at_ms);
   const branchName = current?.branch || head.data || "Working tree";
   // The channel or Pilot in front of the person is read too: on each newer row of it (a reply streams in as several),
   // it is marked seen up to the row this read of home showed, never past it.
@@ -1292,7 +1374,7 @@ function App() {
   const questions = home.pending.filter(
     (q) => String(q.item.thread_id) === thread,
   );
-  const running = current?.status === "Working" || !!streams[thread || ""];
+  const running = inTurn(current?.status) || !!streams[thread || ""];
   useEffect(() => {
     if (!running) setStopping(undefined);
   }, [running]);
@@ -1463,6 +1545,9 @@ function App() {
     go(places.here(next).page, places.here(next).thread);
   }
   function go(page: string, id?: string) {
+    // A pick or a switch confirmed in one thread never follows the person to another, or back.
+    pin(undefined);
+    warn(undefined);
     look(home.workbench.threads.find((t) => t.id === id));
     setCaret(undefined);
     drafts.set(thread || "new", text);
@@ -1684,7 +1769,9 @@ function App() {
     input.current?.focus();
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
-  const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data);
+  const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
+  const unoffered = offerNote(providers, provider?.id, chosen?.providers, chosen?.name);
+  const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   async function send() {
     if (!canSend || !model) return;
     if (!pictures.length && localSlash(text.trim())) {
@@ -1704,6 +1791,16 @@ function App() {
       if (pictures.length && !task && location && location !== "local") {
         report("Choose this computer to send local images.");
         return;
+      }
+      if (lands === "thread" && coding && seat?.agent && seat.agent !== provider.id && handing?.key !== hand) {
+        const away = location && location !== "local" ? (current as Data)?.machine_name || "Another computer" : undefined;
+        const was = place.current.visit;
+        const next = away ? undefined : await rpc("handoff_preview", {
+          thread_id: +thread!, agent: provider.id, model: model.id, effort,
+        });
+        if (was !== place.current.visit) return;
+        const said = switchNote(next, seat.agent, provider.id, away);
+        if (said) return said.block ? report(said.text) : warn({ key: hand, text: said.text });
       }
       const prompt = await imagePrompt(text, pictures, window.nova.saveImage);
       if (task && pilot) {
@@ -1736,6 +1833,9 @@ function App() {
         permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
       });
       updatePictures(() => []);
+      // Sent: from here the thread reads what it runs on from the store, never this pick.
+      warn(undefined);
+      pin(undefined);
       if (!thread || task) {
         setTask(false);
         setThread(tid);
@@ -1858,6 +1958,7 @@ function App() {
             </span>
             <span className="truncate rowTitle">{t.title}</span>
             <span className="rowMeta">
+              <Glyph id={t.agent} />
               <Monitor />
               <span className="truncate">
                 {t.machine_name || "This computer"}
@@ -1936,8 +2037,10 @@ function App() {
       m.recommended ||
       m.efforts[0] ||
       "";
-    choose({ provider: p.id, model: m.id, effort });
-    if (effort)
+    const next = { provider: p.id, model: m.id, effort };
+    if (lands === "thread") return pin({ thread, pick: next });
+    choose(next);
+    if (effort && lands === "default")
       call("default", { provider: p.id, model: m.id, effort }).then(() =>
         settings((n) => n + 1),
       );
@@ -1976,9 +2079,9 @@ function App() {
       if (id === navigation.current) report(reason(e));
     }
   }, [thread, coding]);
-  const plans = limits.filter((a) =>
-    a.provider === provider?.id && (!active?.id || a.account_id === active.id)
-  );
+  const planner = planOf(thread ? detail.data?.detail.limits : undefined, provider?.id);
+  const account = sub(planner)?.id;
+  const plans = limits.filter((a) => a.provider === planner && (!account || a.account_id === account));
   const overviewPanel = (beside || drawn) && (
     <Suspense fallback={null}>
     <Overview
@@ -2610,6 +2713,9 @@ function App() {
                           onClick={() => {
                             branch(false);
                             computer(m.key);
+                            // A model that computer does not offer moves to one it does, before the send can fail.
+                            const there = offered(providers, m.providers);
+                            if (there[0] && !there.includes(provider)) choose({ provider: there[0].id });
                             menu("");
                           }}
                         />
@@ -2618,7 +2724,7 @@ function App() {
                 )}
                 {popup === "Models" && (
                   <ModelPicker
-                    provider={provider} providers={visibleProviders(providers, prefs.hidden, provider.id, model?.id)} model={model} effort={effort}
+                    provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id, model?.id), chosen?.providers)} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
                     close={() => {
@@ -2692,6 +2798,22 @@ function App() {
                       </button>
                     ))}
                   </div>
+                )}
+                {unoffered && (
+                  <section className="limitHold" role="status">
+                    <span className="limitHoldText">{unoffered}</span>
+                  </section>
+                )}
+                {handing?.key === hand && (
+                  <section className="limitHold" role="status">
+                    <span className="limitHoldText">{handing.text}</span>
+                    <div className="limitHoldActions">
+                      <button type="button" onClick={() => { warn(undefined); pin(undefined); }}>
+                        Keep {label(seat?.agent || "")}
+                      </button>
+                      <button type="button" className="primary" disabled={!canSend} onClick={send}>Send</button>
+                    </div>
+                  </section>
                 )}
                 {detail.data?.detail.limit && (
                   <Suspense fallback={null}>
@@ -2853,6 +2975,7 @@ function App() {
                           menu(popup ? "" : "Models");
                         }}
                       >
+                        <Glyph id={provider?.id} />
                         {modelName}{" "}
                         {effort && <span>{effortLabel(effort, model.efforts)}</span>}
                       </button>
@@ -2882,8 +3005,8 @@ function App() {
                   <Footer
                     covered={!!drawn && !!drawer}
                     expanded={popup === "Plan"}
-                    provider={provider?.id}
-                    account={active?.id}
+                    provider={planner}
+                    account={account}
                     limits={limits}
                     detail={thread ? detail.data?.detail : undefined}
                     open={() => menu(popup === "Plan" ? "" : "Plan")}

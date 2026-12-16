@@ -159,7 +159,7 @@ function Control({
   const state = (t: Data) =>
     pending.has(t.id) || t.status === "NeedsYou"
       ? "Needs you"
-      : t.status === "Working"
+      : t.status === "Working" || t.status === "Waiting"
         ? "Running"
         : t.status;
   const choices = ["Needs you", "Running", "Failed"];
