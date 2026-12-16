@@ -653,86 +653,81 @@ main,
 .usageNone {
   padding: 8px;
 }
-.quotaGrid {
+/* A plan window's meter: one solid bar of what is left, filled on the compositor, with even pace as a tick. */
+.quotaBar {
   --quota: var(--u1);
-  display: grid;
-  grid-template-columns: repeat(10, var(--square, 8px));
-  gap: 2px;
+  position: relative;
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--s3);
 }
 /* Each provider's meters wear one mark colour. A provider with none of its own (a custom endpoint, one added later)
    takes slate, never the empty grey of a meter with no provider. */
 .footMeters[data-provider],
-.quotaGrid[data-provider] {
+.quotaBar[data-provider] {
   --quota: var(--mark-slate);
 }
 .footMeters[data-provider="claude"],
-.quotaGrid[data-provider="claude"] {
+.quotaBar[data-provider="claude"] {
   --quota: var(--u0);
 }
 .footMeters[data-provider="codex"],
-.quotaGrid[data-provider="codex"] {
+.quotaBar[data-provider="codex"] {
   --quota: var(--add-text);
 }
 .footMeters[data-provider="gemini"],
-.quotaGrid[data-provider="gemini"] {
+.quotaBar[data-provider="gemini"] {
   --quota: var(--mark-azure);
 }
 .footMeters[data-provider="antigravity"],
-.quotaGrid[data-provider="antigravity"] {
+.quotaBar[data-provider="antigravity"] {
   --quota: var(--mark-cyan);
 }
 .footMeters[data-provider="cursor"],
-.quotaGrid[data-provider="cursor"] {
+.quotaBar[data-provider="cursor"] {
   --quota: var(--mark-violet);
 }
 .footMeters[data-provider="opencode"],
-.quotaGrid[data-provider="opencode"] {
+.quotaBar[data-provider="opencode"] {
   --quota: var(--mark-indigo);
 }
 .footMeters[data-provider="grok"],
-.quotaGrid[data-provider="grok"] {
+.quotaBar[data-provider="grok"] {
   --quota: var(--mark-rose);
 }
 .footMeters[data-provider="ollama"],
-.quotaGrid[data-provider="ollama"] {
+.quotaBar[data-provider="ollama"] {
   --quota: var(--mark-moss);
 }
 .footMeters[data-provider="lmstudio"],
-.quotaGrid[data-provider="lmstudio"] {
+.quotaBar[data-provider="lmstudio"] {
   --quota: var(--mark-amber);
 }
 .footMeters[data-provider="kiro"],
-.quotaGrid[data-provider="kiro"] {
+.quotaBar[data-provider="kiro"] {
   --quota: var(--mark-ember);
 }
 .footMeters[data-provider="amp"],
-.quotaGrid[data-provider="amp"] {
+.quotaBar[data-provider="amp"] {
   --quota: var(--mark-jade);
 }
-.quotaGrid i {
-  position: relative;
-  aspect-ratio: 1;
-  border-radius: 2px;
-  background: var(--s3);
-}
-.quotaGrid i.on,
-.quotaGrid i > span {
-  background: var(--quota);
-}
-.quotaGrid i > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-}
-.quotaGrid b {
+.quotaBar > i {
   position: absolute;
-  top: -1px;
-  bottom: -1px;
+  inset: 0;
+  background: var(--quota);
+  transform: scaleX(var(--fill));
+  transform-origin: left;
+  transition: transform var(--t-panel) var(--settle);
+}
+.quotaPace {
+  position: absolute;
+  top: 0;
+  bottom: 0;
   width: 2px;
   margin-left: -1px;
-  border-radius: 1px;
   background: var(--t1);
-  box-shadow: 0 0 0 1px var(--bg);
 }
 .menu .usageOpen {
   min-height: 34px;
@@ -1411,6 +1406,7 @@ footer .footMeters {
 footer .footMeters:last-child {
   margin-right: var(--cz-in);
 }
+.quotaBar.context,
 .footMeters.context {
   --quota: var(--mark-azure);
 }
@@ -1425,7 +1421,7 @@ footer .footMeters:last-child {
   position: absolute;
   bottom: 1px;
   left: 0;
-  width: var(--used);
+  width: var(--fill);
   height: 1px;
   background: color-mix(in srgb, var(--t2) 90%, var(--quota, var(--u1)));
   opacity: 0.48;
@@ -1455,6 +1451,7 @@ footer .footMeters:last-child {
   justify-self: center;
   max-width: 100%;
   gap: 5px;
+  white-space: nowrap;
   transition: opacity var(--t-hover) var(--ease);
 }
 .gaugeReading > span {
@@ -1492,6 +1489,12 @@ footer[inert] {
 }
 .rail .railBar[data-high] > i {
   background: var(--warn);
+}
+.rail .railLeft {
+  margin-top: -2px;
+  font-size: inherit;
+  line-height: 1;
+  color: var(--t3);
 }
 @container (max-width:420px) {
   footer > button {
@@ -3597,6 +3600,49 @@ button.sq.ghost svg {
   width: 16px;
   height: 16px;
 }
+/* A washed action sized for a row (Settings > Providers): 32 px tall, 12 px in, no minimum width and no blur, so a
+   row's actions read as one family. An icon alone (.icon), named by its title, makes it a 32 px square. */
+button.sq.row {
+  flex: none;
+  min-height: 32px;
+  min-width: 32px;
+  gap: 6px;
+  padding: 0 12px;
+  backdrop-filter: none;
+  font-size: var(--f12);
+  white-space: nowrap;
+}
+button.sq.row.icon {
+  width: 32px;
+  padding: 0;
+}
+button.sq.row svg {
+  width: 14px;
+  height: 14px;
+}
+/* What takes something away says so in red, at rest and on a red wash on hover; its confirmation is solid red. */
+button.sq.danger {
+  color: var(--del-text);
+}
+button.sq.danger:not(:disabled):hover {
+  background: color-mix(in srgb, var(--del-text) 14%, transparent);
+  color: var(--del-text);
+}
+button.sq.danger:disabled {
+  color: var(--quiet);
+}
+button.sq.solid.danger {
+  background: var(--del-text);
+  color: var(--bg);
+}
+button.sq.solid.danger:not(:disabled):hover {
+  background: color-mix(in srgb, var(--del-text) 86%, var(--t1));
+  color: var(--bg);
+}
+button.sq.solid.danger:disabled {
+  background: var(--s2);
+  color: var(--quiet);
+}
 .updateSheet button.link {
   min-height: 44px;
   margin-left: auto;
@@ -4788,7 +4834,7 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
 }
 .usageRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 4ch;
+  grid-template-columns: minmax(0, 1fr) minmax(64px, 2fr) 4ch;
   gap: 8px;
   align-items: center;
   padding: 5px 8px;
@@ -4798,14 +4844,6 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
   font-variant-numeric: tabular-nums;
   text-align: right;
   color: var(--t2);
-}
-.usageRow .meter {
-  display: grid;
-  grid-template-columns: repeat(10, auto);
-}
-.usageRow .meter i {
-  width: 7px;
-  height: 7px;
 }
 .filehead {
   position: sticky;
@@ -5133,10 +5171,6 @@ button.filehead .stats,
   min-height: 24px;
   padding-block: 2px;
 }
-.metrics .meter i {
-  width: 4px;
-  height: 4px;
-}
 .inspector h3 {
   color: var(--t3);
   font-size: 12px;
@@ -5178,18 +5212,6 @@ button.filehead .stats,
   height: 7px;
   border-radius: 50%;
 }
-.meter {
-  display: flex;
-  gap: 2px;
-}
-.meter i {
-  width: 8px;
-  height: 8px;
-  background: var(--s2);
-}
-.meter .on {
-  background: var(--t2);
-}
 .heroes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -5219,32 +5241,59 @@ button.filehead .stats,
   min-height: 0;
   font-size: 12px;
 }
+/* Daily tokens: a column per day on one scale, a solid segment per model stacked from the bottom. */
+.dayBars {
+  display: grid;
+  grid-template-columns: 5ch minmax(0, 1fr);
+  column-gap: 12px;
+  margin-top: 12px;
+}
+.dayScale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 160px;
+  text-align: right;
+  font-size: var(--f12);
+  line-height: 1;
+  color: var(--quiet);
+}
 .chart {
   display: flex;
-  gap: 8px;
-  height: 192px;
+  align-items: stretch;
+  gap: 6px;
+  height: 160px;
+  border-bottom: 1px solid var(--line);
+}
+.period30 {
+  gap: 3px;
+}
+.period90 {
+  gap: 1px;
 }
 .bar {
-  flex: 1;
-  display: grid;
-  grid-template-rows: repeat(16, 1fr);
-  gap: 3px;
   position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 1px;
+  min-width: 0;
+  border-radius: 2px 2px 0 0;
 }
-.period30,
-.period90 {
-  gap: 4px;
-}
-.period30 .bar,
-.period90 .bar {
-  gap: 2px;
+.bar[data-active] {
+  background: var(--line);
 }
 .bar i {
-  background-color: var(--s1);
+  flex: none;
   border-radius: 1px;
 }
 .bar:is(:hover, :focus-visible) {
   z-index: 3;
+}
+.dayDates {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
 }
 .legend,
 .legend span {

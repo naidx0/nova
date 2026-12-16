@@ -216,8 +216,10 @@ test("Settings > Providers draws every provider as a card in a two-column grid, 
   assert.match(codex, />Hidden</, "the card says which provider the model picker leaves out");
   assert.match(codex, />1 model</, "a provider without the default says how many models it has");
   assert.doesNotMatch(html, /\u00b7/, "no middle dots");
-  // The header's add action is the same small pill as "Add account", not a full-width primary block.
-  assert.match(html, /<button class="pill"[^>]*><svg[^]*?<\/svg>Add provider<\/button>/);
+  // The header's actions are the same small squarish button as "Add account", not a full-width primary block.
+  // Changed expectation: that button was a round pill; the page's actions are one squarish family now.
+  assert.match(html, /<button class="sq row"[^>]*><svg[^]*?<\/svg>Add provider<\/button>/);
+  assert.match(html, /<button class="sq row"[^>]*><svg[^]*?<\/svg>Refresh models<\/button>/);
   assert.doesNotMatch(html, /class="sq solid"[^>]*>[^]*?Add provider/);
 });
 
@@ -285,6 +287,73 @@ test("an open provider's detail keeps its CLI, accounts and models", () => {
   assert.match(detail, /Show older models \(3\)/);
   assert.equal(detail.match(/>Opus 5\.5</g)?.length, 1, "Opus 5.5 is listed once by that name");
   assert.doesNotMatch(detail, />Opus 4\.8</, "older models stay folded");
+});
+
+// Live testing: an account's actions were round pills, three of them icons alone, and remove was an X that read as close,
+// so taking a provider away was hard to find. Every action in a provider's detail is now one squarish washed button,
+// 32 px tall with 2 px corners, an icon alone only where a title names it, and remove says "Remove" in the danger colour.
+const css = text("src/theme.css").replace(/\r\n/g, "\n");
+const rule = (selector: string) => {
+  const at = css.indexOf("\n" + selector + " {\n");
+  assert.ok(at >= 0, selector);
+  return css.slice(at, css.indexOf("\n}", at));
+};
+test("a provider's detail gives every action the same squarish button, and Remove is labelled and red", () => {
+  const html = renderToStaticMarkup(
+    <pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} startOpen="claude" />,
+  );
+  const detail = html.split('class="providerPanel"')[1];
+  assert.doesNotMatch(detail, /class="pill/, "no round pill left in the detail");
+  for (const who of ["Work", "Home"]) {
+    assert.match(detail, new RegExp('<button class="sq row icon" title="Refresh sign-in, plan and limits" aria-label="Refresh ' + who + '"'));
+    assert.match(detail, new RegExp('<button class="sq row icon" title="Rename" aria-label="Rename ' + who + '"'));
+    assert.match(detail, new RegExp('<button class="sq row danger" aria-label="Remove ' + who + '"><svg[^]*?</svg>Remove</button>'));
+  }
+  assert.match(detail, /<button class="sq row">Make default<\/button>/);
+  assert.match(detail, /<button class="sq row"><svg[^]*?<\/svg>Add account<\/button>/);
+  // The provider itself goes from beside Add account, with all its accounts.
+  assert.match(detail, /<button class="sq row danger"><svg[^]*?<\/svg>Remove Claude Code<\/button>/);
+  assert.match(detail, /<button type="button" class="sq ghost" title="Close" aria-label="Close Claude Code">/);
+  // A provider with no account has nothing to remove.
+  const empty = renderToStaticMarkup(<pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} startOpen="codex" />);
+  assert.doesNotMatch(empty.split('class="providerPanel"')[1], /Remove/);
+  // Each confirmation keeps the same family: Cancel washed, Remove solid red, and Save on a rename solid.
+  const src = text("src/pages.tsx");
+  const panel = src.slice(src.indexOf("function ProviderDetail("), src.indexOf("export function CliUpdateRows("));
+  assert.equal(panel.match(/className="sq row solid danger"/g)?.length, 2, "an account's and the provider's Remove");
+  assert.match(panel, /className="sq row solid" disabled=\{!!busy \|\| !draft\.trim\(\)\}>\s*Save/);
+  assert.doesNotMatch(panel, /className="(?:pill|sq solid)"/);
+  // The family: a compact washed square, an icon alone a 32 px square, danger red at rest and on hover.
+  const row = rule("button.sq.row");
+  for (const d of ["min-height: 32px", "min-width: 32px", "padding: 0 12px", "font-size: var(--f12)", "backdrop-filter: none", "white-space: nowrap"])
+    assert.ok(row.includes(d + ";"), d);
+  // Only a button marked as an icon is squared: a selector like svg:only-child also caught "<svg/>Remove", whose
+  // label is a text node, and squeezed it into 32 px.
+  assert.match(rule("button.sq.row.icon"), /width: 32px;[^]*padding: 0;/);
+  assert.doesNotMatch(css, /button\.sq\.row:has/);
+  assert.equal(detail.match(/class="sq row icon"/g)?.length, 4, "the two accounts' Refresh and Rename, nothing with a label");
+  assert.match(rule("button.sq.danger"), /color: var\(--del-text\);/);
+  assert.match(rule("button.sq.danger:not(:disabled):hover"), /background: color-mix\(in srgb, var\(--del-text\) 14%, transparent\);/);
+  assert.match(rule("button.sq.solid.danger"), /background: var\(--del-text\);[^]*color: var\(--bg\);/);
+});
+
+test("a provider card's account count follows its accounts as they are removed", () => {
+  const props = { id: "claude", name: "Claude Code", hidden: false, open: false, toggle: () => {} };
+  const [work, home] = accounts[0].accounts;
+  assert.match(renderToStaticMarkup(<pages.ProviderCard {...props} accounts={[work, home]} />), />2 accounts</);
+  const one = renderToStaticMarkup(<pages.ProviderCard {...props} accounts={[home]} />);
+  assert.doesNotMatch(one, /\d+ accounts?</, "no count left over once one account remains");
+  assert.match(one, />Home</);
+  const none = renderToStaticMarkup(<pages.ProviderCard {...props} accounts={[]} />);
+  assert.doesNotMatch(none, /\d+ accounts?</);
+  assert.match(none, />No account</);
+  assert.match(none, /data-state="none"/);
+  // A custom provider is listed by its accounts alone: with its last one removed, its card goes. The engine groups
+  // accounts from their rows (crates/core/src/accounts.rs by_provider), so a provider with none sends no group at all.
+  const lab = [{ provider: "custom:lab", accounts: [{ id: "acc_lab", provider: "custom:lab", name: "Lab", sign_in: "signed_in", connected_as: "api_key" }] }];
+  const listed = (groups: any[]) => grid(renderToStaticMarkup(<pages.ProviderSettings providers={providers} accounts={groups} refresh={() => {}} />));
+  assert.deepEqual(listed(lab), ["claude", "codex", "custom:lab"]);
+  assert.deepEqual(listed([]), ["claude", "codex"]);
 });
 
 test("a provider's detail names its default model and a hidden model is switched off", () => {

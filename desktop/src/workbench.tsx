@@ -54,7 +54,7 @@ import {
   type SessionPreview,
   said,
 } from "./api";
-import { Meter, Figure, contextPercent, PlanBreakdown } from "./quota";
+import { Figure, contextPercent, PlanBreakdown } from "./quota";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
 import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, type Span } from "./message";
@@ -1064,7 +1064,9 @@ function UsageRow({ label, percent }: { label: string; percent?: number }) {
   return (
     <div className="usageRow">
       <span className="truncate">{label}</span>
-      <Meter cells={20} value={percent === undefined ? undefined : percent / 100} />
+      <span className="quotaBar context" aria-hidden style={{ "--fill": (percent ?? 0) / 100 } as React.CSSProperties}>
+        <i />
+      </span>
       <span>{percent === undefined ? "—" : <Figure value={percent} suffix="%" />}</span>
     </div>
   );

@@ -136,10 +136,11 @@ test("known providers read as their own names", () => {
 test("every provider's quota wears a token colour, known ones their own and the rest a shared fallback", () => {
   const css = source("src/theme.css");
   const colour = (p: string) =>
-    new RegExp('\\.quotaGrid\\[data-provider="' + p + '"\\][^{]*\\{\\s*--quota: var\\(--[a-z0-9-]+\\);').test(css);
+    new RegExp('\\.quotaBar\\[data-provider="' + p + '"\\][^{]*\\{\\s*--quota: var\\(--[a-z0-9-]+\\);').test(css);
   for (const p of ["claude", "codex", "gemini", "antigravity", "cursor", "opencode", "ollama", "lmstudio", "grok"])
     assert.ok(colour(p), p);
-  assert.match(css, /\.footMeters\[data-provider\],\n\.quotaGrid\[data-provider\] \{\n\s*--quota: var\(--mark-slate\);/);
+  // Changed expectation: the plan meter is a bar now (.quotaBar), no longer a grid of squares (.quotaGrid).
+  assert.match(css, /\.footMeters\[data-provider\],\n\.quotaBar\[data-provider\] \{\n\s*--quota: var\(--mark-slate\);/);
 });
 
 test("Expand and Collapse never throw where the screen cannot be taken, and still ask when it can", async () => {

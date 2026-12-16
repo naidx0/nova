@@ -80,21 +80,40 @@ test("pace: the tick is the share of the window gone, and the line says what tha
   assert.doesNotMatch(html, /Resets in \d{4,}d/);
 });
 
-test("plan grids fill one square per five points and preserve the exact reading", () => {
-  for (const [used_pct, full] of [[0, 0], [5, 1], [50, 10], [62.5, 12], [100, 20]]) {
+// Changed expectation: a limit was a grid of twenty squares over two rows, its figure the share used. People found the
+// squares hard to read and the second row too much. A limit is now one line: its name, a bar of what is left, the
+// percent left and when it resets.
+test("a plan window is one line: its name, a bar of what is left, the percent left and the reset", () => {
+  const now = 1_000 * DAY;
+  for (const [used_pct, left] of [[0, 100], [5, 95], [50, 50], [62.5, 37.5], [100, 0], [120, 0]]) {
     const html = renderToStaticMarkup(
-      <quota.PlanWindow provider="codex" w={{ label: "Weekly", used_pct }} />,
+      <quota.PlanWindow provider="codex" now={now} w={{ label: "Weekly", used_pct, window_mins: 10080, resets_at: now + 2 * HOUR }} />,
     );
-    assert.match(html, /class="quotaGrid" data-provider="codex" role="meter"/);
-    assert.ok(html.includes('aria-valuenow="' + used_pct + '"'));
-    assert.ok(shows(html, used_pct + "%"));
-    assert.equal(html.match(/<i\b/g)?.length, 20);
-    assert.equal(html.match(/class="on"/g)?.length ?? 0, full);
-    if (used_pct === 62.5) assert.match(html, /width:50%/);
+    assert.match(html, /class="quotaBar" data-provider="codex" role="meter"/);
+    assert.ok(html.includes('aria-valuenow="' + left + '"'), "the meter reads what is left: " + left);
+    assert.ok(html.includes('aria-valuetext="' + left + '% left"'));
+    assert.ok(html.includes('style="--fill:' + left / 100 + '"'), "the bar fills to what is left");
+    assert.ok(shows(html, left + "% left"), "the figure is what is left");
+    assert.doesNotMatch(html, /quotaGrid|class="on"/, "no squares");
+    // One line: the name, the bar, the figure and the reset, and no line under them.
+    assert.deepEqual(
+      [...html.matchAll(/<(?:span|small) class="(um-[a-z]+|quotaBar)"/g)].map((m) => m[1]),
+      ["um-l", "quotaBar", "um-f", "um-reset"],
+    );
+    assert.match(html, />Resets in 2h 0m</);
   }
+  // In a narrow list (the usage popover, the Overview) the reset is the time alone; the title keeps the words.
+  const w = { label: "Weekly", used_pct: 40, window_mins: 10080, resets_at: now + 2 * HOUR };
+  const compact = renderToStaticMarkup(<quota.PlanWindow provider="codex" now={now} w={w} compact />);
+  assert.match(compact, /<small class="um-reset" title="Resets in 2h 0m, [^"]+">2h 0m<\/small>/);
+  const far = renderToStaticMarkup(<quota.PlanWindow provider="codex" now={now} w={{ ...w, resets_at: now + 9 * DAY }} compact />);
+  assert.match(far, />[A-Z][a-z]{2} \d{1,2}<\/small>/, "past a week, the date alone");
+  // The popover's list reads the real clock.
+  const live = { ...w, resets_at: Date.now() + 2 * HOUR + 30_000 };
+  assert.match(renderToStaticMarkup(<quota.PlanBreakdown limits={[{ provider: "codex", account_id: "a", windows: [live] }]} />), />2h 0m</);
 });
 
-test("a plan window draws its pace tick and warns when ahead", () => {
+test("a plan window marks even pace on its bar and warns when ahead", () => {
   const now = 1_000 * DAY;
   const html = renderToStaticMarkup(
     <quota.PlanWindow
@@ -104,12 +123,40 @@ test("a plan window draws its pace tick and warns when ahead", () => {
     />,
   );
   assert.match(html, /class="um is-ahead"/);
-  // Halfway is the start of the second row, just before square eleven.
-  assert.match(html, /(?:<i[^>]*><\/i>){10}<i[^>]*><b[^>]*left:0%[^>]*title="Even pace 50%"/);
+  // Halfway through the window, even pace leaves half: the tick sits at 50%, and 20% left is short of it.
+  assert.match(html, /<b class="quotaPace" style="left:50%" title="Even pace leaves 50%"><\/b>/);
   assert.match(html, /Resets in 2h 30m/);
-  assert.match(html, /80%/);
+  assert.ok(shows(html, "20% left"));
+  assert.match(html, /title="Session: 20% left\. Above pace"/, "the pace verdict rides in the title, not a second line");
   const flat = renderToStaticMarkup(<quota.PlanWindow provider="codex" now={now} w={{ label: "Credits", used_pct: 10 }} />);
-  assert.doesNotMatch(flat, /left:/);
+  assert.doesNotMatch(flat, /quotaPace/);
+});
+
+test("a plan window's row never wraps and its bar is a solid meter in the provider's colour", () => {
+  const css = readFileSync(new URL("../src/pages_v2.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const rule = (sheet: string, selector: string) => {
+    const at = sheet.indexOf("\n" + selector + " {\n");
+    assert.ok(at >= 0, selector);
+    return sheet.slice(at, sheet.indexOf("\n}", at));
+  };
+  const row = rule(css, ".um");
+  assert.match(row, /grid-template-columns: auto minmax\(64px, 1fr\) auto auto;/);
+  assert.match(row, /white-space: nowrap;/);
+  assert.doesNotMatch(row, /grid-template-rows|grid-area/);
+  // In a list of windows every row takes the list's columns, so the bars start and end together.
+  for (const [list, item] of [[".usageAccount", ".usageAccount > .um"], [".limitCard", ".limitCard > .um:not(.limitMuted)"]]) {
+    assert.match(rule(css, list), /grid-template-columns: auto minmax\(\d+px, 1fr\) auto auto;/, list);
+    assert.match(rule(css, item), /grid-template-columns: subgrid;/, item);
+  }
+  for (const part of [".um-reset", ".um-l"]) assert.match(rule(css, part), /text-overflow: ellipsis;/, part);
+  const bar = rule(theme, ".quotaBar");
+  assert.match(bar, /height: 6px;/);
+  assert.match(bar, /border-radius: 2px;/);
+  assert.match(bar, /background: var\(--s3\);/);
+  assert.match(rule(theme, ".quotaBar > i"), /background: var\(--quota\);/);
+  assert.match(rule(theme, ".quotaBar > i"), /transform: scaleX\(var\(--fill\)\);/, "it fills on the compositor");
+  assert.doesNotMatch(theme + css, /\.quotaGrid/, "the squares are gone");
 });
 
 // Limits now show actual use only, including at the edges of a window.
@@ -195,7 +242,14 @@ test("Usage is Tokens and Limits: cost rides with the tokens, the waffle stands 
   assert.match(html, /API estimate/);
   assert.match(html, /62\.2% \/ \$10\.00/);
   assert.doesNotMatch(html, /Running total|Even rate|class="plot"|Tokens by type/);
-  assert.match(html, /class="waffle/);
+  // Changed expectation: each day was a waffle of small squares, which people found hard to read. A day is one solid
+  // column now, a segment per model, its height that model's tokens on one scale for the range (320 here).
+  assert.doesNotMatch(html, /waffle/);
+  assert.match(html, /class="dayBars/);
+  assert.equal(html.match(/<div class="bar"/g)?.length, 7, "a column per day");
+  assert.equal(html.match(/<i class="paint\d" style="height:[\d.]+%"><\/i>/g)?.length, 14, "a segment per model with tokens");
+  for (const h of ["18.75", "12.5", "62.5", "31.25"]) assert.ok(html.includes('style="height:' + h + '%"'), h);
+  for (const t of [">320<", ">240<", ">160<", ">80<"]) assert.ok(html.includes(t), "the scale " + t);
   for (const name of ["Processed tokens", "Cached input", "Uncached input", "Output", "Cache savings", "Breakdown"])
     assert.match(html, new RegExp(name));
   // A priced model shows its cost; one with no price says so, never $0.
@@ -212,6 +266,17 @@ test("Usage is Tokens and Limits: cost rides with the tokens, the waffle stands 
   const limits = renderToStaticMarkup(<pages.Usage usage={{ summary, limits: [plan] }} />);
   assert.match(limits, /aria-pressed="true"[^>]*>Limits</);
   assert.doesNotMatch(limits, /aria-label="Range"/);
+});
+
+test("the past 24 hours is one bar split by model, not a hundred squares", () => {
+  const html = renderToStaticMarkup(<pages.Daily view={pages.usageModel(summary, 1)} />);
+  assert.doesNotMatch(html, /shareGrid/);
+  assert.match(html, /class="dayShare" role="img" aria-label="300 tokens in the past 24 hours"/);
+  // 200 of 300 tokens on the first model, 100 on the second; a model with none draws nothing.
+  assert.deepEqual(
+    [...html.matchAll(/<i class="(paint\d)" style="width:([\d.]+)%"/g)].map((m) => [m[1], Number(m[2]).toFixed(1)]),
+    [["paint0", "66.7"], ["paint1", "33.3"]],
+  );
 });
 
 test("Limits aligns Session and Weekly across accounts even when peak windows differ", () => {
@@ -248,7 +313,8 @@ test("Limits: pace ticks for reported windows, a quiet line for an account with 
   assert.match(html, /Add account/);
   assert.match(html, /class="um is-under"/);
   assert.match(html, /Behind pace/);
-  assert.match(html, /Weekly: 30% used/);
+  // Changed expectation: a limit reads as what is left (70%), not what is used (30%).
+  assert.match(html, /Weekly: 70% left/);
   assert.match(html, /data-provider="claude" role="meter"/);
   assert.match(html, /Resets in 3d/);
   assert.doesNotMatch(html, /class="burn"|at reset|The tick marks/);
@@ -951,7 +1017,10 @@ test("a provider's CLI shows its version, an update when one is found, and wheth
   const found = render({ version: "2.1.4", latest: "2.1.9", available: true });
   assert.match(found, /Version 2\.1\.4/);
   assert.match(found, /Version 2\.1\.9 is available\./);
-  assert.match(found, /class="primary"[^>]*>Update to 2\.1\.9</);
+  // Changed expectation: the update was a round primary pill; in a provider's detail every action is the squarish
+  // family now, and the one primary is its solid member.
+  assert.match(found, /class="sq row solid"[^>]*>Update to 2\.1\.9</);
+  assert.match(render({ version: "2.1.9", latest: "2.1.9" }), /class="sq row"[^>]*>Update now</);
   assert.match(found, /aria-label="Update Claude Code automatically" aria-checked="false"/);
   const current = render({ version: "2.1.9", latest: "2.1.9", auto: true });
   assert.match(current, /Up to date\./);

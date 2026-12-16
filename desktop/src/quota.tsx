@@ -22,33 +22,24 @@ export function Figure({ value, format, suffix = "" }: { value: number; format?:
 }
 
 type Props = { limits: Data[]; open: () => void };
-export function Meter({ value, cells }: { value?: number; cells: number }) {
-  return (
-    <span className="meter" aria-hidden>
-      {Array.from({ length: cells }, (_, i) => (
-        <i key={i} className={value != null && i < Math.round(value * cells) ? "on" : ""} />
-      ))}
-    </span>
-  );
-}
 
-function Gauge({ label, percent, alternate, description, provider, open, expanded, mark, tick }: {
+function Gauge({ label, percent, suffix = "%", alternate, description, provider, open, expanded, mark, tick }: {
   tick?: number;
   mark?: number;
-  label?: string; percent?: number; alternate?: string; description: string;
+  label?: string; percent?: number; suffix?: string; alternate?: string; description: string;
   provider?: string; open: () => void; expanded: boolean;
 }) {
   return (
     <button className={label === "Context" ? "footMeters context" : "footMeters"}
       data-trigger data-provider={provider} onClick={open} aria-expanded={expanded}
       aria-label={description + (alternate ? ". " + alternate : "")}
-      style={percent === undefined ? undefined : { "--used": Math.min(100, Math.max(0, percent)) + "%" } as React.CSSProperties}>
+      style={percent === undefined ? undefined : { "--fill": Math.min(100, Math.max(0, percent)) + "%" } as React.CSSProperties}>
       {percent !== undefined && <i className="gaugeFill" aria-hidden />}
       {mark !== undefined && <b className="mark" style={{ left: Math.min(100, mark * 100) + "%" }} />}
       {tick !== undefined && <i className="gaugePace" style={{ left: tick + "%" }} />}
       <span className="gaugeReading">
         {label && <span>{label}</span>}
-        {percent === undefined ? "—" : percent + "%"}
+        {percent === undefined ? "—" : percent + suffix}
       </span>
       {alternate && <span className="gaugeAlt">{alternate}</span>}
     </button>
@@ -63,11 +54,12 @@ export function span(ms: number) {
   return Math.max(1, Math.floor(s / 60)) + "m";
 }
 
-function resetLabel(at: number, now: number) {
+// When a window resets: "Resets in 2h 30m", or past a week "Resets Jan 8"; `short` is the time alone, for a narrow list.
+function resetLabel(at: number, now: number, short = false) {
   if (!(at > now)) return "";
-  return at - now > 7 * 86400000
-    ? "Resets " + new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
-    : "Resets in " + span(at - now);
+  const far = at - now > 7 * 86400000;
+  const when = far ? new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : span(at - now);
+  return short ? when : (far ? "Resets " : "Resets in ") + when;
 }
 
 // Where a plan window stands against even pace: the tick is how much of the
@@ -90,34 +82,37 @@ export function pace(w: Data, now = Date.now()): Pace {
   return { k: "on", tick, line: "On pace" };
 }
 
+// What is left of a plan window, to a tenth of a point: the figure every plan meter shows.
+export const leftOf = (w: Data) => Math.round(10 * (100 - Math.min(100, Math.max(0, Number(w.used_pct) || 0)))) / 10;
+
 export const windowLabel = (w: Data) =>
   String(w.label || "").split(String.fromCharCode(183)).join("/");
 
-export function PlanWindow({ provider, w, now = Date.now() }: { provider: string; w: Data; now?: number }) {
+// One plan window on one line: its name, a bar of what is left, the percent left and when it resets. The bar's tick is
+// what even pace would leave; the pace verdict rides in the title, and the figure turns amber when ahead of it.
+export function PlanWindow({ provider, w, now = Date.now(), compact = false }: {
+  provider: string; w: Data; now?: number; compact?: boolean;
+}) {
   const p = pace(w, now);
-  const used = Math.min(100, Math.max(0, w.used_pct));
+  const left = leftOf(w);
+  const even = p.tick === undefined ? undefined : 100 - p.tick;
   const name = windowLabel(w);
-  const reset = p.k === "unknown" ? p.line : resetLabel(w.resets_at, now);
+  const reset = resetLabel(w.resets_at, now, compact);
   return (
-    <div className={"um is-" + p.k} title={name + ": " + used + "% used" + (p.line ? ". " + p.line : "")}>
+    <div className={"um is-" + p.k} title={name + ": " + left + "% left" + (p.line ? ". " + p.line : "")}>
       <span className="um-l">{name}</span>
-      <span className="um-f"><Figure value={used} suffix="%" /></span>
-      <span className="quotaGrid" data-provider={provider.split("@")[0]} role="meter"
-        aria-label={nameOf(provider) + " " + name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used}>
-        {Array.from({ length: 20 }, (_, i) => {
-          // Read across each row. A partial square and the pace tick use the same five-point scale.
-          const fill = used - i * 5;
-          const tick = p.tick === undefined ? -1 : p.tick - i * 5;
-          return (
-            <i key={i} className={fill >= 5 ? "on" : undefined}>
-              {fill > 0 && fill < 5 && <span style={{ width: fill * 20 + "%" }} />}
-              {tick >= 0 && tick < 5 && <b style={{ left: tick * 20 + "%" }} title={"Even pace " + Math.round(p.tick!) + "%"} />}
-            </i>
-          );
-        })}
+      <span className="quotaBar" data-provider={provider.split("@")[0]} role="meter"
+        aria-label={nameOf(provider) + " " + name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left}
+        aria-valuetext={left + "% left"} style={{ "--fill": left / 100 } as React.CSSProperties}>
+        <i />
+        {even !== undefined && <b className="quotaPace" style={{ left: even + "%" }} title={"Even pace leaves " + Math.round(even) + "%"} />}
       </span>
-      {reset && <small className="um-reset" title={new Date(w.resets_at).toLocaleString()}>{reset}</small>}
-      {p.k !== "unknown" && <small className="um-p">{p.line}</small>}
+      <span className="um-f"><Figure value={left} suffix="% left" /></span>
+      {reset && (
+        <small className="um-reset" title={resetLabel(w.resets_at, now) + ", " + new Date(w.resets_at).toLocaleString()}>
+          {reset}
+        </small>
+      )}
     </div>
   );
 }
@@ -135,9 +130,10 @@ export function compactAt(provider?: string, max?: number, reported?: number) {
 const nameOf = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 import { windowsOf, reportsLimit } from "./quota_windows";
 export { windowsOf, reportsLimit } from "./quota_windows";
-function peak(accounts: Data[]) {
-  const values = accounts.flatMap(windowsOf).map((w) => w.used_pct);
-  return values.length ? Math.round(Math.max(...values)) : undefined;
+// What is left of the tightest window across `accounts`, the one that runs out first.
+function least(accounts: Data[]) {
+  const values = accounts.flatMap(windowsOf).map(leftOf);
+  return values.length ? Math.round(Math.min(...values)) : undefined;
 }
 function describe(accounts: Data[]) {
   return (
@@ -148,8 +144,8 @@ function describe(accounts: Data[]) {
           (w) =>
             windowLabel(w) +
             " " +
-            Math.round(w.used_pct) +
-            "% used",
+            Math.round(leftOf(w)) +
+            "% left",
         );
         const stamp = a.state?.observed_at;
         const account = [
@@ -167,17 +163,18 @@ function describe(accounts: Data[]) {
       .join("\n\n") || "Plan quota unavailable"
   );
 }
-// The rail's bar for one plan: solid, its fill scaled from the left (theme.css .railBar), amber past four fifths.
-function RailBar({ pct }: { pct?: number }) {
+// The rail's bar for one plan: solid, filled to what is left, scaled from the left (theme.css .railBar), amber at a
+// fifth or less.
+function RailBar({ left }: { left?: number }) {
   return (
-    <span className="railBar" style={{ "--v": (pct ?? 0) / 100 } as React.CSSProperties} data-high={(pct ?? 0) >= 80 || undefined}>
+    <span className="railBar" style={{ "--v": (left ?? 0) / 100 } as React.CSSProperties} data-high={(left ?? 100) <= 20 || undefined}>
       <i />
     </span>
   );
 }
 export function Quota({ limits, open }: Props) {
   const plans = limits.filter((a) => windowsOf(a).length);
-  const pct = peak(plans);
+  const left = least(plans);
   const description = describe(limits);
   return (
     <button
@@ -190,14 +187,14 @@ export function Quota({ limits, open }: Props) {
         <span className="flex flex-col gap-1 py-1">
           {plans.map((a) => (
             <span key={a.provider + "/" + a.account_id} aria-label={describe([a])}>
-              <RailBar pct={peak([a])} />
+              <RailBar left={least([a])} />
             </span>
           ))}
         </span>
       ) : (
         <>
-          <RailBar pct={pct} />
-          {pct === undefined ? "—" : <Figure value={pct} suffix="%" />}
+          <RailBar left={left} />
+          {left === undefined ? "—" : <><Figure value={left} suffix="%" /><small className="railLeft">left</small></>}
         </>
       )}
       <span className="tooltip max-h-80 overflow-auto" role="tooltip">
@@ -233,8 +230,9 @@ export function Footer({
     (a) => a.provider === provider && (!account || a.account_id === account),
   );
   const highest = plans.flatMap(windowsOf).sort((a, b) => b.used_pct - a.used_pct)[0];
-  const plan = highest && Math.round(highest.used_pct);
+  const plan = highest && Math.round(leftOf(highest));
   const now = Date.now();
+  const tick = highest && pace(highest, now).tick;
   const id = provider?.split("@")[0];
   const context = contextPercent(detail);
   const compact = compactAt(provider, detail?.context_max, detail?.context_compact);
@@ -248,7 +246,7 @@ export function Footer({
     <footer inert={covered}>
       {children}
       <div className="grow" />
-      <Gauge provider={id} percent={plan} tick={highest && pace(highest, now).tick}
+      <Gauge provider={id} percent={plan} suffix="% left" tick={tick === undefined ? undefined : 100 - tick}
         alternate={highest?.resets_at > now ? span(highest.resets_at - now) : undefined}
         description={describe(plans)} open={open} expanded={expanded} />
       {detail && <Gauge label="Context" percent={context} description={tip} mark={mark}
@@ -270,7 +268,7 @@ export function PlanBreakdown({ limits, providers }: { limits: Data[]; providers
         <span className="truncate">{[a.account_label, a.plan].filter(Boolean).join("  ")}</span>
       </div>
       {windowsOf(a).map((w) => (
-        <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} />
+        <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} compact />
       ))}
       {!windowsOf(a).length && <p className="muted">Reset since the last reading</p>}
     </section>
@@ -284,24 +282,9 @@ type Day = {
   models: Record<string, number>;
 };
 
-const DayCells = memo(function DayCells({
-  values,
-  scale,
-  rows,
-  columns,
-}: {
-  values: number[];
-  scale: number;
-  rows: number;
-  columns: number;
-}) {
-  const count = rows * columns;
-  return Array.from({ length: count }, (_, i) => {
-    const cell = (rows - 1 - Math.floor(i / columns)) * columns + (i % columns);
-    let level = (cell * scale) / count;
-    const paint = values.findIndex((n) => (level -= n) < 0);
-    return <i key={i} className={paint < 0 ? "" : "paint" + paint} />;
-  });
+// One day as a solid column, a segment per model from the bottom, each as tall as its tokens on the range's scale.
+const DaySegments = memo(function DaySegments({ values, scale }: { values: number[]; scale: number }) {
+  return values.map((n, i) => (n > 0 ? <i key={i} className={"paint" + i} style={{ height: (100 * n) / scale + "%" }} /> : null));
 });
 
 function DayTip({ day, models }: { day: Day; models: string[] }) {
@@ -372,8 +355,9 @@ function DayTip({ day, models }: { day: Day; models: string[] }) {
   );
 }
 
-// Keep a single scale across strips, with one independent target per day.
-export function Waffle({
+// Daily tokens as solid columns on one scale for the range, one per day, each split by model. The arrow keys move
+// between days, and a day's tooltip lists its models.
+export function DailyBars({
   days,
   models,
   peak,
@@ -382,124 +366,57 @@ export function Waffle({
   models: string[];
   peak: number;
 }) {
-  const plot = useRef<HTMLDivElement>(null);
-  const [width, resize] = useState(0);
   const [hover, show] = useState<number>();
   const [focus, move] = useState(0);
-  useLayoutEffect(() => {
-    const el = plot.current!;
-    const measure = () => resize(el.clientWidth);
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    measure();
-    return () => observer.disconnect();
-  }, []);
   const range = days.length;
-  const span = Math.min(range, width < 225 ? 10 : width < 450 ? 15 : 30);
-  const stride = width / span;
-  const gap = range === 7 ? 3 : 2;
-  const gutter = range === 7 ? 10 : 5;
-  const columns = Math.max(
-    2,
-    Math.floor((stride - gutter + gap) / (range === 7 ? 13 : 9)),
-  );
-  const size = Math.max(4, Math.floor((stride - gutter + gap) / columns) - gap);
-  const rows = range === 90 ? 8 : range === 30 ? 20 : 16;
   const unit = Math.max(1, 10 ** Math.floor(Math.log10(Math.max(1, peak) / 4)));
   const scale = Math.ceil(Math.max(1, peak) / (4 * unit)) * 4 * unit;
   const date = (day: Day) =>
     day.date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return Array.from({ length: Math.ceil(range / span) }, (_, k) => {
-    const start = k * span;
-    const strip = days.slice(start, start + span);
-    return (
-      <div
-        key={k}
-        className="waffle grid gap-x-3 mt-3"
-        style={{ gridTemplateColumns: "5ch minmax(0,1fr)" }}
-      >
-        <div className="flex flex-col justify-between text-right text-(color:--quiet) text-xs">
-          {(range === 90 ? [4, 2, 0] : [4, 3, 2, 1, 0]).map((t) => (
-            <span key={t} className="leading-none">
-              {shortCount((scale * t) / 4)}
-            </span>
-          ))}
-        </div>
-        <div
-          ref={k === 0 ? plot : undefined}
-          className={"chart h-auto! gap-0! period" + range}
-          onMouseLeave={() => show(undefined)}
-        >
-          {strip.map((day, j) => {
-            const i = start + j;
-            const active = hover === i;
-            return (
-              <div
-                key={i}
-                className="bar"
-                role="img"
-                tabIndex={i === focus ? 0 : -1}
-                style={{
-                  gridTemplateColumns: "repeat(" + columns + "," + size + "px)",
-                  gridTemplateRows: "repeat(" + rows + "," + size + "px)",
-                  gap,
-                  justifyContent: "center",
-                  background: active ? "var(--line)" : undefined,
-                }}
-                aria-label={
-                  day.date.toDateString() +
-                  " " +
-                  shortCount(day.total) +
-                  " tokens"
-                }
-                onMouseEnter={() => show(i)}
-                onFocus={() => {
-                  move(i);
-                  show(i);
-                }}
-                onBlur={() => show(undefined)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    show(undefined);
-                    return;
-                  }
-                  const step: Record<string, number> = {
-                    ArrowLeft: -1,
-                    ArrowRight: 1,
-                    ArrowUp: -span,
-                    ArrowDown: span,
-                    Home: -i,
-                    End: range - i - 1,
-                  };
-                  if (!(e.key in step)) return;
-                  e.preventDefault();
-                  const bars = e.currentTarget
-                    .closest(".daily")!
-                    .querySelectorAll<HTMLElement>(".bar");
-                  bars[
-                    Math.max(0, Math.min(range - 1, i + step[e.key]))
-                  ].focus();
-                }}
-              >
-                <DayCells
-                  values={day.values}
-                  scale={scale}
-                  rows={rows}
-                  columns={columns}
-                />
-                {active && <DayTip day={day} models={models} />}
-              </div>
-            );
-          })}
-        </div>
-        <div className="col-start-2 flex justify-between muted">
-          <span>{date(strip[0])}</span>
-          <span>{date(strip[Math.floor(span / 2)])}</span>
-          <span>
-            {start + span === range ? "Today" : date(strip[span - 1])}
-          </span>
-        </div>
+  return (
+    <div className="dayBars">
+      <div className="dayScale">
+        {[4, 3, 2, 1, 0].map((t) => (
+          <span key={t}>{shortCount((scale * t) / 4)}</span>
+        ))}
       </div>
-    );
-  });
+      <div className={"chart period" + range} onMouseLeave={() => show(undefined)}>
+        {days.map((day, i) => (
+          <div
+            key={i}
+            className="bar"
+            role="img"
+            tabIndex={i === focus ? 0 : -1}
+            data-active={hover === i || undefined}
+            aria-label={day.date.toDateString() + " " + shortCount(day.total) + " tokens"}
+            onMouseEnter={() => show(i)}
+            onFocus={() => {
+              move(i);
+              show(i);
+            }}
+            onBlur={() => show(undefined)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                show(undefined);
+                return;
+              }
+              const step: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, Home: -i, End: range - i - 1 };
+              if (!(e.key in step)) return;
+              e.preventDefault();
+              const bars = e.currentTarget.parentElement!.querySelectorAll<HTMLElement>(".bar");
+              bars[Math.max(0, Math.min(range - 1, i + step[e.key]))].focus();
+            }}
+          >
+            <DaySegments values={day.values} scale={scale} />
+            {hover === i && <DayTip day={day} models={models} />}
+          </div>
+        ))}
+      </div>
+      <div className="dayDates muted">
+        <span>{date(days[0])}</span>
+        <span>{date(days[Math.floor(range / 2)])}</span>
+        <span>Today</span>
+      </div>
+    </div>
+  );
 }
