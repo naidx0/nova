@@ -5434,7 +5434,7 @@ function ConnectPanel({ machines, active }: {
           </button>}
           {failed && <small className="red" role="alert">{failed}</small>}
         </div>
-        {!m.this && <Suspense fallback={null}><TestConnection machine={m.key} /></Suspense>}
+        {!m.this && peer?.state === "Active" && <Suspense fallback={null}><TestConnection key={m.key} machine={m.key} /></Suspense>}
         {active && <>
           <div className="connectStats">
             <span>Active runs <b>{m.running.length}</b></span>

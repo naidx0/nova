@@ -5351,11 +5351,15 @@ computers over the sealed channel for OS, providers, the Nova release it runs (`
 are null and unknown providers are an empty list.
 
 `ConnectPing` is what Test connection on a Machines card shows: `reachable`, `transport` (`lan`, `direct` or
-`relay` for the live path, `mailbox` when there is none, as on a capability card), `rtt_ms`, `os`, `version`,
-`providers` (the agent CLIs that computer answered with) and `problem` and `hint`, two sentences saying what is wrong
-and what to do, both null when the computer can take work. The engine waits at most three seconds for the other
-computer (`connect::PING_WAIT`). A computer this one has not admitted, a channel that is not running yet, a refusal
-from the other computer, no answer in time and a computer with no agent CLI each have their own problem and hint.
+`relay` for the live path, `mailbox` when there is none, as on a capability card; null until admission is confirmed,
+so a computer that is not admitted is told nothing about the link), `rtt_ms`, `os`, `version`, `providers` (the agent
+CLIs that computer answered with) and `problem` and `hint`, two sentences saying what is wrong and what to do, both
+null when the computer can take work. One wait of three seconds (`connect::PING_WAIT`) covers the account check and
+the other computer's answer; an account check that takes longer ends in a report that admission could not be
+confirmed. Admission is checked again once the answer is in, so a computer revoked meanwhile gets none of it. A
+computer this one has not admitted, a channel that is not running yet, a refusal from the other computer, no answer in
+time and a computer with no agent CLI each have their own problem and hint. The Machines card offers the test only for
+an active computer, and a card whose computer changes or loses admission drops any answer still on its way.
 
 Both preview and handoff require current admission and circle membership on each end. A preview stream asks the
 serving computer for bytes every 10 ms while either side sends, and five times less often each quiet round down to

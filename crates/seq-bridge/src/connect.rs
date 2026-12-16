@@ -8,7 +8,11 @@ use seq_shell::{
 };
 use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
-use std::{io::Write, sync::Arc, time::Duration};
+use std::{
+    io::Write,
+    sync::{mpsc, Arc},
+    time::{Duration, Instant},
+};
 
 pub type Client = Arc<Mutex<Login>>;
 
@@ -84,6 +88,48 @@ fn machines(api: &Api, s: &AccountStatus) -> R<Value> {
     Ok(Value::Array(rows))
 }
 
+/// Another of the account's computers, as the registry lists it now.
+fn other(api: &Api, id: KeyId) -> R<Machine> {
+    let s = ready(api, refresh(api)?)?;
+    if !s.bound || s.machine.as_ref().is_some_and(|m| m.key == id) {
+        return Err("Sign in on another active computer".into());
+    }
+    let m = s.machines.into_iter().find(|m| m.key == id);
+    m.ok_or_else(|| "Unknown computer".into())
+}
+
+/// Test connection (`connect.ping`): the account check and the other computer's answer share one
+/// [`connect::PING_WAIT`].
+pub fn ping(api: Arc<Api>, p: &Value) -> R<Value> {
+    ping_within(api, p["key"].as_str().unwrap_or_default(), |api, id| {
+        let m = other(api, id)?;
+        match m.state {
+            MachineState::Active => Ok(m.name),
+            _ => Err("That computer is not active".into()),
+        }
+    })
+}
+
+fn ping_within(
+    api: Arc<Api>,
+    key: &str,
+    admitted: impl FnOnce(&Api, KeyId) -> R<String> + Send + 'static,
+) -> R<Value> {
+    let id = KeyId::from_hex(key).ok_or("Invalid machine key")?;
+    let start = Instant::now();
+    let (tx, rx) = mpsc::channel();
+    let asked = api.clone();
+    // The registry read is bounded only by its own timeouts: past the wait, its answer is dropped unread.
+    std::thread::spawn(move || {
+        let _ = tx.send(admitted(&asked, id));
+    });
+    let Ok(name) = rx.recv_timeout(connect::PING_WAIT) else {
+        return Ok(json!(connect::unconfirmed()));
+    };
+    let left = connect::PING_WAIT.saturating_sub(start.elapsed());
+    Ok(json!(connect::ping(&api, id, &name?, left)))
+}
+
 pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value> {
     let arg = |k: &str| p[k].as_str().ok_or_else(|| format!("Missing {k}"));
     match method {
@@ -110,15 +156,7 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
                 // Before any registry call: a mistyped code asks nothing of the account server.
                 check_code(&id, arg("code")?)?;
             }
-            let s = ready(api, refresh(api)?)?;
-            if !s.bound || s.machine.as_ref().is_some_and(|m| m.key == id) {
-                return Err("Sign in on another active computer".into());
-            }
-            let m = s
-                .machines
-                .iter()
-                .find(|m| m.key == id)
-                .ok_or("Unknown computer")?;
+            let m = other(api, id)?;
             match method {
                 "connect.admit" if m.state == MachineState::Pending => {
                     Ok(status(&api.account_admit(key, arg("code")?)?))
@@ -130,7 +168,6 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
                 ),
                 "connect.handoff" => connect::handoff(api, key, arg("thread")?.parse().map_err(e)?),
                 "connect.update" => connect::update(api, key, arg("version")?),
-                "connect.ping" => Ok(json!(connect::ping(api, id, &m.name))),
                 _ => Err("Invalid Connect request".into()),
             }
         }
@@ -254,6 +291,61 @@ mod tests {
             circle: None,
             relay_hint: 0,
         }
+    }
+
+    fn api() -> (tempfile::TempDir, Arc<Api>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (hub, _) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
+        let api = Api {
+            store: Arc::new(Mutex::new(
+                sequence_core::store::Store::open(dir.path().join("sequence.db")).unwrap(),
+            )),
+            trace_db_path: None,
+            hub,
+            socket: Default::default(),
+            runs: Default::default(),
+            events: Arc::new(seq_shell::NoEvents),
+            live: Default::default(),
+        };
+        (dir, Arc::new(api))
+    }
+
+    /// Test connection's account check and the other computer's answer share one wait: an account read slower than
+    /// the whole wait ends in a report within it, with nothing about the link.
+    #[test]
+    fn test_connection_answers_within_one_wait_even_when_the_account_check_is_slow() {
+        let (_dir, api) = api();
+        let start = std::time::Instant::now();
+        let v = ping_within(api.clone(), KEYS[1], |_, _| {
+            std::thread::sleep(Duration::from_secs(10));
+            Ok("Studio".into())
+        })
+        .unwrap();
+        assert!(
+            start.elapsed() < connect::PING_WAIT + Duration::from_millis(500),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(v["reachable"], false, "{v}");
+        assert!(v["transport"].is_null(), "{v}");
+        assert!(
+            v["problem"].as_str().unwrap().contains("could not confirm"),
+            "{v}"
+        );
+        // A quick check leaves the rest of the wait to the computer asked: with no peer runtime here, still a report.
+        let v = ping_within(api.clone(), KEYS[1], |_, _| Ok("Studio".into())).unwrap();
+        assert_eq!(v["reachable"], false, "{v}");
+        assert!(v["transport"].is_null(), "{v}");
+        // A refused account check is the refusal, and a bad key never asks the account at all.
+        let why = ping_within(api.clone(), KEYS[1], |_, _| {
+            Err("That computer is not active".into())
+        });
+        assert_eq!(why.unwrap_err(), "That computer is not active");
+        let why = ping_within(api, "nope", |_, _| {
+            panic!("asked the account for a bad key")
+        });
+        assert_eq!(why.unwrap_err(), "Invalid machine key");
     }
 
     /// The code that proves a new computer is shown on that computer only: the approver must type it from there,

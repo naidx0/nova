@@ -1343,32 +1343,30 @@ fn test_connection_reports_the_path_round_trip_and_clis_or_what_to_do() {
         );
         assert!(p.hint.as_deref().is_some_and(|s| s.contains(hint)), "{p:?}");
     };
+    // Before admission or a running channel, nothing about the link is told: not even whether one is live.
+    let hidden = |p: &connect::Ping| serde_json::to_value(p).unwrap()["transport"].is_null();
     // This computer has not admitted Studio for Connect.
-    down(
-        &connect::ping(&api, studio.key, "Studio"),
-        "Studio is not admitted",
-        "Machines",
-    );
+    let p = connect::ping(&api, studio.key, "Studio", PING_WAIT);
+    down(&p, "Studio is not admitted", "Machines");
+    assert!(hidden(&p), "{p:?}");
     air.peers.connect.update(&[studio.key, tower.key]);
     // Admitted, but this computer's channel to its others is not running yet.
-    down(
-        &connect::ping(&api, studio.key, "Studio"),
-        super::NOT_READY,
-        "test again",
-    );
+    let p = connect::ping(&api, studio.key, "Studio", PING_WAIT);
+    down(&p, super::NOT_READY, "test again");
+    assert!(hidden(&p), "{p:?}");
     let _here = start(&air);
     let _there = start(&studio);
     // Studio runs, but has not admitted this computer: its own refusal, and where to fix it.
     down(
-        &connect::ping(&api, studio.key, "Studio"),
+        &connect::ping(&api, studio.key, "Studio", PING_WAIT),
         "Studio refused",
         "On Studio",
     );
     studio.peers.connect.update(&[air.key]);
     // Reachable with no agent CLI: it answers, but cannot run a thread, and says so.
-    let p = connect::ping(&api, studio.key, "Studio");
+    let p = connect::ping(&api, studio.key, "Studio", PING_WAIT);
     assert!(p.reachable, "{p:?}");
-    assert_eq!(p.transport, TransportRung::Lan);
+    assert_eq!(p.transport, Some(TransportRung::Lan));
     assert!(
         p.rtt_ms.is_some() && p.os.as_deref() == Some(std::env::consts::OS),
         "{p:?}"
@@ -1394,7 +1392,7 @@ fn test_connection_reports_the_path_round_trip_and_clis_or_what_to_do() {
             Ok(())
         })
         .unwrap();
-    let p = connect::ping(&api, studio.key, "Studio");
+    let p = connect::ping(&api, studio.key, "Studio", PING_WAIT);
     assert!(
         p.reachable && p.problem.is_none() && p.hint.is_none(),
         "{p:?}"
@@ -1402,16 +1400,46 @@ fn test_connection_reports_the_path_round_trip_and_clis_or_what_to_do() {
     assert_eq!(p.providers, ["claude"]);
     // Tower is linked but its Nova never answers: the report comes back once the wait is over, not later.
     let t = Instant::now();
-    let p = connect::ping(&api, tower.key, "Tower");
+    let p = connect::ping(&api, tower.key, "Tower", PING_WAIT);
     assert!(
         t.elapsed() < PING_WAIT + Duration::from_secs(2),
         "{:?}",
         t.elapsed()
     );
     down(&p, "did not answer", "restart Nova");
-    assert_eq!(p.transport, TransportRung::Lan);
+    assert_eq!(p.transport, Some(TransportRung::Lan));
     // The report is what the desktop reads: the path in the words of a capability card.
     let v = serde_json::to_value(&p).unwrap();
     assert_eq!(v["transport"], "lan");
     assert_eq!(v["reachable"], false);
+}
+
+/// A computer whose admission ends while Test connection waits on it gets no diagnostics: the report says it is not
+/// admitted, with no path, whatever the wait brought back.
+#[test]
+fn a_computer_revoked_while_its_ping_waits_gets_no_diagnostics() {
+    use crate::peers::connect::{self, PING_WAIT};
+    let net = MemNetwork::new();
+    let (air, tower) = (pc("Air", &net), pc("Tower", &net));
+    circle(&[&air, &tower]);
+    let api = api_of(&air);
+    air.peers.connect.update(&[tower.key]);
+    let _here = start(&air);
+    // Tower never answers, so the ping is still waiting when this computer revokes it.
+    let peers = air.peers.clone();
+    let revoke = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        peers.connect.update(&[]);
+    });
+    let p = connect::ping(&api, tower.key, "Tower", PING_WAIT);
+    revoke.join().unwrap();
+    assert!(!p.reachable, "{p:?}");
+    assert!(
+        p.problem.as_deref() == Some("Tower is not admitted on this computer."),
+        "{p:?}"
+    );
+    assert!(
+        serde_json::to_value(&p).unwrap()["transport"].is_null(),
+        "{p:?}"
+    );
 }

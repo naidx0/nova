@@ -68,6 +68,56 @@ test("a failed call is still a report the person can read, never a silent nothin
   assert.ok(report.hint);
 });
 
+test("before admission is confirmed the report shows no path at all", async (t) => {
+  const html = renderToStaticMarkup(<diag.PingReport report={{
+    ...reachable, reachable: false, transport: null, rtt_ms: null, providers: [],
+    problem: "Studio is not admitted on this computer.", hint: "Admit Studio under Machines.",
+  }} />);
+  assert.doesNotMatch(html, /Path/);
+  assert.match(html, /Unreachable/);
+  t.mock.method(connect, "ping", async () => { throw Error("Error: offline"); });
+  assert.equal((await diag.testConnection(KEY)).transport, null);
+});
+
+/** A ping whose answer the test releases when it chooses. */
+function held(t: any) {
+  const pending: ((r: ConnectPing) => void)[] = [];
+  t.mock.method(connect, "ping", () => new Promise<ConnectPing>((done) => pending.push(done)));
+  return pending;
+}
+
+test("a computer revoked or changed while its test runs never shows that test's late answer", async (t) => {
+  const answers = held(t);
+  const shown: (ConnectPing | undefined)[] = [];
+  const busy: boolean[] = [];
+  const card = diag.tester((r) => shown.push(r), (b) => busy.push(b));
+  const late = card.run(KEY);
+  card.drop();
+  answers[0](reachable);
+  await late;
+  assert.deepEqual(shown, [undefined], "the dropped card shows nothing, and the late answer is not shown");
+  assert.deepEqual(busy, [true, false]);
+});
+
+test("a newer test on the same card wins over an older one that answers last", async (t) => {
+  const answers = held(t);
+  const shown: (ConnectPing | undefined)[] = [];
+  const card = diag.tester((r) => shown.push(r), () => {});
+  const first = card.run(KEY);
+  const second = card.run(KEY);
+  const fresh = { ...reachable, rtt_ms: 7 };
+  answers[1](fresh);
+  await second;
+  answers[0](reachable);
+  await first;
+  assert.deepEqual(shown, [fresh]);
+});
+
+test("only an admitted computer's card offers Test connection", () => {
+  const pages = readFileSync(new URL("../src/pages.tsx", import.meta.url), "utf8");
+  assert.match(pages, /!m\.this && peer\?\.state === "Active" && <Suspense fallback=\{null\}><TestConnection key=\{m\.key\}/);
+});
+
 test("the Machines card loads Test connection lazily, so the launch chunk does not grow", () => {
   const pages = readFileSync(new URL("../src/pages.tsx", import.meta.url), "utf8");
   assert.match(pages, /lazy\(\(\) => import\("\.\/fleet_diag"\)/);

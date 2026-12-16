@@ -537,8 +537,8 @@ export type ConnectMachine = {
 /** What Test connection found for one computer (`connect.ping`): an unreachable computer is a report, never an error. */
 export type ConnectPing = {
   reachable: boolean;
-  /** The path a message takes now; `mailbox` when there is no live link. */
-  transport: CapabilityCard["transport_rung"];
+  /** The path a message takes now; `mailbox` when there is no live link; null until admission is confirmed. */
+  transport: CapabilityCard["transport_rung"] | null;
   rtt_ms: number | null;
   os: string | null;
   version: string | null;

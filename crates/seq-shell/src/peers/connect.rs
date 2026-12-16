@@ -358,8 +358,9 @@ pub const PING_WAIT: Duration = Duration::from_secs(3);
 #[derive(Debug, Serialize)]
 pub struct Ping {
     pub reachable: bool,
-    /// The path a message takes now; `mailbox` when there is no live link.
-    pub transport: TransportRung,
+    /// The path a message takes now; `mailbox` when there is no live link. None until admission is confirmed: a
+    /// computer that is not admitted is told nothing about the link, not even whether one is live.
+    pub transport: Option<TransportRung>,
     pub rtt_ms: Option<u64>,
     pub os: Option<String>,
     pub version: Option<String>,
@@ -371,7 +372,7 @@ pub struct Ping {
 }
 
 impl Ping {
-    fn down(transport: TransportRung, problem: String, hint: String) -> Ping {
+    fn down(transport: Option<TransportRung>, problem: String, hint: String) -> Ping {
         Ping {
             reachable: false,
             transport,
@@ -385,41 +386,55 @@ impl Ping {
     }
 }
 
-/// Test whether computer `key` (named `name`) can take work from this one now. Always a report, within [`PING_WAIT`]
-/// of asking it.
-pub fn ping(api: &Api, key: KeyId, name: &str) -> Ping {
+/// The report when the account could not confirm, within [`PING_WAIT`], which computers are admitted.
+pub fn unconfirmed() -> Ping {
+    Ping::down(
+        None,
+        "Nova Connect could not confirm this computer's admissions in time.".into(),
+        "Check this computer is online, then test again.".into(),
+    )
+}
+
+fn not_admitted(name: &str) -> Ping {
+    Ping::down(
+        None,
+        format!("{name} is not admitted on this computer."),
+        format!("Admit {name} under Machines, or sign in to Nova Connect on both computers with the same account."),
+    )
+}
+
+/// Test whether computer `key` (named `name`) can take work from this one now, waiting at most `wait` for it. Always a
+/// report. Admission is checked before asking and again once the answer is in, so a computer revoked meanwhile gets
+/// none of it.
+pub fn ping(api: &Api, key: KeyId, name: &str, wait: Duration) -> Ping {
     let peers = match api.peers() {
         Ok(p) => p,
         Err(why) => {
             return Ping::down(
-                TransportRung::Mailbox,
+                None,
                 why,
                 "Restart Nova on this computer, then test again.".into(),
             )
         }
     };
-    let path = || {
-        peers
-            .with_quiet(|m| Ok(transport_rung(m.path_to(key), false)))
-            .unwrap_or(TransportRung::Mailbox)
-    };
     if peers.connect.check(&peers, key).is_err() {
-        return Ping::down(
-            path(),
-            format!("{name} is not admitted on this computer."),
-            format!("Admit {name} under Machines, or sign in to Nova Connect on both computers with the same account."),
-        );
+        return not_admitted(name);
     }
     let Some(env) = peers.env() else {
         return Ping::down(
-            path(),
+            None,
             super::env::NOT_READY.into(),
             "Wait a few seconds while Nova connects, then test again.".into(),
         );
     };
     let start = Instant::now();
-    let answer = env.call(key, "connect.info", json!({}), PING_WAIT);
+    let answer = env.call(key, "connect.info", json!({}), wait);
     let rtt = start.elapsed().as_millis() as u64;
+    if peers.connect.check(&peers, key).is_err() {
+        return not_admitted(name);
+    }
+    let path = (peers.with_quiet(|m| Ok(transport_rung(m.path_to(key), false))))
+        .unwrap_or(TransportRung::Mailbox);
     match answer {
         Ok(v) => {
             let text = |k: &str| v[k].as_str().map(String::from);
@@ -429,7 +444,7 @@ pub fn ping(api: &Api, key: KeyId, name: &str) -> Ping {
             let idle = providers.is_empty();
             Ping {
                 reachable: true,
-                transport: path(),
+                transport: Some(path),
                 rtt_ms: Some(rtt),
                 os: text("os"),
                 version: text("version"),
@@ -439,9 +454,8 @@ pub fn ping(api: &Api, key: KeyId, name: &str) -> Ping {
             }
         }
         Err(r) => {
-            let transport = path();
-            let (problem, hint) = unreachable(name, transport, &r);
-            Ping::down(transport, problem, hint)
+            let (problem, hint) = unreachable(name, path, &r);
+            Ping::down(Some(path), problem, hint)
         }
     }
 }
@@ -454,7 +468,7 @@ fn unreachable(name: &str, transport: TransportRung, r: &Refusal) -> (String, St
             format!("Open Nova on {name} and check it is connected to the internet, then test again."),
         ),
         ("offline", _) => (
-            format!("{name} is connected but did not answer within {} seconds.", PING_WAIT.as_secs()),
+            format!("{name} is connected but did not answer in time."),
             format!("Nova on {name} may be busy or out of date: update or restart Nova there, then test again."),
         ),
         ("connect", _) => (
@@ -665,10 +679,7 @@ mod tests {
             TransportRung::Relay,
         ] {
             let (problem, hint) = unreachable("Studio", path, &off);
-            assert!(
-                problem.contains("did not answer within 3 seconds"),
-                "{problem}"
-            );
+            assert!(problem.contains("did not answer in time"), "{problem}");
             assert!(hint.contains("restart Nova there"), "{hint}");
         }
         let (problem, hint) = unreachable(
