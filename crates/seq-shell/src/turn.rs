@@ -1825,7 +1825,7 @@ async fn start_checked_turn(
                             thread_id,
                             &run_id,
                             &agent,
-                            context_handoff::Unsent::NoStart,
+                            context_handoff::Unsent::NoStart(&error),
                         );
                     }
                     let (failure, notice) = finalize_open_failure(

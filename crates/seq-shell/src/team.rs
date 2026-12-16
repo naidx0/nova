@@ -322,9 +322,9 @@ impl gc::MemberRunner for SessionRunner<'_> {
             .lock()
             .unwrap()
             .take_if(|o| o.own.member == t.id);
-        let no_start = |o: &Option<crate::context_handoff::OwnRun>| {
+        let no_start = |o: &Option<crate::context_handoff::OwnRun>, why: &str| {
             if let Some(o) = o {
-                o.unsent(crate::context_handoff::Unsent::NoStart);
+                o.unsent(crate::context_handoff::Unsent::NoStart(why));
             }
         };
         let own = self
@@ -336,21 +336,21 @@ impl gc::MemberRunner for SessionRunner<'_> {
             .map(|x| x.1);
         let (agent, hub) = (t.agent.as_str(), &self.api.hub);
         let Some(lv) = self.live.clone() else {
-            no_start(&own_turn);
             let line = "the run engine has not started. Restart the app, then send again.";
+            no_start(&own_turn, line);
             return Err(gc::TurnError::Spawn(line.into()));
         };
         let found = lv.detected().into_iter().find(|d| d.kind == agent);
         let Some(program) = found.map(|d| d.path) else {
-            no_start(&own_turn);
             let missing = format!("{agent} is not installed or not signed in on this computer. Install it or sign in, then send again.");
             let line = crate::turn::not_connected(agent).unwrap_or(missing);
+            no_start(&own_turn, &line);
             return Err(gc::TurnError::Spawn(line));
         };
         if !seq_providers::chat_runnable(agent) {
-            no_start(&own_turn);
             let product = sequence_core::brand::PRODUCT;
             let line = format!("{product} cannot run {agent} in a chat yet.");
+            no_start(&own_turn, &line);
             return Err(gc::TurnError::Spawn(line));
         }
         let run_id = own_turn.as_ref().map_or_else(
@@ -365,7 +365,7 @@ impl gc::MemberRunner for SessionRunner<'_> {
             agent,
         );
         if let Some(why) = barred {
-            no_start(&own_turn);
+            no_start(&own_turn, &why);
             return Err(gc::TurnError::Spawn(why));
         }
         hub.set_run_mode(&run_id, member_mode(hub, t));
@@ -391,7 +391,7 @@ impl gc::MemberRunner for SessionRunner<'_> {
             .await;
         match opened {
             Err(why) => {
-                no_start(&own_turn);
+                no_start(&own_turn, &why);
                 Err(gc::TurnError::Spawn(crate::turn::start_failure(
                     agent, &why,
                 )))

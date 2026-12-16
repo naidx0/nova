@@ -358,8 +358,8 @@ pub fn too_small(agent: &str) -> String {
 pub enum Unsent<'a> {
     /// The person stopped the turn first.
     Stopped,
-    /// The agent's CLI could not start.
-    NoStart,
+    /// The agent's CLI could not start, and the error its open gave.
+    NoStart(&'a str),
     /// Failover started the turn on, or moved it to, this agent before the handed prompt went out.
     Moved(&'a str),
     /// Rebuilt once the session was open, it no longer fit.
@@ -373,7 +373,13 @@ pub fn unsent(store: &Mutex<Store>, thread_id: i64, run: &str, agent: &str, why:
             "The turn was stopped before it reached {}.",
             agent_label(agent)
         ),
-        Unsent::NoStart => format!("{} could not start.", agent_label(agent)),
+        // One line: the plain sentence a start failure gets in the chat, then what the agent itself said.
+        Unsent::NoStart(error) => crate::turn::start_failure(agent, error)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
         Unsent::Moved(to) => format!(
             "The turn moved to {} before it reached {}.",
             agent_label(to),
@@ -475,6 +481,42 @@ impl Session for Handing {
 #[cfg(test)]
 mod tests {
     use super::Preview;
+
+    /// "Handoff to Grok default medium failed: Grok Build could not start." said nothing of why: the open's own error
+    /// (what the agent printed as it exited) never reached the handoff's record. It does now, on one line.
+    #[test]
+    fn a_handoff_that_could_not_start_says_why() {
+        use sequence_core::context_handoff::{Plan, Side, State};
+        let store = sequence_core::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
+        let t = store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let plan = Plan {
+            from: vec![],
+            to: Side::default(),
+            since: 0,
+        };
+        store
+            .lock()
+            .unwrap()
+            .record_context_handoff(t, &plan, "r1", None)
+            .unwrap();
+        let error =
+            "protocol: the agent (grok) exited before it started: error: unknown model 'default'";
+        super::unsent(&store, t, "r1", "grok", super::Unsent::NoStart(error));
+        let r = store.lock().unwrap().context_handoffs(t).unwrap();
+        let r = r.into_iter().rfind(|r| r.run == "r1").unwrap();
+        assert_eq!(r.state, State::Failed);
+        let reason = r.reason.unwrap();
+        assert!(reason.starts_with("Grok Build "), "{reason}");
+        assert!(
+            reason.ends_with("error: unknown model 'default'"),
+            "{reason}"
+        );
+        assert!(!reason.contains('\n'), "{reason}");
+    }
 
     /// The previews docs/CORE-API.md "Context handoff" shows parse as [`Preview`] and write back the same bytes.
     #[test]
