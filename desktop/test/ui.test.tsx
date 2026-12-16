@@ -1713,3 +1713,26 @@ test("a copy of another computer's thread opens its file links in this computer'
   assert.equal(app.rootOf(undefined, rows), undefined);
   assert.match(source, /root=\{current \? rootOf\(current, rows\) : scope\.project\}/);
 });
+
+test("a command a side thread runs can be stopped from its panel: every transcript gets a Stop for its turn", () => {
+  const T0 = 1_700_000_000_000;
+  const turn = [
+    { id: 1, role: "user", kind: "text", body: "run the tests", created_at: T0 },
+    { id: 2, role: "assistant", kind: "step", run_id: 1, created_at: T0 + 1000,
+      body: JSON.stringify({ type: "step", kind: "term", label: "Ran", target: "npm test", status: "running", id: "c1" }) },
+  ];
+  const draw = (stopTurn?: () => void) => renderToStaticMarkup(
+    <app.Transcript messages={turn} live="" working changes={[]} artifacts={[]} open={() => {}} stopTurn={stopTurn} />,
+  );
+  const live = draw(() => {});
+  assert.match(live, /<div class="waitingOn" role="status">/);
+  assert.match(live, />Stop<\/button>/);
+  // With nothing to stop it, the line offers no Stop that would do nothing.
+  const bare = draw();
+  assert.match(bare, /<div class="waitingOn" role="status">/);
+  assert.doesNotMatch(bare, />Stop<\/button>/);
+  // Every transcript the window draws, the thread's and a side thread's in the Workbench panel, passes one.
+  const transcripts = source.split("<Transcript\n").slice(1).map((s) => s.slice(0, s.indexOf("/>")));
+  assert.ok(transcripts.length >= 2, "the thread's and the side thread's");
+  for (const t of transcripts) assert.match(t, /\n\s*stopTurn=\{/, t.split("\n").slice(0, 3).join(" "));
+});

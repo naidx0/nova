@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
-import { BackgroundWork, Steps, WaitingLine, WaitingOn, runningCommand, type Background } from "../src/message";
+import { Steps, WaitingLine, WaitingOn, runningCommand, type Background } from "../src/message";
+import { BackgroundWork, escapeCloses } from "../src/background_work";
 
 const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
 const rule = (selector: string) => {
@@ -99,13 +100,28 @@ test("Details opens Background work with the whole command and its output, and S
   assert.deepEqual(stopped, ["command:c1"]);
   // Escape, the backdrop and the close button each shut it; a press inside the panel does not.
   const panel = find(dialog, (p) => p.role === "dialog");
-  panel.props.onKeyDown({ key: "Escape", stopPropagation() {} });
-  panel.props.onKeyDown({ key: "Enter", stopPropagation() {} });
+  // Escape is heard on the window before anything under the dialog, wherever focus is, and goes no further.
+  const key = escapeCloses(close);
+  const heard: string[] = [];
+  const press = (k: string) => ({ key: k, preventDefault: () => heard.push(k + " default"), stopImmediatePropagation: () => heard.push(k + " stopped") });
+  key(press("Escape") as any);
+  key(press("Enter") as any);
+  assert.deepEqual(heard, ["Escape default", "Escape stopped"]);
+  const lazy = readFileSync(new URL("../src/background_work.tsx", import.meta.url), "utf8");
+  assert.match(lazy, /window\.addEventListener\("keydown", key, true\)/, "in the capture phase");
   const mask = dialog;
   mask.props.onMouseDown({ target: mask, currentTarget: mask });
   mask.props.onMouseDown({ target: panel, currentTarget: mask });
   find(dialog, (p) => p["aria-label"] === "Close").props.onClick();
   assert.equal(closed, 3);
+
+  // Nothing to stop it with: no Stop at all, on the line or in Details.
+  assert.doesNotMatch(renderToStaticMarkup(BackgroundWork({ work: [work], now: T0, close })), />Stop</);
+  assert.doesNotMatch(renderToStaticMarkup(<WaitingLine work={[work]} now={T0} details={() => {}} />), />Stop</);
+  // Details is its own chunk, loaded the first time it opens.
+  const message = readFileSync(new URL("../src/message.tsx", import.meta.url), "utf8");
+  assert.match(message, /const Details = lazy\(\(\) => import\("\.\/background_work"\)\);/);
+  assert.doesNotMatch(message, /^import [^;]*"\.\/background_work"/m);
 
   assert.match(rule(".backgroundWork .bgDetail"), /background: var\(--s1\);/);
   assert.match(rule(".backgroundWork .bgDetail"), /overflow: auto;/);

@@ -23,7 +23,6 @@ import {
   Sliders,
   SquarePen,
   Terminal,
-  X,
 } from "./icons";
 export const shortCount = (n: number) =>
   new Intl.NumberFormat("en-US", {
@@ -841,14 +840,17 @@ export function runningCommand(turn: Data[]): Background | undefined {
     output: event.detail || undefined, since: (first ?? row).created_at,
   };
 }
-const elapsed = (since: number, now: number) => duration(Math.max(0, Math.floor((now - since) / 1000)));
+// Details loads the first time it opens: the launch chunk never carries it.
+const Details = lazy(() => import("./background_work"));
+export const elapsed = (since: number, now: number) => duration(Math.max(0, Math.floor((now - since) / 1000)));
 // The line a turn shows while it waits on work it handed off, with the working ring and shimmering words: what it
 // waits on, the newest one, how long, and a way to the details or to stop it.
 export function WaitingLine({ work, now, details, stop }: {
   work: Background[];
   now: number;
   details: () => void;
-  stop: () => void;
+  // Left out when nothing can stop it: no Stop that does nothing.
+  stop?: () => void;
 }) {
   const newest = work.at(-1)!;
   const command = newest.kind === "command";
@@ -862,61 +864,7 @@ export function WaitingLine({ work, now, details, stop }: {
       <span className={command ? "what truncate cmd" : "what truncate"} title={newest.detail || newest.title}>{newest.title}</span>
       {Number.isFinite(since) && <span className="clock">{elapsed(since, now)}</span>}
       <button type="button" aria-haspopup="dialog" onClick={details}>Details</button>
-      <button type="button" onClick={stop}>Stop</button>
-    </div>
-  );
-}
-// Details: each piece of work the turn waits on, what it runs in full, and a way to stop it or, for a side thread, to
-// go to it. Escape, the backdrop and the close button shut it.
-export function BackgroundWork({ work, now, close, stop, open }: {
-  work: Background[];
-  now: number;
-  close: () => void;
-  stop: (w: Background) => void;
-  open?: (w: Background) => void;
-}) {
-  return (
-    <div className="mask" onMouseDown={(e) => {
-      if (e.target === e.currentTarget) close();
-    }}>
-      <div className="dialog backgroundWork enter" role="dialog" aria-modal="true" aria-label="Background work" tabIndex={-1}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape") return;
-          e.stopPropagation();
-          close();
-        }}>
-        <div className="bgHead">
-          <h2>Background work</h2>
-          <button type="button" className="close" title="Close" aria-label="Close" autoFocus onClick={close}>
-            <X />
-          </button>
-        </div>
-        {work.map((w) => {
-          const text = w.kind === "command"
-            ? [w.detail, w.output].filter(Boolean).join("\n\n")
-            : [w.detail, w.model && "Model  " + w.model].filter(Boolean).join("\n\n");
-          return (
-            <section key={w.id} className="bgItem">
-              <div className="bgLine">
-                {w.kind === "command" ? <Terminal /> : <MessageSquare />}
-                <span className="bgTitle truncate" title={w.title}>{w.title}</span>
-                <span className="bgState">{w.kind === "command" ? "Running" : "Waiting"}</span>
-                {w.since !== undefined && <span className="clock">{elapsed(w.since, now)}</span>}
-              </div>
-              {text && <pre className="bgDetail">{text}</pre>}
-              <div className="bgActions">
-                {w.kind === "thread" && open && <button type="button" className="sq" onClick={() => open(w)}>Open</button>}
-                {text && (
-                  <button type="button" className="sq" onClick={() => void navigator.clipboard?.writeText(text).catch(() => {})}>
-                    Copy
-                  </button>
-                )}
-                <button type="button" className="sq" onClick={() => stop(w)}>Stop</button>
-              </div>
-            </section>
-          );
-        })}
-      </div>
+      {stop && <button type="button" onClick={stop}>Stop</button>}
     </div>
   );
 }
@@ -936,23 +884,30 @@ export function WaitingOn({ agents = [], command, details, stop, stopThread }: {
   agents?: Data[];
   command?: Background;
   details: (id: string) => void;
-  stop: () => void;
+  stop?: () => void;
   stopThread?: (id: string) => void;
 }) {
   const work = command ? [command] : agents.map(sideWork);
   const [shown, show] = useState(false);
   const now = useNow(!!work.length);
+  // Work that ends closes its Details, so new work never opens on a stale one.
+  useEffect(() => {
+    if (!work.length) show(false);
+  }, [work.length]);
   if (!work.length) return null;
+  const stopOne = command ? stop : stopThread ?? stop;
   return (
     <>
       <WaitingLine work={work} now={now} details={() => show(true)} stop={stop} />
       {shown && createPortal(
-        <BackgroundWork work={work} now={now} close={() => show(false)}
-          stop={(w) => (w.kind === "thread" && stopThread ? stopThread(w.id) : stop())}
-          open={(w) => {
-            show(false);
-            details(w.id);
-          }} />,
+        <Suspense fallback={null}>
+          <Details work={work} now={now} close={() => show(false)}
+            stop={stopOne && ((w) => (w.kind === "thread" && stopThread ? stopThread(w.id) : stop?.()))}
+            open={(w) => {
+              show(false);
+              details(w.id);
+            }} />
+        </Suspense>,
         document.body,
       )}
     </>

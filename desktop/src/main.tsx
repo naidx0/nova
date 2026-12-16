@@ -1097,7 +1097,7 @@ export function Transcript({
                 active={active && !reply.length}
                 waiting={waiting.length || command ? (
                   <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
-                    stop={() => (command ? stopTurn : stopAgents)?.()} stopThread={stopAgent} />
+                    stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
                 ) : undefined}
                 seconds={Math.max(
                   0,
@@ -2298,6 +2298,7 @@ function App() {
                     changes={[]}
                     artifacts={sideData.data?.artifacts || []}
                     open={open}
+                    stopTurn={() => void call("stopChild", { thread, id: child.id }).then(refresh, (e) => report(reason(e)))}
                   />
                   {sideQuestions.map((q) => (
                     <Approval key={q.item.id} question={q} refresh={refresh} />
