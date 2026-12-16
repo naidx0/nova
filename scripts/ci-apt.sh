@@ -45,6 +45,12 @@ fetch() {
 }
 
 sudo rm -f /var/lib/man-db/auto-update
+# The runner image lists packages.microsoft.com, which sometimes answers 403 and fails the lists although Nova installs
+# nothing from it. Every source file naming it goes; Ubuntu's own stay, so a failing Ubuntu mirror still fails the step.
+SOURCES=${CI_APT_SOURCES:-/etc/apt/sources.list.d}
+for f in "$SOURCES"/*.list "$SOURCES"/*.sources; do
+  [ -f "$f" ] && grep -q "packages\.microsoft\.com" "$f" && sudo rm -f "$f"
+done
 # shellcheck disable=SC2086
 fetch "reading the package lists" 60 update -q $NET
 # shellcheck disable=SC2086

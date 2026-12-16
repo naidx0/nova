@@ -21,13 +21,23 @@ const skip = process.platform === "win32" ? "a CI script for Ubuntu runners" : !
 
 /** `act`: per apt verb (update, download, install), what each try does in order: "ok", "fail" (exit 100), "slow" (runs
  *  past the limit), "stubborn" (runs past it and ignores TERM). Tries beyond the list are "ok". */
-function run(act = {}, args = ["libdbus-1-dev", "pkg-config"]) {
+function run(act = {}, args = ["libdbus-1-dev", "pkg-config"], sources = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-apt-"));
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
+  // The apt source files this run starts with, by name and content: never the machine's own.
+  const SOURCES = path.join(dir, "sources.list.d");
+  fs.mkdirSync(SOURCES);
+  for (const [name, body] of Object.entries(sources)) fs.writeFileSync(path.join(SOURCES, name), body);
   const fake = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   fake("sudo", 'echo "sudo $1" >> "$LOG"; exec "$@"');
-  fake("rm", 'case "$*" in *man-db*) echo "rm $*" >> "$LOG";; *) exec /bin/rm "$@";; esac');
+  fake("rm", [
+    'case "$*" in',
+    '  *man-db*) echo "rm $*" >> "$LOG";;',
+    '  *sources.list.d*) echo "rm $(basename "$2")" >> "$LOG"; exec /bin/rm "$@";;',
+    '  *) exec /bin/rm "$@";;',
+    "esac",
+  ].join("\n"));
   // util-linux's setsid on Linux; a Mac has none, so the same system call through perl.
   if (!REAL_SETSID) fake("setsid", 'exec perl -MPOSIX -e \'POSIX::setsid(); exec @ARGV or die "setsid: $!"\' -- "$@"');
   // timeout [-k <grace>] <limit> cmd...: logged as given, then the real one with 1 s for the limit (and the grace, if any).
@@ -49,13 +59,14 @@ function run(act = {}, args = ["libdbus-1-dev", "pkg-config"]) {
     "exit 0",
   ].join("\n"));
   const LOG = path.join(dir, "log");
-  const env = { PATH: `${bin}:/usr/bin:/bin`, LOG, DIR: dir };
+  const env = { PATH: `${bin}:/usr/bin:/bin`, LOG, DIR: dir, CI_APT_SOURCES: SOURCES };
   for (const [verb, tries] of Object.entries(act)) env[`ACT_${verb}`] = tries.join(",");
   const t0 = Date.now();
   const r = spawnSync("/bin/sh", [SCRIPT, ...args], { encoding: "utf8", env, windowsHide: true, timeout: 60000 });
   const log = fs.existsSync(LOG) ? fs.readFileSync(LOG, "utf8").trim().split("\n") : [];
+  const left = fs.readdirSync(SOURCES).sort();
   fs.rmSync(dir, { recursive: true, force: true });
-  return { status: r.status, log, stderr: r.stderr, ms: Date.now() - t0 };
+  return { status: r.status, log, stderr: r.stderr, ms: Date.now() - t0, left };
 }
 const NET = "-o Acquire::Retries=3 -o Acquire::http::Timeout=30";
 const count = (r, re) => r.log.filter((l) => re.test(l)).length;
@@ -69,6 +80,32 @@ test("one try each: as root, every apt call under a limit with a kill after the 
     "sudo timeout", "timeout -k 10 180", `apt-get install -y -q --no-install-recommends --download-only ${NET} libdbus-1-dev pkg-config`,
     "sudo timeout", "timeout -k 10 150", "apt-get install -y -q --no-install-recommends --no-download -o DPkg::Lock::Timeout=60 libdbus-1-dev pkg-config",
   ]);
+});
+
+// The runner image's packages.microsoft.com sources in both formats (a one-line .list, a deb822 .sources), found by content, not by file name.
+const MICROSOFT = {
+  "microsoft-prod.list": "deb [arch=amd64,arm64,armhf] https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+  "azure-cli.sources": "Types: deb\nURIs: https://packages.microsoft.com/repos/azure-cli/\nSuites: resolute\nComponents: main\n",
+};
+const UBUNTU = { "ubuntu.sources": "Types: deb\nURIs: http://azure.archive.ubuntu.com/ubuntu/\nSuites: resolute\nComponents: main\n" };
+
+test("packages.microsoft.com's sources go before the lists are read, and Ubuntu's stay", { skip }, () => {
+  const r = run({}, undefined, { ...MICROSOFT, ...UBUNTU });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.left, ["ubuntu.sources"]);
+  const update = r.log.findIndex((l) => l.startsWith("apt-get update"));
+  assert.deepEqual(r.log.slice(0, update).filter((l) => /^rm \S+\.(list|sources)$/.test(l)).sort(), ["rm azure-cli.sources", "rm microsoft-prod.list"]);
+  const ubuntu = run({}, undefined, UBUNTU);
+  assert.deepEqual(ubuntu.left, ["ubuntu.sources"]);
+  assert.ok(!ubuntu.log.some((l) => /^rm \S+\.(list|sources)$/.test(l)), "no other source is touched");
+});
+
+test("with packages.microsoft.com gone, Ubuntu's lists failing twice still fails the step", { skip }, () => {
+  const r = run({ update: ["fail", "fail"] }, undefined, { ...MICROSOFT, ...UBUNTU });
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.left, ["ubuntu.sources"]);
+  assert.equal(count(r, /--download-only/), 0, "no download after the lists failed");
+  assert.match(r.stderr, /apt: reading the package lists did not finish: try 1 failed \(exit 100\), try 2 failed \(exit 100\); the package mirror is slow or down: re-run the job\n$/);
 });
 
 test("a download that ignores TERM is killed after the grace and the second try runs, keeping what the first fetched", { skip }, () => {
