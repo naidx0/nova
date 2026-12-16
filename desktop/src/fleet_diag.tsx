@@ -17,16 +17,18 @@ export async function testConnection(key: string): Promise<ConnectPing> {
 }
 
 export function PingReport({ report }: { report: ConnectPing }) {
-  return <div className="connectStats" role="status">
-    <span>Connection <b className={report.reachable ? "green" : "red"}>
-      {report.reachable ? "Reachable" : "Unreachable"}</b></span>
-    <span>Path <b>{report.transport === "mailbox" ? "No live link" : rungName(report.transport)}</b></span>
-    {report.rtt_ms != null && <span>Round trip <b>{report.rtt_ms} ms</b></span>}
-    {report.reachable && <span>Agent CLIs <b>{report.providers.length
-      ? report.providers.map(label).join(", ") : "None"}</b></span>}
-    {report.problem && <p className="red">{report.problem}</p>}
+  return <>
+    <div className="connectStats" role="status">
+      <span className={report.reachable ? "machineState green" : "machineState red"}>
+        {report.reachable ? "Reachable" : "Unreachable"}</span>
+      <span>Path <b>{report.transport === "mailbox" ? "No live link" : rungName(report.transport)}</b></span>
+      {report.rtt_ms != null && <span>Round trip <b>{report.rtt_ms} ms</b></span>}
+      {report.reachable && <span>Agent CLIs <b>{report.providers.length
+        ? report.providers.map(label).join(", ") : "None"}</b></span>}
+    </div>
+    {report.problem && <p><span className="red">{report.problem}</span></p>}
     {report.hint && <p>{report.hint}</p>}
-  </div>;
+  </>;
 }
 
 export function TestConnection({ machine }: { machine: string }) {
