@@ -57,6 +57,38 @@ const RUNNER: &str = "crates/core/src/runner.rs";
 // Reap: an agent run lives in a job object that dies with the engine.
 const RUNNER_FACTS: &[&str] = &["wrap.wrap(JobObject);"];
 const ELECTRON: &str = "desktop/main.cjs";
+const TEACH_PRELOAD: &str = "desktop/teach_preload.ts";
+const TEACH_REGISTRATION: &str = r#"if (teachView) teachPreload = sandbox.registerPreloadScript({
+  type: "frame",
+  filePath: join(__dirname, "dist", "teach_preload.cjs"),
+});"#;
+
+fn only_recorder_preload(src: &str) -> bool {
+    let registration = compact(TEACH_REGISTRATION);
+    let code = compact(src);
+    code.matches(&registration).count() == 1
+        && !code
+            .replacen(&registration, "", 1)
+            .to_ascii_lowercase()
+            .contains("preload")
+}
+
+fn recorder_has_only_trace_ipc(src: &str) -> bool {
+    let code = compact(src);
+    let channels = [
+        "ipcRenderer.send(\"teach.step\",",
+        "ipcRenderer.send(\"teach.ready\")",
+        "ipcRenderer.send(\"teach.stopped\",",
+        "ipcRenderer.on(\"teach.state\",",
+        "ipcRenderer.on(\"teach.navigate\",",
+        "ipcRenderer.on(\"teach.stop\",",
+    ];
+    code.matches("ipcRenderer.").count() == channels.len()
+        && channels.iter().all(|site| code.matches(*site).count() == 1)
+        && code.contains("import{ipcRenderer}from\"electron\"")
+        && !code.contains("contextBridge")
+}
+
 const ELECTRON_FACTS: &[&str] = &[
     // A fresh credential per launch, on the bridge's stdin, never on its command line.
     "const credential = randomBytes(32).toString(\"hex\");",
@@ -82,6 +114,7 @@ const ELECTRON_FACTS: &[&str] = &[
     // The preview: its own session, no shell preload, nothing but web, blob and data URLs.
     "next({ cancel: !safe });",
     "webPreferences: { ...isolated, session: sandbox },",
+    "if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);",
 ];
 
 /// The select! takes an event before a reply: `biased;`, then the events arm, then the reply arm.
@@ -156,14 +189,15 @@ fn the_bridge_session_model_matches_the_code() {
             path.display()
         );
     }
-    // The preview pane gets no preload, and its filter lets no socket or file through.
+    // The preview gets the sandboxed recorder for Browser views. It cannot reach the shell's RPC.
     let electron = read(ELECTRON);
     let preview = &electron[electron.find("async function preview(").unwrap()..];
     let preview = &preview[..preview.find("\nfunction handle(").unwrap()];
     assert!(
-        !preview.contains("preload"),
-        "{ELECTRON}: a preview pane with a preload"
+        only_recorder_preload(preview),
+        "{ELECTRON}: the preview accepts only the scoped Teach preload"
     );
+    assert!(recorder_has_only_trace_ipc(&read(TEACH_PRELOAD)));
     for scheme in ["ws", "wss", "file"] {
         assert!(
             !preview.contains(&format!("{scheme}:")),
@@ -174,6 +208,22 @@ fn the_bridge_session_model_matches_the_code() {
 
 #[test]
 fn each_planted_drift_is_caught() {
+    assert!(only_recorder_preload(TEACH_REGISTRATION));
+    assert!(!only_recorder_preload(&format!(
+        "{TEACH_REGISTRATION} preload: 'shell';"
+    )));
+    assert!(!only_recorder_preload(
+        &TEACH_REGISTRATION.replace("\"frame\"", "\"service-worker\"")
+    ));
+    let recorder = read(TEACH_PRELOAD);
+    assert!(recorder_has_only_trace_ipc(&recorder));
+    assert!(!recorder_has_only_trace_ipc(&format!(
+        "{recorder}\nipcRenderer.invoke('rpc');"
+    )));
+    assert!(!recorder_has_only_trace_ipc(&format!(
+        "{recorder}\ncontextBridge.exposeInMainWorld('host', {{}});"
+    )));
+
     let bridge = read(BRIDGE);
     for (from, to) in [
         ("Ipv4Addr::LOCALHOST", "Ipv4Addr::UNSPECIFIED"),

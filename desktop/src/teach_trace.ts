@@ -118,11 +118,11 @@ export function synthesizeSkillMarkdown({ name, description, steps, counterexamp
   const examples = safe.filter((step) => step.kind === "counterexample");
   return [
     "---", "name: " + JSON.stringify(name), "description: " + JSON.stringify(oneLine(redactText(description))), "---",
-    "", "# " + name, "", "## Steps", "",
+    "", '# ' + name, "", '## Steps', "",
     ...actions.map((step, i) => (i + 1) + ". " + stepInstruction(step)),
-    "", "## Verification", "",
+    "", '## Verification', "",
     ...(checks.length ? checks.map((step) => "- " + stepInstruction(step)) : ["- Confirm the final page matches the intended outcome."]),
-    ...(examples.length ? ["", "## Do NOT / Counterexample", "", ...examples.flatMap((step) => [
+    ...(examples.length ? ["", '## Do NOT / Counterexample', "", ...examples.flatMap((step) => [
       "- Actual: " + literal(step.actual),
       "- Expected: " + literal(step.expected),
     ])] : []),
@@ -132,6 +132,6 @@ export function synthesizeSkillMarkdown({ name, description, steps, counterexamp
 
 export function projectRuleFromSkill(markdown: string): string {
   const [, , description, , , title, ...body] = markdown.split("\n");
-  return [title.replace(/^# /, "## Browser flow: "), "", "### When to use", "", literal(JSON.parse(description.slice("description: ".length))),
-    ...body.map((line) => line.replace(/^## /, "### "))].join("\n");
+  return [title.replace(/^# /, '## Browser flow: '), "", '### When to use', "", literal(JSON.parse(description.slice("description: ".length))),
+    ...body.map((line) => line.replace(/^## /, '### '))].join("\n");
 }

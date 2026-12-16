@@ -39,18 +39,18 @@ test("secrets are removed from trace data and synthesized text", () => {
   }
 });
 
-test("skill frontmatter, ordered actions, verification and counterexample use the Nova format", () => {
+test("frontmatter, ordered actions and verification preserve a correction", () => {
   const steps: TeachStep[] = [
     { kind: "navigate", url: "https://example.test/orders" },
     { kind: "click", target: "button", label: "Open order" },
     { kind: "assert_text", text: "Order accepted" },
-    { kind: "counterexample", actual: "Opened billing", expected: "Open orders" },
+    { kind: "counterexample", actual: "Opened inventory", expected: "Open orders" },
   ];
   const text = synthesizeSkillMarkdown({ name: "check-order", description: "Use for orders: open the overview.", steps });
   assert.match(text, /^---\nname: "check-order"\ndescription: "Use for orders: open the overview\."\n---\n/);
   assert.match(text, /1\. Navigate[^\n]*\n2\. Click[^\n]*Open order/);
   assert.match(text, /## Verification\n\n- Confirm.*Order accepted/);
-  assert.match(text, /## Do NOT \/ Counterexample\n\n- Actual:.*Opened billing.*\n- Expected:.*Open orders/);
+  assert.match(text, /## Do NOT \/ Counterexample\n\n- Actual:.*Opened inventory.*\n- Expected:.*Open orders/);
   assert.match(projectRuleFromSkill(text), /^## Browser flow: check-order\n[\s\S]*Use for orders[\s\S]*### Verification/);
   assert.match(synthesizeSkillMarkdown({ name: "true", description: "A string", steps: [] }), /name: "true"/);
 });

@@ -66,8 +66,10 @@ export async function verifyTeach({ app, page, project, home, snap }) {
       return await answer;
     }
     const evaluate = async (expression) => (await command("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+    // product-copy: begin
     assert.deepEqual(await evaluate("[typeof window.nova, typeof window.require, typeof window.process]"),
       ["undefined", "undefined", "undefined"], "the recorder exposes no privileged page API");
+    // product-copy: end
     const type = async (selector, text) => {
       await evaluate("document.querySelector(" + JSON.stringify(selector) + ").focus()");
       await command("Input.insertText", { text });
@@ -98,14 +100,14 @@ export async function verifyTeach({ app, page, project, home, snap }) {
     await panel.getByLabel("Expected page text").fill("Order accepted");
     await button("Add to trace").click();
     await button("Counterexample").click();
-    await panel.getByLabel("What went wrong").fill("Opened billing");
+    await panel.getByLabel("What went wrong").fill("Opened inventory");
     await panel.getByLabel("What should happen instead").fill("Open orders");
     await button("Add to trace").click();
     await panel.getByLabel("Skill name").fill("check-order");
     await panel.getByLabel("When to use it").fill("Use when checking an order.");
     await panel.getByText("Preview SKILL.md", { exact: true }).click();
     const markdown = await panel.locator("pre").textContent();
-    assert.match(markdown, /Orders homepage[\s\S]+## Verification[\s\S]+Order accepted[\s\S]+## Do NOT \/ Counterexample[\s\S]+Opened billing[\s\S]+Open orders/);
+    assert.match(markdown, /Orders homepage[\s\S]+## Verification[\s\S]+Order accepted[\s\S]+## Do NOT \/ Counterexample[\s\S]+Opened inventory[\s\S]+Open orders/);
     await button("Save skill").click();
     const status = panel.getByRole("status");
     await status.waitFor();
