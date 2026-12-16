@@ -607,18 +607,18 @@ test("with no account server, Sign in opens its setup with one plain line, never
   assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "setting" }), false);
   assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "env" }), false);
   const asked = renderToStaticMarkup(<pages.ServerSetup server={{ url: null, from: null }} open needed
-    toggle={() => {}} save={async () => {}} />);
+    toggle={() => {}} saved={async () => {}} fail={() => {}} />);
   assert.match(asked, /<details class="connectServer" open="">/);
   assert.match(asked, /role="status"[^>]*>[^<]*Connect signs in through your account server\. Add its address to continue\.</);
   assert.match(asked, /<input[^>]*type="url"[^>]*required=""[^>]*name="server"/);
   assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first/);
   const quiet = renderToStaticMarkup(<pages.ServerSetup server={{ url: "https://id.internal:8443", from: "setting" }}
-    open={false} needed={false} toggle={() => {}} save={async () => {}} />);
+    open={false} needed={false} toggle={() => {}} saved={async () => {}} fail={() => {}} />);
   assert.match(quiet, /<details class="connectServer"><summary>Account server \/ https:\/\/id\.internal:8443<\/summary>/);
   assert.doesNotMatch(quiet, /role="status"/);
   // From the environment it is shown, never edited here.
   const env = renderToStaticMarkup(<pages.ServerSetup server={{ url: "https://id.internal:8443", from: "env" }}
-    open needed={false} toggle={() => {}} save={async () => {}} />);
+    open needed={false} toggle={() => {}} saved={async () => {}} fail={() => {}} />);
   assert.doesNotMatch(env, /<form/);
 });
 
