@@ -469,10 +469,13 @@ test("first Pilot message without a project runs in a safe workspace with the fu
 
 test("a Pilot's explicit folder takes priority over the active project", async (t) => {
   const { call, project, env } = await session(t);
+  const other = mkdtempSync(join(tmpdir(), "seq-other-"));
+  t.after(() => rmSync(other, { recursive: true, force: true }));
   const draft = { name: "Finch", agent: "claude" };
   const { id } = await call("pilot", { draft, project });
   const thread = String((await call("dm", { id })).thread_id);
-  await call("message", { thread, pilot: id, text: "Review the project", project: env.HOME });
+  // Use a separate non-protected folder as the active project: DM message now rejects env.HOME (which holds app settings).
+  await call("message", { thread, pilot: id, text: "Review the project", project: other });
   await waitForPilotReply(call, thread);
   const { cwd } = JSON.parse(readFileSync(env.FAKE_SPAWN_LOG, "utf8").split("\n")[0]);
   assert.equal(realpathSync(cwd), realpathSync(project));
