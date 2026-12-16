@@ -692,7 +692,14 @@ pub fn admit(
     let (b, t) = bound(store, secrets)?;
     let k = KeyId::from_hex(key).ok_or("Invalid machine key")?;
     check_code(&k, code)?;
-    let me = stored_identity(keys)?.ok_or("Missing machine key")?;
+    let me = match stored_identity(keys) {
+        Ok(Some(me)) => me,
+        Ok(None) => return Err("Missing machine key".into()),
+        Err(why) => {
+            invalidate(peers);
+            return Err(why);
+        }
+    };
     let current = status(store, secrets, keys, http, peers)?;
     if !current.bound {
         return Err("Admit from an active computer".into());
@@ -753,7 +760,14 @@ pub fn revoke(
     key: &str,
 ) -> R<AccountStatus> {
     let (b, t) = bound(store, secrets)?;
-    let me = stored_identity(keys)?.ok_or("Missing machine key")?;
+    let me = match stored_identity(keys) {
+        Ok(Some(me)) => me,
+        Ok(None) => return Err("Missing machine key".into()),
+        Err(why) => {
+            invalidate(peers);
+            return Err(why);
+        }
+    };
     let current = status(store, secrets, keys, http, peers)?;
     let person = current
         .person

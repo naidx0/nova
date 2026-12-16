@@ -2342,7 +2342,7 @@ function App() {
                       <small className="truncate">{me.detail}</small>
                     </span>
                   </div>
-                  {!me.signedIn && (
+                  {!me.signedIn && !link.error && (
                     <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect"
                       onClick={() => {
                         link.ask("github");

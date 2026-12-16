@@ -5399,8 +5399,9 @@ export function SignIn({ failed = false }: { failed?: boolean }) {
   useEffect(() => {
     if (link?.asked !== "github" || challenge) return;
     link.ask(undefined);
+    if (failed) return;
     void submit({ provider: "github" });
-  }, [link?.asked]);
+  }, [failed, link?.asked]);
   async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server.data)) {
     if (busy) return;
     if (start && !ready) {
