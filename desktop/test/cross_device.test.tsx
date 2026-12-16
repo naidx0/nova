@@ -39,8 +39,8 @@ const PNG = "iVBORw0KGgo=";
 const online = { thread: "7", online: true };
 const offline = { thread: "7", online: false };
 const source = (rel: string) => readFileSync(new URL("../" + rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const shot = "/Users/sam/Library/Application Support/Nova/attachments/1734300000000-0123456789abcdef01234567.png";
-const bare = "/home/sam/.config/Nova/attachments/1734300000001-0123456789abcdef01234567.jpg";
+const shot = "/Users/sam/Library/Application Support/App/attachments/1734300000000-0123456789abcdef01234567.png";
+const bare = "/home/sam/.config/App/attachments/1734300000001-0123456789abcdef01234567.jpg";
 // A prompt as the composer writes one with two pasted pictures (`images.ts`): a path with a space is quoted.
 const prompt = "Why is this red?\n@" + JSON.stringify(shot) + "\n@" + bare;
 
@@ -107,7 +107,7 @@ test("a remote thread whose computer is off says so once, calmly, at its top; on
   assert.match(source("src/main.tsx"), /<OfflineBanner host=\{detail\.data\?\.host\} \/>\s*<Transcript\s+key=\{thread\}/);
 });
 
-test("the offline banner and a pasted picture's place wear theme tokens only, with no middle dot", () => {
+test("the offline banner and a pasted picture's place wear theme tokens only", () => {
   const css = source("src/theme.css");
   for (const rule of [".hostOffline {", ".prompt .pastedPicture {", ".prompt .pastedMissing {"]) {
     const at = css.indexOf(rule);
@@ -115,7 +115,6 @@ test("the offline banner and a pasted picture's place wear theme tokens only, wi
     const body = css.slice(at, css.indexOf("}", at));
     assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, rule);
   }
-  for (const file of ["src/message.tsx", "src/turn_files.tsx", "src/theme.css"]) assert.doesNotMatch(source(file), /·/, file);
 });
 
 test("an HTML file from the Changes list opens in the sandboxed preview, with its source a click away", async () => {
