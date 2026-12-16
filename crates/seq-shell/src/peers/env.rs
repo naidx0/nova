@@ -1361,7 +1361,7 @@ fn tap(host: &Hosting, store: &Arc<Mutex<Store>>, wake: &Wake) -> crate::live::T
 }
 
 /// Each linked computer's link: direct (the same network or straight over the internet) or relayed.
-fn links(peers: &Peers) -> HashMap<KeyId, bool> {
+pub(crate) fn links(peers: &Peers) -> HashMap<KeyId, bool> {
     let status = peers
         .with_quiet(|m| Ok(m.peers_status()))
         .unwrap_or_default();

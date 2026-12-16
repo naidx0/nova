@@ -913,7 +913,7 @@ export function Workbench({
         const page = blockPage(panel.markdown);
         return (
           <div className="scroll artifactPage">
-            {page ? <BlockView page={page} project={scope.project} /> : <Message user={false} text={panel.markdown || ""} />}
+            {page ? <BlockView page={page} project={scope.project} thread={panel.thread} /> : <Message user={false} text={panel.markdown || ""} />}
           </div>
         );
       })()}

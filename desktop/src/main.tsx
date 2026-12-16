@@ -126,6 +126,7 @@ import {
   loadMarkdown,
   Follow,
   ProjectFiles,
+  Host,
   notify,
   toastTime,
   Toasts,
@@ -1053,14 +1054,11 @@ function Transcript({
                   key={a.id}
                   artifact={a}
                   label={chipLabel(a, turnChips)}
-                  onOpen={async () => {
-                    const content = await call("artifact", { id: a.id });
-                    open(
-                      a.kind === "html" || a.language === "html" || artifactGlyph(a) === ImageGlyph || a.path.endsWith(".html")
-                        ? { tool: "Browser", name: a.title || a.path, html: content, source: content }
-                        : { tool: "Preview", name: a.title || a.path, markdown: content, source: content },
-                    );
-                  }}
+                  // Read where the thread runs, this computer or the one that runs it. The opener comes with the
+                  // Markdown renderer, loaded after the first paint.
+                  onOpen={() =>
+                    void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
+                  }
                 />
               ))}
               <Suspense fallback={null}>
@@ -2203,6 +2201,8 @@ function App() {
     <ConnectContext.Provider value={link}>
     <Follow.Provider value={followLink}>
     <ProjectFiles.Provider value={projectFiles}>
+    {/* A thread another computer runs: its pictures come from there. */}
+    <Host.Provider value={detail.data?.host}>
     <div
       className="shell"
       onPointerDown={(e) => {
@@ -3172,6 +3172,7 @@ function App() {
         </div>
       )}
     </div>
+    </Host.Provider>
     </ProjectFiles.Provider>
     </Follow.Provider>
     </ConnectContext.Provider>
