@@ -257,3 +257,14 @@ test("the configure step names the account, says whether the CLI is ready, and c
   const checking = renderToStaticMarkup(<pages.ProviderSetup {...props} provider={providers[2]} probe={undefined} busy="Checking provider" />);
   assert.match(checking, /Checking Kiro/);
 });
+
+// Hiding a sibling model hands the picker a copy of the provider (visibleProviders), so the picker tells its current row
+// by id: compared by object, the thread's own model lost its check mark as soon as any other model was hidden.
+test("the picker's current model stays marked when a sibling model is hidden", () => {
+  const claude = { id: "claude", name: "Claude Code", plan: "", models: [model("a", "A"), model("b", "B")] } as any;
+  const [shown] = api.visibleProviders([claude], ["claude/b"], "claude", "a");
+  assert.notEqual(shown, claude, "the picker gets a copy");
+  assert.ok(api.samePick(claude, claude.models[0], shown, shown.models[0]), "the thread's model is still current");
+  assert.ok(!api.samePick(claude, claude.models[0], shown, model("b", "B")), "control: another model is not");
+  assert.ok(!api.samePick(claude, claude.models[0], { id: "codex" }, claude.models[0]), "control: nor another provider");
+});

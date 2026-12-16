@@ -68,6 +68,9 @@ export function providerModels(models: Model[]) {
   const row = (m: Model) => ({ id: m.id, label: names.get(m.id) || m.name });
   return { current: models.filter((m) => !old.has(m.id)).map(row), older: models.filter((m) => old.has(m.id)).map(row) };
 }
+// Whether a picker row is the thread's model: by id, since a provider with a hidden model is a copy (visibleProviders).
+export const samePick = (provider: { id: string } | undefined, model: { id: string } | undefined, p: { id: string }, m: { id: string }) =>
+  provider?.id === p.id && model?.id === m.id;
 // The providers the model picker lists: every one the person has not hidden, and the one the thread runs on. A model
 // is hidden as "<provider>/<model>" (Settings > Providers), except the one the thread runs on.
 export function visibleProviders<P extends { id: string; models?: Model[] }>(
