@@ -91,7 +91,7 @@ export function addDevice(url) {
     document.getElementById("incomplete").hidden = true;
     document.getElementById("copy").onclick = async (e) => {
       try {
-        await navigator.clipboard.writeText(location.href);
+        await navigator.clipboard.writeText(location.origin + "/add#" + token);
         e.target.textContent = "Copied";
       } catch {}
     };

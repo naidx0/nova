@@ -896,8 +896,6 @@ const JOINED: &str = "account_joined";
 /// read the notice that says so ([`Machine::acknowledge_by_account`]).
 pub(crate) const ACCOUNT_START: &str = "account_start";
 
-/// Whether this computer's launch started it linking by the account and the person has not read that notice yet. One
-/// kept that does not read is set aside and the notice is said once more, until the person reads it.
 /// Where a computer keeps the Nova Connect host its linked computers' lines name ([`connect_found`]).
 pub(crate) const CONNECT_FOUND: &str = "account_connect_found";
 
@@ -908,6 +906,8 @@ pub fn connect_found(m: &mut Machine) -> Option<String> {
     kept::<Option<String>>(m, CONNECT_FOUND).ok().flatten()
 }
 
+/// Whether this computer's launch started it linking by the account and the person has not read that notice yet. One
+/// kept that does not read is set aside and the notice is said once more, until the person reads it.
 pub fn account_start_unread(m: &mut Machine) -> bool {
     if m.db.get::<bool>(ACCOUNT_START).is_err() && kept::<bool>(m, ACCOUNT_START).is_ok() {
         let _ = m.save(ACCOUNT_START, &true);

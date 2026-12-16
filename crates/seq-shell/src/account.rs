@@ -203,13 +203,18 @@ pub fn public_host(url: &str) -> Option<String> {
         return None;
     }
     let h = u.host_str()?;
-    let name = h
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
-    if !name || h.len() > 253 || h == "localhost" || h.ends_with(".localhost") {
+    // The same names the app's sequence://connect rule takes (desktop/room_links.cjs): DNS labels of 1 to 63 letters,
+    // digits and hyphens, never starting or ending with one.
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    if h.len() > 253 || !h.split('.').all(label) || h == "localhost" || h.ends_with(".localhost") {
         return None;
     }
-    if h.parse::<std::net::Ipv4Addr>().is_ok() {
+    if h.parse::<std::net::Ipv4Addr>().is_ok() || u.port() == Some(0) {
         return None;
     }
     Some(match u.port() {
@@ -1290,6 +1295,8 @@ pub(crate) mod tests {
     /// after it: never a loopback or IP address another computer cannot reach, a user, a path, a query or a fragment.
     #[test]
     fn only_a_public_https_host_is_told_to_the_other_computers() {
+        let long_ok = format!("https://{}.example.com", "a".repeat(63));
+        let long_label = format!("https://{}.example.com", "a".repeat(64));
         for (url, host) in [
             (
                 "https://nova-connect.home.workers.dev",
@@ -1301,6 +1308,8 @@ pub(crate) mod tests {
             ),
             (" https://id.example.com:8443 ", "id.example.com:8443"),
             ("https://id.example.com:443", "id.example.com"),
+            ("https://a1-b2.example.com", "a1-b2.example.com"),
+            (long_ok.as_str(), &long_ok[8..]),
         ] {
             assert_eq!(public_host(url).as_deref(), Some(host), "{url}");
         }
@@ -1319,6 +1328,14 @@ pub(crate) mod tests {
             "https://a\"b.example.com",
             "",
             "id.example.com",
+            // What the app's own sequence://connect rule refuses (desktop/room_links.cjs): DNS labels of 1 to 63
+            // characters that neither start nor end with a hyphen, and a real port.
+            "https://-a.example.com",
+            "https://a-.example.com",
+            "https://a..example.com",
+            "https://id.example.com.",
+            long_label.as_str(),
+            "https://id.example.com:0",
         ] {
             assert_eq!(public_host(url), None, "{url}");
         }

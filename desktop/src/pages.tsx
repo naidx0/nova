@@ -1,4 +1,4 @@
-import { adoptConnect, Admit, ConnectContext, inviteLink, linkUse, type ConnectServer } from "./connect";
+import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
@@ -5604,6 +5604,8 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
     {error && <span className="red" role="status">{error}</span>}
     {!challenge && !found && server && <ServerSetup server={server} open={setup}
       toggle={showSetup} fail={fail} saved={async (url) => {
+        // A server saved by hand replaces the one a held invite was for.
+        link?.hold(undefined);
         reload();
         await link?.refreshStatus();
         fail("");
@@ -5672,7 +5674,7 @@ function ConnectPanel({ machines, active }: {
     {offer && typeof use === "object" && <NotUsed host={offer.host} why={use.refused}
       dismiss={() => link.offer(undefined)} />}
     {link.status?.signed_in && !link.status.bound && link.status.machine?.state === "Pending" &&
-      <Suspense fallback={null}><JoinDevice invite={link.invite && inviteLink(link.invite)}
+      <Suspense fallback={null}><JoinDevice invite={inviteFor(link.invite, server.data)}
         took={() => link.hold(undefined)} /></Suspense>}
     {active && <div className="flex">
       <Segments name="Connection" options={["All", "Online", "Offline"]} value={filter} onChange={select} />

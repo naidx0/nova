@@ -96,6 +96,10 @@ test("with an invite in the fragment, Open in Nova hands it to the app and Copy 
   assert.equal(els.incomplete.hidden, true, "the incomplete note goes");
   assert.deepEqual(copied, [link], "the link as pasted into Join in the app");
   assert.equal(els.copy.textContent, "Copied");
+  // A query a messaging app adds to the link is not copied: Join reads `<server>/add#<invite>`.
+  const tagged = await run(html, `https://connect-7.example.workers.dev/add?utm_source=chat#${INVITE}`);
+  assert.deepEqual(tagged.copied, [link]);
+  assert.equal(tagged.els.open.href, `sequence://connect/connect-7.example.workers.dev#${INVITE}`);
   // A local `wrangler dev` keeps its port, and copies its own http address.
   const local = await run(await (await worker.fetch(new Request("http://localhost:8787/add"), {})).text(),
     `http://localhost:8787/add#${INVITE}`);

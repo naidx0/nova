@@ -127,6 +127,10 @@ export function linkUse(link: ConnectLink, status: ConnectStatus | undefined, fa
 export const inviteLink = ({ host, fragment = "" }: ConnectLink) =>
   (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ? "http://" : "https://") + host + "/add#" + fragment;
 
+/** The link JoinDevice sends for a held invite: only while the account server in effect is the invite's own host. */
+export const inviteFor = (invite: ConnectLink | undefined, server?: ConnectServer) =>
+  invite && hostOf(server?.url) === invite.host ? inviteLink(invite) : undefined;
+
 // Yes to sequence://connect/<host>: main.cjs checks the host's /health answers as Nova Connect and gives back the address
 // (https, or http only for this computer), and only then is it saved. A failed check saves nothing.
 export async function adoptConnect(host: string, check = window.nova.connectCheck) {

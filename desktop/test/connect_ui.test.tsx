@@ -267,6 +267,22 @@ test("signed in and waiting on that very server, a connect link asks to join wit
   assert.match(html, /<input[^>]*name="link"[^>]*value=""/);
 });
 
+test("a held invite is sent only to its own server, once, and nothing keeps it once it is let go", async () => {
+  assert.equal(fleet.inviteFor(offer, onHost), `https://${HOST}/add#${INVITE}`);
+  assert.equal(fleet.inviteFor(offer, { url: "https://other.example.test", from: "setting" }), undefined,
+    "a server saved since is not the one the invite is for");
+  assert.equal(fleet.inviteFor(offer, undefined), undefined, "the address in effect is read first");
+  assert.equal(fleet.inviteFor(undefined, onHost), undefined);
+  const add = await import("../src/add_device");
+  const sent: { current?: string } = {};
+  const link = fleet.inviteLink(offer);
+  assert.equal(add.toSend(sent, link), link);
+  assert.equal(add.toSend(sent, link), undefined, "sent once");
+  assert.equal(add.toSend(sent, undefined), undefined);
+  assert.equal(sent.current, undefined, "let go: nothing keeps the invite");
+  assert.equal(add.toSend(sent, link), link, "the same link opened again is sent again");
+});
+
 test("signed in and already in the account, a connect link is never adopted or joined, and a held invite goes", () => {
   assert.match((fleet.linkUse(offer, active, false, onHost) as any).refused, /already signed in here/);
   assert.equal(fleet.inviteFate(active), "drop");

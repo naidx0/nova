@@ -205,6 +205,14 @@ export default function AddDevice({ close, changed }: {
     restart={() => restart((n) => n + 1)} />;
 }
 
+/** The held invite JoinDevice sends now: each one once while it is held, and nothing kept once it is let go, so the
+ *  same link opened again later is sent again. */
+export function toSend(sent: { current?: string }, invite?: string) {
+  if (!invite) return void (sent.current = undefined);
+  if (sent.current === invite) return;
+  return (sent.current = invite);
+}
+
 // On a computer that waits to be admitted: the link from Add a device on another computer of the account. An `invite`
 // a connect link carried is sent at once, never shown, and `took` lets it go: it is sent once, whatever comes back.
 export function JoinDevice({ invite, took }: { invite?: string; took?: () => void }) {
@@ -228,10 +236,10 @@ export function JoinDevice({ invite, took }: { invite?: string; took?: () => voi
     }
   }
   useEffect(() => {
-    if (!invite || sent.current === invite) return;
-    sent.current = invite;
+    const value = toSend(sent, invite);
+    if (!value) return;
     took?.();
-    void send(invite);
+    void send(value);
   }, [invite]);
   return (
     <form className="connectAdmit" onSubmit={(e) => {
