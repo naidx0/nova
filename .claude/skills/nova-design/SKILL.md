@@ -30,13 +30,11 @@ Every UI change in Nova (`docs/design/v2/**`, `desktop/src/**`) MUST obey these 
   - **Server / Command icons in Overview & Running:** Monochrome only (`globe` for `localhost`/servers, `code`/`terminal-window` for long-running commands). Zero color pills around them.
 - **Composite WCAG AA Floor:** Every visible text element MUST pass `>= 4.5:1` (normal) and `>= 3.0:1` (large/UI) against its actual composited surface in BOTH dark and light themes.
 
-## 3. Finite Spinner Whitelist & GPU Frame Budget
-- **Strict Non-Overlapping Semantics:**
-  - `ring` = active agent or thread running (uniform across sidebar rows and subagent lists; NEVER mix `braille` beside `ring` in the same list).
-  - `braille` = terminal stdout / CLI command output ONLY.
-  - `wave` = thinking; `dots` = searching.
-  - `arc` = brief busy control only, optically centered on its box.
-- **Banned:** Standard circular loading spinners and `bars`.
+## 3. Finite Live Glyphs & GPU Frame Budget
+- **Four live glyphs, one meaning each** (`desktop/src/icons.tsx`: 14 px dot-matrix reels stepped by a composited transform in `motion.ts`):
+  - `Ring` = working or running (uniform across sidebar rows, subagent lists, jobs and the waiting line).
+  - `Wave` = thinking; `Dots` = searching; `Ping` = waiting on another thread.
+- **Banned:** standard circular loading spinners, `bars`, and any loop a JavaScript timer drives. The shimmer is pure CSS (`.shimmer`).
 - **Active-Only & Frame Budget:** Nothing waiting on a human ever animates. Shimmers and spinners run ONLY while work is actively executing, with **at most 3 animated spinners moving at once** to protect GPU frame budget.
 
 ## 4. Motion Laws (Apple HIG + Kowalski + Freiberg)
@@ -50,13 +48,19 @@ Every UI change in Nova (`docs/design/v2/**`, `desktop/src/**`) MUST obey these 
 - **Tokens:** durations and curves come from `theme.css` (`--t-press` 60 ms to `--t-drawer` 420 ms; `--ease`, `--easeout`, `--glide`, `--spring`, `--soft`, `--linear`), never a raw value.
 
 ## 5. Layout, Geometry & Typography
-- **Spacing Before Lines (Rams / Tufte):** Separate with whitespace first (`16–28 px` between sections, `4–8 px` inside related groups, strict `4 px` grid). Overview sits natively on the canvas ground with ZERO vertical/horizontal divider lines.
+- **Spacing Before Lines (Rams / Tufte):** Separate with whitespace first (`16–28 px` between sections, `4–8 px` inside related groups, strict `4 px` grid). Overview sections are translucent 4 px flat cards 12 px apart, with ZERO divider lines between them.
 - **Concentricity (Apple HIG):** `R_inner = max(4px, R_outer - padding)`.
-- **Typography (Bringhurst + Refactoring UI):** `Geist` (400/500/600, plus 450 where Round 18 sets it: idle row titles and quiet step lines; zero Thin/Light/Black) for UI, through `var(--sans)` and the `--f11` to `--f14` sizes (never the system face); `Geist Mono` strictly for code/diffs/paths/commands; `tabular-nums` on every live or columnar number; 4–6 sizes per view; composer wrap 800 px per the contract.
+- **Typography (Bringhurst + Refactoring UI):** `Geist` (400 body, 450 idle row titles and quiet step lines, 500 controls and actions, 550 titles, 600 display numbers; zero Thin/Light/Bold/Black; tracking tightens as type grows, per BRAND.md) for UI, through `var(--sans)` and the `--f11` to `--f14` sizes (never the system face); `Geist Mono` strictly for code/diffs/paths/commands; `tabular-nums` on every live or columnar number; 4–6 sizes per view; composer wrap 800 px per the contract.
 - **Cognitive Limits (Hick + Fitts + Raskin):**
   - Sidebar shelves capped to 3 (`Pinned`, `Active`, `Settled`) with clear inter-row breathing room. Idle row titles sit in `--t2`; active/running titles sit in `--t1` with a top shimmer and zero running background wash.
   - `>4` subagents collapse to one clickable summary line (`5 of 7 agents` flush right) where clicking any agent opens its live detail view.
-  - **Composer has NO permission control.** Model and effort share ONE unified trigger opening a picker with Claude's geometric square left-to-right effort slider (with ASCII accent at Ultracode/max), zero `Ctrl K` tips, and zero provider logos.
-  - **People vs. Pilots:** People use dithered/ASCII avatars (never letter initials); Pilots are geometric bot silhouettes with eyes (`100x100` SVG, zero dither): the ten shapes in `desktop/src/bots.json` and three colours (`.color0` to `.color2`), drawn by `Bot` in `desktop/src/roster.tsx`.
+  - **Composer has NO permission control.** The permission mode sits beside effort's bolt inside the model picker, never as a pill on the composer. Model and effort share ONE unified trigger opening the picker: effort is a 28 px pill track with a 34 px knob and one rose-to-violet-to-indigo fade (`--effort-start` to `--effort-end`), zero `Ctrl K` tips, and zero provider logos.
+  - **People vs. Pilots:** People use dithered/ASCII avatars (never letter initials); Pilots are geometric bot silhouettes with eyes (`100x100` SVG, zero dither): the ten shapes in `desktop/src/bots.json` and ten colours (`.color0` to `.color9`), drawn by `Bot` in `desktop/src/roster.tsx`.
   - **Tools & Splits:** Tools opens a clean launcher (never auto-loading an arbitrary tab); splits snap by dragging with silent ghost snap zones (zero always-on preset buttons).
-  - **Sheets, Menus & Setup Flows:** Settings opens as a `940 x 660` centered popover sheet; every menu/dropdown MUST layer above its parent sheet (`.menu` z-index 70 > sheet z-index 55, verified by hit-testing). Multi-step setup flows (Add Provider, Create Pilot) use Typeform one-question-per-screen flows. Usage displays thick charts and numbers with zero explanatory prose.
+  - **Sheets, Menus & Setup Flows:** Settings opens as a centered sheet of at most `980 x 680` (`.sheet`); every menu/dropdown MUST layer above its parent sheet (`.menu` z-index 70 > sheet z-index 55, verified by hit-testing). Multi-step setup flows (Add Provider, Create Pilot) use Typeform one-question-per-screen flows. Usage displays thick charts and numbers with zero explanatory prose.
+
+## 6. Surfaces, Blueprints & Proof (BRAND.md is the checked source)
+- **Six surfaces, never mixed** (`docs/brand/v2/BRAND.md`, Surface and corner grammar): flat card (opaque `--s1`, 4 px, no border, no shadow, no blur), list group (`.group`, 12 px, `--card18`, hairline rows; Settings and the Control Plane only), washed action (`button.sq`, 2 px, borderless 9% ink wash, Geist 500 at -0.02em; `.solid` is the one primary), glass sheet (thin `--pop` fill, 40 px blur, hairline edge, 4 px, no nested boxes), floating panel (menus, dialogs, Settings), pill (composers, effort track).
+- **New standalone actions are `button.sq` / `button.sq.solid`**, never a new `button.primary` pill.
+- **Blueprint rows are tests.** Every table in BRAND.md headed `Selector | theme.css sets` is checked against `theme.css` by `node --test scripts/brand-v2.test.mjs`, as are raw colours in `desktop/src` TypeScript (zero allowed) and light/dark parity of every colour token. When you add a part another screen should copy, add its row.
+- **Proof standard:** a UI fix ships before and after screenshots (same screen, same window size, light and dark); a change to how a flow feels ships a short before and after video; a performance or other quantitative change ships a before and after metrics chart with the numbers under it. Look at every shot before attaching it.
