@@ -732,11 +732,25 @@ pub fn dispatch(
             json!(api.connector_set(s("id")?, s("provider")?, Some(p["enabled"] == true))?)
         }
         "remove" => json!(api.connector_remove(s("id")?)?),
+        "plugin_catalog" => json!(api.plugin_catalog()),
         "review" | "install" => {
-            let dir = s("path")?;
-            if !std::path::Path::new(&dir).is_absolute() || !std::path::Path::new(&dir).is_dir() {
-                return Err("Pick a local folder".into());
-            }
+            // A catalog entry by its id, which `plugin_preview` resolves to the entry's source; else a local folder.
+            let dir = match p["catalog"].as_str() {
+                Some(id) => {
+                    if !seq_shell::catalog::CATALOG.iter().any(|c| c.id == id) {
+                        return Err(format!("\"{id}\" is not in the plugin catalog."));
+                    }
+                    id.to_string()
+                }
+                None => {
+                    let dir = s("path")?;
+                    let path = std::path::Path::new(&dir);
+                    if !path.is_absolute() || !path.is_dir() {
+                        return Err("Pick a local folder".into());
+                    }
+                    dir
+                }
+            };
             if method == "review" {
                 json!(api.plugin_preview(dir)?)
             } else {

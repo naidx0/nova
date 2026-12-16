@@ -1,0 +1,56 @@
+/* The Plugins page (plugins.tsx): a plugin's Enabled or Disabled word, the agents it is on for, and its last check.
+   Tokens only, so light and dark follow theme.css; items are spaced by gaps, never a separator glyph. */
+.pluginRow > span > span {
+  display: grid;
+  gap: 4px;
+}
+.pluginTags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pluginTags em,
+.pluginTags li,
+.pluginTools li {
+  border-radius: var(--r-sm);
+  padding: 2px 6px;
+  font: 500 var(--f11) / 1.4 var(--mono);
+  font-style: normal;
+  color: var(--t2);
+  background: var(--s1);
+}
+.pluginTags em[data-on="true"] {
+  color: var(--ok);
+  background: var(--okw);
+}
+.pluginTags ul,
+.pluginTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pluginRow p[role="status"].ok {
+  color: var(--ok);
+}
+/* In the row it is about, not the app's bottom toast. */
+.pluginRow p[role="alert"],
+p.pluginAlert[role="alert"] {
+  position: static;
+  transform: none;
+  z-index: auto;
+  display: block;
+  margin: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  box-shadow: none;
+  background: var(--badw);
+  color: var(--del-text);
+  font-size: var(--f12);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

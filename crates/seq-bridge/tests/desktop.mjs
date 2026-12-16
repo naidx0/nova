@@ -260,6 +260,11 @@ test(
       "asks",
     ])
       assert.ok(Array.isArray(await call(method)));
+    // The shipped catalog lists by id; review and install take only an id it has, before any clone runs.
+    assert.ok((await call("plugin_catalog")).every((e) => e.id && e.name && e.url));
+    await assert.rejects(call("review", { catalog: "not-shipped" }), /is not in the plugin catalog/);
+    await assert.rejects(call("install", { catalog: "not-shipped" }), /is not in the plugin catalog/);
+    await assert.rejects(call("review", { path: "relative" }), /Pick a local folder/);
     assert.equal(typeof (await call("models")).providers[0].id, "string");
     assert.ok(Array.isArray((await call("memory")).notes));
     assert.ok(Array.isArray(await call("audit")));
