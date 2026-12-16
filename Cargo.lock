@@ -5163,6 +5163,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "getrandom 0.4.3",
+ "hmac",
  "icu_properties",
  "image",
  "iroh",
@@ -5202,6 +5203,7 @@ dependencies = [
  "windows 0.62.2",
  "xcap",
  "yrs",
+ "zeroize",
 ]
 
 [[package]]

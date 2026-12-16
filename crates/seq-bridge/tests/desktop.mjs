@@ -677,7 +677,14 @@ test("the Connect contract is typed and dispatched", async (t) => {
   await assert.rejects(call("connect.handoff", {key:"invalid", thread:"1"}), /key|computer|sign in/i);
   await assert.rejects(call("connect.update", {key:"invalid", version:"0.3.3"}), /key|computer|sign in/i);
   await assert.rejects(call("connect.ping", { key: "invalid" }), /key|computer|sign in/i);
-  for (const name of ["status", "signin_start", "signin_poll", "machines", "admit", "revoke", "port_forward", "handoff", "update", "ping"]) {
+  // Add a device: only a computer already in the account shows an invite, Allow needs one open, and the new computer
+  // takes only an Add a device link. Cancel with nothing open is still an answer.
+  await assert.rejects(call("connect.invite_start"), /already in your account/);
+  await assert.rejects(call("connect.invite_allow", { key: "ab".repeat(32) }), /Start Add a device/);
+  await assert.rejects(call("connect.invite_join", { link: "https://connect.example/join" }), /not an Add a device link/);
+  assert.equal(await call("connect.invite_cancel"), null);
+  for (const name of ["status", "signin_start", "signin_poll", "machines", "admit", "revoke", "port_forward", "handoff", "update", "ping",
+    "invite_start", "invite_cancel", "invite_allow", "invite_join"]) {
     assert.ok(api.includes('"connect.' + name + '"'), name);
   }
 });

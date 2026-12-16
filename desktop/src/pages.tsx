@@ -102,6 +102,8 @@ import previewFrame from "./preview_frame.json";
 export { ThreadActions as default } from "./limit_card";
 // Its own chunk: only the Machines card needs it.
 const TestConnection = lazy(() => import("./fleet_diag").then((m) => ({ default: m.TestConnection })));
+const AddDevice = lazy(() => import("./add_device"));
+const JoinDevice = lazy(() => import("./add_device").then((m) => ({ default: m.JoinDevice })));
 function modelName(id: string) {
   return id
     .replace(/ \(default\)$/i, "")
@@ -5614,6 +5616,7 @@ function ConnectPanel({ machines, active }: {
   const server = useQuery<AccountServer>("account_url", {}, saved);
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
+  const [adding, add] = useState(false);
   const [cards, keep] = useState<Record<string, CapabilityCard | string>>({});
   const probe = (key: string) =>
     rpc("machine_capabilities", { device: key }).then(
@@ -5629,10 +5632,13 @@ function ConnectPanel({ machines, active }: {
       <b>Nova Connect</b><span className="muted">{link.status.person?.email}</span>
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
         ? "Access revoked" : "Waiting for admission"}</span>}
+      {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
     </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data}
       reload={() => savedServer((n) => n + 1)} /> : <p>Checking computers…</p>}
     {link.offered && link.status?.signed_in && <NotUsed host={link.offered.host}
       why="Nova Connect is already signed in here" dismiss={() => link.offer(undefined)} />}
+    {link.status?.signed_in && !link.status.bound && link.status.machine?.state === "Pending" &&
+      <Suspense fallback={null}><JoinDevice /></Suspense>}
     {active && <div className="flex">
       <Segments name="Connection" options={["All", "Online", "Offline"]} value={filter} onChange={select} />
     </div>}
@@ -5688,5 +5694,7 @@ function ConnectPanel({ machines, active }: {
     <Headless />
     {revoking && link.status?.bound && createPortal(<RevokeDialog machine={revoking} changed={link.changed}
       close={() => confirm(undefined)} />, document.body)}
+    {adding && createPortal(<Suspense fallback={null}><AddDevice close={() => add(false)} changed={link.changed} />
+    </Suspense>, document.body)}
   </div>;
 }

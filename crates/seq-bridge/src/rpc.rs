@@ -175,6 +175,12 @@ pub fn dispatch(
         }
         "connect.update" => crate::connect::dispatch(api, &connect, method, &p)?,
         "connect.ping" => crate::connect::ping(api.clone(), &p)?,
+        "connect.invite_start" | "connect.invite_cancel" => {
+            crate::connect::invite(api, &connect, method, &p)?
+        }
+        "connect.invite_allow" | "connect.invite_join" => {
+            crate::connect::invite(api, &connect, method, &p)?
+        }
         "home" => {
             let pending = api
                 .approvals_pending()

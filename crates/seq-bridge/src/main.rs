@@ -58,8 +58,8 @@ fn main() {
     }
 }
 /// The calls that unblock others: stopping a turn, answering a question, cancelling a sign-in, stopping an agent that
-/// inspects the preview. They have permits of their own, so slow calls holding every shared permit never keep a stop or
-/// a deny waiting.
+/// inspects the preview, closing Add a device. They have permits of their own, so slow calls holding every shared
+/// permit never keep a stop or a deny waiting.
 const CONTROL: &[&str] = &[
     "stop",
     "session.stop",
@@ -69,6 +69,7 @@ const CONTROL: &[&str] = &[
     "device_question_answer",
     "provider_code_cancel",
     "preview.share",
+    "connect.invite_cancel",
 ];
 /// The JSON-RPC error code of a call refused because the engine is full; nothing ran, so it may be sent again.
 const BUSY: i64 = -32001;
@@ -302,6 +303,10 @@ mod tests {
         );
         drop(control);
         assert!(a.admit(19, "answer").is_ok());
+        assert!(
+            a.admit(19, "connect.invite_cancel").is_ok(),
+            "closing Add a device drops its secret at once"
+        );
         slow.pop();
         assert!(a.admit(20, "send").is_ok());
     }
