@@ -3103,18 +3103,6 @@ kbd {
 .effortTrack[data-drag] .fill > i::after {
   transition: none;
 }
-/* Reduced motion: a landing is a cut, and the ripple stands still. */
-@media (prefers-reduced-motion: reduce) {
-  .effortTrack .knob,
-  .effortTrack .fill > i,
-  .effortTrack .fill > i::before,
-  .effortTrack .fill > i::after {
-    transition: none;
-  }
-  .effortTrack .fill > i::after {
-    animation: none;
-  }
-}
 .menu .effortTrack button {
   position: relative;
   width: var(--dot);

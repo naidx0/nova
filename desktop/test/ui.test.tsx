@@ -457,13 +457,11 @@ test("the effort slider glides on the compositor under one fade and an even, qui
   // Pressed, the knob keeps its size: a scale that switched on with no glide was a twitch on every press.
   assert.doesNotMatch(css, /\.effortTrack\[data-drag\][^{]*\{[^}]*scale\(/);
   assert.doesNotMatch(rule(".effortTrack .knob"), /scale\(/);
-  // With reduced motion the slider lands without a glide and its ripple stands still.
-  const reduce = css.match(/@media \(prefers-reduced-motion: reduce\) \{\n((?:  .*\n|\n)*?)\}/g)?.find((m) => m.includes(".effortTrack"));
-  assert.ok(reduce, "a reduced-motion block for the slider");
-  for (const selector of layers)
-    assert.match(reduce, new RegExp("\\n  " + selector.replace(/[.>:()]/g, (c) => "\\" + c) + "[,\\s]"), selector);
-  assert.match(reduce, /\n    transition: none;/);
-  assert.match(reduce, /\n  \.effortTrack \.fill > i::after \{\n    animation: none;/);
+  // With reduced motion the global prefers-reduced-motion rule cuts all transitions and animations (including the slider layers and ripple).
+  const reduce = css.match(/@media \(prefers-reduced-motion: reduce\) \{\n((?:  .*\n|\n)*?)\}/g)?.find((m) => m.includes("*, *::before, *::after"));
+  assert.ok(reduce, "global reduced-motion rule covers slider transitions and ripple");
+  assert.match(reduce, /transition: none !important;/);
+  assert.match(reduce, /animation: none !important;/);
   // Nothing slides past the track's ends: the knob is the round knob itself, one knob wide, and slides by the track's
   // own width (container units), so a stop that takes focus never scrolls the picker sideways under the pointer.
   assert.match(rule(".effortTrack"), /\n\s*container-type: inline-size;/);

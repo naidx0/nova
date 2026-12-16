@@ -319,7 +319,7 @@ Never recolour it with an accent, stretch it or add effects.
 | The shimmer in low power | `:root[data-motion="low"] .shimmer` | `animation-timing-function: steps(48)` |
 | Reduced motion | `*` | `animation: none !important`, `transition: none !important` |
 | The effort track | `.effortTrack` | `height: 28px`, `border-radius: var(--pill)`, `background: var(--s2)`, `touch-action: none` |
-| The effort fade | `.effortTrack .fill > i::before` | `background: linear-gradient(in oklch 90deg, var(--effort-start), var(--effort-mid) 60%, var(--effort-end))`, `will-change: transform`, `transition: transform var(--t-sheet) var(--settle)` |
+| The effort fade | `.effortTrack .fill > i::before` | `background: linear-gradient(in oklch 90deg, var(--effort-start), var(--effort-mid) 60%, var(--effort-end))`, `will-change: transform`, `transition: transform var(--t-sheet) var(--soft)` |
 | The knob | `.effortTrack .knob` | `will-change: transform`, `border-radius: 50%` |
 | The knob while dragged | `.effortTrack[data-drag] .knob` | `transition: none` |
 | A split's snap | `.split[data-snapping]:not([data-resizing]) > [data-panel]` | `transition: flex-grow var(--t-snap) var(--soft)` |
