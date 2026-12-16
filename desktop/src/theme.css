@@ -3626,46 +3626,79 @@ button.sq.ghost svg {
 .group > .line + .line {
   border-top: 1px solid var(--line);
 }
-/* Settings > Providers: every provider in a list on the left, the one open on the right. */
-.providers {
+/* Settings > Providers: a card per provider, two to a row; the open one's detail spans both columns under its row. */
+.providerGrid {
   display: grid;
-  grid-template-columns: 196px minmax(0, 1fr);
-  gap: 24px;
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
-.providerList {
-  position: sticky;
-  top: 0;
-  display: flex;
+.providerCard {
   flex-direction: column;
-  gap: 2px;
-}
-.providerTab {
-  min-height: 48px;
-  padding: 6px 10px;
-  gap: 10px;
-  border-radius: var(--r-row);
-  text-align: left;
-}
-.providerTab:hover {
-  background: var(--hov);
-}
-.providerTab[aria-pressed="true"] {
-  background: var(--sel);
+  align-items: stretch;
+  gap: 12px;
+  min-height: 160px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--card18);
   color: var(--t1);
+  text-align: left;
+  transition:
+    background-color var(--t-hover) var(--easeout),
+    border-color var(--t-hover) var(--easeout);
 }
-.providerTabName {
+.providerCard:not(:disabled):hover {
+  background: var(--hov);
+  border-color: var(--line2);
+}
+.providerCard[aria-expanded="true"],
+.providerCard[aria-expanded="true"]:not(:disabled):hover {
+  background: var(--sel);
+  border-color: var(--line2);
+}
+.providerCardHead,
+.providerCardFoot {
   display: flex;
-  flex: 1;
-  flex-direction: column;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
 }
-.providerTabName small {
+.providerCardHead b {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--f14);
+  font-weight: 550;
+}
+.providerCardBody {
   display: flex;
-  gap: 8px;
-  font-size: var(--f11);
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.providerCardBody small,
+.providerCardFoot {
+  display: flex;
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: var(--f12);
   font-weight: 400;
+  color: var(--quiet);
+}
+/* A badge is 24 px tall: rows with and without one line up across the grid. */
+.providerCardBody > .accountMeta,
+.providerCardFoot {
+  min-height: 24px;
+}
+.providerCardFoot {
+  margin-top: auto;
+}
+.providerChevron {
+  margin-left: auto;
   color: var(--t3);
+  transition: transform var(--t-hover) var(--easeout);
+}
+.providerCard[aria-expanded="true"] .providerChevron {
+  transform: rotate(180deg);
 }
 .providerDot {
   flex: none;
@@ -3682,21 +3715,24 @@ button.sq.ghost svg {
   background: var(--warn);
   box-shadow: none;
 }
-.providerDetail {
+.providerPanel {
+  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  padding: 8px 0 20px;
+  animation: enter var(--t-fold) var(--easeout);
 }
-.providerDetail > .line h2 {
+.providerPanel > .line h2 {
   font-size: 19px;
   font-weight: 550;
   letter-spacing: -0.025em;
 }
-.providerDetail > .line h3 {
+.providerPanel > .line h3 {
   margin: 16px 0 0;
 }
-.providerDetail > .line p {
+.providerPanel > .line p {
   font-size: var(--f12);
 }
 .accountMeta {
@@ -3705,7 +3741,8 @@ button.sq.ghost svg {
   align-items: center;
   gap: 2px 8px;
 }
-.providerDetail .modelName {
+.providerCard .modelName,
+.providerPanel .modelName {
   font: 400 var(--f12) / 1.5 var(--mono);
   color: var(--t1);
 }

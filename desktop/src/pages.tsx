@@ -4214,55 +4214,106 @@ export function providerState(accounts: Data[]) {
   return accounts.length ? "attention" : "none";
 }
 
-// One provider in the list on the left of Settings > Providers: its logo, its name, its accounts and whether one can
-// run now. Pressing it opens the provider on the right.
-function ProviderTab({
+/** Which provider pressing a card leaves open: the card pressed, or none when it was already the open one. */
+export const toggleProvider = (open: string, id: string) => (open === id ? "" : id);
+
+/** The Providers grid in order: every card, two to a row, with the open provider's detail right after its card's row,
+ * where `grid-column: 1 / -1` spans it across both columns. */
+export function providerGrid(ids: string[], open: string): (string | { panel: string })[] {
+  const at = ids.indexOf(open);
+  if (at < 0) return ids;
+  const end = Math.min(ids.length, at - (at % 2) + 2);
+  return [...ids.slice(0, end), { panel: open }, ...ids.slice(end)];
+}
+
+// One provider in the Settings > Providers grid: whether it can run now, its default account and plan, its default
+// model, and its CLI's version. Pressing it opens its detail under its row.
+export function ProviderCard({
   id,
   name,
+  provider,
   accounts,
   hidden,
   open,
-  choose,
+  toggle,
+  cli,
+  defaults,
 }: {
   id: string;
   name: string;
+  provider?: Provider;
   accounts: Data[];
   hidden: boolean;
   open: boolean;
-  choose: () => void;
+  toggle: () => void;
+  cli?: CliUpdate;
+  defaults?: Defaults;
 }) {
   const state = providerState(accounts);
+  const lead = accounts.find((a) => a.is_default) || accounts[0];
+  const title = lead && (lead.name || lead.identity || name);
+  const models = provider?.models || [];
+  const pick = defaults?.default?.provider === id ? defaults.default : undefined;
+  const current = pick ? modelOf(provider, pick.model) : undefined;
+  const levels = current?.efforts || [];
+  const level = pick?.effort && levels.includes(pick.effort) ? pick.effort : current?.recommended || levels[0];
   return (
-    <button type="button" className="providerTab" aria-pressed={open} onClick={choose}>
-      <ProviderLogo id={id} className="size-5" />
-      <span className="providerTabName">
+    <button
+      type="button"
+      className="providerCard"
+      aria-expanded={open}
+      aria-controls={open ? "provider-panel" : undefined}
+      data-provider={id}
+      onClick={toggle}
+    >
+      <span className="providerCardHead">
+        <ProviderLogo id={id} className="size-5" />
         <b className="truncate">{name}</b>
+        <i
+          className="providerDot"
+          data-state={state}
+          title={state === "ready" ? "Signed in" : state === "attention" ? "Needs sign-in" : "No account"}
+        />
+      </span>
+      <span className="providerCardBody">
+        <span className="accountMeta">
+          <span className="truncate">{title || "No account"}</span>
+          {lead?.plan && <Badge>{lead.plan}</Badge>}
+        </span>
         <small>
-          <span>
-            {accounts.length
-              ? accounts.length + (accounts.length === 1 ? " account" : " accounts")
-              : "No account"}
-          </span>
+          {lead?.identity && lead.identity !== title && <span className="truncate">{lead.identity}</span>}
+          {accounts.length > 1 && <span>{accounts.length + " accounts"}</span>}
           {hidden && <span>Hidden</span>}
         </small>
+        <small>
+          {pick ? (
+            <>
+              <span className="modelName truncate">{modelLabel(current) || pick.model}</span>
+              {level && <span>{effortName(levels, level)}</span>}
+            </>
+          ) : (
+            <span>{models.length === 1 ? "1 model" : models.length ? models.length + " models" : "No models"}</span>
+          )}
+        </small>
       </span>
-      <i
-        className="providerDot"
-        data-state={state}
-        title={state === "ready" ? "Signed in" : state === "attention" ? "Needs sign-in" : "No account"}
-      />
+      <span className="providerCardFoot">
+        {cli && <span>{cli.version ? "Version " + cli.version : "Version unknown"}</span>}
+        {cli?.available && <Badge>Update available</Badge>}
+        <ChevronDown className="providerChevron" />
+      </span>
     </button>
   );
 }
 
-// The provider open on the right of Settings > Providers: its CLI, its accounts on this computer (which one new chats
-// run on, each one's plan, and what can be done with it) and its models (which the picker lists, and the default).
+// The open provider's detail, across the grid under its card's row: its CLI, its accounts on this computer (which one new
+// chats run on, each one's plan, and what can be done with it) and its models (which the picker lists, and the default).
 function ProviderDetail({
   id,
   provider,
   accounts,
   hidden,
   hide,
+  close,
   busy,
   run,
   signIn,
@@ -4279,6 +4330,7 @@ function ProviderDetail({
   accounts: Data[];
   hidden?: string[];
   hide?: (hidden: string[]) => void;
+  close: () => void;
   busy: string;
   run: (label: string, action: () => Promise<void>) => void;
   signIn: (account_id: string) => void;
@@ -4302,18 +4354,23 @@ function ProviderDetail({
     hide?.(hidden?.includes(key) ? hidden.filter((h) => h !== key) : [...(hidden || []), key]);
   const pick = defaults?.default?.provider === id ? defaults.default : undefined;
   return (
-    <section className="providerDetail" aria-label={name}>
+    <section className="providerPanel" id="provider-panel" data-provider={id} aria-label={name}>
       <div className="line">
         <span>
           <ProviderLogo id={id} className="size-5" />
           <h2>{name}</h2>
         </span>
-        {hide && !!models.length && (
-          <span>
-            <span className="muted">In the model picker</span>
-            <Toggle name={"Show " + name + " in the model picker"} checked={shown} change={() => flip(id)} />
-          </span>
-        )}
+        <span>
+          {hide && !!models.length && (
+            <>
+              <span className="muted">In the model picker</span>
+              <Toggle name={"Show " + name + " in the model picker"} checked={shown} change={() => flip(id)} />
+            </>
+          )}
+          <button type="button" title="Close" aria-label={"Close " + name} onClick={close}>
+            <X />
+          </button>
+        </span>
       </div>
       {cli && (
         <section className="group">
@@ -4583,6 +4640,7 @@ export function CliUpdateRows({
 
 export function ProviderSettings({
   startAdding = false,
+  startOpen = "",
   providers,
   accounts,
   refresh,
@@ -4593,6 +4651,7 @@ export function ProviderSettings({
   providers: Provider[];
   accounts: Data[];
   startAdding?: boolean;
+  startOpen?: string;
   refresh: () => void;
   hidden?: string[];
   hide?: (hidden: string[]) => void;
@@ -4600,8 +4659,8 @@ export function ProviderSettings({
 }) {
   const [adding, add] = useState(startAdding);
   const [selected, pick] = useState("");
-  // The provider open on the right; the first in the list when it is none of them (or was just removed).
-  const [opened, openProvider] = useState("");
+  // The provider whose detail is open under its card; none at first, so every card reads at a glance.
+  const [opened, openProvider] = useState(startOpen);
   const [probe, checked] = useState<Data>();
   const [progress, update] = useState<Data>();
   const [busy, working] = useState("");
@@ -4714,7 +4773,7 @@ export function ProviderSettings({
     ...providers.filter((p) => p.models.length || saved.some((a) => a.provider === p.id)).map((p) => p.id),
     ...accounts.map((g) => g.provider as string).filter((id) => !providers.some((p) => p.id === id)),
   ];
-  const open = listed.includes(opened) ? opened : listed[0] || "";
+  const open = listed.includes(opened) ? opened : "";
   const accountsOf = (id: string): Data[] => accounts.find((g) => g.provider === id)?.accounts || [];
   const nameOf = (id: string) => providers.find((p) => p.id === id)?.name || label(id);
   function setDefault(provider: string, model: string, effort?: string) {
@@ -4759,7 +4818,7 @@ export function ProviderSettings({
         </button>
         {!adding && (
           <button
-            className="sq solid"
+            className="pill"
             disabled={!!busy}
             onClick={() => {
               add(true);
@@ -4924,48 +4983,53 @@ export function ProviderSettings({
       ) : !listed.length ? (
         <p>No providers yet. Add one to start.</p>
       ) : (
-          <div className="providers">
-            <nav className="providerList" aria-label="Providers">
-              {listed.map((id) => (
-                <ProviderTab
-                  key={id}
-                  id={id}
-                  name={nameOf(id)}
-                  accounts={accountsOf(id)}
-                  hidden={!!hidden?.includes(id)}
-                  open={id === open}
-                  choose={() => openProvider(id)}
-                />
-              ))}
-            </nav>
-            <ProviderDetail
-              key={open}
-              id={open}
-              provider={providers.find((p) => p.id === open)}
-              accounts={accountsOf(open)}
-              hidden={hidden}
-              hide={hide}
-              busy={busy}
-              run={run}
-              signIn={(account_id) => connect(open, account_id)}
-              addAccount={() => {
-                show("");
-                check(open);
-              }}
-              refresh={refresh}
-              cli={clis.data?.find((c) => c.name === open)}
-              updateCli={(title) => updateCli(open, title)}
-              autoUpdate={(on) =>
-                run("Saving", async () => {
-                  await rpc("cli_auto_update", { name: open, on });
-                  recheck((n) => n + 1);
-                })
-              }
-              defaults={defaults}
-              setDefault={(model, effort) => setDefault(open, model, effort)}
-            />
-          </div>
-        )}
+        <div className="providerGrid">
+          {providerGrid(listed, open).map((item) =>
+            typeof item === "string" ? (
+              <ProviderCard
+                key={item}
+                id={item}
+                name={nameOf(item)}
+                provider={providers.find((p) => p.id === item)}
+                accounts={accountsOf(item)}
+                hidden={!!hidden?.includes(item)}
+                open={item === open}
+                toggle={() => openProvider(toggleProvider(open, item))}
+                cli={clis.data?.find((c) => c.name === item)}
+                defaults={defaults}
+              />
+            ) : (
+              <ProviderDetail
+                key={"panel:" + open}
+                id={open}
+                provider={providers.find((p) => p.id === open)}
+                accounts={accountsOf(open)}
+                hidden={hidden}
+                hide={hide}
+                close={() => openProvider("")}
+                busy={busy}
+                run={run}
+                signIn={(account_id) => connect(open, account_id)}
+                addAccount={() => {
+                  show("");
+                  check(open);
+                }}
+                refresh={refresh}
+                cli={clis.data?.find((c) => c.name === open)}
+                updateCli={(title) => updateCli(open, title)}
+                autoUpdate={(on) =>
+                  run("Saving", async () => {
+                    await rpc("cli_auto_update", { name: open, on });
+                    recheck((n) => n + 1);
+                  })
+                }
+                defaults={defaults}
+                setDefault={(model, effort) => setDefault(open, model, effort)}
+              />
+            ),
+          )}
+        </div>
+      )}
     </>
   );
 }
