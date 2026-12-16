@@ -1,0 +1,96 @@
+// Nova on Windows never wears Electron's icon: the .ico holds every size Windows asks for, the packaged sequence.exe
+// carries it (Explorer, the Start menu, a pinned taskbar button and Alt+Tab read the executable's own icon), the
+// window and the taskbar group are Nova's, and the installer's shortcut points at Nova's icon.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import * as ResEdit from "resedit";
+import { brandExe } from "../exe-icon.mjs";
+
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");
+const ico = readFileSync(join(desktop, "icons", "nova.ico"));
+const SIZES = [16, 24, 32, 48, 64, 128, 256];
+
+/** Each image of an .ico: its directory entry's width and height (0 means 256) and its PNG's own IHDR size. */
+function icoImages(bytes: Buffer) {
+  assert.equal(bytes.readUInt16LE(0), 0, "reserved");
+  assert.equal(bytes.readUInt16LE(2), 1, "type 1 is an icon");
+  return Array.from({ length: bytes.readUInt16LE(4) }, (_, i) => {
+    const e = 6 + 16 * i;
+    const size = bytes.readUInt32LE(e + 8);
+    const at = bytes.readUInt32LE(e + 12);
+    const png = bytes.subarray(at, at + size);
+    assert.equal(png.length, size, "the image lies inside the file");
+    assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "a PNG image");
+    return { width: bytes[e] || 256, height: bytes[e + 1] || 256, png: [png.readUInt32BE(16), png.readUInt32BE(20)] };
+  });
+}
+
+/** The icon groups and the version strings an executable carries. */
+function resources(exe: Uint8Array) {
+  const res = ResEdit.NtExecutableResource.from(ResEdit.NtExecutable.from(exe, { ignoreCert: true }));
+  const groups = ResEdit.Resource.IconGroupEntry.fromEntries(res.entries);
+  const strings = ResEdit.Resource.VersionInfo.fromEntries(res.entries).flatMap((v) =>
+    v.getAllLanguagesForStringValues().map((l) => v.getStringValues(l)),
+  );
+  return { groups, strings };
+}
+
+test("nova.ico holds the Orbital Aperture at every size Windows draws, 16 to 256", () => {
+  const images = icoImages(ico);
+  assert.deepEqual(images.map((i) => i.width), SIZES);
+  for (const i of images) assert.deepEqual([i.height, ...i.png], [i.width, i.width, i.width], `${i.width} px is square`);
+});
+
+test("an executable stamped with nova.ico carries only Nova's icon and Nova's name", () => {
+  const stamped = brandExe(ResEdit.NtExecutable.createEmpty().generate(), ico);
+  const { groups, strings } = resources(stamped);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].icons.map((i) => i.width || 256), SIZES);
+  assert.equal(strings.length, 1);
+  assert.equal(strings[0].FileDescription, "Nova");
+  assert.equal(strings[0].ProductName, "Nova");
+});
+
+// Electron's own electron.exe, which package.mjs copies to sequence.exe: present once `npm ci` has downloaded it.
+const electronExe = join(dirname(createRequire(import.meta.url).resolve("electron")), "dist", "electron.exe");
+test("Electron's electron.exe loses its atom and its name once stamped", { skip: !existsSync(electronExe) && "no electron.exe here" }, () => {
+  const before = resources(readFileSync(electronExe));
+  assert.ok(before.strings.some((s) => s.ProductName === "Electron"), "a control: the copy starts as Electron");
+  const { groups, strings } = resources(brandExe(readFileSync(electronExe), ico));
+  assert.deepEqual(groups.map((g) => [g.id, g.lang]), before.groups.map((g) => [g.id, g.lang]), "the same group, replaced");
+  for (const g of groups) assert.deepEqual(g.icons.map((i) => i.width || 256), SIZES);
+  assert.ok(strings.length > 0);
+  for (const s of strings) {
+    assert.equal(s.FileDescription, "Nova");
+    assert.equal(s.ProductName, "Nova");
+    assert.equal(s.OriginalFilename, "sequence.exe");
+  }
+});
+
+test("package.mjs stamps sequence.exe on Windows and ships the icons main.cjs loads", () => {
+  const pack = readFileSync(join(desktop, "package.mjs"), "utf8");
+  assert.match(pack, /import \{ brandExe \} from "\.\/exe-icon\.mjs";/);
+  assert.match(pack, /if \(win\)[\s\S]*brandExe\(readFileSync\(exe\), readFileSync\(join\(src, "icons", "nova\.ico"\)\)\)/);
+  assert.ok(pack.indexOf("brandExe(") > pack.indexOf('join(bin, "sequence" + suffix)'), "stamps the renamed copy");
+  assert.match(pack, /for \(const f of \[[^\]]*"icons"/, "the icons travel with main.cjs");
+});
+
+test("main.cjs gives the window an icon that exists, and Windows a taskbar identity of Nova's own", () => {
+  const main = readFileSync(join(desktop, "main.cjs"), "utf8");
+  const icon = /const appIcon = join\(__dirname, "icons", process\.platform === "win32" \? "([^"]+)" : "([^"]+)"\);/.exec(main);
+  assert.ok(icon, "appIcon names a file per platform");
+  for (const f of icon.slice(1)) assert.ok(existsSync(join(desktop, "icons", f)), `icons/${f} exists`);
+  assert.match(main, /new BrowserWindow\(\{[\s\S]*?icon: appIcon,/);
+  // The installer's data folder and the macOS bundle use the same id, so every surface names one app.
+  const aumid = main.indexOf('app.setAppUserModelId("app.sequence.next")');
+  assert.ok(aumid > 0, "Windows groups Nova's windows under Nova's id, not Electron's");
+  assert.ok(aumid < main.indexOf(".whenReady()"), "before the first window");
+  const ps1 = readFileSync(join(desktop, "..", "scripts", "install.ps1"), "utf8");
+  assert.ok(ps1.includes("$id = 'app.sequence.next'"));
+  // scripts/install-ps1.test.mjs installs a build and reads the shortcut's icon back.
+  assert.ok(ps1.includes("'resources\\app\\icons\\nova.ico'"), "the Start menu shortcut wears the nova.ico package.mjs ships");
+});

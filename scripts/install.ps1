@@ -116,6 +116,10 @@ try {
   $lnk = $shell.CreateShortcut((Join-Path $StartMenu 'Nova.lnk'))
   $lnk.TargetPath = Join-Path $Prefix 'sequence.exe'
   $lnk.WorkingDirectory = $Prefix
+  # Nova's own .ico, not the exe's: Windows caches an exe's icon by its path, so an update over a build that wore
+  # Electron's icon would keep showing it.
+  $ico = Join-Path $Prefix 'resources\app\icons\nova.ico'
+  if (Test-Path -LiteralPath $ico) { $lnk.IconLocation = "$ico,0" }
   $lnk.Save()
 
   # seqd on the PATH without the app's own DLLs: a one-line shim in bin, and only bin joins the user PATH.
