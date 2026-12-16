@@ -278,6 +278,9 @@ pub struct Live {
     /// Computer use (src/computer): the app's boot sets it on Windows and macOS (`nova_data::start_computer`);
     /// without it the `computer` tool refuses.
     pub computer: std::sync::OnceLock<Arc<crate::computer::Computer>>,
+    /// The build preview the person shares in the Browser tab: the desktop bridge sets it; without it
+    /// `preview_inspect` refuses.
+    pub preview: std::sync::OnceLock<PreviewInspect>,
     /// Side threads whose turn runs on another of the person's computers (17d), by task id.
     remote: Mutex<HashMap<String, RemoteSide>>,
     /// The agent CLIs on this computer (`seq_clis::detect`); a test names the fake ones here, so no real
@@ -330,6 +333,9 @@ pub struct Stamped {
 
 /// One watcher of a thread's live run ([`Taps::watch`]).
 pub type Tap = Arc<dyn Fn(&Stamped) + Send + Sync>;
+
+/// One look at the shared build preview (`state`, `console`, `screenshot` or `dom`) and its answer, or why it was refused.
+pub type PreviewInspect = Arc<dyn Fn(&str) -> Result<serde_json::Value, String> + Send + Sync>;
 
 /// The watchers of each thread's live run on this computer, and of every thread's ([`Taps::watch_all`]).
 #[derive(Default)]
@@ -807,6 +813,7 @@ impl Live {
             limits: broadcast::channel(16).0,
             slots: Default::default(),
             computer: Default::default(),
+            preview: Default::default(),
             remote: Mutex::default(),
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),

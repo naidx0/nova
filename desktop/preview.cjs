@@ -123,6 +123,34 @@ function artifact(html, dark, system = dark) {
       : "<!doctype html><html><head>" + tag + "</head><body>" + html + "</body></html>";
   return { html: page, dark: mode === "dark" };
 }
+// A failed load the Browser shows in the page's place: the page's own frame, never a load the next navigation replaced
+// (-3) or a frame inside the page.
+function failure(code, description, url, mainFrame) {
+  if (!mainFrame || code === -3) return null;
+  return { url: String(url || ""), description: String(description || "The page did not load") };
+}
+
+// Which page of the preview the engine knows: a number that moves on with every new page, address and close, and
+// whether the engine recorded the page now shown. A look is answered only for that page, asked about it, so nothing of a
+// page the engine never recorded (its state update failed or has not landed) reaches an agent.
+function pages() {
+  let now = 0;
+  let told = -1;
+  return {
+    get now() {
+      return now;
+    },
+    move: () => ++now,
+    told(gen, ok) {
+      if (gen === now) told = ok ? gen : -1;
+    },
+    check(gen) {
+      if (gen !== now) throw Error("The preview changed while it was inspected");
+      if (told !== now) throw Error("The preview's page was not recorded; nothing of it is shared");
+    },
+  };
+}
+
 // What a session lets a page do. `app` is the app's own page, the one the main window loads, and only a session given it
 // grants anything: that page may write to the clipboard, and its top frame may take the screen to expand an artifact.
 // Every other permission, page and frame is denied, the build preview's included.
@@ -143,4 +171,4 @@ async function writePage(html, root = tmpdir()) {
   return file;
 }
 
-module.exports = { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage };
+module.exports = { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages };

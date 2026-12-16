@@ -286,6 +286,11 @@ impl Harness for SocketHarness {
         serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
     }
 
+    async fn preview_inspect(&self, caller: &Caller, what: &str) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"preview_inspect","caller":caller,"what":what}))
+            .await
+    }
+
     async fn computer(&self, caller: &Caller, args: &Value) -> Result<ComputerOut, HarnessError> {
         let v = self
             .call(json!({"op":"computer","caller":caller,"args":args}))
@@ -654,6 +659,7 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                     Err(e) => Err(HarnessError::Failed(e.to_string())),
                 },
             ),
+            "preview_inspect" => wrap(h.preview_inspect(&caller, &s("what")).await),
             "computer" => wrap(
                 h.computer(&caller, &v["args"])
                     .await

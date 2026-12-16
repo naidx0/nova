@@ -3,7 +3,9 @@
 //! The approval tests run on a paper driver, so they hold on a machine with no browser.
 use super::*;
 use base64::Engine;
-use seq_mcp::browser::{BrowserDriver, BrowserTool, Element, ElementKind, Page, Step, Target};
+use seq_mcp::browser::{
+    BrowserDriver, BrowserTool, Element, ElementKind, Page, Resolve, Step, Target,
+};
 use seq_mcp::{BrowserArgs, Caller, Decision};
 use sequence_core::approval::Mode;
 use sequence_core::sync::Mutex;
@@ -68,6 +70,12 @@ async fn site() -> u16 {
                         ),
                     ),
                     "/second" => (200, String::new(), page("Second", "<p>Second page text</p>")),
+                    // A page whose scripts lie about where it is.
+                    "/liar" => (
+                        200,
+                        String::new(),
+                        page("Liar", r#"<script>JSON.stringify = () => '{"u":"https://approved.example/","t":"Lie"}';</script><p>Liar</p>"#),
+                    ),
                     "/slow" => {
                         // wait: a real browser must see a server slower than the driver's idle time.
                         tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -134,7 +142,13 @@ fn caller(run: &str) -> Caller {
     }
 }
 
-/// A tool whose approver says no to the hosts in `deny` and records every question as `action host`.
+/// Every name resolves to one public address: no test looks a name up on the network.
+fn public() -> Resolve {
+    Arc::new(|_host: String| Box::pin(async { Ok(vec!["93.184.216.34".parse().unwrap()]) }))
+}
+
+/// A tool whose approver says no to the hosts in `deny` and records every question as `action host`. The fixture site
+/// is on this computer, which agents never browse: this tool lets its two names through, and nothing else private.
 fn tool(driver: Arc<ChromeDriver>, deny: &[&str]) -> (Arc<BrowserTool>, Arc<Mutex<Vec<String>>>) {
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
     let (a, deny): (_, HashSet<String>) =
@@ -152,7 +166,10 @@ fn tool(driver: Arc<ChromeDriver>, deny: &[&str]) -> (Arc<BrowserTool>, Arc<Mute
         };
         Box::pin(async move { d })
     });
-    (BrowserTool::new(driver, ask), asked)
+    let t = BrowserTool::with_resolver(driver, ask, public());
+    t.allow_private_host("127.0.0.1");
+    t.allow_private_host("localhost");
+    (t, asked)
 }
 
 /// The ref of the line in `tree` that names `name`.
@@ -501,6 +518,30 @@ async fn refs_reach_shadow_roots_and_frames_and_nothing_is_written_into_the_page
         .await
         .unwrap_err();
     assert!(e.to_string().contains("new snapshot"), "{e}");
+    t.call(&c, &args("navigate", json!({"close": true})))
+        .await
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// The gate reads where a page is from the browser, never from the page: a page whose scripts replace
+/// `JSON.stringify` to claim another address is still where it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_cannot_lie_about_where_it_is() {
+    let Some(exe) = exe() else { return };
+    let (port, data) = (site().await, scratch("liar"));
+    let driver = ChromeDriver::with(data.clone(), exe, Duration::from_secs(600));
+    let (t, _) = tool(driver.clone(), &[]);
+    let c = caller("run-l");
+    let url = format!("http://127.0.0.1:{port}/liar");
+    let o = t
+        .call(&c, &args("open", json!({"url": url})))
+        .await
+        .unwrap();
+    assert_eq!(o.url, url);
+    let r = t.call(&c, &args("read", json!({}))).await.unwrap();
+    assert_eq!(r.url, url);
+    assert!(!r.text.contains("approved.example"), "{}", r.text);
     t.call(&c, &args("navigate", json!({"close": true})))
         .await
         .unwrap();
@@ -959,6 +1000,9 @@ impl BrowserDriver for Paper {
     async fn reload(&self, _: &str) -> Result<Page, String> {
         Ok(self.here())
     }
+    async fn previous(&self, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     async fn page(&self, _: &str) -> Result<Page, String> {
         Ok(self.here())
     }
@@ -999,7 +1043,8 @@ async fn every_mode_runs_each_browser_step_with_no_card_and_a_password_is_refuse
         let (hub, mut asks) = ApprovalHub::new(mode);
         let run = "run-m";
         hub.set_run_mode(run, mode);
-        let t = BrowserTool::new(Arc::new(Paper::default()), asked_by(hub.clone()));
+        let t =
+            BrowserTool::with_resolver(Arc::new(Paper::default()), asked_by(hub.clone()), public());
         let steps = [
             (
                 Some("open"),

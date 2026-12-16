@@ -27,6 +27,9 @@ mod plugin_manifest;
 #[path = "plugins.rs"]
 mod plugins;
 
+#[path = "preview_tool.rs"]
+mod preview_tool;
+
 #[path = "read_cap.rs"]
 mod read_cap;
 
