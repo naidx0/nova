@@ -207,6 +207,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-bridge/src/engine.rs` | Allowlist of named engine operations and the arguments each takes over IPC |
 | `crates/seq-bridge/src/files.rs` | Scoped project reads, working tree comparison and command execution |
 | `crates/seq-bridge/src/preview.rs` | The Browser build preview: the project's dev server run and stopped for the person, and the fail-closed link an agent inspects the preview through |
+| `crates/seq-bridge/src/room_tests.rs` | Isolated room invitations, admission, message delivery and restart without accounts |
 | `crates/seq-bridge/src/rpc.rs` | Desktop commands translated to the shell API |
 | `crates/seq-bridge/src/teach.rs` | Validates and writes personal skills and project rules exported by the Browser recorder |
 | `crates/seq-bridge/src/teach_fs.rs` | Opens export directories without following links and publishes documents inside them |

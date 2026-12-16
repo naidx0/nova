@@ -401,6 +401,19 @@ pub fn on_record(path: &Path) -> R<OnRecord> {
     read_record(&Connection::open_with_flags(path, flags).map_err(e)?)
 }
 
+/// A room uses the peer listener even when this machine has no personal links.
+pub fn has_rooms(path: &Path) -> bool {
+    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|c| {
+            c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chats WHERE chat_id GLOB 'r:*')",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap_or(false)
+}
+
 fn read_record(conn: &Connection) -> R<OnRecord> {
     let tables: i64 = conn
         .query_row(
