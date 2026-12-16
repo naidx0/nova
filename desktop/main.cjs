@@ -22,7 +22,7 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
-const { fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages } = require("./preview.cjs");
+const { fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl } = require("./preview.cjs");
 const { teachCapture } = require("./teach_capture.cjs");
 const updater = require("./updater.cjs");
 let google;
@@ -229,13 +229,14 @@ function watch(contents) {
   contents.on("did-fail-load", (_, code, description, url, mainFrame) => {
     // -3 is a load the next navigation replaced, not a failure.
     if (code === -3) return;
-    logs.push("error", (mainFrame ? "The page failed to load: " : "A load failed: ") + description, url);
+    const displayUrl = previewDisplayUrl(url);
+    logs.push("error", (mainFrame ? "The page failed to load: " : "A load failed: ") + description, displayUrl);
     note();
     // The page itself did not load: its blank pane steps aside and the Browser shows why, with a Retry.
     const failed = failure(code, description, url, mainFrame);
     if (!failed || pane?.webContents !== contents) return;
     pane?.setVisible(false);
-    if (win && !win.isDestroyed()) win.webContents.send("event", { topic: "preview.failed", ...failed });
+    if (win && !win.isDestroyed()) win.webContents.send("event", { topic: "preview.failed", ...failed, url: displayUrl ?? "" });
   });
   contents.on("render-process-gone", (_, details) => {
     logs.push("error", "The page stopped: " + details.reason);
@@ -323,8 +324,9 @@ async function preview(spec) {
     const reportUrl = (_, nextUrl) => {
       source = nextUrl;
       tell(true);
-      if (win && !win.isDestroyed() && /^https?:\/\//.test(nextUrl))
-        win.webContents.send("event", { topic: "preview.url", url: nextUrl });
+      const url = previewDisplayUrl(nextUrl);
+      if (win && !win.isDestroyed() && url)
+        win.webContents.send("event", { topic: "preview.url", url });
     };
     contents.on("did-navigate", (event, nextUrl) => {
       if (pane?.webContents === contents) reportUrl(event, nextUrl);

@@ -2,6 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { compressSteps, isSkillSlug, MAX_TEACH_STEPS, projectRuleFromSkill, redactText, stepInstruction, synthesizeSkillMarkdown, type TeachStep } from "./teach_trace";
 
 type Edit = "assertion" | "counterexample" | number;
+type ThreadFolder = { project?: string | null; worktree?: { path: string } | null };
+
+export function teachRuleDestination(thread?: string, project?: string, row?: ThreadFolder) {
+  if (thread) {
+    const path = row?.worktree?.path ?? row?.project;
+    return path ? { path, scope: { thread } } : undefined;
+  }
+  return project ? { path: project, scope: { project } } : undefined;
+}
 
 export default function TeachPanel({ view, active, project, thread }: { view: string; active: boolean; project?: string; thread?: string }) {
   const session = useRef<string>(undefined);
@@ -13,15 +22,15 @@ export default function TeachPanel({ view, active, project, thread }: { view: st
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
-  const [threadProject, setThreadProject] = useState<string>();
-  const ruleProject = thread ? threadProject : project;
+  const [threadFolder, setThreadFolder] = useState<{ thread: string; row?: ThreadFolder }>();
+  const destination = teachRuleDestination(thread, project, threadFolder?.thread === thread ? threadFolder?.row : undefined);
 
   useEffect(() => {
     if (!active || !thread) return;
     let live = true;
-    window.nova.call<{ row?: { project?: string } }>("thread", { thread }).then(
-      ({ row }) => { if (live) setThreadProject(row?.project); },
-      () => { if (live) setThreadProject(undefined); },
+    window.nova.call<{ row?: ThreadFolder }>("thread", { thread }).then(
+      ({ row }) => { if (live) setThreadFolder({ thread, row }); },
+      () => { if (live) setThreadFolder(undefined); },
     );
     return () => { live = false; };
   }, [active, thread]);
@@ -76,12 +85,12 @@ export default function TeachPanel({ view, active, project, thread }: { view: st
   const canSave = !!markdown && !tooLarge && !recording && !pending && !saving;
 
   async function save(rule: boolean) {
-    if (!canSave || (rule && !ruleProject)) return;
+    if (!canSave || (rule && !destination)) return;
     setSaving(true);
     setStatus("");
     try {
       if (rule) {
-        await window.nova.call("rules_save", { project: ruleProject, path: "AGENTS.md", text: projectRuleFromSkill(markdown), append: true });
+        await window.nova.call("rules_save", { ...destination?.scope, path: "AGENTS.md", text: projectRuleFromSkill(markdown), append: true });
       } else {
         await window.nova.call("skill_save", { scope: "user", dir: name, text: markdown, create: true });
       }
@@ -162,7 +171,7 @@ export default function TeachPanel({ view, active, project, thread }: { view: st
       </details>
       <div className="teachActions">
         <button className="sq solid" type="button" disabled={!canSave} onClick={() => void save(false)}>Save skill</button>
-        {ruleProject && <button className="sq" type="button" title={ruleProject} disabled={!canSave} onClick={() => void save(true)}>Save project rule</button>}
+        {destination && <button className="sq" type="button" title={destination.path} disabled={!canSave} onClick={() => void save(true)}>Save project rule</button>}
       </div>
       {status && <p className="teachHint" role="status">{status}</p>}
     </section>

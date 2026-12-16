@@ -209,6 +209,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-bridge/src/preview.rs` | The Browser build preview: the project's dev server run and stopped for the person, and the fail-closed link an agent inspects the preview through |
 | `crates/seq-bridge/src/rpc.rs` | Desktop commands translated to the shell API |
 | `crates/seq-bridge/src/teach.rs` | Validates and writes personal skills and project rules exported by the Browser recorder |
+| `crates/seq-bridge/src/teach_fs.rs` | Opens export directories without following links and publishes documents inside them |
 | `crates/seq-bridge/src/terminal.rs` | Terminal PTYs, one owner per socket so a blocked paste never holds up resize or close |
 | `crates/seq-bridge/src/usage_watch.rs` | Watch local usage files and notify the desktop of updated rollups |
 | `crates/seq-bridge/src/views.rs` | Settings, usage meters, machines and search views assembled for the desktop |

@@ -16,7 +16,7 @@ export const sensitiveField = /pass(?:word|phrase|code|wd)?\b|\bpwd\b|secret|tok
 const assignment = /(?:password|passwd|passphrase|secret|credential|(?:api|private|access)[-_ ]?key|[a-z_-]*token|authorization|cookie)\s*["']?\s*[:=]|\b(?:Bearer|Basic)\s+\S|-----BEGIN .*PRIVATE KEY-----/i;
 const knownKey = /\b(?:sk[-_]|pk_live_|gh[pousr]_|github_pat_|xox[baprs]-|AIza|AKIA)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/i;
 
-export function redactText(text: string): string {
+function redactPlain(text: string): string {
   if (text.length > 2048 || assignment.test(text) || knownKey.test(text)) return REDACTED;
   for (const [word] of text.matchAll(/[\w+/=-]{24,}/g)) {
     if (/\d/.test(word) && /[a-z]/i.test(word) || /^[a-f0-9]{24,}$/i.test(word)
@@ -26,16 +26,21 @@ export function redactText(text: string): string {
   return text;
 }
 
+export function redactText(text: string): string {
+  if (text.length > 2048) return REDACTED;
+  return redactPlain(text.replace(/https?:\/\/\S+/gi, (url) => safeTeachUrl(url) ?? REDACTED));
+}
+
 // Query strings and fragments can hold arbitrary sign-in state, including keys with no recognizable prefix.
 export function safeTeachUrl(input: string): string | null {
   try {
     const url = new URL(input);
-    if (!["http:", "https:"].includes(url.protocol) || redactText(url.hostname) === REDACTED) return null;
+    if (!["http:", "https:"].includes(url.protocol) || redactPlain(url.hostname) === REDACTED) return null;
     const parts = url.pathname.split("/");
     const path = parts.map((part, i) => {
       const decoded = decodeURIComponent(part);
       const previous = decodeURIComponent(parts[i - 1] ?? "");
-      return redactText(decoded) === REDACTED || (i > 0 && sensitiveField.test(previous) && part)
+      return redactPlain(decoded) === REDACTED || (i > 0 && sensitiveField.test(previous) && part)
         ? REDACTED : part;
     }).join("/");
     return url.origin + (path.length <= 2048 ? path : "/" + REDACTED);

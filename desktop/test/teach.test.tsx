@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { EventEmitter } from "node:events";
 import { compressSteps, isSkillSlug, projectRuleFromSkill, redactText, safeTeachUrl, synthesizeSkillMarkdown, type TeachStep } from "../src/teach_trace";
-import TeachPanel from "../src/teach_panel";
+import TeachPanel, * as panelModule from "../src/teach_panel";
 import { TeachToggle } from "../src/teach_toggle";
 
 test("consecutive fills and scrolls collapse without absorbing meaningful actions", () => {
@@ -53,6 +53,37 @@ test("frontmatter, ordered actions and verification preserve a correction", () =
   assert.match(text, /## Do NOT \/ Counterexample\n\n- Actual:.*Opened inventory.*\n- Expected:.*Open orders/);
   assert.match(projectRuleFromSkill(text), /^## Browser flow: check-order\n[\s\S]*Use for orders[\s\S]*### Verification/);
   assert.match(synthesizeSkillMarkdown({ name: "true", description: "A string", steps: [] }), /name: "true"/);
+});
+
+test("filled URLs keep their paths and lose private URL components in every export", () => {
+  const steps: TeachStep[] = [{ kind: "fill", target: "textarea",
+    value: "Open https://example.test/orders?state=sample-state#sample-fragment or http://demo:sample-pass@example.test/help?token=sample-token" }];
+  const expected = "Open https://example.test/orders or http://example.test/help";
+  assert.deepEqual(compressSteps(steps), [{ ...steps[0], value: expected }]);
+  const skill = synthesizeSkillMarkdown({ name: "orders", description: "Open an order.", steps });
+  for (const output of [skill, projectRuleFromSkill(skill)]) {
+    assert.ok(output.includes(expected));
+    assert.doesNotMatch(output, /sample-|\?state=|\?token=/);
+  }
+});
+
+test("navigation events send only the display URL, keeping the page generation update", () => {
+  const { previewDisplayUrl } = createRequire(import.meta.url)("../preview.cjs");
+  assert.equal(previewDisplayUrl("https://demo:sample-pass@example.test/order?state=sample-state#sample-fragment"), "https://example.test/order");
+  assert.equal(previewDisplayUrl("file:///private"), null);
+  const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
+  assert.match(main, /source = nextUrl;\s*tell\(true\);\s*const url = previewDisplayUrl\(nextUrl\);/);
+  assert.match(main, /topic: "preview\.url", url \}/);
+});
+
+test("a thread export uses its worktree and identifies the thread for server-side resolution", () => {
+  const { teachRuleDestination } = panelModule;
+  assert.deepEqual(teachRuleDestination("7", "/other", { project: "/project", worktree: { path: "/worktree" } }),
+    { path: "/worktree", scope: { thread: "7" } });
+  assert.deepEqual(teachRuleDestination("7", "/other", { project: "/project" }),
+    { path: "/project", scope: { thread: "7" } });
+  assert.equal(teachRuleDestination("7", "/other"), undefined);
+  assert.deepEqual(teachRuleDestination(undefined, "/project"), { path: "/project", scope: { project: "/project" } });
 });
 
 test("skill slugs reject traversal, whitespace, Windows devices and non-ASCII names", () => {

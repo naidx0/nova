@@ -31,7 +31,7 @@ function isSensitive(element: Field): boolean {
 }
 
 if (window === window.top && /^(?:http|https):$/.test(location.protocol)) {
-  const dirty = new Map<Field, { target: string; sensitive: boolean }>();
+  const dirty = new Map<Field, { target: string; value: string }>();
   let id: string | undefined;
 
   function send(step: TeachStep) {
@@ -42,11 +42,10 @@ if (window === window.top && /^(?:http|https):$/.test(location.protocol)) {
     if (url) send({ kind: "navigate", url });
   }
   function flush(element?: Field) {
-    for (const [input, { target, sensitive }] of dirty) {
+    for (const [input, { target, value: snapshot }] of dirty) {
       if (element && element !== input) continue;
       dirty.delete(input);
-      const value = sensitive || !input.isConnected || isSensitive(input)
-        ? REDACTED : redactText("value" in input ? input.value : input.innerText);
+      const value = !input.isConnected || isSensitive(input) ? REDACTED : snapshot;
       send({ kind: "fill", target, value, ...(value === REDACTED ? { sensitive: true } : {}) });
     }
   }
@@ -54,7 +53,10 @@ if (window === window.top && /^(?:http|https):$/.test(location.protocol)) {
     if (!event.isTrusted) return;
     const field = fieldOf(event.target);
     const target = field && selector(field);
-    if (field && target) dirty.set(field, { target, sensitive: dirty.get(field)?.sensitive || isSensitive(field) });
+    if (!field || !target) return;
+    const value = dirty.get(field)?.value === REDACTED || isSensitive(field)
+      ? REDACTED : redactText("value" in field ? field.value : field.innerText);
+    dirty.set(field, { target, value });
   }
   function change(event: Event) {
     const field = event.isTrusted && fieldOf(event.target);

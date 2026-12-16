@@ -79,6 +79,7 @@ export async function verifyTeach({ app, page, project, home, snap }) {
     };
     await evaluate('document.querySelector("#synthetic").click()');
     await type("#query", "weekly report");
+    await evaluate('document.querySelector("#query").value = "page replacement"');
     await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
     await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
     await type("#password", secret);
@@ -94,6 +95,8 @@ export async function verifyTeach({ app, page, project, home, snap }) {
     const captured = await trace.getByRole("listitem").allTextContents();
     assert.equal(captured.filter((step) => step.startsWith("Click")).length, 1, "the synthetic click is excluded");
     assert.equal(captured.filter((step) => step.includes("weekly report")).length, 1, "Tab does not duplicate a fill");
+    assert.ok(captured.every((step) => !step.includes("page replacement")), "page edits after input never enter the trace");
+    assert.equal(await address.inputValue(), url + "/receipt");
     assert.match(captured.join("\n"), /weekly report[\s\S]*Press Tab[\s\S]*required value[\s\S]*required value[\s\S]*\/receipt[\s\S]*ready for review/);
     assert.ok(captured.every((step) => !step.includes(secret) && !step.includes(opaque) && !step.includes("#private")));
     await trace.getByRole("button", { name: "Edit label for step 1", exact: true }).click();

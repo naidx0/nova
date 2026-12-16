@@ -1163,7 +1163,7 @@ export interface DesktopRpc {
   routines_set_hold: [{ hours: number }, unknown];
   routines_state: [NoArgs, unknown];
   rules_files: [{ project?: string | null }, Array<Data>];
-  rules_save: [{ path: string; text: string; project?: string | null; append?: true }, Data];
+  rules_save: [{ path: string; text: string; project?: string | null; thread?: string; append?: true }, Data];
   run_receipt: [{ thread_id: number }, Data];
   sandbox_restart: [{ id: string }, Data];
   sandbox_setup: [{ id: string; allow: boolean }, Data];
