@@ -199,9 +199,20 @@ impl Api {
             Some(self.prepare_picks(request, picks).await?)
         };
         let mate = owner()?;
-        if let Some(folder) = project.as_deref().filter(|p| !p.trim().is_empty()) {
-            keep_folder(&*self.store.lock().map_err(e)?, thread_id, folder)?;
-        }
+        // An explicit folder already on the Pilot's DM takes priority over a message's active project;
+        // when the DM has no folder yet, a valid folder sent with the message becomes its folder from then on.
+        let effective_project = {
+            let s = self.store.lock().map_err(e)?;
+            let current = s.thread(thread_id).map_err(e)?.and_then(|t| t.project);
+            if current.is_some() {
+                current
+            } else if let Some(folder) = project.as_deref().filter(|p| !p.trim().is_empty()) {
+                keep_folder(&s, thread_id, folder)?;
+                Some(folder.to_string())
+            } else {
+                None
+            }
+        };
         self.run_agent_as(
             thread_id,
             request.into(),
@@ -209,7 +220,7 @@ impl Api {
             self.hub.mode(),
             mate.model,
             mate.effort,
-            project,
+            effective_project,
             None,
             None,
             Some(mate.id),
