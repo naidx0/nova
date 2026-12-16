@@ -210,6 +210,7 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
     if method == "session.send" && args.get("client_id").is_none() {
         args["client_id"] = json!(new_id().to_hyphenated());
     }
+    let frame = Duration::from_millis(seq_peer::host::SESSION_TIMEOUT_MS);
     let exchange = |args: &Value, timeout: Duration| -> R<Value> {
         let id = new_id().to_hyphenated();
         let request = json!([id, method, args]).to_string();
@@ -219,27 +220,47 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
         let (tx, rx) = mpsc::channel();
         let key = (chat.clone(), id);
         let started = Instant::now();
-        peers.with(|m| {
+        let send = |m: &mut Machine| {
             let j = m.joined_session(&chat).ok_or(CLOSED)?;
             if j.ended().is_some() || j.roster().and_then(|r| r.person_by_key(&m.key())).is_none() {
                 return Err(CLOSED.into());
             }
             let stamp = now_ms().max(m.sessions.last + 1);
             m.sessions.last = stamp;
-            m.with_member(&chat, |j| j.session_request(request, stamp))?;
+            m.with_member(&chat, |j| j.session_request(request.clone(), stamp))
+        };
+        peers.with(|m| {
+            send(m)?;
             m.sessions.pending.insert(key.clone(), tx);
             Ok(())
         })?;
-        rx.recv_timeout(timeout.saturating_sub(started.elapsed()))
-            .map_err(|_| {
-                let _ = peers.with_quiet(|m| Ok(m.sessions.pending.remove(&key)));
-                "Host did not respond.".to_owned()
-            })?
+        // Reconnecting can discard an unsent read. Keep its ID and receiver so a slow
+        // in-flight build can still answer while the host coalesces duplicate reads.
+        let error = loop {
+            let left = timeout.saturating_sub(started.elapsed());
+            match rx.recv_timeout(frame.min(left)) {
+                Ok(result) => return result,
+                Err(mpsc::RecvTimeoutError::Timeout) if snapshot && started.elapsed() < timeout => {
+                    if let Err(why) = peers.with(|m| {
+                        if m.sessions.pending.contains_key(&key) {
+                            send(m)?;
+                        }
+                        Ok(())
+                    }) {
+                        break why;
+                    }
+                }
+                Err(_) => break "Host did not respond.".to_owned(),
+            }
+        };
+        let _ = peers.with_quiet(|m| Ok(m.sessions.pending.remove(&key)));
+        Err(error)
     };
-    let timeout = Duration::from_millis(seq_peer::host::SESSION_TIMEOUT_MS);
     if !snapshot {
-        return exchange(&args, timeout);
+        return exchange(&args, frame);
     }
+    // Share the retry budget across all pages. Mutating controls get one frame only.
+    let timeout = frame * 3;
     let state = peers.with_quiet(|m| {
         Ok(m.sessions
             .rooms

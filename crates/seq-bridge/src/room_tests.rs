@@ -284,6 +284,84 @@ fn room_link_without_accounts_survives_restart() {
     stop(a);
 }
 
+fn identity(app: &Booted) -> seq_shell::peers::KeyId {
+    app.api
+        .live
+        .get()
+        .unwrap()
+        .peers
+        .get()
+        .unwrap()
+        .with(|m| Ok(m.key()))
+        .unwrap()
+}
+
+fn join_session(a: &Booted, b: &Booted, thread: &str) -> Value {
+    let link = call(a, "session.share", json!({"thread":thread,"consent":true})).unwrap();
+    call(
+        b,
+        "room.invite.preview",
+        json!({"code":link["code"],"consent":true}),
+    )
+    .unwrap();
+    call(b, "room.invite.redeem", json!({"code":link["code"]})).unwrap();
+    wait(|| state(a)["pending"][0]["request"].is_string());
+    call(
+        a,
+        "room.join.answer",
+        json!({"request":state(a)["pending"][0]["request"],"yes":true}),
+    )
+    .unwrap();
+    wait(|| state(b)["rooms"][0]["link"] == "online");
+    state(b)["rooms"][0]["thread"].clone()
+}
+
+#[test]
+fn coding_snapshot_survives_a_slow_host_and_a_lost_read_during_reconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("host"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("guest"), &net, Arc::default(), "Birch");
+    let tid = a
+        .api
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Review", "codex", None)
+        .unwrap();
+    let guest = join_session(&a, &b, &tid.to_string());
+    let snapshot = || call(&b, "session.snapshot", json!({"thread":guest}));
+
+    // Simulate a cold store taking longer than a signed control frame stays valid.
+    let first = std::thread::scope(|scope| {
+        let db = a.api.store.lock().unwrap();
+        let read = scope.spawn(snapshot);
+        std::thread::sleep(Duration::from_millis(4500));
+        db.add_message(tid, "user", "text", "Ready").unwrap();
+        drop(db);
+        read.join().unwrap()
+    });
+    assert_eq!(first.unwrap()["messages"][0]["body"], "Ready");
+
+    let (host, member) = (identity(&a), identity(&b));
+    net.cut(host, member);
+    a.api
+        .store
+        .lock()
+        .unwrap()
+        .add_message(tid, "agent", "text", "Back online")
+        .unwrap();
+    let recovered = std::thread::scope(|scope| {
+        let read = scope.spawn(snapshot);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(net.mend(host, member));
+        read.join().unwrap()
+    });
+    assert_eq!(recovered.unwrap()["messages"][1]["body"], "Back online");
+    stop(b);
+    stop(a);
+}
+
 #[test]
 fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
     let root = tempfile::tempdir().unwrap();
@@ -349,23 +427,7 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
             .await
     });
     wait(|| !a.api.approvals_pending().is_empty());
-    let link = call(&a, "session.share", json!({"thread":thread,"consent":true})).unwrap();
-    call(
-        &b,
-        "room.invite.preview",
-        json!({"code":link["code"],"consent":true}),
-    )
-    .unwrap();
-    call(&b, "room.invite.redeem", json!({"code":link["code"]})).unwrap();
-    wait(|| state(&a)["pending"][0]["request"].is_string());
-    call(
-        &a,
-        "room.join.answer",
-        json!({"request":state(&a)["pending"][0]["request"],"yes":true}),
-    )
-    .unwrap();
-    wait(|| state(&b)["rooms"][0]["link"] == "online");
-    let guest = state(&b)["rooms"][0]["thread"].clone();
+    let guest = join_session(&a, &b, &thread);
     let snapshot = || call(&b, "session.snapshot", json!({"thread":guest})).unwrap();
     let first = snapshot();
     for field in ["machine", "git", "connectors"] {
@@ -576,17 +638,6 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
             [key.as_str().unwrap()],
         "typing"
     );
-    let identity = |app: &Booted| {
-        app.api
-            .live
-            .get()
-            .unwrap()
-            .peers
-            .get()
-            .unwrap()
-            .with(|m| Ok(m.key()))
-            .unwrap()
-    };
     let (host_key, guest_key) = (identity(&a), identity(&b));
     net.cut(host_key, guest_key);
     assert!(
@@ -687,5 +738,10 @@ fn coding_session_host_can_send_and_unshare_when_peers_are_gone() {
         a.api.store.lock().unwrap().shared_session_for(tid).unwrap(),
         None
     );
+    // The local turn owns a checkpoint subprocess until it finishes.
+    wait(|| {
+        let row = a.api.store.lock().unwrap().thread(tid).unwrap().unwrap();
+        sequence_core::threadstatus::ThreadStatus::Done.is(&row.status)
+    });
     stop(a);
 }
