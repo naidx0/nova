@@ -5637,7 +5637,7 @@ use a string `thread` while shell operations take numeric `thread_id`.
   it, starting another or ending the bridge ends everything it started. `preview.server` events say
   `{state: "ready", url}` once its output prints a loopback address (the configured one wins),
   `{state: "exited", code, tail}` with its last 20 lines when it ends on its own, and `{state: "stopped"}`.
-- The host reports the Browser page with `preview.state({url, viewport, opened})`: `url` is null when no http(s)
+- The host reports the Browser page with `preview.state({gen, url, viewport, opened})`: `url` is null when no http(s)
   page shows, and `opened` says the page is still on the site the person opened. `preview.share({on})` lets
   agents inspect the page or stops them and returns `link` (`{shared, url, viewport, opened}`); stopping fails
   every inspection still waiting. Sharing starts off each time the engine starts (fail closed): until the person turns
@@ -5646,12 +5646,16 @@ use a string `thread` while shell operations take numeric `thread_id`.
   and shows what that answers, or on with why when the engine cannot be reached. A `preview.share` or `preview.stop`
   that fails keeps the state the engine had and shows why; Stop marks the server stopped only once it stopped. The
   "Agent inspecting" badge shows for every `preview.inspect` event. `preview.stop` clears the link (no page) and fails
-  every inspection still waiting. Each inspection belongs to the page it was asked on: a `preview.state` with another
-  `url` fails it at once, and `preview.answer` is taken only while that page still shows and may still be inspected. When the
+  every inspection still waiting. Each inspection belongs to the page it was asked on: `gen` is the host's page generation,
+  moved on with every new page, navigation (a reload too) and close, and a `preview.state` with a newer `gen` or another
+  `url` fails it at once; one with an older `gen` than the engine recorded is ignored (requests arrive concurrently).
+  `preview.answer` is taken only with the `gen` it was asked on, while that page still shows and may still be inspected.
+  The host answers only for the page the engine recorded: until its `preview.state` for the current `gen` succeeds, or
+  after one fails, every look is answered with an error. When the
   page itself fails to load, the host hides the blank page and sends the window `preview.failed {url, description}`,
   and the Browser draws the failure with a Retry in its place. `preview.inspect({what})` (`state`, `console`, `screenshot` or `dom`) is refused
   unless sharing is on and the page is a loopback build or one the person opened; it sends a `preview.inspect`
-  event `{id, what}` to the host and waits 10 seconds at most for `preview.answer({id, result | error})`. A DOM
+  event `{id, what, gen}` to the host and waits 10 seconds at most for `preview.answer({id, gen, result | error})`. A DOM
   snapshot carries the page's address, title, text and form fields, never the value of a password, card number,
   one-time code or hidden field. At most four inspections wait at once.
 - Agents inspect it with the `seq` harness tool `preview_inspect {what}` (`state`, `console`, `screenshot` or `dom`),

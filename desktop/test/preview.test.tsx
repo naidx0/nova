@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-const { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, failure } = createRequire(import.meta.url)("../preview.cjs");
+const { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, failure, pages } = createRequire(import.meta.url)("../preview.cjs");
 
 test("Desktop fills the pane; Tablet and Phone sit centred at their width, never wider than the pane", () => {
   const pane = { x: 600, y: 90, width: 700, height: 500 };
@@ -219,6 +219,39 @@ test("a page that fails to load is reported with why; a replaced load or a frame
   assert.match(host, /const failed = failure\(code, description, url, mainFrame\);/);
   assert.match(host, /pane\?\.setVisible\(false\);/);
   assert.match(host, /topic: "preview\.failed", \.\.\.failed/);
+});
+
+test("a look is answered only for the page the engine recorded and asked about", () => {
+  const p = pages();
+  // Nothing recorded yet: no answer.
+  assert.throws(() => p.check(p.now));
+  const first = p.move();
+  p.told(first, true);
+  p.check(first);
+  // The page moves on: a look asked about the last one is refused, and so is the new one until the engine records it.
+  const second = p.move();
+  assert.throws(() => p.check(first), /changed/);
+  assert.throws(() => p.check(second), /not recorded/);
+  // A late record of the old page changes nothing; the engine failing to record the page shuts answers off.
+  p.told(first, true);
+  assert.throws(() => p.check(second), /not recorded/);
+  p.told(second, true);
+  p.check(second);
+  p.told(second, false);
+  assert.throws(() => p.check(second), /not recorded/);
+  // The host binds its state updates and its answers to the page they are about.
+  const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
+  assert.match(main, /request\("preview\.state", \{\s*gen,/);
+  assert.match(main, /\.then\(\s*\(\) => page\.told\(gen, true\),\s*\(\) => page\.told\(gen, false\),?\s*\)/);
+  assert.match(main, /page\.check\(gen\);/);
+  assert.match(main, /request\("preview\.answer", \{ id, gen, result, error \}\)/);
+  // Any navigation is a new page, a web address or not: one that is not is never answered for as the last one.
+  assert.match(main, /const reportUrl = \(_, nextUrl\) => \{\s*source = nextUrl;\s*tell\(true\);/);
+  // Every new page, address and close moves the page on; a width change does not.
+  for (const call of ["dispose", "reportUrl"]) {
+    const body = main.slice(main.indexOf(call === "dispose" ? "function dispose() {" : "const reportUrl = "));
+    assert.match(body.slice(0, body.indexOf("\n}") + 1 || 400), /tell\(true\)/, call);
+  }
 });
 
 const host = createRequire(import.meta.url)("../preview.cjs");
