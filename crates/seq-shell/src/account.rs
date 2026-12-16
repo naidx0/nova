@@ -247,7 +247,7 @@ fn drop_token(secrets: &dyn seq_vault::Store) {
 
 /// This machine's key only if it already exists: a status read never mints one. A store that refuses is an error,
 /// never "no key".
-fn stored_identity(keys: &dyn KeyVault) -> R<Option<Identity>> {
+pub(crate) fn stored_identity(keys: &dyn KeyVault) -> R<Option<Identity>> {
     Ok(keys
         .load(MACHINE_KEY_LABEL)?
         .map(|s| Identity::from_seed(&s)))
@@ -856,7 +856,7 @@ fn bound(store: &Store, secrets: &dyn seq_vault::Store) -> R<(String, String)> {
 
 impl Api {
     /// This machine's peer state when the app runs it: the account's device-circle work goes through it.
-    fn account_peers(&self) -> Option<Peers> {
+    pub(crate) fn account_peers(&self) -> Option<Peers> {
         self.live.get().and_then(|l| l.peers.get().cloned())
     }
 
@@ -1122,7 +1122,7 @@ pub enum Signin {
 
 impl Api {
     /// Avoid holding the chat writer while the registry answers. The account calls only read the store.
-    fn registry_read<T>(&self, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
+    pub(crate) fn registry_read<T>(&self, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
         if let Some(path) = &self.trace_db_path {
             return f(&Store::open_read_only(path).map_err(e)?);
         }
@@ -1198,7 +1198,7 @@ impl Login {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::NoEvents;
     use seq_id::Mailer;
@@ -1207,7 +1207,7 @@ mod tests {
     use std::sync::Arc;
 
     #[derive(Clone, Default)]
-    struct SentMail(Arc<Mutex<Vec<(String, String)>>>);
+    pub(crate) struct SentMail(Arc<Mutex<Vec<(String, String)>>>);
     impl Mailer for SentMail {
         fn send_code(&self, email: &str, code: &str) -> Result<(), String> {
             self.0
@@ -1219,7 +1219,7 @@ mod tests {
     }
 
     /// A real `seq-idd` on loopback with an in-memory registry and a mailer that keeps codes.
-    fn boot() -> (u16, SentMail) {
+    pub(crate) fn boot() -> (u16, SentMail) {
         boot_on(seq_id::Registry::new(
             seq_id::SqliteStore::memory().unwrap(),
         ))
@@ -1250,7 +1250,7 @@ mod tests {
     }
 
     /// The account calls over real HTTP to the test server (`CurlId` shells out; tests never do).
-    struct TcpId(u16);
+    pub(crate) struct TcpId(pub(crate) u16);
     impl IdHttp for TcpId {
         fn call(
             &self,
@@ -1298,13 +1298,13 @@ mod tests {
         }
     }
 
-    fn code(mail: &SentMail) -> String {
+    pub(crate) fn code(mail: &SentMail) -> String {
         mail.0.lock().unwrap().last().unwrap().1.clone()
     }
 
     /// A peers `Machine` on `kv` (so its machine key is the account's too), offline, consented — what the
     /// app hands `account_*` calls through `live.peers`.
-    fn peer_machine(
+    pub(crate) fn peer_machine(
         kv: &crate::peers::testing::MemVault,
         name: &str,
     ) -> crate::peers::commands::Peers {
@@ -1520,19 +1520,19 @@ mod tests {
     /// A real `seq-relay` on loopback whose port stays bound across restarts (a drop, then the relay back on the same
     /// address). Dropping the runtime closes every socket it holds.
     #[cfg(feature = "peers")]
-    struct LoopRelay(std::net::TcpListener);
+    pub(crate) struct LoopRelay(std::net::TcpListener);
 
     #[cfg(feature = "peers")]
     impl LoopRelay {
-        fn new() -> LoopRelay {
+        pub(crate) fn new() -> LoopRelay {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             l.set_nonblocking(true).unwrap();
             LoopRelay(l)
         }
-        fn addr(&self) -> std::net::SocketAddr {
+        pub(crate) fn addr(&self) -> std::net::SocketAddr {
             self.0.local_addr().unwrap()
         }
-        fn up(&self) -> RelayUp {
+        pub(crate) fn up(&self) -> RelayUp {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_all()
@@ -1554,7 +1554,7 @@ mod tests {
 
     /// The relay while it runs; dropped, every socket it holds closes, without waiting on its threads.
     #[cfg(feature = "peers")]
-    struct RelayUp(Option<tokio::runtime::Runtime>);
+    pub(crate) struct RelayUp(Option<tokio::runtime::Runtime>);
 
     #[cfg(feature = "peers")]
     impl Drop for RelayUp {

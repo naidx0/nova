@@ -592,6 +592,15 @@ export type ConnectStatus = {
   pending: ConnectMachine[];
   online_count: number;
 };
+/** Add a device on a computer already in the account (`connect.invite_start`, `connect://invite`): one single-use link,
+ *  open ten minutes. `key` and `name` are the waiting computer whose proof held, once one has. */
+export type ConnectInvite = {
+  state: "waiting" | "pending_allow" | "done" | "expired" | "cancelled";
+  host: string;
+  key: string | null;
+  name: string | null;
+  expires_at_ms: number;
+};
 /** What the host's update check found: every release since this one, newest first (desktop/updater.cjs). */
 export type UpdateOffer = {
   current: string;
@@ -690,6 +699,10 @@ export interface DesktopRpc {
   "connect.handoff": [{ key: string; thread: string }, { thread: string }];
   "connect.update": [{ key: string; version: string }, { queued: boolean }];
   "connect.ping": [{ key: string }, ConnectPing];
+  "connect.invite_start": [NoArgs, ConnectInvite & { link: string }];
+  "connect.invite_cancel": [NoArgs, null];
+  "connect.invite_allow": [{ key: string }, ConnectStatus];
+  "connect.invite_join": [{ link: string }, { state: "sent"; host: string }];
   agent_commands: [ProjectScope & { provider: string }, { name: string; description: string; hint?: string }[]];
   archived_threads: [NoArgs, { id: string; title: string }[]];
   restore_thread: [{ thread: string }, boolean];
@@ -1422,6 +1435,10 @@ export const connect = {
   port_forward: (key: string, port: number) => rpc("connect.port_forward", { key, port }),
   handoff: (key: string, thread: string) => rpc("connect.handoff", { key, thread }),
   ping: (key: string) => rpc("connect.ping", { key }),
+  invite_start: () => rpc("connect.invite_start"),
+  invite_cancel: () => rpc("connect.invite_cancel"),
+  invite_allow: (key: string) => rpc("connect.invite_allow", { key }),
+  invite_join: (link: string) => rpc("connect.invite_join", { link }),
 };
 
 export const restore_thread = (thread: string) => rpc("restore_thread", { thread });
@@ -1476,6 +1493,7 @@ export interface EventPayload {
   "update://progress": { version: string; done: number; total: number };
   "update://available": UpdateOffer | null;
   "connect://update": { version: string };
+  "connect://invite": ConnectInvite;
 }
 
 export function subscribe<T extends string>(

@@ -5377,6 +5377,10 @@ its machine key — the same `machine` key peer chats use — so a computer has 
 | `account_admit` | `{ key, code }` (64-hex machine key; `code` as typed from the new computer's screen) | `AccountStatus`; refused before any registry call unless `code` is that key's 96-bit fingerprint (case, spaces and dashes aside); needs a session bound to an already-active machine |
 | `account_revoke` | `{ key }` | `AccountStatus`; same trust rule plus this computer's fresh signature over the removal, and never the machine the session sits on |
 | `account_signout` | `{}` | `null`; every session ends server-side and machine trust is preserved, and the local token is dropped either way |
+| `connect_invite_start` | `{}` (the bridge connection's open invite) | `ConnectInvite` plus `link`; needs a session bound to an already-active machine; replaces an open invite |
+| `connect_invite_cancel` | `{}` | `null`; the secret is dropped and the relay room left |
+| `connect_invite_allow` | `{ key }` of the computer whose proof held | `AccountStatus`, admitted as `account_admit` with that key's own fingerprint; the invite is spent either way |
+| `connect_invite_join` | `{ link }`, on a signed-in computer waiting to be admitted | `{ state: "sent", host }` once the other computer holds the proof for its person |
 
 Event `account://changed` (an `AccountStatus`) after every change. A pending machine keeps polling `account_status`:
 once a trusted computer admits it, the next status binds its session (a fresh attestation), so it may admit the next
@@ -5448,6 +5452,24 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
 | `connect.update` | `{key,version}`, a release version (three whole numbers, an optional leading `v`) | `{queued:true}` once that computer took the ask; it emits `connect://update` `{version}` to its own app, whose updater installs only a release its own signed check found |
 | `connect.ping` | `{key}` of another active computer | `ConnectPing`, within about three seconds; an unreachable computer is a report, not an error |
+| `connect.invite_start` | `{}` | `ConnectInvite` with `state:"waiting"` and `link`, `https://<server>/add#<22 characters>`; refused unless this computer is active in the account |
+| `connect.invite_cancel` | `{}` | `null`; emits `connect://invite` with `state:"cancelled"` when an invite was open |
+| `connect.invite_allow` | `{key}`, the `key` of a `pending_allow` event | `ConnectStatus`; emits `connect://invite` with `state:"done"` (or `"cancelled"` when the admit failed) |
+| `connect.invite_join` | `{link}` from the other computer's Add a device | `{state:"sent",host}`; refused unless this computer is signed in to that server and waiting |
+
+Add a device admits a computer with no typed code. `connect.invite_start` mints 128 random bits held in memory only,
+for ten minutes and one use, and listens on the account server's relay in the room `SHA-256("nova-connect-invite-v1\n"
+|| secret)` (64 lowercase hex, a `seq-relay` room). The link carries the secret base64url-encoded in its fragment. The
+new computer, signed in to the same server and pending, joins that room with its machine key and sends each computer
+there `{"t":"prove","key":<its key>,"mac":<hex>}`: HMAC-SHA256 keyed by the secret over
+`"nova-connect-admit-v1\n" || its key hex || "\n" || that computer's key hex || "\n" || host`, where `host` is the
+server's host with its port when one is written. The admitting computer checks the MAC in constant time, that the proof
+names the key the relay authenticated, that the invite is open and unused, that no other computer's proof is already
+waiting, and that the registry lists that exact key as pending in its account; then it answers `{"t":"seen"}` (else
+`{"t":"refused"}`) and emits `connect://invite` with `state:"pending_allow"`. Allow admits the proven key through the
+same path as a typed code. `ConnectInvite` is `{state,host,key,name,expires_at_ms}`, `state` one of `waiting`,
+`pending_allow`, `done`, `expired` or `cancelled`; `key` and `name` (the registry's name for it) are the proven computer,
+null until one is. An invite lives on its desktop connection: closing the window or the connection ends it.
 
 `ConnectStatus` carries `signed_in`, `bound`, nullable `person` and `machine`, `pending` machine rows for an
 approver, and `online_count` including this computer. While waiting for admission, refresh status every two

@@ -1,0 +1,226 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { connect, reason, subscribe, type ConnectInvite, type ConnectStatus } from "./api";
+import { X } from "./icons";
+import { qrPath } from "./qr";
+
+// Add a device: this computer shows a single-use link as a QR code, and the new one, signed in to the same account,
+// proves it holds the link. The person then allows it with one click. The typed code beside a waiting computer stays.
+
+type Started = ConnectInvite & { link: string };
+export type View =
+  | { step: "starting" }
+  | { step: "waiting"; invite: Started }
+  | { step: "asking"; invite: Started; key: string; name: string }
+  | { step: "done"; name: string }
+  | { step: "ended"; why: "expired" | "refused" | "failed" };
+
+/** What a `connect://invite` event makes of the view: only this invite's own events count. */
+export function onInvite(view: View, ev: ConnectInvite): View {
+  if (view.step !== "waiting" && view.step !== "asking") return view;
+  if (ev.expires_at_ms !== view.invite.expires_at_ms) return view;
+  if (ev.state === "pending_allow" && ev.key && ev.name)
+    return { step: "asking", invite: view.invite, key: ev.key, name: ev.name };
+  if (ev.state === "expired") return { step: "ended", why: "expired" };
+  return view;
+}
+
+export function endsIn(expires: number, now: number) {
+  const minutes = Math.ceil((expires - now) / 60000);
+  return minutes > 1 ? "Ends in " + minutes + " minutes" : minutes === 1 ? "Ends in 1 minute" : "Ended";
+}
+
+// Escape closes Add a device wherever focus is, before any menu or drawer under it hears the key.
+export const escapeKey = (close: () => void) => (e: KeyboardEvent) => {
+  if (e.key !== "Escape") return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  close();
+};
+
+// The code always sits on a light tile with dark modules, in both themes (theme.css .qrTile), so any camera reads it.
+function QrTile({ link }: { link: string }) {
+  const { size, path } = useMemo(() => qrPath(link), [link]);
+  return (
+    <svg className="qrTile" viewBox={"0 0 " + size + " " + size} width={size * 5} height={size * 5} role="img"
+      aria-label="QR code of the link" shapeRendering="crispEdges">
+      <path d={path} fill="currentColor" />
+    </svg>
+  );
+}
+
+const ENDED = {
+  expired: "This code ended. Make a new one to add a device.",
+  refused: "Nothing was added, and this code no longer works.",
+  failed: "This code no longer works. Make a new one to try again.",
+};
+
+export function AddDeviceView({ view, now, busy, error, copied, close, copy, allow, notMine, restart }: {
+  view: View;
+  now: number;
+  busy: boolean;
+  error: string;
+  copied: boolean;
+  close: () => void;
+  copy: () => void;
+  allow: () => void;
+  notMine: () => void;
+  restart: () => void;
+}) {
+  return (
+    <div className="mask" onMouseDown={(e) => {
+      if (!busy && e.target === e.currentTarget) close();
+    }}>
+      <div className="dialog addDevice enter" role="dialog" aria-modal="true" aria-label="Add a device" tabIndex={-1}>
+        <div className="line mb-4">
+          <h2>{view.step === "asking" ? "Allow " + view.name + "?" : "Add a device"}</h2>
+          <button type="button" title="Close" aria-label="Close" disabled={busy} onClick={close}><X /></button>
+        </div>
+        {view.step === "starting" && !error && <p className="muted">Making a code…</p>}
+        {view.step === "waiting" && <>
+          <p>On the new device, sign in with this account. Then scan this code, or paste the link there.</p>
+          <QrTile link={view.invite.link} />
+          <div className="inviteMeta">
+            <span className="muted">{endsIn(view.invite.expires_at_ms, now)}</span>
+            <button type="button" className="typeCode" onClick={close}>Type code instead</button>
+          </div>
+          <div className="dialogFoot">
+            <button type="button" className="sq solid" onClick={copy}>{copied ? "Copied" : "Copy link"}</button>
+          </div>
+        </>}
+        {view.step === "asking" && <>
+          <p>{view.name} opened your link and is waiting. Allow it only if it is your device.</p>
+          <div className="dialogFoot">
+            <button type="button" className="sq" disabled={busy} onClick={notMine}>Not mine</button>
+            <button type="button" className="sq solid" disabled={busy} onClick={allow}>{busy ? "Allowing…" : "Allow"}</button>
+          </div>
+        </>}
+        {view.step === "done" && <>
+          <p>{view.name} is in your account now.</p>
+          <div className="dialogFoot">
+            <button type="button" className="sq solid" autoFocus onClick={close}>Done</button>
+          </div>
+        </>}
+        {view.step === "ended" && <>
+          <p>{ENDED[view.why]}</p>
+          <div className="dialogFoot">
+            <button type="button" className="sq solid" onClick={restart}>New code</button>
+          </div>
+        </>}
+        {error && <p role="status" className="red">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
+export default function AddDevice({ close, changed }: {
+  close: () => void;
+  changed: (s: ConnectStatus) => void;
+}) {
+  const [view, setView] = useState<View>({ step: "starting" });
+  const [now, setNow] = useState(Date.now);
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [round, restart] = useState(0);
+  // The invite this window started and has not seen end: closing the window cancels it.
+  const open = useRef(false);
+  const shut = useRef(close);
+  shut.current = close;
+  useEffect(() => {
+    const key = escapeKey(() => shut.current());
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
+  useEffect(() => {
+    let gone = false;
+    setView({ step: "starting" });
+    fail("");
+    setCopied(false);
+    connect.invite_start().then(
+      (invite) => {
+        if (gone) return void connect.invite_cancel().catch(() => {});
+        open.current = true;
+        setNow(Date.now());
+        setView({ step: "waiting", invite });
+      },
+      (e) => { if (!gone) fail(reason(e)); },
+    );
+    const off = subscribe("connect://invite", (ev) => setView((v) => onInvite(v, ev)));
+    return () => {
+      gone = true;
+      off();
+      if (open.current) void connect.invite_cancel().catch(() => {});
+      open.current = false;
+    };
+  }, [round]);
+  useEffect(() => {
+    if (view.step !== "waiting") return;
+    const left = view.invite.expires_at_ms - now;
+    if (left <= 0) return setView({ step: "ended", why: "expired" });
+    const tick = setTimeout(() => setNow(Date.now()), left % 60000 || 60000);
+    return () => clearTimeout(tick);
+  }, [view, now]);
+  const end = (why: "refused" | "failed") => {
+    open.current = false;
+    setView({ step: "ended", why });
+  };
+  return <AddDeviceView view={view} now={now} busy={busy} error={error} copied={copied} close={close}
+    copy={() => {
+      if (view.step !== "waiting") return;
+      navigator.clipboard.writeText(view.invite.link).then(() => setCopied(true), (e) => fail(reason(e)));
+    }}
+    allow={async () => {
+      if (view.step !== "asking" || busy) return;
+      setBusy(true);
+      fail("");
+      try {
+        const status = await connect.invite_allow(view.key);
+        open.current = false;
+        setView({ step: "done", name: view.name });
+        changed(status);
+      } catch (e) {
+        fail(reason(e));
+        end("failed");
+      } finally {
+        setBusy(false);
+      }
+    }}
+    notMine={() => {
+      end("refused");
+      void connect.invite_cancel().catch(() => {});
+    }}
+    restart={() => restart((n) => n + 1)} />;
+}
+
+// On a computer that waits to be admitted: the link from Add a device on another computer of the account.
+export function JoinDevice() {
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, fail] = useState("");
+  return (
+    <form className="connectAdmit" onSubmit={async (e) => {
+      e.preventDefault();
+      if (busy || !link.trim()) return;
+      setBusy(true);
+      fail("");
+      setNote("");
+      try {
+        await connect.invite_join(link.trim());
+        setLink("");
+        setNote("Sent. Allow this computer on your other one.");
+      } catch (err) {
+        fail(reason(err));
+      } finally {
+        setBusy(false);
+      }
+    }}>
+      <input name="link" required autoComplete="off" spellCheck={false} maxLength={300} value={link}
+        onChange={(e) => setLink(e.target.value)} placeholder="Link from Add a device"
+        aria-label="Link from Add a device on your other computer" />
+      <button className="primary" disabled={busy || !link.trim()}>{busy ? "Sending…" : "Join"}</button>
+      {note && <small role="status">{note}</small>}
+      {error && <small className="red" role="alert">{error}</small>}
+    </form>
+  );
+}

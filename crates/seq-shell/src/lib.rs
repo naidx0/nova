@@ -25,6 +25,8 @@ pub mod cli_job;
 pub mod commands;
 pub mod compact;
 pub mod computer;
+#[cfg(feature = "peers")]
+pub mod connect_invite;
 pub mod connectors;
 pub mod context_handoff;
 pub mod control;

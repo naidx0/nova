@@ -1189,6 +1189,35 @@ button.connectUrl {
   }
 }
 
+/* Add a device (add_device.tsx): the QR code on a light tile with dark modules in either theme, so any camera reads it.
+   The SVG's own size is five pixels a module. */
+.addDevice .qrTile {
+  display: block;
+  margin: 8px auto 16px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--t1);
+}
+:root[data-theme="dark"] .addDevice .qrTile {
+  background: var(--t1);
+  color: var(--bg);
+}
+.addDevice .inviteMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.addDevice button.typeCode {
+  padding: 0;
+  color: var(--t2);
+  text-decoration: underline;
+}
+.addDevice button.typeCode:hover {
+  color: var(--t1);
+}
+
 /* ---------- Control Plane: approvals, remote jobs, memory health ---------- */
 .approvalRow {
   display: flex;

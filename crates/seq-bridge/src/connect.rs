@@ -1,7 +1,8 @@
-//! One Connect login per authenticated desktop or headless bridge.
+//! One Connect login, and at most one open Add a device invite, per authenticated desktop or headless bridge.
 use crate::boot;
 use seq_shell::{
     account::{check_code, refresh, AccountStatus, Login, Machine, MachineState, Signin},
+    connect_invite::Invites,
     e,
     peers::{connect, KeyId},
     Api, R,
@@ -14,7 +15,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub type Client = Arc<Mutex<Login>>;
+/// The sign-in in progress and the open invite. Both live in memory only and end with the connection.
+#[derive(Clone, Default)]
+pub struct Client {
+    login: Arc<Mutex<Login>>,
+    invites: Arc<Invites>,
+}
 
 fn row(s: &AccountStatus, m: &Machine) -> Value {
     let key = m.key.to_hex();
@@ -135,11 +141,13 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
     match method {
         "connect.signin_start" => {
             client
+                .login
                 .lock()
                 .map_err(e)?
                 .signin_start(api, arg("provider")?, p["email"].as_str())
         }
         "connect.signin_poll" => match client
+            .login
             .lock()
             .map_err(e)?
             .signin_poll(api, p["code"].as_str().or_else(|| p["credential"].as_str()))?
@@ -171,6 +179,22 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
                 _ => Err("Invalid Connect request".into()),
             }
         }
+    }
+}
+
+/// Add a device (`connect.invite_*`): on a computer in the account, a single-use link and the one-click allow of the
+/// computer that proves it; on the new computer, the proof.
+pub fn invite(api: &Arc<Api>, client: &Client, method: &str, p: &Value) -> R<Value> {
+    let arg = |k: &str| p[k].as_str().ok_or_else(|| format!("Missing {k}"));
+    match method {
+        "connect.invite_start" => api.connect_invite_start(&client.invites),
+        "connect.invite_cancel" => Ok(api.connect_invite_cancel(&client.invites)),
+        "connect.invite_allow" => {
+            let s = api.connect_invite_allow(&client.invites, arg("key")?)?;
+            Ok(status(&ready(api, s)?))
+        }
+        "connect.invite_join" => api.connect_invite_join(arg("link")?),
+        _ => Err("Invalid Connect request".into()),
     }
 }
 
