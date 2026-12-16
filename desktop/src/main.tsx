@@ -116,6 +116,7 @@ import {
   Steps,
   WaitingOn,
   waitingOn,
+  runningCommand,
   ArtifactChip,
   artifactGlyph,
   artifactsByTurn,
@@ -998,6 +999,8 @@ export function Transcript({
   root,
   agents = [],
   stopAgents,
+  stopAgent,
+  stopTurn,
   thread,
 }: {
   root?: string;
@@ -1006,6 +1009,9 @@ export function Transcript({
   // The thread's subagents, and how to stop the running ones: a turn waiting on them says so in its run.
   agents?: Data[];
   stopAgents?: () => void;
+  stopAgent?: (id: string) => void;
+  // Stops the running turn: a command it still runs goes with it.
+  stopTurn?: () => void;
   messages: Data[];
   live: string;
   working: boolean;
@@ -1075,6 +1081,7 @@ export function Transcript({
             last = turn.at(-1)!;
           const active = working && index === groups.length - 1;
           const waiting = active && !conversation ? waitingOn(turn, agents) : [];
+          const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
           const authors = conversation ? rows.filter((m, i) =>
             m.kind === "text" && m.role !== "user" &&
             (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
@@ -1088,9 +1095,9 @@ export function Transcript({
                 hideThinking={!!conversation}
                 root={root}
                 active={active && !reply.length}
-                waiting={waiting.length ? (
-                  <WaitingOn agents={waiting} details={(id) => open({ tool: "Side thread", name: id })}
-                    stop={() => stopAgents?.()} />
+                waiting={waiting.length || command ? (
+                  <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
+                    stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
                 ) : undefined}
                 seconds={Math.max(
                   0,
@@ -2291,6 +2298,7 @@ function App() {
                     changes={[]}
                     artifacts={sideData.data?.artifacts || []}
                     open={open}
+                    stopTurn={() => void call("stopChild", { thread, id: child.id }).then(refresh, (e) => report(reason(e)))}
                   />
                   {sideQuestions.map((q) => (
                     <Approval key={q.item.id} question={q} refresh={refresh} />
@@ -2799,6 +2807,8 @@ function App() {
                     agents={children}
                     stopAgents={() => void Promise.all(children.filter((a) => a.running)
                       .map((a) => call("stopChild", { thread, id: a.id }))).then(refresh, (e) => report(reason(e)))}
+                    stopAgent={(id) => void call("stopChild", { thread, id }).then(refresh, (e) => report(reason(e)))}
+                    stopTurn={stop}
                     root={current ? rootOf(current, rows) : scope.project}
                   />
                 </>

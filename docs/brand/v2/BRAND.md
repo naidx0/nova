@@ -309,7 +309,10 @@ Never recolour it with an accent, stretch it or add effects.
   meaning: Ring for working and running, Wave for thinking, Dots for searching, Ping for waiting on another thread.
   Nothing else spins.
 - **The waiting line** is a flat card: the Ring, the shimmering count ("Waiting on 2 subagents"), the newest model's
-  name in Geist Mono, its task, then Details and Stop.
+  name in Geist Mono, its task, how long it has waited in tabular figures, then Details and Stop. A command the turn
+  still runs takes the same line with the still terminal glyph, "Waiting" and the command in Geist Mono. Details opens
+  Background work, a floating panel: each piece of work with its state and clock, its whole command or task on a quiet
+  `--s1` code surface, then Open (a side thread), Copy and Stop.
 - **Reduced motion** turns every animation and transition off (`prefers-reduced-motion: reduce`); the shimmer's words
   hold the peak ink.
 
