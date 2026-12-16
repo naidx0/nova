@@ -1061,13 +1061,13 @@ svg.bot[style*="--mark-size"] {
   font-size: var(--f14);
   font-weight: 550;
 }
-.connectActions, .connectStats, .connectHeadless, .connectIdentity {
+.connectActions, .connectStats, .connectIdentity {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.connectPanel p, .connectStats, .connectIdentity, .connectServer, .connectCard {
+.connectPanel p, .connectStats, .connectIdentity, .connectServer, .connectHeadless, .connectCard {
   color: var(--t2);
   font-size: var(--f12);
 }
@@ -1106,9 +1106,9 @@ svg.bot[style*="--mark-size"] {
 .connectState.Active {
   color: var(--add-text);
 }
-.connectHeadless {
-  justify-content: space-between;
-  padding: 4px 0;
+/* Headless server opens like Enter an address: one quiet line until asked for. */
+.connectHeadless > :not(summary) {
+  margin-top: 8px;
 }
 .connectAdmit {
   display: flex;
@@ -1140,7 +1140,7 @@ button.connectCopy {
   gap: 12px;
   overflow-wrap: anywhere;
 }
-.connectServer summary {
+.connectServer summary, .connectHeadless summary {
   cursor: pointer;
 }
 .connectServer form {

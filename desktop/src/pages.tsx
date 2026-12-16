@@ -3797,8 +3797,10 @@ export function Station(props: PageProps) {
                   </div>
                 </div>
                 <ConnectPanel machines={machines} active={active} />
-                <h2 className="mt-5">Remote jobs</h2>
-                <RemoteJobs available={!!props.jobs?.available} jobs={props.jobs?.jobs || []} />
+                {!!props.jobs?.jobs.length && <>
+                  <h2 className="mt-5">Remote jobs</h2>
+                  <RemoteJobs available={!!props.jobs.available} jobs={props.jobs.jobs} />
+                </>}
               </>
             )}
             {page === "PRs" && (
@@ -5332,11 +5334,13 @@ function CopyValue({ value, name }: { value: string; name: string }) {
   }}><code>{value}</code>{copied ? <Check /> : <Copy />}</button>;
 }
 
+// Closed until asked for, like Enter an address: most people never run one.
 export function Headless() {
-  return <div className="connectHeadless">
-    <span><b>Headless server</b><p>Run on a VPS to link it to your account.</p></span>
+  return <details className="connectHeadless">
+    <summary>Headless server</summary>
+    <p>Run this on a VPS to link it to your account.</p>
     <CopyValue value="seq-bridge connect" name="command" />
-  </div>;
+  </details>;
 }
 
 type Device = Extract<ConnectChallenge, { provider: "github" }>;

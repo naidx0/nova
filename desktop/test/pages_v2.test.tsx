@@ -708,7 +708,9 @@ test("Connect offers three sign-ins, the headless command and a device challenge
     else delete (navigator as any).clipboard;
     delete g.nova.openExternal;
   }
-  assert.match(renderToStaticMarkup(<pages.Headless />), /seq-bridge connect/);
+  const headless = renderToStaticMarkup(<pages.Headless />);
+  assert.match(headless, /seq-bridge connect/);
+  assert.match(headless, /^<details class="connectHeadless"><summary>Headless server<\/summary>/, "closed until asked for");
 });
 
 test("with no account server, Connect offers one button that deploys it and tucks the address away", async () => {
@@ -1021,6 +1023,21 @@ test("a Capability Card names its transport rung and refreshes from the linked c
       jobs: { available: true, jobs: [job()] } } as any} />
   </fleet.ConnectContext.Provider>);
   for (const word of ["Refresh card", "Remote jobs", "Sent to Build host"]) assert.ok(html.includes(word), word);
+});
+
+test("Machines shows Remote jobs only once there is one, and keeps Headless server folded away", () => {
+  const host = { ...peer, connection: peer, providers: [{ id: "codex" }], running: [], queued: 0 };
+  const draw = (jobs: unknown) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={{} as any}>
+    <pages.Station {...{ home, providers, machines: [host], page: "Machines", jobs } as any} />
+  </fleet.ConnectContext.Provider>);
+  for (const jobs of [{ available: true, jobs: [] }, { available: false, jobs: [] }, undefined]) {
+    const html = draw(jobs);
+    for (const word of ["Remote jobs", "No remote jobs yet", "appear once this computer is linked"])
+      assert.ok(!html.includes(word), word);
+    assert.match(html, /<details class="connectHeadless"><summary>Headless server<\/summary>/);
+    assert.doesNotMatch(html, /<details class="connectHeadless" open/);
+  }
+  assert.match(draw({ available: true, jobs: [job()] }), /<h2 class="mt-5">Remote jobs<\/h2>/, "control: one job shows them");
 });
 
 test("a service an agent brings never stalls at the agent picker: pick one, finish in its connectors, or add a server", () => {
