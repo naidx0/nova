@@ -5371,7 +5371,7 @@ its machine key — the same `machine` key peer chats use — so a computer has 
 
 | App command | args | returns |
 |---|---|---|
-| `account_url` | `{}` | `{ url: string \| null, from: "env" \| "setting" \| "none" }` |
+| `account_url` | `{}` | `{ url: string \| null, from: "env" \| "setting" \| "none", found?: string }`; `found` only with no URL: the host of the Nova Connect another of the person's linked computers uses, from its line on the GitHub Link list (`github_link::Entry::connect`, the host of an https address with nothing after it, never loopback, an IP, a session, a key or an invite; the newest such line of a computer linked here and not removed). The app only offers it; nothing is saved without the person's yes |
 | `account_set_url` | `{ url }` (`""` clears; https, or http on loopback; another address first deletes the session token, so the old server's never reaches the new one) | `null` |
 | `account_status` | `{}` | `AccountStatus`; a dead session is dropped locally and reads signed-out |
 | `account_signin_start` | `{ email }` | `null`; the registry mails a six-digit code (10 min, 5 tries) |

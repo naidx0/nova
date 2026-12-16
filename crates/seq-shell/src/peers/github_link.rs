@@ -6,7 +6,8 @@
 //! yeses of a device pairing (840) on their own, but only for keys the account lists: a key it does not list waits for
 //! its person's yes, as every device code does. Code pairing stays the way to link without an account. Each computer's
 //! line also names the relay it listens on, so linked computers that both restarted without each other's address
-//! find each other again (the network has no address lookup of its own).
+//! find each other again (the network has no address lookup of its own), and the host of the Nova Connect it uses, so
+//! a linked computer with none set can offer that one to its person ([`connect_found`]).
 //!
 //! A computer the account linked becomes a full member of the person's device circle, the same as one linked by a
 //! typed code, and each side records it ([`joined`]) until its person has been told once, with Remove. A computer the
@@ -16,7 +17,8 @@
 //!
 //! The token is the GitHub App session from the OS credential store (`github_app::token`), or `seq-node`'s own memory
 //! when the computer has none, never a file, and it reaches curl on its standard input, never its command line. The
-//! gist holds keys, names, relays (never a direct address) and device codes that end in ten minutes, never a token. A
+//! gist holds keys, names, relays (never a direct address), Nova Connect hosts and device codes that end in ten
+//! minutes, never a token, session, machine key or Add a device invite. A
 //! secret gist is unlisted, not private: a code read from it lets a stranger ask, and the ask waits for a yes because
 //! the stranger's key is not on the account's list (`seq-node` asks no typed yes when signed in, so nobody answers it
 //! there). Whoever can write the gist (the account, or a token for it) can list a key of their own and is linked as one
@@ -117,6 +119,10 @@ pub struct Entry {
     /// address dials it there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    /// The Nova Connect this computer uses, as its host ([`crate::account::public_host`]): a linked computer with none
+    /// set offers it to its person. Never a session, key or invite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect: Option<String>,
     /// Another computer removed this one, and the person at it asked to link again (until it links): the computers that
     /// know the removal leave it a code, and its ask on any computer waits for the person's yes there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -141,6 +147,11 @@ fn relay_ok(r: &str) -> bool {
     a.valid()
 }
 
+/// A Nova Connect host a computer may put on the account's list: one [`crate::account::public_host`] gives back as is.
+fn connect_ok(h: &str) -> bool {
+    crate::account::public_host(&format!("https://{h}")).as_deref() == Some(h)
+}
+
 impl Board {
     /// What GitHub handed back, kept only where it is well formed: hex keys, short names and codes, and caps.
     fn clean(mut self) -> Board {
@@ -149,6 +160,7 @@ impl Board {
         self.devices.truncate(MAX_DEVICES);
         for e in self.devices.iter_mut() {
             e.relay = e.relay.take().filter(|r| relay_ok(r));
+            e.connect = e.connect.take().filter(|h| connect_ok(h));
         }
         self.invites
             .retain(|i| key(&i.from) && key(&i.to) && i.code.len() <= 256);
@@ -886,6 +898,16 @@ pub(crate) const ACCOUNT_START: &str = "account_start";
 
 /// Whether this computer's launch started it linking by the account and the person has not read that notice yet. One
 /// kept that does not read is set aside and the notice is said once more, until the person reads it.
+/// Where a computer keeps the Nova Connect host its linked computers' lines name ([`connect_found`]).
+const CONNECT_FOUND: &str = "account_connect_found";
+
+/// The host of the Nova Connect another of the person's linked computers uses, as the account's list last said: what
+/// `account_url` offers while this computer has none set. Only ever offered: the person says yes, and the app checks
+/// the host answers as Nova Connect, before anything is saved.
+pub fn connect_found(m: &mut Machine) -> Option<String> {
+    kept::<Option<String>>(m, CONNECT_FOUND).ok().flatten()
+}
+
 pub fn account_start_unread(m: &mut Machine) -> bool {
     if m.db.get::<bool>(ACCOUNT_START).is_err() && kept::<bool>(m, ACCOUNT_START).is_ok() {
         let _ = m.save(ACCOUNT_START, &true);
@@ -1010,6 +1032,8 @@ pub struct Linker {
     /// This computer's asks on another's code that wait for that one's yes, until the code's life ends: it leaves no
     /// code of its own for that computer meanwhile.
     asked: HashMap<KeyId, i64>,
+    /// The host of the Nova Connect this computer uses ([`crate::account::connect_host`]), put on its line each round.
+    pub connect: Option<String>,
 }
 
 impl Linker {
@@ -1084,6 +1108,7 @@ impl Linker {
         let linked = m.social.devices().len();
         let name = m.device_name();
         let relay = m.net.relay().filter(|r| relay_ok(r));
+        let connect = self.connect.clone().filter(|h| connect_ok(h));
         // Removed by another computer, this one links by the account no more until the person at it asks again; then
         // its line says so until it links, it only uses a code, and once that ask is made it only takes the yes.
         if fresh {
@@ -1119,10 +1144,12 @@ impl Linker {
                 if e.name == name
                     && e.linked == linked
                     && e.relay == relay
+                    && e.connect == connect
                     && e.again == again
                     && now - e.at < REFRESH_MS => {}
             Some(e) => {
                 (e.name, e.linked, e.at, e.relay, e.again) = (name, linked, now, relay, again);
+                e.connect = connect;
                 changed = true;
             }
             None => {
@@ -1132,9 +1159,22 @@ impl Linker {
                     linked,
                     at: now,
                     relay,
+                    connect,
                     again,
                 });
                 changed = true;
+            }
+        }
+        // The Nova Connect a linked computer of the person's uses (the newest line's), for this one to offer while it
+        // has none: never one from a computer this one has not linked, or one the person removed.
+        if fresh {
+            let found = (board.devices.iter())
+                .filter(|e| e.key != me_hex && e.connect.is_some() && m.is_linked(&e.key))
+                .filter(|e| KeyId::from_hex(&e.key).is_some_and(|k| !out(m, &k)))
+                .max_by_key(|e| e.at)
+                .and_then(|e| e.connect.clone());
+            if kept::<Option<String>>(m, CONNECT_FOUND)? != found {
+                m.save(CONNECT_FOUND, &found)?;
             }
         }
         let listed = board.listed(&me);
@@ -1408,14 +1448,19 @@ fn token_unless_parked(
 /// is under way it steps every [`BUSY_MS`] on the list it read (no call to GitHub, and nothing written: a change there
 /// reads the list again first), so the yeses follow each other quickly. Signed out it reads the credential store once,
 /// then nothing until a sign-in here ([`round_token`]). Each full round also keeps the person's public friend card
-/// (`github_friend`).
-pub fn spawn(peers: Peers) {
-    spawn_with(peers, round_token(), true);
+/// (`github_friend`), and puts the host of the Nova Connect `connect` names on this computer's line.
+pub fn spawn(peers: Peers, connect: Box<dyn Fn() -> Option<String> + Send>) {
+    spawn_with(peers, round_token(), true, connect);
 }
 
 /// [`spawn`] with the token from `source` (`seq-node --github` keeps its own sign-in), and the public friend card only
 /// when `card` (a server's user name is not the person's name, and nobody is there to say yes to a friend).
-pub fn spawn_with(peers: Peers, source: Box<dyn Fn() -> Option<String> + Send>, card: bool) {
+pub fn spawn_with(
+    peers: Peers,
+    source: Box<dyn Fn() -> Option<String> + Send>,
+    card: bool,
+    connect: Box<dyn Fn() -> Option<String> + Send>,
+) {
     let _ = std::thread::Builder::new()
         .name("github-link".into())
         .spawn(move || {
@@ -1427,6 +1472,7 @@ pub fn spawn_with(peers: Peers, source: Box<dyn Fn() -> Option<String> + Send>, 
                     continue;
                 };
                 let now = now_ms();
+                looper.linker.connect = connect();
                 let token = looper.pass(&CurlGh, &*source, &me, now, |l, board, fresh| {
                     peers.with_quiet(|m| l.step_read(m, board, fresh, now))
                 });
@@ -4964,6 +5010,90 @@ mod tests {
         assert!(w.m[0].github_findable().unwrap().on, "on again everywhere");
     }
 
+    /// The Nova Connect the person set up on one computer reaches their other ones through the account's list, as its
+    /// host only: a linked computer with none set can offer it. A line from a computer this one never linked, or one
+    /// that is not a host, is never offered.
+    #[test]
+    fn the_nova_connect_host_travels_through_the_account_list_to_linked_computers_only() {
+        const HOST: &str = "nova-connect.home.workers.dev";
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+            ],
+        );
+        w.l[0].connect = Some(HOST.into());
+        assert!(w.until(&gh, &[], 2000, |w| w.both(0, 1)), "the two link");
+        w.round(&gh, &[]);
+        assert_eq!(
+            connect_found(&mut w.m[1]).as_deref(),
+            Some(HOST),
+            "offered on the laptop"
+        );
+        assert_eq!(connect_found(&mut w.m[0]), None, "never its own");
+        let board = gh.board_of("octo");
+        let home = w.m[0].key().to_hex();
+        let line = board.devices.iter().find(|e| e.key == home).unwrap();
+        assert_eq!(line.connect.as_deref(), Some(HOST));
+        let text = &gh.gists_of("octo")[0].1;
+        assert!(
+            text.contains(&format!("\"connect\": \"{HOST}\"")),
+            "the host alone: {text}"
+        );
+        assert!(!text.contains("tok_"), "no token in the list");
+
+        // A computer of the account this one never linked writes a host, and a line names something that is not one.
+        let stranger = seq_peer::id::Identity::from_seed(&[77; 32]).key().to_hex();
+        let mut r = fetch(&gh, "tok_home").unwrap();
+        r.board.devices.push(Entry {
+            key: stranger,
+            name: "Look-alike".into(),
+            linked: 0,
+            at: w.now + 60_000,
+            relay: None,
+            connect: Some("evil.example.test".into()),
+            again: false,
+        });
+        (r.board.devices.iter_mut())
+            .find(|e| e.key == home)
+            .unwrap()
+            .connect = Some("https://nova-connect.home.workers.dev/v1".into());
+        assert!(store(&gh, "tok_home", &mut r).unwrap());
+        let read = fetch(&gh, "tok_laptop").unwrap().board;
+        let line = read.devices.iter().find(|e| e.key == home).unwrap();
+        assert_eq!(line.connect, None, "not a host: dropped as read");
+        let mut board = read;
+        w.l[1].step(&mut w.m[1], &mut board, w.now).unwrap();
+        assert_eq!(
+            connect_found(&mut w.m[1]),
+            None,
+            "the unlinked computer's host is not offered, and the linked one's line names none now"
+        );
+
+        // Cleared on the home computer: its line names none, and the laptop offers none.
+        w.l[0].connect = None;
+        w.round(&gh, &[]);
+        w.round(&gh, &[]);
+        assert_eq!(
+            gh.board_of("octo")
+                .devices
+                .iter()
+                .find(|e| e.key == home)
+                .unwrap()
+                .connect,
+            None
+        );
+        assert_eq!(connect_found(&mut w.m[1]), None);
+        // Set again, it comes back.
+        w.l[0].connect = Some(HOST.into());
+        w.round(&gh, &[]);
+        w.round(&gh, &[]);
+        assert_eq!(connect_found(&mut w.m[1]).as_deref(), Some(HOST));
+    }
+
     /// A PC and a Mac linked by one account never connected again: the link was made before linked computers
     /// kept each other's address, both restarted, and with no address neither could dial the other ("Not
     /// connected" for good, so nothing synced). Each computer's line on the account's list says which relay it
@@ -5100,6 +5230,7 @@ mod tests {
             linked: 0,
             at: T0,
             relay: None,
+            connect: None,
             again: false,
         });
         assert!(store(&gh, "tok", &mut init).unwrap());
@@ -5115,6 +5246,7 @@ mod tests {
             linked: 0,
             at: T0 + 1,
             relay: None,
+            connect: None,
             again: false,
         });
         assert!(store(&gh, "tok", &mut r_b).unwrap());
@@ -5126,6 +5258,7 @@ mod tests {
             linked: 0,
             at: T0 + 2,
             relay: None,
+            connect: None,
             again: false,
         });
         assert!(
@@ -5157,6 +5290,7 @@ mod tests {
                 linked: 0,
                 at: T0 + 10,
                 relay: None,
+                connect: None,
                 again: false,
             });
             Ok(true)
@@ -5176,6 +5310,7 @@ mod tests {
                 linked: 0,
                 at: T0 + 12,
                 relay: None,
+                connect: None,
                 again: false,
             });
             Ok(true)

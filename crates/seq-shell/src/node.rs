@@ -556,7 +556,12 @@ mod main_loop {
                 );
             });
             let token = move || crate::peers::github_link::token_in(&*session);
-            crate::peers::github_link::spawn_with(peers.clone(), Box::new(token), false);
+            crate::peers::github_link::spawn_with(
+                peers.clone(),
+                Box::new(token),
+                false,
+                Box::new(|| None),
+            );
         }
         let until = args.iter().any(|a| a == "--until-linked");
         loop {
@@ -1286,6 +1291,7 @@ mod tests {
                 linked: 0,
                 at: a.now,
                 relay: None,
+                connect: None,
                 again: false,
             });
             store(&a.gh, "tok_desk", &mut r).unwrap();

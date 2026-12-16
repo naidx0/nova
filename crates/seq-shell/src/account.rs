@@ -188,6 +188,41 @@ pub fn id_url(store: &Store) -> Option<String> {
         .or_else(|| store.kv(URL_KEY).ok().flatten().filter(|u| !u.is_empty()))
 }
 
+/// The account server's address as this computer may tell the person's other computers (the GitHub Link list): its
+/// host, with the port when not 443, for an `https://` address with nothing after the host. Never loopback or an IP
+/// literal, which another computer could not reach, and never anything but the host: no session, key or invite.
+pub fn public_host(url: &str) -> Option<String> {
+    let u = seq_http_bridge::url_allowed(url.trim()).ok()?;
+    if u.scheme() != "https"
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.query().is_some()
+        || u.fragment().is_some()
+        || !matches!(u.path(), "" | "/")
+    {
+        return None;
+    }
+    let h = u.host_str()?;
+    let name = h
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+    if !name || h.len() > 253 || h == "localhost" || h.ends_with(".localhost") {
+        return None;
+    }
+    if h.parse::<std::net::Ipv4Addr>().is_ok() {
+        return None;
+    }
+    Some(match u.port() {
+        Some(p) => format!("{h}:{p}"),
+        None => h.to_string(),
+    })
+}
+
+/// The host of the Nova Connect this computer uses ([`id_url`], as [`public_host`] makes it), for its GitHub Link line.
+pub fn connect_host(store: &Store) -> Option<String> {
+    id_url(store).and_then(|u| public_host(&u))
+}
+
 fn base(store: &Store) -> R<String> {
     let u =
         id_url(store).ok_or("Set the account server first (the setting, or SEQUENCE_ID_URL).")?;
@@ -885,18 +920,31 @@ impl Api {
         self.live.get().and_then(|l| l.peers.get().cloned())
     }
 
-    /// The registry URL in effect and where it came from (`env`, `setting`, or `none`).
+    /// The registry URL in effect and where it came from (`env`, `setting`, or `none`). With none, `found` is the host
+    /// of the Nova Connect another of the person's linked computers uses (GitHub Link,
+    /// [`crate::peers::github_link::connect_found`]), for the app to offer: never saved here without the person's yes.
     pub fn account_url(&self) -> R<serde_json::Value> {
-        let s = self.store.lock().unwrap();
+        let saved = self.store.lock().unwrap().kv(URL_KEY).ok().flatten();
         let env = std::env::var("SEQUENCE_ID_URL")
             .ok()
             .filter(|u| !u.is_empty());
-        let (url, from) = match (env, s.kv(URL_KEY).ok().flatten().filter(|u| !u.is_empty())) {
+        let (url, from) = match (env, saved.filter(|u| !u.is_empty())) {
             (Some(u), _) => (Some(u), "env"),
             (None, Some(u)) => (Some(u), "setting"),
             (None, None) => (None, "none"),
         };
-        Ok(serde_json::json!({"url": url, "from": from}))
+        let found = (self.account_peers())
+            .filter(|_| url.is_none())
+            .and_then(|p| {
+                p.with_quiet(|m| Ok(crate::peers::github_link::connect_found(m)))
+                    .ok()
+            })
+            .flatten();
+        let mut v = serde_json::json!({"url": url, "from": from});
+        if let Some(host) = found {
+            v["found"] = host.into();
+        }
+        Ok(v)
     }
 
     /// Settings field for the registry URL ("" clears it).
@@ -1235,6 +1283,44 @@ pub(crate) mod tests {
     use sequence_core::sync::Mutex;
     use std::net::TcpStream;
     use std::sync::Arc;
+
+    /// What a computer tells the person's others about its Nova Connect is the host of an https address with nothing
+    /// after it: never a loopback or IP address another computer cannot reach, a user, a path, a query or a fragment.
+    #[test]
+    fn only_a_public_https_host_is_told_to_the_other_computers() {
+        for (url, host) in [
+            (
+                "https://nova-connect.home.workers.dev",
+                "nova-connect.home.workers.dev",
+            ),
+            (
+                "https://Nova-Connect.Home.Workers.Dev/",
+                "nova-connect.home.workers.dev",
+            ),
+            (" https://id.example.com:8443 ", "id.example.com:8443"),
+            ("https://id.example.com:443", "id.example.com"),
+        ] {
+            assert_eq!(public_host(url).as_deref(), Some(host), "{url}");
+        }
+        for url in [
+            "http://localhost:8787",
+            "http://127.0.0.1:8787",
+            "https://localhost",
+            "https://127.0.0.1",
+            "https://[::1]:8443",
+            "https://203.0.113.7",
+            "http://id.example.com",
+            "https://rae@id.example.com",
+            "https://id.example.com/nova",
+            "https://id.example.com/?s=1",
+            "https://id.example.com/#invite",
+            "https://a\"b.example.com",
+            "",
+            "id.example.com",
+        ] {
+            assert_eq!(public_host(url), None, "{url}");
+        }
+    }
 
     #[derive(Clone, Default)]
     pub(crate) struct SentMail(Arc<Mutex<Vec<(String, String)>>>);

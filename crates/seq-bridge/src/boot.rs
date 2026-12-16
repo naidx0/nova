@@ -405,7 +405,9 @@ pub fn start_peers(
                 && seq_shell::peers::store::on_record(&live.data.join("peers/peers.db"))
                     .is_ok_and(|on| on.devices)
             {
-                seq_shell::peers::github_link::spawn(p.clone());
+                let store = live.store.clone();
+                let connect = move || seq_shell::account::connect_host(&store.lock().ok()?);
+                seq_shell::peers::github_link::spawn(p.clone(), Box::new(connect));
             }
             // The company corpus: served to the circle, kept current from its sources (peers/corpus.rs).
             seq_shell::peers::corpus::spawn(live.data.clone(), p);
