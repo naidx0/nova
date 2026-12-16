@@ -245,12 +245,12 @@ fn drop_token(secrets: &dyn seq_vault::Store) {
     }
 }
 
-/// This machine's key only if it already exists: a status read never mints one.
-fn stored_identity(keys: &dyn KeyVault) -> Option<Identity> {
-    keys.load(MACHINE_KEY_LABEL)
-        .ok()
-        .flatten()
-        .map(|s| Identity::from_seed(&s))
+/// This machine's key only if it already exists: a status read never mints one. A store that refuses is an error,
+/// never "no key".
+fn stored_identity(keys: &dyn KeyVault) -> R<Option<Identity>> {
+    Ok(keys
+        .load(MACHINE_KEY_LABEL)?
+        .map(|s| Identity::from_seed(&s)))
 }
 
 fn nonce(
@@ -319,8 +319,8 @@ static GENERATIONS: sequence_core::sync::Mutex<
 #[derive(Default)]
 struct Generation {
     n: u64,
-    /// The last read under this generation found a live session, so the background check ([`watch`]) reads the
-    /// account again. Off until then: signed out, refused by the credential store or with no account server, a
+    /// The last read under this generation found a session it could read, so the background check ([`watch`]) reads
+    /// the account again. Off until then: signed out, refused by the credential store or with no account server, a
     /// timer reading the store only asks the person for their password again and again.
     watch: bool,
 }
@@ -352,16 +352,15 @@ pub fn invalidate(peers: Option<&Peers>) {
     }
 }
 
-/// Whether the background check reads the account for this runtime: only once a read found a live session.
+/// Whether the background check reads the account for this runtime: only once a read found a readable session.
 fn watching(p: &Peers) -> bool {
     generation(p, |g| g.watch)
 }
 
-/// No session to watch: the background check stops reading until a read the person makes finds one again.
+/// No session or no account server: nobody stays admitted, and the background check stops reading until a read the
+/// person makes finds a session again.
 fn signed_out(store: &Store, peers: Option<&Peers>) -> AccountStatus {
-    if let Some(p) = peers {
-        generation(p, |g| g.watch = false);
-    }
+    invalidate(peers);
     unsigned(store)
 }
 
@@ -394,6 +393,10 @@ pub fn status(
     let Some(t) = token(secrets).inspect_err(|_| invalidate(peers))? else {
         return Ok(signed_out(store, peers));
     };
+    // A readable session is watched from here, through an outage too; admission still waits for the server's word.
+    if let Some(p) = peers {
+        generation(p, |g| g.watch |= started == Some(g.n));
+    }
     let v = match call(http, "GET", &format!("{b}/v1/session"), Some(&t), None) {
         Reply::Ok(v) => v,
         Reply::Unauthorized => {
@@ -414,7 +417,7 @@ pub fn status(
             }
             Reply::Failed(why) => return Err(why),
         };
-    let me = stored_identity(keys);
+    let me = stored_identity(keys).inspect_err(|_| invalidate(peers))?;
     let mine = me
         .as_ref()
         .and_then(|id| machines.iter().find(|m| m.key == id.key()).cloned());
@@ -453,7 +456,6 @@ pub fn status(
                 let current = started == Some(g.n);
                 if current {
                     p.connect.update(&allowed);
-                    g.watch = true;
                 }
                 current
             });
@@ -690,7 +692,7 @@ pub fn admit(
     let (b, t) = bound(store, secrets)?;
     let k = KeyId::from_hex(key).ok_or("Invalid machine key")?;
     check_code(&k, code)?;
-    let me = stored_identity(keys).ok_or("Missing machine key")?;
+    let me = stored_identity(keys)?.ok_or("Missing machine key")?;
     let current = status(store, secrets, keys, http, peers)?;
     if !current.bound {
         return Err("Admit from an active computer".into());
@@ -751,7 +753,7 @@ pub fn revoke(
     key: &str,
 ) -> R<AccountStatus> {
     let (b, t) = bound(store, secrets)?;
-    let me = stored_identity(keys).ok_or("Missing machine key")?;
+    let me = stored_identity(keys)?.ok_or("Missing machine key")?;
     let current = status(store, secrets, keys, http, peers)?;
     let person = current
         .person
@@ -1098,7 +1100,7 @@ impl Api {
     }
 }
 
-/// The background Connect check: [`refresh`], but only while the last read found a live session. Otherwise `None`,
+/// The background Connect check: [`refresh`], but only while the last read found a readable session. Otherwise `None`,
 /// with neither the credential store nor the account server asked: a session that ended, a store that refused and no
 /// account server at all each leave nothing to check until the person signs in or reads the account again.
 pub fn watch(api: &Api) -> Option<R<AccountStatus>> {
@@ -2110,5 +2112,102 @@ mod tests {
         assert!(!s.signed_in && !s.bound);
         assert!(!connects(&x.peers2, x.k1), "an ended session admits nobody");
         assert!(tick(&store, &x.sec2, &x.kv2, &Unasked, &x.peers2).is_none());
+    }
+
+    /// A status read on its own (sign-in, admit, revoke) that finds the session or the account server gone ends
+    /// admission itself: nobody stays admitted until a later refresh happens to run.
+    #[test]
+    fn a_status_read_that_finds_no_session_or_no_server_ends_admission() {
+        if std::env::var_os("SEQUENCE_ID_URL").is_some() {
+            return;
+        }
+        for gone in ["session", "server"] {
+            let x = admitted_pair();
+            let store = Store::open(&x.db).unwrap();
+            assert!(connects(&x.peers2, x.k1));
+            match gone {
+                "session" => drop_token(&x.sec2),
+                _ => store.set_kv(URL_KEY, "").unwrap(),
+            }
+            let s = status(&store, &x.sec2, &x.kv2, &Unasked, Some(&x.peers2)).unwrap();
+            assert!(!s.signed_in);
+            assert!(
+                !connects(&x.peers2, x.k1),
+                "{gone} gone: nobody stays admitted"
+            );
+            assert!(!watching(&x.peers2), "{gone} gone: nothing left to watch");
+        }
+    }
+
+    /// A computer that starts offline with a kept session watches it from the first read, admitting nobody, and is
+    /// admitted again by the first round after the account server answers.
+    #[test]
+    fn a_session_read_offline_is_watched_and_admits_again_once_the_server_answers() {
+        struct Down;
+        impl IdHttp for Down {
+            fn call(
+                &self,
+                _: &str,
+                _: &str,
+                _: Option<&str>,
+                _: Option<&serde_json::Value>,
+            ) -> Result<(u16, String), String> {
+                Err("could not reach the account server".into())
+            }
+        }
+        let x = admitted_pair();
+        let store = Store::open(&x.db).unwrap();
+        // A fresh launch: a new peer runtime on the same machine key, nothing watched yet.
+        let launched = peer_machine(&x.kv2, "Mini");
+        assert!(!watching(&launched));
+        assert!(status(&store, &x.sec2, &x.kv2, &Down, Some(&launched)).is_err());
+        assert!(
+            watching(&launched),
+            "a readable session is watched through an outage"
+        );
+        assert!(!connects(&launched, x.k1), "unconfirmed, it admits nobody");
+        let s = tick(&store, &x.sec2, &x.kv2, &TcpId(x.port), &launched)
+            .expect("the next round reads again")
+            .unwrap();
+        assert!(s.bound);
+        assert!(connects(&launched, x.k1));
+    }
+
+    /// The machine key refused by the credential store is an error, not "no key": it ends admission and the
+    /// rounds, so neither the background check nor the window's wait for admission asks for the password again.
+    #[test]
+    fn a_refused_machine_key_ends_admission_and_the_rounds() {
+        #[derive(Default)]
+        struct Refusing(std::sync::atomic::AtomicUsize);
+        impl KeyVault for Refusing {
+            fn load(&self, _: &str) -> Result<Option<[u8; 32]>, String> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err("denied".into())
+            }
+            fn store(&self, _: &str, _: &[u8; 32]) -> Result<(), String> {
+                Err("denied".into())
+            }
+        }
+        let x = admitted_pair();
+        let store = Store::open(&x.db).unwrap();
+        let http = TcpId(x.port);
+        let keys = Refusing::default();
+        assert!(connects(&x.peers2, x.k1));
+        assert!(status(&store, &x.sec2, &keys, &http, Some(&x.peers2)).is_err());
+        assert!(
+            !connects(&x.peers2, x.k1),
+            "an unreadable machine key admits nobody"
+        );
+        for _ in 0..5 {
+            assert!(tick(&store, &x.sec2, &keys, &http, &x.peers2).is_none());
+        }
+        assert_eq!(keys.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // Control: the key read again on purpose, the computer is admitted again.
+        assert!(
+            status(&store, &x.sec2, &x.kv2, &http, Some(&x.peers2))
+                .unwrap()
+                .bound
+        );
+        assert!(connects(&x.peers2, x.k1));
     }
 }
