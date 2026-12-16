@@ -385,7 +385,8 @@ pub fn profile_block(t: &Teammate, skills: &[crate::skills::Skill]) -> String {
 
 /// What a local Pilot turn carries inside `<sequence>`: [`profile_block`]'s fitted profile with the turn's context
 /// added: its own memory (none for a peer's prompt, a guest run), the other Pilots it may hand work to, the
-/// connectors its run gets and those it still needs (a Setup Card), and the turn's folder.
+/// connectors its run gets and those it still needs (a Setup Card), the turn's folder, and the computer it runs on (none
+/// on a guest run).
 #[allow(clippy::too_many_arguments)]
 pub fn pilot_brief(
     t: &Teammate,
@@ -396,6 +397,7 @@ pub fn pilot_brief(
     missing: Vec<crate::pilot_prompt::PromptMissingConnector>,
     work_folder: Option<String>,
     guest: bool,
+    host: Option<crate::pilot_prompt::PromptHost>,
 ) -> String {
     let fitted = profile_input(t, skills);
     let mut full = crate::pilot_prompt::PilotPromptInput::from_local(
@@ -413,6 +415,7 @@ pub fn pilot_brief(
     full.instructions = fitted.instructions;
     full.skills = fitted.skills;
     full.rules = fitted.rules;
+    full.host = host.filter(|_| !guest);
     crate::pilot_prompt::assemble_body(&full)
 }
 

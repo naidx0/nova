@@ -36,7 +36,8 @@ pub fn teammate_of(s: &Store, thread: i64) -> Option<String> {
 }
 
 /// The teammate's DM thread, made the first time it is opened (in `project`, so its turns have a folder to read from). One
-/// made before a folder was known takes the first folder it is opened with.
+/// made before a folder was known takes the first folder it is opened with; one with a folder keeps it (a room's reply
+/// opens it with the room's). The person changes it only through [`keep_folder`].
 pub fn open(s: &Store, mate: &Teammate, project: Option<&str>) -> Result<i64, String> {
     let known = s
         .kv(&dm_key(&mate.id))
@@ -198,6 +199,20 @@ impl Api {
             Some(self.prepare_picks(request, picks).await?)
         };
         let mate = owner()?;
+        // An explicit folder already on the Pilot's DM takes priority over a message's active project;
+        // when the DM has no folder yet, a valid folder sent with the message becomes its folder from then on.
+        let effective_project = {
+            let s = self.store.lock().map_err(e)?;
+            let current = s.thread(thread_id).map_err(e)?.and_then(|t| t.project);
+            if current.is_some() {
+                current
+            } else if let Some(folder) = project.as_deref().filter(|p| !p.trim().is_empty()) {
+                keep_folder(&s, thread_id, folder)?;
+                Some(folder.to_string())
+            } else {
+                None
+            }
+        };
         self.run_agent_as(
             thread_id,
             request.into(),
@@ -205,7 +220,7 @@ impl Api {
             self.hub.mode(),
             mate.model,
             mate.effort,
-            project,
+            effective_project,
             None,
             None,
             Some(mate.id),
@@ -230,11 +245,24 @@ impl Api {
                 t.name
             ));
         }
-        let project = project.filter(|p| !p.trim().is_empty());
-        let id = open(&s, &t, project.as_deref())?;
+        let id = open(&s, &t, None)?;
+        // A folder the person sends here is the DM's from then on, once it is one a run may use.
+        if let Some(folder) = project.as_deref().filter(|p| !p.trim().is_empty()) {
+            keep_folder(&s, id, folder)?;
+        }
         let project = s.thread(id).map_err(e)?.and_then(|thread| thread.project);
         Ok(json!({ "thread_id": id, "project": project, "teammate": crate::teammates::view(&t) }))
     }
+}
+
+/// A folder the person sends to a Pilot (with a message, or opening its DM) is DM `thread`'s folder from then on: this turn
+/// and every later one work in it, and the Pilot's page shows it. One a run may not use (missing, or a protected place) is
+/// refused and nothing is kept.
+fn keep_folder(s: &Store, thread: i64, folder: &str) -> R<()> {
+    let path = crate::control::project_dir(&Some(folder.to_string()))?;
+    sequence_core::runfolder::check(&path)?;
+    s.set_thread_project(thread, Some(folder)).map_err(e)?;
+    Ok(())
 }
 
 /// What a DM run reads from: whose DM it is and its folder (files are searched there).
@@ -1117,6 +1145,63 @@ mod tests {
             .map(|t| t.id)
             .collect();
         assert_eq!(listed, vec![chat]);
+    }
+
+    /// A folder sent to a Pilot was used for one turn and dropped: a DM with no folder went back to Nova Workspace on
+    /// its next turn. A folder the person sends (with a message, or opening the DM through `teammate_dm`) is the DM's from
+    /// then on, once it is one a run may use; a missing one is refused and the DM keeps its own. Opening the DM from a
+    /// room's reply (`dm::open` with the room's folder) never replaces the one the person chose.
+    #[test]
+    fn a_folder_the_person_sends_is_the_dms_and_a_rooms_reply_never_replaces_it() {
+        use sequence_core::approval::{ApprovalHub, Mode};
+        let s = Store::memory_db().unwrap();
+        let j = mate("juniper", "Juniper");
+        s.put_teammate(&j).unwrap();
+        let dir = std::env::temp_dir().join(format!("seq-dm-sent-{}", rand_tag()));
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        std::fs::create_dir_all(dir.join("room")).unwrap();
+        let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let (hub, _asks) = ApprovalHub::new(Mode::Auto);
+        let api = Api {
+            store: std::sync::Arc::new(Mutex::new(s)),
+            trace_db_path: None,
+            hub,
+            socket: PathBuf::new(),
+            runs: Default::default(),
+            events: std::sync::Arc::new(crate::NoEvents),
+            live: Default::default(),
+        };
+        let sent = |folder: &str| api.teammate_dm("juniper".into(), Some(folder.into()));
+        let folder = |dm: i64| {
+            api.store
+                .lock()
+                .unwrap()
+                .thread(dm)
+                .unwrap()
+                .unwrap()
+                .project
+        };
+
+        let dm = sent(&path("app")).unwrap()["thread_id"].as_i64().unwrap();
+        assert_eq!(folder(dm), Some(path("app")), "the folder sent is kept");
+        assert!(sent(&path("gone")).is_err(), "a missing folder is refused");
+        assert_eq!(folder(dm), Some(path("app")), "and the DM keeps its own");
+
+        let opened = open(&api.store.lock().unwrap(), &j, Some(&path("room"))).unwrap();
+        assert_eq!(opened, dm);
+        assert_eq!(
+            folder(dm),
+            Some(path("app")),
+            "a room's reply never replaces it"
+        );
+
+        keep_folder(&api.store.lock().unwrap(), dm, &path("room")).unwrap();
+        assert_eq!(
+            folder(dm),
+            Some(path("room")),
+            "a message's folder is kept the same way"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The tool covers the four things a DM is asked about, and each answer is what the store says.

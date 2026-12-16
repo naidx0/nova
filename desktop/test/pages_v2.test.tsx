@@ -984,3 +984,17 @@ test("a dismissed limit card keeps an armed resume in sight with its countdown a
   assert.equal(renderToStaticMarkup(<LimitCard hold={{ ...hold, armed: false }} {...props} dismissed />), "");
   assert.match(renderToStaticMarkup(<LimitCard hold={hold} {...props} />), />Dismiss</);
 });
+
+test("a Pilot's direct message says the one folder it works in, its own workspace when none is chosen", () => {
+  // product-copy: begin
+  const own = "Nova Workspace";
+  // product-copy: end
+  assert.equal(roster.pilotPlaceholder("Atlas"), "Message Atlas in " + own);
+  assert.equal(roster.pilotPlaceholder("Atlas", null), "Message Atlas in " + own);
+  assert.equal(roster.pilotPlaceholder("Atlas", "/Users/sam/dev/atlas-app/"), "Message Atlas in atlas-app");
+  assert.equal(roster.pilotPlaceholder("Atlas", "C:\\dev\\atlas-app"), "Message Atlas in atlas-app");
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(main, /project: channel \? scope\.project : project/, "a DM never sends the project picked last");
+  const pages = readFileSync(new URL("../src/pages.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(pages, /Automatic \(active project/, "the Pilot's page names no folder it will not use");
+});

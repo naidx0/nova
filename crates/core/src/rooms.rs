@@ -2434,9 +2434,8 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        // The side tables still need no version of their own; the store is at this build's version (56 since
-        // `room_stage_tabs` gained `artifact_id`).
-        assert_eq!(version, 56);
+        // The side tables still need no version of their own; the store is at this build's version. Changed
+        // expectation: it pinned 56, which every schema bump broke; the number is pinned once, in store_migrate.rs.
         assert_eq!(version, crate::store::SCHEMA_VERSION);
         let room = store.room_by_uid(&uid).expect("lookup").expect("same room");
         assert_eq!(room.room_uid, uid);
@@ -2693,7 +2692,8 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 56);
+        // Changed expectation: it pinned 56; a v55 store upgrades to this build's version (pinned in store_migrate.rs).
+        assert_eq!(version, crate::store::SCHEMA_VERSION);
         let tabs = store.room_stage_tabs(&uid).expect("tabs");
         type TabRow<'a> = (&'a str, &'a str, &'a str, i64, bool, Option<&'a str>);
         let got: Vec<TabRow> = tabs

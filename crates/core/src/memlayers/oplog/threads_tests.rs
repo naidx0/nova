@@ -624,6 +624,41 @@ fn a_thread_that_took_a_message_from_the_other_computer_is_newer_there() {
     assert!(at > 1, "updated when the message came: {at}");
 }
 
+/// Old settled threads came back unsettled after a sync: a person's message from before the settle that was logged
+/// after it (a backfill of old messages, a computer whose clock runs behind) folded in after the settle and the unsettle
+/// trigger cleared it. Only a message written after the settle reopens a thread.
+#[test]
+fn a_message_from_before_the_settle_logged_after_it_leaves_the_thread_settled() {
+    let pc = thread_store();
+    let mac = thread_store();
+    let old = pc.create_thread("Old work", "claude", None).unwrap();
+    let reopened = pc.create_thread("Reopened", "claude", None).unwrap();
+    pc.add_message(old, "user", "text", "start").unwrap();
+    pc.add_message(reopened, "user", "text", "start").unwrap();
+    sync(&pc, &mac);
+    let (old_m, reopened_m) = (titled(&mac, "Old work"), titled(&mac, "Reopened"));
+
+    // The PC settles one after the Mac's next message is written and the other before it.
+    let later = crate::store::now() + 600_000;
+    pc.set_thread_settled(old, true, later).unwrap();
+    pc.set_thread_settled(reopened, true, 1_000).unwrap();
+    sync(&pc, &mac);
+    mac.add_message(old_m, "user", "text", "one more thing")
+        .unwrap();
+    mac.add_message(reopened_m, "user", "text", "and again")
+        .unwrap();
+    sync(&mac, &pc);
+    sync(&pc, &mac);
+
+    assert_eq!(state(&pc, old).5, Some(later), "the PC keeps its settle");
+    assert_eq!(state(&mac, old_m).5, Some(later), "and so does the Mac");
+    assert_eq!(
+        state(&pc, reopened).5,
+        None,
+        "control: a message written after the settle reopens it"
+    );
+}
+
 /// A rename or a settle made here wakes the device sync (`on_mem_ops`), which logs it on its next pass and offers it:
 /// without the nudge it would wait for the next note or network event.
 #[test]
