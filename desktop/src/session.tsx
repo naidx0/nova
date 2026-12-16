@@ -32,7 +32,8 @@ export function Manage({ thread, close, revision }: { thread: string; close: () 
         rpc("session.member.set_access", { thread, member: m.key, access: e.target.value }).then(read, err => fail(reason(err)))}>
         <option value="view">View only</option><option value="send">Send prompts</option>
         <option value="control">Send, stop and decide once</option>
-      </select></label>)}
+      </select><button type="button" className="sq" onClick={() =>
+        rpc("session.member.remove", { thread, member: m.key }).then(read, e => fail(reason(e)))}>Remove</button></label>)}
     <button type="button" className="sq" onClick={() => rpc("session.unshare", { thread }).then(close, e => fail(reason(e)))}>Stop sharing</button>
     {error && <p role="alert">{error}</p>}
   </section>;

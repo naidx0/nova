@@ -2527,7 +2527,16 @@ not grant consent. The listener resumes on launch for saved shared rooms. No roo
 | `session.stop` | `thread, run_id` | Stop exactly the named run. Requires control. |
 | `session.answer` | `thread, run_id, approval_id, decision` | First allow or deny wins for one tool call. Requires control. |
 | `session.member.set_access` | `thread, member, access` | Host grants view (default), send or control by member public key. Grants expire on host restart. |
-| `session.unshare` | `thread` | Host closes all access and links. The original thread stays local. |
+| `session.member.remove` | `thread, member` | Host removes a member by public key. Their queued prompts, terminal view and preview view close at once. |
+| `session.unshare` | `thread` | Host closes all access and links, and every guest's terminal and preview view. The original thread stays local. |
+| `session.files.list` | `thread` (a guest's copy) | The host's tracked and untracked files of the shared thread's worktree, else its project, at most 5,000 relative names. Git's own folder, secrets (`.env`, key files, credential folders) and Sequence's own folders never appear. |
+| `session.files.read` | `thread, name` | `{before, after, read_only: true}` for one relative name: after as the file is now, before as the folder's `HEAD` has it (empty when absent). Text only, 1 MiB at most, read in 256 KiB pages. Absolute paths, `.` or `..`, links leading out, secrets and Sequence's own folders are refused. |
+| `session.changes` | `thread` | The shared thread's uncommitted changes against its own `HEAD`, `{name, add, del}` rows as `changes` gives them, secrets left out. |
+| `session.terminal.open` | `thread` | Watch the host's newest terminal in the shared thread: `{handle, data, cursor, open, reset}` with up to 64 KiB of recent output. There is no input method. |
+| `session.terminal.read` | `thread, handle, cursor` | Output after `cursor`; `reset: true` returns the whole kept tail when the cursor fell behind. |
+| `session.preview.open` | `thread, url?` | The preview the host shares from its Browser tab (the switch that lets agents inspect it): `{handle, url, title, viewport, image: {mime, data}}`. A `url` other than the shared page is refused. |
+| `session.preview.read` | `thread, handle` | A new picture of the same shared preview. |
+| `session.terminal.close`, `session.preview.close` | `thread, handle` | Close that view. |
 | `room.state` | none | `{notice: string or null, rooms, pending, invites}`. Rooms are peer status rows with local `thread` strings. Pending holds only room code requests. Invites holds active `{id,target}` rows without codes. |
 | `room.invite.create` | `thread: string, consent?: boolean` | Single-use invitation `{id,code,link,kind,into,auto_accept:false,expires_at,uses:1}`. The link is `sequence://join/<code>`. Expires in ten minutes (Unix milliseconds), or on host restart. |
 | `chat_invite_person` | `chat_id: "n<thread>", consent?: boolean` without a member | Same live invitation as create for the channel. The legacy member form below records a local invitation. |
@@ -5870,3 +5879,10 @@ and admission steps. A signed SessionRequest goes only to the host. Its SessionR
 A hash of the prior text prefix lets a reconnect resume with deltas or replace the view on mismatch.
 The snapshot covers the latest 10,000 text records, capped at 8 MiB on receipt. It excludes raw events, tool
 inputs and account configuration. ApprovalResponse remains display only.
+
+The workspace methods (`session.files.*`, `session.changes`, `session.terminal.*`, `session.preview.*`) travel as
+the same signed SessionRequest. The host checks the requester against the live roster before it reads and again
+before its reply leaves, takes the folder from its own store (the thread's worktree, else its project) and never from
+the request, and never answers through the device circle or Connect. A guest with no reply reads `Host offline`, one
+whose session ended reads `This shared thread is unavailable.`, and a guest's copy refuses `files`, `changes`, `read`,
+`branch`, terminals and previews of this computer's disk.

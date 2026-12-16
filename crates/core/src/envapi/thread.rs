@@ -147,6 +147,75 @@ pub fn thread_file(
     })
 }
 
+/// What a missing file a guest names is told: never the host's own path for it.
+pub const NOT_THERE: &str = "That file is not there.";
+
+/// The path a guest of a shared coding thread names: relative to the thread's folder and plain names only, so no
+/// absolute path, drive, `.` or `..` ever reaches the file system.
+pub fn guest_path(path: &str) -> Result<&Path, ApiError> {
+    let p = Path::new(path);
+    if path.is_empty()
+        || path.len() > 4096
+        || !(p.components()).all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(ApiError::refused(NOT_IN_THREAD));
+    }
+    Ok(p)
+}
+
+/// A private key kept as a loose file in a project (`id_ed25519`, `server.pem`): never shown to a guest.
+fn key_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    matches!(ext, "pem" | "key" | "p12" | "pfx" | "jks" | "keystore")
+        || (name.starts_with("id_") && !name.contains('.'))
+}
+
+/// Whether a guest may see `name` (a [`guest_path`]) of the thread's folder `folder`: nothing in git's own folder,
+/// no secret ([`crate::secret_paths::secret_path`]) or private key, nothing in one of Sequence's own folders (`own`)
+/// unless the thread runs inside it.
+pub fn guest_may_see(folder: &Path, name: &str, own: &[PathBuf]) -> bool {
+    let Ok(rel) = guest_path(name) else {
+        return false;
+    };
+    let Some(root) = real(folder) else {
+        return false;
+    };
+    let at = root.join(rel);
+    let in_git = (rel.components()).any(|c| c.as_os_str().eq_ignore_ascii_case(".git"));
+    let leaf = rel.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    !in_git
+        && !key_file(leaf)
+        && !crate::secret_paths::secret_path(&at)
+        && !(own.iter().filter_map(|o| real(o)))
+            .any(|o| !root.starts_with(&o) && at.starts_with(&o))
+}
+
+/// A page of the file a guest names, from byte `offset`: a [`guest_path`] the guest may see ([`guest_may_see`]), then
+/// [`thread_file`]'s checks (links followed, still inside the folder), at most `max` bytes in all. The page names the
+/// file as the guest did, never by the host's own path.
+pub fn guest_file(
+    folder: &Path,
+    path: &str,
+    offset: u64,
+    own: &[PathBuf],
+    max: u64,
+) -> Result<Page, ApiError> {
+    guest_path(path)?;
+    if !guest_may_see(folder, path, own) {
+        return Err(ApiError::refused(SECRET));
+    }
+    let mut page = thread_file(folder, path, offset, own).map_err(|e| match e.code {
+        "not_found" => ApiError::not_found(NOT_THERE),
+        _ => e,
+    })?;
+    if page.total > max {
+        return Err(ApiError::refused(TOO_LARGE));
+    }
+    page.path = path.to_owned();
+    Ok(page)
+}
+
 /// Thread `uid`'s newest artifacts, oldest first, each with `turn`: the uid of the prompt whose turn made it (null when
 /// none is known). At most [`ARTIFACTS_BYTES`] as JSON; content is read a page at a time ([`artifact_page`]).
 pub fn thread_artifacts(store: &Store, uid: &str) -> Result<Vec<Value>, ApiError> {

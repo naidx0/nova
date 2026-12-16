@@ -24,6 +24,7 @@ mod ops;
 pub mod runner;
 pub mod sanitize;
 pub mod session;
+pub mod session_bench;
 pub mod store;
 pub mod sync;
 mod teams;

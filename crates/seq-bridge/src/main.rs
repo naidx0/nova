@@ -7,6 +7,8 @@ mod preview;
 #[cfg(test)]
 mod room_tests;
 mod rpc;
+#[cfg(test)]
+mod session_bench_tests;
 mod teach;
 mod teach_fs;
 mod terminal;

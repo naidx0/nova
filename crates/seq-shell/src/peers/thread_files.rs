@@ -72,9 +72,9 @@ fn ask_within(peers: &Peers, key: KeyId, method: &str, args: Value, wait: Durati
 
 /// One page as the host sends it ([`page`]).
 #[derive(Deserialize)]
-struct Wire {
+pub(super) struct Wire {
     path: String,
-    mime: String,
+    pub(super) mime: String,
     offset: u64,
     total: u64,
     data: String,
@@ -85,7 +85,7 @@ const MIN_PAGE: usize = PAGE / 4;
 
 /// A whole file or artifact, read page by page from the host (`ask`, given the offset): each page must start where the
 /// last ended, keep its type and length and, but for the last, carry [`MIN_PAGE`], and the whole stays within `max`.
-fn whole(mut ask: impl FnMut(u64) -> R<Value>, max: u64) -> R<(Wire, Vec<u8>)> {
+pub(super) fn whole(mut ask: impl FnMut(u64) -> R<Value>, max: u64) -> R<(Wire, Vec<u8>)> {
     let mut bytes = Vec::new();
     let mut first: Option<Wire> = None;
     loop {
@@ -202,7 +202,7 @@ pub fn thread_artifact(api: &Api, h: &Host, id: i64) -> R<String> {
 }
 
 /// A page as it goes to the computer that asked: its bytes as base64.
-fn page(p: host::Page) -> Value {
+pub(super) fn page(p: host::Page) -> Value {
     json!({"path": p.path, "mime": p.mime, "offset": p.offset, "total": p.total, "data": STANDARD.encode(p.bytes)})
 }
 

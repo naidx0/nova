@@ -1,5 +1,5 @@
 import { useContext, useRef, useEffect, useState } from "react";
-import { call, reason, useQuery, type Data, type Prefs } from "./api";
+import { call, reason, useQuery, via, type Data, type Prefs } from "./api";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
@@ -41,9 +41,10 @@ export default function Editor({
   const view = useRef<EditorView | null>(null);
   const [state, set] = useState<{ kind: "clean" | "edited" | "saving" | "saved" | "failed"; note?: string }>({ kind: "clean" });
   const edited = useRef(false);
-  const { data, error } = useQuery("read", { ...scope, name }, rev);
-  // A thread another computer runs reads its file from there and cannot save it here: it opens read-only.
-  const elsewhere = !!useContext(Host);
+  const { data, error } = useQuery(via("read", scope), { ...scope, name }, rev);
+  // A thread another computer runs, or a guest's view of a shared one, reads its file from there and cannot save it
+  // here: it opens read-only.
+  const elsewhere = !!useContext(Host) || !!scope.session;
   const editable = asked && !elsewhere;
   // A thread another computer runs gives the file with nothing to compare it with: it opens as a file.
   const compare = diff && data?.before != null;

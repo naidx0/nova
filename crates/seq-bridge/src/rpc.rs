@@ -122,7 +122,12 @@ pub fn dispatch(
         "session.snapshot" | "session.presence" | "session.send" | "session.cancel" => {
             seq_shell::peers::session::dispatch(api, id()?, method, p)?
         }
-        "session.stop" | "session.answer" | "session.member.set_access" | "session.unshare" => {
+        "session.stop"
+        | "session.answer"
+        | "session.member.set_access"
+        | "session.member.remove"
+        | "session.unshare" => seq_shell::peers::session::dispatch(api, id()?, method, p)?,
+        m if seq_shell::peers::session_bench::is_bench(m) => {
             seq_shell::peers::session::dispatch(api, id()?, method, p)?
         }
         "room.state" => rooms::room_state(api)?,
