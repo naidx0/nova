@@ -720,11 +720,26 @@ export function artifactsByTurn(items: TurnArtifact[]) {
   }
   return turns;
 }
-// A chip says its title; two files of one turn that share a title say their file names instead.
+// A chip says its file's type. A written file is titled by its stem, so it shows its file name; a published one (no
+// path) with a bare name takes its kind's suffix once. A title in words, a page of blocks and a folder stay as they are.
+const SUFFIX: Record<string, string> = { html: ".html", markdown: ".md", svg: ".svg", csv: ".csv", json: ".json" };
+const HAS_SUFFIX = /\.[a-z][a-z0-9]{0,7}$/i;
+const fileName = (a: TurnArtifact) => a.path.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+function launcherTitle(a: TurnArtifact) {
+  const title = a.title.trim();
+  const file = fileName(a);
+  if (artifactGlyph(a) === FolderOpen || !file) {
+    const suffix = a.path ? "" : (SUFFIX[a.language || ""] ?? SUFFIX[a.kind] ?? "");
+    return !title || !suffix || /\s/.test(title) || HAS_SUFFIX.test(title) ? title || file : title + suffix;
+  }
+  const stem = file.replace(HAS_SUFFIX, "");
+  return !title || title.toLowerCase() === stem.toLowerCase() ? file : title;
+}
+// Two files of one turn that share a title say their file names instead.
 export function chipLabel(a: TurnArtifact, turn: TurnArtifact[]) {
-  const label = a.title || a.path;
-  const shared = turn.some((b) => b !== a && (b.title || b.path) === label);
-  return shared && a.path ? a.path.split(/[\\/]/).at(-1)! : label;
+  const label = launcherTitle(a);
+  const shared = turn.some((b) => b !== a && launcherTitle(b) === label);
+  return shared && a.path ? fileName(a) : label;
 }
 // A launcher's glyph says what opening it shows: a folder, a web page, a picture or drawing, code, else a document.
 const CODE = /\.(m?[jt]sx?|rs|py|json|css|go|rb|java|kt|swift|c|h|cpp|sh|toml|ya?ml|diff|patch)$/i;

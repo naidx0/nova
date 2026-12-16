@@ -924,9 +924,44 @@ test("a turn shows one chip per file it made, and two files sharing a title say 
   ]);
   const five = turns.get(5)!;
   assert.deepEqual(five.map((x) => x.id), [3, 4, 5], "a file written again is its newest version, in its first place");
-  assert.deepEqual(five.map((x) => chipLabel(x, five)), ["next.html", "Drive", "next.tsx"]);
-  assert.deepEqual(turns.get(9)!.map((x) => chipLabel(x, turns.get(9)!)), ["next"], "another turn keeps its own chip");
+  assert.deepEqual(five.map((x) => chipLabel(x, five)), ["next.html", "Drive.tsx", "next.tsx"]);
+  assert.deepEqual(turns.get(9)!.map((x) => chipLabel(x, turns.get(9)!)), ["next.html"], "another turn keeps its own chip");
   assert.equal([...turns.keys()].length, 2, "an artifact of no turn makes no chip");
+  const prose = [a(8, "Launch report", "out/report.html"), a(9, "Launch report", "out/report-v2.html")];
+  assert.deepEqual(prose.map((x) => chipLabel(x, prose)), ["report.html", "report-v2.html"], "a shared prose title says its file names");
+});
+
+test("an artifact launcher says its file's type: the file name it wrote, or its kind's suffix on a bare name", async () => {
+  const { chipLabel } = await import("../src/message");
+  const a = (title: string, path: string, kind: string, language?: string) =>
+    ({ id: 1, turn_id: 5, title, path, kind, ...(language ? { language } : {}) });
+  const cases: [ReturnType<typeof a>, string, string][] = [
+    // A file the agent wrote is titled by its stem (core artifact_event): the launcher shows its whole name.
+    [a("environment", "environment.html", "html", "html"), "environment.html", "a written page"],
+    [a("scene", "game/scene.html", "html", "html"), "scene.html", "a page in a folder"],
+    [a("scene.html", "scene.html", "html", "html"), "scene.html", "a title that has its suffix gets no second one"],
+    [a("diagram", "docs/diagram.svg", "code", "text"), "diagram.svg", "a drawn SVG"],
+    [a("notes", "notes.md", "markdown", "markdown"), "notes.md", "Markdown"],
+    [a("paper", "paper.pdf", "file"), "paper.pdf", "a PDF"],
+    [a("home", "shots/home.PNG", "file"), "home.PNG", "a picture keeps its suffix as written"],
+    [a("archive.tar", "dist/archive.tar.gz", "file"), "archive.tar.gz", "a double suffix"],
+    // A published artifact has no path: a bare name takes its kind's suffix once.
+    [a("environment", "", "html", "html"), "environment.html", "a published page"],
+    [a("scene.html", "", "html", "html"), "scene.html", "never scene.html.html"],
+    [a("SCENE.HTML", "", "html", "html"), "SCENE.HTML", "whatever its case"],
+    [a("flow", "", "code", "svg"), "flow.svg", "a published drawing"],
+    [a("notes", "", "markdown", "markdown"), "notes.md", "published Markdown"],
+    [a("rollout", "", "code", "csv"), "rollout.csv", "a published table"],
+    [a("report", "", "code", "json"), "report.json", "published JSON"],
+    // A title in words, a page of blocks and a folder stay as they are.
+    [a("Launch report", "", "html", "html"), "Launch report", "a title in words"],
+    [a("Micro-drone RL starter brief", "brief.html", "html", "html"), "Micro-drone RL starter brief", "a title in words over its file"],
+    [a("Brief", "", "page", "page"), "Brief", "a page of blocks stays bare"],
+    [a("Output", "out/", "file"), "Output", "a folder by its trailing slash"],
+    [a("out", "out", "folder"), "out", "a folder"],
+    [a("", "site/index.html", "html"), "index.html", "no title"],
+  ];
+  for (const [item, label, why] of cases) assert.equal(chipLabel(item, [item]), label, why);
 });
 
 test("the live line says what the turn is doing now and how long it has run, ticking", async () => {
