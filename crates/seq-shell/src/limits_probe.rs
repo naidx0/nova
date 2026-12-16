@@ -192,7 +192,7 @@ pub fn refresh_account(
     let a = db.get(id).map_err(crate::e)?;
     db.status(id, program).map_err(crate::e)?;
     // Only the probes the CLI itself answers (Claude's initialize, Codex's app-server): Antigravity's and Gemini's read
-    // the sign-in kept in the account's profile, which Refresh never does (AGENTS.md rule 6).
+    // the sign-in kept in the account's profile, which Refresh never does (AGENTS.md "Vendor terms").
     let cli_answers = matches!(a.provider.as_str(), "claude" | "codex");
     if let Some(usage) = usage.filter(|_| a.kind == AccountKind::Cli && cli_answers) {
         record(usage, &a.provider, id, prober.probe(&a), now);
@@ -592,7 +592,7 @@ mod tests {
     }
 
     /// Refresh asks a CLI and reads no file: Antigravity's and Gemini's quota probes read the sign-in kept in the
-    /// account's profile, so Refresh never runs them on those accounts (AGENTS.md rule 6). A Claude account, which its
+    /// account's profile, so Refresh never runs them on those accounts (AGENTS.md "Vendor terms"). A Claude account, which its
     /// CLI answers for, is still asked.
     #[test]
     fn refreshing_an_account_never_runs_a_probe_that_reads_a_credential_file() {
