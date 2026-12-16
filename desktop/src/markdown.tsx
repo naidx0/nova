@@ -7,7 +7,7 @@ import { reasons, titleOf } from "./inline_ui";
 import { resolveFileRef } from "./file_ref";
 // Loaded with the renderer after the first paint, so a remote thread's pictures and artifact opener need no chunk of
 // their own in the launch chunk's list.
-export { default as HostPicture, openArtifact } from "./turn_files";
+export { default as HostPicture, openArtifact, PastedPicture } from "./turn_files";
 // Code inside a fenced or indented block is code to read, and code inside a link belongs to the link: neither is a
 // file chip.
 const PlainCode = createContext(false);

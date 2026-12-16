@@ -23,6 +23,9 @@ pub const TOO_LARGE: &str = "That file is too large to open from another compute
 /// What a file whose bytes are not the picture its name says is told.
 pub const NOT_A_PICTURE: &str = "That file is not the picture its name says.";
 
+/// What a picture no prompt of the thread pasted (or one outside the attachments folder) is told.
+pub const NOT_PASTED: &str = "That picture was not pasted into this thread.";
+
 /// A page of a file or of an artifact: from byte `offset`, at most [`PAGE`] bytes of `total`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
@@ -145,6 +148,116 @@ pub fn thread_file(
         total,
         bytes,
     })
+}
+
+/// Whether `name` is a picture's name as the app saves a pasted one: `<13 digits>-<24 hex>.<png|jpg|gif|webp>`.
+fn pasted_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.split_once('.') else {
+        return false;
+    };
+    let Some((time, id)) = stem.split_once('-') else {
+        return false;
+    };
+    matches!(ext, "png" | "jpg" | "gif" | "webp")
+        && time.len() == 13
+        && time.bytes().all(|b| b.is_ascii_digit())
+        && id.len() == 24
+        && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The paths `prompt` pastes: each `@path` or `@"path"` (JSON-quoted when it has a space) at the start of a line or
+/// after a space, as the composer writes a pasted picture.
+fn pasted_paths(prompt: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut rest = prompt;
+    let mut start = true;
+    while let Some(i) = rest.find('@') {
+        let before = &rest[..i];
+        let after = &rest[i + 1..];
+        if (before.is_empty() && start) || before.ends_with(char::is_whitespace) {
+            let path = if after.starts_with('"') {
+                (serde_json::Deserializer::from_str(after).into_iter::<String>())
+                    .next()
+                    .and_then(Result::ok)
+            } else {
+                Some(
+                    after
+                        .split(char::is_whitespace)
+                        .next()
+                        .unwrap_or("")
+                        .to_string(),
+                )
+            };
+            out.extend(path.filter(|p| !p.is_empty()));
+        }
+        start = false;
+        rest = after;
+    }
+    out
+}
+
+/// Whether a prompt of thread `id` pasted `path`, the picture named `name`. The prompts are found by the name, which
+/// a prompt never escapes; a quoted path's backslashes are (`C:\\Users\\...`), so the path itself is compared only
+/// once parsed.
+fn pasted_by(store: &Store, id: i64, name: &str, path: &str) -> Result<bool, ApiError> {
+    let prompts = store.prompts_containing(id, name)?;
+    Ok((prompts.iter()).any(|p| pasted_paths(p).iter().any(|p| p == path)))
+}
+
+/// A page of the picture at `path` that a prompt of thread `id` pasted (its own `@path`), from byte `offset`: only a
+/// file named as the app names a pasted picture, directly inside `dir` (the attachments folder) once links are
+/// followed, a regular file, at most [`FILE_MAX`] bytes, and a picture by its bytes. Anything else is [`NOT_PASTED`].
+pub fn pasted(
+    store: &Store,
+    id: i64,
+    dir: Option<&Path>,
+    path: &str,
+    offset: u64,
+) -> Result<Page, ApiError> {
+    let no = || ApiError::refused(NOT_PASTED);
+    let given = dir.ok_or_else(no)?;
+    let dir = real(given).ok_or_else(no)?;
+    let named = Path::new(path);
+    let name = (named.file_name().and_then(|n| n.to_str()))
+        .filter(|n| pasted_name(n))
+        .ok_or_else(no)?;
+    // Absolute, with no `.` or `..` part, named in the folder itself (as the app wrote it, or its real path) and still
+    // there once links are followed: never through a link to it from elsewhere.
+    let parent = named.parent();
+    if !named.is_absolute()
+        || !(named.components()).all(|c| {
+            matches!(
+                c,
+                Component::RootDir | Component::Prefix(_) | Component::Normal(_)
+            )
+        })
+        || (parent != Some(given) && parent != Some(dir.as_path()))
+        || parent.and_then(real).as_deref() != Some(dir.as_path())
+    {
+        return Err(no());
+    }
+    if !pasted_by(store, id, name, path)? {
+        return Err(no());
+    }
+    let page = thread_file(&dir, name, offset, &[]).map_err(|e| match e.message.as_str() {
+        NOT_IN_THREAD => no(),
+        _ => e,
+    })?;
+    if !page.mime.starts_with("image/") {
+        return Err(ApiError::refused(NOT_A_PICTURE));
+    }
+    Ok(page)
+}
+
+/// [`pasted`] for thread `uid`, one this computer runs: what another computer of the circle is answered.
+pub fn pasted_page(
+    store: &Store,
+    uid: &str,
+    dir: Option<&Path>,
+    path: &str,
+    offset: u64,
+) -> Result<Page, ApiError> {
+    pasted(store, owned(store, uid)?, dir, path, offset)
 }
 
 /// Thread `uid`'s newest artifacts, oldest first, each with `turn`: the uid of the prompt whose turn made it (null when

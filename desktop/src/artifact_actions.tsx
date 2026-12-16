@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, glyph } from "./icons";
+import { Check, Copy, FileCode2, glyph } from "./icons";
 // Open a page in the system browser (Phosphor ArrowSquareOut).
 const ExternalLink = glyph(
   "M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z",
@@ -25,11 +25,13 @@ export const copyText = (text: string, clipboard: Pick<Clipboard, "writeText"> |
 // The actions over an artifact or an inline visual: copy its content, open a page in the system browser, and expand
 // it to fill the screen. Expand uses the Fullscreen API: its top layer covers the window even from inside the
 // scrolled, virtualized transcript, and Escape comes back.
-export function ArtifactActions({ label, copy, target, external }: {
+export function ArtifactActions({ label, copy, target, external, source }: {
   label: string;
   copy: string;
   target: React.RefObject<HTMLElement | null>;
   external?: () => void;
+  // A page opened from a changed file: its source, read-only in the diff.
+  source?: () => void;
 }) {
   const [copied, setCopied] = useState<"" | "Copied" | "Copy failed">("");
   const [full, setFull] = useState(false);
@@ -49,6 +51,11 @@ export function ArtifactActions({ label, copy, target, external }: {
         onClick={() => void copyText(copy).then((ok) => setCopied(ok ? "Copied" : "Copy failed"))}>
         {copied === "Copied" ? <Check /> : <Copy />}
       </button>
+      {source && (
+        <button type="button" className="artAct" title="View source" onClick={source}>
+          <FileCode2 />
+        </button>
+      )}
       {external && (
         <button type="button" className="artAct" title="Open in browser" onClick={external}>
           <ExternalLink />

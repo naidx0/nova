@@ -4253,6 +4253,14 @@ impl Store {
         self.message_written(thread_id, false);
         Ok(ids)
     }
+    /// The text of thread `thread_id`'s prompts (the person's own messages) that contain `needle`.
+    pub fn prompts_containing(&self, thread_id: i64, needle: &str) -> Result<Vec<String>> {
+        let mut s = self.conn.prepare_cached(
+            "SELECT body FROM messages WHERE thread_id=?1 AND role='user' AND instr(body, ?2) > 0",
+        )?;
+        let rows = s.query_map(params![thread_id, needle], |r| r.get(0))?;
+        rows.collect()
+    }
     /// Page of messages after `after_id` (keyset pagination for the virtualized list), oldest
     /// first. With `after_id` 0 (no cursor) a thread longer than `limit` returns its NEWEST
     /// `limit` messages, still oldest first: a reopened or re-packed thread needs its tail, not its
