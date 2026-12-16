@@ -513,6 +513,25 @@ its last chat turn (after failover, the agent that finished it), else its last t
 agent. The thread's agent in `limits` is this `seat.agent`, and so is a workbench row's `agent` (its provider mark). The composer of an open thread shows `seat` until the person
 picks another model there; a pick in a thread never changes the app's default.
 
+### Continue a local coding run
+
+Desktop `detail` returns `checkpoint: null` or `{prompt, agent, model, effort}` beside `detail`. The numeric
+`prompt` is the current owner message ID. A newer request invalidates it. On this computer the store keeps one
+checkpoint per thread, with the run, selection, project and working folder. A pause, stop, failure or startup
+recovery records the last progress row and last completed tool row. These references point to the saved request,
+plan, replies and tool results. The checkpoint copies no prompt, output or account data.
+
+`thread_hotswap {thread_id, prompt, provider, model, effort} -> null` continues that run in the same thread.
+Use the displayed numeric IDs and an offered provider and model. An empty effort means the default.
+A live swap validates the target before signalling that run and waits for its event pump to finish. A stopped
+or failed run can continue after restart. Remote pins, changed runs, queued messages, unavailable accounts,
+unsupported picks and missing workspaces refuse the request. The normal approval policy still applies.
+
+A continuation sends the bounded, redacted context handoff through the checkpoint even when the provider
+stays the same. It refuses a handoff that would carry only the latest question. The new turn asks the agent to
+verify unfinished work and skip completed steps. The boundary is the saved transcript and existing files.
+There is no rollback or replay of tool calls, and an interrupted external operation can have an unknown outcome.
+
 ### The limit card (`seq_shell::v2_bridge::limits`)
 
 `v2_thread_detail.limit` is `{provider, resets_at_ms, armed, waiting, switch_to?}` while a plan limit holds the thread,

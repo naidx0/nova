@@ -56,6 +56,7 @@ pub struct RunRegistry {
     seq: AtomicU64,
     instance: u64,
     stops: Mutex<HashMap<String, (i64, oneshot::Sender<()>)>>,
+    draining: Mutex<HashMap<String, oneshot::Sender<()>>>,
 }
 
 impl Default for RunRegistry {
@@ -65,6 +66,7 @@ impl Default for RunRegistry {
             seq: AtomicU64::new(0),
             instance,
             stops: Mutex::new(HashMap::new()),
+            draining: Mutex::default(),
         }
     }
 }
@@ -105,6 +107,19 @@ impl RunRegistry {
     /// The run ended: forget its stop handle (only its own).
     pub fn finish(&self, run_id: &str) {
         self.stops.lock().unwrap().remove(run_id);
+        if let Some(done) = self.draining.lock().unwrap().remove(run_id) {
+            let _ = done.send(());
+        }
+    }
+
+    /// Stop only this run and wait for its producer and event pump to finish.
+    pub fn stop_and_drain(&self, run_id: &str) -> Option<oneshot::Receiver<()>> {
+        let mut stops = self.stops.lock().unwrap();
+        let (_, stop) = stops.remove(run_id)?;
+        stop.send(()).ok()?;
+        let (done, wait) = oneshot::channel();
+        self.draining.lock().unwrap().insert(run_id.into(), done);
+        Some(wait)
     }
 
     /// Stop one run. False when it is not running.

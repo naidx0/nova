@@ -1480,3 +1480,172 @@ async fn only_the_persons_own_command_goes_bare() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+async fn held_checkpoint(dir: &Path, api: &seq_shell::Api) -> (i64, i64) {
+    std::fs::write(dir.join("claude.env"), "export FAKE_HOLD=1\n").unwrap();
+    let t = thread(api, dir);
+    api.run_agent(
+        t,
+        "fix the failing alpha test".into(),
+        "claude".into(),
+        Mode::Skip,
+        Some("opus".into()),
+        None,
+        Some(project(dir)),
+        None,
+        None,
+        None,
+        Arc::new(|_| true),
+    )
+    .await
+    .unwrap();
+    wait_for("the completed command", || {
+        rows(api, t)
+            .iter()
+            .any(|m| m.kind == "text" && m.role == "agent")
+    })
+    .await;
+    let id = api.store.lock().unwrap().handoff_mark(t).unwrap();
+    (t, id)
+}
+
+fn target() -> Side {
+    let m = &sequence_core::providers::registry()
+        .provider("codex")
+        .unwrap()
+        .models[0];
+    Side {
+        agent: "codex".into(),
+        model: m.id.clone(),
+        effort: m.recommended.clone(),
+    }
+}
+
+fn connect_target(dir: &Path, api: &seq_shell::Api) {
+    std::fs::create_dir_all(dir.join("home/.codex")).unwrap();
+    std::fs::write(dir.join("home/.codex/auth.json"), "{}").unwrap();
+    std::fs::write(dir.join("home/.codex/.signed-in"), "").unwrap();
+    api.accounts_use_default("codex", "Work", "default")
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_stops_only_the_seen_run_and_hands_completed_work_to_codex() {
+    let dir = scratch("seq-swap");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    assert!(
+        api.thread_hotswap(t, id, target()).await.is_err(),
+        "signed out"
+    );
+    connect_target(&dir, &api);
+    let mut bad = target();
+    bad.model = "missing".into();
+    assert!(api.thread_hotswap(t, id, bad).await.is_err());
+    let mut bad = target();
+    bad.effort = Some("missing".into());
+    assert!(api.thread_hotswap(t, id, bad).await.is_err());
+    api.store
+        .lock()
+        .unwrap()
+        .set_kv(&format!("run_on:{t}"), "away")
+        .unwrap();
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    api.store
+        .lock()
+        .unwrap()
+        .set_kv(&format!("run_on:{t}"), "")
+        .unwrap();
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "running"
+    );
+    api.thread_hotswap(t, id, target()).await.unwrap();
+    wait_for("the continuation", || !prompts(&dir, "codex").is_empty()).await;
+    let sent = prompts(&dir, "codex");
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("fix the failing alpha test") && sent[0].contains("suite: 17 passed"));
+    assert!(!sent[0].contains(KEY));
+    assert!(sent[0].contains("Do not repeat"));
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    wait_for("the new turn to finish", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert_eq!(records(&api, t)[0].state, State::Delivered);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_resumes_a_stopped_checkpoint_after_restart() {
+    let dir = scratch("seq-restart-swap");
+    let (t, id) = {
+        let (_live, api) = boot(&dir);
+        let (t, id) = held_checkpoint(&dir, &api).await;
+        api.v2_stop_thread(t.to_string()).unwrap();
+        wait_for("stop", || {
+            api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+        })
+        .await;
+        (t, id)
+    };
+    let (_live, api) = boot(&dir);
+    connect_target(&dir, &api);
+    api.thread_hotswap(t, id, target()).await.unwrap();
+    wait_for("the resumed turn to finish", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert!(prompts(&dir, "codex")[0].contains("suite: 17 passed"));
+    assert_eq!(prompts(&dir, "claude").len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_recovers_the_interrupted_request_on_the_same_provider() {
+    let dir = scratch("seq-interrupted");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    let model = &sequence_core::providers::registry()
+        .provider("claude")
+        .unwrap()
+        .models[0];
+    let side = Side {
+        agent: "claude".into(),
+        model: model.id.clone(),
+        effort: model.recommended.clone(),
+    };
+    let prompt = {
+        let s = api.store.lock().unwrap();
+        let ask = s
+            .add_run_message("lost", t, "user", "text", "finish the layout")
+            .unwrap();
+        s.mark_own_prompt(t, ask).unwrap();
+        s.begin_checkpoint(t, "lost", ask, &side, &project(&dir), &project(&dir))
+            .unwrap();
+        s.set_status(t, "running").unwrap();
+        s.add_run_message(
+            "lost",
+            t,
+            "agent",
+            "text",
+            r#"{"type":"text","text":"navigation is complete"}"#,
+        )
+        .unwrap();
+        s.settle_orphans("interrupted").unwrap();
+        ask
+    };
+    std::fs::write(dir.join("home/.claude/.signed-in"), "").unwrap();
+    api.accounts_use_default("claude", "Work", "default")
+        .unwrap();
+    api.thread_hotswap(t, prompt, side).await.unwrap();
+    wait_for("resumed reply", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    let sent = prompts(&dir, "claude");
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("finish the layout") && sent[0].contains("navigation is complete"));
+    assert!(api.continuation_pick(t).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}

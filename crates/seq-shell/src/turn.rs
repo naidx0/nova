@@ -10,6 +10,7 @@ use seq_clis::detect;
 use sequence_core::approval::Mode;
 use sequence_core::context_handoff as handoff;
 use sequence_core::failover::agent_label;
+use sequence_core::store::RunCheckpoint;
 use sequence_core::sync::Mutex;
 use sequence_core::{AgentEvent, AgentRun, AgentSpec, Store};
 use std::path::PathBuf;
@@ -659,6 +660,145 @@ pub fn switch_notice(emit: Emit, events: Arc<dyn crate::Events>, thread_id: i64)
     })
 }
 
+fn local_checkpoint(s: &Store, id: i64) -> R<Option<(RunCheckpoint, bool)>> {
+    let Some(t) = s.thread(id).map_err(e)? else {
+        return Ok(None);
+    };
+    if t.archived
+        || t.parent_id.is_some()
+        || !matches!(t.kind.as_str(), "chat" | "project")
+        || s.thread_owner(id)?.is_some()
+        || s.kv(&crate::peers::devices::run_on_key(id))
+            .map_err(e)?
+            .is_some_and(|k| !k.trim().is_empty())
+        || !sequence_core::settings::local_runs(s)
+        || !s.queue_list(id).map_err(|e| e.message)?.is_empty()
+    {
+        return Ok(None);
+    }
+    let live = match t.status.as_str() {
+        "running" | "waiting" | "queued" => true,
+        "failed" | "stopped" => false,
+        _ => return Ok(None),
+    };
+    Ok(s.run_checkpoint(id).map_err(e)?.map(|c| (c, live)))
+}
+
+impl Api {
+    /// Only the selection and an optimistic concurrency check leave the engine.
+    pub fn continuation_pick(&self, id: i64) -> R<Option<serde_json::Value>> {
+        let s = self.store.lock().map_err(e)?;
+        Ok(local_checkpoint(&s, id)?.map(|(c,_)| {
+            serde_json::json!({"prompt":c.prompt, "agent":c.side.agent,"model":c.side.model,"effort":c.side.effort})
+        }))
+    }
+
+    pub async fn thread_hotswap(&self, id: i64, prompt: i64, to: handoff::Side) -> R<()> {
+        let live = live_of(self)?;
+        let (c, running) = {
+            let s = self.store.lock().map_err(e)?;
+            let pair = local_checkpoint(&s, id)?
+                .filter(|(c, _)| c.prompt == prompt)
+                .ok_or("This run is no longer available to continue here.")?;
+            if let Some(why) = sequence_core::workspace_rules::agent_barred(&s, id, &to.agent) {
+                return Err(why);
+            }
+            pair
+        };
+        let models = Api::models_for(Some(&live));
+        let model = models
+            .provider(&to.agent)
+            .and_then(|p| p.model(&to.model))
+            .ok_or("Choose an available model for this provider.")?;
+        if to
+            .effort
+            .as_ref()
+            .is_some_and(|effort| !model.efforts.contains(effort))
+            || sequence_core::providers::agent_for(&to.agent, Some(&to.model)) != to.agent
+        {
+            return Err("Choose an available model and effort.".into());
+        }
+        let (project, work) = {
+            let s = self.store.lock().map_err(e)?;
+            let project = s
+                .thread(id)
+                .map_err(e)?
+                .and_then(|t| t.project)
+                .ok_or(NO_PROJECT)?;
+            let work = s
+                .thread_worktree(id)
+                .map_err(e)?
+                .map_or_else(|| project.clone(), |v| v.0);
+            (project, work)
+        };
+        if std::fs::canonicalize(project).map_err(e)? != PathBuf::from(&c.project)
+            || std::fs::canonicalize(work).map_err(e)? != PathBuf::from(&c.work)
+        {
+            return Err("The original workspace is no longer available.".into());
+        }
+        let account = live.continuation_account(id, &to.agent)?;
+        self.handoff_preview(id, &to.agent, Some(&to.model), to.effort.as_deref())?;
+        if running {
+            let drain = self
+                .runs
+                .stop_and_drain(&c.run)
+                .ok_or("This run is already stopping.")?;
+            live.stop_delegated(id, false)?;
+            tokio::time::timeout(std::time::Duration::from_secs(30), drain)
+                .await
+                .map_err(|_| "The previous run is still stopping.")?
+                .map_err(e)?;
+        }
+        let c = {
+            let s = self.store.lock().map_err(e)?;
+            let (saved, _) = local_checkpoint(&s, id)?
+                .filter(|(saved, busy)| !busy && saved.run == c.run)
+                .ok_or("The run has changed. Check the thread before continuing.")?;
+            s.turn_retry(id).map_err(|e| e.message)?;
+            saved
+        };
+        let events = self.events.clone();
+        let emit: Emit = Arc::new(move |event| {
+            let _ = events.send(
+                "thread://event",
+                serde_json::json!({"thread_id":id,"event":event}),
+            );
+            true
+        });
+        let turn = Turn {
+            thread_id: id,
+            prompt: handoff::CONTINUE.into(),
+            agent: to.agent,
+            mode: Mode::Ask,
+            model: Some(to.model),
+            effort: to.effort,
+            project: Some(c.project.clone()),
+            unattended: false,
+            role: None,
+            peer: false,
+            device: false,
+            teammate: None,
+            class: seq_usage::RunClass::ChatTurn,
+        };
+        let token = live.bind_switch(id, &turn.agent, account);
+        let result = start_checked_turn(
+            self,
+            turn,
+            emit,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(c),
+        )
+        .await;
+        live.unbind_switch(id, token);
+        result
+    }
+}
+
 pub async fn start_turn(
     app: &Api,
     t: Turn,
@@ -794,6 +934,34 @@ pub(crate) async fn start_bound_turn(
     remote: Option<&crate::peers::machine::RunRequest>,
     picked: Option<dm::Picked>,
 ) -> R<()> {
+    start_checked_turn(
+        app,
+        t,
+        emit,
+        on_end,
+        supplied_run_id,
+        who,
+        origin,
+        remote,
+        picked,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_checked_turn(
+    app: &Api,
+    t: Turn,
+    emit: Emit,
+    on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
+    supplied_run_id: Option<String>,
+    who: Option<&str>,
+    origin: Option<sequence_core::approval::Origin>,
+    remote: Option<&crate::peers::machine::RunRequest>,
+    picked: Option<dm::Picked>,
+    resume: Option<RunCheckpoint>,
+) -> R<()> {
     let Turn {
         thread_id,
         prompt,
@@ -854,6 +1022,11 @@ pub(crate) async fn start_bound_turn(
         });
     if listed {
         match app.run_route(thread_id) {
+            route
+                if resume.is_some() && !matches!(route, crate::peers::devices::RunRoute::Local) =>
+            {
+                return Err("Continue this run on its own computer.".into());
+            }
             // A linked computer takes what it is sent as the person's own (the Device seat, full auto), and an older one
             // cannot be told otherwise: a friend's prompt never goes there.
             crate::peers::devices::RunRoute::Machine(_)
@@ -1148,6 +1321,11 @@ pub(crate) async fn start_bound_turn(
             }
         }
     }
+    if let Some(c) = &resume {
+        if project.as_ref() != Some(&c.project) || work.as_ref() != Some(&c.work) {
+            return Err("The original workspace is no longer available.".into());
+        }
+    }
     // The owner's own turn on a shared thread waits its turn in the folder like a member's run (share-thread S2); the
     // turn is held until the run ends.
     let on_end = match (peer, work.as_deref().filter(|p| !p.is_empty())) {
@@ -1242,8 +1420,17 @@ pub(crate) async fn start_bound_turn(
         model: model.clone().unwrap_or_default(),
         effort: effort.clone(),
     };
+    let mut continuation = None;
     let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal, handing, mark) = {
         let s = app.store.lock().unwrap();
+        if let Some(c) = &resume {
+            if seat.is_none()
+                || !local_checkpoint(&s, thread_id)?
+                    .is_some_and(|(saved, busy)| !busy && &saved == c)
+            {
+                return Err("The run changed before it could continue.".into());
+            }
+        }
         // Pinned notes first, then the ones the prompt's words rank, then the 5 newest, held to 4 KB; the turn
         // remembers what it was given so the workbench can show it.
         // Notes another project remembered stay out of this turn (W13-34), and so does every other workspace's: the turn
@@ -1274,7 +1461,20 @@ pub(crate) async fn start_bound_turn(
         let handing = match &seat {
             Some(seat) => {
                 s.settle_orphan_context_handoffs(thread_id).map_err(e)?;
-                match context_handoff::next(&s, thread_id, seat, &side).map_err(e)? {
+                let next = context_handoff::next(&s, thread_id, seat, &side).map_err(e)?;
+                // A stopped CLI may have lost its session even on the same seat.
+                let next = match &resume {
+                    Some(c) => handoff::Next::Handoff(handoff::Plan {
+                        from: match next {
+                            handoff::Next::Handoff(plan) => plan.from,
+                            _ => vec![c.side.clone()],
+                        },
+                        to: side.clone(),
+                        since: 0,
+                    }),
+                    None => next,
+                };
+                match next {
                     handoff::Next::Same => None,
                     handoff::Next::ModelChanged { from, to } => {
                         s.record_model_change(thread_id, &from, &to).map_err(e)?;
@@ -1290,9 +1490,22 @@ pub(crate) async fn start_bound_turn(
                         let budget =
                             handoff::budget(handoff::window_for(&agent, model.as_deref()), needs);
                         let turns = s
-                            .handoff_turns(thread_id, plan.since, i64::MAX)
+                            .handoff_turns(
+                                thread_id,
+                                plan.since,
+                                resume
+                                    .as_ref()
+                                    .map_or(i64::MAX, |c| c.last.saturating_add(1)),
+                            )
                             .map_err(e)?;
-                        if handoff::build(&turns, &plan.from, plan.since > 0, budget).is_none() {
+                        if resume.is_some() {
+                            continuation = Some(
+                                handoff::build_checkpoint(&turns, &plan.from, budget)
+                                    .ok_or_else(|| context_handoff::too_small(&agent))?,
+                            );
+                        } else if handoff::build(&turns, &plan.from, plan.since > 0, budget)
+                            .is_none()
+                        {
                             let why = context_handoff::too_small(&agent);
                             s.record_context_handoff(thread_id, &plan, &run_id, Some(&why))
                                 .map_err(e)?;
@@ -1350,6 +1563,12 @@ pub(crate) async fn start_bound_turn(
         if !(peer && !device) {
             s.mark_own_prompt(thread_id, prompt_id)
                 .map_err(|x| x.message)?;
+        }
+        if listed && seat.is_some() && !unattended && !pilot_thread && who.is_none() {
+            if let (Some(project), Some(work)) = (&project, &work) {
+                s.begin_checkpoint(thread_id, &run_id, prompt_id, &side, project, work)
+                    .map_err(e)?;
+            }
         }
         // The seat's session holds the thread up to this message once it has it: when its CLI opened, or when a handed
         // prompt lands.
@@ -1630,15 +1849,17 @@ pub(crate) async fn start_bound_turn(
             let command = command && !compact;
             // A handed turn: the turns this session has not seen (all of them for a fresh one), then the memory it has not
             // read, then the person's message, marked.
-            let handed = handing.as_ref().and_then(|(plan, budget)| {
-                let after = if resumed { plan.since } else { 0 };
-                let turns = app
-                    .store
-                    .lock()
-                    .unwrap()
-                    .handoff_turns(thread_id, after, mark)
-                    .ok()?;
-                handoff::build(&turns, &plan.from, after > 0, *budget)
+            let handed = continuation.or_else(|| {
+                handing.as_ref().and_then(|(plan, budget)| {
+                    let after = if resumed { plan.since } else { 0 };
+                    let turns = app
+                        .store
+                        .lock()
+                        .unwrap()
+                        .handoff_turns(thread_id, after, mark)
+                        .ok()?;
+                    handoff::build(&turns, &plan.from, after > 0, *budget)
+                })
             });
             if handing.is_some() && handed.is_none() {
                 context_handoff::unsent(

@@ -199,11 +199,22 @@ pub fn dispatch(
                     })
                     .collect())
             })?;
-            json!({"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":api.thread_messages(tid,None,None)?,"artifacts":artifacts})
+            json!({"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":api.thread_messages(tid,None,None)?,"artifacts":artifacts})
         }
         "artifact" => json!(seq_shell::rt::block_on(
             api.artifact_content(p["id"].as_i64().ok_or("Missing artifact")?)
         )?),
+        "thread_hotswap" => {
+            let tid = p["thread_id"].as_i64().ok_or("Missing thread_id")?;
+            let prompt = p["prompt"].as_i64().ok_or("Missing prompt")?;
+            let target = sequence_core::context_handoff::Side {
+                agent: s("provider")?,
+                model: s("model")?,
+                effort: Some(s("effort")?).filter(|v| !v.is_empty()),
+            };
+            seq_shell::rt::block_on(api.thread_hotswap(tid, prompt, target))?;
+            Value::Null
+        }
         "send" => {
             let req: seq_shell::v2_bridge::V2PromptRequest = from_value(p).map_err(e)?;
             let (tid, row) = send(api, req.clone())?;

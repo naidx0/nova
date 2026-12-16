@@ -672,6 +672,7 @@ export interface DesktopRpc {
   detail: [
     { thread: string },
     {
+      checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
       detail: Data;
       messages: Data[];
       members: ChatMember[];
@@ -710,6 +711,7 @@ export interface DesktopRpc {
     },
     string,
   ];
+  thread_hotswap: [{ thread_id: number; prompt: number; provider: string; model: string; effort: string }, null];
   stop: [{ thread: string }, null];
   stopChild: [{ thread: string; id: string }, null];
   "terminal.open": [

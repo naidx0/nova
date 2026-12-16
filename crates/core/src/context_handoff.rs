@@ -411,6 +411,29 @@ fn header(from: &[Side], delta: bool, first: usize, last: usize, left_out: &[usi
 /// person's message fit (an empty frame is never sent). Whole turns only: the latest, then the first (each its message
 /// alone when the whole turn does not fit), then newest to oldest until one does not fit. What was left out is named.
 pub fn build(turns: &[Turn], from: &[Side], delta: bool, budget: usize) -> Option<Built> {
+    build_inner(turns, from, delta, budget, false)
+}
+
+pub const CONTINUE: &str = "Continue the interrupted request from the saved progress. Do not repeat completed steps. Check unfinished work against the workspace first.";
+
+/// A continuation must carry the interrupted work. Never silently reduce it to the request alone.
+pub fn build_checkpoint(turns: &[Turn], from: &[Side], budget: usize) -> Option<Built> {
+    // Keep the original request and all of its continuations together, even after several switches.
+    let start = turns.iter().rposition(|t| t.ask != CONTINUE)?;
+    let built = build_inner(turns, from, false, budget, true)?;
+    if built.left_out.iter().any(|&n| n >= turns[start].n) {
+        return None;
+    }
+    Some(built)
+}
+
+fn build_inner(
+    turns: &[Turn],
+    from: &[Side],
+    delta: bool,
+    budget: usize,
+    checkpoint: bool,
+) -> Option<Built> {
     let (first, last) = (turns.first()?.n, turns.last()?.n);
     let frame = estimate_tokens(&header(from, delta, first, last, &[]))
         + estimate_tokens(CLOSE)
@@ -429,9 +452,15 @@ pub fn build(turns: &[Turn], from: &[Side], delta: bool, budget: usize) -> Optio
     };
     let n = turns.len();
     if !take(n - 1, rendered[n - 1].clone(), &mut room) {
+        if checkpoint {
+            return None;
+        }
         take(n - 1, render(&turns[n - 1], true), &mut room);
     }
     if n > 1 && !take(0, rendered[0].clone(), &mut room) {
+        if checkpoint && turns[1..].iter().all(|t| t.ask == CONTINUE) {
+            return None;
+        }
         take(0, render(&turns[0], true), &mut room);
     }
     for i in (1..n.saturating_sub(1)).rev() {
@@ -1147,6 +1176,31 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoint_never_falls_back_to_just_the_request() {
+        let turn = Turn {
+            n: 1,
+            ask: "finish".into(),
+            reply: "progress ".repeat(800),
+            ..Turn::default()
+        };
+        let turns = [
+            turn,
+            Turn {
+                n: 2,
+                ask: CONTINUE.into(),
+                ..Turn::default()
+            },
+        ];
+        let small = build(&turns, &[], false, 512).unwrap();
+        assert!(!small.text.contains("progress"));
+        assert!(build_checkpoint(&turns, &[], 512).is_none());
+        assert!(build_checkpoint(&turns, &[], MAX_TOKENS)
+            .unwrap()
+            .text
+            .contains("progress"));
+    }
 
     /// The rows docs/CORE-API.md "Context handoff" writes parse as this module's rows and write back the same bytes.
     #[test]

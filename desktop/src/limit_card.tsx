@@ -161,3 +161,42 @@ export function ThreadLimit({
     />
   );
 }
+
+export function RunAction({ thread, checkpoint, live, provider, model, name, effort, refresh, report }: {
+  thread: string;
+  checkpoint: { prompt: number; agent: string; model: string; effort?: string };
+  live: boolean;
+  provider: string;
+  model: string;
+  name: string;
+  effort: string;
+  refresh: () => void;
+  report: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const changed = checkpoint.agent !== provider;
+  if (live && !changed && checkpoint.model === model && (checkpoint.effort || "") === effort) return null;
+  async function resume() {
+    setBusy(true);
+    try {
+      await rpc("thread_hotswap", { thread_id: +thread, prompt: checkpoint.prompt, provider, model, effort });
+    } catch (e) {
+      report(reason(e));
+    } finally {
+      refresh();
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="limitHold">
+      <span className="limitHoldText">
+        {changed ? label(provider) + " will receive this thread’s context." : live ? "Switch to " + name : "Run interrupted"}
+      </span>
+      <div className="limitHoldActions">
+        <button type="button" className="primary" disabled={busy} onClick={resume}>
+          {busy ? "Continuing…" : live ? "Swap & continue" : "Continue on " + name}
+        </button>
+      </div>
+    </section>
+  );
+}

@@ -104,6 +104,7 @@ const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
 const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
 // The limit card loads with the pages, only when a usage limit holds the open thread.
 const ThreadLimit = lazy(loadPages);
+const RunAction = lazy(() => import("./limit_card").then((m) => ({ default: m.RunAction })));
 const Switches = lazy(() => import("./switches"));
 // Each agent's own mark: it loads with the pages, after the first paint.
 let Logo: typeof import("./connectors_logos").ProviderLogo | undefined;
@@ -2815,6 +2816,14 @@ function App() {
                       <button type="button" className="primary" disabled={!canSend} onClick={send}>Send</button>
                     </div>
                   </section>
+                )}
+                {coding && !task && thread && model && !unoffered && detail.data?.checkpoint &&
+                  (!running || kept?.thread === thread) && (
+                  <Suspense fallback={null}>
+                    <RunAction thread={thread} checkpoint={detail.data.checkpoint} live={running}
+                      provider={provider.id} model={model.id} name={modelName} effort={effort}
+                      refresh={refresh} report={report} />
+                  </Suspense>
                 )}
                 {detail.data?.detail.limit && (
                   <Suspense fallback={null}>
