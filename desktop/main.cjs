@@ -251,7 +251,10 @@ async function inspect({ id, what, gen } = {}) {
       ]);
     else if (what === "console") result = { entries: logs.list() };
     else result = { url: source, title: contents.getTitle(), viewport, ...logs.counts() };
+    // Re-check after async capture so navigation during capture never returns new-page data under the old gen.
+    page.check(gen);
   } catch (err) {
+    result = undefined;
     error = String(err?.message || err);
   }
   request("preview.answer", { id, gen, result, error }).catch(() => {});

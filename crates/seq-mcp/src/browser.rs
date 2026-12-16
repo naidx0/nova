@@ -779,29 +779,38 @@ impl BrowserTool {
                         ..Default::default()
                     });
                 }
-                let (action, p) = if n.back == Some(true) {
-                    // Where Back goes is checked before it goes, as an open is.
-                    let to = self
-                        .driver
-                        .previous(run)
-                        .await
-                        .map_err(fail)?
-                        .ok_or_else(|| fail("there is no earlier page to go back to"))?;
-                    if !blank(&to) {
-                        self.gate(run, &to).await?;
-                    }
-                    ("back", self.driver.back(run).await)
-                } else if n.reload == Some(true) {
-                    // And the page a reload fetches again, whose name may now lead somewhere else.
-                    self.here(run).await?;
-                    ("reload", self.driver.reload(run).await)
-                } else if let Some(u) = &n.url {
-                    return self.go(run, "navigate", u).await;
-                } else {
-                    return Err(fail(
-                        "browser_navigate needs url, or back, reload or close set to true",
-                    ));
-                };
+                let (action, p) =
+                    if n.back == Some(true) {
+                        // Where Back goes is checked before it goes, as an open is.
+                        let to = self
+                            .driver
+                            .previous(run)
+                            .await
+                            .map_err(fail)?
+                            .ok_or_else(|| fail("there is no earlier page to go back to"))?;
+                        if !blank(&to) {
+                            self.gate(run, &to).await?;
+                            // Re-verify the previous history entry after approval so mid-approval navigation cannot redirect Back.
+                            let now_to =
+                                self.driver.previous(run).await.map_err(fail)?.ok_or_else(
+                                    || fail("there is no earlier page to go back to"),
+                                )?;
+                            if now_to != to {
+                                return Err(fail("the browser history changed before going back"));
+                            }
+                        }
+                        ("back", self.driver.back(run).await)
+                    } else if n.reload == Some(true) {
+                        // And the page a reload fetches again, whose name may now lead somewhere else.
+                        self.here(run).await?;
+                        ("reload", self.driver.reload(run).await)
+                    } else if let Some(u) = &n.url {
+                        return self.go(run, "navigate", u).await;
+                    } else {
+                        return Err(fail(
+                            "browser_navigate needs url, or back, reload or close set to true",
+                        ));
+                    };
                 self.moved(run, action, p.map_err(fail)?).await
             }
             // A read is checked where the page is before and after: it may have moved by itself in between.
