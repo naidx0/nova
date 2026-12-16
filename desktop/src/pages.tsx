@@ -28,6 +28,7 @@ import {
   Plus,
   Settings2,
   X,
+  Trash,
   Package,
   Shield,
   Palette,
@@ -95,7 +96,7 @@ import {
 import { ProviderLogo, ServiceLogo } from "./connectors_logos";
 import { SelectPill } from "./select_pill";
 import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes, type Point } from "./menu";
-import { asTokens, asUsd, Figure, PlanWindow, reportsLimit, Waffle, windowsOf, type Format } from "./quota";
+import { asTokens, asUsd, DailyBars, Figure, PlanWindow, reportsLimit, windowsOf, type Format } from "./quota";
 import "./pages_v2.css";
 import previewFrame from "./preview_frame.json";
 export { ThreadActions as default } from "./limit_card";
@@ -558,30 +559,23 @@ export function usageModel(summary: Data, days: number) {
 }
 type UsageView = ReturnType<typeof usageModel>;
 
-// The 24 hours as a hundred cells, each one percent of the day's tokens,
-// painted by model in the colours the breakdown uses.
-function ShareGrid({ view }: { view: UsageView }) {
+// The 24 hours as one bar, split by model in the colours the breakdown uses.
+function DayShare({ view }: { view: UsageView }) {
   const day = view.series.at(-1);
-  const cells: number[] = [];
-  if (day?.total)
-    day.values.forEach((n, i) => {
-      const count = Math.round((100 * n) / day.total);
-      for (let k = 0; k < count && cells.length < 100; k++) cells.push(i);
-    });
   return (
     <div
-      className="shareGrid"
+      className="dayShare"
       role="img"
       aria-label={day?.total ? shortCount(day.total) + " tokens in the past 24 hours" : "No tokens in the past 24 hours"}
     >
-      {Array.from({ length: 100 }, (_, i) => (
-        <i key={i} className={i < cells.length ? "paint" + cells[i] : ""} />
-      ))}
+      {day?.total
+        ? day.values.map((n, i) => (n > 0 ? <i key={i} className={"paint" + i} style={{ flexGrow: n }} /> : null))
+        : null}
     </div>
   );
 }
 
-function Daily({ view }: { view: UsageView }) {
+export function Daily({ view }: { view: UsageView }) {
   return (
     <section className="daily">
       <div className="line">
@@ -597,9 +591,9 @@ function Daily({ view }: { view: UsageView }) {
         ))}
       </div>
       {view.days === 1 ? (
-        <ShareGrid view={view} />
+        <DayShare view={view} />
       ) : (
-        <Waffle key={view.days} days={view.series} models={view.top} peak={view.peak} />
+        <DailyBars key={view.days} days={view.series} models={view.top} peak={view.peak} />
       )}
     </section>
   );
@@ -4288,6 +4282,7 @@ function ProviderDetail({
   const flip = (key: string) =>
     hide?.(hidden?.includes(key) ? hidden.filter((h) => h !== key) : [...(hidden || []), key]);
   const pick = defaults?.default?.provider === id ? defaults.default : undefined;
+  const count = accounts.length === 1 ? "account" : accounts.length + " accounts";
   return (
     <section className="providerPanel" id="provider-panel" data-provider={id} aria-label={name}>
       <div className="line">
@@ -4302,7 +4297,7 @@ function ProviderDetail({
               <Toggle name={"Show " + name + " in the model picker"} checked={shown} change={() => flip(id)} />
             </>
           )}
-          <button type="button" title="Close" aria-label={"Close " + name} onClick={close}>
+          <button type="button" className="sq ghost" title="Close" aria-label={"Close " + name} onClick={close}>
             <X />
           </button>
         </span>
@@ -4312,16 +4307,62 @@ function ProviderDetail({
           <CliUpdateRows cli={cli} name={name} busy={busy} update={() => updateCli?.(name)} auto={autoUpdate} />
         </section>
       )}
-      <div className="line">
-        <div>
-          <h3>Accounts on this computer</h3>
-          <p>New chats run on the default.</p>
+      {removing === "*" && !!accounts.length ? (
+        <div className="line flex-wrap">
+          <p className="grow min-w-0">
+            {provider
+              ? "Remove " + name + "'s " + count + " from Nova? Its CLI and own sign-in on this computer stay as they are."
+              : "Remove " + name + " and its " + count + " from Nova?"}
+          </p>
+          <span>
+            <button className="sq row" disabled={!!busy} onClick={() => confirm("")}>
+              Cancel
+            </button>
+            <button
+              className="sq row solid danger"
+              disabled={!!busy}
+              onClick={() =>
+                run("Removing " + name, async () => {
+                  try {
+                    for (const a of accounts) await rpc("accounts_remove", { account_id: a.id });
+                    confirm("");
+                  } finally {
+                    refresh();
+                  }
+                })
+              }
+            >
+              Remove
+            </button>
+          </span>
         </div>
-        <button className="pill shrink-0" disabled={!!busy} onClick={addAccount}>
-          <Plus />
-          Add account
-        </button>
-      </div>
+      ) : (
+        <div className="line">
+          <div>
+            <h3>Accounts on this computer</h3>
+            <p>New chats run on the default.</p>
+          </div>
+          <span className="shrink-0">
+            <button className="sq row" disabled={!!busy} onClick={addAccount}>
+              <Plus />
+              Add account
+            </button>
+            {!!accounts.length && (
+              <button
+                className="sq row danger"
+                disabled={!!busy}
+                onClick={() => {
+                  edit("");
+                  confirm("*");
+                }}
+              >
+                <Trash />
+                {"Remove " + name}
+              </button>
+            )}
+          </span>
+        </div>
+      )}
       <section className="group">
         {!accounts.length && (
           <div className="line">
@@ -4355,10 +4396,10 @@ function ProviderDetail({
                   onChange={(e) => write(e.target.value)}
                 />
                 <span>
-                  <button type="button" disabled={!!busy} onClick={() => edit("")}>
+                  <button type="button" className="sq row" disabled={!!busy} onClick={() => edit("")}>
                     Cancel
                   </button>
-                  <button className="sq solid" disabled={!!busy || !draft.trim()}>
+                  <button className="sq row solid" disabled={!!busy || !draft.trim()}>
                     Save
                   </button>
                 </span>
@@ -4371,11 +4412,11 @@ function ProviderDetail({
                   Remove {title} from Nova? {name}'s own sign-in on this computer stays as it is.
                 </p>
                 <span>
-                  <button disabled={!!busy} onClick={() => confirm("")}>
+                  <button className="sq row" disabled={!!busy} onClick={() => confirm("")}>
                     Cancel
                   </button>
                   <button
-                    className="sq solid"
+                    className="sq row solid danger"
                     disabled={!!busy}
                     onClick={() =>
                       run("Removing", async () => {
@@ -4410,13 +4451,13 @@ function ProviderDetail({
               </div>
               <span className="shrink-0">
                 {!ready && (
-                  <button disabled={!!busy} className="pill" onClick={() => signIn(a.id)}>
+                  <button className="sq row" disabled={!!busy} onClick={() => signIn(a.id)}>
                     Sign in again
                   </button>
                 )}
                 {ready && !a.is_default && (
                   <button
-                    className="pill"
+                    className="sq row"
                     disabled={!!busy}
                     onClick={() =>
                       run("Saving", async () => {
@@ -4429,7 +4470,7 @@ function ProviderDetail({
                   </button>
                 )}
                 <button
-                  className="pill"
+                  className="sq row icon"
                   title="Refresh sign-in, plan and limits"
                   aria-label={"Refresh " + title}
                   disabled={!!busy}
@@ -4443,7 +4484,7 @@ function ProviderDetail({
                   <RefreshCw />
                 </button>
                 <button
-                  className="pill"
+                  className="sq row icon"
                   title="Rename"
                   aria-label={"Rename " + title}
                   disabled={!!busy}
@@ -4456,8 +4497,7 @@ function ProviderDetail({
                   <PenLine />
                 </button>
                 <button
-                  className="pill"
-                  title="Remove"
+                  className="sq row danger"
                   aria-label={"Remove " + title}
                   disabled={!!busy}
                   onClick={() => {
@@ -4465,7 +4505,8 @@ function ProviderDetail({
                     confirm(a.id);
                   }}
                 >
-                  <X />
+                  <Trash />
+                  Remove
                 </button>
               </span>
             </div>
@@ -4494,7 +4535,7 @@ function ProviderDetail({
                   change={(choice) => setDefault(choice.model, choice.effort)}
                 />
               ) : (
-                <button className="pill" disabled={!!busy} onClick={() => setDefault(models[0].id)}>
+                <button className="sq row" disabled={!!busy} onClick={() => setDefault(models[0].id)}>
                   Use for new chats
                 </button>
               )}
@@ -4559,7 +4600,7 @@ export function CliUpdateRows({
         }
       >
         {cli.can_update && (
-          <button className={cli.available ? "primary" : "pill"} disabled={!!busy} onClick={update}>
+          <button className={cli.available ? "sq row solid" : "sq row"} disabled={!!busy} onClick={update}>
             {updating ? "Updating…" : cli.available ? "Update to " + cli.latest : "Update now"}
           </button>
         )}
@@ -4729,6 +4770,7 @@ export function ProviderSettings({
       <div className="line my-4 flex-wrap">
         <b className="grow">{accountCount} signed in</b>
         <button
+          className="sq row"
           disabled={!!busy || adding}
           onClick={() =>
             run("Refreshing", async () => {
@@ -4753,7 +4795,7 @@ export function ProviderSettings({
         </button>
         {!adding && (
           <button
-            className="pill"
+            className="sq row"
             disabled={!!busy}
             onClick={() => {
               add(true);

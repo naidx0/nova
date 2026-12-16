@@ -68,7 +68,7 @@ mixes two: a flat card never takes a shadow, a glass sheet never takes an opaque
 | Floating panel | menus, tooltips, dialogs, the Settings sheet, the Overview drawer | 12 px `--r-card`, Settings 18 px | opaque `--pop` or `--bg` | 1 px `--line2` | `--pop-shadow` or `--shadow` |
 | Pill | the composer, the effort track, toggles, round sends | half its height | `--bg` (composer), `--s2` (track) | 1 px inset hairline | none |
 
-**Corners come from one ladder:** 2 px (washed actions, usage boxes), 4 px `--r-xs` (flat cards, glass sheets, the
+**Corners come from one ladder:** 2 px (washed actions, usage bars), 4 px `--r-xs` (flat cards, glass sheets, the
 tiles and buttons inside them), 5 px (inline code), 6 px `--r-sm` (rows inside a card), 8 px `--r-row` and `--r-ctl`
 (rows, plain buttons), 12 px `--r-card` (list groups, floating panels, artifact previews), 14 px `--r-win` and `--r-cz`
 (the window), 16 px (a new chat's composer), 18 px (the Settings sheet), 22 px (a thread's composer, a pill at one
@@ -97,6 +97,11 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 - `button.sq.solid` is the primary: `--t1` at 92%, `--bg` text, `--t2` on hover, `--s2` with `--quiet` text when
   disabled. One solid action per surface, first in the row; washed actions follow, a text link last.
 - `button.sq.ghost` is a 32 px square icon action with no fill until hover.
+- `button.sq.row` is the same wash sized for a row's actions (Settings > Providers): 32 px tall, 12 px inline padding,
+  no minimum width and no blur, Geist 500 at `--f12`, never wrapping. An icon alone (`.icon`), named by its title, is
+  a 32 px square. A row's actions are all this one family, so none of them is a round pill.
+- `button.sq.danger` takes something away and says so: its label in `--del-text`, a red wash on hover. Its
+  confirmation is `button.sq.solid.danger`, solid `--del-text` with `--bg` text.
 - New standalone actions use `button.sq`. `button.primary` (a 20 px round-cornered pill) is the earlier primary: it
   moves to `button.sq.solid` when its screen is next touched, and no new screen adds one.
 - Controls inside rows, toolbars and the composer's foot stay plain `button`: 8 px `--r-ctl`, no fill at rest, `--s1`
@@ -138,6 +143,11 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | Primary on hover | `button.sq.solid:not(:disabled):hover` | `background: var(--t2)` |
 | Primary, disabled | `button.sq.solid:disabled` | `background: var(--s2)`, `color: var(--quiet)` |
 | Icon action | `button.sq.ghost` | `width: 32px`, `min-height: 32px`, `background: transparent`, `backdrop-filter: none` |
+| A row's action | `button.sq.row` | `min-height: 32px`, `min-width: 32px`, `padding: 0 12px`, `backdrop-filter: none`, `font-size: var(--f12)` |
+| A row's icon action | `button.sq.row.icon` | `width: 32px`, `padding: 0` |
+| An action that removes | `button.sq.danger` | `color: var(--del-text)` |
+| It on hover | `button.sq.danger:not(:disabled):hover` | `background: color-mix(in srgb, var(--del-text) 14%, transparent)` |
+| Its confirmation | `button.sq.solid.danger` | `background: var(--del-text)`, `color: var(--bg)` |
 | Glass sheet | `.updateSheet` | `gap: 16px`, `padding: 20px`, `border-radius: var(--r-xs)`, `border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent)`, `background: color-mix(in srgb, var(--pop) 52%, transparent)`, `backdrop-filter: blur(40px) saturate(1.8)`, `box-shadow: var(--pop-shadow)`, `font-weight: 500`, `letter-spacing: -0.02em` |
 | The veil under glass | `.mask:has(> .updateSheet)` | `background: color-mix(in srgb, var(--bg2) 24%, transparent)` |
 | Glass card in Settings | `.continuity` | `border-radius: var(--r-xs)`, `background: color-mix(in srgb, var(--s1) 72%, transparent)`, `box-shadow: inset 0 0 0 1px var(--line)`, `backdrop-filter: blur(16px) saturate(1.2)` |
@@ -204,7 +214,7 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | `--bg2` | `#f7f7f7` | `#0e0e0e` | the sidebar and recessed ground |
 | `--s1` | `#f3f3f3` | `#1f1f1f` | the first raised step: flat cards, inputs |
 | `--s2` | `#eaeaea` | `#262626` | the second step: hover on a card, pressed, nested |
-| `--s3` | `#dfdfdf` | `#303030` | the third step: strongest fill, empty usage boxes |
+| `--s3` | `#dfdfdf` | `#303030` | the third step: strongest fill, the track of a usage bar |
 | `--card18` | `#f9f9f9` | `#1a1a1a` | list groups |
 | `--pop` | `#ffffff` | `#141414` | menus, popovers and, at 52%, glass sheets |
 | `--line` | `rgba(0, 0, 0, 0.07)` | `rgba(255, 255, 255, 0.07)` | hairlines |
@@ -356,13 +366,18 @@ Never recolour it with an accent, stretch it or add effects.
 
 ### Usage
 
-- Each provider's limit is a pace grid of 20 boxes, ten to a row: 8 px squares, 2 px apart, 2 px corners. An empty box
-  is `--s3`; a used box is the provider's colour; the box the limit is partly through fills by width; a 2 px `--t1`
-  tick marks the even pace.
+- Each plan window is one line: its name, a solid bar of what is left, the percent left (`32% left`) and when it
+  resets. The bar is 6 px tall with 2 px corners: an `--s3` track, filled from the left in the provider's colour on the
+  compositor. A 2 px `--t1` tick marks what even pace would leave; ahead of pace the figure turns `--warn`, and the
+  verdict rides in the row's title. Nothing wraps: the name and the reset shorten first.
+- What is left is the number everywhere a plan limit shows: the Limits page, the usage popovers, the composer's footer
+  and the rail. A context window still reads as how full it is.
 - Provider colours: Claude `--u0`, Codex `--add-text`, Gemini `--mark-azure`, Antigravity `--mark-cyan`. The same
   colour marks the provider everywhere its usage shows.
-- Usage shows thick numbers and grids, not prose. Don't: a percentage without the grid, a second colour for one
-  provider, an explanatory paragraph.
+- Daily tokens are solid columns, one per day on one scale, a segment per model; the past 24 hours is one bar split by
+  model.
+- Usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
+  percentage without its bar, a second colour for one provider, an explanatory paragraph.
 
 ### Inline file chips
 
@@ -397,14 +412,13 @@ Never recolour it with an accent, stretch it or add effects.
 | An Overview row | `.overview .ovRow` | `min-height: 28px`, `height: 28px`, `border-radius: var(--r-sm)` |
 | The reply above launchers | `article:has(+ .artifactChip)` | `padding-bottom: 12px` |
 | An artifact preview card | `.artifactCard` | `border-radius: var(--r-card)`, `max-width: 420px`, `box-shadow: inset 0 0 0 1px var(--line2)` |
-| A pace grid | `.quotaGrid` | `grid-template-columns: repeat(10, var(--square, 8px))`, `gap: 2px` |
-| A box | `.quotaGrid i` | `aspect-ratio: 1`, `border-radius: 2px`, `background: var(--s3)` |
-| A used box | `.quotaGrid i.on` | `background: var(--quota)` |
-| The even-pace tick | `.quotaGrid b` | `width: 2px`, `background: var(--t1)` |
-| Claude's colour | `.quotaGrid[data-provider="claude"]` | `--quota: var(--u0)` |
-| Codex's colour | `.quotaGrid[data-provider="codex"]` | `--quota: var(--add-text)` |
-| Gemini's colour | `.quotaGrid[data-provider="gemini"]` | `--quota: var(--mark-azure)` |
-| Antigravity's colour | `.quotaGrid[data-provider="antigravity"]` | `--quota: var(--mark-cyan)` |
+| A plan window's bar | `.quotaBar` | `height: 6px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
+| What is left, filled | `.quotaBar > i` | `background: var(--quota)`, `transform: scaleX(var(--fill))`, `transform-origin: left` |
+| The even-pace tick | `.quotaPace` | `width: 2px`, `background: var(--t1)` |
+| Claude's colour | `.quotaBar[data-provider="claude"]` | `--quota: var(--u0)` |
+| Codex's colour | `.quotaBar[data-provider="codex"]` | `--quota: var(--add-text)` |
+| Gemini's colour | `.quotaBar[data-provider="gemini"]` | `--quota: var(--mark-azure)` |
+| Antigravity's colour | `.quotaBar[data-provider="antigravity"]` | `--quota: var(--mark-cyan)` |
 | A file chip at rest | `article .fileRef` | `display: inline`, `border: 0`, `background: none`, `font: inherit` |
 | A file chip on hover | `article .fileRef:hover > code` | `background: var(--s2)`, `box-shadow: inset 0 0 0 1px var(--plan)` |
 | The focus ring | `button:focus-visible` | `outline: 1.5px solid var(--plan)`, `outline-offset: 2px` |

@@ -109,7 +109,8 @@ test("Usage popovers show reported and lapsed plans, with one quiet line when no
   ];
   const popup = renderToStaticMarkup(<PlanBreakdown limits={limits} />);
   assert.doesNotMatch(popup, /Kiro|Unreported|Quota unavailable/);
-  assert.match(popup, /Codex[^]*Session[^]*0%[^]*Claude[^]*Weekly[^]*25%[^]*Gemini[^]*Reset since the last reading/);
+  // Changed expectation: each window reads as what is left, so 0% used is 100% left and 25% used is 75% left.
+  assert.match(popup, /Codex[^]*Session[^]*100% left[^]*Claude[^]*Weekly[^]*75% left[^]*Gemini[^]*Reset since the last reading/);
   const rail = renderToStaticMarkup(<Quota limits={limits} open={() => {}} />);
   assert.doesNotMatch(rail, /Kiro|Unreported|Quota unavailable/);
   assert.match(rail, /Gemini[^]*Reset since the last reading/);
@@ -135,11 +136,12 @@ test("plan meters distinguish unreported limits from measured zero and scope the
     },
   ];
   const open = () => {};
+  // Changed expectation: a plan's reading is what is left (Weekly 62% used is 38% left), the primary number wherever a
+  // plan limit shows. Context stays how full the window is: it is no plan's quota.
   const rail = renderToStaticMarkup(<Quota limits={limits} open={open} />);
-  assert.match(rail, /<span>Session 0% used<\/span><span>Weekly 62% used<\/span>/);
-  assert.match(rail, /Session 0%/);
-  assert.match(rail, /Weekly 62%/);
-  assert.match(rail, /Session 84%/);
+  assert.match(rail, /<span>Session 100% left<\/span><span>Weekly 38% left<\/span>/);
+  assert.match(rail, /Session 16% left/);
+  assert.doesNotMatch(rail, /% used/);
   assert.doesNotMatch(rail, /tokens/i);
   const footer = renderToStaticMarkup(
     <Footer
@@ -149,15 +151,15 @@ test("plan meters distinguish unreported limits from measured zero and scope the
       open={open}
     />,
   );
-  assert.match(footer, /62%/);
   assert.match(footer, /Context 25%/);
   // Each button now carries its own reading and accessible description.
-  assert.match(footer, /class="footMeters"[^>]*data-provider="claude"[^>]*aria-label="[^"]*Claude[^"]*62%/);
+  assert.match(footer, /class="footMeters"[^>]*data-provider="claude"[^>]*aria-label="[^"]*Claude[^"]*Weekly 38% left/);
   assert.match(footer, /class="footMeters context"[^>]*aria-label="Context 25%/);
-  assert.match(footer, /<span class="gaugeReading">62%<\/span>/);
+  assert.match(footer, /<span class="gaugeReading">38% left<\/span>/);
   assert.match(footer, /<span class="gaugeReading"><span>Context<\/span>25%<\/span>/);
-  assert.deepEqual([...footer.matchAll(/--used:(\d+)%/g)].map(m => m[1]), ["62", "25"]);
-  assert.match(footer, /Claude[^]*?62%[^]*?4h 12m[^]*?Context[^]*?25%[^]*?25 \/ 100/);
+  assert.deepEqual([...footer.matchAll(/--fill:(\d+)%/g)].map(m => m[1]), ["38", "25"]);
+  assert.match(footer, /Claude[^]*?38% left[^]*?4h 12m[^]*?Context[^]*?25%[^]*?25 \/ 100/);
+  assert.match(rule(".gaugeReading"), /white-space: nowrap;/, "the reading never wraps");
   assert.doesNotMatch(footer, /usageRing|solidBar/);
   // The underline carries the reading without a surrounding box.
   assert.match(rule("footer > button"), /font: 400 var\(--f11\)\/1\.3 var\(--sans\)/);
@@ -165,11 +167,12 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   assert.match(rule("footer > button:not(:disabled):is(:hover, :focus-visible)"), /background: var\(--s1\)/);
   assert.doesNotMatch(css, /footer \.branch\s*\{[^}]*font:/);
   assert.equal(px(rule(".gaugeFill"), "height"), 1);
-  assert.match(rule(".gaugeFill"), /width: var\(--used\)/);
+  assert.match(rule(".gaugeFill"), /width: var\(--fill\)/);
   assert.match(rule("footer .footMeters"), /background: transparent/);
   assert.match(rule("footer .footMeters"), /border: 0/);
   assert.match(rule(".gaugeReading"), /justify-content: center/);
-  assert.match(footer, /class="gaugePace" style="left:1[56]\.\d+%"/);
+  // Even pace on a bar of what is left: 16% of the window gone leaves 84%.
+  assert.match(footer, /class="gaugePace" style="left:8[34]\.\d+%"/);
   assert.match(rule(".gaugePace"), /1px dotted/);
   assert.match(rule(".gaugeFill"), /color-mix\(in srgb, var\(--t2\) 90%/);
   assert.match(rule(".footMeters.context"), /--quota: var\(--mark-azure\)/);
@@ -182,7 +185,7 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   assert.match(custom, /class="mark" style="left:75%"/);
   assert.match(custom, /36k \/ 200k/);
   assert.doesNotMatch(footer, /class="meter"|quotaGrid/);
-  assert.doesNotMatch(footer, /84%/);
+  assert.doesNotMatch(footer, /16% left/, "the footer reads only its own provider");
   const unknown = renderToStaticMarkup(<Quota limits={[]} open={open} />);
   assert.match(unknown, /unavailable/i);
   assert.doesNotMatch(unknown, /0%/);
@@ -660,10 +663,11 @@ test("the rail's usage is a solid bar per plan, filled on the compositor, never 
   ];
   const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
   assert.doesNotMatch(rail, /class="meter"/);
-  assert.deepEqual([...rail.matchAll(/class="railBar" style="--v:([\d.]+)"/g)].map((m) => m[1]), ["0.62", "0.84", "0.13"]);
+  // Changed expectation: each bar fills to what is left of its plan's tightest window, as every plan meter does.
+  assert.deepEqual([...rail.matchAll(/class="railBar" style="--v:([\d.]+)"/g)].map((m) => m[1]), ["0.38", "0.16", "0.88"]);
   const one = renderToStaticMarkup(<Quota limits={limits.slice(1, 2)} open={none} />);
-  assert.match(one, /class="railBar" style="--v:0.84"/);
-  assert.match(one, /84/);
+  assert.match(one, /class="railBar" style="--v:0.16"[^>]*data-high="true"/, "a plan nearly out is marked");
+  assert.match(one, /16%[^]*<small class="railLeft">left<\/small>/, "one plan says what is left under its bar");
   const bar = rule(".rail .railBar");
   assert.ok(px(bar, "height") >= 4 && px(bar, "width") >= 24, bar);
   assert.match(rule(".rail .railBar > i"), /transform: scaleX\(var\(--v\)\)/);
@@ -749,10 +753,16 @@ test("where the chat has no room beside it, Overview is a drawer that slides awa
   assert.match(open, /^<aside class="overview" aria-label="Overview" data-drawer="open">/);
   assert.match(open, /title="Close overview"/);
   assert.ok(open.indexOf("feature/titles") < open.indexOf("This computer"), "the branch leads the environment");
-  assert.match(open, /Window[^]*?25%[^]*?Session[^]*?12%[^]*?Weekly[^]*?62%/);
+  // Changed expectation: plan windows read as what is left (12% used is 88% left), and every meter here, the context
+  // window's too, is one solid bar instead of a grid of squares.
+  assert.match(open, /Window[^]*?25%[^]*?Session[^]*?88% left[^]*?Weekly[^]*?38% left/);
   for (const panel of [beside, open]) {
     assert.match(panel, /Plan Usage[^]*?>Claude</);
-    assert.equal(panel.match(/class="quotaGrid" data-provider="claude"/g)?.length, 2);
+    assert.equal(panel.match(/class="quotaBar" data-provider="claude"/g)?.length, 2);
+    assert.match(panel, /<span class="quotaBar contextBar" aria-hidden="true" style="--fill:0.25"><i><\/i><\/span>/);
+    // The bare class "context" is the footer's context gauge alone, which the capture finds by it.
+    assert.doesNotMatch(panel, /class=\x22(?:[^\x22]* )?context[ \x22]/);
+    assert.doesNotMatch(panel, /class="meter"|class="on"/);
   }
   assert.match(rule(".overview[data-drawer]"), /transition: transform var\(--t-drawer\) var\(--drawer\)/);
   const away = rule('.overview[data-drawer="shut"]');
@@ -763,11 +773,11 @@ test("where the chat has no room beside it, Overview is a drawer that slides awa
   assert.match(rule(".usageRow > :last-child"), /tabular-nums/);
 });
 
-test("quota squares use each provider's theme ink even above pace", () => {
-  assert.match(rule(".quotaGrid"), /grid-template-columns: repeat\(10,/);
-  assert.match(rule(".quotaGrid"), /--quota: var\(--u1\)/);
+// Changed expectation: the plan meter was a grid of squares (.quotaGrid); it is one bar now (.quotaBar), in the same inks.
+test("quota bars use each provider's theme ink even above pace", () => {
+  assert.match(rule(".quotaBar"), /--quota: var\(--u1\)/);
   for (const [provider, token] of [["claude", "u0"], ["codex", "add-text"], ["gemini", "mark-azure"], ["antigravity", "mark-cyan"]]) {
-    assert.ok(rule('.quotaGrid[data-provider="' + provider + '"]').includes("--quota: var(--" + token + ")"));
+    assert.ok(rule('.quotaBar[data-provider="' + provider + '"]').includes("--quota: var(--" + token + ")"));
   }
 });
 
