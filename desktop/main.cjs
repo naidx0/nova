@@ -77,7 +77,7 @@ const page = pages();
 const teach = teachCapture(ipcMain, (event) => {
   if (win && !win.isDestroyed()) win.webContents.send("event", event);
 });
-let paneTeachView, paneTarget, teachPreload;
+let paneTeachView, paneTarget, teachPreload, failedTarget = "";
 const pending = new Map();
 function stop() {
   if (closing) return;
@@ -181,6 +181,7 @@ function dispose() {
   if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);
   pane = source = undefined;
   paneTeachView = paneTarget = teachPreload = undefined;
+  failedTarget = "";
   tell(true);
 }
 const origin = (url) => {
@@ -236,6 +237,7 @@ function watch(contents) {
     const failed = failure(code, description, url, mainFrame);
     if (!failed || pane?.webContents !== contents) return;
     pane?.setVisible(false);
+    failedTarget = url;
     if (win && !win.isDestroyed()) win.webContents.send("event", { topic: "preview.failed", ...failed, url: displayUrl ?? "" });
   });
   contents.on("render-process-gone", (_, details) => {
@@ -277,9 +279,13 @@ async function preview(spec) {
   // An artifact wears Nova's theme unless its own colours need a light page (preview.cjs `artifact`).
   const page = html != null ? artifact(String(html), !!spec.dark, nativeTheme.shouldUseDarkColors) : undefined;
   const dark = page ? page.dark : !!spec.dark;
+  const requested = html == null && failedTarget && url && url === previewDisplayUrl(failedTarget)
+    ? failedTarget
+    : url;
+  failedTarget = "";
   const target = page
     ? "data:text/html;charset=utf-8," + encodeURIComponent(page.html)
-    : new URL(url).href;
+    : new URL(requested).href;
   if (html == null && !/^https?:\/\//.test(target))
     throw Error("Only HTTP and HTTPS pages are supported");
   const bg = SURFACES[dark ? "dark" : "light"].bg;
@@ -322,6 +328,7 @@ async function preview(spec) {
     });
     const contents = pane.webContents;
     const reportUrl = (_, nextUrl) => {
+      failedTarget = "";
       source = nextUrl;
       tell(true);
       const url = previewDisplayUrl(nextUrl);

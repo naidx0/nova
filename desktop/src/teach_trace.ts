@@ -28,7 +28,17 @@ function redactPlain(text: string): string {
 
 export function redactText(text: string): string {
   if (text.length > 2048) return REDACTED;
-  return redactPlain(text.replace(/https?:\/\/\S+/gi, (url) => safeTeachUrl(url) ?? REDACTED));
+  const cleaned = text
+    .replace(/https?:\/\/\S+/gi, (url) => safeTeachUrl(url) ?? REDACTED)
+    .replace(/(^|[\s("'\[\{])(\/\/[^\s"'<>]+)/g, (_, lead, raw) => {
+      const safe = safeTeachUrl("https:" + raw);
+      return lead + (safe ? safe.replace(/^https:/, "") : REDACTED);
+    })
+    .replace(/(^|[\s("'\[\{])(\/[^\s"'<>]*[?#][^\s"'<>]*)/g, (_, lead, raw) => {
+      const safe = safeTeachUrl("https://local.invalid" + raw);
+      return lead + (safe ? safe.replace(/^https:\/\/local\.invalid/, "") : REDACTED);
+    });
+  return redactPlain(cleaned);
 }
 
 // Query strings and fragments can hold arbitrary sign-in state, including keys with no recognizable prefix.

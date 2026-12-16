@@ -130,3 +130,12 @@ test("Teach accepts data only from the opted-in preview top frame and ends captu
   assert.equal(emitted.length, 1);
   assert.deepEqual(sent, [["teach.state", id], ["teach.state", null]]);
 });
+
+test("relative and protocol-relative URLs in fills drop query strings and fragments", () => {
+  assert.equal(redactText("/orders?state=sample-state#sample-fragment"), "/orders");
+  assert.equal(redactText("//example.test/orders?state=sample-state#sample-fragment"), "//example.test/orders");
+  assert.equal(redactText("visit /orders?page=2#details now"), "visit /orders now");
+  const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
+  assert.match(main, /failedTarget = url;/);
+  assert.match(main, /url === previewDisplayUrl\(failedTarget\)\s*\?\s*failedTarget\s*:\s*url/);
+});
