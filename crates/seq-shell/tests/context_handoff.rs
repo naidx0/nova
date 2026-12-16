@@ -1624,12 +1624,14 @@ async fn hotswap_recovers_the_interrupted_request_on_the_same_provider() {
         s.begin_checkpoint(t, "lost", ask, &side, &project(&dir), &project(&dir))
             .unwrap();
         s.set_status(t, "running").unwrap();
-        s.add_run_message(
+        s.record_run_event_id(
             "lost",
             t,
-            "agent",
-            "text",
-            r#"{"type":"text","text":"navigation is complete"}"#,
+            "claude",
+            "d1",
+            &sequence_core::AgentEvent::Text {
+                delta: "navigation is complete".into(),
+            },
         )
         .unwrap();
         s.settle_orphans("interrupted").unwrap();

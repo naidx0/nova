@@ -1182,7 +1182,8 @@ mod tests {
         let turn = Turn {
             n: 1,
             ask: "finish".into(),
-            reply: "progress ".repeat(800),
+            // A unique marker distinguishes tool progress from the continuation instruction itself.
+            reply: "completed-layout ".repeat(800),
             ..Turn::default()
         };
         let turns = [
@@ -1194,12 +1195,12 @@ mod tests {
             },
         ];
         let small = build(&turns, &[], false, 512).unwrap();
-        assert!(!small.text.contains("progress"));
+        assert!(!small.text.contains("completed-layout"));
         assert!(build_checkpoint(&turns, &[], 512).is_none());
         assert!(build_checkpoint(&turns, &[], MAX_TOKENS)
             .unwrap()
             .text
-            .contains("progress"));
+            .contains("completed-layout"));
     }
 
     /// The rows docs/CORE-API.md "Context handoff" writes parse as this module's rows and write back the same bytes.
