@@ -328,8 +328,9 @@ Decided at the send, never when the picker moves; there is no handoff button.
   that pick would do, by the same rule, and writes and settles nothing: `same`, `model_change` with both sides, or
   `handoff` with the sides it would name (the JSON below). A pick with no model names the model the turn would run:
   the thread's default-model order (`groupchat::thread_default`), as `start_turn` resolves a turn nobody passed a model
-  to. The composer says a handoff quietly above the box while the
-  picker points at it, and the thread draws its divider as the person sends; the stored rows then say how it went.
+  to. The desktop composer asks nothing first: the pick is the answer, the send hands the thread over, the thread
+  draws its divider as the person sends, and the stored rows then say how it went (a failed handoff reads "Handoff to
+  Codex failed" with its reason). An interrupted run's Continue shows only while the picker points at what it ran on.
 - A handoff still pending when the next turn of its thread starts, and no turn of the thread is working, is settled
   failed ("The app closed before the thread reached Gemini CLI."): its text was never built, so nothing is sent twice;
   the next send builds a new one. A turn still opening its agent keeps its own. A delivered handoff restarts the

@@ -337,18 +337,11 @@ export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>
   kept || (!seat?.agent || (!seat.model && fallback?.provider === seat.agent)
     ? fallback
     : { provider: seat.agent, model: seat.model, effort: seat.effort });
-// What a send that moves an open thread to another agent says first: a thread on another computer stays with its agent,
-// and a handoff hands the new agent the turns it missed. Nothing to say when the agent stays.
-export function switchNote(next: Data | undefined, from: string, to: string, computer?: string) {
-  if (from === to) return;
-  if (computer) return { block: true, text: computer + " runs this thread on " + label(from) + ". Pick " + label(from) + " to send." };
-  if (next?.next === "handoff")
-    return { text: "Sending moves this thread to " + label(to) + ". " + label(from) + "'s turns go with it as context." };
+// Why a send on another agent cannot go: a thread on another computer stays with its agent. On this computer the pick
+// is the answer, and the send hands the new agent the turns it missed with nothing to confirm.
+export function switchNote(from: string | undefined, to: string, computer?: string) {
+  if (computer && from && from !== to) return computer + " runs this thread on " + label(from) + ". Pick " + label(from) + " to send.";
 }
-// What a confirmed switch stands for: the thread, the agent and model it runs on, the pick, and the thread's last move.
-// Any of them moving makes an earlier confirmation stale.
-export const handKey = (thread?: string, from?: Data, to?: string, model?: string, at?: number) =>
-  [thread, from?.agent, from?.model, to, model, at].join("/");
 // The providers a chosen computer offers: all of them on this computer, or when it has not said (`undefined`).
 // An explicitly advertised empty list (`[]`) offers none.
 export const offered = <P extends { id: string }>(list: P[], there?: { id: string }[]) =>
@@ -1370,7 +1363,7 @@ function App() {
   const defaults =
     (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
-  // Where the person is, for a send that awaits: a monotonic visit stops A -> B -> A from reusing a stale preview.
+  // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
   const place = useRef({ key: "", visit: 0 });
   const here = page + "/" + thread;
   if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
@@ -1390,7 +1383,6 @@ function App() {
       .find((a) => a.provider === id)
       ?.accounts.find((a: Data) => a.is_default);
   const active = sub(provider?.id);
-  const [handing, warn] = useState<{ key: string; text: string }>();
   const usage = useQuery("usage", {}, config);
   const fleet = useQuery("machines", {}, config);
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs", {}, rev + config);
@@ -1433,7 +1425,6 @@ function App() {
     (q) => child && String(q.item.thread_id) === child.id,
   );
   const current = home.workbench.threads.find((t) => t.id === thread);
-  const hand = handKey(thread, seat, provider?.id, model?.id, current?.last_at_ms);
   const branchName = current?.branch || head.data || "Working tree";
   // The channel or Pilot in front of the person is read too: on each newer row of it (a reply streams in as several),
   // it is marked seen up to the row this read of home showed, never past it.
@@ -1669,9 +1660,8 @@ function App() {
     go(places.here(next).page, places.here(next).thread);
   }
   function go(page: string, id?: string) {
-    // A pick or a switch confirmed in one thread never follows the person to another, or back.
+    // A pick made in one thread never follows the person to another, or back.
     pin(undefined);
-    warn(undefined);
     look(home.workbench.threads.find((t) => t.id === id));
     setCaret(undefined);
     drafts.set(thread || "new", text);
@@ -1931,16 +1921,11 @@ function App() {
         report("Choose this computer to send local images.");
         return;
       }
-      if (lands === "thread" && coding && seat?.agent && seat.agent !== provider.id && handing?.key !== hand) {
-        const away = location && location !== "local" ? (current as Data)?.machine_name || "Another computer" : undefined;
-        const was = place.current.visit;
-        const next = away ? undefined : await rpc("handoff_preview", {
-          thread_id: +thread!, agent: provider.id, model: model.id, effort,
-        });
-        if (was !== place.current.visit) return;
-        const said = switchNote(next, seat.agent, provider.id, away);
-        if (said) return said.block ? report(said.text) : warn({ key: hand, text: said.text });
-      }
+      const away = lands === "thread" && coding && location && location !== "local"
+        ? (current as Data)?.machine_name || "Another computer"
+        : undefined;
+      const blocked = away && switchNote(seat?.agent, provider.id, away);
+      if (blocked) return report(blocked);
       const prompt = await imagePrompt(text, pictures, window.nova.saveImage);
       if (task && pilot) {
         const id = await call<number>("start_pilot_task", {
@@ -1987,7 +1972,6 @@ function App() {
       });
       updatePictures(() => []);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
-      warn(undefined);
       pin(undefined);
       if (!thread || task) {
         setTask(false);
@@ -2976,13 +2960,12 @@ function App() {
                     ))}
                   </div>
                 )}
-                {(unoffered || handing?.key === hand || detail.data?.checkpoint || detail.data?.detail.limit) && (
+                {(unoffered || detail.data?.checkpoint || detail.data?.detail.limit) && (
                   <Suspense fallback={null}>
                     <ThreadActions thread={thread || ""} hold={detail.data?.detail.limit} refresh={refresh} report={report}
-                      unavailable={unoffered} warning={handing?.key === hand ? handing.text : undefined}
-                      from={seat?.agent} keep={() => { warn(undefined); pin(undefined); }} send={canSend ? send : undefined}
-                      run={coding && !task && thread && model && detail.data?.checkpoint && (!running || kept?.thread === thread)
-                        ? { checkpoint: detail.data.checkpoint, live: running, provider: provider.id, model: model.id,
+                      unavailable={unoffered}
+                      run={coding && !task && thread && model && detail.data?.checkpoint && !running
+                        ? { checkpoint: detail.data.checkpoint, provider: provider.id, model: model.id,
                             name: modelName, effort, place, clear: () => pin((current) => current === kept ? undefined : current) }
                         : undefined} />
                   </Suspense>
