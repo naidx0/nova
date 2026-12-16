@@ -47,6 +47,7 @@ impl Drop for Tmp {
 /// The one place that pins the number (ticket 966): a schema bump edits this line and adds its line to the list, and
 /// every other test reads `current_schema_version()`.
 /// Changed contract, newest first:
+/// - 57 replaces the unsettle trigger: only a message written after the settle reopens a thread.
 /// - 56 rebuilds room_stage_tabs with artifact_id and a tab_kind check; every row is kept.
 /// - 55 adds the rooms registry and the channel thread kind.
 /// - 54 adds indexes for ranged per-page chat reads (products by time, replies stream, reactions by target message,
@@ -79,7 +80,7 @@ impl Drop for Tmp {
 fn the_schema_version_is_pinned_here_and_nowhere_else() {
     // Nova v2: Schema v55 adds unified `rooms` table and `"channel"` thread kind; 56 gives `room_stage_tabs` its
     // `artifact_id` and `tab_kind` check (the pin moves with the version, as each bump has).
-    assert_eq!(current_schema_version(), 56);
+    assert_eq!(current_schema_version(), 57);
 }
 
 /// Positive and negative control for the old-store fixtures' helper: what reads the dropped column goes with it, what
