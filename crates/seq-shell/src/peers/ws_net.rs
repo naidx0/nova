@@ -86,6 +86,34 @@ const TAG: usize = 32;
 #[cfg(feature = "peers")]
 pub use socket::WsNet;
 
+/// The network for settings `s`, with the circle's WebSocket relay beside it unless relays are off: then no relay at
+/// all, whatever relay is set or the account names.
+#[cfg(feature = "peers")]
+pub fn with_relay(
+    net: Box<dyn super::net::Net>,
+    id: &seq_peer::id::Identity,
+    s: &super::machine::PeersSettings,
+) -> Box<dyn super::net::Net> {
+    match s.relays {
+        super::machine::RelaysSetting::Off => net,
+        _ => Box::new(WsNet::new(net, id)),
+    }
+}
+
+/// Longest relay error kept for `relay_list` (docs/CORE-API.md): the relay's own words are untrusted.
+pub const MAX_ERROR: usize = 200;
+
+/// The circle's relay as `relay_list` shows it: `connected`, or `unreachable` with why (at most [`MAX_ERROR`]
+/// characters), or `checking` before the first try ends.
+#[cfg(feature = "peers")]
+fn health(url: &str, online: bool, error: Option<String>) -> seq_peer::transport::RelayHealth {
+    let error = error
+        .filter(|_| !online)
+        .map(|e| e.chars().take(MAX_ERROR).collect::<String>());
+    let checked = error.is_some().then_some(None);
+    seq_peer::transport::RelayHealth::of(url.to_string(), Some((online, error)), checked)
+}
+
 #[cfg(feature = "peers")]
 mod socket {
     use super::super::net::{
@@ -106,8 +134,9 @@ mod socket {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Weak};
 
-    /// Frames from the relay a channel holds before more are dropped (its sealed sessions resend).
-    const CHANNEL_QUEUE: usize = 256;
+    /// Frames from the relay a channel holds before more are dropped (its sealed sessions resend). Presence never
+    /// goes through it: each channel reads who is up from the shared state, so no burst can lose a change.
+    pub(super) const CHANNEL_QUEUE: usize = 256;
 
     /// A network with the circle's relay beside it: every channel is the network's own plus the relay's.
     pub struct WsNet {
@@ -131,6 +160,7 @@ mod socket {
         members: HashSet<KeyId>,
         /// Everyone the relay says is in the room now; only members count.
         present: HashSet<KeyId>,
+        /// Each channel's frames from the relay, by name.
         channels: HashMap<String, mpsc::SyncSender<Received>>,
         /// Tag in the current room to channel name.
         tags: HashMap<String, String>,
@@ -144,15 +174,6 @@ mod socket {
                 .copied()
         }
 
-        fn announce(&mut self, ev: LinkEvent) {
-            self.channels.retain(|_, tx| {
-                !matches!(
-                    tx.try_send(Received::Link(ev.clone())),
-                    Err(mpsc::TrySendError::Disconnected(_))
-                )
-            });
-        }
-
         fn retag(&mut self) {
             let room = self
                 .relay
@@ -164,37 +185,35 @@ mod socket {
                 .collect();
         }
 
-        /// Everything the socket has: presence to every channel, each frame to its own.
+        /// Everything the socket has: who is in the room, and each member's frame to its own channel.
         fn drain(&mut self) {
             while let Some(r) = self.socket.as_mut().and_then(Transport::try_recv) {
                 match r {
-                    Received::Link(LinkEvent::Down) => {
-                        let gone: Vec<KeyId> = self.online().collect();
-                        self.present.clear();
-                        for k in gone {
-                            self.announce(LinkEvent::PeerDown(k));
-                        }
-                    }
+                    Received::Link(LinkEvent::Down) => self.present.clear(),
                     Received::Link(LinkEvent::PeerUp(k)) => {
-                        if self.present.insert(k) && self.members.contains(&k) {
-                            self.announce(LinkEvent::PeerUp(k));
-                        }
+                        self.present.insert(k);
                     }
                     Received::Link(LinkEvent::PeerDown(k)) => {
-                        if self.present.remove(&k) && self.members.contains(&k) {
-                            self.announce(LinkEvent::PeerDown(k));
-                        }
+                        self.present.remove(&k);
                     }
                     Received::Frame { from, bytes } if self.members.contains(&from) => {
                         let Some((t, frame)) = bytes.split_at_checked(TAG) else {
                             continue;
                         };
-                        let name = std::str::from_utf8(t).ok().and_then(|t| self.tags.get(t));
-                        if let Some(tx) = name.and_then(|n| self.channels.get(n)) {
-                            let _ = tx.try_send(Received::Frame {
-                                from,
-                                bytes: frame.to_vec(),
-                            });
+                        let Some(name) = std::str::from_utf8(t).ok().and_then(|t| self.tags.get(t))
+                        else {
+                            continue;
+                        };
+                        let frame = Received::Frame {
+                            from,
+                            bytes: frame.to_vec(),
+                        };
+                        let gone = (self.channels.get(name)).is_some_and(|tx| {
+                            matches!(tx.try_send(frame), Err(mpsc::TrySendError::Disconnected(_)))
+                        });
+                        if gone {
+                            let name = name.clone();
+                            self.channels.remove(&name);
                         }
                     }
                     _ => {}
@@ -241,15 +260,8 @@ mod socket {
                     .socket
                     .as_ref()
                     .is_some_and(|t| t.status() == LinkStatus::Online);
-                let error = (s.refused.clone())
-                    .or_else(|| s.socket.as_ref()?.last_error())
-                    .filter(|_| !online);
-                let checked = error.is_some().then_some(None);
-                list.push(RelayHealth::of(
-                    r.url.clone(),
-                    Some((online, error)),
-                    checked,
-                ));
+                let error = (s.refused.clone()).or_else(|| s.socket.as_ref()?.last_error());
+                list.push(super::health(&r.url, online, error));
             }
             list
         }
@@ -263,10 +275,6 @@ mod socket {
             let primary = self.inner.channel(name)?;
             let (tx, inbox) = mpsc::sync_channel(CHANNEL_QUEUE);
             let mut s = lock(&self.shared);
-            let up: Vec<KeyId> = s.online().collect();
-            for k in up {
-                let _ = tx.try_send(Received::Link(LinkEvent::PeerUp(k)));
-            }
             // Opening a name again replaces the old channel, as the network's own do.
             s.channels.insert(name.to_string(), tx);
             s.retag();
@@ -277,6 +285,7 @@ mod socket {
                 inbox,
                 quic: HashSet::new(),
                 relayed: HashSet::new(),
+                members: HashSet::new(),
                 out: VecDeque::new(),
             }))
         }
@@ -362,7 +371,6 @@ mod socket {
                 return;
             }
             let link = |r: &Option<WsRelay>| r.as_ref().map(|r| (r.url.clone(), r.room.clone()));
-            let before: HashSet<KeyId> = s.online().collect();
             if link(&s.relay) != link(&relay) {
                 // Another relay or room (or none): the old socket closes as it drops.
                 s.socket = None;
@@ -385,13 +393,7 @@ mod socket {
                 .collect();
             s.relay = relay;
             s.retag();
-            let after: HashSet<KeyId> = s.online().collect();
-            for k in before.difference(&after) {
-                s.announce(LinkEvent::PeerDown(*k));
-            }
-            for k in after.difference(&before) {
-                s.announce(LinkEvent::PeerUp(*k));
-            }
+            // Channels see the new members (and lose the old) on their next read.
             self.shared.on.store(s.relay.is_some(), Ordering::SeqCst);
             if let Some(w) = self.inner.wake() {
                 w.notify();
@@ -407,8 +409,10 @@ mod socket {
         inbox: mpsc::Receiver<Received>,
         /// Members the network has a connection to.
         quic: HashSet<KeyId>,
-        /// Members the relay has in the room.
+        /// Members the relay has in the room, as this channel last read the shared state.
         relayed: HashSet<KeyId>,
+        /// The relay's members as last read: a frame from anyone else (revoked since it was queued) is dropped.
+        members: HashSet<KeyId>,
         out: VecDeque<Received>,
     }
 
@@ -442,23 +446,38 @@ mod socket {
             }
         }
 
-        fn on_relay(&mut self, r: Received) {
-            match r {
-                Received::Link(LinkEvent::PeerUp(k)) => {
-                    let was = self.up(&k);
-                    self.relayed.insert(k);
-                    if !was {
-                        self.out.push_back(Received::Link(LinkEvent::PeerUp(k)));
-                    }
-                }
-                Received::Link(LinkEvent::PeerDown(k)) => {
-                    self.relayed.remove(&k);
-                    if !self.up(&k) {
-                        self.out.push_back(Received::Link(LinkEvent::PeerDown(k)));
-                    }
-                }
-                r => self.out.push_back(r),
+        /// Who the relay has up now, read from the shared state (after taking what the socket has), as this
+        /// channel's changes. True when it queued one.
+        fn sync_relay(&mut self) -> bool {
+            let shared = self.shared.upgrade();
+            let on = shared.as_ref().is_some_and(|s| s.on.load(Ordering::SeqCst));
+            if !on && self.relayed.is_empty() && self.members.is_empty() {
+                return false;
             }
+            let (now, members) = match shared.filter(|_| on) {
+                Some(shared) => {
+                    let mut s = lock(&shared);
+                    s.drain();
+                    (s.online().collect::<HashSet<_>>(), s.members.clone())
+                }
+                None => Default::default(),
+            };
+            self.members = members;
+            let before = self.out.len();
+            let gone: Vec<KeyId> = self.relayed.difference(&now).copied().collect();
+            for k in gone {
+                self.relayed.remove(&k);
+                if !self.up(&k) {
+                    self.out.push_back(Received::Link(LinkEvent::PeerDown(k)));
+                }
+            }
+            for k in now {
+                let was = self.up(&k);
+                if self.relayed.insert(k) && !was {
+                    self.out.push_back(Received::Link(LinkEvent::PeerUp(k)));
+                }
+            }
+            self.out.len() > before
         }
 
         /// Over the relay, when no QUIC connection to `k` is up and the relay has it now. `None`: not carried there.
@@ -510,13 +529,14 @@ mod socket {
                     self.on_primary(r);
                     continue;
                 }
-                if let Some(shared) = self.shared.upgrade() {
-                    if shared.on.load(Ordering::SeqCst) {
-                        lock(&shared).drain();
-                    }
+                if self.sync_relay() {
+                    continue;
                 }
                 match self.inbox.try_recv() {
-                    Ok(r) => self.on_relay(r),
+                    Ok(Received::Frame { from, bytes }) if self.members.contains(&from) => {
+                        return Some(Received::Frame { from, bytes });
+                    }
+                    Ok(_) => {}
                     Err(_) => return None,
                 }
             }
@@ -580,6 +600,175 @@ mod tests {
         assert_eq!(room, room_for("circle-root"));
         assert_ne!(room, room_for("another"));
         assert!(seq_relay_room_ok(&room) && !room.contains("circle"));
+    }
+
+    #[cfg(feature = "peers")]
+    #[test]
+    fn a_relays_error_is_cut_to_two_hundred_characters() {
+        let h = health("wss://relay.example", false, Some("x".repeat(500)));
+        assert_eq!(h.state, "unreachable");
+        assert_eq!(h.error.unwrap().chars().count(), MAX_ERROR);
+        let ok = health("wss://relay.example", true, Some("old".into()));
+        assert_eq!((ok.state, ok.error), ("connected", None));
+    }
+
+    /// Relays off (`seq-node --relays off`, or the person's setting): the network has no WebSocket relay at all, so
+    /// a relay set or named by the account is never opened. Positive control: with relays on it is.
+    #[cfg(feature = "peers")]
+    #[test]
+    fn relays_off_opens_no_websocket_relay_whatever_is_set() {
+        use crate::peers::machine::{PeersSettings, RelaysSetting};
+        use crate::peers::net::{OfflineNet, WsRelay};
+        let id = seq_peer::id::Identity::from_seed(&[4; 32]);
+        let relay = WsRelay {
+            url: "ws://127.0.0.1:9".into(),
+            room: room_for("c"),
+            members: vec![seq_peer::id::Identity::from_seed(&[5; 32]).key()],
+        };
+        let shown = |relays: RelaysSetting| {
+            let s = PeersSettings {
+                relays,
+                ..PeersSettings::default()
+            };
+            let net = with_relay(Box::new(OfflineNet(id.key())), &id, &s);
+            net.ws_relay(Some(relay.clone()));
+            net.relay_list().iter().any(|r| r.url == relay.url)
+        };
+        assert!(!shown(RelaysSetting::Off));
+        assert!(shown(RelaysSetting::Public));
+    }
+
+    /// Two computers in one room on a real seq-relay, each with no other path, and a burst of more frames than a
+    /// channel holds.
+    #[cfg(feature = "peers")]
+    mod burst {
+        use super::super::{room_for, WsNet};
+        use crate::peers::net::{Net, OfflineNet, WsRelay};
+        use seq_peer::id::{Identity, KeyId};
+        use seq_peer::transport::{LinkEvent, Received, Route, Transport, TransportError};
+        use std::time::{Duration, Instant};
+
+        const FRAMES: usize = super::super::socket::CHANNEL_QUEUE + 64;
+
+        fn relay() -> String {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async {
+                    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    tx.send(l.local_addr().unwrap()).unwrap();
+                    let cfg = seq_relay::Config {
+                        queue: 4096,
+                        frames_per_sec: 10_000,
+                        ..seq_relay::Config::default()
+                    };
+                    seq_relay::serve(l, cfg).await.unwrap();
+                });
+            });
+            format!("ws://{}", rx.recv().unwrap())
+        }
+
+        fn net(id: &Identity, url: &str, members: Vec<KeyId>) -> WsNet {
+            let n = WsNet::new(Box::new(OfflineNet(id.key())), id);
+            n.ws_relay(Some(WsRelay {
+                url: url.into(),
+                room: room_for("burst"),
+                members,
+            }));
+            n
+        }
+
+        /// What `ch` gives until `done` says so (at most 10 s).
+        fn read_until(
+            ch: &mut dyn Transport,
+            mut done: impl FnMut(&[Received]) -> bool,
+        ) -> Vec<Received> {
+            let end = Instant::now() + Duration::from_secs(10);
+            let mut got = vec![];
+            while !done(&got) {
+                match ch.try_recv() {
+                    Some(r) => got.push(r),
+                    None => {
+                        assert!(Instant::now() < end, "gave only {got:?}");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            }
+            got
+        }
+
+        fn has(got: &[Received], ev: LinkEvent) -> bool {
+            got.iter().any(|r| *r == Received::Link(ev.clone()))
+        }
+
+        /// B holds `FRAMES` frames from A in its channel (more than it keeps), taken off the socket.
+        fn burst() -> (WsNet, WsNet, Box<dyn Transport>, KeyId, KeyId) {
+            let url = relay();
+            let (ia, ib) = (Identity::from_seed(&[6; 32]), Identity::from_seed(&[7; 32]));
+            let (ka, kb) = (ia.key(), ib.key());
+            let (a, b) = (net(&ia, &url, vec![kb]), net(&ib, &url, vec![ka]));
+            let mut ca = a.channel("x").unwrap();
+            let mut cb = b.channel("x").unwrap();
+            read_until(&mut *ca, |g| has(g, LinkEvent::PeerUp(kb)));
+            read_until(&mut *cb, |g| has(g, LinkEvent::PeerUp(ka)));
+            for i in 0..FRAMES {
+                loop {
+                    match ca.send(&Route::Peer(kb), format!("s1.{i}").into_bytes()) {
+                        Ok(()) => break,
+                        Err(TransportError::Full) => std::thread::sleep(Duration::from_millis(1)),
+                        Err(e) => panic!("frame {i}: {e:?}"),
+                    }
+                }
+            }
+            // B's network takes everything off its socket (as the status read does) while nobody reads the channel.
+            for _ in 0..50 {
+                let _ = b.peers();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            (a, b, cb, ka, kb)
+        }
+
+        #[test]
+        fn a_burst_past_the_channel_queue_never_loses_a_presence_change() {
+            let (a, b, mut cb, ka, _) = burst();
+            drop(a);
+            let end = Instant::now() + Duration::from_secs(10);
+            while b.peers().iter().any(|p| p.key == ka) {
+                assert!(Instant::now() < end, "the relay never said A left");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let got = read_until(&mut *cb, |g| has(g, LinkEvent::PeerDown(ka)));
+            let frames = got
+                .iter()
+                .filter(|r| matches!(r, Received::Frame { .. }))
+                .count();
+            assert!(frames <= super::super::socket::CHANNEL_QUEUE, "{frames}");
+        }
+
+        #[test]
+        fn frames_queued_before_a_revocation_are_dropped_with_it() {
+            let (_a, b, mut cb, ka, _) = burst();
+            b.ws_relay(Some(WsRelay {
+                url: b.relay_list()[0].url.clone(),
+                room: room_for("burst"),
+                members: vec![],
+            }));
+            let got = read_until(&mut *cb, |g| has(g, LinkEvent::PeerDown(ka)));
+            let mut rest = vec![];
+            while let Some(r) = cb.try_recv() {
+                rest.push(r);
+            }
+            assert!(
+                !got.iter()
+                    .chain(&rest)
+                    .any(|r| matches!(r, Received::Frame { .. })),
+                "a revoked computer's frame was given: {} after",
+                rest.len()
+            );
+        }
     }
 
     fn seq_relay_room_ok(r: &str) -> bool {

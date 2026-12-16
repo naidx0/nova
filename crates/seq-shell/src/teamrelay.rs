@@ -76,7 +76,10 @@ fn mailbox_url_in(s: &Store) -> R<Option<String>> {
 /// The `seq-relay` WebSocket set for this person's computers (`wss://`, or `ws://` to this computer), if one is.
 pub fn ws_relay_in(s: &Store) -> Option<String> {
     let u = s.kv(URL_KEY).ok().flatten()?;
-    crate::peers::ws_net::is_ws(&u).then_some(u)
+    // Checked again on the way out: a value edited in the store keeps the same rule as `relay_set_url`.
+    (crate::peers::ws_net::is_ws(&u))
+        .then(|| crate::peers::ws_net::ws_url_allowed(&u).ok())
+        .flatten()
 }
 
 /// The running peers take the WebSocket relay set in `store` (or let one go), read before the peers' lock is taken.
@@ -741,6 +744,11 @@ mod tests {
             ws_relay_in(&api.store.lock().unwrap()).as_deref(),
             Some("ws://127.0.0.1:8787")
         );
+        // A value edited in the store keeps the rule: a query (or anything relay_set_url refuses) is no relay.
+        (api.store.lock().unwrap())
+            .set_kv(URL_KEY, "wss://relay.example/?room=1")
+            .unwrap();
+        assert_eq!(ws_relay_in(&api.store.lock().unwrap()), None);
         // Positive control: an https relay is the mailbox again, and no WebSocket relay is left.
         api.relay_set_url(Some("https://x.workers.dev".into()))
             .unwrap();

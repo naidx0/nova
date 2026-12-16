@@ -413,8 +413,8 @@ mod main_loop {
                 s.relays = r.clone();
             }
             let net = crate::peers::iroh_net::IrohNet::start_tuned(id, &s, &outbox, tune)?;
-            let net = crate::peers::ws_net::WsNet::new(Box::new(net), id);
-            Ok(Box::new(net) as Box<dyn crate::peers::net::Net>)
+            // `--relays off` is off for the circle's WebSocket relay too, whatever the stored settings say.
+            Ok(crate::peers::ws_net::with_relay(Box::new(net), id, &s))
         })
     }
 
