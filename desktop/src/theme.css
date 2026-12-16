@@ -3200,6 +3200,10 @@ kbd {
   place-items: center;
   z-index: 55;
 }
+.roomMask {
+  background: color-mix(in srgb, var(--bg2) 74%, transparent);
+  backdrop-filter: brightness(65%);
+}
 .dialog {
   padding: 24px;
   width: min(460px, 92vw);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { reason, rpc, useQuery, type DesktopRpc, type Home } from "./api";
+import { Manage } from "./session";
 import { X } from "./icons";
 
 export default function RoomInvite({ action, initial, channels, thread, close, open }: {
@@ -10,6 +11,7 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
   close: () => void;
   open: (thread: string) => void;
 }) {
+  const coding = action === "Share";
   const joining = action === "Join room";
   const choosing = action === "Invite person";
   const [channel, choose] = useState(channels.find(c => c.id === "n" + thread)?.id || channels[0]?.id);
@@ -39,6 +41,9 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
     fromLink.current = "";
     void run(submit);
   }, [state.data, code]);
+  useEffect(() => {
+    if (waiting && room) open(room.thread);
+  }, [waiting, room?.thread]);
   async function run(fn: () => Promise<void>) {
     if (busy) return;
     work(true);
@@ -69,7 +74,7 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
     } else {
       const made = choosing
         ? await rpc("chat_invite_person", { chat_id: channel, consent: true })
-        : await rpc("room.invite.create", { thread: thread!, consent: true });
+        : await rpc(coding ? "session.share" : "room.invite.create", { thread: thread!, consent: true });
       setLink(made as DesktopRpc["room.invite.create"][1]);
       copy(false);
     }
@@ -77,13 +82,15 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
   const verb = joining ? "Preview" : "Create link";
   const label = state.data?.notice ? "Agree and " + verb.toLowerCase() : verb;
   return (
-    <div className="mask" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
+    <div className="mask roomMask" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
       <form className="dialog enter" role="dialog" aria-modal="true" aria-label={action}
         onSubmit={e => { e.preventDefault(); void run(submit); }}>
         <div className="line mb-4">
           <h2>{action}</h2>
           <button type="button" title="Close" onClick={close}><X /></button>
         </div>
+        {coding && <p>Guests can read past prompts, replies and live output. They start with view access. The agent runs on your computer and account.</p>}
+        {coding && shared && <Manage revision={revision} thread={thread!} close={close} />}
         {state.data?.pending.map(p => (
           <section className="mb-4" key={p.request}>
             <b>{p.name} wants to join {p.target.title}</b>
@@ -126,7 +133,7 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
             {choosing && <label>Channel<select value={channel} onChange={e => choose(e.target.value)}>
               {channels.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
             </select></label>}
-            <p>{shared?.role === "member" ? "Only the host can invite people." :
+            <p>{coding ? "Each link works once. You decide who joins." : shared?.role === "member" ? "Only the host can invite people." :
               "Send a single-use link, then approve the person who asks to join. Guests only get this room."}</p>
             {state.data?.invites.filter(i => i.target.chat_id === shared?.chat_id).map(i =>
               <button key={i.id} className="sq" type="button" onClick={() => revoke(i.id)}>Revoke active link</button>)}

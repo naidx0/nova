@@ -154,7 +154,11 @@ const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads
 // The in-app update and secondary popups ride the same after-first-paint load (workbench.tsx re-exports them).
 const UpdateHost = lazy(() => loadBench().then((m) => ({ default: m.UpdateHost })));
 const Popups = lazy(() => loadBench().then((m) => ({ default: m.Popups })));
-import { Quota, Footer, PlanBreakdown, windowsOf } from "./quota";
+import { windowsOf } from "./quota_windows";
+const Quota = lazy(() => import("./quota").then(m => ({ default: m.Quota })));
+const Footer = lazy(() => import("./quota").then(m => ({ default: m.Footer })));
+const PlanBreakdown = lazy(() => import("./quota").then(m => ({ default: m.PlanBreakdown })));
+const Session = lazy(() => import("./session"));
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
 let palette: Pick<typeof import("cmdk"), "Command"> | undefined;
@@ -831,14 +835,14 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
 }
 function UsageList({ limits, providers, open }: { limits: Data[]; providers: Provider[]; open: () => void }) {
   return (
-    <>
+    <Suspense fallback={null}>
       <PlanBreakdown limits={limits} providers={providers} />
       <button className="wide usageOpen" onClick={open}>
         <Activity />
         Open Usage
         <ChevronRight className="ml-auto" />
       </button>
-    </>
+    </Suspense>
   );
 }
 type Mark = { pattern: string; tone: string };
@@ -1013,7 +1017,7 @@ function Transcript({
           ) : [];
           return (
             <section key={first.id}>
-              {first.role === "user" && <Message user text={first.body} />}
+              {first.role === "user" && <Message user text={first.body} author={first.author} />}
               <Steps
                 rows={log}
                 hideThinking={!!conversation}
@@ -1095,7 +1099,9 @@ function Thumbnail({ file }: { file: File }) {
 function App() {
   const [edit, setEdit] = useState("");
   const [roomLink, setRoomLink] = useState("");
-  const roomDialog = ["Join room", "Share room", "Invite person"].includes(edit);
+  const roomDialog = ["Join room", "Share room", "Share", "Invite person"].includes(edit);
+  const reviewingRoom = useRef(roomDialog);
+  reviewingRoom.current = roomDialog;
   const [rosterTarget, targetPilot] = useState<string>();
   function form(action: string, id?: string) {
     setRoomLink("");
@@ -1258,6 +1264,8 @@ function App() {
   const home = snapshots.data || empty;
   const [spaceId, selectSpace] = useState<string>();
   const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
+  const [multi, multiplayer] = useState(false);
+  const shared = thread && home.workbench.sessions?.[thread];
   const channels = new Map(home.channels.map((c) => [c.id, c]));
   const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
   const models = useQuery("models", {}, config);
@@ -1596,7 +1604,7 @@ function App() {
     queueMicrotask(takeLink);
     const unlisten = window.nova.listen(({ topic, payload }) => {
       if (topic === "room-link") return void takeLink();
-      if (topic === "peers://join_request" && payload?.target?.into === "chat") {
+      if (topic === "peers://join_request" && !reviewingRoom.current && payload?.target?.into === "chat") {
         notify((toast) => toast("Someone wants to join " + payload.target.title, {
           action: { label: "Review", onClick: () => form("Join room") },
         }));
@@ -1861,6 +1869,8 @@ function App() {
       if (!thread || task) {
         setTask(false);
         setThread(tid);
+        if (multi && !task && machine === "local") form("Share");
+        multiplayer(false);
         setPage("Thread");
       }
       drafts.delete(thread || "new");
@@ -2281,7 +2291,7 @@ function App() {
           <UpdateHost thread={thread} page={page} go={go} />
         </Suspense>
         <div className="usageDock" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
-          <Quota limits={limits} open={() => menu(popup === "Usage" ? "" : "Usage")} />
+          <Suspense fallback={null}><Quota limits={limits} open={() => menu(popup === "Usage" ? "" : "Usage")} /></Suspense>
           {(peeking || popup === "Usage") && (
             <div className="menu usagePop" role="dialog" aria-label="Plan usage"
               onKeyDown={(e) => e.key === "Escape" && menu("")}>
@@ -2555,8 +2565,8 @@ function App() {
               <SideThreads agents={children} pending={home.pending} open={open} />
             </Suspense>
           )}
-          {(channel || (coding && current)) && (
-            <button className="tb" onClick={() => form("Share room")}>Share room</button>
+          {(channel || (coding && current && shared !== "member")) && (
+            <button className="tb" onClick={() => form(channel ? "Share room" : "Share")}>{channel ? "Share room" : "Share"}</button>
           )}
           {coding && current && targets.length > 0 && (
             <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
@@ -2641,6 +2651,8 @@ function App() {
           {starter ? (
             <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}
               data-beside={beside || undefined}>
+              {shared && <Suspense fallback={null}><Session key={thread} thread={thread!} guest={shared === "member"} typing={text.length} /></Suspense>}
+              {shared !== "member" && <>
               {newThread ? (
                 <div className="welcome measure">
                   <div
@@ -2695,6 +2707,10 @@ function App() {
                       <Worktree />
                       New worktree
                       <span className="toggle" aria-hidden />
+                    </button>
+                    <i aria-hidden />
+                    <button aria-pressed={multi && machine === "local"} disabled={machine !== "local"} onClick={() => multiplayer(!multi)}>
+                      {machine === "local" && multi ? "Multiplayer" : "Private"}<span className="toggle" aria-hidden />
                     </button>
                   </div>
                 )}
@@ -3023,7 +3039,7 @@ function App() {
                   </div>
                 </div>
                 {coding && !beside && (
-                  <Footer
+                  <Suspense fallback={null}><Footer
                     covered={!!drawn && !!drawer}
                     expanded={popup === "Plan"}
                     provider={planner}
@@ -3038,7 +3054,7 @@ function App() {
                       <span className="truncate">{branchName}</span>
                     </button>
                     {planMenu}
-                  </Footer>
+                  </Footer></Suspense>
                 )}
                 {newThread && (
                   <div className="starters">
@@ -3060,6 +3076,7 @@ function App() {
                   </div>
                 )}
               </div>
+              </>}
             </div>
           ) : (
             <Suspense fallback={null}>
@@ -3141,7 +3158,7 @@ function App() {
       {roomDialog && (
         <Suspense fallback={null}>
           <RoomInvite key={edit + roomLink} action={edit} initial={roomLink} channels={home.channels}
-            thread={thread} close={() => form("")} open={(id) => { form(""); refresh(); go("Thread", id); }} />
+            thread={thread} close={() => { form(""); refresh(); }} open={(id) => { form(""); refresh(); go("Thread", id); }} />
         </Suspense>
       )}
       {popup === "Settings" && (

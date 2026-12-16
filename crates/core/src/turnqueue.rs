@@ -237,6 +237,41 @@ impl Store {
         self.queue_item(id)
     }
 
+    /// A live prompt needs its signed grant, which expires when the bridge shuts down.
+    pub fn clear_session_prompts(&self) -> rusqlite::Result<usize> {
+        self.conn
+            .execute("DELETE FROM turn_queue WHERE who GLOB 'live-session:*'", [])
+    }
+
+    pub fn remove_session_prompt(&self, thread: i64, marker: &str) -> rusqlite::Result<bool> {
+        let removed = self.conn.execute(
+            "DELETE FROM turn_queue WHERE thread_id=?1 AND who=?2 AND who GLOB 'live-session:*'",
+            params![thread, marker],
+        )?;
+        if removed > 0 {
+            self.changed(Change::Queue { thread_id: thread });
+        }
+        Ok(removed > 0)
+    }
+
+    /// Claim the queue head and reserve the thread before releasing the store lock.
+    pub fn claim_session_prompt(&self, thread: i64, marker: &str) -> rusqlite::Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        if !self.thread(thread)?.is_some_and(|t| !working(&t))
+            || self.goal_paused(thread)?
+            || !self
+                .queue_rows(thread)?
+                .first()
+                .is_some_and(|r| r.who.as_deref() == Some(marker))
+            || !self.remove_session_prompt(thread, marker)?
+        {
+            return Ok(false);
+        }
+        crate::store::set_thread_status_tx(&tx, thread, ThreadStatus::Queued, now())?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Remove a queued message; `false` when there is none with that id (it was sent or removed already).
     pub fn queue_remove(&self, id: i64) -> Result<bool, ApiError> {
         let item = match self.queue_item(id) {
@@ -294,6 +329,14 @@ impl Store {
         let Some(head) = self.queue_rows(thread_id)?.into_iter().next() else {
             return Ok(None);
         };
+        // Only the live session consumer can recheck the signed grant before dequeue.
+        if head
+            .who
+            .as_deref()
+            .is_some_and(|w| w.starts_with("live-session:"))
+        {
+            return Ok(None);
+        }
         // Another process may have taken it between the read and now: only the one whose delete counts sends it.
         if self
             .conn
@@ -929,5 +972,29 @@ mod tests {
         );
         s.set_status(t, "done").unwrap();
         assert_eq!(s.next_resume_at().unwrap(), Some(1_000));
+    }
+    #[test]
+    fn coding_session_rows_need_the_live_grant_to_be_claimed() {
+        let s = Store::memory_db().unwrap();
+        let thread = s.create_thread("Session", "codex", None).unwrap();
+        let row = s
+            .queue_add_as(thread, "Review", Some("live-session:one"))
+            .unwrap();
+        assert_eq!(s.queue_take_next(thread).unwrap(), None);
+        assert!(!s
+            .claim_session_prompt(thread, "live-session:other")
+            .unwrap());
+        s.set_status(thread, "queued").unwrap();
+        assert!(!s.claim_session_prompt(thread, "live-session:one").unwrap());
+        s.set_status(thread, "done").unwrap();
+        assert!(s.claim_session_prompt(thread, "live-session:one").unwrap());
+        assert_eq!(s.thread(thread).unwrap().unwrap().status, "queued");
+        assert!(!s.queue_remove(row.id).unwrap());
+        s.set_status(thread, "done").unwrap();
+        s.queue_add_as(thread, "Dropped", Some("live-session:two"))
+            .unwrap();
+        let local = s.queue_add(thread, "Local").unwrap();
+        assert_eq!(s.clear_session_prompts().unwrap(), 1);
+        assert_eq!(s.queue_take_next(thread).unwrap().unwrap().id, local.id);
     }
 }

@@ -2519,6 +2519,15 @@ not grant consent. The listener resumes on launch for saved shared rooms. No roo
 
 | Method | Parameters | Result |
 |---|---|---|
+| `session.share` | `thread: string, consent?: boolean` | Same single-use link as room.invite.create, for a coding thread hosted here. Admission includes prior prompt and reply text. |
+| `session.snapshot` | `thread: string` | Current sanitized text messages (id, author, host flag, role, body), shared, host, me, members, presence, access, execution (folder, provider, billing, plus machine, git and connectors only with send or control), run_id and approvals (id and label). The host sees queue (id, author and text). Each guest sees their own receipts keyed by client_id (queued, sent or cancelled). |
+| `session.presence` | `thread, state` | Update viewing, typing or away and return the snapshot (host heartbeat omits message bodies). Expires after six seconds. A guest reads a frozen window of up to 10,000 text rows and 8 MiB anchored to its latest row ID. Snapshot and presence reads retry after four seconds with the same request ID. The whole call is bounded to 32 pages or twelve seconds and the next heartbeat resumes a partial download. Mutating controls keep a single four-second window. |
+| `session.send` | `thread, text, client_id` | True when the host queues the prompt. Reuse the client ID on retry. The host keeps 64 recent receipts per member, including all waiting prompts. Restart discards pending prompts with their grants. Requires an explicit send or control grant, which delegates use of the host agent including its current permission mode, connected tools, rules and billing account. |
+| `session.cancel` | `thread, id` | Host cancels a waiting prompt by queue ID. |
+| `session.stop` | `thread, run_id` | Stop exactly the named run. Requires control. |
+| `session.answer` | `thread, run_id, approval_id, decision` | First allow or deny wins for one tool call. Requires control. |
+| `session.member.set_access` | `thread, member, access` | Host grants view (default), send or control by member public key. Grants expire on host restart. |
+| `session.unshare` | `thread` | Host closes all access and links. The original thread stays local. |
 | `room.state` | none | `{notice: string or null, rooms, pending, invites}`. Rooms are peer status rows with local `thread` strings. Pending holds only room code requests. Invites holds active `{id,target}` rows without codes. |
 | `room.invite.create` | `thread: string, consent?: boolean` | Single-use invitation `{id,code,link,kind,into,auto_accept:false,expires_at,uses:1}`. The link is `sequence://join/<code>`. Expires in ten minutes (Unix milliseconds), or on host restart. |
 | `chat_invite_person` | `chat_id: "n<thread>", consent?: boolean` without a member | Same live invitation as create for the channel. The legacy member form below records a local invitation. |
@@ -5852,3 +5861,12 @@ can use the contract without passing callbacks. Each case is `[rank, input, left
   Choose `left` or `right` to produce a probe.
 - `Api::witness_verify` accepts `{"probe":{"given":1,"when":"allowed","expect":true,"preserve":["role"],"within_ms":10},"out":true,"before":{"role":"editor"},"after":{"role":"editor"},"elapsed_ms":5}`.
   It checks output equality, preserved state and the inclusive deadline. The adapter prints a boolean and exits 0 on success or 1 on failure.
+
+### Coding thread transport
+
+The desktop home workbench includes `sessions`, keyed by local thread string with role host or member.
+Coding rooms have `shared: true` and an authenticated `r:s` namespace. Use the standard room preview, redemption
+and admission steps. A signed SessionRequest goes only to the host. Its SessionReply returns to the requester.
+A hash of the prior text prefix lets a reconnect resume with deltas or replace the view on mismatch.
+The snapshot covers the latest 10,000 text records, capped at 8 MiB on receipt. It excludes raw events, tool
+inputs and account configuration. ApprovalResponse remains display only.

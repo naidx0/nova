@@ -456,9 +456,18 @@ pub fn shared_session(host: &str, uid: &str) -> String {
     format!("r:{}:{uid}", &tag[..25])
 }
 
+/// A new invitation namespace on each share, so an old link cannot rejoin after unshare.
+pub fn coding_session(host: &str, uid: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let tag = format!("{:x}", Sha256::digest(format!("nova-session/{host}/{uid}")));
+    format!("r:s{}:{uid}", &tag[..24])
+}
+
 pub fn shared_by(chat: &str, host: &str) -> bool {
-    chat.rsplit_once(':')
-        .is_some_and(|(_, uid)| is_valid_uuid_v7(uid) && shared_session(host, uid) == chat)
+    chat.rsplit_once(':').is_some_and(|(_, uid)| {
+        is_valid_uuid_v7(uid)
+            && (shared_session(host, uid) == chat || coding_session(host, uid) == chat)
+    })
 }
 
 impl Store {
@@ -479,7 +488,7 @@ impl Store {
         self.kv(&format!("room:session:{}", room.room_uid))
     }
 
-    /// A guest allocates a new local channel, even if the host's room uid already exists here.
+    /// A guest gets a local row of its own. A coding session never creates a channel.
     pub fn bind_shared_room(
         &self,
         chat: &str,
@@ -499,7 +508,10 @@ impl Store {
             };
         }
         let tx = crate::store::Savepoint::new(&self.conn, "bind_shared_room")?;
+        let coding = chat.starts_with("r:s");
         let thread = match local {
+            Some(t) if coding => t,
+            None if coding => self.create_thread(title, "shared", None)?,
             Some(t) => {
                 let id = self.ensure_thread_chat(t).map_err(|_| invalid())?;
                 if !self.chat_members(&id)?.iter().any(|m| m.id == "me") {
@@ -512,7 +524,7 @@ impl Store {
                 .map_err(|_| invalid())?,
         };
         let uid = room_for_chat(self, &crate::groupchat::chat_id_of(thread))?.room_uid;
-        if (local.is_some() && shared_session(host, &uid) != chat)
+        if (!coding && local.is_some() && shared_session(host, &uid) != chat)
             || self.shared_session_for(thread)?.is_some()
         {
             return Err(invalid());

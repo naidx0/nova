@@ -133,15 +133,8 @@ export function compactAt(provider?: string, max?: number, reported?: number) {
 }
 
 const nameOf = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
-const reportedWindows = (a: Data): Data[] => a.windows || [a.session, a.weekly].filter(Boolean);
-// After a reset the engine can send no windows and mark the last reading as lapsed.
-export const reportsLimit = (a: Data) => reportedWindows(a).length > 0 || a.state?.why === "lapsed";
-export function windowsOf(a: Data): Data[] {
-  return reportedWindows(a).filter(
-    (w: Data) =>
-      Number.isFinite(w.used_pct) && (!w.resets_at || w.resets_at > Date.now()),
-  );
-}
+import { windowsOf, reportsLimit } from "./quota_windows";
+export { windowsOf, reportsLimit } from "./quota_windows";
 function peak(accounts: Data[]) {
   const values = accounts.flatMap(windowsOf).map((w) => w.used_pct);
   return values.length ? Math.round(Math.max(...values)) : undefined;

@@ -351,7 +351,7 @@ fn spawn_pump_with(
                 let now = clock.now_ms();
                 // The chats this computer hosts go to the person's host when it is another computer.
                 mover.tick(&peers, now);
-                let Ok((events, runs, git, answers, deadline, links, fresh_wake)) = peers
+                let Ok((events, runs, git, answers, deadline, links, fresh_wake, requests)) = peers
                     .with_pump(|m| {
                         m.pump(now)?;
                         let net_gen = m.net_gen();
@@ -365,6 +365,7 @@ fn spawn_pump_with(
                             m.next_deadline(now),
                             m.net.peers(),
                             fresh_wake,
+                            std::mem::take(&mut m.sessions.inbox),
                         ))
                     })
                 else {
@@ -375,6 +376,11 @@ fn spawn_pump_with(
                     clock.wait(&wake, observed, None);
                     continue;
                 };
+                for (chat, key, request, deadline) in requests {
+                    if let Some(api) = live.api() {
+                        super::session::receive(&api, &peers, &chat, key, &request, deadline);
+                    }
+                }
                 if let Some((net_gen, network_wake)) = fresh_wake {
                     bridge_gen.store(net_gen, std::sync::atomic::Ordering::SeqCst);
                     bridged_gen = Some(net_gen);
@@ -1270,6 +1276,11 @@ pub(crate) fn guest_thread(s: &sequence_core::Store, chat: &str) -> Option<i64> 
 pub(crate) fn shared_chat(app: &Api, thread_id: i64) -> Option<(Peers, String)> {
     let peers = app.peers().ok().filter(|p| p.running())?;
     let bound = app.store.lock().ok()?.shared_session_for(thread_id).ok()?;
+    // Coding guests read the same stored text as the desktop, including output before admission.
+    // Never also publish it through the channel stream.
+    if bound.as_deref().is_some_and(|id| id.starts_with("r:s")) {
+        return None;
+    }
     let chat = peers
         .with_quiet(|m| {
             Ok(match bound {
@@ -2007,6 +2018,9 @@ pub fn room_state(app: &Api) -> R<Value> {
     let Some(p) = app.live.get().and_then(|l| l.peers.get()) else {
         return Ok(state);
     };
+    if !p.running() {
+        return Ok(state);
+    }
     p.with_quiet(|m| {
         if m.consented() {
             state["notice"] = Value::Null;
@@ -2028,6 +2042,7 @@ pub fn room_state(app: &Api) -> R<Value> {
             if let Some(thread) = s.shared_thread(&chat).map_err(crate::e)? {
                 let mut row = m.chat_status(&chat)?;
                 row["thread"] = json!(thread.to_string());
+                row["shared"] = json!(chat.starts_with("r:s"));
                 rooms.push(row);
             }
         }
@@ -2053,6 +2068,17 @@ pub fn room_state(app: &Api) -> R<Value> {
 }
 
 pub fn create_room_link(app: &Api, p: P<'_>, thread: i64) -> R<Value> {
+    create_link(app, p, thread, false)
+}
+
+pub fn share_session(app: &Api, p: P<'_>, thread: i64) -> R<Value> {
+    if !matches!(app.run_route(thread), super::devices::RunRoute::Local) {
+        return Err("Share this thread on its execution computer.".into());
+    }
+    create_link(app, p, thread, true)
+}
+
+fn create_link(app: &Api, p: P<'_>, thread: i64, coding: bool) -> R<Value> {
     let chat = p.with(|m| {
         let host = m.key().to_hex();
         let (chat, title) = {
@@ -2065,10 +2091,30 @@ pub fn create_room_link(app: &Api, p: P<'_>, thread: i64) -> R<Value> {
             let uid = sequence_core::rooms::room_for_chat(&s, &local)
                 .map_err(crate::e)?
                 .room_uid;
-            let chat = shared_session(&host, &uid);
+            let chat = if coding {
+                if !matches!(t.kind.as_str(), "chat" | "project")
+                    || t.agent.is_empty()
+                    || t.agent == "shared"
+                    || t.archived
+                    || s.dm_teammate(thread).map_err(crate::e)?.is_some()
+                {
+                    return Err("Choose a local coding thread.".into());
+                }
+                s.shared_session_for(thread)
+                    .map_err(crate::e)?
+                    .filter(|id| id.starts_with("r:s"))
+                    .unwrap_or_else(|| {
+                        sequence_core::rooms::coding_session(
+                            &host,
+                            &sequence_core::ids::new_id().to_hyphenated(),
+                        )
+                    })
+            } else {
+                shared_session(&host, &uid)
+            };
             s.bind_shared_room(&chat, &host, Some(thread), &t.title)
                 .map_err(crate::e)?;
-            (chat, t.title)
+            (chat, sequence_core::proof::redact_secrets(&t.title))
         };
         if !m.has_chat(&chat) {
             m.host_chat(

@@ -60,6 +60,8 @@ fn main() {
 /// a deny waiting.
 const CONTROL: &[&str] = &[
     "stop",
+    "session.stop",
+    "session.answer",
     "stopChild",
     "answer",
     "device_question_answer",
