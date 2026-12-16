@@ -56,6 +56,7 @@ sign-in is not set up on this registry". To use emailed codes, run `seq-idd` ins
 | Route | What answers |
 |---|---|
 | `GET /` | a page with one button, **Open in Nova**, that opens `sequence://connect/<host>` |
+| `GET /add` | where an Add a device link (`/add#<invite>`) opens: **Open in Nova** hands the app `sequence://connect/<host>#<invite>`, and **Copy link** copies the link for Join. The invite stays in the fragment, which the browser never sends |
 | `GET /health` | `{"ok":true,"service":"nova-connect"}` |
 | `/v1/...` | the account server (`src/idd.js`) |
 | WebSocket upgrade on any path | the relay (`src/relay.js`). Connect as `wss://nova-connect.<your-subdomain>.workers.dev`. |

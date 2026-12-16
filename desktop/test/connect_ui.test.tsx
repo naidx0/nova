@@ -195,3 +195,124 @@ test("yes to a connect link saves the address only after its /health check passe
     bridge = was;
   }
 });
+
+// sequence://connect/<host>#<invite>: an Add a device link opened on a new computer hands the app its server and its
+// invite. Signed out the app adopts the server, signs in, and sends the invite once it waits there; signed in and
+// waiting on that server it asks to join; anything else is refused, and the invite is let go.
+const HOST = "home-connect.example.workers.dev";
+const INVITE = "q4Lw-Vb8_xN2cT0aRk7mJe";
+const offer = { host: HOST, fragment: INVITE };
+const status = (over: Record<string, unknown> = {}) => ({
+  signed_in: false, bound: false, person: null, machine: null, pending: [], online_count: 0, ...over,
+}) as any;
+const mine = (state: ConnectMachine["state"]) => ({ ...pending, this: true, state });
+const waiting = status({ signed_in: true, machine: mine("Pending") });
+const active = status({ signed_in: true, bound: true, machine: mine("Active") });
+const none = { url: null, from: "none" };
+const onHost = { url: "https://" + HOST, from: "setting" };
+
+test("signed out, a connect link with an invite adopts its host, then joins once this computer waits there", async () => {
+  assert.equal(fleet.linkUse(offer, status(), false, none), "adopt");
+  assert.equal(fleet.linkUse(offer, status(), false, onHost), "adopt", "a saved server is asked about, never kept quietly");
+  // Held through the sign-in: kept until this computer waits to be admitted, then sent.
+  assert.equal(fleet.inviteFate(status()), "keep");
+  assert.equal(fleet.inviteFate(undefined), "keep");
+  assert.equal(fleet.inviteFate(status({ signed_in: true })), "keep", "signed in, its row still on its way");
+  assert.equal(fleet.inviteFate(waiting), "join");
+  // The link sent is the one the other computer made, rebuilt from the host and the invite.
+  assert.equal(fleet.inviteLink(offer), `https://${HOST}/add#${INVITE}`);
+  assert.equal(fleet.inviteLink({ host: "localhost:8787", fragment: INVITE }), `http://localhost:8787/add#${INVITE}`);
+  assert.equal(fleet.inviteLink({ host: "127.0.0.1:8787", fragment: INVITE }), `http://127.0.0.1:8787/add#${INVITE}`);
+  assert.equal(fleet.inviteLink({ host: "localhost.example.test", fragment: INVITE }),
+    `https://localhost.example.test/add#${INVITE}`, "only this computer itself goes over http");
+  const asked: Array<{ method: string; params: any }> = [];
+  const was = bridge;
+  bridge = async (method: string, params: any) => { asked.push({ method, params }); return { state: "sent", host: HOST }; };
+  try {
+    await fleet.adoptConnect(HOST, async (host: string) => "https://" + host);
+    await connect.invite_join(fleet.inviteLink(offer));
+    assert.deepEqual(asked, [
+      { method: "account_set_url", params: { url: "https://" + HOST } },
+      { method: "connect.invite_join", params: { link: `https://${HOST}/add#${INVITE}` } },
+    ]);
+  } finally {
+    bridge = was;
+  }
+  // The question says what comes after yes; a link with no invite asks as before.
+  const asks = (props: any) => renderToStaticMarkup(pages.ConnectOffer({ host: HOST, busy: false, use() {}, dismiss() {},
+    ...props }));
+  assert.match(asks({ note: pages.INVITE_NOTE }), /After you sign in, allow this computer on your other one\./);
+  assert.doesNotMatch(asks({}), /After you sign in/);
+  assert.ok(!asks({ note: pages.INVITE_NOTE }).includes(INVITE), "the invite is never shown");
+});
+
+test("signed in and waiting on that very server, a connect link asks to join with its invite", async () => {
+  assert.equal(fleet.linkUse(offer, waiting, false, onHost), "join");
+  assert.equal(fleet.linkUse(offer, waiting, false, { url: `https://${HOST}/`, from: "env" }), "join",
+    "joining changes no server, so one from the environment is fine");
+  // Another server, or no invite to send: not used.
+  for (const [link, server] of [[offer, { url: "https://other.example.test", from: "setting" }], [{ host: HOST }, onHost]] as const)
+    assert.match((fleet.linkUse(link, waiting, false, server) as any).refused, /already signed in here/);
+  assert.equal(fleet.linkUse(offer, waiting, false, undefined), "wait", "the address in effect is read first");
+  const joined: string[] = [];
+  const card = pages.JoinOffer({ host: HOST, join: () => joined.push("join"), dismiss: () => joined.push("dismiss") });
+  assert.match(renderToStaticMarkup(card), new RegExp(`Join <b>${HOST.replace(/\./g, "\\.")}</b> with this invite\\?`));
+  find(card, named("Join")).props.onClick();
+  find(card, named("Not now")).props.onClick();
+  assert.deepEqual(joined, ["join", "dismiss"]);
+  // The waiting computer's Join field never shows the invite it was handed.
+  const add = await import("../src/add_device");
+  const html = renderToStaticMarkup(<add.JoinDevice invite={fleet.inviteLink(offer)} took={() => {}} />);
+  assert.ok(!html.includes(INVITE), "the invite is sent, never shown");
+  assert.match(html, /<input[^>]*name="link"[^>]*value=""/);
+});
+
+test("a held invite is sent only to its own server, once, and nothing keeps it once it is let go", async () => {
+  assert.equal(fleet.inviteFor(offer, onHost), `https://${HOST}/add#${INVITE}`);
+  assert.equal(fleet.inviteFor(offer, { url: "https://other.example.test", from: "setting" }), undefined,
+    "a server saved since is not the one the invite is for");
+  assert.equal(fleet.inviteFor(offer, undefined), undefined, "the address in effect is read first");
+  assert.equal(fleet.inviteFor(undefined, onHost), undefined);
+  const add = await import("../src/add_device");
+  const sent: { current?: string } = {};
+  const link = fleet.inviteLink(offer);
+  assert.equal(add.toSend(sent, link), link);
+  assert.equal(add.toSend(sent, link), undefined, "sent once");
+  assert.equal(add.toSend(sent, undefined), undefined);
+  assert.equal(sent.current, undefined, "let go: nothing keeps the invite");
+  assert.equal(add.toSend(sent, link), link, "the same link opened again is sent again");
+});
+
+test("signed in and already in the account, a connect link is never adopted or joined, and a held invite goes", () => {
+  assert.match((fleet.linkUse(offer, active, false, onHost) as any).refused, /already signed in here/);
+  assert.equal(fleet.inviteFate(active), "drop");
+  assert.equal(fleet.inviteFate(status({ signed_in: true, machine: mine("Revoked") })), "drop", "removed: nothing to join");
+  assert.equal(fleet.inviteFate(status({ signed_in: true, bound: true, machine: mine("Pending") })), "drop");
+});
+
+test("a connect link is refused when SEQUENCE_ID_URL sets the server or Connect's status cannot be read", () => {
+  assert.match((fleet.linkUse(offer, status(), false, { url: "https://id.example.test", from: "env" }) as any).refused,
+    /SEQUENCE_ID_URL sets the account server here/);
+  assert.match((fleet.linkUse(offer, undefined, true, none) as any).refused,
+    /could not check whether this computer is signed in/);
+  assert.match((fleet.linkUse(offer, undefined, true, undefined) as any).refused, /could not check/, "before any read too");
+  assert.equal(fleet.linkUse(offer, undefined, false, none), "wait", "still reading the status");
+  assert.equal(fleet.linkUse(offer, status(), false, undefined), "wait", "still reading the address");
+});
+
+test("signed out with no server, a Connect another computer of the person's uses is offered, never set quietly", () => {
+  const link = { status: status(), offer() {}, hold() {}, ask() {}, refreshStatus: async () => {} };
+  const draw = (server: any) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
+    <pages.SignIn server={server} />
+  </fleet.ConnectContext.Provider>);
+  const found = draw({ ...none, found: HOST });
+  assert.match(found, /Use \w+ Connect at <b>home-connect\.example\.workers\.dev<\/b>\?/);
+  assert.match(found, /Your other computer uses it\./);
+  assert.match(found, />Use it<\/button>/);
+  assert.doesNotMatch(found, /Set up \w+ Connect/, "the offer stands in for the setup until Not now");
+  // A server saved here, or one from the environment, is never second-guessed.
+  for (const server of [{ ...onHost, found: HOST }, { url: "https://id.example.test", from: "env", found: HOST }])
+    assert.doesNotMatch(draw(server), /Your other computer uses it/);
+  assert.doesNotMatch(draw(none), /Your other computer uses it/, "control: nothing found, nothing offered");
+  assert.match(draw(none), /Set up \w+ Connect/);
+});
