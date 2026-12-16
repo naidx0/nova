@@ -128,6 +128,7 @@ import {
   Follow,
   ProjectFiles,
   Host,
+  OfflineBanner,
   notify,
   toastTime,
   Toasts,
@@ -944,8 +945,11 @@ function Transcript({
   root,
   agents = [],
   stopAgents,
+  thread,
 }: {
   root?: string;
+  // The thread shown: its pasted pictures and changed pages are read from where it runs.
+  thread?: string;
   // The thread's subagents, and how to stop the running ones: a turn waiting on them says so in its run.
   agents?: Data[];
   stopAgents?: () => void;
@@ -1018,7 +1022,7 @@ function Transcript({
           ) : [];
           return (
             <section key={first.id}>
-              {first.role === "user" && <Message user text={first.body} author={first.author} />}
+              {first.role === "user" && <Message user text={first.body} author={first.author} thread={thread} />}
               <Steps
                 rows={log}
                 hideThinking={!!conversation}
@@ -1035,7 +1039,7 @@ function Transcript({
               />
               {edits.has(first.id) && (
                 <Suspense fallback={null}>
-                  <Changed changes={edits.get(first.id)!} open={open} />
+                  <Changed changes={edits.get(first.id)!} open={open} thread={thread} />
                 </Suspense>
               )}
               <Suspense fallback={null}>
@@ -1080,7 +1084,7 @@ function Transcript({
         )}
         {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
           <Suspense fallback={null}>
-            <Changed changes={changes} open={open} />
+            <Changed changes={changes} open={open} thread={thread} />
           </Suspense>
         )}
       </div>
@@ -2667,8 +2671,10 @@ function App() {
                 </div>
               ) : (
                 <>
+                  <OfflineBanner host={detail.data?.host} />
                   <Transcript
                     key={thread}
+                    thread={thread}
                     messages={messages}
                     conversation={pilot || channel ? {
                       pilot, members: detail.data?.members || [], pilots: home.pilots,

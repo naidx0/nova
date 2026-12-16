@@ -5475,6 +5475,7 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 | Desktop RPC | Params | Result |
 |---|---|---|
 | `thread_file` | `{thread,path}`, `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
+| `pasted_picture` | `{thread,path}`, `path` a picture the thread's own prompt pasted (`@path` or `@"path"`), as written there | `{mime,data}`, the whole picture as base64 |
 | `artifact` | `{id,thread?}`; with the thread of a copy (the row's own `thread`), `id` is the host's artifact id | the content as a string |
 | `read` | as before; for a copy | `{before:null,after}`: the file as it is on the host; its git is not asked. The window opens it read-only |
 | `detail` | as before | adds `host`: null for a thread this computer runs, else `{thread,online}`, `online` whether its computer is linked now and admitted here (Connect). A copy's `artifacts` are the host's rows (no content), each with `turn` (the prompt's message uid), `turn_id` (that message's id here, null when it is not here) and `thread` (this copy's id, to ask for the content with); the list is asked again at most every 5 s (`thread_files::thread_artifacts_kept`), waits 5 s at most, and is the last one while the host cannot answer, none at first |
@@ -5489,6 +5490,17 @@ type or length, carry less than 64 KiB before the last (so a whole file takes at
 link now, does not answer, or is not yet named reads `thread_files::HOST_OFFLINE` ("Host computer offline"); nothing is
 read here in its place.
 
+A pasted picture (`pasted_picture`, `connect.pasted`, `envapi::thread::pasted`) is read only from the attachments
+folder the desktop host saves pasted pictures in (`SEQUENCE_ATTACHMENTS`, `<userData>/attachments`; unset, none is
+read), and only when: a prompt (a `user` message) of that very thread pastes exactly that path as an `@` token at the
+start of a line or after a space; the path is absolute, has no `.` or `..` part, and names the file directly in that
+folder (as written there or by its real path) and still there once links are followed, never through a link to it from
+elsewhere; the name is the app's own (`<13 digits>-<24 hex>.png|jpg|gif|webp`); the file is regular, not a link, at
+most 8 MiB, and its bytes are the picture its name says. Anything else is refused with "That picture was not pasted
+into this thread." (`NOT_PASTED`), `NOT_A_PICTURE` or `TOO_LARGE`. The asking computer checks the whole picture's bytes
+again, and the window draws only a PNG, JPEG, GIF or WebP answer. A prompt shows its pasted pictures in place of their
+paths; with its host off, each picture's place and a note at the top of the thread say "Host computer offline".
+
 A copy has no folder on this computer (`seq_bridge::files::here`): `files`, `changes`, `branch`, `branches`,
 `preview.detect`, `preview.run`, a terminal, `pilot.export` and `rules_save` (with `append` too) given its `thread`
 refuse with "That thread runs on another computer: its folder is there, not here." (`files::NOT_LOCAL`), whatever
@@ -5501,6 +5513,7 @@ path here is listed, run or written in its place.
 | `connect.thread_file` | `{thread,path,offset}`, `thread` the portable uid | `{path,mime,offset,total,data}` |
 | `connect.artifacts` | `{thread}` | artifact rows with `turn`, newest kept within 256 KiB of JSON |
 | `connect.artifact` | `{thread,id,offset}` | a page as `connect.thread_file`'s; only an artifact of that thread |
+| `connect.pasted` | `{thread,path,offset}` | a page as `connect.thread_file`'s; only a picture that thread's own prompt pasted, from the attachments folder |
 
 Each is a Connect method: the asking computer checks its own admission of the host and the host checks the asker's
 (and the device circle on both ends) before any runs, and the host answers only for a thread it runs itself

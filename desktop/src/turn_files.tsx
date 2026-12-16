@@ -1,18 +1,20 @@
 // What a turn made, opened: a step's picture from the computer that runs the thread (`thread_file`), never from this
 // one's disk, and an artifact in the pane. It comes with the Markdown renderer, after the first paint.
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import type { Panel, TurnArtifact } from "./api";
-import { artifactGlyph, type ThreadHost } from "./message";
+import { artifactGlyph, Host, type ThreadHost } from "./message";
 import { ImageGlyph } from "./icons";
 
 export const HOST_OFFLINE = "Host computer offline";
 // This module comes with the Markdown renderer, which loads with no app state: it reaches the bridge when asked, and
 // reads a failure's words as `api.ts`'s `reason` does.
 const reason = (e: unknown) => String(e).split("Error: ").at(-1)!;
-// A picture of a thread another computer runs, as a data: URL; anything but a picture is refused.
-export async function hostPicture(thread: string, path: string): Promise<{ src?: string; error?: string }> {
+// A picture of a thread, as a data: URL, from where the thread runs: one a step read (`thread_file`) or one the person
+// pasted into a prompt (`pasted_picture`). Anything but a picture is refused.
+type PictureRpc = "thread_file" | "pasted_picture";
+export async function hostPicture(thread: string, path: string, method: PictureRpc = "thread_file"): Promise<{ src?: string; error?: string }> {
   try {
-    const r = await window.nova.call("thread_file", { thread, path });
+    const r = await window.nova.call(method, { thread, path });
     return /^image\/(?:png|jpeg|gif|webp)$/.test(r.mime) ? { src: "data:" + r.mime + ";base64," + r.data } : { error: "Not a picture" };
   } catch (e) {
     return { error: reason(e) };
@@ -21,19 +23,46 @@ export async function hostPicture(thread: string, path: string): Promise<{ src?:
 // [`hostPicture`] for a view, or why it cannot be shown: with that computer off it says so at once, and asks again
 // once it is back.
 export function useHostPicture(host: ThreadHost | null | undefined, path: string) {
+  return usePicture(host?.thread, !!host?.thread && !host?.online, path, "thread_file");
+}
+function usePicture(thread: string | undefined, offline: boolean, path: string, method: PictureRpc) {
   const [shown, show] = useState<{ src?: string; error?: string }>({});
-  const thread = host?.thread;
-  const offline = !!thread && !host?.online;
   useEffect(() => {
     if (!thread || !path || offline) return;
     let live = true;
     show({});
-    void hostPicture(thread, path).then((r) => live && show(r));
+    void hostPicture(thread, path, method).then((r) => live && show(r));
     return () => {
       live = false;
     };
-  }, [thread, offline, path]);
+  }, [thread, offline, path, method]);
   return offline ? { error: HOST_OFFLINE } : shown;
+}
+// A picture the person pasted into a prompt, read from where the thread runs, never from a file of the same path here.
+// With that computer off its place says so; one that cannot be read otherwise (gone, or refused) shows nothing.
+export function PastedPicture({ thread, path }: { thread: string; path: string }) {
+  const host = useContext(Host);
+  const { src, error } = usePicture(thread, !!host && !host.online, path, "pasted_picture");
+  if (error === HOST_OFFLINE) return <p className="pastedMissing" role="status">{HOST_OFFLINE}</p>;
+  return src ? <img className="pastedPicture" src={src} alt="Pasted picture" decoding="async" /> : null;
+}
+// A page a turn changed, from the Changes list: read from where the thread runs and drawn in the sandboxed Browser as
+// an artifact is, its source a click away (`file`). A file the host does not show as a page opens its diff as before;
+// with the host off the pane says so. `live`: the thread is still the one shown; a page that comes after the person
+// moved on is dropped, never opened over another thread.
+export async function openPage(thread: string, name: string, open: (p: Panel) => void, live: () => boolean) {
+  const title = name.split("/").at(-1) || name;
+  let r;
+  try {
+    r = await window.nova.call("thread_file", { thread, path: name });
+  } catch (e) {
+    if (!live()) return;
+    return open(reason(e) === HOST_OFFLINE ? { tool: "Preview", name: title, markdown: HOST_OFFLINE } : { tool: "Changes", name });
+  }
+  if (!live()) return;
+  if (r.mime !== "text/html") return open({ tool: "Changes", name });
+  const html = new TextDecoder().decode(Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0)));
+  open({ tool: "Browser", name: title, html, source: html, file: name });
 }
 // A picture a step of another computer's thread read. With that computer off its place says so; one that cannot be
 // read otherwise shows nothing, as a local one would.

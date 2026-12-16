@@ -1,0 +1,191 @@
+import React from "react";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire, register } from "node:module";
+import { renderToStaticMarkup } from "react-dom/server";
+
+// Pages import a stylesheet and logo files, which only the bundler reads: here each is an empty module.
+register(
+  "data:text/javascript," +
+    encodeURIComponent(
+      'import { readFileSync } from "node:fs"; import { fileURLToPath } from "node:url";' +
+        'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; if (url.endsWith("?raw")) { const text = readFileSync(fileURLToPath(url.slice(0, -4)), "utf8"); return { format: "module", source: "export default " + JSON.stringify(text), shortCircuit: true }; } return next(url, context); }',
+    ),
+);
+// Every call the window makes goes to `answer`, which each test sets: the engine's side of the bridge.
+type Call = { method: string; params: any };
+const calls: Call[] = [];
+let answer: (method: string, params: any) => Promise<unknown> = async () => null;
+const g = globalThis as any;
+g.window = g;
+g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+g.nova = {
+  call: (method: string, params: any) => {
+    calls.push({ method, params });
+    return answer(method, params);
+  },
+  listen: () => () => {},
+  folder: async () => undefined,
+  preview: async () => {},
+};
+
+const message = await import("../src/message");
+await message.loadMarkdown();
+const { artifact } = createRequire(import.meta.url)("../preview.cjs");
+const { Host, Message, OfflineBanner, pastedPictures } = message;
+const { HOST_OFFLINE, PastedPicture, openPage, hostPicture } = await import("../src/turn_files");
+const PNG = "iVBORw0KGgo=";
+const online = { thread: "7", online: true };
+const offline = { thread: "7", online: false };
+const source = (rel: string) => readFileSync(new URL("../" + rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const shot = "/Users/sam/Library/Application Support/App/attachments/1734300000000-0123456789abcdef01234567.png";
+const bare = "/home/sam/.config/App/attachments/1734300000001-0123456789abcdef01234567.jpg";
+// A prompt as the composer writes one with two pasted pictures (`images.ts`): a path with a space is quoted.
+const prompt = "Why is this red?\n@" + JSON.stringify(shot) + "\n@" + bare;
+
+test("a prompt's pasted pictures are taken out of its words, and any other mention stays", () => {
+  assert.deepEqual(pastedPictures(prompt), { text: "Why is this red?", paths: [shot, bare] });
+  // A Windows path is absolute by its drive, quoted when it has a space.
+  const win = "C:\\Users\\Sam Lee\\AppData\\Roaming\\App\\attachments\\" + "1734300000002-0123456789abcdef01234567.webp";
+  assert.deepEqual(pastedPictures("@" + JSON.stringify(win)), { text: "", paths: [win] });
+  // A file the person names, a picture outside the attachments folder's naming, or an address stays as written.
+  // A relative path or a doubled @ is not a path the composer wrote, even with a pasted picture's name.
+  const name = "1734300000000-0123456789abcdef01234567.png";
+  for (const text of ["Look at @src/main.ts", "See @/tmp/shot.png", "Mail sam@example.com", "x@" + bare, "@src/" + name, "@@" + bare]) {
+    assert.deepEqual(pastedPictures(text), { text, paths: [] }, text);
+  }
+});
+
+test("a pasted picture of another computer's thread is asked of that computer and only a picture is drawn", async () => {
+  calls.length = 0;
+  answer = async () => ({ mime: "image/png", data: PNG });
+  assert.deepEqual(await hostPicture("7", shot, "pasted_picture"), { src: "data:image/png;base64," + PNG });
+  assert.deepEqual(calls, [{ method: "pasted_picture", params: { thread: "7", path: shot } }]);
+  for (const mime of ["text/html", "image/svg+xml", "application/octet-stream"]) {
+    answer = async () => ({ mime, data: PNG });
+    assert.deepEqual(await hostPicture("7", shot, "pasted_picture"), { error: "Not a picture" }, mime);
+  }
+  answer = async () => {
+    throw new Error("That picture was not pasted into this thread.");
+  };
+  assert.deepEqual(await hostPicture("7", shot, "pasted_picture"), { error: "That picture was not pasted into this thread." });
+});
+
+test("a prompt shows its pasted pictures in place of their paths; with the host off each says so, never a local file", () => {
+  calls.length = 0;
+  const shown = (host: typeof online | null) =>
+    renderToStaticMarkup(
+      <Host.Provider value={host}>
+        <Message user text={prompt} thread="7" />
+      </Host.Provider>,
+    );
+  const off = shown(offline);
+  assert.match(off, /<div class="promptText">Why is this red\?<\/div>/);
+  assert.doesNotMatch(off, /attachments|file:|@/);
+  assert.equal(off.match(/<p class="pastedMissing" role="status">Host computer offline<\/p>/g)?.length, 2);
+  // Online, or on this computer, nothing says offline and no path or file URL is drawn.
+  for (const host of [online, null]) {
+    const on = shown(host);
+    assert.doesNotMatch(on, /Host computer offline|attachments|file:/);
+  }
+  assert.equal(calls.length, 0, "a static render asks nothing; the picture is asked once mounted");
+  assert.equal(
+    renderToStaticMarkup(
+      <Host.Provider value={offline}>
+        <PastedPicture thread="7" path={shot} />
+      </Host.Provider>,
+    ),
+    '<p class="pastedMissing" role="status">Host computer offline</p>',
+  );
+  // The transcript hands each prompt its thread.
+  assert.match(source("src/main.tsx"), /<Message user text=\{first\.body\} author=\{first\.author\} thread=\{thread\} \/>/);
+});
+
+test("a remote thread whose computer is off says so once, calmly, at its top; online or local it says nothing", () => {
+  assert.equal(
+    renderToStaticMarkup(<OfflineBanner host={offline} />),
+    '<div class="hostOffline" role="status"><b>Host computer offline</b><span>This thread runs on another computer. It shows here again once that computer is back.</span></div>',
+  );
+  assert.equal(renderToStaticMarkup(<OfflineBanner host={online} />), "");
+  assert.equal(renderToStaticMarkup(<OfflineBanner host={null} />), "");
+  assert.match(source("src/main.tsx"), /<OfflineBanner host=\{detail\.data\?\.host\} \/>\s*<Transcript\s+key=\{thread\}/);
+});
+
+test("the offline banner and a pasted picture's place wear theme tokens only", () => {
+  const css = source("src/theme.css");
+  for (const rule of [".hostOffline {", ".prompt .pastedPicture {", ".prompt .pastedMissing {"]) {
+    const at = css.indexOf(rule);
+    assert.ok(at >= 0, rule);
+    const body = css.slice(at, css.indexOf("}", at));
+    assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, rule);
+  }
+});
+
+test("an HTML file from the Changes list opens in the sandboxed preview, with its source a click away", async () => {
+  calls.length = 0;
+  const page = "<h1>Report</h1><p>café</p>";
+  answer = async () => ({ mime: "text/html", data: Buffer.from(page).toString("base64") });
+  const opened: any[] = [];
+  await openPage("7", "site/report.html", (p) => opened.push(p), () => true);
+  assert.deepEqual(calls, [{ method: "thread_file", params: { thread: "7", path: "site/report.html" } }]);
+  assert.deepEqual(opened.splice(0), [{ tool: "Browser", name: "report.html", html: page, source: page, file: "site/report.html" }]);
+  // The Browser draws it as every artifact, in the same sandbox: Nova's base comes first, the page's markup is kept.
+  const shown = artifact(page, false);
+  assert.match(shown.html, /^<!doctype html><html><head><style data-nova-base>/);
+  assert.ok(shown.html.includes(page));
+
+  // A file the host does not show as a page opens its diff as before; with the host off the pane says so.
+  answer = async () => ({ mime: "text/plain", data: "" });
+  await openPage("7", "site/notes.html", (p) => opened.push(p), () => true);
+  assert.deepEqual(opened.splice(0), [{ tool: "Changes", name: "site/notes.html" }]);
+  answer = async () => {
+    throw new Error(HOST_OFFLINE);
+  };
+  await openPage("7", "site/report.html", (p) => opened.push(p), () => true);
+  assert.deepEqual(opened.splice(0), [{ tool: "Preview", name: "report.html", markdown: HOST_OFFLINE }]);
+  answer = async () => {
+    throw new Error("site/gone.html is not there.");
+  };
+  await openPage("7", "site/gone.html", (p) => opened.push(p), () => true);
+  assert.deepEqual(opened.splice(0), [{ tool: "Changes", name: "site/gone.html" }]);
+
+  const bench = source("src/workbench.tsx");
+  // A page row of the Changes list opens the page, only while its thread is still the one shown; every other row
+  // opens its diff.
+  assert.match(bench, /onClick=\{\(\) => \(thread && PAGE\.test\(c\.name\) \? void openPage\(thread, c\.name, open, \(\) => shown\.current === thread\) : open\(\{ tool: "Changes", name: c\.name \}\)\)\}/);
+  assert.match(bench, /useEffect\(\(\) => \{\n    shown\.current = thread;\n    return \(\) => \{\n      shown\.current = undefined;\n    \};\n  \}, \[thread\]\);/);
+  // The page's pane offers its source, read-only in the diff.
+  assert.match(bench, /source=\{panel\.file \? \(\) => open\(\{ tool: "Changes", name: panel\.file \}\) : undefined\}/);
+  assert.match(source("src/artifact_actions.tsx"), /title="View source"/);
+  assert.match(source("src/main.tsx"), /<Changed changes=\{edits\.get\(first\.id\)!\} open=\{open\} thread=\{thread\} \/>/);
+  // The preview's isolation is the same as every artifact's: no new opening into the window.
+  assert.doesNotMatch(bench, /dangerouslySetInnerHTML/);
+});
+
+test("a page still loading when the person moves to another thread never opens over that thread", async () => {
+  // Thread 7's page is slow to come; the person moves on before it does, and then before its failure does.
+  for (const fail of [false, true]) {
+    let arrive!: () => void;
+    answer = () =>
+      new Promise((ok, no) => {
+        arrive = () => (fail ? no(new Error(HOST_OFFLINE)) : ok({ mime: "text/html", data: Buffer.from("<p>A</p>").toString("base64") }));
+      });
+    let still = true;
+    const opened: any[] = [];
+    const loading = openPage("7", "site/report.html", (p) => opened.push(p), () => still);
+    still = false;
+    arrive();
+    await loading;
+    assert.deepEqual(opened, [], fail ? "its failure" : "its page");
+  }
+});
+
+test("the engine reads pasted pictures from the very folder the window saves them in", () => {
+  const main = source("main.cjs");
+  assert.match(main, /const attachments = \(\) => join\(app\.getPath\("userData"\), "attachments"\);/);
+  assert.match(main, /SEQUENCE_ATTACHMENTS: attachments\(\),/);
+  assert.match(main, /const dir = attachments\(\);/);
+  // Both a packaged and a development engine get it.
+  assert.equal(main.match(/\.\.\.feed/g)?.length, 2);
+});

@@ -35,11 +35,15 @@ if (profile) app.setPath("userData", join(profile, "electron"));
 // The engine's environment. A packaged app's is the person's own. A development engine's home is inside the profile,
 // so CLI homes and usage logs are the profile's too; SEQUENCE_DATA stays as given, and one outside the profile is a
 // conflict the engine refuses.
+// Where pasted pictures are saved (saveImage). The engine reads a thread's own pasted pictures only from here
+// (SEQUENCE_ATTACHMENTS), for this window and for another of the person's computers.
+const attachments = () => join(app.getPath("userData"), "attachments");
 function engineEnv() {
   // NOVA_UPDATE_FEED_URL points the engine's update check at a mirror or a local copy (SEQUENCE_UPDATE_FEED).
-  const feed = process.env.NOVA_UPDATE_FEED_URL
-    ? { SEQUENCE_UPDATE_FEED: process.env.NOVA_UPDATE_FEED_URL }
-    : {};
+  const feed = {
+    SEQUENCE_ATTACHMENTS: attachments(),
+    ...(process.env.NOVA_UPDATE_FEED_URL && { SEQUENCE_UPDATE_FEED: process.env.NOVA_UPDATE_FEED_URL }),
+  };
   if (app.isPackaged) return { ...process.env, ...feed };
   const home = join(profile, "home");
   mkdirSync(home, { recursive: true });
@@ -452,7 +456,7 @@ async function saveImage(bytes) {
     : data.toString("latin1", 0, 4) === "RIFF" && data.toString("latin1", 8, 12) === "WEBP" ? "webp"
     : null;
   if (!ext) throw Error("Use a PNG, JPEG, GIF or WebP image.");
-  const dir = join(app.getPath("userData"), "attachments");
+  const dir = attachments();
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const name = Date.now() + "-" + randomBytes(12).toString("hex") + "." + ext;
   const path = join(dir, name);

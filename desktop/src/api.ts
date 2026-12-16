@@ -135,6 +135,8 @@ export type Panel = {
   source?: string;
   // The thread of another computer the artifact came from: its pictures come from there.
   thread?: string;
+  // The changed file a page was opened from: its source opens read-only in the diff.
+  file?: string;
 };
 export const initial = {
   theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
@@ -841,6 +843,7 @@ export interface DesktopRpc {
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
+  pasted_picture: [{ thread: string; path: string }, { mime: string; data: string }];
   turnChanges: [{ thread: string }, TurnChanges[]];
   search: [ProjectScope & { query: string; commands?: string[] }, SearchResult];
   memory: [NoArgs, MemorySnapshot];

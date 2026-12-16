@@ -214,7 +214,10 @@ pub fn start_with(
             m.set_home(home);
             m.set_attachments(Some(crate::live::data_dir().join("attachments")));
             m.set_device_frames(Some(crate::computer::frames_dir(&crate::live::data_dir())));
-            PeersApp::on(m)
+            let app = PeersApp::on(m);
+            app.connect
+                .set_attachments(super::thread_files::attachments_dir());
+            app
         }
         Err(e) => PeersApp::off(&e),
     }

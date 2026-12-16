@@ -11,7 +11,7 @@ use sequence_core::envapi::thread::{self as host, FILE_MAX, PAGE};
 use sequence_core::{sync::Mutex, Store};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// What the window shows when the computer that runs a thread cannot be reached now.
@@ -131,6 +131,55 @@ pub fn thread_file(api: &Api, h: &Host, path: &str) -> R<(String, Vec<u8>)> {
     Ok((page.mime, bytes))
 }
 
+/// Where the app saves the pictures the person pastes into a prompt: `SEQUENCE_ATTACHMENTS`, which the desktop host sets
+/// to its own attachments folder. Unset, no pasted picture is read.
+pub fn attachments_dir() -> Option<PathBuf> {
+    std::env::var_os("SEQUENCE_ATTACHMENTS")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+}
+
+/// A pasted picture as this end takes it: only when its bytes are the picture its name says, and the type the host
+/// gave is that one.
+fn picture(path: &str, mime: &str, bytes: Vec<u8>) -> R<(String, Vec<u8>)> {
+    let head = &bytes[..bytes.len().min(8192)];
+    match host::shown_as(Path::new(path), head) {
+        Ok(m) if m == mime && m.starts_with("image/") => Ok((mime.to_string(), bytes)),
+        _ => Err(host::NOT_A_PICTURE.into()),
+    }
+}
+
+/// A picture the person pasted into the thread (`path`, as its prompt names it), from the host's attachments folder,
+/// whole. Only what the host's checks pass comes ([`host::pasted`]), at most [`FILE_MAX`] bytes, and this end checks
+/// it is a picture by its bytes again.
+pub fn pasted_picture(api: &Api, h: &Host, path: &str) -> R<(String, Vec<u8>)> {
+    let peers = peers_of(api)?;
+    let (page, bytes) = whole(
+        |offset| {
+            let args = json!({"thread": h.uid, "path": path, "offset": offset});
+            ask(&peers, h.key, "connect.pasted", args)
+        },
+        FILE_MAX,
+    )?;
+    picture(&page.path, &page.mime, bytes)
+}
+
+/// A picture pasted into thread `id`, one this computer runs, by the same rules a host answers another computer with.
+pub fn local_pasted(api: &Api, id: i64, dir: Option<&Path>, path: &str) -> R<(String, Vec<u8>)> {
+    let mut bytes = Vec::new();
+    loop {
+        let p = {
+            let s = api.store.lock().map_err(e)?;
+            host::pasted(&s, id, dir, path, bytes.len() as u64).map_err(|e| e.message)?
+        };
+        let done = p.bytes.is_empty() || bytes.len() as u64 + p.bytes.len() as u64 >= p.total;
+        bytes.extend(p.bytes);
+        if done {
+            return picture(&p.path, p.mime, bytes);
+        }
+    }
+}
+
 /// The thread's artifacts on its host, oldest first, each with `turn_id`: the id here of the prompt whose turn made
 /// it, when this computer holds that message.
 pub fn thread_artifacts(api: &Api, h: &Host) -> R<Vec<Value>> {
@@ -208,10 +257,15 @@ pub(super) fn page(p: host::Page) -> Value {
 
 /// This computer answering a thread read from an admitted computer of the circle (Connect checked both before this),
 /// or `None` for another method.
-pub(crate) fn answer(store: &Mutex<Store>, method: &str, args: &Value) -> Option<R<Value>> {
+pub(crate) fn answer(
+    store: &Mutex<Store>,
+    attachments: Option<&Path>,
+    method: &str,
+    args: &Value,
+) -> Option<R<Value>> {
     if !matches!(
         method,
-        "connect.thread_file" | "connect.artifacts" | "connect.artifact"
+        "connect.thread_file" | "connect.artifacts" | "connect.artifact" | "connect.pasted"
     ) {
         return None;
     }
@@ -227,6 +281,13 @@ pub(crate) fn answer(store: &Mutex<Store>, method: &str, args: &Value) -> Option
                 let path = args["path"].as_str().ok_or("Missing path")?;
                 Ok(page(
                     host::thread_file(&folder, path, offset()?, &own).map_err(api)?,
+                ))
+            }
+            "connect.pasted" => {
+                let path = args["path"].as_str().ok_or("Missing path")?;
+                let s = store.lock().map_err(e)?;
+                Ok(page(
+                    host::pasted_page(&s, uid, attachments, path, offset()?).map_err(api)?,
                 ))
             }
             "connect.artifacts" => Ok(json!(host::thread_artifacts(
@@ -284,6 +345,31 @@ mod tests {
 
     /// A file comes whole in full pages; a host that sends it in slivers is refused at its first short page instead
     /// of being asked thousands of times.
+    /// This end draws a pasted picture only when its own bytes are the picture its name says, whatever the host
+    /// claims.
+    #[test]
+    fn a_pasted_picture_is_checked_again_by_its_bytes_here() {
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let name = "/a/attachments/1734300000000-0123456789abcdef01234567.png";
+        assert_eq!(
+            picture(name, "image/png", PNG.to_vec()).unwrap().0,
+            "image/png"
+        );
+        let script = b"<script>alert(1)</script>".to_vec();
+        assert_eq!(
+            picture(name, "image/png", script).unwrap_err(),
+            host::NOT_A_PICTURE
+        );
+        assert_eq!(
+            picture("/a/b.html", "text/html", b"<h1>x</h1>".to_vec()).unwrap_err(),
+            host::NOT_A_PICTURE
+        );
+        assert_eq!(
+            picture(name, "image/gif", PNG.to_vec()).unwrap_err(),
+            host::NOT_A_PICTURE
+        );
+    }
+
     #[test]
     fn a_file_comes_in_full_pages_and_a_host_cannot_make_this_end_ask_without_end() {
         let mut asked = 0;

@@ -46,6 +46,8 @@ struct State {
     previews: Option<(Instant, Vec<u16>)>,
     /// The release another computer last asked this one to update to, until the app takes it.
     update: Option<String>,
+    /// Where the app saves the pictures the person pastes into a prompt (`connect.pasted` reads only there).
+    attachments: Option<std::path::PathBuf>,
 }
 
 impl State {
@@ -156,6 +158,13 @@ impl Connect {
         Ok(ports)
     }
 
+    /// Where the app saves pasted pictures, which `connect.pasted` reads from; none reads nothing.
+    pub fn set_attachments(&self, dir: Option<std::path::PathBuf>) {
+        if let Ok(mut s) = self.state.lock() {
+            s.attachments = dir;
+        }
+    }
+
     pub(crate) fn check(&self, peers: &Peers, key: KeyId) -> R<()> {
         if !self.state.lock().map_err(e)?.active.contains(&key)
             || !peers.with_quiet(|m| Ok(m.answering_keys().contains(&key)))?
@@ -174,7 +183,9 @@ impl Connect {
         args: &Value,
     ) -> R<Value> {
         self.check(peers, from)?;
-        if let Some(read) = super::thread_files::answer(store, method, args) {
+        let attachments = self.state.lock().map_err(e)?.attachments.clone();
+        if let Some(read) = super::thread_files::answer(store, attachments.as_deref(), method, args)
+        {
             return read;
         }
         if method == "connect.info" {
