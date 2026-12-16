@@ -67,7 +67,7 @@ test("waiting shows the link as a QR code on its tile, Copy link, the time left 
   assert.match(svg, /role="img"/);
   // A 67-character link is a version 5 code: 37 modules and the quiet zone, five pixels each.
   assert.match(svg, /viewBox="0 0 45 45"/);
-  assert.match(svg, /width="225"/);
+  assert.match(svg, /style="--qr-size:225px"/);
   assert.match(html, /<path d="M4 4h7v1h-7z[^"]*" fill="currentColor"/);
   assert.match(html, />Copy link</);
   assert.match(html, />Ends in 10 minutes</);

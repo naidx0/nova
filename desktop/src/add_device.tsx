@@ -41,8 +41,8 @@ export const escapeKey = (close: () => void) => (e: KeyboardEvent) => {
 function QrTile({ link }: { link: string }) {
   const { size, path } = useMemo(() => qrPath(link), [link]);
   return (
-    <svg className="qrTile" viewBox={"0 0 " + size + " " + size} width={size * 5} height={size * 5} role="img"
-      aria-label="QR code of the link" shapeRendering="crispEdges">
+    <svg className="qrTile" viewBox={"0 0 " + size + " " + size} style={{ ["--qr-size" as string]: size * 5 + "px" }}
+      role="img" aria-label="QR code of the link" shapeRendering="crispEdges">
       <path d={path} fill="currentColor" />
     </svg>
   );
