@@ -14,6 +14,8 @@ export type Thread = {
   elapsed_secs: number;
   running_subagents: number;
   last_at_ms?: number;
+  /** The agent the thread runs on now, for its row's mark. */
+  agent?: string;
 };
 export type Model = {
   id: string;

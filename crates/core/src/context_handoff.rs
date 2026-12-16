@@ -480,6 +480,26 @@ impl Store {
             .unwrap_or_default())
     }
 
+    /// The agent, model and effort `thread_id` runs on now: the seat that ran its last chat turn, else its last turn's
+    /// agent and model (a thread from before the ledger), else its own agent. `None` for an unknown thread.
+    pub fn thread_side(&self, thread_id: i64) -> Result<Option<Side>> {
+        if let Some(h) = self.ledger(thread_id)?.holder {
+            return Ok(Some(h.side));
+        }
+        let (agent, model) = match self.last_turn_identity(thread_id) {
+            Some(id) => id,
+            None => match self.thread(thread_id)? {
+                Some(t) => (t.agent, String::new()),
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(Side {
+            agent,
+            model,
+            effort: None,
+        }))
+    }
+
     /// What a send on `seat` with `side` does to `thread_id` before its turn. `account_of` names an agent's account for
     /// a thread whose turns ran before the ledger (its holder is then its last turn's agent, which saw everything).
     pub fn handoff_next(
@@ -1146,6 +1166,49 @@ mod tests {
             let row: Row = crate::json_from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
             assert_eq!(crate::json_to_string(&row).unwrap(), line);
         }
+    }
+
+    /// A thread's side is the seat that ran its last chat turn, model and effort included; before any turn, its own
+    /// agent; after failover, the agent that finished the turn.
+    #[test]
+    fn a_threads_side_is_the_seat_that_holds_it() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        let seat = |a: &str| Seat {
+            agent: a.into(),
+            account: format!("{a}-home"),
+        };
+        let side = |a: &str, m: &str, e: &str| Side {
+            agent: a.into(),
+            model: m.into(),
+            effort: Some(e.into()),
+        };
+        let codex = Side {
+            agent: "codex".into(),
+            ..Side::default()
+        };
+        assert_eq!(s.thread_side(t).unwrap(), Some(codex));
+        assert_eq!(s.thread_side(t + 1).unwrap(), None);
+        let first = s.add_message(t, "user", "text", "hello").unwrap();
+        s.handoff_begin(t, &seat("codex"), &side("codex", "gpt-6", "high"), first)
+            .unwrap();
+        assert_eq!(
+            s.thread_side(t).unwrap(),
+            Some(side("codex", "gpt-6", "high"))
+        );
+        let second = s.add_message(t, "user", "text", "go on").unwrap();
+        s.handoff_moved(
+            t,
+            &seat("codex"),
+            &seat("claude"),
+            &side("claude", "opus", "medium"),
+            second,
+        )
+        .unwrap();
+        assert_eq!(
+            s.thread_side(t).unwrap(),
+            Some(side("claude", "opus", "medium"))
+        );
     }
 
     /// Turns the target seat missed that are gone (a person's message deleted since) leave nothing to hand: the send is
