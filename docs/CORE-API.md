@@ -5356,6 +5356,7 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.port_forward` | `{key,port}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<id>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
 | `connect.update` | `{key,version}`, a release version (three whole numbers, an optional leading `v`) | `{queued:true}` once that computer took the ask; it emits `connect://update` `{version}` to its own app, whose updater installs only a release its own signed check found |
+| `connect.ping` | `{key}` of another active computer | `ConnectPing`, within about three seconds; an unreachable computer is a report, not an error |
 
 `ConnectStatus` carries `signed_in`, `bound`, nullable `person` and `machine`, `pending` machine rows for an
 approver, and `online_count` including this computer. While waiting for admission, refresh status every two
@@ -5365,6 +5366,17 @@ except that another computer's pending row has no `fingerprint`: its code is rea
 State is Active, Pending or Revoked. Transport is Direct P2P or Relay when known. The fleet call probes online
 computers over the sealed channel for OS, providers, the Nova release it runs (`version`) and round-trip time in milliseconds. Unknown measurements
 are null and unknown providers are an empty list.
+
+`ConnectPing` is what Test connection on a Machines card shows: `reachable`, `transport` (`lan`, `direct` or
+`relay` for the live path, `mailbox` when there is none, as on a capability card; null until admission is confirmed,
+so a computer that is not admitted is told nothing about the link), `rtt_ms`, `os`, `version`, `providers` (the agent
+CLIs that computer answered with) and `problem` and `hint`, two sentences saying what is wrong and what to do, both
+null when the computer can take work. One wait of three seconds (`connect::PING_WAIT`) covers the account check and
+the other computer's answer; an account check that takes longer ends in a report that admission could not be
+confirmed. Admission is checked again once the answer is in, so a computer revoked meanwhile gets none of it. A
+computer this one has not admitted, a channel that is not running yet, a refusal from the other computer, no answer in
+time and a computer with no agent CLI each have their own problem and hint. The Machines card offers the test only for
+an active computer, and a card whose computer changes or loses admission drops any answer still on its way.
 
 Both preview and handoff require current admission and circle membership on each end. A preview stream asks the
 serving computer for bytes every 10 ms while either side sends, and five times less often each quiet round down to

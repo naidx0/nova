@@ -546,6 +546,20 @@ export type ConnectMachine = {
   /** The Nova release it runs, when known: this computer's, and an online one's as it answered. */
   version?: string | null;
 };
+/** What Test connection found for one computer (`connect.ping`): an unreachable computer is a report, never an error. */
+export type ConnectPing = {
+  reachable: boolean;
+  /** The path a message takes now; `mailbox` when there is no live link; null until admission is confirmed. */
+  transport: CapabilityCard["transport_rung"] | null;
+  rtt_ms: number | null;
+  os: string | null;
+  version: string | null;
+  /** The agent CLIs that computer runs, as it answered. */
+  providers: string[];
+  /** Why it cannot take work now, and what the person can do about it; null when it can. */
+  problem: string | null;
+  hint: string | null;
+};
 export type ConnectStatus = {
   signed_in: boolean;
   bound: boolean;
@@ -618,6 +632,7 @@ export interface DesktopRpc {
   "connect.port_forward": [{ key: string; port: number }, { url: string }];
   "connect.handoff": [{ key: string; thread: string }, { thread: string }];
   "connect.update": [{ key: string; version: string }, { queued: boolean }];
+  "connect.ping": [{ key: string }, ConnectPing];
   agent_commands: [ProjectScope & { provider: string }, { name: string; description: string; hint?: string }[]];
   archived_threads: [NoArgs, { id: string; title: string }[]];
   restore_thread: [{ thread: string }, boolean];
@@ -1334,6 +1349,7 @@ export const connect = {
   revoke: (key: string) => rpc("connect.revoke", { key }),
   port_forward: (key: string, port: number) => rpc("connect.port_forward", { key, port }),
   handoff: (key: string, thread: string) => rpc("connect.handoff", { key, thread }),
+  ping: (key: string) => rpc("connect.ping", { key }),
 };
 
 export const restore_thread = (thread: string) => rpc("restore_thread", { thread });
