@@ -736,49 +736,91 @@ export function effortStop(x: number, left: number, width: number, knob: number,
 type EffortTrack = {
   getBoundingClientRect(): { left: number; width: number };
   style: { setProperty(name: string, value: string): void };
+  toggleAttribute(name: string, on: boolean): unknown;
 };
-// A drag of the effort knob, kept off layout and off React: the track is measured once when pressed, then each move
-// only sets --i on the track (the knob and fill slide on the compositor) and tells `near` the nearest stop when it
-// changes. Let go, the knob lands on that stop.
-export function effortDrag(near: (stop: number | undefined) => void) {
-  let held: { left: number; width: number; knob: number; n: number; i: number; stop?: number } | undefined;
-  const slide = (el: EffortTrack, x: number) => {
-    const h = held!;
-    h.i = effortStop(x, h.left, h.width, h.knob, h.n);
-    el.style.setProperty("--i", String(h.i));
-    if (Math.round(h.i) !== h.stop) near((h.stop = Math.round(h.i)));
+// How far past the midpoint between two stops the pointer goes before the lit stop changes, in stops.
+const EFFORT_HYSTERESIS = 0.1;
+// The knob's lag behind the pointer while dragged (an exponential ease's time constant, in ms).
+const EFFORT_FOLLOW = 50;
+// A drag of the effort knob, kept off layout and off React: the track is measured once when pressed, a move only aims,
+// and once a frame the knob eases toward the pointer by --i on the track (the knob and fill slide on the compositor,
+// with data-drag turning their CSS glide off meanwhile). `near` hears the lit stop when it changes. Let go, the knob
+// glides onto that stop.
+export function effortDrag(
+  near: (stop: number | undefined) => void,
+  frame: (f: (t: number) => void) => unknown = (f) => requestAnimationFrame(f),
+) {
+  type Held = {
+    el: EffortTrack; left: number; width: number; knob: number; n: number;
+    to: number; i: number; stop: number; still: boolean; last?: number; queued?: boolean;
   };
-  const end = (el: EffortTrack, i: number) => {
+  let held: Held | undefined;
+  const step = (h: Held) => (t: number) => {
+    h.queued = false;
+    if (held !== h) return;
+    const dt = h.last === undefined ? 1000 / 60 : Math.max(0, t - h.last);
+    h.last = t;
+    h.i = h.still || Math.abs(h.to - h.i) < 0.002 ? h.to : h.to + (h.i - h.to) * Math.exp(-dt / EFFORT_FOLLOW);
+    h.el.style.setProperty("--i", String(h.i));
+    if (h.i !== h.to) queue(h);
+  };
+  const queue = (h: Held) => {
+    if (h.queued) return;
+    h.queued = true;
+    frame(step(h));
+  };
+  const aim = (h: Held, x: number) => {
+    h.to = effortStop(x, h.left, h.width, h.knob, h.n);
+    if (Math.abs(h.to - h.stop) > 0.5 + EFFORT_HYSTERESIS) near((h.stop = Math.round(h.to)));
+    if (!h.queued && h.i === h.to) return;
+    if (!h.queued) h.last = undefined;
+    queue(h);
+  };
+  const end = (h: Held, i: number) => {
     held = undefined;
-    el.style.setProperty("--i", String(i));
+    h.el.style.setProperty("--i", String(i));
+    h.el.toggleAttribute("data-drag", false);
     near(undefined);
   };
   return {
-    down(el: EffortTrack, x: number, n: number, knob: number) {
+    // `from` is the level the knob rests on; `still` (reduced motion) puts the knob on the pointer with no ease.
+    down(el: EffortTrack, x: number, n: number, knob: number, from: number, still = false) {
       const r = el.getBoundingClientRect();
-      held = { left: r.left, width: r.width, knob, n, i: 0 };
-      slide(el, x);
+      held = { el, left: r.left, width: r.width, knob, n, to: from, i: from, stop: from, still };
+      el.toggleAttribute("data-drag", true);
+      aim(held, x);
     },
-    move(el: EffortTrack, x: number) {
-      if (held) slide(el, x);
+    move(x: number) {
+      if (held) aim(held, x);
     },
-    up(el: EffortTrack) {
+    up() {
       if (!held) return;
-      const stop = Math.round(held.i);
-      end(el, stop);
+      const stop = held.stop;
+      end(held, stop);
       return stop;
     },
-    cancel(el: EffortTrack, at: number) {
-      if (held) end(el, at);
+    cancel(at: number) {
+      if (held) end(held, at);
     },
   };
+}
+// The stop a key moves the effort slider to from `at`, of `n`; undefined for any other key.
+export function effortKey(key: string, at: number, n: number): number | undefined {
+  return ({
+    ArrowRight: Math.min(n - 1, at + 1),
+    ArrowUp: Math.min(n - 1, at + 1),
+    ArrowLeft: Math.max(0, at - 1),
+    ArrowDown: Math.max(0, at - 1),
+    Home: 0,
+    End: n - 1,
+  } as Record<string, number>)[key];
 }
 // Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
 // Each stop is a radio, so the level is said and picked the same way a row of buttons was.
 export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
   const at = Math.max(0, levels.indexOf(value));
-  // While dragged the knob follows the pointer between stops (effortDrag sets --i itself, so React's --i stays the
-  // level's); let go, it glides to the nearest one.
+  // While dragged the knob eases after the pointer between stops (effortDrag sets --i and data-drag itself, so React's
+  // --i stays the level's) and `held` is the lit stop; let go, it glides onto that stop.
   const [held, hold] = useState<number>();
   const drag = useRef<ReturnType<typeof effortDrag>>(undefined);
   drag.current ??= effortDrag(hold);
@@ -788,30 +830,22 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
       className="effortTrack"
       role="radiogroup"
       aria-label="Effort"
-      data-drag={held === undefined ? undefined : ""}
       style={{ "--i": at, "--n": levels.length } as React.CSSProperties}
       onPointerDown={(e) => {
         if (e.button) return;
         const el = e.currentTarget;
         el.setPointerCapture(e.pointerId);
-        drag.current!.down(el, e.clientX, levels.length, parseFloat(getComputedStyle(el).getPropertyValue("--knob-size")) || 0);
+        const knob = parseFloat(getComputedStyle(el).getPropertyValue("--knob-size")) || 0;
+        drag.current!.down(el, e.clientX, levels.length, knob, at, matchMedia("(prefers-reduced-motion: reduce)").matches);
       }}
-      onPointerMove={(e) => drag.current!.move(e.currentTarget, e.clientX)}
-      onPointerUp={(e) => {
-        const stop = drag.current!.up(e.currentTarget);
+      onPointerMove={(e) => drag.current!.move(e.clientX)}
+      onPointerUp={() => {
+        const stop = drag.current!.up();
         if (stop !== undefined && levels[stop] !== value) pick(levels[stop]);
       }}
-      onPointerCancel={(e) => drag.current!.cancel(e.currentTarget, at)}
+      onPointerCancel={() => drag.current!.cancel(at)}
       onKeyDown={(e) => {
-        const n = levels.length;
-        const next = ({
-          ArrowRight: Math.min(n - 1, at + 1),
-          ArrowUp: Math.min(n - 1, at + 1),
-          ArrowLeft: Math.max(0, at - 1),
-          ArrowDown: Math.max(0, at - 1),
-          Home: 0,
-          End: n - 1,
-        } as Record<string, number>)[e.key];
+        const next = effortKey(e.key, at, levels.length);
         if (next === undefined) return;
         e.preventDefault();
         e.stopPropagation();
