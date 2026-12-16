@@ -46,8 +46,13 @@ const prompt = "Why is this red?\n@" + JSON.stringify(shot) + "\n@" + bare;
 
 test("a prompt's pasted pictures are taken out of its words, and any other mention stays", () => {
   assert.deepEqual(pastedPictures(prompt), { text: "Why is this red?", paths: [shot, bare] });
+  // A Windows path is absolute by its drive, quoted when it has a space.
+  const win = "C:\\Users\\Sam Lee\\AppData\\Roaming\\App\\attachments\\" + "1734300000002-0123456789abcdef01234567.webp";
+  assert.deepEqual(pastedPictures("@" + JSON.stringify(win)), { text: "", paths: [win] });
   // A file the person names, a picture outside the attachments folder's naming, or an address stays as written.
-  for (const text of ["Look at @src/main.ts", "See @/tmp/shot.png", "Mail sam@example.com", "x@" + bare]) {
+  // A relative path or a doubled @ is not a path the composer wrote, even with a pasted picture's name.
+  const name = "1734300000000-0123456789abcdef01234567.png";
+  for (const text of ["Look at @src/main.ts", "See @/tmp/shot.png", "Mail sam@example.com", "x@" + bare, "@src/" + name, "@@" + bare]) {
     assert.deepEqual(pastedPictures(text), { text, paths: [] }, text);
   }
 });
@@ -122,7 +127,7 @@ test("an HTML file from the Changes list opens in the sandboxed preview, with it
   const page = "<h1>Report</h1><p>café</p>";
   answer = async () => ({ mime: "text/html", data: Buffer.from(page).toString("base64") });
   const opened: any[] = [];
-  await openPage("7", "site/report.html", (p) => opened.push(p));
+  await openPage("7", "site/report.html", (p) => opened.push(p), () => true);
   assert.deepEqual(calls, [{ method: "thread_file", params: { thread: "7", path: "site/report.html" } }]);
   assert.deepEqual(opened.splice(0), [{ tool: "Browser", name: "report.html", html: page, source: page, file: "site/report.html" }]);
   // The Browser draws it as every artifact, in the same sandbox: Nova's base comes first, the page's markup is kept.
@@ -132,28 +137,48 @@ test("an HTML file from the Changes list opens in the sandboxed preview, with it
 
   // A file the host does not show as a page opens its diff as before; with the host off the pane says so.
   answer = async () => ({ mime: "text/plain", data: "" });
-  await openPage("7", "site/notes.html", (p) => opened.push(p));
+  await openPage("7", "site/notes.html", (p) => opened.push(p), () => true);
   assert.deepEqual(opened.splice(0), [{ tool: "Changes", name: "site/notes.html" }]);
   answer = async () => {
     throw new Error(HOST_OFFLINE);
   };
-  await openPage("7", "site/report.html", (p) => opened.push(p));
+  await openPage("7", "site/report.html", (p) => opened.push(p), () => true);
   assert.deepEqual(opened.splice(0), [{ tool: "Preview", name: "report.html", markdown: HOST_OFFLINE }]);
   answer = async () => {
     throw new Error("site/gone.html is not there.");
   };
-  await openPage("7", "site/gone.html", (p) => opened.push(p));
+  await openPage("7", "site/gone.html", (p) => opened.push(p), () => true);
   assert.deepEqual(opened.splice(0), [{ tool: "Changes", name: "site/gone.html" }]);
 
   const bench = source("src/workbench.tsx");
-  // A page row of the Changes list opens the page; every other row opens its diff.
-  assert.match(bench, /onClick=\{\(\) => \(thread && PAGE\.test\(c\.name\) \? void openPage\(thread, c\.name, open\) : open\(\{ tool: "Changes", name: c\.name \}\)\)\}/);
+  // A page row of the Changes list opens the page, only while its thread is still the one shown; every other row
+  // opens its diff.
+  assert.match(bench, /onClick=\{\(\) => \(thread && PAGE\.test\(c\.name\) \? void openPage\(thread, c\.name, open, \(\) => shown\.current === thread\) : open\(\{ tool: "Changes", name: c\.name \}\)\)\}/);
+  assert.match(bench, /useEffect\(\(\) => \{\n    shown\.current = thread;\n    return \(\) => \{\n      shown\.current = undefined;\n    \};\n  \}, \[thread\]\);/);
   // The page's pane offers its source, read-only in the diff.
   assert.match(bench, /source=\{panel\.file \? \(\) => open\(\{ tool: "Changes", name: panel\.file \}\) : undefined\}/);
   assert.match(source("src/artifact_actions.tsx"), /title="View source"/);
   assert.match(source("src/main.tsx"), /<Changed changes=\{edits\.get\(first\.id\)!\} open=\{open\} thread=\{thread\} \/>/);
   // The preview's isolation is the same as every artifact's: no new opening into the window.
   assert.doesNotMatch(bench, /dangerouslySetInnerHTML/);
+});
+
+test("a page still loading when the person moves to another thread never opens over that thread", async () => {
+  // Thread 7's page is slow to come; the person moves on before it does, and then before its failure does.
+  for (const fail of [false, true]) {
+    let arrive!: () => void;
+    answer = () =>
+      new Promise((ok, no) => {
+        arrive = () => (fail ? no(new Error(HOST_OFFLINE)) : ok({ mime: "text/html", data: Buffer.from("<p>A</p>").toString("base64") }));
+      });
+    let still = true;
+    const opened: any[] = [];
+    const loading = openPage("7", "site/report.html", (p) => opened.push(p), () => still);
+    still = false;
+    arrive();
+    await loading;
+    assert.deepEqual(opened, [], fail ? "its failure" : "its page");
+  }
 });
 
 test("the engine reads pasted pictures from the very folder the window saves them in", () => {

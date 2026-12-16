@@ -1136,9 +1136,18 @@ try {
   const replies = await page.locator(".transcript article").count();
   await click("Send");
   await page.locator(".draftImages").waitFor({ state: "detached" });
-  const sent = await page.locator(".transcript .prompt").filter({ hasText: "attachments" }).last().innerText();
-  const path = sent.trim().slice(1);
-  assert.deepEqual(readFileSync(path.startsWith('"') ? JSON.parse(path) : path), bytes);
+  // The prompt shows the picture itself, read back through the thread, never its `@path` as words.
+  const shown = page.locator(".transcript .prompt img.pastedPicture").last();
+  await shown.waitFor();
+  assert.deepEqual(Buffer.from((await shown.getAttribute("src")).split(",")[1], "base64"), bytes);
+  assert.equal(await page.locator(".transcript .prompt").filter({ hasText: "attachments" }).count(), 0, "no raw @path");
+  // The store keeps the sent `@path`, and the file there still holds the pasted bytes.
+  const sent = [];
+  for (const t of (await call("home")).workbench.threads)
+    for (const m of (await call("detail", { thread: t.id })).messages)
+      if (m.role === "user" && m.body.includes("attachments")) sent.push(m.body.trim().slice(1));
+  assert.equal(sent.length, 1, "one prompt pasted a picture");
+  assert.deepEqual(readFileSync(sent[0].startsWith('"') ? JSON.parse(sent[0]) : sent[0]), bytes);
   await page.locator(".transcript article").nth(replies).waitFor();
   await page.locator(".working").waitFor({ state: "detached" });
   // A turn a usage limit stops: the card over the composer with its reset, then its answers. Continuity is in Settings,

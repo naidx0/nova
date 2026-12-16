@@ -4253,10 +4253,6 @@ impl Store {
         self.message_written(thread_id, false);
         Ok(ids)
     }
-    /// Page of messages after `after_id` (keyset pagination for the virtualized list), oldest
-    /// first. With `after_id` 0 (no cursor) a thread longer than `limit` returns its NEWEST
-    /// `limit` messages, still oldest first: a reopened or re-packed thread needs its tail, not its
-    /// first rows.
     /// The text of thread `thread_id`'s prompts (the person's own messages) that contain `needle`.
     pub fn prompts_containing(&self, thread_id: i64, needle: &str) -> Result<Vec<String>> {
         let mut s = self.conn.prepare_cached(
@@ -4265,6 +4261,10 @@ impl Store {
         let rows = s.query_map(params![thread_id, needle], |r| r.get(0))?;
         rows.collect()
     }
+    /// Page of messages after `after_id` (keyset pagination for the virtualized list), oldest
+    /// first. With `after_id` 0 (no cursor) a thread longer than `limit` returns its NEWEST
+    /// `limit` messages, still oldest first: a reopened or re-packed thread needs its tail, not its
+    /// first rows.
     pub fn messages(&self, thread_id: i64, after_id: i64, limit: i64) -> Result<Vec<Message>> {
         let sql = if after_id == 0 {
             "SELECT id,thread_id,role,kind,body,created_at FROM (SELECT id,thread_id,role,kind,body,created_at FROM messages WHERE thread_id=?1 AND id>?2 ORDER BY id DESC LIMIT ?3) ORDER BY id"

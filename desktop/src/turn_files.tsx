@@ -48,15 +48,18 @@ export function PastedPicture({ thread, path }: { thread: string; path: string }
 }
 // A page a turn changed, from the Changes list: read from where the thread runs and drawn in the sandboxed Browser as
 // an artifact is, its source a click away (`file`). A file the host does not show as a page opens its diff as before;
-// with the host off the pane says so.
-export async function openPage(thread: string, name: string, open: (p: Panel) => void) {
+// with the host off the pane says so. `live`: the thread is still the one shown; a page that comes after the person
+// moved on is dropped, never opened over another thread.
+export async function openPage(thread: string, name: string, open: (p: Panel) => void, live: () => boolean) {
   const title = name.split("/").at(-1) || name;
   let r;
   try {
     r = await window.nova.call("thread_file", { thread, path: name });
   } catch (e) {
+    if (!live()) return;
     return open(reason(e) === HOST_OFFLINE ? { tool: "Preview", name: title, markdown: HOST_OFFLINE } : { tool: "Changes", name });
   }
+  if (!live()) return;
   if (r.mime !== "text/html") return open({ tool: "Changes", name });
   const html = new TextDecoder().decode(Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0)));
   open({ tool: "Browser", name: title, html, source: html, file: name });

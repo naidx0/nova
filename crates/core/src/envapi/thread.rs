@@ -196,6 +196,14 @@ fn pasted_paths(prompt: &str) -> Vec<String> {
     out
 }
 
+/// Whether a prompt of thread `id` pasted `path`, the picture named `name`. The prompts are found by the name, which
+/// a prompt never escapes; a quoted path's backslashes are (`C:\\Users\\...`), so the path itself is compared only
+/// once parsed.
+fn pasted_by(store: &Store, id: i64, name: &str, path: &str) -> Result<bool, ApiError> {
+    let prompts = store.prompts_containing(id, name)?;
+    Ok((prompts.iter()).any(|p| pasted_paths(p).iter().any(|p| p == path)))
+}
+
 /// A page of the picture at `path` that a prompt of thread `id` pasted (its own `@path`), from byte `offset`: only a
 /// file named as the app names a pasted picture, directly inside `dir` (the attachments folder) once links are
 /// followed, a regular file, at most [`FILE_MAX`] bytes, and a picture by its bytes. Anything else is [`NOT_PASTED`].
@@ -228,8 +236,7 @@ pub fn pasted(
     {
         return Err(no());
     }
-    let prompts = store.prompts_containing(id, path)?;
-    if !(prompts.iter()).any(|p| pasted_paths(p).iter().any(|p| p == path)) {
+    if !pasted_by(store, id, name, path)? {
         return Err(no());
     }
     let page = thread_file(&dir, name, offset, &[]).map_err(|e| match e.message.as_str() {

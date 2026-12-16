@@ -116,9 +116,10 @@ export function OfflineBanner({ host }: { host?: ThreadHost | null }) {
   );
 }
 // A picture pasted into a prompt as the composer writes it (`images.ts`): `@path`, or `@"path"` when the path has a
-// space, the file named `<time>-<id>.<type>` in the attachments folder. Any other mention stays in the words.
+// space, the file named `<time>-<id>.<type>` in the attachments folder, its path absolute (`/`, `C:\` or `\\server`) as
+// the engine requires. Any other mention stays in the words.
 const pastedRef = /(^|\s)@("(?:[^"\\]|\\.)*"|\S+)/g;
-const pastedName = /[\\/]\d{13}-[a-f0-9]{24}\.(?:png|jpg|gif|webp)$/;
+const pastedName = /^(?:\/|[A-Za-z]:[\\/]|\\\\)(?:.*[\\/])?\d{13}-[a-f0-9]{24}\.(?:png|jpg|gif|webp)$/;
 export function pastedPictures(text: string) {
   const paths: string[] = [];
   const rest = text.replace(pastedRef, (all, lead: string, token: string) => {

@@ -309,6 +309,24 @@ fn a_picture_pasted_into_a_thread_is_read_from_the_attachments_folder() {
 }
 
 #[test]
+fn a_windows_path_with_a_space_is_found_though_its_prompt_escapes_the_backslashes() {
+    // The composer JSON-quotes a path with a space, so the prompt holds `C:\\Users\\...`: the stored text never
+    // contains the path as given, only its escaped form.
+    let path = format!(r"C:\Users\John Smith\AppData\Roaming\Sequence\attachments\{SHOT}");
+    let body = pasted_as(&path);
+    assert!(body.contains(r"C:\\Users\\John Smith") && !body.contains(&path));
+    let store = Store::memory_db().unwrap();
+    let t = store.create_thread("Pasted", "claude", None).unwrap();
+    let other = store.create_thread("Other", "claude", None).unwrap();
+    store.add_message(t, "user", "text", &body).unwrap();
+    assert!(pasted_by(&store, t, SHOT, &path).unwrap());
+    // Same name, another folder or another thread: not this paste.
+    let elsewhere = format!(r"C:\Users\John Smith\Desktop\{SHOT}");
+    assert!(!pasted_by(&store, t, SHOT, &elsewhere).unwrap());
+    assert!(!pasted_by(&store, other, SHOT, &path).unwrap());
+}
+
+#[test]
 fn a_picture_another_thread_pasted_or_no_prompt_pasted_is_refused() {
     let p = pastes(pasted_as);
     let path = at(&p.dir, SHOT);

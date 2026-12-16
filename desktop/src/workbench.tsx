@@ -93,6 +93,14 @@ export function Changed({
   thread?: string;
 }) {
   const [more, set] = useState(false);
+  // The thread shown now: a page still loading when the person moves on is not opened over the next one.
+  const shown = useRef(thread);
+  useEffect(() => {
+    shown.current = thread;
+    return () => {
+      shown.current = undefined;
+    };
+  }, [thread]);
   if (!changes.length) return null;
   return (
     <section className="changed">
@@ -108,7 +116,7 @@ export function Changed({
         <button
           className="wide"
           key={c.name}
-          onClick={() => (thread && PAGE.test(c.name) ? void openPage(thread, c.name, open) : open({ tool: "Changes", name: c.name }))}
+          onClick={() => (thread && PAGE.test(c.name) ? void openPage(thread, c.name, open, () => shown.current === thread) : open({ tool: "Changes", name: c.name }))}
         >
           <FileCode2 />
           <span className="truncate">{c.name.split("/").at(-1)}</span>
