@@ -124,13 +124,20 @@ and click **Open in Nova**. Nova asks before it uses it, checks it, and starts G
 while this computer is signed in, while Nova cannot check whether it is, or while `SEQUENCE_ID_URL` is set. To type an
 address instead, open **Enter an address**; `SEQUENCE_ID_URL` overrides it. A different address signs this computer
 out of the old one. The first person to sign in owns that Nova Connect. Use the same one and account on each computer.
+Once one of your computers uses a Nova Connect, another one signed in to the same GitHub account with none set asks
+**Use Nova Connect at** that address, and checks it the same way before it uses it.
 For GitHub, select **Copy code and open GitHub** and paste the code there. Nova checks for approval automatically. Email uses
 a code from your inbox. Google opens in your browser and requires the registry's Google web client to list
 `http://127.0.0.1:47831` as an authorized JavaScript origin.
 
-The first computer becomes active. For each new computer, compare its fingerprint with the one on an active
-computer before choosing **Admit**. **Dismiss** leaves the request in Machines. For a headless server, set
-`SEQUENCE_ID_URL` and run `seq-bridge connect`. Keep it running while you use the server.
+The first computer becomes active. To add another, select **Add a device** on an active computer. It shows a link and
+the same link as a QR code, for ten minutes and one use. Open the link on the new computer and click **Open in Nova**:
+Nova asks to use that Nova Connect, signs in, and sends the link for you, so your other computer asks you to allow the
+new one. A new computer already signed in and waiting asks **Join** that address **with this invite?** instead. If the
+link does not open Nova, **Copy link** and paste it into **Join** on the new computer. You can also compare the new
+computer's fingerprint with the one on an active computer before choosing **Admit**. **Dismiss** leaves the request in
+Machines. For a headless server, open **Headless server**, set `SEQUENCE_ID_URL` and run `seq-bridge connect`. Keep it
+running while you use the server. **Remote jobs** appear under Machines once one runs on another computer.
 **Revoke** ends an active computer's access after confirmation.
 
 Select **Continue on…** in a thread or right-click its sidebar row to copy the conversation to another online

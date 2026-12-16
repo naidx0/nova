@@ -12,6 +12,9 @@ export function useConnect() {
   const [asked, ask] = useState<"github">();
   // A Nova Connect offered by sequence://connect/<host>, waiting for the person to say yes or no.
   const [offered, offer] = useState<ConnectLink>();
+  // The Add a device invite a connect link carried, after the person's yes: held in memory only (never saved, logged
+  // or shown) for the sign-in it waits on, sent once this computer waits on that server (JoinDevice), else let go.
+  const [invite, hold] = useState<ConnectLink>();
   const version = useRef(0);
   const changed = useCallback((next: ConnectStatus) => {
     const id = ++version.current;
@@ -56,6 +59,14 @@ export function useConnect() {
     const timer = setTimeout(refreshStatus, 2000);
     return () => clearTimeout(timer);
   }, [status, refreshStatus]);
+  useEffect(() => {
+    if (!invite) return;
+    const timer = setTimeout(() => hold(undefined), INVITE_MS);
+    return () => clearTimeout(timer);
+  }, [invite]);
+  useEffect(() => {
+    if (invite && inviteFate(status) === "drop") hold(undefined);
+  }, [invite, status]);
   async function update(op: Promise<ConnectStatus>) {
     setBusy(true);
     try {
@@ -67,8 +78,54 @@ export function useConnect() {
       setBusy(false);
     }
   }
-  return { status, rows, error, busy, changed, refreshStatus, update, asked, ask, offered, offer };
+  return { status, rows, error, busy, changed, refreshStatus, update, asked, ask, offered, offer, invite, hold };
 }
+
+// An Add a device invite lives ten minutes (TTL_MS in crates/seq-shell/src/connect_invite.rs): one held goes with it.
+const INVITE_MS = 10 * 60 * 1000;
+
+/** What a held invite does as Connect's status stands: kept while this computer signs in, sent once it waits to be
+ *  admitted, else let go (already in the account, or removed from it). */
+export function inviteFate(status?: ConnectStatus): "keep" | "join" | "drop" {
+  if (!status?.signed_in || !status.machine) return "keep";
+  return !status.bound && status.machine.state === "Pending" ? "join" : "drop";
+}
+
+/** The account server in effect (`account_url`); `found` is the Nova Connect a linked computer of the person's uses. */
+export type ConnectServer = { url?: string | null; from?: string | null; found?: string };
+
+const hostOf = (url?: string | null) => {
+  try {
+    return new URL(url || "").host;
+  } catch {
+    return "";
+  }
+};
+
+/** What sequence://connect/<host>[#invite] may do here. Fail closed: with Connect's status unread this computer may be
+ *  signed in, and SEQUENCE_ID_URL wins over any address saved here. Signed out it may only adopt the host (then sign
+ *  in, and join with the invite once waiting); signed in it may only join, with an invite, the very server this
+ *  computer waits on; anything else is refused with the reason. `wait` until both the status and the address are read. */
+export type LinkUse = "wait" | "adopt" | "join" | { refused: string };
+export function linkUse(link: ConnectLink, status: ConnectStatus | undefined, failed: boolean,
+  server?: ConnectServer): LinkUse {
+  if (failed) return { refused: "Nova could not check whether this computer is signed in" };
+  if (!status) return "wait";
+  const signedIn = { refused: "Nova Connect is already signed in here" };
+  if (status.signed_in) {
+    if (!link.fragment || inviteFate(status) !== "join") return signedIn;
+    if (!server) return "wait";
+    return hostOf(server.url) === link.host ? "join" : signedIn;
+  }
+  if (!server) return "wait";
+  if (server.from === "env") return { refused: "SEQUENCE_ID_URL sets the account server here" };
+  return "adopt";
+}
+
+/** The Add a device link a connect link's invite came from, as `connect.invite_join` takes it: https, or http only for
+ *  this computer itself, the same rule main.cjs checks the host by. */
+export const inviteLink = ({ host, fragment = "" }: ConnectLink) =>
+  (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ? "http://" : "https://") + host + "/add#" + fragment;
 
 // Yes to sequence://connect/<host>: main.cjs checks the host's /health answers as Nova Connect and gives back the address
 // (https, or http only for this computer), and only then is it saved. A failed check saves nothing.

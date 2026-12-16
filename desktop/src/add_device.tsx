@@ -205,28 +205,39 @@ export default function AddDevice({ close, changed }: {
     restart={() => restart((n) => n + 1)} />;
 }
 
-// On a computer that waits to be admitted: the link from Add a device on another computer of the account.
-export function JoinDevice() {
+// On a computer that waits to be admitted: the link from Add a device on another computer of the account. An `invite`
+// a connect link carried is sent at once, never shown, and `took` lets it go: it is sent once, whatever comes back.
+export function JoinDevice({ invite, took }: { invite?: string; took?: () => void }) {
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, fail] = useState("");
+  const sent = useRef<string>(undefined);
+  async function send(value: string) {
+    setBusy(true);
+    fail("");
+    setNote("");
+    try {
+      await connect.invite_join(value);
+      setLink("");
+      setNote("Sent. Allow this computer on your other one.");
+    } catch (err) {
+      fail(reason(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (!invite || sent.current === invite) return;
+    sent.current = invite;
+    took?.();
+    void send(invite);
+  }, [invite]);
   return (
-    <form className="connectAdmit" onSubmit={async (e) => {
+    <form className="connectAdmit" onSubmit={(e) => {
       e.preventDefault();
       if (busy || !link.trim()) return;
-      setBusy(true);
-      fail("");
-      setNote("");
-      try {
-        await connect.invite_join(link.trim());
-        setLink("");
-        setNote("Sent. Allow this computer on your other one.");
-      } catch (err) {
-        fail(reason(err));
-      } finally {
-        setBusy(false);
-      }
+      void send(link.trim());
     }}>
       <input name="link" required autoComplete="off" spellCheck={false} maxLength={300} value={link}
         onChange={(e) => setLink(e.target.value)} placeholder="Link from Add a device"
