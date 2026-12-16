@@ -46,3 +46,16 @@ test("a swap clears only its submitted pick and reports failures only on its own
   await complete(Promise.reject(new Error("current")));
   assert.deepEqual(results, ["clear", "current"]);
 });
+
+test("the composer shows one recovery action when a checkpoint also has a usage hold", async () => {
+  const { ThreadActions } = await import("../src/limit_card");
+  const run = { ...visit, checkpoint: { prompt: 11, agent: "a", model: "first" }, live: false,
+    provider: "a", model: "first", name: "First", effort: "" };
+  const props = { thread: "9", run, refresh() {}, report() {}, keep() {} };
+  const hold = { provider: "claude", resets_at_ms: Date.now() + 60000, armed: true, waiting: false };
+  const limited = renderToStaticMarkup(<ThreadActions {...props} hold={hold} />);
+  assert.equal(limited.match(/class="limitHold"/g)?.length, 1);
+  assert.match(limited, /Claude reached its usage limit/);
+  assert.doesNotMatch(limited, /Run interrupted/);
+  assert.match(renderToStaticMarkup(<ThreadActions {...props} />), /Continue on First/);
+});

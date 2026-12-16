@@ -217,3 +217,35 @@ export function RunAction({ thread, checkpoint, live, limited, provider, model, 
     </section>
   );
 }
+
+/** Keep the composer notices together so a limit owns recovery while it is active. */
+export function ThreadActions({ thread, hold, refresh, report, unavailable, warning, from, keep, send, run }:
+  Parameters<typeof ThreadLimit>[0] & {
+    unavailable?: string;
+    warning?: string;
+    from?: string;
+    keep: () => void;
+    send?: () => void;
+    run?: Omit<Parameters<typeof RunAction>[0], "thread" | "refresh" | "report" | "limited">;
+  }) {
+  return (
+    <>
+      {unavailable && (
+        <section className="limitHold" role="status">
+          <span className="limitHoldText">{unavailable}</span>
+        </section>
+      )}
+      {warning && (
+        <section className="limitHold" role="status">
+          <span className="limitHoldText">{warning}</span>
+          <div className="limitHoldActions">
+            <button type="button" onClick={keep}>Keep {label(from || "")}</button>
+            <button type="button" className="primary" disabled={!send} onClick={send}>Send</button>
+          </div>
+        </section>
+      )}
+      {run && !unavailable && <RunAction {...run} thread={thread} limited={!!hold} refresh={refresh} report={report} />}
+      {hold && <ThreadLimit thread={thread} hold={hold} refresh={refresh} report={report} />}
+    </>
+  );
+}

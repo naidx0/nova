@@ -102,9 +102,7 @@ import { Bot, ChannelTile, PilotModel, pilotPlaceholder, pages, center, customiz
 const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
 const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
-// The limit card loads with the pages, only when a usage limit holds the open thread.
-const ThreadLimit = lazy(loadPages);
-const RunAction = lazy(() => import("./limit_card").then((m) => ({ default: m.RunAction })));
+const ThreadActions = lazy(loadPages);
 const RoomInvite = lazy(() => import("./room_invite"));
 const Switches = lazy(() => import("./switches"));
 // Each agent's own mark: it loads with the pages, after the first paint.
@@ -2833,35 +2831,15 @@ function App() {
                     ))}
                   </div>
                 )}
-                {unoffered && (
-                  <section className="limitHold" role="status">
-                    <span className="limitHoldText">{unoffered}</span>
-                  </section>
-                )}
-                {handing?.key === hand && (
-                  <section className="limitHold" role="status">
-                    <span className="limitHoldText">{handing.text}</span>
-                    <div className="limitHoldActions">
-                      <button type="button" onClick={() => { warn(undefined); pin(undefined); }}>
-                        Keep {label(seat?.agent || "")}
-                      </button>
-                      <button type="button" className="primary" disabled={!canSend} onClick={send}>Send</button>
-                    </div>
-                  </section>
-                )}
-                {coding && !task && thread && model && !unoffered && detail.data?.checkpoint &&
-                  (!running || kept?.thread === thread) && (
+                {(unoffered || handing?.key === hand || detail.data?.checkpoint || detail.data?.detail.limit) && (
                   <Suspense fallback={null}>
-                    <RunAction thread={thread} checkpoint={detail.data.checkpoint} live={running}
-                      provider={provider.id} model={model.id} name={modelName} effort={effort}
-                      limited={!!detail.data.detail.limit} place={place}
-                      clear={() => pin((current) => current === kept ? undefined : current)}
-                      refresh={refresh} report={report} />
-                  </Suspense>
-                )}
-                {detail.data?.detail.limit && (
-                  <Suspense fallback={null}>
-                    <ThreadLimit thread={thread!} hold={detail.data.detail.limit} refresh={refresh} report={report} />
+                    <ThreadActions thread={thread || ""} hold={detail.data?.detail.limit} refresh={refresh} report={report}
+                      unavailable={unoffered} warning={handing?.key === hand ? handing.text : undefined}
+                      from={seat?.agent} keep={() => { warn(undefined); pin(undefined); }} send={canSend ? send : undefined}
+                      run={coding && !task && thread && model && detail.data?.checkpoint && (!running || kept?.thread === thread)
+                        ? { checkpoint: detail.data.checkpoint, live: running, provider: provider.id, model: model.id,
+                            name: modelName, effort, place, clear: () => pin((current) => current === kept ? undefined : current) }
+                        : undefined} />
                   </Suspense>
                 )}
                 <div className="composer"
