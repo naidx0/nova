@@ -1,9 +1,10 @@
-import { useRef, useEffect, useState } from "react";
+import { useContext, useRef, useEffect, useState } from "react";
 import { call, reason, useQuery, type Data, type Prefs } from "./api";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import { javascript } from "@codemirror/lang-javascript";
+import { Host } from "./message";
 // A file opened at a line: the cursor at that line's start, scrolled to the middle of the view. A line past either end
 // lands on the nearest one.
 export function jumpTo(state: EditorState, line: number): TransactionSpec {
@@ -23,7 +24,7 @@ export default function Editor({
   prefs,
   diff,
   rev,
-  editable = false,
+  editable: asked = false,
   children,
 }: {
   name: string;
@@ -41,6 +42,9 @@ export default function Editor({
   const [state, set] = useState<{ kind: "clean" | "edited" | "saving" | "saved" | "failed"; note?: string }>({ kind: "clean" });
   const edited = useRef(false);
   const { data, error } = useQuery("read", { ...scope, name }, rev);
+  // A thread another computer runs reads its file from there and cannot save it here: it opens read-only.
+  const elsewhere = !!useContext(Host);
+  const editable = asked && !elsewhere;
   // A thread another computer runs gives the file with nothing to compare it with: it opens as a file.
   const compare = diff && data?.before != null;
   async function save() {
@@ -48,7 +52,7 @@ export default function Editor({
     if (text === undefined || !edited.current) return;
     set({ kind: "saving" });
     try {
-      await call("rules_save", { path: name, text, project: scope.project });
+      await call("rules_save", { ...scope, path: name, text });
       edited.current = false;
       set({ kind: "saved" });
     } catch (e) {
@@ -124,7 +128,7 @@ export default function Editor({
     if (view.current && line != null) go(view.current, line);
   }, [line]);
   useEffect(() => () => view.current?.destroy(), []);
-  if (!editable)
+  if (!asked)
     return (
       <div className={prefs.compact ? "compact" : ""}>
         <div ref={ref} />
@@ -142,17 +146,23 @@ export default function Editor({
     <>
       <div className="fileBar">
         {children}
-        <span className="saveState" data-state={state.kind} title={state.note}>
-          {said}
-        </span>
-        <button
-          className="saveFile"
-          title="Save (Ctrl+S)"
-          disabled={state.kind !== "edited" && state.kind !== "failed"}
-          onClick={() => void save()}
-        >
-          Save
-        </button>
+        {elsewhere ? (
+          <span className="saveState">Read only: this file is on the thread's own computer</span>
+        ) : (
+          <>
+            <span className="saveState" data-state={state.kind} title={state.note}>
+              {said}
+            </span>
+            <button
+              className="saveFile"
+              title="Save (Ctrl+S)"
+              disabled={state.kind !== "edited" && state.kind !== "failed"}
+              onClick={() => void save()}
+            >
+              Save
+            </button>
+          </>
+        )}
       </div>
       {state.kind === "failed" && <p className="saveNote">{state.note}</p>}
       <div className={"scroll" + (prefs.compact ? " compact" : "")}>

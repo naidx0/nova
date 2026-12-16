@@ -313,7 +313,14 @@ pub fn dispatch(
         }
         "skill_save" if p["create"] == true => crate::teach::skill(&p)?,
         "skill_text" | "skill_save" => files::skill(api, &p, method == "skill_save")?,
-        "rules_save" if p["append"] == true => crate::teach::append_rule(api, &p)?,
+        // A copy of another computer's thread saves nothing here, whatever project it names.
+        "rules_save" => {
+            files::here(api, &p)?;
+            match p["append"] == true {
+                true => crate::teach::append_rule(api, &p)?,
+                false => crate::engine::dispatch(api, method, &p)?,
+            }
+        }
         "stopChild" => json!(api.v2_stop_subagent(s("thread")?, s("id")?)?),
         "stop" => json!(api.v2_stop_thread(s("thread")?)?),
         "action" => {

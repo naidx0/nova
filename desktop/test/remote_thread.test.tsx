@@ -33,6 +33,7 @@ g.nova = {
 const message = await import("../src/message");
 const app = await import("../src/main");
 const { BlockView } = await import("../src/blocks");
+const { default: Editor } = await import("../src/editor");
 const { artifact } = createRequire(import.meta.url)("../preview.cjs");
 const { Host, Log } = message;
 const { default: HostPicture, HOST_OFFLINE, hostPicture, openArtifact, useHostPicture } = await import("../src/turn_files");
@@ -142,4 +143,27 @@ test("a remote thread's pictures are asked of its computer, and its files open w
   const main = source("src/main.tsx");
   assert.match(main, /<Host\.Provider value=\{detail\.data\?\.host\}>/);
   assert.match(source("src/editor.tsx"), /const compare = diff && data\?\.before != null;/);
+});
+
+test("a file of another computer's thread opens read-only: nothing here is saved in its place", () => {
+  const prefs = { wrap: false, split: false, words: false, compact: false } as any;
+  const file = (host: typeof online | null) =>
+    renderToStaticMarkup(
+      <Host.Provider value={host}>
+        <Editor name="AGENTS.md" scope={{ thread: "7", project: "/Users/sam/app" }} prefs={prefs} diff={false} rev={0} editable>
+          <span>AGENTS.md</span>
+        </Editor>
+      </Host.Provider>,
+    );
+  // This computer's own thread edits and saves its file.
+  assert.match(file(null), /class="saveFile"/);
+  // Another computer's keeps the file's bar, says why it cannot be edited here, and offers no Save, online or not.
+  for (const host of [online, offline]) {
+    const there = file(host);
+    assert.doesNotMatch(there, /saveFile|Save \(Ctrl\+S\)/);
+    assert.match(there, /<span>AGENTS\.md<\/span>/);
+    assert.match(there, /Read only: this file is on the thread&#x27;s own computer/);
+  }
+  // A save names its thread, so the engine refuses one for another computer's thread whatever project is chosen.
+  assert.match(source("src/editor.tsx"), /call\("rules_save", \{ \.\.\.scope, path: name, text \}\)/);
 });

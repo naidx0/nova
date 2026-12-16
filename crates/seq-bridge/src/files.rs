@@ -11,7 +11,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// What a thread another computer runs is told when asked for its folder here.
+pub const NOT_LOCAL: &str = "That thread runs on another computer: its folder is there, not here.";
+
+/// Refuses thread `p.thread` when it is a copy of another computer's thread: nothing of this computer's folder at its
+/// path is listed, compared, run or written for it.
+pub fn here(api: &Api, p: &Value) -> R<()> {
+    let Some(id) = p["thread"].as_str() else {
+        return Ok(());
+    };
+    let id = id.parse::<i64>().map_err(e)?;
+    match api.store.lock().map_err(e)?.thread_owner(id).map_err(e)? {
+        Some(_) => Err(NOT_LOCAL.into()),
+        None => Ok(()),
+    }
+}
+
+/// The folder a thread this computer runs works in, else the chosen project; never one for a copy ([`here`]).
 pub fn folder(api: &Api, p: &Value) -> R<PathBuf> {
+    here(api, p)?;
     let path = if let Some(id) = p["thread"].as_str() {
         let thread = api
             .store
@@ -677,6 +695,38 @@ mod tests {
         }
     }
 
+    /// Thread "Mine" this computer runs and a copy of "Theirs", another computer's thread, both in `folder`: their ids
+    /// here.
+    fn mine_and_theirs(here: &Api, folder: &str) -> (i64, i64) {
+        let app_path = folder.to_owned();
+        let mut s = here.store.lock().unwrap();
+        s.set_auto_thread_backfill(true);
+        let own = s
+            .create_thread_as("Mine", "claude", None, "chat", Some(&app_path))
+            .unwrap();
+        // The other computer's thread, with its folder at the very same path as this computer's.
+        let there_dir = tempfile::tempdir().unwrap();
+        let mut there =
+            sequence_core::store::Store::open(there_dir.path().join("sequence.db")).unwrap();
+        there.set_auto_thread_backfill(true);
+        let t = there
+            .create_thread_as("Theirs", "claude", None, "chat", Some(&app_path))
+            .unwrap();
+        there.add_message(t, "user", "text", "Take a shot").unwrap();
+        let device = there.mem_device().unwrap();
+        s.mem_apply(&there.mem_ops_since(&device, 0).unwrap())
+            .unwrap();
+        // A valid computer key (the Ed25519 base point), so the copy names its computer.
+        let key = format!("58{}", "66".repeat(31));
+        s.key_thread_owners(|d| (d == device).then(|| key.clone()))
+            .unwrap();
+        let copy = (s.threads().unwrap().into_iter())
+            .find(|t| t.title == "Theirs")
+            .unwrap()
+            .id;
+        (own, copy)
+    }
+
     /// A thread this computer runs shows its own picture through the same reader another computer is answered with;
     /// a copy of another computer's thread never reads this computer's disk, even where the same file sits here, and
     /// with no link to its computer it reads as that computer being offline.
@@ -689,35 +739,7 @@ mod tests {
         std::fs::write(app.join("shots").join("home.png"), PNG).unwrap();
         std::fs::write(dir.path().join("beside.png"), PNG).unwrap();
         let here = api_in(dir.path());
-        let app_path = app.to_string_lossy().into_owned();
-        let (own, copy) = {
-            let mut s = here.store.lock().unwrap();
-            s.set_auto_thread_backfill(true);
-            let own = s
-                .create_thread_as("Mine", "claude", None, "chat", Some(&app_path))
-                .unwrap();
-            // The other computer's thread, with its folder at the very same path as this computer's.
-            let there_dir = tempfile::tempdir().unwrap();
-            let mut there =
-                sequence_core::store::Store::open(there_dir.path().join("sequence.db")).unwrap();
-            there.set_auto_thread_backfill(true);
-            let t = there
-                .create_thread_as("Theirs", "claude", None, "chat", Some(&app_path))
-                .unwrap();
-            there.add_message(t, "user", "text", "Take a shot").unwrap();
-            let device = there.mem_device().unwrap();
-            s.mem_apply(&there.mem_ops_since(&device, 0).unwrap())
-                .unwrap();
-            // A valid computer key (the Ed25519 base point), so the copy names its computer.
-            let key = format!("58{}", "66".repeat(31));
-            s.key_thread_owners(|d| (d == device).then(|| key.clone()))
-                .unwrap();
-            let copy = (s.threads().unwrap().into_iter())
-                .find(|t| t.title == "Theirs")
-                .unwrap()
-                .id;
-            (own, copy)
-        };
+        let (own, copy) = mine_and_theirs(&here, &app.to_string_lossy());
         let ask = |thread: i64, path: &str| json!({"thread": thread.to_string(), "path": path});
         let shot = thread_file(&here, &ask(own, "shots/home.png")).unwrap();
         assert_eq!(shot["mime"], "image/png");
@@ -743,6 +765,60 @@ mod tests {
         assert_eq!(
             host_state(&here, &json!({"thread": copy.to_string()})),
             json!({"thread": copy.to_string(), "online": false})
+        );
+    }
+    /// A copy of another computer's thread lists, compares and saves nothing of this computer's folder at the same
+    /// path: its files, changes and branches are refused as not here, and its rules file is never written here, by the
+    /// editor's save or by a saved rule. The thread this computer runs still lists and saves its own.
+    #[test]
+    fn a_copied_thread_never_lists_or_writes_this_computers_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("AGENTS.md"), "# Rules here\n").unwrap();
+        let here = Arc::new(api_in(dir.path()));
+        let app_path = app.to_string_lossy().into_owned();
+        let (own, copy) = mine_and_theirs(&here, &app_path);
+        let call = |method: &str, p: Value| {
+            crate::rpc::dispatch(
+                &here,
+                Default::default(),
+                Default::default(),
+                None,
+                method,
+                p,
+            )
+        };
+        let of = |thread: i64| json!({"thread": thread.to_string(), "project": app_path});
+        let save = |thread: i64, text: &str| {
+            let mut p = of(thread);
+            p["path"] = json!("AGENTS.md");
+            p["text"] = json!(text);
+            p
+        };
+
+        for method in ["files", "changes", "branches", "branch"] {
+            assert_eq!(call(method, of(copy)).unwrap_err(), NOT_LOCAL, "{method}");
+        }
+        assert_eq!(
+            call("rules_save", save(copy, "# Theirs\n")).unwrap_err(),
+            NOT_LOCAL
+        );
+        let mut rule = save(copy, "Always test.");
+        rule["append"] = json!(true);
+        rule["project"] = Value::Null;
+        assert_eq!(call("rules_save", rule).unwrap_err(), NOT_LOCAL);
+        assert_eq!(
+            std::fs::read_to_string(app.join("AGENTS.md")).unwrap(),
+            "# Rules here\n",
+            "this computer's file is untouched"
+        );
+
+        assert_eq!(call("files", of(own)).unwrap(), json!(["AGENTS.md"]));
+        call("rules_save", save(own, "# Mine\n")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(app.join("AGENTS.md")).unwrap(),
+            "# Mine\n"
         );
     }
     #[test]
