@@ -1829,10 +1829,15 @@ async fn hotswap_stop_during_drain_cancels_the_replacement() {
     let dir = scratch("swap-stop");
     let (_live, api) = boot(&dir);
     let (t, run, swap) = draining_swap(&dir, &api).await;
+    // Codex uses app-server for the required account/read probe before the drain.
+    let probes = spawns(&dir, "codex");
+    assert_eq!(probes.len(), 1);
+    assert_eq!(probes[0]["argv"], serde_json::json!(["app-server"]));
     api.v2_stop_thread(t.to_string()).unwrap();
     api.runs.finish(&run);
-    assert!(swap.await.unwrap().is_err());
-    assert!(spawns(&dir, "codex").is_empty());
+    assert_eq!(swap.await.unwrap().unwrap_err(), "Continuation stopped.");
+    assert_eq!(spawns(&dir, "codex"), probes, "no replacement process");
+    assert!(prompts(&dir, "codex").is_empty());
     assert_eq!(
         api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
         "stopped"
