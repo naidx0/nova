@@ -2976,7 +2976,6 @@ function App() {
                           menu(popup ? "" : "Models");
                         }}
                       >
-                        <Glyph id={provider?.id} />
                         {modelName}{" "}
                         {effort && <span>{effortLabel(effort, model.efforts)}</span>}
                       </button>

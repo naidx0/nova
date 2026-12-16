@@ -27,6 +27,7 @@ import {
   endsStream,
 } from "../src/message";
 
+const source = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 // The declarations of the first rule whose selector is exactly `selector`.
 const rule = (selector: string) => {
@@ -94,7 +95,29 @@ test("live deltas supersede the partial store snapshot and stay contiguous when 
   ]);
 });
 
-import { Quota, Footer } from "../src/quota";
+import { Quota, Footer, PlanBreakdown } from "../src/quota";
+test("Usage popovers show reported and lapsed plans, with one quiet line when none report", () => {
+  const missing = [
+    { provider: "kiro", account_id: "a", windows: [], state: { why: "never_read" } },
+    { provider: "codex", account_id: "b", account_label: "Unreported" },
+  ];
+  const limits = [
+    ...missing,
+    { provider: "codex", account_id: "c", windows: [{ label: "Session", used_pct: 0 }] },
+    { provider: "claude", account_id: "d", weekly: { label: "Weekly", used_pct: 25 } },
+    { provider: "gemini", account_id: "e", windows: [], state: { why: "lapsed" } },
+  ];
+  const popup = renderToStaticMarkup(<PlanBreakdown limits={limits} />);
+  assert.doesNotMatch(popup, /Kiro|Unreported|Quota unavailable/);
+  assert.match(popup, /Codex[^]*Session[^]*0%[^]*Claude[^]*Weekly[^]*25%[^]*Gemini[^]*Reset since the last reading/);
+  const rail = renderToStaticMarkup(<Quota limits={limits} open={() => {}} />);
+  assert.doesNotMatch(rail, /Kiro|Unreported|Quota unavailable/);
+  assert.match(rail, /Gemini[^]*Reset since the last reading/);
+  const quiet = renderToStaticMarkup(<PlanBreakdown limits={missing} />);
+  assert.equal(quiet, '<p class="muted usageNone">No plan limits reported</p>');
+  assert.match(source, /<PlanBreakdown [^>]+\/>\s*<button className="wide usageOpen" onClick=\{open\}>\s*<Activity \/>\s*Open Usage/);
+});
+
 test("plan meters distinguish unreported limits from measured zero and scope the footer", () => {
   const limits = [
     {
@@ -131,6 +154,8 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   // Each button now carries its own reading and accessible description.
   assert.match(footer, /class="footMeters"[^>]*data-provider="claude"[^>]*aria-label="[^"]*Claude[^"]*62%/);
   assert.match(footer, /class="footMeters context"[^>]*aria-label="Context 25%/);
+  assert.match(footer, /<span class="gaugeReading">62%<\/span>/);
+  assert.match(footer, /<span class="gaugeReading"><span>Context<\/span>25%<\/span>/);
   assert.deepEqual([...footer.matchAll(/--used:(\d+)%/g)].map(m => m[1]), ["62", "25"]);
   assert.match(footer, /Claude[^]*?62%[^]*?4h 12m[^]*?Context[^]*?25%[^]*?25 \/ 100/);
   assert.doesNotMatch(footer, /usageRing|solidBar/);
@@ -1323,8 +1348,6 @@ test("the open channel or Pilot is marked seen up to the row its screen showed, 
   assert.match(app, /current\?\.last_at_ms, reading\?\.message_id\]\)/);
 });
 
-const source = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
-
 test("an open thread's composer shows the agent and model it runs on, never the pick made for New thread", () => {
   const global = { provider: "claude", model: "opus", effort: "high" };
   const runsOn = { agent: "codex", model: "gpt-6", effort: "low" };
@@ -1392,13 +1415,16 @@ test("the plan gauges under an open thread follow that thread's own agent", () =
   assert.match(source, /provider=\{planner\}\s*account=\{account\}/);
 });
 
-test("the model chip and every thread row carry their agent's mark", async () => {
+test("sidebar threads keep their agent's mark and the composer model button shows text only", async () => {
   assert.equal(renderToStaticMarkup(<app.Glyph id="codex" />), "");
   await app.loadLogo();
   assert.match(renderToStaticMarkup(<app.Glyph id="codex@ab12cd34" />), /data-logo="codex"/);
   assert.equal(renderToStaticMarkup(<app.Glyph />), "");
-  assert.match(source, /<Glyph id=\{provider\?\.id\} \/>\s*\{modelName\}/);
   assert.match(source, /<span className="rowMeta">\s*<Glyph id=\{t\.agent\} \/>/);
+  const model = source.match(/<button\s+className="model"[^]*?<\/button>/)?.[0];
+  assert.ok(model);
+  assert.match(model, /\{modelName\}/);
+  assert.doesNotMatch(model, /<Glyph/);
 });
 
 test("failover, provider switches, handoffs and model changes each draw one line in the transcript", async () => {
