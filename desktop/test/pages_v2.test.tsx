@@ -608,18 +608,18 @@ test("with no account server, Sign in opens its setup with one plain line, never
   assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "setting" }), false);
   assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "env" }), false);
   const asked = renderToStaticMarkup(<pages.ServerSetup server={{ url: null, from: null }} open needed
-    toggle={() => {}} save={async () => {}} />);
+    toggle={() => {}} saved={async () => {}} fail={() => {}} />);
   assert.match(asked, /<details class="connectServer" open="">/);
   assert.match(asked, /role="status"[^>]*>[^<]*Connect signs in through your account server\. Add its address to continue\.</);
   assert.match(asked, /<input[^>]*type="url"[^>]*required=""[^>]*name="server"/);
   assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first/);
   const quiet = renderToStaticMarkup(<pages.ServerSetup server={{ url: "https://id.internal:8443", from: "setting" }}
-    open={false} needed={false} toggle={() => {}} save={async () => {}} />);
+    open={false} needed={false} toggle={() => {}} saved={async () => {}} fail={() => {}} />);
   assert.match(quiet, /<details class="connectServer"><summary>Account server \/ https:\/\/id\.internal:8443<\/summary>/);
   assert.doesNotMatch(quiet, /role="status"/);
   // From the environment it is shown, never edited here.
   const env = renderToStaticMarkup(<pages.ServerSetup server={{ url: "https://id.internal:8443", from: "env" }}
-    open needed={false} toggle={() => {}} save={async () => {}} />);
+    open needed={false} toggle={() => {}} saved={async () => {}} fail={() => {}} />);
   assert.doesNotMatch(env, /<form/);
 });
 
@@ -816,6 +816,19 @@ test("Remote jobs list every job with its check, open to a review, and say when 
     events={["queued", "dispatched", "running", "verifying", "failed"]} />);
   for (const word of ["Prepared seq/abc at 0123", "Needs you", "Fix the failing check", "Queued", "Verifying", "Failed"])
     assert.ok(detail.includes(word), word);
+});
+
+test("when Connect's status fails, the account server setup stays in reach to fix or clear it", () => {
+  // A mistyped account server (a GitHub profile) answers status with an error, so there is no status to show.
+  const link = { error: "the account server answered 404", refreshStatus() {} };
+  const html = renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
+    <pages.Station {...{ home, providers, machines: [], page: "Machines" } as any} />
+  </fleet.ConnectContext.Provider>);
+  assert.match(html, /the account server answered 404/);
+  assert.match(html, /Retry/);
+  assert.match(html, /<section class="connectSign"><b>[^<]+Connect<\/b>/, "the section that holds the account server");
+  assert.doesNotMatch(html, /Sign in with GitHub/, "no sign-in to offer until the server answers");
+  assert.doesNotMatch(html, /Checking computers/);
 });
 
 test("a Capability Card names its transport rung and refreshes from the linked computer", () => {

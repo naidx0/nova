@@ -15,7 +15,12 @@ register(
 const g = globalThis as any;
 g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+// The bridge's side of every call: api.ts binds `call` once, so a test answers by setting `bridge`.
+let bridge: (method: string, params: any) => Promise<unknown> = async () => null;
+g.nova = {
+  call: (method: string, params: any) => bridge(method, params),
+  listen: () => () => {}, folder: async () => undefined, preview: async () => {},
+};
 
 const fleet = await import("../src/connect");
 const pages = await import("../src/pages");
@@ -107,4 +112,63 @@ test("the profile menu names the person's own account, else this computer's loca
   assert.match(menu, /profileOf\(link\.status/);
   assert.doesNotMatch(menu, /active\?\.plan|provider\?\.name|active\?\.name/, "a provider's plan is not the person's profile");
   assert.match(menu, /label="Sign in with GitHub"/);
+});
+
+/** The first element under `node` whose props pass `match`. */
+function find(node: any, match: (props: any) => boolean): any {
+  if (!node || typeof node !== "object") return undefined;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = find(child, match);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if (node.props && match(node.props)) return node;
+  return find(node.props?.children, match);
+}
+const named = (text: string) => (props: any) => props.children === text;
+
+test("a mistyped account server is cleared with Clear: the bridge is told \"\" and the field comes back empty", async () => {
+  // The bridge's account.id_url: a GitHub profile typed by mistake.
+  let url: string | null = "https://example.invalid/profile";
+  const asked: Array<{ method: string; params: any }> = [];
+  const was = bridge;
+  bridge = async (method: string, params: any) => {
+    asked.push({ method, params });
+    if (method === "account_set_url") url = params.url || null;
+    if (method === "account_url") return { url, from: url ? "setting" : "none" };
+    return null;
+  };
+  try {
+    const errors: string[] = [];
+    const saved: string[] = [];
+    const setup = (server: { url: string | null; from: string }) => pages.ServerSetup({
+      server, open: true, needed: false, toggle() {},
+      saved: async (u: string) => { saved.push(u); }, fail: (why: string) => { errors.push(why); },
+    });
+    const before = setup({ url, from: "setting" });
+    const clear = find(before, named("Clear"));
+    assert.ok(clear, "a saved URL offers Clear beside Save");
+    assert.ok(find(before, named("Save")));
+    await clear.props.onClick();
+    assert.deepEqual(asked, [{ method: "account_set_url", params: { url: "" } }]);
+    assert.deepEqual(saved, [""]);
+    assert.deepEqual(errors, []);
+    // Read again, the setting is gone: the field is empty and there is nothing left to clear.
+    const after = setup(await bridge("account_url", {}) as any);
+    assert.equal(url, null);
+    assert.ok(!find(after, named("Clear")));
+    assert.equal(find(after, (p) => p.name === "server").props.defaultValue, "");
+    assert.match(renderToStaticMarkup(after), /<summary>Account server<\/summary>/);
+    // From the environment there is no field and no Clear: the setting cannot remove it.
+    assert.ok(!find(setup({ url: "https://id.example.test", from: "env" }), named("Clear")));
+    // A refused clear says why, and nothing counts as saved.
+    bridge = async () => { throw new Error("The account server could not be changed"); };
+    await find(setup({ url: "https://id.example.test", from: "setting" }), named("Clear")).props.onClick();
+    assert.deepEqual(saved, [""]);
+    assert.deepEqual(errors, ["The account server could not be changed"]);
+  } finally {
+    bridge = was;
+  }
 });

@@ -5313,30 +5313,39 @@ type AccountServer = { url?: string | null; from?: string | null };
 // yet, a sign-in opens its setup instead of asking the bridge, which could only answer with the setting's name.
 export const needsServer = (server?: AccountServer) => !!server && !server.url;
 
-export function ServerSetup({ server, open, needed, toggle, save }: {
+// Save sets the address and Clear removes it ("" to the bridge), so a mistyped one never has to be typed over.
+export function ServerSetup({ server, open, needed, toggle, saved, fail }: {
   server: AccountServer; open: boolean; needed: boolean;
-  toggle: (open: boolean) => void; save: (url: string) => Promise<void>;
+  toggle: (open: boolean) => void; saved: (url: string) => Promise<void>; fail: (why: string) => void;
 }) {
+  async function save(url: string) {
+    try {
+      await rpc("account_set_url", { url });
+      await saved(url);
+    } catch (e) { fail(reason(e)); }
+  }
   return <details className="connectServer" open={open} onToggle={(e) => toggle(e.currentTarget.open)}>
     <summary>Account server{server.url ? " / " + server.url : ""}</summary>
     {needed && <p className="connectNeed" role="status">
       Nova Connect signs in through your account server. Add its address to continue.</p>}
-    {server.from !== "env" && <form className="connectActions" onSubmit={(e) => {
+    {server.from !== "env" && <form className="connectActions" key={server.url || ""} onSubmit={(e) => {
       e.preventDefault();
       void save(String(new FormData(e.currentTarget).get("server")).trim());
     }}>
       <input type="url" required name="server" autoFocus={needed} placeholder="Account server URL"
         defaultValue={server.url || ""} />
       <button className="pill">Save</button>
+      {server.url && <button type="button" onClick={() => save("")}>Clear</button>}
     </form>}
   </details>;
 }
 
-export function SignIn() {
+// `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
+export function SignIn({ failed = false }: { failed?: boolean }) {
   const link = useContext(ConnectContext);
   const [saved, savedServer] = useState(0);
   const server = useQuery<AccountServer>("account_url", {}, saved);
-  const [setup, showSetup] = useState(false);
+  const [setup, showSetup] = useState(failed);
   // The sign-in the person asked for before a server was set: it goes on once one is saved.
   const [waiting, hold] = useState<ConnectStart>();
   const [challenge, set] = useState<ConnectChallenge>();
@@ -5389,8 +5398,9 @@ export function SignIn() {
   useEffect(() => {
     if (link?.asked !== "github" || challenge) return;
     link.ask(undefined);
+    if (failed) return;
     void submit({ provider: "github" });
-  }, [link?.asked]);
+  }, [failed, link?.asked]);
   async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server.data)) {
     if (busy) return;
     if (start && !ready) {
@@ -5418,7 +5428,7 @@ export function SignIn() {
   }
   return <section className="connectSign">
     <b>Nova Connect</b>
-    {challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
+    {failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
       : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
       : email ? <form className="connectActions" key={challenge ? "code" : "email"}
         onSubmit={(e) => {
@@ -5444,16 +5454,15 @@ export function SignIn() {
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && <span className="red" role="status">{error}</span>}
     {!challenge && server.data && <ServerSetup server={server.data} open={setup} needed={!!waiting}
-      toggle={showSetup} save={async (url) => {
-        try {
-          await rpc("account_set_url", { url });
-          savedServer((n) => n + 1);
-          await link?.refreshStatus();
-          fail("");
-          showSetup(false);
-          hold(undefined);
-          if (waiting) await submit(waiting, undefined, true);
-        } catch (e) { fail(reason(e)); }
+      toggle={showSetup} fail={fail} saved={async (url) => {
+        savedServer((n) => n + 1);
+        await link?.refreshStatus();
+        fail("");
+        // Cleared, the setup stays open for the right address, and a sign-in waiting on one keeps waiting.
+        if (!url) return;
+        showSetup(false);
+        hold(undefined);
+        if (waiting) await submit(waiting, undefined, true);
       }} />}
   </section>;
 }
@@ -5498,7 +5507,7 @@ function ConnectPanel({ machines, active }: {
       <b>Nova Connect</b><span className="muted">{link.status.person?.email}</span>
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
         ? "Access revoked" : "Waiting for admission"}</span>}
-    </div> : link.status ? <SignIn /> : !link.error && <p>Checking computers…</p>}
+    </div> : link.status || link.error ? <SignIn failed={!link.status} /> : <p>Checking computers…</p>}
     {active && <div className="flex">
       <Segments name="Connection" options={["All", "Online", "Offline"]} value={filter} onChange={select} />
     </div>}
