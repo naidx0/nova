@@ -77,6 +77,16 @@ test("waiting shows the link as a QR code on its tile, Copy link, the time left 
   assert.match(copied, />Copied</);
 });
 
+test("a link too long for a QR code still offers Copy link and Type code instead", () => {
+  const long = { ...invite, link: "https://" + "connect-".repeat(26) + "example.dev/add#q4Lw-Vb8_xN2cT0aRk7mJe" };
+  assert.ok(long.link.length > 213);
+  const html = renderToStaticMarkup(add.AddDeviceView(view({ step: "waiting", invite: long })));
+  assert.doesNotMatch(html, /<svg[^>]*qrTile/);
+  assert.match(html, /too long for a QR code/);
+  assert.match(html, />Copy link</);
+  assert.match(html, />Type code instead</);
+});
+
 test("a computer that proved the link is asked about by name, with Allow and Not mine", () => {
   let allowed = 0;
   let refused = 0;
@@ -119,18 +129,34 @@ test("the time left counts down in whole minutes", () => {
 
 test("Escape closes the window before anything under it hears the key", () => {
   let closed = 0;
+  let busy = false;
   const calls: string[] = [];
   const key = (k: string) => ({ key: k, preventDefault: () => calls.push("default"),
     stopImmediatePropagation: () => calls.push("stop") }) as unknown as KeyboardEvent;
-  const on = add.escapeKey(() => closed++);
+  const on = add.escapeKey(() => closed++, () => busy);
   on(key("Enter"));
   assert.equal(closed, 0);
   on(key("Escape"));
   assert.equal(closed, 1);
   assert.deepEqual(calls, ["default", "stop"]);
+  // While Allow is on its way the window stays, and the key still reaches nothing under it.
+  busy = true;
+  on(key("Escape"));
+  assert.equal(closed, 1);
+  assert.deepEqual(calls, ["default", "stop", "default", "stop"]);
   // It listens in the capture phase, so it hears the key first.
   const source = readFileSync(new URL("../src/add_device.tsx", import.meta.url), "utf8");
   assert.match(source, /addEventListener\("keydown", key, true\)/);
+});
+
+test("only a code still on show is cancelled when the window closes or makes a new one", () => {
+  assert.equal(add.live({ step: "waiting", invite }), true);
+  assert.equal(add.live({ step: "asking", invite, key: KEY, name: "Studio" }), true);
+  for (const v of [{ step: "starting" }, { step: "done", name: "Studio" }, { step: "ended", why: "expired" },
+    { step: "ended", why: "refused" }, { step: "ended", why: "failed" }] as const)
+    assert.equal(add.live(v), false, JSON.stringify(v));
+  const source = readFileSync(new URL("../src/add_device.tsx", import.meta.url), "utf8");
+  assert.match(source, /if \(live\(shown\.current\)\) void connect\.invite_cancel\(\)/);
 });
 
 test("an ended code offers a new one, and says why it ended", () => {

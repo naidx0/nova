@@ -5464,13 +5464,18 @@ for ten minutes and one use, and listens on the account server's relay in the ro
 new computer, signed in to the same server and pending, joins that room with its machine key and sends each computer
 there `{"t":"prove","key":<its key>,"mac":<hex>}`: HMAC-SHA256 keyed by the secret over
 `"nova-connect-admit-v1\n" || its key hex || "\n" || that computer's key hex || "\n" || host`, where `host` is the
-server's host with its port when one is written. The admitting computer checks the MAC in constant time, that the proof
+server's host with its port when it is not the scheme's default. The admitting computer checks the MAC in constant time, that the proof
 names the key the relay authenticated, that the invite is open and unused, that no other computer's proof is already
 waiting, and that the registry lists that exact key as pending in its account; then it answers `{"t":"seen"}` (else
 `{"t":"refused"}`) and emits `connect://invite` with `state:"pending_allow"`. Allow admits the proven key through the
 same path as a typed code. `ConnectInvite` is `{state,host,key,name,expires_at_ms}`, `state` one of `waiting`,
 `pending_allow`, `done`, `expired` or `cancelled`; `key` and `name` (the registry's name for it) are the proven computer,
-null until one is. An invite lives on its desktop connection: closing the window or the connection ends it.
+null until one is. An invite lives on its desktop connection: closing the window or the connection ends it. Allow
+spends the invite and wipes the secret at once; so does the invite's own end (`expired`). Both computers read room
+frames of at most 512 bytes, at most 32 of them: past that an open invite ends (`expired`) and a joining computer gives
+up. An invite asks the registry at most 8 times, and the computer already asked about may prove again without another
+lookup. A joining computer proves the link to at most 8 computers in the room. A link's server part is an address only:
+one with a user, a query or a fragment is refused.
 
 `ConnectStatus` carries `signed_in`, `bound`, nullable `person` and `machine`, `pending` machine rows for an
 approver, and `online_count` including this computer. While waiting for admission, refresh status every two

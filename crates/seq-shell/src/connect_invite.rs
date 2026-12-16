@@ -24,6 +24,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use zeroize::{Zeroize, Zeroizing};
 
 /// How long an invite stays open.
 pub const TTL_MS: i64 = 10 * 60 * 1000;
@@ -34,10 +35,31 @@ const MAC_DOMAIN: &[u8] = b"nova-connect-admit-v1\n";
 /// Where the link points on the account server. The secret rides in the fragment, which a browser never sends.
 const PATH: &str = "/add#";
 const SECRET_LEN: usize = 16;
+/// The largest frame either computer reads from the room; a proof is about 160 bytes.
+const MAX_FRAME: usize = 512;
+/// Frames either computer reads from the room, where one join needs a proof and its answer. Past it an open invite
+/// ends and a joining computer gives up.
+const MAX_FRAMES: u32 = 32;
+/// Registry lookups one invite makes: each proof that holds asks the account server once.
+const MAX_LOOKUPS: u8 = 8;
+/// Computers in the room a joining computer proves the link to.
+const MAX_PEERS: usize = 8;
+const NOT_A_LINK: &str = "That is not an Add a device link";
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// The account server as both computers name it in the proof: its host, with the port when the address writes one.
+/// The room's socket: a few frames each way, since one join needs two.
+fn room_options(wake: &Wake) -> WsOptions {
+    WsOptions {
+        in_queue: 32,
+        out_queue: 16,
+        wake: Some(wake.clone()),
+        ..WsOptions::default()
+    }
+}
+
+/// The account server as both computers name it in the proof: its host, with the port when it is not the scheme's
+/// default.
 pub fn host_of(base: &str) -> R<String> {
     let u = seq_http_bridge::url_allowed(base.trim())?;
     let host = u
@@ -99,6 +121,8 @@ pub struct Invite {
     used: bool,
     /// The waiting computer whose proof held, and its name in the registry.
     proven: Option<(KeyId, String)>,
+    /// Registry lookups made so far, at most [`MAX_LOOKUPS`].
+    lookups: u8,
 }
 
 impl Invite {
@@ -113,6 +137,7 @@ impl Invite {
             expires_at: now + TTL_MS,
             used: false,
             proven: None,
+            lookups: 0,
         })
     }
 
@@ -158,7 +183,8 @@ impl Invite {
         Ok(k)
     }
 
-    /// Allow: the one computer whose proof held, once, while the invite is open. Returns its name.
+    /// Allow: the one computer whose proof held, once, while the invite is open. Returns its name. The secret is gone
+    /// from memory at once.
     pub fn take(&mut self, key: &KeyId, now: i64) -> R<String> {
         self.open(now)?;
         let name = (self.proven.as_ref())
@@ -166,15 +192,15 @@ impl Invite {
             .map(|(_, n)| n.clone())
             .ok_or("That computer has not shown this invite")?;
         self.used = true;
+        self.secret.zeroize();
         Ok(name)
     }
 
-    /// Cancelled or done: nothing more is accepted, and the secret is gone from memory.
+    /// Cancelled or ended: nothing more is accepted, and the secret is gone from memory.
     fn close(&mut self) {
         self.used = true;
         self.proven = None;
-        self.secret.fill(0);
-        std::hint::black_box(&self.secret);
+        self.secret.zeroize();
     }
 
     fn event(&self, state: &str) -> Value {
@@ -209,7 +235,9 @@ pub fn waiting(s: &AccountStatus, key: &KeyId) -> R<String> {
 }
 
 /// One frame from the invite room: a proof that holds and whose key the registry lists as waiting becomes the
-/// computer the person is asked about (`pending_allow`, the event returned). Anything else is refused.
+/// computer the person is asked about (`pending_allow`, the event returned). Anything else is refused. The computer
+/// already asked about may prove again (it joined twice) and gets the same answer without a second lookup; past
+/// [`MAX_LOOKUPS`] no other proof reaches the registry.
 pub fn on_frame(
     invite: &Mutex<Invite>,
     from: &KeyId,
@@ -217,10 +245,24 @@ pub fn on_frame(
     now: i64,
     registry: &dyn Fn(&KeyId) -> R<String>,
 ) -> R<Value> {
+    if bytes.len() > MAX_FRAME {
+        return Err("Not a proof".into());
+    }
     let Ok(Frame::Prove { key, mac: tag }) = crate::json_from_slice::<Frame>(bytes) else {
         return Err("Not a proof".into());
     };
-    let k = lock(invite).check(&key, &tag, from, now)?;
+    let k = {
+        let mut inv = lock(invite);
+        let k = inv.check(&key, &tag, from, now)?;
+        if inv.proven.as_ref().is_some_and(|(p, _)| *p == k) {
+            return Ok(inv.event("pending_allow"));
+        }
+        if inv.lookups >= MAX_LOOKUPS {
+            return Err("Too many tries with this invite. Start a new one.".into());
+        }
+        inv.lookups += 1;
+        k
+    };
     // The registry answers with the invite unlocked, so a cancel is never held up by it.
     let name = registry(&k)?;
     let mut inv = lock(invite);
@@ -259,22 +301,38 @@ pub fn listen(
 ) -> R<Listening> {
     let wake = Wake::new();
     let room = lock(&invite).room();
-    let opts = WsOptions {
-        wake: Some(wake.clone()),
-        ..WsOptions::default()
-    };
-    let mut ws = WsTransport::connect(relay, &room, id, opts)?;
+    let ws = WsTransport::connect(relay, &room, id, room_options(&wake))?;
+    listen_on(ws, wake, invite, registry, emit)
+}
+
+/// [`listen`] on a room already joined, `wake` notified as frames arrive. The invite ends on its own at its time or
+/// past [`MAX_FRAMES`] frames, and its secret goes with it.
+fn listen_on(
+    mut ws: impl Transport + 'static,
+    wake: Wake,
+    invite: Arc<Mutex<Invite>>,
+    registry: Registry,
+    emit: Emit,
+) -> R<Listening> {
     let stop = Arc::new(AtomicBool::new(false));
     let (stopped, w) = (stop.clone(), wake.clone());
     std::thread::Builder::new()
         .name("connect-invite".into())
-        .spawn(move || loop {
-            let seen = w.generation();
-            if stopped.load(Ordering::SeqCst) {
-                return;
-            }
-            while let Some(r) = ws.try_recv() {
-                if let Received::Frame { from, bytes } = r {
+        .spawn(move || {
+            let mut read = 0;
+            loop {
+                let seen = w.generation();
+                while let Some(r) = ws.try_recv() {
+                    if stopped.load(Ordering::SeqCst) || now_ms() >= lock(&invite).expires_at {
+                        break;
+                    }
+                    let Received::Frame { from, bytes } = r else {
+                        continue;
+                    };
+                    read += 1;
+                    if read > MAX_FRAMES {
+                        break;
+                    }
                     let answer = match on_frame(&invite, &from, &bytes, now_ms(), &*registry) {
                         Ok(ev) => {
                             emit(ev);
@@ -284,15 +342,22 @@ pub fn listen(
                     };
                     let _ = ws.send(&Route::Peer(from), frame_bytes(&answer));
                 }
-            }
-            let left = lock(&invite).expires_at - now_ms();
-            if left <= 0 {
-                if !stopped.load(Ordering::SeqCst) {
-                    emit(lock(&invite).event("expired"));
+                if stopped.load(Ordering::SeqCst) {
+                    return;
                 }
-                return;
+                let left = lock(&invite).expires_at - now_ms();
+                if left <= 0 || read > MAX_FRAMES {
+                    let ended = {
+                        let mut inv = lock(&invite);
+                        let ev = inv.event("expired");
+                        inv.close();
+                        ev
+                    };
+                    emit(ended);
+                    return;
+                }
+                w.wait(seen, Some(Duration::from_millis(left.min(1000) as u64)));
             }
-            w.wait(seen, Some(Duration::from_millis(left.min(1000) as u64)));
         })
         .map_err(e)?;
     Ok(Listening { stop, wake })
@@ -331,24 +396,28 @@ pub struct Ask {
     relay: String,
     room: String,
     host: String,
-    secret: [u8; SECRET_LEN],
+    secret: Zeroizing<[u8; SECRET_LEN]>,
     me: Identity,
 }
 
-impl Drop for Ask {
-    fn drop(&mut self) {
-        self.secret.fill(0);
-        std::hint::black_box(&self.secret);
+/// The account server a link names (no user, query or fragment: an address only) and the secret it carries.
+fn parse_link(link: &str) -> R<(String, Zeroizing<[u8; SECRET_LEN]>)> {
+    let (base, secret) = (link.trim().split_once(PATH)).ok_or(NOT_A_LINK)?;
+    let u = seq_http_bridge::url_allowed(base).map_err(|_| NOT_A_LINK)?;
+    if !u.username().is_empty()
+        || u.password().is_some()
+        || u.query().is_some()
+        || u.fragment().is_some()
+    {
+        return Err(NOT_A_LINK.into());
     }
-}
-
-fn parse_link(link: &str) -> R<(String, [u8; SECRET_LEN])> {
-    let (base, secret) =
-        (link.trim().split_once(PATH)).ok_or("That is not an Add a device link")?;
-    let secret = (URL_SAFE_NO_PAD.decode(secret).ok())
-        .and_then(|b| <[u8; SECRET_LEN]>::try_from(b).ok())
-        .ok_or("That link is incomplete. Copy it again.")?;
-    Ok((base.to_string(), secret))
+    let bytes = Zeroizing::new(URL_SAFE_NO_PAD.decode(secret).unwrap_or_default());
+    if bytes.len() != SECRET_LEN {
+        return Err("That link is incomplete. Copy it again.".into());
+    }
+    let mut out = Zeroizing::new([0u8; SECRET_LEN]);
+    out.copy_from_slice(&bytes);
+    Ok((base.to_string(), out))
 }
 
 /// The new computer's side, before the relay: `link` names the account server this computer is signed in to, and
@@ -378,7 +447,7 @@ pub fn ask(s: &AccountStatus, me: Option<Identity>, link: &str) -> R<Ask> {
     let relay = crate::peers::ws_net::from_account(own).ok_or("The account server has no relay")?;
     Ok(Ask {
         relay,
-        room: room_for(&secret),
+        room: room_for(&secret[..]),
         host,
         secret,
         me,
@@ -389,28 +458,43 @@ pub fn ask(s: &AccountStatus, me: Option<Identity>, link: &str) -> R<Ask> {
 /// computer now asks its person to allow this one.
 pub fn send_proof(ask: &Ask, wait: Duration) -> R<Value> {
     let wake = Wake::new();
-    let opts = WsOptions {
-        wake: Some(wake.clone()),
-        ..WsOptions::default()
-    };
-    let mut ws = WsTransport::connect(&ask.relay, &ask.room, &ask.me, opts)?;
+    let mut ws = WsTransport::connect(&ask.relay, &ask.room, &ask.me, room_options(&wake))?;
+    prove_on(&mut ws, &wake, ask, wait)
+}
+
+/// [`send_proof`] in a room already joined, `wake` notified as frames arrive: proofs to at most [`MAX_PEERS`]
+/// computers, at most [`MAX_FRAMES`] frames read, none longer than [`MAX_FRAME`].
+fn prove_on(ws: &mut dyn Transport, wake: &Wake, ask: &Ask, wait: Duration) -> R<Value> {
     let me = ask.me.key();
     let end = Instant::now() + wait;
     let mut asked = HashSet::new();
+    let mut read = 0;
     loop {
         let seen = wake.generation();
         while let Some(r) = ws.try_recv() {
+            if Instant::now() >= end {
+                break;
+            }
             match r {
-                Received::Link(LinkEvent::PeerUp(k)) if k != me => {
+                Received::Link(LinkEvent::PeerUp(k)) if k != me && asked.len() < MAX_PEERS => {
                     let prove = Frame::Prove {
                         key: me.to_hex(),
-                        mac: proof(&ask.secret, &me, &k, &ask.host)?,
+                        mac: proof(&ask.secret[..], &me, &k, &ask.host)?,
                     };
                     if ws.send(&Route::Peer(k), frame_bytes(&prove)).is_ok() {
                         asked.insert(k);
                     }
                 }
-                Received::Frame { from, bytes } if asked.contains(&from) => {
+                Received::Frame { from, bytes } => {
+                    read += 1;
+                    if read > MAX_FRAMES {
+                        return Err("Too much else arrived for this link. \
+                                    Start Add a device on your other computer again."
+                            .into());
+                    }
+                    if !asked.contains(&from) || bytes.len() > MAX_FRAME {
+                        continue;
+                    }
                     match crate::json_from_slice::<Frame>(&bytes) {
                         Ok(Frame::Seen) => return Ok(json!({"state":"sent","host":ask.host})),
                         Ok(Frame::Refused) => return Err(
@@ -459,6 +543,20 @@ impl Invites {
         let open = lock(&self.0).take()?;
         let ev = lock(&open.invite).event("cancelled");
         Some(ev)
+    }
+
+    /// After Allow on `invite`: its event (`done`, or `cancelled` when the admit failed), and `invite` ended if it is
+    /// still the open one. A new code started meanwhile stays open.
+    fn finish(&self, invite: &Arc<Mutex<Invite>>, admitted: bool) -> Value {
+        let ev = lock(invite).event(if admitted { "done" } else { "cancelled" });
+        let mut open = lock(&self.0);
+        if open
+            .as_ref()
+            .is_some_and(|o| Arc::ptr_eq(&o.invite, invite))
+        {
+            *open = None;
+        }
+        ev
     }
 }
 
@@ -527,13 +625,10 @@ impl Api {
                 now_ms(),
             )
         });
-        let done = lock(&invite).event(if admitted.is_ok() {
-            "done"
-        } else {
-            "cancelled"
-        });
-        drop(invites.end());
-        self.events.emit("connect://invite", done);
+        self.events.emit(
+            "connect://invite",
+            invites.finish(&invite, admitted.is_ok()),
+        );
         admitted
     }
 
@@ -553,6 +648,8 @@ mod tests {
     use crate::account::{set_url, signin_finish, signin_start, status};
     use crate::peers::testing::MemVault;
     use crate::NoEvents;
+    use seq_peer::transport::MemTransport;
+    use seq_peer::MemHub;
     use sequence_core::Store;
 
     const HOST: &str = "connect.example:8443";
@@ -574,7 +671,7 @@ mod tests {
     fn minted(admitter: &Identity, now: i64) -> (Mutex<Invite>, [u8; SECRET_LEN]) {
         let inv = Invite::mint(HOST, admitter.key(), now).unwrap();
         let (_, secret) = parse_link(&inv.link("https://connect.example:8443/")).unwrap();
-        (Mutex::new(inv), secret)
+        (Mutex::new(inv), *secret)
     }
 
     fn named(name: &'static str) -> impl Fn(&KeyId) -> R<String> {
@@ -595,9 +692,9 @@ mod tests {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
         let (base, bytes) = parse_link(&link).unwrap();
         assert_eq!(base, "https://connect.example:8443");
-        assert_eq!(bytes, inv.secret);
+        assert_eq!(*bytes, inv.secret);
         assert!(seq_relay::proto::valid_room(&inv.room()));
-        assert_eq!(inv.room(), room_for(&bytes));
+        assert_eq!(inv.room(), room_for(&bytes[..]));
         assert_ne!(Invite::mint(HOST, a.key(), 0).unwrap().secret, inv.secret);
         assert_eq!(inv.expires_at(), TTL_MS);
         assert_eq!(
@@ -607,6 +704,16 @@ mod tests {
         assert_eq!(host_of("http://127.0.0.1:9000/").unwrap(), "127.0.0.1:9000");
         assert!(parse_link("https://connect.example/add#short").is_err());
         assert!(parse_link("https://connect.example/join#AAAAAAAAAAAAAAAAAAAAAA").is_err());
+        // An address only: no user, query or fragment rides in front of the secret.
+        for bad in [
+            "https://rae@connect.example/add#AAAAAAAAAAAAAAAAAAAAAA",
+            "https://:pw@connect.example/add#AAAAAAAAAAAAAAAAAAAAAA",
+            "https://connect.example/?to=me/add#AAAAAAAAAAAAAAAAAAAAAA",
+            "https://connect.example/#me/add#AAAAAAAAAAAAAAAAAAAAAA",
+        ] {
+            assert_eq!(parse_link(bad).err().as_deref(), Some(NOT_A_LINK), "{bad}");
+        }
+        assert!(parse_link("https://connect.example/add#AAAAAAAAAAAAAAAAAAAAAA").is_ok());
     }
 
     #[test]
@@ -614,7 +721,15 @@ mod tests {
         let (a, b, c) = (id(1), id(2), id(3));
         let (inv, secret) = minted(&a, 0);
         let other = [7u8; SECRET_LEN];
+        let mut padded: Value =
+            serde_json::from_slice(&prove(&secret, &b, &a.key(), HOST)).unwrap();
+        padded["pad"] = json!("x".repeat(MAX_FRAME));
         for (frame, from, why) in [
+            (
+                serde_json::to_vec(&padded).unwrap(),
+                b.key(),
+                "a proof that holds, in a frame longer than any proof",
+            ),
             (prove(&other, &b, &a.key(), HOST), b.key(), "another secret"),
             (
                 prove(&secret, &b, &c.key(), HOST),
@@ -677,6 +792,7 @@ mod tests {
         assert!(on_frame(&inv, &c.key(), &rival, 2, &named("Other")).is_err());
         assert!(lock(&inv).take(&c.key(), 2).is_err());
         assert_eq!(lock(&inv).take(&b.key(), 2).unwrap(), "Studio");
+        assert_eq!(lock(&inv).secret, [0; SECRET_LEN], "kept after Allow");
         assert!(lock(&inv).take(&b.key(), 3).is_err(), "allowed twice");
         assert!(
             on_frame(&inv, &b.key(), &frame, 3, &named("Studio")).is_err(),
@@ -707,6 +823,179 @@ mod tests {
         assert_eq!(lock(&inv).secret, [0; SECRET_LEN]);
         let frame = prove(&secret, &b, &a.key(), HOST);
         assert!(on_frame(&inv, &b.key(), &frame, 1, &named("Studio")).is_err());
+    }
+
+    #[test]
+    fn a_proof_reaches_the_registry_a_bounded_number_of_times() {
+        let (a, b, c) = (id(1), id(2), id(3));
+        let asked = std::cell::Cell::new(0u32);
+        let not_yet = |_: &KeyId| -> R<String> {
+            asked.set(asked.get() + 1);
+            Err("That computer is not waiting in your account".into())
+        };
+        let (inv, secret) = minted(&a, 0);
+        let frame = prove(&secret, &b, &a.key(), HOST);
+        for _ in 0..MAX_LOOKUPS * 2 {
+            assert!(on_frame(&inv, &b.key(), &frame, 1, &not_yet).is_err());
+        }
+        assert_eq!(asked.get(), u32::from(MAX_LOOKUPS));
+        // The computer already asked about proves again: the same answer, and no second lookup.
+        let found = |_: &KeyId| -> R<String> {
+            asked.set(asked.get() + 1);
+            Ok("Studio".into())
+        };
+        asked.set(0);
+        let (inv, secret) = minted(&a, 0);
+        let frame = prove(&secret, &b, &a.key(), HOST);
+        for _ in 0..3 {
+            let ev = on_frame(&inv, &b.key(), &frame, 1, &found).unwrap();
+            assert_eq!(
+                (&ev["state"], &ev["name"]),
+                (&json!("pending_allow"), &json!("Studio"))
+            );
+        }
+        assert_eq!(asked.get(), 1);
+        let rival = prove(&secret, &c, &a.key(), HOST);
+        assert!(on_frame(&inv, &c.key(), &rival, 1, &found).is_err());
+        assert_eq!(
+            asked.get(),
+            1,
+            "another computer's proof is refused before any lookup"
+        );
+    }
+
+    /// `admitter`'s invite answering in an in-memory room, and what it emits.
+    fn served(
+        hub: &MemHub,
+        admitter: &Identity,
+        inv: &Arc<Mutex<Invite>>,
+    ) -> (Listening, std::sync::mpsc::Receiver<Value>) {
+        let ws = hub.connect(admitter.key());
+        let wake = ws.wake().unwrap();
+        let (tx, heard) = std::sync::mpsc::channel();
+        let emit: Emit = Box::new(move |v| {
+            let _ = tx.send(v);
+        });
+        let listening = listen_on(
+            ws,
+            wake,
+            inv.clone(),
+            Box::new(|_| Ok("Studio".into())),
+            emit,
+        );
+        (listening.unwrap(), heard)
+    }
+
+    /// Frames waiting for one end of an in-memory room.
+    fn frames(ws: &mut MemTransport) -> usize {
+        std::iter::from_fn(|| ws.try_recv())
+            .filter(|r| matches!(r, Received::Frame { .. }))
+            .count()
+    }
+
+    #[test]
+    fn an_invite_ends_at_its_time_and_its_secret_goes_with_it() {
+        let a = id(1);
+        let ends = now_ms() - TTL_MS + 200;
+        let inv = Arc::new(Mutex::new(Invite::mint(HOST, a.key(), ends).unwrap()));
+        let (_listening, heard) = served(&MemHub::new(64), &a, &inv);
+        let ev = heard.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(ev["state"], "expired");
+        assert_eq!(lock(&inv).secret, [0; SECRET_LEN]);
+    }
+
+    #[test]
+    fn a_room_flooded_past_any_join_ends_the_invite() {
+        let hub = MemHub::new(256);
+        let (a, b) = (id(1), id(2));
+        let inv = Arc::new(Mutex::new(Invite::mint(HOST, a.key(), now_ms()).unwrap()));
+        let secret = lock(&inv).secret;
+        let (_listening, heard) = served(&hub, &a, &inv);
+        let (mut flood, mut joiner) = (hub.connect(id(3).key()), hub.connect(b.key()));
+        for _ in 0..MAX_FRAMES {
+            flood.send(&Route::Peer(a.key()), b"{}".to_vec()).unwrap();
+        }
+        // A proof that holds, read only after the flood: the invite has ended by then.
+        let proof = prove(&secret, &b, &a.key(), HOST);
+        joiner.send(&Route::Peer(a.key()), proof).unwrap();
+        let ev = heard.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(ev["state"], "expired");
+        assert_eq!(lock(&inv).secret, [0; SECRET_LEN]);
+        assert_eq!(
+            frames(&mut flood),
+            MAX_FRAMES as usize,
+            "each read frame answered"
+        );
+        assert_eq!(frames(&mut joiner), 0);
+    }
+
+    /// `b` proves a link in an in-memory room where `a` (and `more` other computers) already are, after `a` sent it
+    /// `answers`: what the proof came to, and the room's other ends.
+    fn join_room(answers: &[&[u8]], more: u8, wait: Duration) -> (R<Value>, Vec<MemTransport>) {
+        let (a, b) = (id(1), id(2));
+        let hub = MemHub::new(256);
+        let mut others = vec![hub.connect(a.key())];
+        others.extend((0..more).map(|n| hub.connect(id(100 + n).key())));
+        let mut ws = hub.connect(b.key());
+        for bytes in answers {
+            others[0]
+                .send(&Route::Peer(b.key()), bytes.to_vec())
+                .unwrap();
+        }
+        let wake = ws.wake().unwrap();
+        let ask = Ask {
+            relay: String::new(),
+            room: String::new(),
+            host: HOST.into(),
+            secret: Zeroizing::new([5; SECRET_LEN]),
+            me: b,
+        };
+        (prove_on(&mut ws, &wake, &ask, wait), others)
+    }
+
+    #[test]
+    fn a_joining_computer_reads_few_short_answers_from_few_computers() {
+        let short = Duration::from_millis(300);
+        let (sent, _) = join_room(&[br#"{"t":"seen","pad":"x"}"#], 0, JOIN_WAIT);
+        assert_eq!(sent.unwrap()["state"], "sent");
+        let padded = format!(r#"{{"t":"seen","pad":"{}"}}"#, "x".repeat(MAX_FRAME));
+        let (why, _) = join_room(&[padded.as_bytes()], 0, short);
+        assert!(
+            why.unwrap_err().contains("did not answer"),
+            "a long frame was read"
+        );
+        let noise = vec![&b"{}"[..]; MAX_FRAMES as usize + 1];
+        let (why, _) = join_room(&noise, 0, JOIN_WAIT);
+        assert!(why.unwrap_err().contains("Too much else"));
+        let (_, mut others) = join_room(&[], 11, short);
+        let proved = others.iter_mut().map(frames).filter(|&n| n > 0).count();
+        assert_eq!(proved, MAX_PEERS);
+    }
+
+    #[test]
+    fn allowing_an_old_invite_leaves_a_new_code_open() {
+        let a = id(1);
+        let open = |inv: &Arc<Mutex<Invite>>| {
+            Some(Open {
+                invite: inv.clone(),
+                _listening: Listening {
+                    stop: Arc::default(),
+                    wake: Wake::new(),
+                },
+            })
+        };
+        let invites = Invites::default();
+        let old = Arc::new(Mutex::new(Invite::mint(HOST, a.key(), 0).unwrap()));
+        let new = Arc::new(Mutex::new(Invite::mint(HOST, a.key(), 1).unwrap()));
+        *lock(&invites.0) = open(&old);
+        // New code while Allow on the old one was on its way.
+        *lock(&invites.0) = open(&new);
+        assert_eq!(invites.finish(&old, true)["state"], "done");
+        assert!(Arc::ptr_eq(&invites.invite().unwrap(), &new));
+        assert_ne!(lock(&new).secret, [0; SECRET_LEN]);
+        assert_eq!(invites.finish(&new, false)["state"], "cancelled");
+        assert!(invites.invite().is_err());
+        assert_eq!(lock(&new).secret, [0; SECRET_LEN]);
     }
 
     /// Signs `name` in to the account at `store`'s registry; the first is the account's first computer (active).

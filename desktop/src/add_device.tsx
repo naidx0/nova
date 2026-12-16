@@ -24,22 +24,36 @@ export function onInvite(view: View, ev: ConnectInvite): View {
   return view;
 }
 
+/** An invite still on show: closing the window or making a new code cancels it. One that ended needs no cancel. */
+export const live = (v: View) => v.step === "waiting" || v.step === "asking";
+
 export function endsIn(expires: number, now: number) {
   const minutes = Math.ceil((expires - now) / 60000);
   return minutes > 1 ? "Ends in " + minutes + " minutes" : minutes === 1 ? "Ends in 1 minute" : "Ended";
 }
 
-// Escape closes Add a device wherever focus is, before any menu or drawer under it hears the key.
-export const escapeKey = (close: () => void) => (e: KeyboardEvent) => {
+// Escape closes Add a device wherever focus is, before any menu or drawer under it hears the key. While a call is on
+// its way the window stays, and the key still goes no further.
+export const escapeKey = (close: () => void, busy: () => boolean) => (e: KeyboardEvent) => {
   if (e.key !== "Escape") return;
   e.preventDefault();
   e.stopImmediatePropagation();
-  close();
+  if (!busy()) close();
 };
 
-// The code always sits on a light tile with dark modules, in both themes (theme.css .qrTile), so any camera reads it.
+// The code always sits on a light tile with dark modules, in both themes (pages_v2.css .qrTile), so any camera reads
+// it. A link too long for a code (a very long server address) is copied instead.
 function QrTile({ link }: { link: string }) {
-  const { size, path } = useMemo(() => qrPath(link), [link]);
+  const code = useMemo(() => {
+    try {
+      return qrPath(link);
+    } catch (e) {
+      if (e instanceof RangeError) return null;
+      throw e;
+    }
+  }, [link]);
+  if (!code) return <p className="muted">This link is too long for a QR code. Copy it to the new device instead.</p>;
+  const { size, path } = code;
   return (
     <svg className="qrTile" viewBox={"0 0 " + size + " " + size} style={{ ["--qr-size" as string]: size * 5 + "px" }}
       role="img" aria-label="QR code of the link" shapeRendering="crispEdges">
@@ -122,12 +136,15 @@ export default function AddDevice({ close, changed }: {
   const [error, fail] = useState("");
   const [copied, setCopied] = useState(false);
   const [round, restart] = useState(0);
-  // The invite this window started and has not seen end: closing the window cancels it.
-  const open = useRef(false);
+  // What the window shows and whether a call is on its way, as its listeners and cleanups last saw them.
+  const shown = useRef(view);
+  shown.current = view;
+  const held = useRef(busy);
+  held.current = busy;
   const shut = useRef(close);
   shut.current = close;
   useEffect(() => {
-    const key = escapeKey(() => shut.current());
+    const key = escapeKey(() => shut.current(), () => held.current);
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, []);
@@ -139,7 +156,6 @@ export default function AddDevice({ close, changed }: {
     connect.invite_start().then(
       (invite) => {
         if (gone) return void connect.invite_cancel().catch(() => {});
-        open.current = true;
         setNow(Date.now());
         setView({ step: "waiting", invite });
       },
@@ -151,8 +167,7 @@ export default function AddDevice({ close, changed }: {
     return () => {
       gone = true;
       off();
-      if (open.current) void connect.invite_cancel().catch(() => {});
-      open.current = false;
+      if (live(shown.current)) void connect.invite_cancel().catch(() => {});
     };
   }, [round]);
   useEffect(() => {
@@ -162,10 +177,7 @@ export default function AddDevice({ close, changed }: {
     const tick = setTimeout(() => setNow(Date.now()), left % 60000 || 60000);
     return () => clearTimeout(tick);
   }, [view, now]);
-  const end = (why: "refused" | "failed") => {
-    open.current = false;
-    setView({ step: "ended", why });
-  };
+  const end = (why: "refused" | "failed") => setView({ step: "ended", why });
   return <AddDeviceView view={view} now={now} busy={busy} error={error} copied={copied} close={close}
     copy={() => {
       if (view.step !== "waiting") return;
@@ -177,7 +189,6 @@ export default function AddDevice({ close, changed }: {
       fail("");
       try {
         const status = await connect.invite_allow(view.key);
-        open.current = false;
         setView({ step: "done", name: view.name });
         changed(status);
       } catch (e) {

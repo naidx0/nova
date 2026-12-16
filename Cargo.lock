@@ -5203,6 +5203,7 @@ dependencies = [
  "windows 0.62.2",
  "xcap",
  "yrs",
+ "zeroize",
 ]
 
 [[package]]
