@@ -759,7 +759,9 @@ test("where the chat has no room beside it, Overview is a drawer that slides awa
   for (const panel of [beside, open]) {
     assert.match(panel, /Plan Usage[^]*?>Claude</);
     assert.equal(panel.match(/class="quotaBar" data-provider="claude"/g)?.length, 2);
-    assert.match(panel, /<span class="quotaBar context" aria-hidden="true" style="--fill:0.25"><i><\/i><\/span>/);
+    assert.match(panel, /<span class="quotaBar contextBar" aria-hidden="true" style="--fill:0.25"><i><\/i><\/span>/);
+    // The bare class "context" is the footer's context gauge alone, which the capture finds by it.
+    assert.doesNotMatch(panel, /class=\x22(?:[^\x22]* )?context[ \x22]/);
     assert.doesNotMatch(panel, /class="meter"|class="on"/);
   }
   assert.match(rule(".overview[data-drawer]"), /transition: transform var\(--t-drawer\) var\(--drawer\)/);

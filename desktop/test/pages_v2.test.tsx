@@ -105,7 +105,8 @@ test("a plan window is one line: its name, a bar of what is left, the percent le
   // In a narrow list (the usage popover, the Overview) the reset is the time alone; the title keeps the words.
   const w = { label: "Weekly", used_pct: 40, window_mins: 10080, resets_at: now + 2 * HOUR };
   const compact = renderToStaticMarkup(<quota.PlanWindow provider="codex" now={now} w={w} compact />);
-  assert.match(compact, /<small class="um-reset" title="Resets in 2h 0m, [^"]+">2h 0m<\/small>/);
+  // \x22 is a double quote: a raw one here would leave this file's quotes unpaired for seq-guards' literal scan.
+  assert.match(compact, /<small class="um-reset" title="Resets in 2h 0m, [^\x22]+">2h 0m<\/small>/);
   const far = renderToStaticMarkup(<quota.PlanWindow provider="codex" now={now} w={{ ...w, resets_at: now + 9 * DAY }} compact />);
   assert.match(far, />[A-Z][a-z]{2} \d{1,2}<\/small>/, "past a week, the date alone");
   // The popover's list reads the real clock.
@@ -272,11 +273,16 @@ test("the past 24 hours is one bar split by model, not a hundred squares", () =>
   const html = renderToStaticMarkup(<pages.Daily view={pages.usageModel(summary, 1)} />);
   assert.doesNotMatch(html, /shareGrid/);
   assert.match(html, /class="dayShare" role="img" aria-label="300 tokens in the past 24 hours"/);
-  // 200 of 300 tokens on the first model, 100 on the second; a model with none draws nothing.
+  // 200 of 300 tokens on the first model, 100 on the second; a model with none draws nothing. Each segment grows by
+  // its tokens into the room the gaps between them leave, so a fixed width never clips the last one.
   assert.deepEqual(
-    [...html.matchAll(/<i class="(paint\d)" style="width:([\d.]+)%"/g)].map((m) => [m[1], Number(m[2]).toFixed(1)]),
-    [["paint0", "66.7"], ["paint1", "33.3"]],
+    [...html.matchAll(/<i class="(paint\d)" style="flex-grow:(\d+)"/g)].map((m) => [m[1], Number(m[2])]),
+    [["paint0", 200], ["paint1", 100]],
   );
+  const css = readFileSync(new URL("../src/pages_v2.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const segment = css.slice(css.indexOf("\n.dayShare i {"), css.indexOf("\n}", css.indexOf("\n.dayShare i {")));
+  assert.match(segment, /flex-basis: 0;/);
+  assert.doesNotMatch(segment, /^\s*(flex: none|width:)/m);
 });
 
 test("Limits aligns Session and Weekly across accounts even when peak windows differ", () => {

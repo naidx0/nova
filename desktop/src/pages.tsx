@@ -569,7 +569,7 @@ function DayShare({ view }: { view: UsageView }) {
       aria-label={day?.total ? shortCount(day.total) + " tokens in the past 24 hours" : "No tokens in the past 24 hours"}
     >
       {day?.total
-        ? day.values.map((n, i) => (n > 0 ? <i key={i} className={"paint" + i} style={{ width: (100 * n) / day.total + "%" }} /> : null))
+        ? day.values.map((n, i) => (n > 0 ? <i key={i} className={"paint" + i} style={{ flexGrow: n }} /> : null))
         : null}
     </div>
   );
@@ -4307,7 +4307,7 @@ function ProviderDetail({
           <CliUpdateRows cli={cli} name={name} busy={busy} update={() => updateCli?.(name)} auto={autoUpdate} />
         </section>
       )}
-      {removing === "*" ? (
+      {removing === "*" && !!accounts.length ? (
         <div className="line flex-wrap">
           <p className="grow min-w-0">
             {provider

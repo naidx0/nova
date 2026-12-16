@@ -1064,7 +1064,7 @@ function UsageRow({ label, percent }: { label: string; percent?: number }) {
   return (
     <div className="usageRow">
       <span className="truncate">{label}</span>
-      <span className="quotaBar context" aria-hidden style={{ "--fill": (percent ?? 0) / 100 } as React.CSSProperties}>
+      <span className="quotaBar contextBar" aria-hidden style={{ "--fill": (percent ?? 0) / 100 } as React.CSSProperties}>
         <i />
       </span>
       <span>{percent === undefined ? "—" : <Figure value={percent} suffix="%" />}</span>

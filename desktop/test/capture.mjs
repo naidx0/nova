@@ -181,26 +181,29 @@ try {
       .click();
     await page.keyboard.press("Escape");
   };
-  const checkGrids = async (scope) => {
-    const grids = page.locator(scope + " .quotaGrid");
-    await grids.first().waitFor();
-    assert.ok(await grids.evaluateAll((meters) => meters.length > 0 && meters.every((m) => {
-      const cells = [...m.children], used = Number(m.getAttribute("aria-valuenow"));
+  // Each plan window is one line: its name, a solid bar filled in the provider's colour to what is left, "N% left"
+  // and the reset, every part centred on the bar's line and none wrapping.
+  const checkBars = async (scope) => {
+    const bars = page.locator(scope + " .quotaBar[role=meter]");
+    await bars.first().waitFor();
+    assert.ok(await bars.evaluateAll((meters) => meters.length > 0 && meters.every((m) => {
+      const left = Number(m.getAttribute("aria-valuenow"));
       const token = { claude: "--u0", codex: "--add-text", gemini: "--mark-azure", antigravity: "--mark-cyan" };
       const probe = document.body.appendChild(document.createElement("i"));
       probe.style.background = "var(" + (token[m.dataset.provider] ?? "--u1") + ")";
       const ink = getComputedStyle(probe).backgroundColor;
       probe.remove();
-      const reset = m.parentElement.querySelector(".um-reset");
-      return m.getAttribute("role") === "meter" && m.dataset.provider &&
-        (!reset || reset.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(reset).lineHeight))) &&
-        cells.length === 20 && cells[10].offsetTop > cells[0].offsetTop &&
-        cells.every((c, i) => c.offsetWidth > 0 && c.offsetWidth === c.offsetHeight &&
-          c.offsetTop === cells[i < 10 ? 0 : 10].offsetTop &&
-          c.offsetLeft === cells[i % 10].offsetLeft &&
-          c.classList.contains("on") === ((i + 1) * 5 <= used) &&
-          (!c.classList.contains("on") || getComputedStyle(c).backgroundColor === ink));
-    })), scope + " shows two rows of ten provider-coloured squares, five points each");
+      const box = m.getBoundingClientRect(), fill = m.querySelector("i"), row = m.closest(".um");
+      const mid = (r) => r.top + r.height / 2;
+      const figure = row.querySelector(".um-f .fig");
+      const reading = figure.getAttribute("aria-label") || figure.textContent;
+      return m.dataset.provider && m.getAttribute("aria-valuetext") === left + "% left" &&
+        new RegExp("^" + left + "% left$").test(reading) &&
+        box.width >= 48 && box.height > 0 && getComputedStyle(fill).backgroundColor === ink &&
+        Math.abs(fill.getBoundingClientRect().width - box.width * left / 100) < 1.5 &&
+        [...row.children].every((c) => Math.abs(mid(c.getBoundingClientRect()) - mid(box)) <= 2 &&
+          (c === m || c.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(c).lineHeight)) + 1));
+    })), scope + " shows each plan window on one line: a provider-coloured bar of what is left and its percent left");
   };
   // A measure once the layout has settled: after a resize the panes and the column move for a few frames, so wait
   // until two measures, each two animation frames apart, agree.
@@ -248,13 +251,13 @@ try {
         await page.waitForTimeout(300);
       } else if (name === "quota-tooltip") {
         await page.locator(".usageMeter").hover();
-        await checkGrids(".usagePop");
+        await checkBars(".usagePop");
         await page.waitForTimeout(500);
       } else {
         await page.mouse.move(0, 0);
       }
-      if (name.startsWith("overview")) await checkGrids(".overview");
-      if (name === "usage") await checkGrids(".limitCard");
+      if (name.startsWith("overview")) await checkBars(".overview");
+      if (name === "usage") await checkBars(".limitCard");
       await page.screenshot({
         path: join(evidence, "shots", name + "-" + theme + ".png"),
       });
@@ -284,7 +287,7 @@ try {
     /[KMB]|tokens/,
   );
   // New Thread hides the Context meter until an active thread exists.
-  assert.equal(await page.locator(".context").count(), 0);
+  assert.equal(await page.locator(".footMeters.context").count(), 0);
   assert.equal(
     await page.locator("textarea").getAttribute("placeholder"),
     "Describe a task or ask a question\u2026",
@@ -445,7 +448,7 @@ try {
   );
   await click("Refresh");
   // The turn above made this an active thread, so its Context meter shows (only New Thread hides it).
-  await page.locator(".context").waitFor();
+  await page.locator(".footMeters.context").waitFor();
   await btn("Review");
   if (process.env.NOVA_FRAME_PROBE) {
     const times = await page.evaluate(() => {
@@ -530,7 +533,7 @@ try {
   // A click pins the card. Open Usage is a choice inside it.
   await snap("quota-tooltip");
   const session = page.locator(".usagePop .um").filter({ hasText: "Session" }).first();
-  assert.match(await session.locator(".um-f .fig").getAttribute("aria-label"), /^\d+(\.\d+)?%$/);
+  assert.match(await session.locator(".um-f .fig").getAttribute("aria-label"), /^\d+(\.\d+)?% left$/);
   await page.locator(".usageMeter").click();
   await page.mouse.move(700, 400);
   await page.waitForTimeout(450);
@@ -698,7 +701,7 @@ try {
   const foot = page.locator(".composerArea footer");
   assert.match(await foot.locator(".branch").innerText(), /^[\w./-]+$/, "the footer leads with the branch");
   assert.doesNotMatch(await foot.innerText(), /This computer/, "and never the computer");
-  assert.equal(await foot.locator(".meter, .quotaGrid").count(), 0);
+  assert.equal(await foot.locator(".meter, .quotaBar").count(), 0);
   const gauges = foot.locator(".footMeters");
   assert.equal(await gauges.count(), 2);
   assert.equal(await foot.locator(".usageRing").count(), 0);
@@ -716,7 +719,7 @@ try {
       Math.abs((reading.left + reading.right - box.left - box.right) / 2) < 1 &&
       b.offsetHeight === 22 && getComputedStyle(b).borderWidth === "0px" &&
       (fill ? fill.offsetHeight === 1 && fill.getBoundingClientRect().top >= reading.bottom &&
-        Math.abs(fill.getBoundingClientRect().width - b.clientWidth * parseFloat(b.style.getPropertyValue("--used")) / 100) < 1
+        Math.abs(fill.getBoundingClientRect().width - b.clientWidth * parseFloat(b.style.getPropertyValue("--fill")) / 100) < 1
         : b.innerText.includes("—"));
   })));
   await foot.evaluate((el) => { el.style.width = "280px"; });
@@ -724,9 +727,9 @@ try {
   assert.ok(await foot.evaluate((el) => {
     const sample = el.cloneNode(true);
     const reading = sample.querySelector(".gaugeReading");
-    // The plan shows just its percentage. Context still has a label.
-    if (!/^(\d+%|—)$/.test(reading.textContent)) return false;
-    reading.textContent = "100%";
+    // The plan shows what is left, "N% left". Context still has a label.
+    if (!/^(\d+% left|—)$/.test(reading.textContent)) return false;
+    reading.textContent = "100% left";
     const context = sample.querySelector(".context .gaugeReading");
     context.lastChild.textContent = "100%";
     el.after(sample);
@@ -734,7 +737,7 @@ try {
       context.getBoundingClientRect().right <= sample.getBoundingClientRect().right;
     sample.remove();
     return fits;
-  }), "the plan percentage and labelled context reading fit even at 280px");
+  }), "the plan's percent left and labelled context reading fit even at 280px");
   await foot.evaluate((el) => el.style.removeProperty("width"));
   await snap("footer-usage");
   for (const gauge of await gauges.all()) {
@@ -742,7 +745,7 @@ try {
     const alt = gauge.locator(".gaugeAlt");
     if (await alt.count()) await page.waitForFunction((el) => getComputedStyle(el).opacity === "1", await alt.elementHandle());
     await gauge.click();
-    await checkGrids(".usageMenu");
+    await checkBars(".usageMenu");
     assert.equal(await gauge.getAttribute("aria-expanded"), "true");
     await page.keyboard.press("Escape");
     await page.locator(".usageMenu").waitFor({ state: "detached" });
@@ -798,9 +801,10 @@ try {
   assert.equal(await foot.count(), 0);
   assert.doesNotMatch(await page.locator(".overview").innerText(), /Tools/);
   assert.match(await page.locator(".overview").innerText(), /Plan Usage/);
-  assert.ok(await page.locator(".overview .meter").evaluateAll((meters) =>
-    meters.length === 1 && meters.every((m) => m.children.length === 20 &&
-      [...m.children].every((i) => i.offsetWidth > 0 && i.offsetWidth === i.offsetHeight))));
+  // The context window is one solid bar, as the plans are, never a grid of cells.
+  assert.equal(await page.locator(".overview .meter").count(), 0);
+  assert.ok(await page.locator(".overview .usageRow .quotaBar").evaluateAll((bars) =>
+    bars.length === 1 && bars.every((b) => b.offsetWidth >= 48 && b.offsetHeight > 0 && b.querySelector("i"))));
   await snap("overview");
   await btn("Overview");
   await foot.waitFor();

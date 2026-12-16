@@ -68,7 +68,7 @@ mixes two: a flat card never takes a shadow, a glass sheet never takes an opaque
 | Floating panel | menus, tooltips, dialogs, the Settings sheet, the Overview drawer | 12 px `--r-card`, Settings 18 px | opaque `--pop` or `--bg` | 1 px `--line2` | `--pop-shadow` or `--shadow` |
 | Pill | the composer, the effort track, toggles, round sends | half its height | `--bg` (composer), `--s2` (track) | 1 px inset hairline | none |
 
-**Corners come from one ladder:** 2 px (washed actions, usage boxes), 4 px `--r-xs` (flat cards, glass sheets, the
+**Corners come from one ladder:** 2 px (washed actions, usage bars), 4 px `--r-xs` (flat cards, glass sheets, the
 tiles and buttons inside them), 5 px (inline code), 6 px `--r-sm` (rows inside a card), 8 px `--r-row` and `--r-ctl`
 (rows, plain buttons), 12 px `--r-card` (list groups, floating panels, artifact previews), 14 px `--r-win` and `--r-cz`
 (the window), 16 px (a new chat's composer), 18 px (the Settings sheet), 22 px (a thread's composer, a pill at one
@@ -214,7 +214,7 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | `--bg2` | `#f7f7f7` | `#0e0e0e` | the sidebar and recessed ground |
 | `--s1` | `#f3f3f3` | `#1f1f1f` | the first raised step: flat cards, inputs |
 | `--s2` | `#eaeaea` | `#262626` | the second step: hover on a card, pressed, nested |
-| `--s3` | `#dfdfdf` | `#303030` | the third step: strongest fill, empty usage boxes |
+| `--s3` | `#dfdfdf` | `#303030` | the third step: strongest fill, the track of a usage bar |
 | `--card18` | `#f9f9f9` | `#1a1a1a` | list groups |
 | `--pop` | `#ffffff` | `#141414` | menus, popovers and, at 52%, glass sheets |
 | `--line` | `rgba(0, 0, 0, 0.07)` | `rgba(255, 255, 255, 0.07)` | hairlines |

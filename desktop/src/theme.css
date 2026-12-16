@@ -1406,7 +1406,7 @@ footer .footMeters {
 footer .footMeters:last-child {
   margin-right: var(--cz-in);
 }
-.quotaBar.context,
+.quotaBar.contextBar,
 .footMeters.context {
   --quota: var(--mark-azure);
 }

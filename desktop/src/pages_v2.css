@@ -275,7 +275,7 @@ header .chTile {
   margin: 0;
   min-width: 0;
 }
-/* The past 24 hours: one bar, a solid segment per model. */
+/* The past 24 hours: one bar, a solid segment per model, each growing by its tokens into the room the gaps leave. */
 .dayShare {
   display: flex;
   gap: 2px;
@@ -286,7 +286,8 @@ header .chTile {
   background: var(--s2);
 }
 .dayShare i {
-  flex: none;
+  flex-basis: 0;
+  min-width: 0;
   height: 100%;
 }
 .totals {

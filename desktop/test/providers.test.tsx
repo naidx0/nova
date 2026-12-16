@@ -321,6 +321,8 @@ test("a provider's detail gives every action the same squarish button, and Remov
   const src = text("src/pages.tsx");
   const panel = src.slice(src.indexOf("function ProviderDetail("), src.indexOf("export function CliUpdateRows("));
   assert.equal(panel.match(/className="sq row solid danger"/g)?.length, 2, "an account's and the provider's Remove");
+  // The provider's confirmation shows only while it has accounts, so it never asks to remove "0 accounts".
+  assert.match(panel, /\{removing === \x22\*\x22 && !!accounts\.length \? \(/);
   assert.match(panel, /className="sq row solid" disabled=\{!!busy \|\| !draft\.trim\(\)\}>\s*Save/);
   assert.doesNotMatch(panel, /className="(?:pill|sq solid)"/);
   // The family: a compact washed square, an icon alone a 32 px square, danger red at rest and on hover.
