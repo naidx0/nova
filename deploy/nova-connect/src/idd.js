@@ -110,9 +110,10 @@ const schemaReady = new WeakMap();
 
 // The registry over one D1 database. Every entry point takes the session token, never a person id.
 class Registry {
-  constructor(db, now) {
+  constructor(db, now, openSignup = false) {
     this.db = db;
     this.now = now;
+    this.openSignup = openSignup;
   }
 
   q(sql, ...args) {
@@ -196,14 +197,21 @@ class Registry {
     return this.openSession(await this.personFor(email), a, purpose);
   }
 
+  // The first person to sign in owns this Worker: a new person is made only while there is none, unless OPEN_SIGNUP
+  // is "1". The check is inside the insert, so two first sign-ins at once still make one owner.
   async personFor(email) {
     await this.q(
-      "INSERT INTO persons (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING",
+      `INSERT INTO persons (id, email, created_at) SELECT ?1, ?2, ?3
+       WHERE ?4 = 1 OR NOT EXISTS (SELECT 1 FROM persons)
+       ON CONFLICT (email) DO NOTHING`,
       `p-${randomHex(32).slice(0, 16)}`,
       email,
       this.now(),
+      this.openSignup ? 1 : 0,
     ).run();
-    return this.q("SELECT id, email, created_at FROM persons WHERE email = ?", email).first();
+    const person = await this.q("SELECT id, email, created_at FROM persons WHERE email = ?", email).first();
+    if (!person) throw no("This Nova Connect belongs to someone else", 403);
+    return person;
   }
 
   // Google proved `c.sub` (and an email). A subject already linked keeps its person. Otherwise the email joins its
@@ -657,7 +665,7 @@ export async function handle(req, env, io = defaultIo) {
     const call = `${req.method} ${url.pathname}${url.search}`;
     const raw = req.method === "GET" || req.method === "HEAD" ? "" : await readBody(req);
     await ensureSchema(env.DB);
-    const reg = new Registry(env.DB, io.now);
+    const reg = new Registry(env.DB, io.now, env.OPEN_SIGNUP === "1");
     const out = await route(call, raw, bearer(req), req.headers.get("cf-connecting-ip") ?? "unknown", reg, env, io);
     return reply(out === undefined ? 204 : 200, out);
   } catch (e) {

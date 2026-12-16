@@ -1,7 +1,8 @@
 # Nova Connect: the account registry and the relay in one Worker, on the free plan.
-# Variables (dashboard, or `npx wrangler secret put NAME`); neither is a secret, both are optional:
+# Variables (dashboard, or `npx wrangler secret put NAME`); none is a secret, all are optional:
 #   GITHUB_CLIENT_ID  a GitHub OAuth app's client id, with Device Flow enabled: turns on GitHub sign-in
 #   GOOGLE_CLIENT_ID  a Google OAuth client id: turns on Google sign-in
+#   OPEN_SIGNUP       "1" lets more than one person sign in; otherwise the first person to sign in owns the Worker
 name = "nova-connect"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
@@ -20,3 +21,9 @@ new_sqlite_classes = ["RelayRoom"]
 binding = "DB"
 database_name = "nova-connect"
 migrations_dir = "migrations"
+
+# GitHub sign-in on deploy, with no setup: uncomment and give the client id of the read-only Nova Connect GitHub App.
+# Left out, GitHub sign-in stays off until GITHUB_CLIENT_ID is set in the dashboard. Vars set here replace the
+# dashboard's on every deploy.
+# [vars]
+# GITHUB_CLIENT_ID = ""
