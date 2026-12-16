@@ -50,13 +50,13 @@ test("a reachable computer shows its path, round trip and agent CLIs", () => {
 test("an unreachable computer says why and what to do, and never shows a latency", () => {
   const html = renderToStaticMarkup(<diag.PingReport report={{
     ...reachable, reachable: false, transport: "mailbox", rtt_ms: null, providers: [],
-    problem: "Studio is offline.", hint: "Open Nova on Studio and check it is connected to the internet.",
+    problem: "Studio is offline.", hint: "Open the app on Studio and check it is connected to the internet.",
   }} />);
   assert.match(html, /Unreachable/);
   assert.match(html, /No live link/);
   assert.match(html, /class="machineState red"/);
   assert.match(html, /<p><span class="red">Studio is offline\.<\/span><\/p>/);
-  assert.match(html, /Open Nova on Studio/);
+  assert.match(html, /Open the app on Studio/);
   assert.doesNotMatch(html, / ms</);
 });
 
