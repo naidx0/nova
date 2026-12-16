@@ -206,8 +206,8 @@ impl FetchTimer {
 
 /// True only for the git invocations the app runs on its own: the timer's fetch (optionally naming one remote), the
 /// status reads, and reading the origin remote's address for the status frame (`remote get-url origin`, which the app
-/// passes through [`sanitize_remote`] at once). Everything that can change a branch, the working tree or a remote is
-/// false.
+/// passes through [`sanitize_remote`] at once), and the Git author label for a shared coding thread
+/// (`config --get user.name`). Everything that can change a branch, the working tree or a remote is false.
 pub fn is_read_only_git(args: &[&str]) -> bool {
     let remote_ok = |r: &str| {
         !r.is_empty()

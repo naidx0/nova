@@ -282,7 +282,7 @@ pub struct V2PermissionModes {
 }
 
 /// `mode` is one `agent` offers, or the error that says it is not.
-fn offered_mode(agent: &str, mode: &str) -> R<()> {
+pub(crate) fn offered_mode(agent: &str, mode: &str) -> R<()> {
     match seq_providers::modes::provider_modes(agent) {
         Some(m) if m.has(mode) => Ok(()),
         _ => Err(format!("{agent} has no permission mode called {mode}.")),

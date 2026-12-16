@@ -19,3 +19,26 @@ test("a coding session shows who is typing and where the turn runs", () => {
     presence: { b: "typing" }, execution: { machine: "Studio", folder: "sample", provider: "codex", billing: "Aster", git: "Oak", connectors: ["Issues"] } }} />);
   for (const word of ["Birch is typing", "Studio", "sample", "codex", "Aster", "Oak", "Issues"]) assert.ok(html.includes(word));
 });
+
+test("a viewer sees the folder without private machine, Git or connector fields", () => {
+  const html = renderToStaticMarkup(<Execution session={{ host: "Aster", me: "a", members: [],
+    presence: {}, execution: { folder: "sample", provider: "codex", billing: "Aster" } }} />);
+  assert.ok(html.includes("sample"));
+  assert.ok(!html.includes("Git"));
+});
+
+test("the invitation waits for Create link and uses a dimmed backdrop", () => {
+  const invite = readFileSync(new URL("../src/room_invite.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  assert.doesNotMatch(invite, /if \(coding[^}]*run\(submit\)/);
+  assert.match(invite, /className="mask roomMask"/);
+  assert.match(css, /\.roomMask\s*\{[^}]*var\(--bg2\)/);
+});
+
+test("guest retry keeps its id and the host can cancel a waiting prompt", () => {
+  const src = readFileSync(new URL("../src/session.tsx", import.meta.url), "utf8");
+  assert.ok(src.includes("client_id"));
+  assert.ok(src.includes('rpc("session.cancel"'));
+  assert.ok(src.includes("m.host"));
+  assert.ok(src.includes("receipts"));
+});

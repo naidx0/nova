@@ -376,9 +376,9 @@ fn spawn_pump_with(
                     clock.wait(&wake, observed, None);
                     continue;
                 };
-                for (chat, key, request) in requests {
+                for (chat, key, request, deadline) in requests {
                     if let Some(api) = live.api() {
-                        super::session::receive(&api, &peers, &chat, key, &request);
+                        super::session::receive(&api, &peers, &chat, key, &request, deadline);
                     }
                 }
                 if let Some((net_gen, network_wake)) = fresh_wake {
@@ -2018,6 +2018,9 @@ pub fn room_state(app: &Api) -> R<Value> {
     let Some(p) = app.live.get().and_then(|l| l.peers.get()) else {
         return Ok(state);
     };
+    if !p.running() {
+        return Ok(state);
+    }
     p.with_quiet(|m| {
         if m.consented() {
             state["notice"] = Value::Null;

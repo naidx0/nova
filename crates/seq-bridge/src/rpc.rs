@@ -141,7 +141,12 @@ pub fn dispatch(
     };
     Ok(match method {
         "session.share" => rooms::share_session(api, room_peers(true)?, id()?)?,
-        m if m.starts_with("session.") => seq_shell::peers::session::dispatch(api, id()?, m, p)?,
+        "session.snapshot" | "session.presence" | "session.send" | "session.cancel" => {
+            seq_shell::peers::session::dispatch(api, id()?, method, p)?
+        }
+        "session.stop" | "session.answer" | "session.member.set_access" | "session.unshare" => {
+            seq_shell::peers::session::dispatch(api, id()?, method, p)?
+        }
         "room.state" => rooms::room_state(api)?,
         "room.invite.create" => rooms::create_room_link(api, room_peers(true)?, id()?)?,
         "chat_invite_person" if p.get("member").is_none() => {
@@ -279,13 +284,7 @@ pub fn dispatch(
         "send" => {
             let req: seq_shell::v2_bridge::V2PromptRequest = from_value(p).map_err(e)?;
             if let Some(tid) = thread_of(&req) {
-                if seq_shell::peers::session::binding(api, tid)?.is_some() {
-                    seq_shell::peers::session::dispatch(
-                        api,
-                        tid,
-                        "session.send",
-                        json!({"text":req.text,"model":req.model,"effort":req.effort,"provider":req.provider}),
-                    )?;
+                if seq_shell::peers::session::send_if_shared(api, tid, &req)? {
                     return Ok(json!(tid.to_string()));
                 }
             }

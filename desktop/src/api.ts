@@ -627,7 +627,8 @@ export interface DesktopRpc {
   "session.share": [{ thread: string; consent: boolean }, RoomLink];
   "session.snapshot": [{ thread: string }, Data];
   "session.presence": [{ thread: string; state: string }, Data];
-  "session.send": [{ thread: string; text: string }, boolean];
+  "session.send": [{ thread: string; text: string; client_id: string }, boolean];
+  "session.cancel": [{ thread: string; id: string }, boolean];
   "session.stop": [{ thread: string; run_id: string }, boolean];
   "session.answer": [{ thread: string; run_id: string; approval_id: string; decision: "allow" | "deny" }, boolean];
   "session.member.set_access": [{ thread: string; member: string; access: string }, boolean];

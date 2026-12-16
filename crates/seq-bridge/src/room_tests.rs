@@ -368,6 +368,10 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
     let guest = state(&b)["rooms"][0]["thread"].clone();
     let snapshot = || call(&b, "session.snapshot", json!({"thread":guest})).unwrap();
     let first = snapshot();
+    for field in ["machine", "git", "connectors"] {
+        assert!(first["execution"].get(field).is_none(), "{field}");
+    }
+    assert_eq!(first["messages"][0]["host"], true);
     assert_eq!(first["messages"][1]["body"], "First part");
     assert!(first["run_id"].is_string());
     assert!(first["approvals"][0]["id"].is_string());
@@ -416,6 +420,44 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
     assert!(answer("allow").is_err());
     assert!(halt().is_err());
     change("control");
+    assert!(snapshot()["execution"]["machine"].is_string());
+    let queued = || {
+        call(
+            &a,
+            "session.presence",
+            json!({"thread":thread,"state":"viewing"}),
+        )
+        .unwrap()["queue"]
+            .clone()
+    };
+    let retry = || {
+        call(
+            &b,
+            "session.send",
+            json!({"thread":guest,"text":"Cancel this", "client_id":"retry-one"}),
+        )
+        .unwrap()
+    };
+    retry();
+    retry();
+    let pending = queued();
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert_eq!(pending[0]["text"], "Cancel this");
+    assert_eq!(pending[0]["author"], "Birch");
+    assert!(call(
+        &b,
+        "session.cancel",
+        json!({"thread":guest,"id":pending[0]["id"]})
+    )
+    .is_err());
+    call(
+        &a,
+        "session.cancel",
+        json!({"thread":thread,"id":pending[0]["id"]}),
+    )
+    .unwrap();
+    assert_eq!(snapshot()["receipts"]["retry-one"], "cancelled");
+    assert!(queued().as_array().unwrap().is_empty());
     assert!(answer("always").is_err());
     std::thread::scope(|scope| {
         let left = scope.spawn(|| answer("allow"));
@@ -467,7 +509,7 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
         call(
             &a,
             "send",
-            json!({"thread_id":thread,"text":"Review labels","model":"","effort":""}),
+            json!({"thread_id":thread,"text":"Review labels","model":"","effort":"","permission_mode":"read-only","project":root.path()}),
         )
         .unwrap();
         guest_send.join().unwrap().unwrap();
@@ -477,6 +519,16 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
         let s = snapshot();
         s["messages"].as_array().unwrap().len() >= 8 && s["run_id"].is_null()
     });
+    assert_eq!(
+        a.api
+            .store
+            .lock()
+            .unwrap()
+            .thread_permission_mode(tid)
+            .unwrap()
+            .1,
+        "read-only"
+    );
     let final_view = snapshot();
     for prompt in ["Review spacing", "Review labels"] {
         assert_eq!(
@@ -565,7 +617,24 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
         .unwrap()
         .iter()
         .any(|row| row["author"] == "Birch" && row["body"] == "Review spacing"));
+    a.api
+        .store
+        .lock()
+        .unwrap()
+        .set_status(tid, "queued")
+        .unwrap();
+    call(
+        &b,
+        "session.send",
+        json!({"thread":guest,"text":"Wait in line","client_id":"paused"}),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(240));
+    assert_eq!(queued()[0]["text"], "Wait in line");
+    assert!(snapshot()["run_id"].is_null());
     change("view");
+    assert_eq!(snapshot()["receipts"]["paused"], "cancelled");
+    a.api.store.lock().unwrap().set_status(tid, "done").unwrap();
     assert!(control("session.send").is_err());
     call(&a, "session.unshare", json!({"thread":thread})).unwrap();
     assert!(control("session.send").is_err());
@@ -581,5 +650,39 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
         "chat"
     );
     stop(b);
+    stop(a);
+}
+
+#[test]
+fn coding_session_host_can_send_and_unshare_when_peers_are_gone() {
+    let root = tempfile::tempdir().unwrap();
+    let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    let tid = a
+        .api
+        .store
+        .lock()
+        .unwrap()
+        .create_thread_as(
+            "Review",
+            "codex",
+            None,
+            "chat",
+            Some(root.path().to_str().unwrap()),
+        )
+        .unwrap();
+    let thread = tid.to_string();
+    call(&a, "session.share", json!({"thread":thread,"consent":true})).unwrap();
+    a.api.live.get().unwrap().peers.get().unwrap().shutdown();
+    call(
+        &a,
+        "send",
+        json!({"thread_id":thread,"text":"Review","model":"","effort":""}),
+    )
+    .unwrap();
+    call(&a, "session.unshare", json!({"thread":thread})).unwrap();
+    assert_eq!(
+        a.api.store.lock().unwrap().shared_session_for(tid).unwrap(),
+        None
+    );
     stop(a);
 }

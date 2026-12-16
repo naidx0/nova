@@ -44,13 +44,6 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
   useEffect(() => {
     if (waiting && room) open(room.thread);
   }, [waiting, room?.thread]);
-  const created = useRef(false);
-  useEffect(() => {
-    if (coding && !initial && !created.current && state.data?.notice === null && !shared) {
-      created.current = true;
-      void run(submit);
-    }
-  }, [state.data]);
   async function run(fn: () => Promise<void>) {
     if (busy) return;
     work(true);
@@ -89,7 +82,7 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
   const verb = joining ? "Preview" : "Create link";
   const label = state.data?.notice ? "Agree and " + verb.toLowerCase() : verb;
   return (
-    <div className="mask" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
+    <div className="mask roomMask" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
       <form className="dialog enter" role="dialog" aria-modal="true" aria-label={action}
         onSubmit={e => { e.preventDefault(); void run(submit); }}>
         <div className="line mb-4">
@@ -121,7 +114,7 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
         ) : (
           <label>Invitation link or code
             <input autoFocus required value={code} maxLength={256} disabled={busy}
-              placeholder="sequence://join/…" onChange={e => setCode(e.target.value)} />
+              placeholder="sequence://join/â€¦" onChange={e => setCode(e.target.value)} />
           </label>
         ) : link ? (
           <>
@@ -151,7 +144,7 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
         {!link && (!choosing || channel) && <div className="dialogFoot">
           {offer && !waiting && <button type="button" className="sq" disabled={busy} onClick={() => preview(undefined)}>Back</button>}
           <button className="sq solid" disabled={!state.data || busy || (joining ? !code.trim() || (waiting && !room) : shared?.role === "member" || (choosing && !channel))}>
-            {busy ? "Connecting…" : room ? "Open room" : waiting ? "Waiting for approval" : offer ? "Request to join" :
+            {busy ? "Connectingâ€¦" : room ? "Open room" : waiting ? "Waiting for approval" : offer ? "Request to join" :
               label}
           </button>
         </div>}

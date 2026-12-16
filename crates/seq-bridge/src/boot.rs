@@ -273,6 +273,7 @@ pub(crate) fn boot_with_seqd(
     sequence_core::providers::set_data_dir(&paths.data);
     let trace_db_path = paths.store.join("sequence.db");
     let db = Store::open(&trace_db_path).map_err(|x| e(&x))?;
+    db.clear_session_prompts().map_err(|x| e(&x))?;
     // Still-open S6: the programs the person pointed providers at, before anything detects a CLI.
     seq_shell::commands::load_program_paths(&db);
     // #1051 rule 7: rows the interim build saved turn read only, once, before anything can launch a connector. Fail

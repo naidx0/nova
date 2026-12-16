@@ -6,12 +6,12 @@ export function Execution({ session: s }: { session: Data }) {
   const x = s.execution;
   return <div className="measure py-2 text-sm">
     <div className="flex items-center flex-wrap gap-x-4 gap-y-1">
-      <b className="flex items-center gap-1"><Monitor />{x.machine}</b>
+      {x.machine && <b className="flex items-center gap-1"><Monitor />{x.machine}</b>}
       <span className="flex items-center gap-1"><Repo />{x.folder}</span>
       <span className="capitalize">{x.provider}</span>
       <span className="muted">Billed to {x.billing}</span>
-      <span className="muted flex items-center gap-1"><GitBranch />Git {x.git}</span>
-      <span>{x.connectors.join(", ")}</span>
+      {x.git && <span className="muted flex items-center gap-1"><GitBranch />Git {x.git}</span>}
+      <span>{x.connectors?.join(", ")}</span>
     </div>
     <div className="muted mt-1" aria-live="polite">{s.members.filter((m: Data) => m.key !== s.me && s.presence[m.key]).map((m: Data) =>
       <span className="mr-3" key={m.key}>{m.name} is {s.presence[m.key] === "typing" ? "typing…" : "viewing"}</span>)}</div>
@@ -44,6 +44,14 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
   const [error, fail] = useState("");
   const [busy, work] = useState(false);
   const writing = useRef(false);
+  const retry = useRef("");
+  const pendingKey = "session-pending-" + thread;
+  const pending = useRef<string[]>(JSON.parse(sessionStorage.getItem(pendingKey) || "[]"));
+  const [notice, tell] = useState("");
+  function remember(ids: string[]) {
+    pending.current = ids;
+    sessionStorage.setItem(pendingKey, JSON.stringify(ids));
+  }
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
@@ -59,7 +67,17 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
     async function read() {
       try {
         const next = await rpc("session.presence", { thread, state: writing.current ? "typing" : "viewing" });
-        if (live) show(next);
+        if (live) {
+          show(next);
+          if (guest && pending.current.length) {
+            const waiting = pending.current.filter(id => {
+              const state = next.receipts[id];
+              if (!state || state === "cancelled") tell("A queued prompt was cancelled or the host restarted. Check the thread before sending it again.");
+              return state === "queued";
+            });
+            if (waiting.length !== pending.current.length) remember(waiting);
+          }
+        }
       } catch {
         if (live) show(undefined);
       }
@@ -72,24 +90,38 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
       void rpc("session.presence", { thread, state: "away" }).catch(() => {});
     };
   }, [thread, guest]);
-  async function act(op: Promise<boolean>, sent = false) {
+  async function act(op: Promise<boolean>, sent = "") {
     work(true);
     fail("");
-    try { await op; if (sent) type(""); }
+    try {
+      await op;
+      if (sent) {
+        remember([...pending.current, sent]);
+        retry.current = "";
+        type("");
+      }
+    }
     catch (e) { fail(reason(e)); }
     finally { work(false); }
   }
-  if (!s) return <p className="measure muted">Connecting to the shared thread…</p>;
+  if (!s) return <p className="measure muted">{guest && pending.current.length
+    ? "Disconnected. A queued prompt may have been dropped. Check the thread when the host reconnects."
+    : "Connecting to the shared thread…"}</p>;
   const control = s.access === "control";
   return <>
     <Execution session={s} />
+    {!guest && s.queue.map((item: Data) => <div className="measure line" key={item.id}>
+      <span className="grow truncate" title={item.text}>Queued by {item.author} / {item.text}</span>
+      <button className="sq" disabled={busy} onClick={() => act(rpc("session.cancel", { thread, id: item.id }))}>Cancel</button>
+    </div>)}
+    {!guest && error && <p role="alert">{error}</p>}
     {guest && <>
       <div className="grow overflow-auto" ref={scroll} onScroll={({ currentTarget: el }) => {
         follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64;
       }}>
         <div className="measure">
           {s.messages.map((m: Data) => <section key={m.id} className="py-3">
-            <b>{m.author}</b><p className="whitespace-pre-wrap break-words">{m.body}</p>
+            <b>{m.author}</b>{m.host && <small className="muted ml-2">Host</small>}<p className="whitespace-pre-wrap break-words">{m.body}</p>
           </section>)}
           {s.run_id && <small className="muted">Working…</small>}
         </div>
@@ -99,10 +131,18 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
           {control && (["deny", "allow"] as const).map(decision => <button className="sq" disabled={busy} key={decision}
             onClick={() => act(rpc("session.answer", { thread, decision, run_id: s.run_id, approval_id: q.id }))}>
             {decision === "deny" ? "Deny" : "Allow once"}</button>)}</div>)}
+        {notice && <p role="status">{notice}</p>}
+        {pending.current.length > 0 && <p className="muted">Queued for the next turn</p>}
         {error && <p role="alert">{error}</p>}
         {s.access === "view" ? <p className="muted">View only. {s.host} can give you access to the agent.</p> :
-          <form className="composer" onSubmit={e => { e.preventDefault(); if (!busy && text.trim()) void act(rpc("session.send", { thread, text }), true); }}>
-            <textarea className="w-full" value={text} disabled={busy} onChange={e => type(e.target.value)}
+          <form className="composer" onSubmit={e => {
+            e.preventDefault();
+            if (busy || !text.trim()) return;
+            const client_id = retry.current ||= crypto.randomUUID();
+            tell("");
+            void act(rpc("session.send", { thread, text, client_id }), client_id);
+          }}>
+            <textarea className="w-full" value={text} disabled={busy} onChange={e => { retry.current = ""; type(e.target.value); }}
               onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
               placeholder={"Ask " + s.execution.provider + " on " + s.execution.machine} />
             <div className="dialogFoot">

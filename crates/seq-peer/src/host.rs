@@ -88,6 +88,8 @@ pub const AHEAD_MS: i64 = 5 * 60 * 1000;
 /// ended whenever nobody was online, so a member back a second later kept half the run (iroh_e2e, a 1 s redial).
 pub const RUN_KEEP_MS: i64 = 2 * 60 * 1000;
 
+pub const SESSION_TIMEOUT_MS: u64 = 4000;
+
 /// Whether `at` is dated more than [`AHEAD_MS`] past `clock`.
 pub(crate) fn ahead(at: i64, clock: i64) -> bool {
     at > clock.saturating_add(AHEAD_MS)
@@ -96,6 +98,7 @@ pub(crate) fn ahead(at: i64, clock: i64) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostEvent {
     SessionRequest {
+        deadline: i64,
         key: KeyId,
         request: String,
     },
@@ -3169,10 +3172,11 @@ impl HostSession {
         match &o.payload.frame {
             Frame::SessionRequest { request }
                 if request.len() <= 32768
-                    && sent_at.abs_diff(now) < 30000
+                    && sent_at.abs_diff(now) < SESSION_TIMEOUT_MS
                     && self.fresh(key, "session", sent_at, now) =>
             {
                 self.events.push(HostEvent::SessionRequest {
+                    deadline: sent_at.saturating_add(SESSION_TIMEOUT_MS as i64),
                     key,
                     request: request.clone(),
                 });
@@ -5624,6 +5628,19 @@ mod read_tests {
             },
             6000,
         );
+        let late = member_frame(
+            &member,
+            &host,
+            Frame::SessionRequest {
+                request: "late".into(),
+            },
+            5500,
+        );
+        host.handle(k, &late, &mut crate::prompt::NoSink, 9500);
+        assert!(!host
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, HostEvent::SessionRequest { .. })));
         for _ in 0..2 {
             host.handle(k, &bytes, &mut crate::prompt::NoSink, 6000);
         }
