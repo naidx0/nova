@@ -426,6 +426,7 @@ function Browser({
       (window.nova.preview as (spec: unknown) => Promise<void>)({
         html,
         url,
+        thread: scope?.thread,
         dark,
         teachView,
         viewport: html == null ? width.current : "desktop",
@@ -451,7 +452,7 @@ function Browser({
       window.removeEventListener("resize", sync);
       window.nova.preview(null);
     };
-  }, [html, url, hidden, trail.load]);
+  }, [html, url, hidden, trail.load, scope?.thread]);
   // A new width moves the page without loading it again.
   useEffect(() => resync.current?.(), [viewport]);
   // The address follows the page only while this tab shows it; the console counts are this page's whether or not.

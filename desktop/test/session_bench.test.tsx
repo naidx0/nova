@@ -33,6 +33,7 @@ g.nova = {
 const { via } = await import("../src/api");
 const { Offline, SharedPreview } = await import("../src/workbench");
 const { watchPreview, watchTerminal } = await import("../src/session_bench");
+const { Manage } = await import("../src/session");
 const source = (rel: string) => readFileSync(new URL("../" + rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const local = ["files", "changes", "read", "terminal.open", "terminal.write", "preview.run", "preview.detect"];
@@ -124,4 +125,20 @@ test("with the host gone a guest sees a calm offline state and nothing of this c
   const bench = source("src/workbench.tsx");
   assert.ok(bench.includes("{error ? <Offline error={error} /> : !data ? <small>Reading files…</small>"));
   assert.ok(bench.includes("{error ? <Offline error={error} /> : !rows.length && <p>No changes</p>}"));
+});
+
+test("the host sees what guests can read and shares the terminal and preview only by choice", () => {
+  const html = renderToStaticMarkup(<Manage thread="7" close={() => {}} revision={0} />);
+  assert.match(html, /Guests can browse this thread&#x27;s files and uncommitted changes, read only/);
+  for (const words of ["Let guests watch this thread&#x27;s terminal output", "Let guests see this thread&#x27;s preview"])
+    assert.match(html, new RegExp('<input type="checkbox" disabled=""/>' + words));
+  assert.doesNotMatch(html, /checked=""/);
+  assert.ok(source("src/session.tsx").includes('rpc("session.workspace.set", { thread, [what]: e.target.checked })'));
+});
+
+test("the host's preview names the thread its Browser tab shows, so a guest sees only its own thread's page", () => {
+  assert.ok(source("src/workbench.tsx").includes("thread: scope?.thread,"));
+  const host = source("main.cjs");
+  assert.ok(host.includes("thread: url ? paneThread : null,"));
+  assert.ok(host.includes("paneThread = html == null && spec.thread ? String(spec.thread) : null;"));
 });

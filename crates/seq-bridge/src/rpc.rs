@@ -122,12 +122,20 @@ pub fn dispatch(
         "session.snapshot" | "session.presence" | "session.send" | "session.cancel" => {
             seq_shell::peers::session::dispatch(api, id()?, method, p)?
         }
-        "session.stop"
-        | "session.answer"
-        | "session.member.set_access"
-        | "session.member.remove"
-        | "session.unshare" => seq_shell::peers::session::dispatch(api, id()?, method, p)?,
-        m if seq_shell::peers::session_bench::is_bench(m) => {
+        "session.stop" | "session.answer" | "session.unshare" => {
+            seq_shell::peers::session::dispatch(api, id()?, method, p)?
+        }
+        "session.member.set_access" | "session.member.remove" | "session.workspace.set" => {
+            seq_shell::peers::session::dispatch(api, id()?, method, p)?
+        }
+        // A guest's read-only view of the host's workspace (`peers::session_bench::METHODS`).
+        "session.files.list" | "session.files.read" | "session.changes" => {
+            seq_shell::peers::session::dispatch(api, id()?, method, p)?
+        }
+        "session.terminal.open" | "session.terminal.read" | "session.terminal.close" => {
+            seq_shell::peers::session::dispatch(api, id()?, method, p)?
+        }
+        "session.preview.open" | "session.preview.read" | "session.preview.close" => {
             seq_shell::peers::session::dispatch(api, id()?, method, p)?
         }
         "room.state" => rooms::room_state(api)?,

@@ -642,6 +642,7 @@ export interface DesktopRpc {
   "session.answer": [{ thread: string; run_id: string; approval_id: string; decision: "allow" | "deny" }, boolean];
   "session.member.set_access": [{ thread: string; member: string; access: string }, boolean];
   "session.member.remove": [{ thread: string; member: string }, boolean];
+  "session.workspace.set": [{ thread: string; preview?: boolean; terminal?: boolean }, { preview: boolean; terminal: boolean }];
   "session.files.list": [{ thread: string }, string[]];
   "session.files.read": [{ thread: string; name: string }, { before: string; after: string; read_only: true }];
   "session.changes": [{ thread: string }, Change[]];
@@ -786,7 +787,7 @@ export interface DesktopRpc {
   ];
   "preview.run": [ProjectScope, { script: string | null; url: string | null }];
   "preview.stop": [NoArgs, null];
-  "preview.state": [{ gen: number; url: string | null; viewport?: string; opened?: boolean }, null];
+  "preview.state": [{ gen: number; url: string | null; viewport?: string; opened?: boolean; thread?: string | null }, null];
   "preview.share": [{ on: boolean }, PreviewLink];
   "preview.inspect": [{ what: "state" | "console" | "screenshot" | "dom" }, Data];
   "preview.answer": [{ id: number; gen: number; result?: Data; error?: string }, null];

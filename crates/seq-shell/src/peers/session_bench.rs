@@ -48,6 +48,7 @@ pub const HOST_OFFLINE: &str = "Host offline";
 const CLOSED: &str = "This shared thread is unavailable.";
 const DENIED: &str = "The host has not granted this access.";
 const NO_TERMINAL: &str = "The host has no terminal open in this thread.";
+const TERMINAL_UNSHARED: &str = "The host is not sharing its terminal.";
 const VIEW_CLOSED: &str = "This view closed.";
 const NO_PREVIEW: &str = "The host is not sharing a preview.";
 const OTHER_PAGE: &str = "Only the preview the host shares opens here.";
@@ -66,6 +67,65 @@ const SHOT_MAX: usize = 640 * 1024;
 const TAIL_MAX: usize = 64 * 1024;
 /// Requests one member may have running on the host at once.
 const BUSY_MAX: usize = 4;
+/// An unfinished terminal line waits for its end, so a secret printed in two pieces is redacted whole; it goes out
+/// once the terminal is quiet this long, or once it is longer than [`LINE_HOLD`].
+const IDLE: Duration = Duration::from_secs(1);
+const LINE_HOLD: usize = 4096;
+
+/// What the host shares with a session's guests beyond its files and changes: off until the host turns each on.
+#[derive(Default, Clone, Copy)]
+pub(super) struct Shares {
+    pub(super) preview: bool,
+    pub(super) terminal: bool,
+}
+
+impl Shares {
+    pub(super) fn json(self) -> Value {
+        json!({"preview": self.preview, "terminal": self.terminal})
+    }
+}
+
+/// The host turns sharing its terminal or its preview with `chat`'s guests on or off (`p.terminal`, `p.preview`).
+/// Off closes every guest's view of it at once.
+pub(super) fn set_shares(m: &mut Machine, chat: &str, p: &Value) -> Shares {
+    let shares = m.sessions.shares.entry(chat.into()).or_default();
+    if let Some(on) = p["preview"].as_bool() {
+        shares.preview = on;
+    }
+    if let Some(on) = p["terminal"].as_bool() {
+        shares.terminal = on;
+    }
+    let now = *shares;
+    for v in m
+        .sessions
+        .views
+        .get_mut(chat)
+        .into_iter()
+        .flat_map(|v| v.values_mut())
+    {
+        if !now.preview {
+            v.preview = None;
+        }
+        if !now.terminal {
+            v.terminal = None;
+        }
+    }
+    now
+}
+
+fn shares(m: &Machine, chat: &str) -> Shares {
+    m.sessions.shares.get(chat).copied().unwrap_or_default()
+}
+
+/// One request of a member is done: a member with none left holds no entry.
+fn release(busy: &mut HashMap<(String, KeyId), usize>, slot: &(String, KeyId)) {
+    if let Some(n) = busy.get_mut(slot) {
+        *n = n.saturating_sub(1);
+        if *n == 0 {
+            busy.remove(slot);
+        }
+    }
+}
 
 /// One member's open views of the host's workspace: a terminal (its handle and the terminal it shows) and a preview.
 #[derive(Default)]
@@ -81,6 +141,7 @@ struct Tail {
     start: u64,
     text: String,
     open: bool,
+    at: std::time::Instant,
 }
 
 static TAILS: Mutex<Vec<Tail>> = Mutex::new(Vec::new());
@@ -106,6 +167,7 @@ pub fn terminal_opened(thread: i64, id: &str) {
         start: 0,
         text: String::new(),
         open: true,
+        at: std::time::Instant::now(),
     });
 }
 
@@ -116,6 +178,7 @@ pub fn terminal_output(id: &str, data: &str) {
         return;
     };
     tail.text.push_str(data);
+    tail.at = std::time::Instant::now();
     if tail.text.len() > TAIL_MAX {
         let mut cut = tail.text.len() - TAIL_MAX;
         while !tail.text.is_char_boundary(cut) {
@@ -140,7 +203,8 @@ fn terminal_of(tid: i64) -> Option<String> {
     (mine().find(|x| x.open).or_else(|| mine().next())).map(|x| x.id.clone())
 }
 
-/// Terminal `id`'s output after byte `cursor`: all it keeps when the cursor is gone from it (`reset`).
+/// Terminal `id`'s output after byte `cursor`, whole lines only while the terminal is busy ([`IDLE`]): all it keeps
+/// when the cursor is gone from it (`reset`).
 fn terminal_since(id: &str, cursor: Option<u64>) -> R<Value> {
     let t = tails();
     let tail = t.iter().find(|x| x.id == id).ok_or(VIEW_CLOSED)?;
@@ -149,9 +213,15 @@ fn terminal_since(id: &str, cursor: Option<u64>) -> R<Value> {
         .filter(|c| *c >= tail.start && *c <= end)
         .and_then(|c| usize::try_from(c - tail.start).ok())
         .filter(|i| tail.text.is_char_boundary(*i));
-    let data = &tail.text[from.unwrap_or(0)..];
+    let rest = &tail.text[from.unwrap_or(0)..];
+    let upto = if !tail.open || tail.at.elapsed() >= IDLE || rest.len() > LINE_HOLD {
+        rest.len()
+    } else {
+        rest.rfind(['\n', '\r']).map_or(0, |i| i + 1)
+    };
+    let cursor = end - (rest.len() - upto) as u64;
     Ok(
-        json!({"data": redact_secrets(data), "cursor": end, "open": tail.open, "reset": from.is_none()}),
+        json!({"data": redact_secrets(&rest[..upto]), "cursor": cursor, "open": tail.open, "reset": from.is_none()}),
     )
 }
 
@@ -212,6 +282,9 @@ pub fn serve(
         )?,
         "session.changes" => changes(&folder, &own)?,
         "session.terminal.open" => {
+            if !peers.with_quiet(|m| Ok(shares(m, chat).terminal))? {
+                return Err(TERMINAL_UNSHARED.into());
+            }
             let id = terminal_of(tid).ok_or(NO_TERMINAL)?;
             let handle = new_id().to_hyphenated();
             peers.with_quiet(|m| {
@@ -231,19 +304,24 @@ pub fn serve(
             terminal_since(&id.ok_or(VIEW_CLOSED)?, p["cursor"].as_u64())?
         }
         "session.preview.open" | "session.preview.read" => {
+            // Shared with this session, and this guest's view still open, before anything of the page is taken.
+            let held = peers.with_quiet(|m| {
+                if !shares(m, chat).preview {
+                    return Err(NO_PREVIEW.into());
+                }
+                let v = view(m, chat, key);
+                if method == "session.preview.open" {
+                    let h = new_id().to_hyphenated();
+                    v.preview = Some(h.clone());
+                    return Ok(h);
+                }
+                (v.preview.clone())
+                    .filter(|h| *h == handle())
+                    .ok_or_else(|| VIEW_CLOSED.into())
+            })?;
             let inspect =
-                (api.live.get().and_then(|l| l.preview.get()).cloned()).ok_or(NO_PREVIEW)?;
-            let held = if method == "session.preview.open" {
-                let h = new_id().to_hyphenated();
-                peers.with_quiet(|m| {
-                    view(m, chat, key).preview = Some(h.clone());
-                    Ok(())
-                })?;
-                h
-            } else {
-                handle()
-            };
-            let mut frame = preview_frame(&*inspect, p["url"].as_str())?;
+                (api.live.get().and_then(|l| l.guest_preview.get()).cloned()).ok_or(NO_PREVIEW)?;
+            let mut frame = preview_frame(&|what| inspect(what, tid), p["url"].as_str())?;
             frame["handle"] = json!(held);
             frame
         }
@@ -264,12 +342,17 @@ pub fn serve(
     // The member may have left, been removed or lost the thread while this ran: nothing goes to them then.
     peers.with_quiet(|m| {
         admit(api, m, chat, key)?;
+        let shared = shares(m, chat);
         let v = view(m, chat, key);
         let held = match method {
-            "session.terminal.open" | "session.terminal.read" => {
+            "session.terminal.open" | "session.terminal.read" if shared.terminal => {
                 v.terminal.as_ref().map(|(h, _)| h)
             }
-            "session.preview.open" | "session.preview.read" => v.preview.as_ref(),
+            "session.preview.open" | "session.preview.read" if shared.preview => v.preview.as_ref(),
+            "session.terminal.open"
+            | "session.terminal.read"
+            | "session.preview.open"
+            | "session.preview.read" => None,
             _ => return Ok(()),
         };
         match held {
@@ -308,9 +391,7 @@ pub(super) fn receive(
         let reply = json!([id, result]).to_string();
         let _ = peers.with(|m| {
             if matches!(taken, Ok(true)) {
-                if let Some(n) = m.sessions.busy.get_mut(&slot) {
-                    *n = n.saturating_sub(1);
-                }
+                release(&mut m.sessions.busy, &slot);
             }
             m.with_host(&chat, |h, _| h.session_reply(key, reply, now_ms()))
         });
@@ -570,12 +651,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let run = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .output()
-                .unwrap();
+            let mut c = std::process::Command::new("git");
+            sequence_core::process::hide_console(&mut c);
+            let ok = c.arg("-C").arg(root).args(args).output().unwrap();
             assert!(
                 ok.status.success(),
                 "{args:?}: {}",
@@ -727,5 +805,44 @@ mod tests {
         assert!(behind["data"].as_str().unwrap().len() <= TAIL_MAX);
         terminal_closed("t-a");
         assert_eq!(terminal_since("t-a", None).unwrap()["open"], false);
+    }
+
+    #[test]
+    fn a_secret_split_across_two_reads_never_reaches_a_guest() {
+        // Built here so no scanner reads a token in this file.
+        let token = format!("gh{}_{}", 'p', "A1b2C3d4".repeat(4));
+        terminal_opened(7003, "t-split");
+        let (head, tail) = token.split_at(6);
+        terminal_output("t-split", &format!("export GH={head}"));
+        let first = terminal_since("t-split", None).unwrap();
+        terminal_output("t-split", &format!("{tail}\ndone\n"));
+        let second = terminal_since("t-split", first["cursor"].as_u64()).unwrap();
+        let seen = format!(
+            "{}{}",
+            first["data"].as_str().unwrap(),
+            second["data"].as_str().unwrap()
+        );
+        assert!(!seen.contains(tail), "{seen}");
+        assert!(
+            !seen.contains(head) || !seen.contains(&token[6..]),
+            "{seen}"
+        );
+        assert!(
+            seen.contains("export GH=") && seen.ends_with("done\n"),
+            "{seen}"
+        );
+    }
+
+    #[test]
+    fn a_member_with_no_request_running_holds_no_busy_entry() {
+        let mut busy = HashMap::new();
+        let slot = ("r:s1".to_owned(), KeyId([3; 32]));
+        busy.insert(slot.clone(), 2);
+        release(&mut busy, &slot);
+        assert_eq!(busy.get(&slot), Some(&1));
+        release(&mut busy, &slot);
+        assert!(busy.is_empty());
+        release(&mut busy, &slot);
+        assert!(busy.is_empty());
     }
 }

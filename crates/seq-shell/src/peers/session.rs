@@ -36,6 +36,7 @@ pub(super) struct Sessions {
     last: i64,
     pub(super) views: HashMap<String, HashMap<KeyId, super::session_bench::View>>,
     pub(super) busy: HashMap<(String, KeyId), usize>,
+    pub(super) shares: HashMap<String, super::session_bench::Shares>,
 }
 #[derive(Default)]
 struct Room {
@@ -192,6 +193,7 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
                         m.delete_chat(&chat, now)?;
                     }
                     m.sessions.views.remove(&chat);
+                    m.sessions.shares.remove(&chat);
                     if let Some(mut room) = m.sessions.rooms.remove(&chat) {
                         room.cancel(api, |_| true)?;
                     }
@@ -416,6 +418,12 @@ fn host_call(
         .shared_thread(chat)
         .map_err(e)?
         .ok_or(CLOSED)?;
+    if method == "session.workspace.set" {
+        if owner != key {
+            return Err(DENIED.into());
+        }
+        return Ok(super::session_bench::set_shares(m, chat, p).json());
+    }
     if method == "session.member.remove" {
         let target = (p["member"].as_str().and_then(KeyId::from_hex))
             .filter(|k| *k != owner && owner == key)
@@ -434,6 +442,13 @@ fn host_call(
     }
     let machine = m.device_name();
     let connected = m.net.peers();
+    let workspace = m
+        .sessions
+        .shares
+        .get(chat)
+        .copied()
+        .unwrap_or_default()
+        .json();
     let room = m.sessions.rooms.entry(chat.into()).or_default();
     let grant = access(room, owner, key).to_owned();
     let now = now_ms();
@@ -594,7 +609,7 @@ fn host_call(
                 json!({"name":redact_secrets(&a.name),"key":a.key.to_hex(),"access":access(room,owner,a.key)})
             }).collect::<Vec<_>>();
             let mut result = json!({"shared":true, "host":host, "members":members, "presence":presence,
-                "access":grant, "me":key.to_hex(), "run_id":run});
+                "access":grant, "me":key.to_hex(), "run_id":run, "workspace":workspace});
             if grant != "view" {
                 result["machine"] = json!(redact_secrets(&machine));
             }

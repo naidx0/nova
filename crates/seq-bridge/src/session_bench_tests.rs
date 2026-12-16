@@ -10,12 +10,9 @@ use std::{
 };
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
+    let mut c = Command::new("git");
+    sequence_core::process::hide_console(&mut c);
+    let out = c.arg("-C").arg(dir).args(args).output().unwrap();
     assert!(
         out.status.success(),
         "{args:?}: {}",
@@ -172,7 +169,7 @@ fn coding_guest_inspects_the_shared_worktree_and_never_its_own_disk() {
 }
 
 #[test]
-fn coding_guest_views_close_when_the_host_removes_them_or_unshares() {
+fn coding_guest_views_close_when_the_host_removes_them_switches_off_or_unshares() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();
     let a = start(&root.path().join("host"), &net, Arc::default(), "Aster");
@@ -206,6 +203,18 @@ fn coding_guest_views_close_when_the_host_removes_them_or_unshares() {
         args["thread"] = guest.clone();
         call(app, method, args)
     };
+    // Nothing beyond files and changes reaches a guest until the host turns it on.
+    let unshared = ask(&b, &first, "session.terminal.open", json!({})).unwrap_err();
+    assert_eq!(unshared, "The host is not sharing its terminal.");
+    let set = |what: Value| {
+        let mut args = what;
+        args["thread"] = json!(thread);
+        call(&a, "session.workspace.set", args).unwrap()
+    };
+    assert_eq!(
+        set(json!({"terminal":true})),
+        json!({"preview":false,"terminal":true})
+    );
     let watch = |app, guest| ask(app, guest, "session.terminal.open", json!({})).unwrap();
     let (b_view, c_view) = (watch(&b, &first), watch(&c, &second));
     assert_eq!(b_view["data"], "npm test\nok\n");
@@ -221,10 +230,42 @@ fn coding_guest_views_close_when_the_host_removes_them_or_unshares() {
     assert_eq!(read(&b, &first, &b_view).unwrap()["data"], "second\n");
     assert!(read(&b, &first, &json!({"handle":"guessed","cursor":0})).is_err());
 
-    // Only the preview the host shares opens; none is shared here, and no other address opens in its place.
-    for url in [None, Some("http://localhost:9999/")] {
-        assert!(ask(&b, &first, "session.preview.open", json!({"url":url})).is_err());
+    // The preview opens only once the host shares it with this session, and only while it shows this thread: the
+    // host's Browser tab on another thread, or any other address, never reaches a guest.
+    crate::preview::serve(&a.api);
+    let other = (a.api.store.lock().unwrap())
+        .create_thread_as(
+            "Private",
+            "codex",
+            None,
+            "chat",
+            Some(folder.to_str().unwrap()),
+        )
+        .unwrap();
+    let page = |gen: u64, shows: i64| {
+        let state = json!({"gen":gen,"url":"http://localhost:5173/","viewport":"desktop","thread":shows.to_string()});
+        call(&a, "preview.state", state).unwrap();
+    };
+    page(1, other);
+    let preview = |url: Option<&str>| ask(&b, &first, "session.preview.open", json!({"url":url}));
+    assert_eq!(
+        preview(None).unwrap_err(),
+        "The host is not sharing a preview."
+    );
+    set(json!({"preview":true}));
+    for url in [
+        None,
+        Some("http://localhost:5173/"),
+        Some("http://localhost:9999/"),
+    ] {
+        assert!(preview(url).is_err(), "{url:?}");
     }
+    page(2, tid);
+    set(json!({"preview":false}));
+    assert_eq!(
+        preview(None).unwrap_err(),
+        "The host is not sharing a preview."
+    );
 
     // The host removes one guest: their view closes at once and nothing more reaches them.
     let peers = a.api.live.get().unwrap().peers.get().unwrap();
@@ -244,19 +285,33 @@ fn coding_guest_views_close_when_the_host_removes_them_or_unshares() {
     assert!(ask(&b, &first, "session.files.list", json!({})).is_err());
     assert_eq!(read(&c, &second, &c_view).unwrap()["data"], "second\n");
 
-    // Unsharing closes everyone's views.
-    call(&a, "session.unshare", json!({"thread":thread})).unwrap();
+    // Switching the terminal off closes every guest's view of it at once.
+    set(json!({"terminal":false}));
     let args = json!({"handle":c_view["handle"],"cursor":c_view["cursor"]});
-    assert!(session_bench::serve(
+    let off = session_bench::serve(
         &a.api,
         peers,
         &chat,
         identity(&c),
         "session.terminal.read",
-        &args
-    )
-    .is_err());
-    wait(|| read(&c, &second, &c_view).is_err());
+        &args,
+    );
+    assert!(off.is_err());
+    assert!(read(&c, &second, &c_view).is_err());
+
+    // Unsharing closes everything else.
+    assert!(ask(&c, &second, "session.files.list", json!({})).is_ok());
+    call(&a, "session.unshare", json!({"thread":thread})).unwrap();
+    let closed = session_bench::serve(
+        &a.api,
+        peers,
+        &chat,
+        identity(&c),
+        "session.files.list",
+        &json!({}),
+    );
+    assert!(closed.is_err());
+    wait(|| ask(&c, &second, "session.files.list", json!({})).is_err());
     stop(c);
     stop(b);
     stop(a);

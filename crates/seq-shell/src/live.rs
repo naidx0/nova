@@ -306,6 +306,9 @@ pub struct Live {
     /// The build preview the person shares in the Browser tab: the desktop bridge sets it; without it
     /// `preview_inspect` refuses.
     pub preview: std::sync::OnceLock<PreviewInspect>,
+    /// The same preview as a live coding thread's guests see it: only while it shows that thread
+    /// (`peers::session_bench`), whatever agents may inspect.
+    pub guest_preview: std::sync::OnceLock<GuestPreview>,
     /// Side threads whose turn runs on another of the person's computers (17d), by task id.
     remote: Mutex<HashMap<String, RemoteSide>>,
     /// The agent CLIs on this computer (`seq_clis::detect`); a test names the fake ones here, so no real
@@ -361,6 +364,9 @@ pub type Tap = Arc<dyn Fn(&Stamped) + Send + Sync>;
 
 /// One look at the shared build preview (`state`, `console`, `screenshot` or `dom`) and its answer, or why it was refused.
 pub type PreviewInspect = Arc<dyn Fn(&str) -> Result<serde_json::Value, String> + Send + Sync>;
+
+/// One look at the build preview for a guest of thread `i64`: refused unless the preview shows that thread.
+pub type GuestPreview = Arc<dyn Fn(&str, i64) -> Result<serde_json::Value, String> + Send + Sync>;
 
 /// The watchers of each thread's live run on this computer, and of every thread's ([`Taps::watch_all`]).
 #[derive(Default)]
@@ -840,6 +846,7 @@ impl Live {
             slots: Default::default(),
             computer: Default::default(),
             preview: Default::default(),
+            guest_preview: Default::default(),
             remote: Mutex::default(),
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),

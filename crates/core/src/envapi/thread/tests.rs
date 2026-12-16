@@ -304,3 +304,60 @@ fn a_guest_cannot_follow_a_link_out_of_the_threads_folder() {
         assert_eq!(e.message, NOT_IN_THREAD, "{path}");
     }
 }
+
+#[test]
+fn a_guest_cannot_reach_git_or_a_key_through_a_windows_alias() {
+    let f = folder();
+    std::fs::create_dir_all(f.root.join(".git")).unwrap();
+    std::fs::write(f.root.join(".git").join("config"), "[remote]").unwrap();
+    std::fs::write(f.root.join("deploy.pem"), "-----BEGIN-----").unwrap();
+    for alias in [
+        "deploy.pem.",
+        "deploy.pem ",
+        "deploy.pem::$DATA",
+        ".git./config",
+        ".git /config",
+        "shots/home.png:hidden",
+    ] {
+        assert_eq!(
+            guest_path(alias).unwrap_err().message,
+            NOT_IN_THREAD,
+            "{alias}"
+        );
+        assert!(
+            guest_file(&f.root, alias, 0, &[], FILE_MAX).is_err(),
+            "{alias}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_guest_cannot_reach_git_or_a_key_through_a_link_inside_the_folder() {
+    let f = folder();
+    std::fs::create_dir_all(f.root.join(".git")).unwrap();
+    std::fs::write(f.root.join(".git").join("config"), "[remote]").unwrap();
+    std::fs::write(f.root.join("deploy.pem"), "-----BEGIN-----").unwrap();
+    std::os::unix::fs::symlink(f.root.join(".git").join("config"), f.root.join("notes.txt"))
+        .unwrap();
+    std::os::unix::fs::symlink(f.root.join("deploy.pem"), f.root.join("readme.md")).unwrap();
+    std::os::unix::fs::symlink(f.root.join(".git"), f.root.join("meta")).unwrap();
+    for path in ["notes.txt", "readme.md", "meta/config"] {
+        let e = guest_file(&f.root, path, 0, &[], FILE_MAX).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("refused", SECRET), "{path}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_guest_cannot_reach_git_through_a_short_name() {
+    let f = folder();
+    std::fs::create_dir_all(f.root.join(".git")).unwrap();
+    std::fs::write(f.root.join(".git").join("config"), "[remote]").unwrap();
+    // A volume without 8.3 names has no `GIT~1`: then there is nothing to reach and the read fails anyway.
+    let e = guest_file(&f.root, "GIT~1/config", 0, &[], FILE_MAX).unwrap_err();
+    assert_ne!(e.code, "ok");
+    if f.root.join("GIT~1").join("config").exists() {
+        assert_eq!(e.message, SECRET);
+    }
+}
