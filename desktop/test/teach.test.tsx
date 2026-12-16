@@ -327,3 +327,33 @@ test("TeachTraceList and TeachUndoBar render accessible controls and Brand Book 
   assert.doesNotMatch(cssSource, /#[0-9a-fA-F]{3,8}\b/, "teach.css must use Brand Book v2 tokens, never raw hex colors");
   assert.doesNotMatch(cssSource, /\u00b7/, "teach.css must not contain U+00B7 middle dots");
 });
+
+test("label and avoid edits invalidate stale undo snapshots, and append never collapses earlier reordered steps", () => {
+  const { teachTraceReducer } = panelModule;
+  const initial: TeachStep[] = [
+    { kind: "navigate", url: "https://example.test/a" },
+    { kind: "click", target: "button#x", label: "X" },
+    { kind: "navigate", url: "https://example.test/a" },
+  ];
+
+  // Deleting step 3, then labeling step 1 or marking step 2 avoided must clear stale undo so edits are not lost.
+  let state = teachTraceReducer({ steps: initial }, { type: "remove", index: 2 });
+  assert.ok(state.undo);
+  state = teachTraceReducer(state, { type: "label", index: 0, label: "Start" });
+  assert.equal(state.undo, undefined);
+  state = teachTraceReducer({ steps: initial }, { type: "remove", index: 2 });
+  state = teachTraceReducer(state, { type: "avoid", index: 1, avoid: { instead: "Click Y" } });
+  assert.equal(state.undo, undefined);
+  const afterUndo = teachTraceReducer(state, { type: "undo" });
+  assert.deepEqual(afterUndo.steps, state.steps);
+
+  // Moving step 2 down puts two identical navigates next to each other; appending a new click must keep all 4 steps.
+  let moved = teachTraceReducer({ steps: initial }, { type: "move", index: 1, delta: 1 });
+  assert.equal(moved.steps.length, 3);
+  moved = teachTraceReducer(moved, { type: "append", step: { kind: "click", target: "button#z", label: "Z" } });
+  assert.equal(moved.steps.length, 4);
+  assert.equal(moved.steps[0].kind, "navigate");
+  assert.equal(moved.steps[1].kind, "navigate");
+  assert.equal(moved.steps[2].kind, "click");
+  assert.equal(moved.steps[3].kind, "click");
+});

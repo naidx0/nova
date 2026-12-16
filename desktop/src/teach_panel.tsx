@@ -37,8 +37,12 @@ export type TeachTraceAction =
 
 export function teachTraceReducer(state: TeachTraceState, action: TeachTraceAction): TeachTraceState {
   switch (action.type) {
-    case "append":
-      return { steps: compressSteps([...state.steps, action.step]).slice(0, MAX_TEACH_STEPS) };
+    case "append": {
+      const tail = state.steps.length
+        ? compressSteps([state.steps[state.steps.length - 1], action.step])
+        : compressSteps([action.step]);
+      return { steps: [...state.steps.slice(0, -1), ...tail].slice(0, MAX_TEACH_STEPS) };
+    }
     case "move": {
       const target = action.index + action.delta;
       if (!Number.isInteger(action.index) || !Number.isInteger(action.delta) || action.delta === 0
@@ -58,9 +62,9 @@ export function teachTraceReducer(state: TeachTraceState, action: TeachTraceActi
       };
     }
     case "label": {
+      if (!Number.isInteger(action.index) || action.index < 0 || action.index >= state.steps.length) return state;
       const text = redactText(action.label.trim());
       return {
-        ...state,
         steps: state.steps.map((step, i) => {
           if (i !== action.index) return step;
           if (!text) {
@@ -71,8 +75,10 @@ export function teachTraceReducer(state: TeachTraceState, action: TeachTraceActi
         }),
       };
     }
-    case "avoid":
-      return { ...state, steps: setStepAvoid(state.steps, action.index, action.avoid) };
+    case "avoid": {
+      if (!Number.isInteger(action.index) || action.index < 0 || action.index >= state.steps.length) return state;
+      return { steps: setStepAvoid(state.steps, action.index, action.avoid) };
+    }
     case "clear":
       return state.steps.length ? { steps: [], undo: { steps: state.steps, label: "Cleared trace" } } : state;
     case "undo":
