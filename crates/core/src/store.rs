@@ -1093,7 +1093,8 @@ const HISTORY_COLS: &str =
 /// `project_policies` (a folder's own run policy: ceiling and ask-before words) is a table made on open, so it has no
 /// version of its own. Full auto: nothing reads or writes it now; a row an older build stored is left as it is.
 /// 50: `threads.settled_at` and `threads.color` (still-open S1, T3 Code's settled threads): when the person settled a
-///    thread (a message from them unsettles it, by trigger) and the colour it wears (a `project_look` colour name).
+///    thread (a message from them written after it unsettles it, by trigger) and the colour it wears (a `project_look`
+///    colour name).
 /// 51: a stored Lead profile with the demo preset job is rewritten to the generic Lead job.
 /// 52: `invite_links` is emptied: a join link was known only to the store that made it, and nothing makes one now.
 /// 53: a thread an older build deleted, whose portable id stayed mapped to its row number, is kept as gone and the
@@ -2241,9 +2242,12 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         if !has("threads", "color")? {
             conn.execute_batch("ALTER TABLE threads ADD COLUMN color TEXT")?;
         }
+        // Only a message written after the settle reopens it: one from before that arrives later (another computer's,
+        // folded in by the device sync) leaves it settled. `thread_unsettle` reopened on any message and is dropped.
         conn.execute_batch(
-            "CREATE TRIGGER IF NOT EXISTS thread_unsettle AFTER INSERT ON messages WHEN new.role='user' BEGIN
-               UPDATE threads SET settled_at=NULL WHERE id=new.thread_id AND settled_at IS NOT NULL; END;",
+            "DROP TRIGGER IF EXISTS thread_unsettle;
+             CREATE TRIGGER IF NOT EXISTS thread_unsettle_after AFTER INSERT ON messages WHEN new.role='user' BEGIN
+               UPDATE threads SET settled_at=NULL WHERE id=new.thread_id AND settled_at < new.created_at; END;",
         )?;
         conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS messages_uid ON messages(uid)")?;
         // Version 51: Lead's first preset named the demo's topics and Pilots. Only the exact legacy job is
@@ -3505,8 +3509,8 @@ impl Store {
         Ok(words)
     }
     /// Settle a thread at `at` (ms), or unsettle it (still-open S1, as T3 Code settles a finished thread): the sidebar
-    /// folds a settled thread under Settled. Does not touch `updated_at`. A message from the person unsettles it (the
-    /// `thread_unsettle` trigger). `false` when there is no such thread.
+    /// folds a settled thread under Settled. Does not touch `updated_at`. A message from the person written after `at`
+    /// unsettles it (the `thread_unsettle_after` trigger). `false` when there is no such thread.
     pub fn set_thread_settled(&self, id: i64, settled: bool, at: i64) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE threads SET settled_at=?2 WHERE id=?1",

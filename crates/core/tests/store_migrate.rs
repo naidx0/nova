@@ -54,7 +54,7 @@ impl Drop for Tmp {
 /// - 53 keeps as gone a thread an older build deleted while its portable id stayed mapped, and drops the mapping, once
 ///   (an up-to-date open writes nothing).
 /// - 52 empties invite_links: a join link was known only to the store that made it, and nothing makes one now.
-/// - 50 adds threads.settled_at and threads.color, and the thread_unsettle trigger (still-open S1).
+/// - 50 adds threads.settled_at and threads.color, and the trigger that unsettles a thread on a later message (still-open S1).
 /// - 49 adds projects.style, a project tile filled or plain.
 /// - 48 adds projects.icon and projects.color, the look a person picks for a project (plan section 14, P1).
 /// - 47 adds threads.pr_state, the pull request's last read state.
