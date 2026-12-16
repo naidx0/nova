@@ -1678,8 +1678,10 @@ the app's own throwaway profile and never in the person's signed-in browser unle
   the app) before the browser goes there and again wherever a page lands: a name with any private address, or none, is refused
   the same way. `browser_read`, `browser_screenshot` and `browser_evaluate` check where the page is now first (read and screenshot
   again after), so a page a script or timer moved to a domain the run was not allowed onto asks before it is read and a no clears
-  it. A script runs only if, once the person answered, the page is still on the host it was allowed on, and its answer comes back
-  only if the page it leaves is one the run may read. Where a page is comes from the browser's own record of the tab
+  it. A script runs only if, once the person answered, the page is still on the host it was allowed on; whether it answers or
+  fails, the page it leaves is checked (and cleared where the run may not be), and its answer comes back only from that same host.
+  Back and Reload are checked before they go: Back's target (the tab's previous history entry, `BrowserDriver::previous`) is
+  gated like an open, and Reload first checks the page it would fetch again; both check where they landed after. Where a page is comes from the browser's own record of the tab
   (`Page.getNavigationHistory`), never from the page's scripts; only an explicit `about:blank` is blank, and a page whose address
   the browser cannot give is refused. Pressing Space asks as a submit, as Enter does. Only a test's own fixture server reaches a
   private host (`BrowserTool::allow_private_host`); the app never allows one.

@@ -28,6 +28,8 @@ struct Fake {
     url: Mutex<String>,
     /// How many snapshots have been taken: each names its own refs.
     shots: Mutex<u32>,
+    /// Where Back goes; a.test when unset.
+    prev: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -63,7 +65,12 @@ impl BrowserDriver for Fake {
     }
     async fn back(&self, _run: &str) -> Result<Page, String> {
         self.log("back");
-        Ok(self.land("https://a.test/"))
+        let to = self.prev.lock().unwrap().clone();
+        Ok(self.land(to.as_deref().unwrap_or("https://a.test/")))
+    }
+    async fn previous(&self, _run: &str) -> Result<Option<String>, String> {
+        let to = self.prev.lock().unwrap().clone();
+        Ok(Some(to.unwrap_or_else(|| "https://a.test/".into())))
     }
     async fn reload(&self, _run: &str) -> Result<Page, String> {
         self.log("reload");
@@ -111,6 +118,11 @@ impl BrowserDriver for Fake {
         // A script that sends the page elsewhere as it runs.
         if let Some(to) = expression.strip_prefix("location = ") {
             *self.url.lock().unwrap() = to.into();
+        }
+        // One that sends it elsewhere and then fails.
+        if let Some(to) = expression.strip_prefix("fail after location = ") {
+            *self.url.lock().unwrap() = to.into();
+            return Err("the script threw".into());
         }
         Ok(json!({"answer": 42}))
     }
@@ -998,6 +1010,106 @@ async fn a_page_with_no_address_is_never_read_as_blank() {
     t.call(&caller(), &args("read", json!({}))).await.unwrap();
 }
 
+/// A script's answer comes back only from the host it was allowed on, and the page it leaves is checked whether the
+/// script answered or failed: a page sent somewhere the run may not be is cleared either way.
+#[tokio::test]
+async fn a_script_that_fails_or_moves_the_page_is_checked_after_either_way() {
+    let (t, fake, _) = tool(Decision::Allow);
+    t.approve_host("run-1", "https://a.test/");
+    t.approve_host("run-1", "https://b.test/");
+    *fake.url.lock().unwrap() = "https://a.test/".into();
+    t.call(&caller(), &args("evaluate", json!({"expression": "1"})))
+        .await
+        .unwrap();
+    // It fails after sending the page to a private address: the page is still cleared.
+    let e = t
+        .call(
+            &caller(),
+            &args(
+                "evaluate",
+                json!({"expression": "fail after location = http://192.168.0.1/admin"}),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("private network"), "{e}");
+    assert_eq!(fake.calls().last().unwrap(), "navigate about:blank");
+    // It answers after sending the page to another host, one the run may read but the script was not allowed on:
+    // the answer is withheld.
+    *fake.url.lock().unwrap() = "https://a.test/".into();
+    let e = t
+        .call(
+            &caller(),
+            &args(
+                "evaluate",
+                json!({"expression": "location = https://b.test/"}),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("withheld"), "{e}");
+    assert!(!e.to_string().contains("answer\":42"), "{e}");
+}
+
+/// Back and Reload go somewhere the agent chose: where they go is checked before the browser goes there, as an open
+/// is, and the page they land on again after.
+#[tokio::test]
+async fn back_and_reload_check_where_they_go_before_they_go() {
+    let names: &[(&str, &[&str])] = &[("intranet.test", &["10.0.0.5"])];
+    for prev in [
+        "http://192.168.0.1/admin",
+        "https://intranet.test/",
+        "file:///etc/passwd",
+        "https://nowhere.test/",
+    ] {
+        let (t, fake, asked) = tool_with(Decision::Allow, resolving(names));
+        t.approve_host("run-1", "https://a.test/");
+        *fake.url.lock().unwrap() = "https://a.test/".into();
+        *fake.prev.lock().unwrap() = Some(prev.into());
+        let e = t
+            .call(&caller(), &args("navigate", json!({"back": true})))
+            .await
+            .unwrap_err();
+        assert!(!e.to_string().is_empty(), "{prev}");
+        assert!(!fake.did("back"), "{prev}: went back: {:?}", fake.calls());
+        assert!(asked.lock().unwrap().is_empty(), "{prev}");
+    }
+    // Back to a domain nobody allowed asks first, and a no never goes there.
+    let (t, fake, asked) = tool(Decision::Deny);
+    t.approve_host("run-1", "https://a.test/");
+    *fake.url.lock().unwrap() = "https://a.test/".into();
+    *fake.prev.lock().unwrap() = Some("https://evil.test/".into());
+    let e = t
+        .call(&caller(), &args("navigate", json!({"back": true})))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("not allowed"), "{e}");
+    assert_eq!(*asked.lock().unwrap(), ["open evil.test"]);
+    assert!(!fake.did("back"));
+    // Reload of a page on a name that now resolves privately, or of a page with no address, never reloads.
+    for here in ["https://intranet.test/", ""] {
+        let (t, fake, _) = tool_with(Decision::Allow, resolving(names));
+        *fake.url.lock().unwrap() = here.into();
+        let e = t
+            .call(&caller(), &args("navigate", json!({"reload": true})))
+            .await
+            .unwrap_err();
+        assert!(!e.to_string().is_empty(), "{here}");
+        assert!(!fake.did("reload"), "{here}: reloaded: {:?}", fake.calls());
+    }
+    // Back to an allowed page, and a reload of one, go (negative control).
+    let (t, fake, _) = tool(Decision::Allow);
+    t.approve_host("run-1", "https://a.test/");
+    *fake.url.lock().unwrap() = "https://a.test/x".into();
+    t.call(&caller(), &args("navigate", json!({"back": true})))
+        .await
+        .unwrap();
+    t.call(&caller(), &args("navigate", json!({"reload": true})))
+        .await
+        .unwrap();
+    assert!(fake.did("back") && fake.did("reload"));
+}
+
 #[tokio::test]
 async fn a_stale_ref_says_to_take_a_new_snapshot() {
     let (t, _, _) = tool(Decision::Allow);
@@ -1468,6 +1580,9 @@ impl BrowserDriver for Headless {
     }
     async fn reload(&self, run: &str) -> Result<Page, String> {
         self.0.reload(run).await
+    }
+    async fn previous(&self, run: &str) -> Result<Option<String>, String> {
+        self.0.previous(run).await
     }
     async fn page(&self, run: &str) -> Result<Page, String> {
         self.0.page(run).await

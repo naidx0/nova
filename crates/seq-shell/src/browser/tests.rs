@@ -1000,6 +1000,9 @@ impl BrowserDriver for Paper {
     async fn reload(&self, _: &str) -> Result<Page, String> {
         Ok(self.here())
     }
+    async fn previous(&self, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     async fn page(&self, _: &str) -> Result<Page, String> {
         Ok(self.here())
     }

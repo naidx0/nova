@@ -195,6 +195,11 @@ pub trait BrowserDriver: Send + Sync {
     async fn reload(&self, run: &str) -> Result<Page, String>;
     /// Where the run's page is now (no content).
     async fn page(&self, run: &str) -> Result<Page, String>;
+    /// Where Back would go: the address of the entry before this one in the tab's own history, `None` when there is
+    /// none. A driver that cannot say refuses, so Back fails closed.
+    async fn previous(&self, _run: &str) -> Result<Option<String>, String> {
+        Err("this browser cannot say where Back goes".into())
+    }
     /// The page as an accessibility tree, one line per node; what can be clicked or typed in carries `[ref=eN]`, good
     /// until the next snapshot. `text` adds the visible text.
     async fn snapshot(&self, run: &str, text: bool) -> Result<String, String>;
@@ -676,9 +681,17 @@ impl BrowserTool {
                 now.url
             )));
         }
-        let v = self.driver.evaluate(run, expression).await.map_err(fail)?;
-        // And its answer comes back only from a page the run may still read.
-        self.here(run).await?;
+        let v = self.driver.evaluate(run, expression).await;
+        // Whether it answered or failed, the page it leaves is checked (and cleared when the run may not be there), and
+        // its answer comes back only from the host it was allowed on.
+        let after = self.here(run).await?;
+        let v = v.map_err(fail)?;
+        if host_of(&after.url).unwrap_or_default() != host {
+            return Err(fail(format!(
+                "the script moved the page to {}; its answer is withheld",
+                after.url
+            )));
+        }
         Ok(BrowserOut {
             action: "evaluate".into(),
             text: fence(&p.url, &v.to_string(), MAX_EVAL),
@@ -767,8 +780,20 @@ impl BrowserTool {
                     });
                 }
                 let (action, p) = if n.back == Some(true) {
+                    // Where Back goes is checked before it goes, as an open is.
+                    let to = self
+                        .driver
+                        .previous(run)
+                        .await
+                        .map_err(fail)?
+                        .ok_or_else(|| fail("there is no earlier page to go back to"))?;
+                    if !blank(&to) {
+                        self.gate(run, &to).await?;
+                    }
                     ("back", self.driver.back(run).await)
                 } else if n.reload == Some(true) {
+                    // And the page a reload fetches again, whose name may now lead somewhere else.
+                    self.here(run).await?;
                     ("reload", self.driver.reload(run).await)
                 } else if let Some(u) = &n.url {
                     return self.go(run, "navigate", u).await;

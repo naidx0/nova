@@ -126,6 +126,17 @@ pub async fn reload(cdp: &Cdp, sid: &str) -> Result<Page, String> {
     info(cdp, sid).await
 }
 
+/// Where Back would go: the address of the entry before the current one in the tab's own history.
+pub async fn previous(cdp: &Cdp, sid: &str) -> Result<Option<String>, String> {
+    let h = cdp
+        .call(Some(sid), "Page.getNavigationHistory", json!({}))
+        .await?;
+    let i = h["currentIndex"].as_u64().unwrap_or(0) as usize;
+    Ok((i > 0)
+        .then(|| h["entries"][i - 1]["url"].as_str().map(String::from))
+        .flatten())
+}
+
 pub async fn back(cdp: &Cdp, sid: &str) -> Result<Page, String> {
     let h = cdp
         .call(Some(sid), "Page.getNavigationHistory", json!({}))
@@ -1224,6 +1235,10 @@ mod tests {
             json!("{\"u\":\"https://a.test/\",\"t\":\"A\"}"),
         )])
         .await;
+        assert_eq!(
+            previous(&cdp, "S").await.unwrap().as_deref(),
+            Some("https://a.test/first")
+        );
         back(&cdp, "S").await.unwrap();
         let refs = Mutex::new(Refs::default());
         assert_eq!(screenshot(&cdp, "S", &refs, None).await.unwrap(), "QUJD");
