@@ -54,6 +54,10 @@ pub(crate) trait Server {
     async fn list(&mut self) -> Result<Vec<Value>, String>;
     /// The whole `tools/call` result.
     async fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, String>;
+    /// Whether this transport goes through the stdio wrapper (which appends `[truncated N bytes]` markers).
+    fn wrapped_stdio(&self) -> bool {
+        true
+    }
 }
 
 fn late(wait: Duration) -> String {
@@ -205,7 +209,7 @@ pub(crate) async fn run_on(
     ToolRun {
         ok: error.is_none(),
         output,
-        truncated: cut || wrapper_cut(&got),
+        truncated: cut || (server.wrapped_stdio() && wrapper_cut(&got)),
         error,
         ms: started.elapsed().as_millis() as u64,
     }
@@ -246,7 +250,13 @@ impl Line {
     /// `c` at `c`'s address, so a Remove and an add under the same id never sends its new token to the old address.
     async fn open(app: &Api, c: &Connector, ran: bool) -> Result<Line, String> {
         if c.kind == cx::Kind::Http {
-            let h = crate::connectors::bridge_headers(&app.store, c)?;
+            let store = app.store.clone();
+            let row = c.clone();
+            let h = tokio::task::spawn_blocking(move || {
+                crate::connectors::bridge_headers(&store, &row)
+            })
+            .await
+            .map_err(|_| "Reading the connector's credentials failed.".to_string())??;
             return Line::http(c, &h).await;
         }
         let live = app.live.get().ok_or("The app is still starting.")?.clone();
@@ -363,6 +373,10 @@ impl Server for Line {
         self.request("tools/call", json!({"name": tool, "arguments": arguments}))
             .await
     }
+
+    fn wrapped_stdio(&self) -> bool {
+        matches!(self, Line::Stdio { .. })
+    }
 }
 
 impl Api {
@@ -460,10 +474,14 @@ mod tests {
         tools: Vec<Value>,
         answer: Value,
         hang: bool,
+        http: bool,
         calls: Vec<(String, Value)>,
     }
 
     impl Server for Fake {
+        fn wrapped_stdio(&self) -> bool {
+            !self.http
+        }
         async fn list(&mut self) -> Result<Vec<Value>, String> {
             if self.hang {
                 std::future::pending::<()>().await;
@@ -828,6 +846,17 @@ mod tests {
             let ran = run_on(&mut f, "dump", json!({}), WAIT, &[]).await;
             assert_eq!(ran.truncated, want, "{text}");
         }
+        // An intact HTTP result that happens to contain the stdio wrapper's marker text is not reported truncated.
+        let mut http = Fake {
+            answer: json!({"content":[{"type":"text","text":cut}]}),
+            http: true,
+            ..Fake::default()
+        };
+        let ran = run_on(&mut http, "dump", json!({}), WAIT, &[]).await;
+        assert!(
+            !ran.truncated,
+            "HTTP results never go through the stdio wrapper"
+        );
     }
 
     /// Starting a server has one deadline in all: a start that never ends fails within it, and what it had begun is
