@@ -122,6 +122,8 @@ import {
   chipLabel,
   liveVerb,
   Working,
+  PilotLive,
+  pilotVerb,
   workLog,
   duration,
   loadMarkdown,
@@ -933,10 +935,11 @@ export function SideComposer({ title, running, send }: {
     </form>
   );
 }
-function Transcript({
+export function Transcript({
   messages,
   live,
   working,
+  sent,
   changes,
   turns = [],
   conversation,
@@ -956,6 +959,8 @@ function Transcript({
   messages: Data[];
   live: string;
   working: boolean;
+  // When a message to this DM or channel was sent, while its run is still in flight.
+  sent?: number;
   changes: Change[];
   turns?: { id: number; files: Change[] }[];
   conversation?: { pilot?: Data; members: Data[]; pilots: Data[]; speaker?: string };
@@ -995,6 +1000,11 @@ function Transcript({
   }));
   // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
   const writing = !!parts.at(-1)?.reply.length;
+  // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
+  const last = groups.at(-1);
+  const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
+  const now = ours ? last ?? [] : [];
+  const verb = pilotVerb(now);
   return (
     <div
       className="scroll transcript"
@@ -1079,7 +1089,13 @@ function Transcript({
         {!groups.length && live && (
           <Message {...byline(conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working} />
         )}
-        {working && (writing || conversation || !groups.length) && (
+        {working && conversation?.pilot ? (
+          <PilotLive
+            turn={now}
+            since={now[0]?.created_at ?? sent}
+            face={<Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
+          />
+        ) : working && (writing || conversation || !groups.length) && (
           <Working since={groups.at(-1)?.[0]?.created_at} verb={conversation ? "Working" : liveVerb(groups.at(-1) ?? [])} />
         )}
         {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
@@ -1091,6 +1107,8 @@ function Transcript({
     </div>
   );
 }
+// A stored message's time and the moment it was sent are read from two clocks of one computer.
+const SENT_SLACK_MS = 2000;
 function Thumbnail({ file }: { file: File }) {
   const img = useRef<HTMLImageElement>(null);
   useEffect(() => {
@@ -1260,6 +1278,9 @@ function App() {
   const [streams, stream] = useState<Record<string, Stream>>({}),
     [busy, working] = useState(false),
     [stopping, setStopping] = useState<string>();
+  // A message to a Pilot's DM or a channel holds its call until the run it starts ends: from its send until then the
+  // thread is in flight, by when it was sent, even before the run's first event.
+  const [asking, ask] = useState<Record<string, number>>({});
   const refresh = useCallback(() => bump(++revision.current), []);
   const input = useRef<HTMLTextAreaElement>(null);
   const archived = useQuery<Pick<Thread, "id" | "title">[]>(
@@ -1396,7 +1417,7 @@ function App() {
   const questions = home.pending.filter(
     (q) => String(q.item.thread_id) === thread,
   );
-  const running = inTurn(current?.status) || !!streams[thread || ""];
+  const running = inTurn(current?.status) || !!streams[thread || ""] || !!asking[thread || ""];
   useEffect(() => {
     if (!running) setStopping(undefined);
   }, [running]);
@@ -1520,6 +1541,8 @@ function App() {
     model: model?.id,
     pilot,
     channel,
+    // The Pilot in front is in a turn: its details say so before the activity read catches up.
+    live: !!pilot && running,
     activity: activity.data,
     edit: roomDialog ? "" : edit,
     rosterTarget,
@@ -1849,16 +1872,27 @@ function App() {
         return;
       }
       if (!task && (channel || detail.data?.pilot)) {
-        await call(channel ? "post" : "message", {
-          thread,
-          // A Pilot's DM works in its own folder (pilotPlaceholder), never in whichever project was picked last.
-          project: channel ? scope.project : undefined,
-          text: prompt,
-          pilot: detail.data?.pilot,
-        });
-        updatePictures(() => []);
+        const id = thread!;
+        const said = text;
+        // Sent: the box clears and the thread shows its run at once; the words come back if the send fails.
         type("");
-        refresh();
+        updatePictures(() => []);
+        ask((a) => ({ ...a, [id]: Date.now() }));
+        try {
+          await call(channel ? "post" : "message", {
+            thread,
+            // A Pilot's DM works in its own folder (pilotPlaceholder), never in whichever project was picked last.
+            project: channel ? scope.project : undefined,
+            text: prompt,
+            pilot: detail.data?.pilot,
+          });
+        } catch (err) {
+          type((now) => now || said);
+          throw err;
+        } finally {
+          ask(({ [id]: _, ...rest }) => rest);
+          refresh();
+        }
         return;
       }
       const tid = await call<string>("send", {
@@ -2682,6 +2716,7 @@ function App() {
                     } : undefined}
                     live={streams[thread!]?.text || ""}
                     working={running && !questions.length}
+                    sent={asking[thread!]}
                     changes={coding ? changes.data || [] : []}
                     turns={coding ? edits.data : undefined}
                     artifacts={detail.data?.artifacts || []}

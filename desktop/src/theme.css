@@ -2116,6 +2116,25 @@ article .fileRef:hover > code {
   padding: 12px 0 28px;
   font-size: var(--f14);
 }
+/* A Pilot's DM in flight: its mark in the glyph's place, a phase that may name a long command trimmed to the line, and
+   the steps it took under it. */
+.pilotLive {
+  padding-bottom: 28px;
+}
+.pilotLive > .working {
+  padding-bottom: 8px;
+}
+.pilotLive > .working > .bot {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.pilotLive > .working > .shimmer {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* A turn waiting on its subagents: one calm line in the run's own place, the active ring, how many, the newest one,
    then Details and Stop. */
 .waitingOn {
@@ -4883,8 +4902,11 @@ button.filehead .stats,
   font-size: var(--f12);
 }
 .pilotFolder > span {
-  margin-right: auto;
+  flex-basis: 100%;
   font-weight: 500;
+}
+.pilotFolder > button {
+  min-width: 0;
 }
 .pilotLook > div > small {
   grid-column: 1 / -1;
@@ -4917,6 +4939,8 @@ button.filehead .stats,
 }
 .inspector {
   flex: 0 0 min(31%, 312px);
+  /* The pane keeps its width: a long line inside wraps or trims, never widens it past the window's edge. */
+  min-width: 0;
   border-left: 1px solid var(--line);
 }
 .inspector .station {
