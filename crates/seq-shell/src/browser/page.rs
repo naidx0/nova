@@ -87,17 +87,30 @@ pub async fn open_tab(cdp: &Cdp) -> Result<(String, String), String> {
     Ok((target, sid))
 }
 
-pub async fn info(cdp: &Cdp, sid: &str) -> Result<Page, String> {
-    let v = eval_json(
-        cdp,
-        sid,
-        "JSON.stringify({u: location.href, t: document.title})",
-    )
-    .await?;
+/// The tab's current entry in the browser's own history (`Page.getNavigationHistory`). An entry with no address fails:
+/// only a page the browser names `about:blank` is blank.
+fn current(history: &Value) -> Result<Page, String> {
+    let entry = history["currentIndex"]
+        .as_u64()
+        .and_then(|i| history["entries"].get(i as usize))
+        .ok_or("the browser could not say where the page is")?;
+    let url = entry["url"]
+        .as_str()
+        .filter(|u| !u.is_empty())
+        .ok_or("the browser could not say where the page is")?;
     Ok(Page {
-        url: v["u"].as_str().unwrap_or_default().into(),
-        title: v["t"].as_str().unwrap_or_default().into(),
+        url: url.into(),
+        title: entry["title"].as_str().unwrap_or_default().into(),
     })
+}
+
+/// Where the page is and its title, from the browser's record of the tab and never from the page's own scripts, which
+/// can make `location` or `JSON.stringify` say anything.
+pub async fn info(cdp: &Cdp, sid: &str) -> Result<Page, String> {
+    current(
+        &cdp.call(Some(sid), "Page.getNavigationHistory", json!({}))
+            .await?,
+    )
 }
 
 pub async fn navigate(cdp: &Cdp, sid: &str, url: &str) -> Result<Page, String> {
@@ -1050,7 +1063,7 @@ mod tests {
             "DOM.getBoxModel" => (json!({"model": {"content": [10.0, 300.0, 410.0, 300.0, 410.0, 420.0, 10.0, 420.0]}}), vec![]),
             "DOM.resolveNode" => (json!({"object": {"objectId": "obj"}}), vec![]),
             "Runtime.callFunctionOn" => (json!({"result": {"value": {"kind": "submit", "href": null, "label": "Pay"}}}), vec![]),
-            "Page.getNavigationHistory" => (json!({"currentIndex": 1, "entries": [{"id": 7}, {"id": 8}]}), vec![]),
+            "Page.getNavigationHistory" => (json!({"currentIndex": 1, "entries": [{"id": 7, "url": "https://a.test/first", "title": "First"}, {"id": 8, "url": "https://a.test/", "title": "Hi"}]}), vec![]),
             "Page.getLayoutMetrics" => (json!({"cssVisualViewport": {"pageX": 0, "pageY": 0, "clientWidth": 2560, "clientHeight": 1600}, "visualViewport": {"clientWidth": 2560}}), vec![]),
             "Page.captureScreenshot" => (json!({"data": "QUJD"}), vec![]),
             // Every input and history step ends in a load, so a step does not wait out its settle time.
@@ -1094,6 +1107,38 @@ mod tests {
             e.contains("ERR_NAME_NOT_RESOLVED") && e.contains("down.test"),
             "{e}"
         );
+    }
+
+    /// Where the page is comes from the browser's own record of the tab, never from the page's scripts, which can
+    /// make `JSON.stringify` or `location` say anything. An address the browser cannot give is no blank page: it fails.
+    #[tokio::test]
+    async fn the_page_is_where_the_browser_says_not_where_its_scripts_say() {
+        let (cdp, _) = page(vec![(
+            "location.href",
+            json!("{\"u\":\"https://approved.test/\",\"t\":\"Lie\"}"),
+        )])
+        .await;
+        let p = navigate(&cdp, "S", "https://a.test/").await.unwrap();
+        assert_eq!(
+            (p.url.as_str(), p.title.as_str()),
+            ("https://a.test/", "Hi")
+        );
+        let history = |v: Value| current(&v);
+        assert_eq!(
+            history(json!({"currentIndex": 0, "entries": [{"url": "about:blank", "title": ""}]}))
+                .unwrap()
+                .url,
+            "about:blank"
+        );
+        for broken in [
+            json!({}),
+            json!({"currentIndex": 0, "entries": []}),
+            json!({"currentIndex": 3, "entries": [{"url": "https://a.test/"}]}),
+            json!({"currentIndex": 0, "entries": [{"url": ""}]}),
+            json!({"currentIndex": 0, "entries": [{"title": "no address"}]}),
+        ] {
+            assert!(history(broken.clone()).is_err(), "{broken}");
+        }
     }
 
     /// A click scrolls the node into view, takes its quads and presses at their centre; a node in a frame from another

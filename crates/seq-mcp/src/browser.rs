@@ -217,6 +217,23 @@ pub trait BrowserDriver: Send + Sync {
 /// this to its approval hub as tool `browser`; the run's mode decides whether anyone is asked.
 pub type BrowserAsk = Arc<dyn Fn(String, Value) -> BoxFuture<'static, Decision> + Send + Sync>;
 
+/// The addresses a host name resolves to, as the browser would connect to them. The app uses the system's resolver
+/// ([`system_resolve`]); a test gives its own, so no test looks anything up on the network.
+pub type Resolve =
+    Arc<dyn Fn(String) -> BoxFuture<'static, Result<Vec<std::net::IpAddr>, String>> + Send + Sync>;
+
+/// The system's resolver.
+pub fn system_resolve() -> Resolve {
+    Arc::new(|host: String| {
+        Box::pin(async move {
+            tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map(|a| a.map(|s| s.ip()).collect())
+                .map_err(|e| e.to_string())
+        })
+    })
+}
+
 /// The policy in front of a [`BrowserDriver`]. One per harness.
 pub struct BrowserTool {
     driver: Arc<dyn BrowserDriver>,
@@ -227,6 +244,7 @@ pub struct BrowserTool {
     scripts: Mutex<HashMap<String, HashSet<String>>>,
     /// Private hosts this tool may still reach ([`BrowserTool::allow_private_host`]): none in the app.
     private_ok: Mutex<HashSet<String>>,
+    resolve: Resolve,
 }
 
 /// The most page text one result carries, in bytes.
@@ -343,6 +361,21 @@ fn private_v4(a: std::net::Ipv4Addr) -> bool {
     a.is_loopback() || a.is_private() || a.is_link_local() || a.octets()[0] == 0
 }
 
+/// Whether `a` is this computer or a private network ([`private_host`]'s ranges).
+pub fn private_ip(a: std::net::IpAddr) -> bool {
+    match a {
+        std::net::IpAddr::V4(a) => private_v4(a),
+        std::net::IpAddr::V6(a) => {
+            let first = a.segments()[0];
+            a.is_loopback()
+                || a.is_unspecified()
+                || first & 0xfe00 == 0xfc00
+                || first & 0xffc0 == 0xfe80
+                || a.to_ipv4_mapped().is_some_and(private_v4)
+        }
+    }
+}
+
 /// Whether `host` ([`host_of`]'s) is this computer or a private network, in any form a browser reads as one: loopback,
 /// `10/8`, `172.16/12`, `192.168/16`, link-local `169.254/16`, `0.0.0.0/8`, `localhost` and its subdomains, `::1`, `::`,
 /// `fc00::/7`, `fe80::/10` and IPv4 addresses mapped into IPv6. A host that is neither a name nor an address the browser
@@ -355,14 +388,7 @@ pub fn private_host(host: &str) -> bool {
     }
     if host.contains(':') {
         return match host.parse::<std::net::Ipv6Addr>() {
-            Ok(a) => {
-                let first = a.segments()[0];
-                a.is_loopback()
-                    || a.is_unspecified()
-                    || first & 0xfe00 == 0xfc00
-                    || first & 0xffc0 == 0xfe80
-                    || a.to_ipv4_mapped().is_some_and(private_v4)
-            }
+            Ok(a) => private_ip(a.into()),
             Err(_) => true,
         };
     }
@@ -373,9 +399,14 @@ pub fn private_host(host: &str) -> bool {
     }
 }
 
-/// A page with nothing of any site on it: none yet, or a blank one.
+/// A page with nothing of any site on it. Only one that says so: a page whose address could not be read is not blank.
 fn blank(url: &str) -> bool {
-    url.is_empty() || url == "about:blank"
+    url == "about:blank"
+}
+
+/// Whether `host` is written as an address (no name to look up).
+fn literal(host: &str) -> bool {
+    host.contains(':') || ipv4(&ascii_host(host)).is_some()
 }
 
 /// `s` cut to at most `max` bytes on a character boundary, and whether it was cut.
@@ -416,12 +447,22 @@ fn target(at: &Option<String>, x: Option<f64>, y: Option<f64>) -> Option<Target>
 
 impl BrowserTool {
     pub fn new(driver: Arc<dyn BrowserDriver>, ask: BrowserAsk) -> Arc<Self> {
+        Self::with_resolver(driver, ask, system_resolve())
+    }
+
+    /// A tool whose host names resolve through `resolve` (a test's own; the app's is [`system_resolve`]).
+    pub fn with_resolver(
+        driver: Arc<dyn BrowserDriver>,
+        ask: BrowserAsk,
+        resolve: Resolve,
+    ) -> Arc<Self> {
         Arc::new(BrowserTool {
             driver,
             ask,
             hosts: Mutex::default(),
             scripts: Mutex::default(),
             private_ok: Mutex::default(),
+            resolve,
         })
     }
 
@@ -461,11 +502,7 @@ impl BrowserTool {
         let host = host_of(url)
             .filter(|_| lower.starts_with("http://") || lower.starts_with("https://"))
             .ok_or_else(|| fail("that address has no web host; only http and https pages open"))?;
-        if private_host(&host) && !self.private_ok.lock().unwrap().contains(&host) {
-            return Err(fail(format!(
-                "{host} is this computer or a private network; agents do not browse those"
-            )));
-        }
+        self.reachable(&host).await?;
         if self.known(run, &host) {
             return Ok(());
         }
@@ -480,6 +517,39 @@ impl BrowserTool {
             )));
         }
         self.approve_host(run, url);
+        Ok(())
+    }
+
+    /// Fail closed on where `host` leads: this computer or a private network, written as an address or resolving to
+    /// one (any of its addresses), or a name that resolves to nothing. Checked before the browser goes there and again
+    /// wherever a page lands, so a name that changes its answer is caught before the page is read.
+    async fn reachable(&self, host: &str) -> Result<(), HarnessError> {
+        if self.private_ok.lock().unwrap().contains(host) {
+            return Ok(());
+        }
+        if private_host(host) {
+            return Err(fail(format!(
+                "{host} is this computer or a private network; agents do not browse those"
+            )));
+        }
+        if literal(host) {
+            return Ok(());
+        }
+        let addrs = (self.resolve)(ascii_host(host)).await.map_err(|e| {
+            fail(format!(
+                "{host} could not be resolved ({e}); it is not opened"
+            ))
+        })?;
+        if addrs.is_empty() {
+            return Err(fail(format!(
+                "{host} could not be resolved; it is not opened"
+            )));
+        }
+        if addrs.into_iter().any(private_ip) {
+            return Err(fail(format!(
+                "{host} resolves to this computer or a private network; agents do not browse those"
+            )));
+        }
         Ok(())
     }
 
@@ -596,9 +666,19 @@ impl BrowserTool {
                 .unwrap()
                 .entry(run.into())
                 .or_default()
-                .insert(host);
+                .insert(host.clone());
+        }
+        // The person answered: the script runs only if the page is still where it was allowed.
+        let now = self.here(run).await?;
+        if host_of(&now.url).unwrap_or_default() != host {
+            return Err(fail(format!(
+                "the page moved to {} while the script was asked about; nothing ran",
+                now.url
+            )));
         }
         let v = self.driver.evaluate(run, expression).await.map_err(fail)?;
+        // And its answer comes back only from a page the run may still read.
+        self.here(run).await?;
         Ok(BrowserOut {
             action: "evaluate".into(),
             text: fence(&p.url, &v.to_string(), MAX_EVAL),

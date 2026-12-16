@@ -108,6 +108,10 @@ impl BrowserDriver for Fake {
         if expression == "big" {
             return Ok(json!("y".repeat(100_000)));
         }
+        // A script that sends the page elsewhere as it runs.
+        if let Some(to) = expression.strip_prefix("location = ") {
+            *self.url.lock().unwrap() = to.into();
+        }
         Ok(json!({"answer": 42}))
     }
     async fn close(&self, _run: &str) {
@@ -142,9 +146,44 @@ fn args(tool: &str, v: Value) -> BrowserArgs {
     serde_json::from_value(v).unwrap()
 }
 
-/// A tool whose approver answers `d` and writes each question it was asked as `action host`.
+/// Every name resolves to one public address: no test looks a name up on the network.
+fn public() -> Resolve {
+    resolving(&[])
+}
+
+/// Names in `private` resolve to their addresses, `nowhere.test` to nothing, the rest to one public address.
+fn resolving(names: &[(&str, &[&str])]) -> Resolve {
+    let names: std::collections::HashMap<String, Vec<std::net::IpAddr>> = names
+        .iter()
+        .map(|(n, a)| {
+            (
+                n.to_string(),
+                a.iter().map(|a| a.parse().unwrap()).collect(),
+            )
+        })
+        .collect();
+    Arc::new(move |host: String| {
+        let r = match names.get(&host) {
+            Some(a) => Ok(a.clone()),
+            None if host == "nowhere.test" => Err("no such host".to_string()),
+            None => Ok(vec!["93.184.216.34".parse().unwrap()]),
+        };
+        async move { r }.boxed()
+    })
+}
+
+/// A tool whose approver answers `d` and writes each question it was asked as `action host`. Its page starts blank,
+/// as a new tab does.
 fn tool(d: Decision) -> (Arc<BrowserTool>, Arc<Fake>, Arc<Mutex<Vec<String>>>) {
+    tool_with(d, public())
+}
+
+fn tool_with(
+    d: Decision,
+    resolve: Resolve,
+) -> (Arc<BrowserTool>, Arc<Fake>, Arc<Mutex<Vec<String>>>) {
     let fake = Arc::new(Fake::default());
+    *fake.url.lock().unwrap() = "about:blank".into();
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
     let a = asked.clone();
     let ask: BrowserAsk = Arc::new(move |_run: String, input: Value| {
@@ -155,7 +194,11 @@ fn tool(d: Decision) -> (Arc<BrowserTool>, Arc<Fake>, Arc<Mutex<Vec<String>>>) {
         ));
         async move { d }.boxed()
     });
-    (BrowserTool::new(fake.clone(), ask), fake, asked)
+    (
+        BrowserTool::with_resolver(fake.clone(), ask, resolve),
+        fake,
+        asked,
+    )
 }
 
 async fn open(t: &BrowserTool, url: &str) -> BrowserOut {
@@ -789,6 +832,172 @@ async fn a_page_with_no_web_host_is_cleared_before_it_is_read() {
     assert_eq!(o.url, "about:blank");
 }
 
+/// A script is run only on the page it was allowed on: the page is checked again once the person answered, right
+/// before it runs, and again after, so a page that moved while the person was asked, or that the script itself sent
+/// away, gives nothing back and is cleared when its new place was never allowed.
+#[tokio::test]
+async fn a_script_runs_only_where_it_was_allowed_and_its_answer_is_checked_after() {
+    // The page moves to a domain nobody allowed while the person is asked about the script.
+    let fake = Arc::new(Fake::default());
+    *fake.url.lock().unwrap() = "https://a.test/".into();
+    let (f, asked) = (fake.clone(), Arc::new(Mutex::new(Vec::<String>::new())));
+    let a = asked.clone();
+    let ask: BrowserAsk = Arc::new(move |_run: String, input: Value| {
+        let action = input["action"].as_str().unwrap_or_default().to_string();
+        a.lock().unwrap().push(format!(
+            "{action} {}",
+            input["host"].as_str().unwrap_or_default()
+        ));
+        if action == "evaluate" {
+            *f.url.lock().unwrap() = "https://evil.test/".into();
+        }
+        let d = if action == "evaluate" {
+            Decision::Allow
+        } else {
+            Decision::Deny
+        };
+        async move { d }.boxed()
+    });
+    let t = BrowserTool::with_resolver(fake.clone(), ask, public());
+    t.approve_host("run-1", "https://a.test/");
+    let e = t
+        .call(
+            &caller(),
+            &args("evaluate", json!({"expression": "document.cookie"})),
+        )
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("not allowed"), "{e}");
+    assert!(!fake.did("evaluate"), "the script ran: {:?}", fake.calls());
+    assert_eq!(fake.calls().last().unwrap(), "navigate about:blank");
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["evaluate a.test", "open evil.test"]
+    );
+
+    // The page moves to another domain the run was allowed onto, but the script was allowed on a.test alone.
+    let fake = Arc::new(Fake::default());
+    *fake.url.lock().unwrap() = "https://a.test/".into();
+    let f = fake.clone();
+    let ask: BrowserAsk = Arc::new(move |_run: String, input: Value| {
+        if input["action"] == "evaluate" {
+            *f.url.lock().unwrap() = "https://b.test/".into();
+        }
+        async move { Decision::Allow }.boxed()
+    });
+    let t = BrowserTool::with_resolver(fake.clone(), ask, public());
+    t.approve_host("run-1", "https://a.test/");
+    t.approve_host("run-1", "https://b.test/");
+    let e = t
+        .call(&caller(), &args("evaluate", json!({"expression": "1"})))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("moved"), "{e}");
+    assert!(!fake.did("evaluate"), "{:?}", fake.calls());
+
+    // The script itself sends the page somewhere it may not be: its answer is withheld and the page cleared.
+    let (t, fake, asked) = tool(Decision::Allow);
+    t.approve_host("run-1", "https://a.test/");
+    *fake.url.lock().unwrap() = "https://a.test/".into();
+    t.call(&caller(), &args("evaluate", json!({"expression": "1"})))
+        .await
+        .unwrap();
+    // The run may script a.test now; this script moves the page to a private address.
+    let e = t
+        .call(
+            &caller(),
+            &args(
+                "evaluate",
+                json!({"expression": "location = http://192.168.0.1/admin"}),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("private network"), "{e}");
+    assert_eq!(fake.calls().last().unwrap(), "navigate about:blank");
+    assert!(!asked.lock().unwrap().iter().any(|a| a.contains("192.168")));
+}
+
+/// A name is checked by where it leads: one that resolves to this computer or a private network (even among public
+/// addresses), or to nothing at all, is refused before the browser goes there, and a page that lands on one is cleared
+/// before it is read.
+#[tokio::test]
+async fn a_name_that_resolves_to_a_private_network_is_refused_before_the_browser_goes_there() {
+    let names: &[(&str, &[&str])] = &[
+        ("intranet.test", &["10.0.0.5"]),
+        ("rebind.test", &["93.184.216.34", "127.0.0.1"]),
+        ("metadata.test", &["169.254.169.254"]),
+        ("v6.test", &["fd00::1"]),
+    ];
+    for u in [
+        "https://intranet.test/",
+        "https://rebind.test/",
+        "http://metadata.test/latest/",
+        "https://v6.test/",
+        "https://nowhere.test/",
+    ] {
+        let (t, fake, asked) = tool_with(Decision::Allow, resolving(names));
+        let e = t
+            .call(&caller(), &args("open", json!({"url": u})))
+            .await
+            .unwrap_err();
+        let e = e.to_string();
+        assert!(
+            e.contains("private network") || e.contains("could not be resolved"),
+            "{u}: {e}"
+        );
+        assert!(fake.calls().is_empty(), "{u}: {:?}", fake.calls());
+        assert!(asked.lock().unwrap().is_empty(), "{u}");
+    }
+    // A redirect onto one is cleared before it is read.
+    let (t, fake, _) = tool_with(Decision::Allow, resolving(names));
+    open(&t, "https://a.test/").await;
+    *fake.element.lock().unwrap() = Some(kind(ElementKind::Button, "Go"));
+    fake.lands
+        .lock()
+        .unwrap()
+        .push("https://intranet.test/secret".into());
+    let before = fake.calls().len();
+    let e = t
+        .call(&caller(), &args("click", json!({"ref": "e1"})))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("private network"), "{e}");
+    let after = fake.calls()[before..].to_vec();
+    assert!(
+        !after.iter().any(|c| c.starts_with("snapshot")),
+        "{after:?}"
+    );
+    assert_eq!(after.last().unwrap(), "navigate about:blank");
+    // A name a test allows by name is not looked up (positive control: public names still open).
+    let (t, fake, _) = tool_with(Decision::Allow, resolving(names));
+    t.allow_private_host("intranet.test");
+    open(&t, "https://intranet.test/").await;
+    open(&t, "https://a.test/").await;
+    assert!(fake.did("navigate https://a.test/"));
+}
+
+/// Only a page that says it is `about:blank` is blank. A page whose address could not be read is no blank page: it is
+/// refused before anything of it is read.
+#[tokio::test]
+async fn a_page_with_no_address_is_never_read_as_blank() {
+    let (t, fake, _) = tool(Decision::Allow);
+    for a in [
+        args("read", json!({})),
+        args("screenshot", json!({})),
+        args("evaluate", json!({"expression": "1"})),
+    ] {
+        // A refusal clears the page to blank: each look starts from an address that could not be read.
+        *fake.url.lock().unwrap() = String::new();
+        let e = t.call(&caller(), &a).await.unwrap_err();
+        assert!(e.to_string().contains("no web host"), "{a:?}: {e}");
+    }
+    assert!(!fake.did("snapshot") && !fake.did("screenshot") && !fake.did("evaluate"));
+    // An explicit blank page reads as it is (negative control).
+    *fake.url.lock().unwrap() = "about:blank".into();
+    t.call(&caller(), &args("read", json!({}))).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_stale_ref_says_to_take_a_new_snapshot() {
     let (t, _, _) = tool(Decision::Allow);
@@ -1344,7 +1553,7 @@ async fn sign_in_needs_an_open_page_and_a_driver_that_can_show_one() {
     assert!(fake.calls().is_empty() && asked.lock().unwrap().is_empty());
 
     let ask: BrowserAsk = Arc::new(|_r: String, _i: Value| async { Decision::Allow }.boxed());
-    let headless = BrowserTool::new(Arc::new(Headless(Fake::default())), ask);
+    let headless = BrowserTool::with_resolver(Arc::new(Headless(Fake::default())), ask, public());
     open(&headless, "https://mail.test/").await;
     let e = headless.call(&caller(), &sign_in()).await.unwrap_err();
     assert!(format!("{e:?}").contains("cannot show a window"), "{e:?}");

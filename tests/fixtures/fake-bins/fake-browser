@@ -135,6 +135,8 @@ def serve(conn, refuse):
                 events = [{"method": "Page.loadEventFired", "sessionId": sid, "params": {}}]
             elif method == "Runtime.evaluate":
                 result = {"result": {"type": "string", "value": json.dumps({"u": url, "t": "Fake browser"})}}
+            elif method == "Page.getNavigationHistory":
+                result = {"currentIndex": 0, "entries": [{"id": 1, "url": url, "title": "Fake browser"}]}
             reply = {"id": m.get("id"), "result": result}
             if sid:
                 reply["sessionId"] = sid
