@@ -153,6 +153,7 @@ pub fn dispatch(
         }
         "room.invite.preview" | "room.invite.redeem" => {
             seq_shell::rt::block_on(rooms::use_room_link(
+                api,
                 room_peers(method == "room.invite.preview")?,
                 s("code")?,
                 method == "room.invite.redeem",

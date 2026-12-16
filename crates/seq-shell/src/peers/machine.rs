@@ -263,6 +263,7 @@ const PRESENCE_EVERY_MS: i64 = 30_000;
 
 /// What a code's maker offered, kept while this person decides (never stored).
 struct Offered {
+    room_deadline: Option<i64>,
     maker: KeyId,
     target: Option<Target>,
 }
@@ -274,6 +275,7 @@ struct Waiting {
     step: RedeemStep,
     poll: Option<Box<dyn RedeemPoll>>,
     next_at: i64,
+    room_deadline: Option<i64>,
     /// The code's maker: let in while this waits, so its yes reaches here at once (it dials this machine right after
     /// the yes, see [`Machine::ask_waiting`]).
     maker: KeyId,
@@ -613,6 +615,7 @@ impl Machine {
             }
         }
         for waiting in &self.waiting {
+            add(waiting.room_deadline);
             if waiting.poll.is_none() {
                 add(Some(waiting.next_at));
             }
@@ -2964,6 +2967,15 @@ impl Machine {
             self.net.peers().into_iter().map(|p| p.key).collect()
         };
         for (i, w) in self.waiting.iter_mut().enumerate() {
+            if w.room_deadline.is_some_and(|end| now >= end) {
+                done.push((
+                    i,
+                    RedeemReply::Refused {
+                        why: seq_peer::codes::RedeemRefusal::Expired,
+                    },
+                ));
+                continue;
+            }
             let up = peers.contains(&w.maker);
             if up && !w.up {
                 w.next_at = now;
@@ -3043,6 +3055,7 @@ impl Machine {
         };
         if self.waiting.len() < MAX_WAITING {
             self.waiting.push(Waiting {
+                room_deadline: self.offer(&code).and_then(|o| o.room_deadline),
                 code,
                 step,
                 poll: None,
@@ -3116,6 +3129,7 @@ impl Machine {
         code: &Code,
         maker: KeyId,
         target: Option<Target>,
+        expires_at: i64,
     ) -> bool {
         if let Some(o) = self.offer(code) {
             return o.maker == maker && o.target == target;
@@ -3129,8 +3143,18 @@ impl Machine {
             };
             self.offers.remove(i);
         }
-        self.offers
-            .push((code.display(), Offered { maker, target }));
+        let room_deadline = target
+            .as_ref()
+            .is_some_and(Target::is_shared_room)
+            .then_some(expires_at);
+        self.offers.push((
+            code.display(),
+            Offered {
+                maker,
+                target,
+                room_deadline,
+            },
+        ));
         true
     }
 
@@ -4631,14 +4655,14 @@ mod waiting_bound_tests {
     fn r3_sixteen_waiting_all_pinned() {
         let mut m = m();
         for n in 0..17 {
-            assert!(m.remember_offer(&code(n), key(2), None));
+            assert!(m.remember_offer(&code(n), key(2), None, T0 + 600_000));
             let kept = m.wait_for_yes(code(n), RedeemStep::peek(&code(n)), key(1), T0);
             assert_eq!(kept, n < 16, "wait {n}");
         }
         assert_eq!(m.waiting.len(), 16);
         for n in 17..200 {
             assert!(
-                m.remember_offer(&code(n), key(2), None),
+                m.remember_offer(&code(n), key(2), None, T0 + 600_000),
                 "preview {n} refused"
             );
             assert!(m.offers.len() <= MAX_OFFERS);
@@ -4653,9 +4677,10 @@ mod waiting_bound_tests {
     fn r4_all_waiting_fails_closed() {
         let mut m = m();
         for n in 0..33 {
-            assert!(m.remember_offer(&code(n), key(2), None));
+            assert!(m.remember_offer(&code(n), key(2), None, T0 + 600_000));
             let c = code(n);
             m.waiting.push(Waiting {
+                room_deadline: None,
                 step: RedeemStep::peek(&c),
                 code: c,
                 poll: None,
@@ -4667,7 +4692,7 @@ mod waiting_bound_tests {
             });
         }
         let before = held(&m);
-        assert!(!m.remember_offer(&code(99), key(2), None));
+        assert!(!m.remember_offer(&code(99), key(2), None, T0 + 600_000));
         assert_eq!(held(&m), before);
     }
 
@@ -4676,7 +4701,7 @@ mod waiting_bound_tests {
     fn seventeenth_join_is_refused_up_front() {
         let mut m = m();
         for n in 0..17 {
-            assert!(m.remember_offer(&code(n), key(2), None));
+            assert!(m.remember_offer(&code(n), key(2), None, T0 + 600_000));
         }
         for n in 0..16 {
             assert!(m.wait_for_yes(code(n), RedeemStep::peek(&code(n)), key(1), T0));
@@ -4697,7 +4722,7 @@ mod waiting_bound_tests {
     fn two_joins_started_together_take_one_last_slot() {
         let mut m = m();
         for n in 0..17 {
-            assert!(m.remember_offer(&code(n), key(2), None));
+            assert!(m.remember_offer(&code(n), key(2), None, T0 + 600_000));
         }
         for n in 0..15 {
             assert!(m.wait_for_yes(code(n), RedeemStep::peek(&code(n)), key(1), T0));

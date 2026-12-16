@@ -501,7 +501,10 @@ impl Store {
         let tx = crate::store::Savepoint::new(&self.conn, "bind_shared_room")?;
         let thread = match local {
             Some(t) => {
-                self.ensure_thread_chat(t).map_err(|_| invalid())?;
+                let id = self.ensure_thread_chat(t).map_err(|_| invalid())?;
+                if !self.chat_members(&id)?.iter().any(|m| m.id == "me") {
+                    self.add_chat_member(&id, &crate::group::ChatMember::person("me", "You"))?;
+                }
                 t
             }
             None => self.create_channel(title, "You").map_err(|_| invalid())?[1..]

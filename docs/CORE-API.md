@@ -2491,7 +2491,7 @@ not grant consent. The listener resumes on launch for saved shared rooms. No roo
 | `room.invite.create` | `thread: string, consent?: boolean` | Single-use invitation `{id,code,link,kind,into,auto_accept:false,expires_at,uses:1}`. The link is `sequence://join/<code>`. Expires in ten minutes (Unix milliseconds), or on host restart. |
 | `chat_invite_person` | `chat_id: "n<thread>", consent?: boolean` without a member | Same live invitation as create for the channel. The legacy member form below records a local invitation. |
 | `room.invite.preview` | `code: string, consent?: boolean` | The signed maker's offer `{maker,kind,target,expires_at,auto_accept,pair_number}`. Accepts the link or plain code. Only a room hosted by that maker is eligible. |
-| `room.invite.redeem` | `code: string` | Submit the previewed room for admission. Returns `{reply:"pending", request}` or an accepted reply. The peer pump delivers the final `peers://redeemed` event. |
+| `room.invite.redeem` | `code: string` | Submit the previewed room for admission. Returns `{reply:"pending", request}` or an immediate acceptance with the local room already bound. Pending requests finish through `peers://redeemed`. Guests stop waiting at expiry or on receiving a refusal after revocation. |
 | `room.invite.revoke` | `id: string` | Boolean indicating whether an active room invitation was closed. |
 | `room.join.answer` | `request: string, yes: boolean` | `{ok:true}` after admission or refusal. Only an unexpired request from `room.state.pending` can be answered. |
 | `post` | unchanged | Also sends the person's channel message to the bound peer room. Incoming messages use the local thread and deduplicate by host sequence. |

@@ -85,9 +85,91 @@ fn messages(app: &Booted, thread: &Value) -> Vec<String> {
         .collect()
 }
 fn stop(app: Booted) {
-    app.api.live.get().unwrap().peers.get().unwrap().shutdown();
+    let peers = app.api.live.get().unwrap().peers.get().unwrap();
+    peers.shutdown();
+    assert!(
+        !peers.running(),
+        "shutdown must release the machine before reopening"
+    );
     drop(app);
 }
+#[test]
+fn room_review_owner_can_post_after_sharing_a_coding_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    let thread = a
+        .api
+        .store
+        .lock()
+        .unwrap()
+        .create_thread_as("Code", "codex", None, "project", None)
+        .unwrap()
+        .to_string();
+    call(
+        &a,
+        "room.invite.create",
+        json!({"thread":thread,"consent":true}),
+    )
+    .unwrap();
+    call(&a, "post", json!({"thread":thread,"text":"hello"})).unwrap();
+    assert_eq!(messages(&a, &json!(thread)), ["hello"]);
+    stop(a);
+}
+
+#[test]
+fn room_review_immediate_acceptance_binds_the_guest_channel() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("a"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    let tid = call(&a, "channel", json!({"name":"Planning"})).unwrap();
+    let link = call(
+        &a,
+        "room.invite.create",
+        json!({"thread":tid,"consent":true}),
+    )
+    .unwrap();
+    let code = link["code"].as_str().unwrap();
+    let offer = call(
+        &b,
+        "room.invite.preview",
+        json!({"code":code,"consent":true}),
+    )
+    .unwrap();
+    // Lose the first response after the maker receives the request.
+    b.api
+        .live
+        .get()
+        .unwrap()
+        .peers
+        .get()
+        .unwrap()
+        .with(|m| {
+            let now = commands::now_ms();
+            let seq_shell::peers::Redeemed::Again(ticket) = m.redeem_start(code, true, now)? else {
+                panic!("expected a network request")
+            };
+            assert!(m
+                .redeem_finish(ticket, Err("lost reply".into()), now)
+                .is_err());
+            Ok(())
+        })
+        .unwrap();
+    wait(|| state(&a)["pending"][0]["request"].is_string());
+    let request = state(&a)["pending"][0]["request"].clone();
+    call(
+        &a,
+        "room.join.answer",
+        json!({"request":request,"yes":true}),
+    )
+    .unwrap();
+    let accepted = call(&b, "room.invite.redeem", json!({"code":code})).unwrap();
+    assert_eq!(accepted["reply"], "accepted");
+    assert_eq!(state(&b)["rooms"][0]["chat_id"], offer["target"]["chat_id"]);
+    stop(b);
+    stop(a);
+}
+
 #[test]
 fn room_link_without_accounts_survives_restart() {
     let root = tempfile::tempdir().unwrap();

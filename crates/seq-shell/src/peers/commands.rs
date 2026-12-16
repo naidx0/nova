@@ -26,6 +26,7 @@ use std::time::Duration;
 pub struct PeersApp {
     pub(crate) connect: super::connect::Connect,
     m: Mutex<Option<Machine>>,
+    pump: Mutex<Option<std::thread::JoinHandle<()>>>,
     why: String,
     wake: Wake,
     /// How this computer asks the person's other computers (`peers/env.rs`), once that runs.
@@ -49,6 +50,7 @@ impl PeersApp {
     pub fn off(why: &str) -> PeersApp {
         PeersApp {
             m: Mutex::new(None),
+            pump: Mutex::new(None),
             why: why.into(),
             wake: Wake::new(),
             env: Default::default(),
@@ -61,6 +63,7 @@ impl PeersApp {
     pub fn on(m: Machine) -> PeersApp {
         PeersApp {
             m: Mutex::new(Some(m)),
+            pump: Mutex::new(None),
             why: String::new(),
             wake: Wake::new(),
             env: Default::default(),
@@ -142,10 +145,15 @@ impl PeersApp {
 
     /// The app exits: the network closes (and the router's port mapping with it).
     pub fn shutdown(&self) {
-        let _ = self.with(|m| {
+        // Background services retain Peers. Release the machine and its blob lock here.
+        let machine = self.m.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(mut m) = machine {
             m.shutdown();
-            Ok(())
-        });
+        }
+        self.wake.notify();
+        if let Some(pump) = self.pump.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = pump.join();
+        }
     }
 }
 
@@ -246,7 +254,8 @@ pub(crate) fn peer_notice_sink(
 pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
     let passes = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let _ = spawn_pump_with(live, peers, Arc::new(RealPumpClock), passes, stop);
+    let mut handle = peers.pump.lock().unwrap_or_else(|e| e.into_inner());
+    *handle = spawn_pump_with(live, peers.clone(), Arc::new(RealPumpClock), passes, stop);
 }
 
 fn spawn_pump_with(
@@ -359,6 +368,9 @@ fn spawn_pump_with(
                         ))
                     })
                 else {
+                    if !peers.running() {
+                        return;
+                    }
                     passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     clock.wait(&wake, observed, None);
                     continue;
@@ -413,11 +425,8 @@ fn spawn_pump_with(
                 }
                 for (name, payload) in events {
                     if name == "peers://redeemed" && payload["reply"] == "accepted" {
-                        if let Some(chat) = payload["target"]["chat_id"].as_str() {
-                            let _ = peers.with_quiet(|m| {
-                                let s = live.store.lock().map_err(crate::e)?;
-                                m.bind_guest(&s, chat)
-                            });
+                        if let Err(e) = bind_accepted_room(&peers, &live.store, &payload) {
+                            eprintln!("binding guest room: {e}");
                         }
                     }
                     if name == "peer://team_note" {
@@ -2102,7 +2111,17 @@ fn chat_title(title: &str) -> String {
     }
 }
 
-pub async fn use_room_link(p: P<'_>, raw: String, join: bool) -> R<Value> {
+fn bind_accepted_room(p: P<'_>, store: &Mutex<sequence_core::Store>, reply: &Value) -> R<()> {
+    if let Some(chat) = reply["target"]["chat_id"].as_str() {
+        p.with_quiet(|m| {
+            let s = store.lock().map_err(crate::e)?;
+            m.bind_guest(&s, chat)
+        })?;
+    }
+    Ok(())
+}
+
+pub async fn use_room_link(app: &Api, p: P<'_>, raw: String, join: bool) -> R<Value> {
     if raw.len() > 256 {
         return Err("Check the invitation link or code.".into());
     }
@@ -2116,6 +2135,9 @@ pub async fn use_room_link(p: P<'_>, raw: String, join: bool) -> R<Value> {
     })?;
     let v = finish_redeem(p.clone(), step).await?;
     if join && matches!(v["reply"].as_str(), Some("pending" | "accepted")) {
+        if v["reply"] == "accepted" {
+            bind_accepted_room(p, &app.store, &v)?;
+        }
         return Ok(v);
     }
     if !join

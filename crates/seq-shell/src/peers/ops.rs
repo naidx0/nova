@@ -338,10 +338,15 @@ impl Machine {
                 seq_peer::codes::CodeState::Open | seq_peer::codes::CodeState::Pending { .. }
             )
         });
+        // A waiting guest needs one last answer. Keep only the refusing endpoint until expiry.
+        let waiting_room =
+            self.room_code(id, now) && self.book.pending().iter().any(|r| r.code == id);
         if open {
             self.book.revoke(id);
         }
-        self.close_code(id);
+        if !waiting_room {
+            self.close_code(id);
+        }
         if !self.dismiss_restarted(id, now) {
             self.sync_codes(now);
         }
@@ -542,7 +547,7 @@ impl Machine {
                 };
                 if target.as_ref().is_some_and(|t| !views::target_ok(t))
                     || kind != code.kind()
-                    || !self.remember_offer(code, key, target.clone())
+                    || !self.remember_offer(code, key, target.clone(), expires_at)
                 {
                     return refused("malformed");
                 }
@@ -832,19 +837,25 @@ impl Machine {
         now: i64,
     ) -> R<()> {
         if let Some(r) = self.book.pending().iter().find(|r| r.id == request) {
-            if matches!(&r.target, Some(Target::Chat { chat_id, .. }) if chat_id.starts_with("r:"))
-                && !self.room_code(&r.code, now)
-            {
+            let room = r.target.as_ref().is_some_and(Target::is_shared_room);
+            if room && !self.room_code(&r.code, now) {
                 return Err("Expired room invitation".into());
             }
             if yes {
                 self.refuse_device_yes(request, now)?;
-                let a = self
-                    .book
-                    .approve(request, now)
-                    .map_err(|e| format!("{e:?}"))?;
+                let a = if room {
+                    self.book.pending_admission(request)
+                } else {
+                    self.book.approve(request, now)
+                }
+                .map_err(|e| format!("{e:?}"))?;
                 let id = a.code.clone();
                 self.admit_as(a, mode, now)?;
+                if room {
+                    self.book
+                        .commit_approval(request, now)
+                        .map_err(|e| format!("{e:?}"))?;
+                }
                 self.emit("peers://invite", json!({ "id": id, "state": "used" }));
             } else {
                 self.book
@@ -2438,6 +2449,87 @@ mod tests {
         let net = net.clone();
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
         Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), name, f, T0).unwrap()
+    }
+
+    fn pending_room() -> (Two, Value, String) {
+        let mut t = two();
+        let chat = sequence_core::rooms::shared_session(
+            &t.a.key().to_hex(),
+            "00000000-0000-7000-8000-000000000000",
+        );
+        t.a.host_chat(&chat, "Planning", None, &[], Mode::Ask, None, t.now)
+            .unwrap();
+        let (link, request) = request_room(&mut t, &chat);
+        (t, link, request)
+    }
+
+    fn request_room(t: &mut Two, chat: &str) -> (Value, String) {
+        let link =
+            t.a.create_invite(
+                "invitation",
+                Some(json!({"into":"chat","chat_id":chat})),
+                false,
+                Some(600_000),
+                t.now,
+            )
+            .unwrap();
+        let reply =
+            t.b.redeem_blocking(link["code"].as_str().unwrap(), true, t.now, || {
+                t.a.pump(t.now).unwrap()
+            })
+            .unwrap();
+        assert_eq!(reply["reply"], "pending");
+        (link, reply["request"].as_str().unwrap().to_owned())
+    }
+
+    #[test]
+    fn room_review_deadline_reclaims_host_capacity() {
+        let (mut t, link, _) = pending_room();
+        let end = link["expires_at"].as_i64().unwrap();
+        assert_eq!(t.a.book.open_codes(), 1);
+        assert_eq!(t.a.book.next_deadline(), Some(end));
+        t.a.pump(end).unwrap();
+        assert!(t.a.book.pending().is_empty());
+        assert_eq!(t.a.book.open_codes(), 0);
+    }
+
+    #[test]
+    fn room_review_deadline_stops_guest_even_with_a_retry_in_flight() {
+        let (mut t, link, _) = pending_room();
+        let end = link["expires_at"].as_i64().unwrap();
+        t.b.pump(end - 1).unwrap();
+        assert_eq!(t.b.waits(), 1);
+        t.b.pump(end).unwrap();
+        assert_eq!(t.b.waits(), 0);
+        assert!(t
+            .b
+            .take_events()
+            .iter()
+            .any(|(n, v)| n == "peers://redeemed" && v["why"] == "expired"));
+    }
+
+    #[test]
+    fn room_review_revocation_stops_guest_retries() {
+        let (mut t, link, _) = pending_room();
+        assert!(t.a.revoke_invite(link["id"].as_str().unwrap(), t.now));
+        t.now += REDEEM_RETRY_MS;
+        t.run(5);
+        assert_eq!(t.b.waits(), 0);
+        assert!(t
+            .eb
+            .iter()
+            .any(|(n, v)| n == "peers://redeemed" && v["reply"] == "refused"));
+    }
+
+    #[test]
+    fn room_review_failed_admission_does_not_consume_the_second_invite() {
+        let (mut t, _, first) = pending_room();
+        let chat = t.a.hosted_ids()[0].clone();
+        let (link, second) = request_room(&mut t, &chat);
+        t.a.approve_join(&first, true, t.now).unwrap();
+        assert!(t.a.approve_join(&second, true, t.now).is_err());
+        assert!(t.a.room_code(link["id"].as_str().unwrap(), t.now));
+        assert!(t.a.book.pending().iter().any(|r| r.id == second));
     }
 
     #[test]
