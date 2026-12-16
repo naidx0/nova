@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { connect, reason, subscribe, type ConnectInvite, type ConnectStatus } from "./api";
+import { connect, reason, type ConnectInvite, type ConnectStatus } from "./api";
 import { X } from "./icons";
 import { qrPath } from "./qr";
 
@@ -145,7 +145,9 @@ export default function AddDevice({ close, changed }: {
       },
       (e) => { if (!gone) fail(reason(e)); },
     );
-    const off = subscribe("connect://invite", (ev) => setView((v) => onInvite(v, ev)));
+    const off = window.nova.listen(({ topic, payload }) => {
+      if (topic === "connect://invite") setView((v) => onInvite(v, payload as ConnectInvite));
+    });
     return () => {
       gone = true;
       off();
