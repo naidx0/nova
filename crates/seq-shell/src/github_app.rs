@@ -12,7 +12,7 @@
 use seq_accounts::oauth::mcp::{Failed, Fetch};
 use seq_vault::{Store, VaultError};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// The Nova GitHub App's client id (public: device flow, no client secret).
 pub const CLIENT_ID: &str = "Iv23liPb7yX6H2UXOM8P";
@@ -381,9 +381,19 @@ pub fn load(store: &dyn Store) -> Option<Session> {
     serde_json::from_str(&text).ok()
 }
 
+/// Sessions kept by this process so far: a background reader that found none waits for this to move.
+static KEPT: AtomicU64 = AtomicU64::new(0);
+
+/// How many sessions this process has kept (a sign-in, a renewal): [`load`] is worth asking again once it moves.
+pub fn kept() -> u64 {
+    KEPT.load(Ordering::SeqCst)
+}
+
 fn save(store: &dyn Store, s: &Session) -> Result<(), VaultError> {
     let text = serde_json::to_string(s).map_err(|e| VaultError::Failed(e.to_string()))?;
-    seq_vault::connector_store_in(store, VAULT_ID, VAULT_KEY, &text)
+    seq_vault::connector_store_in(store, VAULT_ID, VAULT_KEY, &text)?;
+    KEPT.fetch_add(1, Ordering::SeqCst);
+    Ok(())
 }
 
 /// A debug run's sign-in to a fake GitHub (a scripted run's `github` step): `access` kept as the session, with no
@@ -421,7 +431,17 @@ pub fn sign_out(store: &dyn Store) -> Result<(), VaultError> {
 /// A live token for github.com, or `None` when signed out or it cannot be renewed (T3's `token` and `refresh`): a token
 /// about to expire is renewed with the refresh token and the client id; GitHub refusing the refresh signs out.
 pub fn token(store: &dyn Store, fetch: &dyn Fetch, client_id: &str, now: u64) -> Option<String> {
-    let s = load(store)?;
+    renewed(store, load(store)?, fetch, client_id, now)
+}
+
+/// [`token`] for the session `s` already read from `store`.
+pub fn renewed(
+    store: &dyn Store,
+    s: Session,
+    fetch: &dyn Fetch,
+    client_id: &str,
+    now: u64,
+) -> Option<String> {
     if s.access_expires_ms.is_none_or(|t| t > now + RENEW_EARLY_MS) {
         return Some(s.access);
     }

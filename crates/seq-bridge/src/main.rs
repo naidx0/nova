@@ -171,13 +171,13 @@ async fn run() -> R<()> {
     let app = tokio::task::spawn_blocking(|| {
         let paths = boot::Paths::app()?;
         let real = paths.guard_id.is_some();
-        let b = boot::boot_with(
-            paths,
-            None,
-            boot::app_peers(),
-            real && seq_shell::account::signed_in(),
-        )
-        .map_err(e)?;
+        // The credential store is asked about a session only when an account server is set (the setting, or
+        // SEQUENCE_ID_URL with no store yet).
+        let account = real
+            && sequence_core::Store::open_read_only(paths.store.join("sequence.db"))
+                .or_else(|_| sequence_core::Store::memory_db())
+                .is_ok_and(|s| seq_shell::account::signed_in(&s));
+        let b = boot::boot_with(paths, None, boot::app_peers(), account).map_err(e)?;
         boot::start_services(&b, real);
         Ok::<_, String>(b)
     })

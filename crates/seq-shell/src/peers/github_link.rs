@@ -1356,26 +1356,61 @@ impl Linker {
     }
 }
 
-/// The kept GitHub App session's live token, renewed when due ([`crate::github_app::token`] with the shipped client
-/// id), or `None` when signed out.
-pub fn app_token() -> Option<String> {
-    token_in(&*seq_vault::default_store())
-}
-
-/// [`app_token`] from the session kept in `store`.
+/// The GitHub App session kept in `store`: its live token, renewed when due ([`crate::github_app::token`] with the
+/// shipped client id), or `None` when signed out.
 pub fn token_in(store: &dyn seq_vault::Store) -> Option<String> {
     use crate::github_app as app;
     let now = app::now_ms();
     app::token(store, &app::Site::here(), &app::client_id(), now)
 }
 
+/// The kept GitHub App token for the background round. A round that finds no session it can read (signed out, or
+/// refused by the credential store, which on a Mac asks for the password) parks it: later rounds read nothing until
+/// this process keeps a session again ([`crate::github_app::kept`]).
+fn round_token() -> Box<dyn Fn() -> Option<String> + Send> {
+    let parked = sequence_core::sync::Mutex::new(None);
+    Box::new(move || {
+        token_unless_parked(
+            &parked,
+            crate::github_app::kept(),
+            &*seq_vault::default_store(),
+        )
+    })
+}
+
+/// One round's token from `store`, unless the round is parked at `kept` sessions kept.
+fn token_unless_parked(
+    parked: &sequence_core::sync::Mutex<Option<u64>>,
+    kept: u64,
+    store: &dyn seq_vault::Store,
+) -> Option<String> {
+    use crate::github_app as app;
+    let mut at = parked.lock().unwrap_or_else(|e| e.into_inner());
+    if *at == Some(kept) {
+        return None;
+    }
+    let Some(s) = app::load(store) else {
+        *at = Some(kept);
+        return None;
+    };
+    *at = None;
+    app::renewed(
+        store,
+        s,
+        &app::Site::here(),
+        &app::client_id(),
+        app::now_ms(),
+    )
+}
+
 /// Runs linking by account in the background while the node runs. Every [`ROUND_MS`] it reads the list with the kept
 /// GitHub App token and steps the machine, writing the list back when it changed; while a link involving this computer
 /// is under way it steps every [`BUSY_MS`] on the list it read (no call to GitHub, and nothing written: a change there
-/// reads the list again first), so the yeses follow each other quickly. Signed out it reads the credential store once a round and does nothing else. Each full round also keeps the
-/// person's public friend card (`github_friend`).
+/// reads the list again first), so the yeses follow each other quickly. Signed out it reads the credential store once,
+/// then nothing until a sign-in here ([`round_token`]). Each full round also keeps the person's public friend card
+/// (`github_friend`).
 pub fn spawn(peers: Peers) {
-    spawn_with(peers, Box::new(app_token), true);
+    spawn_with(peers, round_token(), true);
 }
 
 /// [`spawn`] with the token from `source` (`seq-node --github` keeps its own sign-in), and the public friend card only
@@ -1733,6 +1768,66 @@ mod tests {
     use super::fake::{machine, FakeGitHub, T0};
     use super::*;
     use crate::peers::devices::DevicePick;
+
+    /// The background round reads the credential store for its token only while a session is there to read: signed
+    /// out, or refused (on a Mac, a password prompt each time), one read parks it until this process keeps a session.
+    #[test]
+    fn a_signed_out_or_refused_round_stops_reading_the_credential_store_until_a_sign_in() {
+        #[derive(Default)]
+        struct Reads {
+            inner: seq_vault::MemStore,
+            refuse: std::sync::atomic::AtomicBool,
+            n: std::sync::atomic::AtomicUsize,
+        }
+        impl seq_vault::Store for Reads {
+            fn get(&self, n: &seq_vault::Name) -> Result<Option<Vec<u8>>, seq_vault::VaultError> {
+                self.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(seq_vault::VaultError::Denied("denied".into()));
+                }
+                self.inner.get(n)
+            }
+            fn put(&self, n: &seq_vault::Name, v: &[u8]) -> Result<(), seq_vault::VaultError> {
+                self.inner.put(n, v)
+            }
+            fn delete(&self, n: &seq_vault::Name) -> Result<(), seq_vault::VaultError> {
+                self.inner.delete(n)
+            }
+        }
+        let reads = |s: &Reads| s.n.load(std::sync::atomic::Ordering::SeqCst);
+        let store = Reads::default();
+        let parked = sequence_core::sync::Mutex::new(None);
+        // Signed out: one read, then the rounds read nothing.
+        for _ in 0..5 {
+            assert_eq!(token_unless_parked(&parked, 0, &store), None);
+        }
+        assert_eq!(reads(&store), 1);
+        // A sign-in here keeps a session: the next round reads it, and so does every round while it is there.
+        let debug = crate::github_app::Site::on(&seq_vault::Backend::Profile(std::env::temp_dir()));
+        crate::github_app::keep_debug(&store.inner, &debug, "fake_ana").unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                token_unless_parked(&parked, 1, &store).as_deref(),
+                Some("fake_ana")
+            );
+        }
+        assert_eq!(reads(&store), 4);
+        // The store refuses: one refused read, then nothing until the next sign-in.
+        store
+            .refuse
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..5 {
+            assert_eq!(token_unless_parked(&parked, 1, &store), None);
+        }
+        assert_eq!(reads(&store), 5);
+        store
+            .refuse
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            token_unless_parked(&parked, 2, &store).as_deref(),
+            Some("fake_ana")
+        );
+    }
 
     /// A GitHub call runs the system's curl by its fixed path, the one a sign-in runs, never a `curl` found on PATH
     /// (a planted one would get the token).

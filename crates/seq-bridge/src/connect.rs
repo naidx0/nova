@@ -174,19 +174,16 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
     }
 }
 
-/// Refresh the admission set even when the Computers panel is closed.
+/// Refresh the admission set even when the Computers panel is closed, while there is a live session to refresh: a
+/// session that ends here, or a credential store that stops reading, clears the admission set and ends the rounds
+/// until the person signs in or opens Connect again (signed out, a round would only ask for their password again).
 pub fn monitor(api: &Arc<Api>) {
     let weak = Arc::downgrade(api);
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(30));
         let Some(api) = weak.upgrade() else { break };
-        if api.live.get().is_some_and(|l| l.peers.get().is_some()) {
-            // Refreshed signed in or not: a lost session or a credential store that cannot be read clears the
-            // admission set too (refresh admits nobody unless the read is bound).
-            let signed_in = seq_shell::account::signed_in();
-            if let (true, Ok(s)) = (signed_in, refresh(&api)) {
-                api.events.emit("connect://status", status(&s));
-            }
+        if let Some(Ok(s)) = seq_shell::account::watch(&api) {
+            api.events.emit("connect://status", status(&s));
         }
     });
 }
