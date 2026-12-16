@@ -638,6 +638,7 @@ pub fn dispatch(
             if matches!(
                 method,
                 "accounts_set_default"
+                    | "accounts_refresh"
                     | "accounts_remove"
                     | "accounts_adopt_login"
                     | "accounts_rename"

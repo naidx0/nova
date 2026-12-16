@@ -592,3 +592,116 @@ fn a_saved_default_home_reads_signed_in_with_no_login_file_until_a_check_says_ot
         "a check that finds no login wins"
     );
 }
+
+/// A plan belongs to the login that reported it. Someone else signing in on the account, or signing it out, used to
+/// keep the old plan on its row (a paid plan on a free account), because a status that named no plan left the stored one.
+#[test]
+fn a_plan_goes_with_the_login_that_reported_it() {
+    let s = open("plan-follows-login");
+    let a = s.add("claude", "Work", None, false).unwrap();
+    let claude = fake("fake-claude");
+    let says = |fields: &str| {
+        std::fs::write(a.home.join(".signed-in"), "").unwrap();
+        std::fs::write(a.home.join(".fake-status.json"), fields).unwrap();
+        s.status(&a.id, Some(&claude)).unwrap();
+        let got = s.get(&a.id).unwrap();
+        (got.identity, got.plan)
+    };
+    let row = |who: &str, plan: Option<&str>| (Some(who.to_string()), plan.map(String::from));
+    let top = r#"{"email": "ana@work.test", "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"}"#;
+    assert_eq!(says(top), row("ana@work.test", Some("Max 20x")));
+    assert_eq!(
+        says(r#"{"email": "ana@work.test"}"#),
+        row("ana@work.test", Some("Max 20x")),
+        "control: the same login read without its plan keeps it"
+    );
+    assert_eq!(
+        says(r#"{"email": "bo@home.test"}"#),
+        row("bo@home.test", None),
+        "someone else's login does not wear the last one's plan"
+    );
+    assert_eq!(
+        says(r#"{"email": "bo@home.test", "subscriptionType": "pro"}"#),
+        row("bo@home.test", Some("Claude Pro"))
+    );
+    s.sign_out(&a.id, &claude).unwrap();
+    let got = s.get(&a.id).unwrap();
+    assert_eq!(
+        (got.identity, got.plan),
+        (None, None),
+        "a signed-out account keeps no plan"
+    );
+}
+
+/// A named provider's account (OpenRouter run on Codex) lists under its own name, so the default Codex's row shows is
+/// the one a Codex chat runs on: making an OpenRouter account its default moves OpenRouter's default, never Codex's,
+/// and a Codex chat with no default never falls to an OpenRouter account added before the Codex one.
+#[test]
+fn a_named_providers_account_is_never_its_harness_clis_default() {
+    let s = open("named-default");
+    let endpoint = |name: &str| {
+        s.add_provider_endpoint(
+            "codex",
+            name,
+            "https://openrouter.ai/api/v1",
+            None,
+            "vendor/model",
+            "chat",
+        )
+        .unwrap()
+    };
+    let router = endpoint("OpenRouter");
+    let router2 = endpoint("OpenRouter");
+    let cli = s.add("codex", "Personal", None, false).unwrap();
+    let group = format!("{CUSTOM_PREFIX}{}", slug("OpenRouter"));
+    let defaults = |s: &Accounts| -> Vec<(String, String)> {
+        s.by_provider()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let d = p.accounts.iter().find(|a| a.is_default).unwrap();
+                (p.provider.clone(), d.id.clone())
+            })
+            .collect()
+    };
+    let global = vec!["global".to_string()];
+    assert_eq!(
+        defaults(&s),
+        [
+            (group.clone(), router.id.clone()),
+            ("codex".into(), cli.id.clone())
+        ]
+    );
+    assert_eq!(s.default_for(&global, "codex").unwrap(), None);
+    assert_eq!(
+        s.first_for("codex").unwrap().map(|a| a.id),
+        Some(cli.id.clone()),
+        "with no default a Codex chat runs on the account the Codex row marks, not the OpenRouter one added first"
+    );
+    // Settings asks for the account's provider; the default lands on the row the account lists under.
+    s.set_default("global", "codex", &router2.id).unwrap();
+    assert_eq!(
+        defaults(&s),
+        [
+            (group.clone(), router2.id.clone()),
+            ("codex".into(), cli.id.clone())
+        ]
+    );
+    assert_eq!(
+        s.default_for(&global, "codex").unwrap(),
+        None,
+        "a Codex chat does not move to OpenRouter"
+    );
+    assert_eq!(
+        s.default_for(&global, &group).unwrap(),
+        Some(router2.id.clone())
+    );
+    s.set_default("global", "codex", &cli.id).unwrap();
+    assert_eq!(
+        s.default_for(&global, "codex").unwrap(),
+        Some(cli.id.clone())
+    );
+    // A Claude account is still refused as a Codex default.
+    let claude = s.add("claude", "Work", None, false).unwrap();
+    assert!(s.set_default("global", "codex", &claude.id).is_err());
+}
