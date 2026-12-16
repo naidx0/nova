@@ -760,8 +760,11 @@ test("a connect link asks before it is used, and says what it replaces", () => {
 
 test("a connect link is asked about only once the address in effect is known and is this app's to change", () => {
   const link = { offered: { host: "connect.example.test" }, offer() {} } as any;
+  // The Machines page shows SignIn only once Connect's status reads signed out, or could not be read (`failed`), and
+  // what a connect link may do now reads that status (fleet.linkUse): the fixture carries the signed-out one it stands for.
   const render = (props: Parameters<typeof pages.SignIn>[0]) => renderToStaticMarkup(
-    <fleet.ConnectContext.Provider value={link}><pages.SignIn {...props} /></fleet.ConnectContext.Provider>);
+    <fleet.ConnectContext.Provider value={{ ...link, status: { signed_in: false } }}><pages.SignIn {...props} />
+    </fleet.ConnectContext.Provider>);
   const saved = { url: "https://old.example.test", from: "setting" };
   const notUsed = /, so <b>connect\.example\.test<\/b> was not used\.<\/p><button class="pill">OK<\/button>/;
   // Known and saved here: asked, and the offer stands alone, with no sign-in or Cancel left over beneath it.
