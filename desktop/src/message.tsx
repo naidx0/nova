@@ -1,4 +1,4 @@
-import { Component, Suspense, createContext, lazy, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, Suspense, createContext, lazy, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Data, TurnArtifact } from "./api";
 import { inlineWidget, reasons, type InlineV1 } from "./inline_ui";
 import {
@@ -101,6 +101,10 @@ export function fileUrl(path: string, root?: string) {
   return "file://" + (full.startsWith("/") ? "" : "/") + encodeURI(full).replace(/[?#]/g, encodeURIComponent);
 }
 const picture = /\.(?:png|jpe?g|webp|gif)$/i;
+// The open thread when another computer runs it: what its turns made comes from there (`thread_file`), never from a
+// file of the same name on this computer. `online`: that computer is linked now.
+export type ThreadHost = { thread: string; online: boolean };
+export const Host = createContext<ThreadHost | null | undefined>(null);
 // The Markdown renderer is the largest part of a reply and no reply is drawn at launch, so it loads after the first
 // paint. A reply that arrives before it has loaded shows as plain text for that frame.
 let markdown: typeof import("./markdown") | undefined;
@@ -469,6 +473,7 @@ function Picture({ src }: { src: string }) {
   return <img className="stepPicture" src={src} alt="" loading="lazy" decoding="async" onError={() => fail(true)} />;
 }
 function Row({ step, clock, root }: { step: Step; clock?: number; root?: string }) {
+  const host = useContext(Host);
   const now = clock !== undefined;
   if (step.said) return <div className="said"><Message user={false} text={step.text} /></div>;
   if (step.kind === "think" && !now && !step.failed) return <Thought text={step.text} />;
@@ -479,7 +484,8 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
     : Ring;
   // A live thought streams under its line instead of repeating its first words beside it.
   const what = step.kind === "think" ? (now ? "" : step.text.split("\n")[0]) : step.what;
-  const src = step.kind === "read" && picture.test(step.what) ? fileUrl(step.what, root) : undefined;
+  const shot = step.kind === "read" && picture.test(step.what) && step.what;
+  const src = shot && !host && fileUrl(shot, root);
   return (
     <>
       <div className={now ? "step now" : "step"} data-kind={step.kind} data-failed={step.failed || undefined}>
@@ -502,6 +508,8 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
         <p className="liveThought">{step.text.slice(-2400)}</p>
       )}
       {src && <Picture key={src} src={src} />}
+      {/* Read from the computer that runs the thread; it comes with the Markdown renderer, loaded after first paint. */}
+      {shot && host && markdown && <markdown.HostPicture host={host} path={shot} />}
     </>
   );
 }

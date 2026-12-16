@@ -41,6 +41,8 @@ export default function Editor({
   const [state, set] = useState<{ kind: "clean" | "edited" | "saving" | "saved" | "failed"; note?: string }>({ kind: "clean" });
   const edited = useRef(false);
   const { data, error } = useQuery("read", { ...scope, name }, rev);
+  // A thread another computer runs gives the file with nothing to compare it with: it opens as a file.
+  const compare = diff && data?.before != null;
   async function save() {
     const text = view.current?.state.doc.toString();
     if (text === undefined || !edited.current) return;
@@ -85,10 +87,10 @@ export default function Editor({
       collapseUnchanged: { margin, minSize: 2 * margin },
     };
     const editor =
-      diff && prefs.split
+      compare && prefs.split
         ? new MergeView({
             parent,
-            a: { doc: data.before, extensions },
+            a: { doc: data.before ?? "", extensions },
             b: { doc: data.after, extensions },
             ...options,
           })
@@ -97,9 +99,9 @@ export default function Editor({
             doc: data.after,
             extensions: [
               ...extensions,
-              diff
+              compare
                 ? unifiedMergeView({
-                    original: data.before,
+                    original: data.before ?? "",
                     ...options,
                     mergeControls: false,
                   })
@@ -116,7 +118,7 @@ export default function Editor({
       editor.destroy();
       view.current = null;
     };
-  }, [data?.before, data?.after, prefs.wrap, prefs.split, prefs.words, diff, name, editable]);
+  }, [data?.before, data?.after, prefs.wrap, prefs.split, prefs.words, compare, name, editable]);
   // Another chip naming another line of the file already open moves the cursor there.
   useEffect(() => {
     if (view.current && line != null) go(view.current, line);

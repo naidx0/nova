@@ -1,9 +1,10 @@
 // An artifact an agent published as blocks (`{title, source, blocks: [{kind, data}]}`): its title, where it came
 // from, and each block drawn as itself. A kind this view does not know folds its own data away; the document is never
 // shown as JSON text.
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { call, type Data } from "./api";
-import { Message } from "./message";
+import { Host, Message } from "./message";
+import { useHostPicture } from "./turn_files";
 import { Artifact, Globe } from "./icons";
 
 export type Block = { kind: string; data: Data };
@@ -29,12 +30,16 @@ export function blockPage(content?: string): BlockDoc | undefined {
 
 // A picture from the chat's folder comes through the engine, which reads only files inside the project; a data: picture
 // draws as it is. One that cannot load says so in its place.
+// In a thread another computer runs, the picture comes from that computer.
 function Picture({ path, caption, project }: { path: string; caption: string; project?: string }) {
   const inline = /^data:image\/[\w.+-]+;base64,/i.test(path) ? path : "";
-  const [src, set] = useState(inline);
+  const host = useContext(Host);
+  const there = useHostPicture(inline ? null : host, path);
+  const [own, set] = useState(inline);
   const [failed, fail] = useState(!path);
+  const src = host && !inline ? there.src : own;
   useEffect(() => {
-    if (inline || !path) return;
+    if (inline || !path || host) return;
     let live = true;
     call<{ mime: string; data: string }>("file_image", { path, project: project ?? null }).then(
       (r) => live && set("data:" + r.mime + ";base64," + r.data),
@@ -43,16 +48,16 @@ function Picture({ path, caption, project }: { path: string; caption: string; pr
     return () => {
       live = false;
     };
-  }, [path, project, inline]);
+  }, [path, project, inline, host]);
   const name = path.startsWith("data:") ? "Image" : path.split(/[\\/]/).at(-1) || "Image";
   return (
     <figure className="blockImage">
       {src && !failed ? (
         <img src={src} alt={caption || name} onError={() => fail(true)} />
       ) : (
-        <div className="blockMissing" role={failed ? "status" : undefined}>
+        <div className="blockMissing" role={failed || there.error ? "status" : undefined}>
           <Artifact />
-          {failed ? "Couldn’t open " + name : "Loading image"}
+          {host && there.error && !inline ? there.error : failed ? "Couldn’t open " + name : "Loading image"}
         </div>
       )}
       {caption && <figcaption>{caption}</figcaption>}
