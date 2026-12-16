@@ -330,7 +330,7 @@ test("a message sent while the turn runs steers it: the turn stops and the messa
 });
 
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
-  const { call, project } = await session(t);
+  const { call, project, env } = await session(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread) => call("send", {
     project, provider: "claude", model: model.id, thread_id: thread,
@@ -348,8 +348,13 @@ test("two identical messages sent at once while the turn runs each run once", { 
   assert.equal(await asked(), 2, "each message ran as a turn of its own");
   for (let i = 0; i < 100 && (await call("queue_list", { thread_id: Number(thread) })).length; i++) await delay(100);
   assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), [], "nothing is left queued");
+  for (let i = 0; i < 100 && (await status()) === "running"; i++) await delay(100);
+  assert.equal(await status(), "done");
   await delay(1000);
   assert.equal(await asked(), 2, "and neither ran twice");
+  assert.deepEqual((await call("detail", { thread })).messages.filter((m) => m.kind === "error"), []);
+  const received = readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(received.filter((p) => p.text.includes("Same words")).length, 2, "the CLI received both steers");
 });
 
 test("Stop ends a turn whose CLI is stuck in a command and never answers the interrupt", { timeout: 40000 }, async (t) => {

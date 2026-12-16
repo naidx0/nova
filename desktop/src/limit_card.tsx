@@ -161,3 +161,91 @@ export function ThreadLimit({
     />
   );
 }
+
+type Visit = { current: { visit: number } };
+
+export async function finishSwap(work: Promise<unknown>, place: Visit, clear: () => void, report: (message: string) => void) {
+  const visit = place.current.visit;
+  try {
+    await work;
+    if (visit === place.current.visit) clear();
+  } catch (e) {
+    if (visit === place.current.visit) report(reason(e));
+  }
+}
+
+export function RunAction({ thread, checkpoint, live, limited, provider, model, name, effort, place, clear, refresh, report }: {
+  limited?: boolean;
+  place: Visit;
+  clear: () => void;
+  thread: string;
+  checkpoint: { prompt: number; agent: string; model: string; effort?: string };
+  live: boolean;
+  provider: string;
+  model: string;
+  name: string;
+  effort: string;
+  refresh: () => void;
+  report: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const changed = checkpoint.agent !== provider;
+  if (limited) return null;
+  if (live && !changed && checkpoint.model === model && (checkpoint.effort || "") === effort) return null;
+  async function resume() {
+    setBusy(true);
+    try {
+      await finishSwap(
+        rpc("thread_hotswap", { thread_id: +thread, prompt: checkpoint.prompt, provider, model, effort }),
+        place, clear, report,
+      );
+    } finally {
+      refresh();
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="limitHold">
+      <span className="limitHoldText">
+        {changed ? label(provider) + " will receive this thread’s context." : live ? "Switch to " + name : "Run interrupted"}
+      </span>
+      <div className="limitHoldActions">
+        <button type="button" className="primary" disabled={busy} onClick={resume}>
+          {busy ? "Continuing…" : live ? "Swap & continue" : "Continue on " + name}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Keep the composer notices together so a limit owns recovery while it is active. */
+export function ThreadActions({ thread, hold, refresh, report, unavailable, warning, from, keep, send, run }:
+  Parameters<typeof ThreadLimit>[0] & {
+    unavailable?: string;
+    warning?: string;
+    from?: string;
+    keep: () => void;
+    send?: () => void;
+    run?: Omit<Parameters<typeof RunAction>[0], "thread" | "refresh" | "report" | "limited">;
+  }) {
+  return (
+    <>
+      {unavailable && (
+        <section className="limitHold" role="status">
+          <span className="limitHoldText">{unavailable}</span>
+        </section>
+      )}
+      {warning && (
+        <section className="limitHold" role="status">
+          <span className="limitHoldText">{warning}</span>
+          <div className="limitHoldActions">
+            <button type="button" onClick={keep}>Keep {label(from || "")}</button>
+            <button type="button" className="primary" disabled={!send} onClick={send}>Send</button>
+          </div>
+        </section>
+      )}
+      {run && !unavailable && <RunAction {...run} thread={thread} limited={!!hold} refresh={refresh} report={report} />}
+      {hold && <ThreadLimit thread={thread} hold={hold} refresh={refresh} report={report} />}
+    </>
+  );
+}

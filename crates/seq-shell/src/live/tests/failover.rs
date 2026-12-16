@@ -1261,3 +1261,49 @@ async fn brain_v2_switch_reads_evidence_after_the_turn_started() {
     live.close_sessions();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn hotswap_checked_account_survives_missing_or_replaced_card_binding() {
+    let dir = scratch("swap-account");
+    let launches = dir.join("launches");
+    let claude = fake_with_env(
+        &dir,
+        "fake-claude",
+        &[("FAKE_LAUNCHES", launches.to_string_lossy().into_owned())],
+    );
+    let accounts = seq_accounts::Accounts::open(dir.join("data"), dir.join("home")).unwrap();
+    let account = accounts.add("claude", "Main", None, false).unwrap();
+    drop(accounts);
+    let app = live_app(&dir, vec![("claude", claude.clone())]);
+    let live = &app.live;
+    let thread = live
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("t", "claude", None)
+        .unwrap();
+    for overwrite in [false, true] {
+        if overwrite {
+            live.bind_switch(thread, "claude", account.id.clone());
+        }
+        let run = live.run_ids.run_id(thread, "claude");
+        live.hub.set_run_mode(&run, Mode::Auto);
+        let (_tx, mut rx) = tokio::sync::oneshot::channel();
+        let refused = live
+            .open_chat_stoppable(
+                "claude",
+                claude.clone(),
+                thread,
+                &run,
+                vec![],
+                None,
+                None,
+                &mut rx,
+                Some("other-account"),
+            )
+            .await;
+        assert!(refused.err().is_some_and(|e| e.contains("account changed")));
+        assert!(!launches.exists());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

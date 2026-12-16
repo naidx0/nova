@@ -96,8 +96,7 @@ import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes, type 
 import { asTokens, asUsd, Figure, PlanWindow, reportsLimit, Waffle, windowsOf, type Format } from "./quota";
 import "./pages_v2.css";
 import previewFrame from "./preview_frame.json";
-// The pages chunk's default is the limit card, which the thread view loads with them only when a limit holds a thread.
-export { ThreadLimit as default } from "./limit_card";
+export { ThreadActions as default } from "./limit_card";
 // Its own chunk: only the Machines card needs it.
 const TestConnection = lazy(() => import("./fleet_diag").then((m) => ({ default: m.TestConnection })));
 function modelName(id: string) {

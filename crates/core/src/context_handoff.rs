@@ -98,6 +98,7 @@ pub struct Turn {
     pub reply: String,
     pub plan: Vec<PlanItem>,
     pub commands: Vec<Command>,
+    pub completed: Vec<String>,
     pub files: Vec<FileChange>,
     pub errors: Vec<String>,
 }
@@ -331,7 +332,7 @@ pub(crate) fn command_result(command: &str, exit: Option<i32>) -> String {
 
 /// One turn as text, each field scrubbed then cut, unable to close the prompt's blocks. `ask_only`: the person's
 /// message alone (a turn whose whole does not fit). Returns the text and how many command outputs were cut.
-fn render(t: &Turn, ask_only: bool) -> (String, usize) {
+fn render(t: &Turn, ask_only: bool, checkpoint: bool) -> (String, usize) {
     let mut s = String::new();
     let mut cut = 0;
     if ask_only {
@@ -359,6 +360,11 @@ fn render(t: &Turn, ask_only: bool) -> (String, usize) {
         s.push_str("Plan:\n");
         for p in &t.plan {
             s.push_str(&format!("- {}: {}\n", plan_word(p.status), scrub(&p.text)));
+        }
+    }
+    if checkpoint {
+        for action in &t.completed {
+            s.push_str(&format!("Completed (verify before repeating): {action}\n"));
         }
     }
     for c in &t.commands {
@@ -411,12 +417,36 @@ fn header(from: &[Side], delta: bool, first: usize, last: usize, left_out: &[usi
 /// person's message fit (an empty frame is never sent). Whole turns only: the latest, then the first (each its message
 /// alone when the whole turn does not fit), then newest to oldest until one does not fit. What was left out is named.
 pub fn build(turns: &[Turn], from: &[Side], delta: bool, budget: usize) -> Option<Built> {
+    build_inner(turns, from, delta, budget, false)
+}
+
+pub const CONTINUE: &str = "Continue the interrupted request from the saved progress. Do not repeat completed steps. Check unfinished work against the workspace first.";
+
+/// A continuation must carry the interrupted work. Never silently reduce it to the request alone.
+pub fn build_checkpoint(turns: &[Turn], from: &[Side], budget: usize) -> Option<Built> {
+    // Keep the original request and all of its continuations together, even after several switches.
+    let start = turns.iter().rposition(|t| t.ask != CONTINUE)?;
+    let built = build_inner(turns, from, false, budget, true)?;
+    if built.left_out.iter().any(|&n| n >= turns[start].n) {
+        return None;
+    }
+    Some(built)
+}
+
+fn build_inner(
+    turns: &[Turn],
+    from: &[Side],
+    delta: bool,
+    budget: usize,
+    checkpoint: bool,
+) -> Option<Built> {
     let (first, last) = (turns.first()?.n, turns.last()?.n);
     let frame = estimate_tokens(&header(from, delta, first, last, &[]))
         + estimate_tokens(CLOSE)
         + LEFT_OUT_ROOM / 4;
     let mut room = budget.checked_sub(frame)?;
-    let rendered: Vec<(String, usize)> = turns.iter().map(|t| render(t, false)).collect();
+    let rendered: Vec<(String, usize)> =
+        turns.iter().map(|t| render(t, false, checkpoint)).collect();
     let mut kept: Vec<Option<(String, usize)>> = vec![None; turns.len()];
     let mut take = |i: usize, text: (String, usize), room: &mut usize| {
         let t = estimate_tokens(&text.0);
@@ -429,10 +459,16 @@ pub fn build(turns: &[Turn], from: &[Side], delta: bool, budget: usize) -> Optio
     };
     let n = turns.len();
     if !take(n - 1, rendered[n - 1].clone(), &mut room) {
-        take(n - 1, render(&turns[n - 1], true), &mut room);
+        if checkpoint {
+            return None;
+        }
+        take(n - 1, render(&turns[n - 1], true, false), &mut room);
     }
     if n > 1 && !take(0, rendered[0].clone(), &mut room) {
-        take(0, render(&turns[0], true), &mut room);
+        if checkpoint && turns[1..].iter().all(|t| t.ask == CONTINUE) {
+            return None;
+        }
+        take(0, render(&turns[0], true, false), &mut room);
     }
     for i in (1..n.saturating_sub(1)).rev() {
         if !take(i, rendered[i].clone(), &mut room) {
@@ -834,7 +870,7 @@ impl Store {
         };
         let mut texts: Vec<Message> = vec![];
         let mut done = String::new();
-        // A step by its call id (or its label and target when the agent gives none): its last row and what it said.
+        // Without a call id, only an unfinished step can take an update with the same label and target.
         let mut steps: Vec<(Option<String>, String, i64, AgentEvent)> = vec![];
         for m in &msgs {
             if m.id == start {
@@ -851,12 +887,7 @@ impl Store {
                         Ok(AgentEvent::Plan { items }) => t.plan = items,
                         Ok(AgentEvent::Done { summary }) => done = summary,
                         Ok(AgentEvent::Error { message }) => t.errors.push(message),
-                        Ok(
-                            ev @ AgentEvent::Step {
-                                kind: StepKind::Term | StepKind::Edit,
-                                ..
-                            },
-                        ) => {
+                        Ok(ev @ AgentEvent::Step { .. }) => {
                             let AgentEvent::Step {
                                 id, label, target, ..
                             } = &ev
@@ -864,9 +895,18 @@ impl Store {
                                 continue;
                             };
                             let name = format!("{label}\t{target}");
-                            match steps.iter_mut().find(|(i, n, _, _)| match (i, id) {
+                            match steps.iter_mut().find(|(i, n, _, previous)| match (i, id) {
                                 (Some(a), Some(b)) => a == b,
-                                (None, None) => *n == name,
+                                (None, None) => {
+                                    *n == name
+                                        && matches!(
+                                            previous,
+                                            AgentEvent::Step {
+                                                status: StepStatus::Running,
+                                                ..
+                                            }
+                                        )
+                                }
                                 _ => false,
                             }) {
                                 Some(s) => {
@@ -927,6 +967,13 @@ impl Store {
                             removed: r,
                         }),
                     }
+                }
+                StepKind::Think => {}
+                _ if status == StepStatus::Done => {
+                    t.completed.push(format!(
+                        "{kind:?} #{msg_id} {}",
+                        cut_middle(&scrub(&label), 256)
+                    ));
                 }
                 _ => {}
             }
@@ -1147,6 +1194,32 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoint_never_falls_back_to_just_the_request() {
+        let turn = Turn {
+            n: 1,
+            ask: "finish".into(),
+            // A unique marker distinguishes tool progress from the continuation instruction itself.
+            reply: "completed-layout ".repeat(800),
+            ..Turn::default()
+        };
+        let turns = [
+            turn,
+            Turn {
+                n: 2,
+                ask: CONTINUE.into(),
+                ..Turn::default()
+            },
+        ];
+        let small = build(&turns, &[], false, 512).unwrap();
+        assert!(!small.text.contains("completed-layout"));
+        assert!(build_checkpoint(&turns, &[], 512).is_none());
+        assert!(build_checkpoint(&turns, &[], MAX_TOKENS)
+            .unwrap()
+            .text
+            .contains("completed-layout"));
+    }
 
     /// The rows docs/CORE-API.md "Context handoff" writes parse as this module's rows and write back the same bytes.
     #[test]

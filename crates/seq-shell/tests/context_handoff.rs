@@ -1480,3 +1480,567 @@ async fn only_the_persons_own_command_goes_bare() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+async fn held_checkpoint(dir: &Path, api: &seq_shell::Api) -> (i64, i64) {
+    hold_request(dir, api, "fix the failing alpha test").await
+}
+
+async fn hold_request(dir: &Path, api: &seq_shell::Api, ask: &str) -> (i64, i64) {
+    std::fs::write(dir.join("claude.env"), "export FAKE_HOLD=1\n").unwrap();
+    let t = thread(api, dir);
+    api.run_agent(
+        t,
+        ask.into(),
+        "claude".into(),
+        Mode::Skip,
+        Some("opus".into()),
+        None,
+        Some(project(dir)),
+        None,
+        None,
+        None,
+        Arc::new(|_| true),
+    )
+    .await
+    .unwrap();
+    wait_for("the completed command", || {
+        rows(api, t)
+            .iter()
+            .any(|m| m.kind == "text" && m.role == "agent")
+    })
+    .await;
+    let id = api.store.lock().unwrap().handoff_mark(t).unwrap();
+    (t, id)
+}
+
+fn target() -> Side {
+    let m = &sequence_core::providers::registry()
+        .provider("codex")
+        .unwrap()
+        .models[0];
+    Side {
+        agent: "codex".into(),
+        model: m.id.clone(),
+        effort: m.recommended.clone(),
+    }
+}
+
+fn connect_target(dir: &Path, api: &seq_shell::Api) {
+    std::fs::create_dir_all(dir.join("home/.codex")).unwrap();
+    std::fs::write(dir.join("home/.codex/auth.json"), "{}").unwrap();
+    std::fs::write(dir.join("home/.codex/.signed-in"), "").unwrap();
+    api.accounts_use_default("codex", "Work", "default")
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_stops_only_the_seen_run_and_hands_completed_work_to_codex() {
+    let dir = scratch("seq-swap");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    assert!(
+        api.thread_hotswap(t, id, target()).await.is_err(),
+        "signed out"
+    );
+    connect_target(&dir, &api);
+    let mut bad = target();
+    bad.model = "missing".into();
+    assert!(api.thread_hotswap(t, id, bad).await.is_err());
+    let mut bad = target();
+    bad.effort = Some("missing".into());
+    assert!(api.thread_hotswap(t, id, bad).await.is_err());
+    api.store
+        .lock()
+        .unwrap()
+        .set_kv(&format!("run_on:{t}"), "away")
+        .unwrap();
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    api.store
+        .lock()
+        .unwrap()
+        .set_kv(&format!("run_on:{t}"), "")
+        .unwrap();
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "running"
+    );
+    api.thread_hotswap(t, id, target()).await.unwrap();
+    wait_for("the continuation", || !prompts(&dir, "codex").is_empty()).await;
+    let sent = prompts(&dir, "codex");
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("fix the failing alpha test") && sent[0].contains("suite: 17 passed"));
+    assert!(!sent[0].contains(KEY));
+    assert!(sent[0].contains("Do not repeat"));
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    wait_for("the new turn to finish", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert_eq!(records(&api, t)[0].state, State::Delivered);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_resumes_a_stopped_checkpoint_after_restart() {
+    let dir = scratch("seq-restart-swap");
+    let (t, id) = {
+        let (_live, api) = boot(&dir);
+        let (t, id) = held_checkpoint(&dir, &api).await;
+        api.v2_stop_thread(t.to_string()).unwrap();
+        wait_for("stop", || {
+            api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+        })
+        .await;
+        (t, id)
+    };
+    let (_live, api) = boot(&dir);
+    connect_target(&dir, &api);
+    api.thread_hotswap(t, id, target()).await.unwrap();
+    wait_for("the resumed turn to finish", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert!(prompts(&dir, "codex")[0].contains("suite: 17 passed"));
+    assert_eq!(prompts(&dir, "claude").len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_recovers_the_interrupted_request_on_the_same_provider() {
+    let dir = scratch("seq-interrupted");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    let model = &sequence_core::providers::registry()
+        .provider("claude")
+        .unwrap()
+        .models[0];
+    let side = Side {
+        agent: "claude".into(),
+        model: model.id.clone(),
+        effort: model.recommended.clone(),
+    };
+    let prompt = {
+        let s = api.store.lock().unwrap();
+        let ask = s
+            .add_run_message("lost", t, "user", "text", "finish the layout")
+            .unwrap();
+        s.mark_own_prompt(t, ask).unwrap();
+        s.begin_checkpoint(t, "lost", ask, &side, &project(&dir), &project(&dir))
+            .unwrap();
+        s.set_status(t, "running").unwrap();
+        s.record_run_event_id(
+            "lost",
+            t,
+            "claude",
+            "d1",
+            &sequence_core::AgentEvent::Text {
+                delta: "navigation is complete".into(),
+            },
+        )
+        .unwrap();
+        s.settle_orphans("interrupted").unwrap();
+        ask
+    };
+    std::fs::write(dir.join("home/.claude/.signed-in"), "").unwrap();
+    api.accounts_use_default("claude", "Work", "default")
+        .unwrap();
+    api.thread_hotswap(t, prompt, side).await.unwrap();
+    wait_for("resumed reply", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    let sent = prompts(&dir, "claude");
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("finish the layout") && sent[0].contains("navigation is complete"));
+    assert!(api.continuation_pick(t).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_refuses_unanswered_approval() {
+    let dir = scratch("swap-held");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    {
+        let s = api.store.lock().unwrap();
+        let c = s.run_checkpoint(t).unwrap().unwrap();
+        s.put_held(
+            "wait",
+            &c.run,
+            Some(t),
+            "agent",
+            "edit",
+            "Review",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+    }
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "running"
+    );
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_refuses_an_open_question() {
+    let dir = scratch("swap-question");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    let card = serde_json::json!({"card":"question","title":"Where?","options":["Here","There"]});
+    api.store
+        .lock()
+        .unwrap()
+        .add_message(t, "agent", "card", &card.to_string())
+        .unwrap();
+    assert!(api
+        .thread_hotswap(t, id, target())
+        .await
+        .unwrap_err()
+        .contains("question"));
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_refuses_to_drop_plan_mode() {
+    let dir = scratch("swap-plan");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    api.store
+        .lock()
+        .unwrap()
+        .set_thread_permission_mode(t, "claude", "plan")
+        .unwrap();
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "running"
+    );
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_oversized_plan_leaves_the_run_alive() {
+    let dir = scratch("swap-large");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    {
+        let s = api.store.lock().unwrap();
+        let c = s.run_checkpoint(t).unwrap().unwrap();
+        let plan = serde_json::json!({"type":"plan","items":[{"text":"large ".repeat(40000),"status":"pending"}]});
+        s.add_run_message(&c.run, t, "agent", "plan", &plan.to_string())
+            .unwrap();
+    }
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "running"
+    );
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_checkpoint_rolls_back_a_failed_start() {
+    let dir = scratch("swap-rollback");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let before = api.store.lock().unwrap().turn_retry(t).unwrap();
+    let db = rusqlite::Connection::open(dir.join("data/sequence.db")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_start BEFORE UPDATE OF status ON threads WHEN NEW.status='running' BEGIN SELECT RAISE(ABORT,'no start'); END;").unwrap();
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    let s = api.store.lock().unwrap();
+    assert_eq!(s.handoff_mark(t).unwrap(), id);
+    assert_eq!(s.run_checkpoint(t).unwrap().unwrap().prompt, id);
+    assert_eq!(
+        s.turn_retry(t).unwrap(),
+        before,
+        "rollback keeps the retry identity"
+    );
+    assert_eq!(
+        s.turn_retry(t).unwrap().prompt,
+        "fix the failing alpha test"
+    );
+}
+
+async fn draining_swap(
+    dir: &Path,
+    api: &Arc<seq_shell::Api>,
+) -> (i64, String, tokio::task::JoinHandle<Result<(), String>>) {
+    connect_target(dir, api);
+    let t = thread(api, dir);
+    let run = api.runs.run_id(t, "claude");
+    let id = {
+        let s = api.store.lock().unwrap();
+        let id = s
+            .add_run_message(&run, t, "user", "text", "finish")
+            .unwrap();
+        s.mark_own_prompt(t, id).unwrap();
+        s.begin_checkpoint(
+            t,
+            &run,
+            id,
+            &Side {
+                agent: "claude".into(),
+                ..Default::default()
+            },
+            &project(dir),
+            &project(dir),
+        )
+        .unwrap();
+        s.set_status(t, "running").unwrap();
+        id
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    api.runs.register(&run, t, tx);
+    let app = api.clone();
+    let swap = tokio::spawn(async move { app.thread_hotswap(t, id, target()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    api.store.lock().unwrap().set_status(t, "stopped").unwrap();
+    (t, run, swap)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_stop_during_drain_cancels_the_replacement() {
+    let dir = scratch("swap-stop");
+    let (_live, api) = boot(&dir);
+    let (t, run, swap) = draining_swap(&dir, &api).await;
+    // Codex uses app-server for the required account/read probe before the drain.
+    let probes = spawns(&dir, "codex");
+    let before = api.store.lock().unwrap().turn_retry(t).unwrap();
+    assert_eq!(probes.len(), 1);
+    assert_eq!(probes[0]["argv"], serde_json::json!(["app-server"]));
+    api.v2_stop_thread(t.to_string()).unwrap();
+    api.runs.finish(&run);
+    assert_eq!(swap.await.unwrap().unwrap_err(), "Continuation stopped.");
+    assert_eq!(spawns(&dir, "codex"), probes, "no replacement process");
+    assert_eq!(
+        api.store.lock().unwrap().turn_retry(t).unwrap(),
+        before,
+        "Stop keeps the retry identity"
+    );
+    assert!(prompts(&dir, "codex").is_empty());
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "stopped"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_excludes_send_during_drain() {
+    let dir = scratch("swap-send");
+    let (_live, api) = boot(&dir);
+    let (t, run, swap) = draining_swap(&dir, &api).await;
+    let req = serde_json::from_value(
+        serde_json::json!({"thread_id":t.to_string(),"model":"","effort":"","text":"second"}),
+    )
+    .unwrap();
+    let result = api.v2_send_prompt(req);
+    api.runs.finish(&run);
+    assert!(result.is_err());
+    swap.await.unwrap().unwrap();
+    wait_for("only one turn", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert_eq!(prompts(&dir, "codex").len(), 1);
+    assert!(prompts(&dir, "claude").is_empty());
+}
+
+#[test]
+fn checkpoint_keeps_redacted_tool_and_computer_completions() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("test", "claude", None).unwrap();
+    s.add_message(t, "user", "text", "finish").unwrap();
+    for kind in ["tool", "computer"] {
+        let body = serde_json::json!({"type":"step","kind":kind,"label":format!("finished-{kind} {KEY}"),"status":"done","detail":"private-input"});
+        s.add_message(t, "agent", "step", &body.to_string())
+            .unwrap();
+    }
+    let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+    let built = sequence_core::context_handoff::build_checkpoint(&turns, &[], 24000).unwrap();
+    assert!(built.text.contains("finished-tool") && built.text.contains("finished-computer"));
+    assert!(!built.text.contains(KEY) && !built.text.contains("private-input"));
+}
+
+#[test]
+fn checkpoint_preserves_repeated_idless_tool_calls_before_a_new_attempt() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("test", "claude", None).unwrap();
+    s.add_message(t, "user", "text", "finish").unwrap();
+    for status in ["running", "done", "running", "done", "running"] {
+        let body = serde_json::json!({"type":"step","kind":"tool","label":"create ticket","target":"board","status":status});
+        s.add_message(t, "agent", "step", &body.to_string())
+            .unwrap();
+    }
+    let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+    let built = sequence_core::context_handoff::build_checkpoint(&turns, &[], 24000).unwrap();
+    assert_eq!(built.text.matches("create ticket").count(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_reservation_prevents_a_timed_retry_from_claiming_the_prompt() {
+    let dir = scratch("swap-timer");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    {
+        let s = api.store.lock().unwrap();
+        let id = s.add_message(t, "user", "text", "resume work").unwrap();
+        s.mark_own_prompt(t, id).unwrap();
+        s.set_status(t, "running").unwrap();
+        s.set_status(t, "failed").unwrap();
+        s.turn_resume_at(t, Some(100)).unwrap();
+    }
+    let pending = api.runs.reserve_start(t).unwrap();
+    assert_eq!(api.resume_due(100).await.unwrap(), 0);
+    assert_eq!(api.turn_next_get(t).unwrap().resume_at, Some(100));
+    assert!(prompts(&dir, "claude").is_empty());
+    drop(pending);
+    assert_eq!(api.resume_due(100).await.unwrap(), 1);
+    assert_eq!(api.resume_due(100).await.unwrap(), 0);
+    wait_for("retry finished", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert_eq!(prompts(&dir, "claude").len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_connector_failure_cannot_move_a_read_only_turn() {
+    pinned_connector(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_missing_connector_cannot_move_a_read_only_turn() {
+    pinned_connector(false).await;
+}
+
+async fn pinned_connector(connected: bool) {
+    let dir = scratch("swap-connector");
+    let (_live, api) = boot(&dir);
+    let (t, id) = hold_request(&dir, &api, "read my Gmail for the invoice, gmail fails").await;
+    connect_target(&dir, &api);
+    // Shot mode reads only the last instruction, hiding the failed tool call in the handoff.
+    std::fs::write(dir.join("codex.env"), "unset FAKE_SHOT\n").unwrap();
+    if connected {
+        std::fs::write(
+            dir.join("home/.codex/config.toml"),
+            "[mcp_servers.gmail]\nurl = \"https://gmailmcp.googleapis.com/mcp/v1\"\n",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        dir.join("claude.env"),
+        "export FAKE_MCP_LIST='claude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ✔ Connected'\n",
+    )
+    .unwrap();
+    api.store
+        .lock()
+        .unwrap()
+        .set_thread_permission_mode(t, "codex", "read-only")
+        .unwrap();
+    let before = prompts(&dir, "claude");
+    api.thread_hotswap(t, id, target()).await.unwrap();
+    wait_for("connector outcome", || {
+        rows(&api, t).iter().any(|m| m.kind == "error") || prompts(&dir, "claude") != before
+    })
+    .await;
+    assert_eq!(prompts(&dir, "claude"), before, "no connector takeover");
+    assert_eq!(prompts(&dir, "codex").len(), 1);
+    let messages = rows(&api, t);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.kind == "error" && m.body.contains("Gmail failed through Codex.")),
+        "{messages:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_read_only_target_at_99_percent_cannot_fail_over() {
+    let dir = scratch("swap-preempt");
+    let (live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    std::fs::write(dir.join("home/.claude/.signed-in"), "").unwrap();
+    api.accounts_use_default("claude", "Main", "default")
+        .unwrap();
+    std::fs::remove_file(dir.join("claude.env")).unwrap();
+    api.project_failover_set(true, Some(project(&dir))).unwrap();
+    api.agent_failover_set("codex".into(), vec!["claude".into()])
+        .unwrap();
+    api.store
+        .lock()
+        .unwrap()
+        .set_thread_permission_mode(t, "codex", "read-only")
+        .unwrap();
+    let now = seq_accounts::now_ms();
+    let usage =
+        seq_usage::Usage::open(dir.join("data/usage.db"), jiff::tz::TimeZone::system()).unwrap();
+    for (provider, used_pct) in [("codex", 99.0), ("claude", 10.0)] {
+        usage
+            .insert_limit(&seq_usage::LimitSnapshot {
+                provider: provider.into(),
+                account_id: live.try_account_for(t, provider).unwrap().account_id,
+                window: seq_usage::WindowKind::FiveHour,
+                used_pct,
+                resets_at: Some(now + seq_usage::BLOCK),
+                source: seq_usage::Source::Server,
+                observed_at: now,
+                freshness: seq_usage::Freshness::Live,
+                via: None,
+                note: None,
+                scope: None,
+            })
+            .unwrap();
+    }
+    let before = prompts(&dir, "claude");
+    api.thread_hotswap(t, id, target()).await.unwrap();
+    wait_for("continuation finished", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert_eq!(
+        prompts(&dir, "codex").len(),
+        1,
+        "only the authorized provider receives the continuation"
+    );
+    assert_eq!(prompts(&dir, "claude"), before);
+    let _ = std::fs::remove_dir_all(dir);
+}

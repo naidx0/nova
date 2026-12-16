@@ -1469,6 +1469,16 @@ impl Api {
     /// [`crate::turn::NO_PROJECT`]. A run that then fails to start leaves the prompt and the reason
     /// in the thread and says so on `thread://event`.
     pub fn v2_send_prompt(&self, req: V2PromptRequest) -> R<String> {
+        self.submit_prompt(req, None)?
+            .ok_or_else(|| "A turn is already starting on this thread.".into())
+    }
+
+    /// Retry the same steer while another turn is running or starting. A removed row is already handled.
+    pub fn v2_try_send_queued(&self, req: V2PromptRequest, row: i64) -> R<bool> {
+        Ok(self.submit_prompt(req, Some(row))?.is_some())
+    }
+
+    fn submit_prompt(&self, req: V2PromptRequest, queued: Option<i64>) -> R<Option<String>> {
         let text = req.text.trim();
         if text.is_empty() {
             return Err("Prompt text cannot be empty.".into());
@@ -1480,6 +1490,9 @@ impl Api {
         let model = (!req.model.trim().is_empty()).then(|| req.model.trim().to_string());
         let effort = (!req.effort.trim().is_empty()).then(|| req.effort.trim().to_string());
         let new_thread = req.thread_id.as_deref().is_none_or(|t| t.trim().is_empty());
+        if queued.is_some() && (new_thread || live_app.is_none()) {
+            return Err("A queued message needs a live thread.".into());
+        }
         // What the prompt leaves out comes from this computer's defaults: a new thread naming no model starts on the
         // default, a named model with no effort runs at the one last chosen for it.
         let reg = Api::models_for(self.live.get().map(Arc::as_ref));
@@ -1514,6 +1527,7 @@ impl Api {
             );
         }
 
+        let mut reservation = None;
         let (tid, agent, resolved_project, is_working) = if let Some(raw_id) =
             req.thread_id.as_deref().filter(|s| !s.trim().is_empty())
         {
@@ -1521,17 +1535,29 @@ impl Api {
                 .trim()
                 .parse::<i64>()
                 .map_err(|_| format!("invalid thread id: {raw_id}"))?;
-            let (thread, owner, pilot_dm) = {
+            let (thread, owner, pilot_dm, is_working) = {
                 let s = self.store.lock().map_err(crate::e)?;
                 let thread = s
                     .thread(tid)
                     .map_err(crate::e)?
                     .ok_or_else(|| format!("thread {tid} not found"))?;
+                // A steer only adds a queue row. Reserve fresh starts under the same lock as the status read.
+                let working =
+                    ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);
+                if working && queued.is_some() {
+                    return Ok(None);
+                }
+                if live_app.is_some() && !working {
+                    let Ok(start) = self.runs.reserve_start(tid) else {
+                        return Ok(None);
+                    };
+                    reservation = Some(start);
+                }
                 let pilot_dm = project.is_none()
                     && thread.project.is_none()
                     && (s.dm_teammate(tid).map_err(crate::e)?.is_some()
                         || s.thread_teammate(tid).is_some());
-                (thread, s.thread_owner(tid)?, pilot_dm)
+                (thread, s.thread_owner(tid)?, pilot_dm, working)
             };
             let agent = req.provider.unwrap_or_else(|| {
                 resolve_agent_for_model(&reg, model.as_deref().unwrap_or(""), Some(&thread.agent))
@@ -1556,6 +1582,9 @@ impl Api {
                 )?;
             }
             if let Some(owner) = owner {
+                if queued.is_some() {
+                    return Err("This thread belongs to another computer.".into());
+                }
                 use crate::peers::devices::{DevicePick, DeviceTarget};
                 let computer = self
                     .owner_computer(&owner.device, &self.devices_list()?.devices)
@@ -1600,7 +1629,7 @@ impl Api {
                         now_ms(),
                     )
                 })?;
-                return Ok(tid.to_string());
+                return Ok(Some(tid.to_string()));
             }
             let resolved_project = project.or(thread.project);
             if live_app.is_some() && resolved_project.is_none() && !pilot_dm {
@@ -1609,10 +1638,6 @@ impl Api {
             if let Some(m) = &picked_mode {
                 offered_mode(&agent, m)?;
             }
-            let is_working = matches!(
-                ThreadStatus::parse(&thread.status),
-                Some(ThreadStatus::Running | ThreadStatus::Queued)
-            );
             (tid, agent, resolved_project, is_working)
         } else {
             if live_app.is_some() && project.is_none() {
@@ -1668,12 +1693,33 @@ impl Api {
                     req.worktree.then_some(true),
                 )?
             };
+            if live_app.is_some() {
+                reservation = Some(self.runs.reserve_start(tid)?);
+            }
             (tid, agent, project, false)
         };
-        if let Some(m) = &picked_mode {
-            let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
-            s.set_thread_permission_mode(tid, &agent, m)
-                .map_err(crate::e)?;
+        if queued.is_some() || picked_mode.is_some() {
+            let s = self.store.lock().map_err(crate::e)?;
+            if let Some(row) = queued {
+                let own = s
+                    .queue_list(tid)
+                    .map_err(|e| e.message)?
+                    .into_iter()
+                    .any(|q| q.id == row && q.who.is_none() && q.text.trim() == text);
+                if !own {
+                    return Ok(Some(tid.to_string()));
+                }
+            }
+            if let Some(m) = &picked_mode {
+                s.set_thread_permission_mode(tid, &agent, m)
+                    .map_err(crate::e)?;
+            }
+            // Hold the reservation from the status check through dequeue and into run_agent.
+            if let Some(row) = queued {
+                if !s.queue_remove(row).map_err(|e| e.message)? {
+                    return Ok(Some(tid.to_string()));
+                }
+            }
         }
 
         if let Some(app) = live_app {
@@ -1695,6 +1741,7 @@ impl Api {
                 let started = now_ms();
                 let said = text_owned.clone();
                 crate::rt::spawn(async move {
+                    let _start = reservation;
                     let run = app
                         .run_agent(
                             tid,
@@ -1721,7 +1768,7 @@ impl Api {
             let _ = s.set_thread_settled(tid, false, now_ms());
         }
 
-        Ok(tid.to_string())
+        Ok(Some(tid.to_string()))
     }
 
     /// The permission modes the composer offers for `thread_id` (none: a new thread) on `model`: the modes of the agent
