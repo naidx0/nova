@@ -805,6 +805,15 @@ main,
   height: 14px;
   width: 14px;
 }
+/* An agent's own mark beside its name: on the model chip, and on a thread row at the row's glyph size. */
+.glyph {
+  height: 14px;
+  width: 14px;
+}
+.rowMeta .glyph {
+  height: 13px;
+  width: 13px;
+}
 .shelf[aria-expanded="false"] svg {
   transform: rotate(-90deg);
 }
@@ -2212,6 +2221,43 @@ article .fileRef:hover > code {
 .limitHoldAuto[aria-pressed="true"] i {
   background: var(--t1);
   box-shadow: none;
+}
+/* A dismissed limit whose resume is still armed: the same layer, one line high, with its countdown and Cancel. */
+.limitChip {
+  padding: 5px 5px 6px 14px;
+}
+.limitChip b {
+  font-weight: 500;
+  color: var(--t1);
+}
+.limitChip .limitHoldActions button {
+  min-height: 28px;
+  padding: 0 12px;
+}
+/* Another agent or model took the thread over: a flat rule across the transcript with one quiet line in its middle. */
+.switchLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.switchLine::before,
+.switchLine::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.switchLine span {
+  max-width: 80%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.switchLine[data-failed] {
+  color: var(--del-text);
 }
 /* Settings > Usage > Continuity: the same translucent card, under the plan limits. */
 .continuity {

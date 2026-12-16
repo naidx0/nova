@@ -33,12 +33,14 @@ export function untilChange(at: number, now: number) {
 }
 
 /** The layer that comes out of the top of the chatbox while a usage limit holds the thread: which provider, when it resets, whether the turn
- * goes on by itself then, and the person's three answers. Switching only ever names another signed-in provider. */
+ * goes on by itself then, and the person's three answers. Switching only ever names another signed-in provider. Once
+ * dismissed, a resume still armed stays in sight as one small line with its countdown and Cancel. */
 export function LimitCard({
   hold,
   targets,
   now: fixed,
   busy,
+  dismissed,
   onAuto,
   onSwitch,
   onDismiss,
@@ -48,6 +50,7 @@ export function LimitCard({
   targets: string[];
   now?: number;
   busy?: boolean;
+  dismissed?: boolean;
   onAuto: (on: boolean) => void;
   onSwitch: (to: string) => void;
   onDismiss: () => void;
@@ -70,6 +73,21 @@ export function LimitCard({
   const now = fixed ?? tick;
   const name = label(hold.provider);
   const to = targets.find((t) => t !== hold.provider);
+  if (dismissed)
+    return hold.armed ? (
+      <section className="limitHold limitChip" role="status" aria-label={name + " auto-resume"}>
+        <Clock />
+        <span className="limitHoldLine">
+          <b>{name}</b>
+          <span>{resetsIn(hold.resets_at_ms, now).replace(/^Resets/, "Resumes")}</span>
+        </span>
+        <div className="limitHoldActions">
+          <button type="button" disabled={busy} onClick={() => onAuto(false)}>
+            Cancel
+          </button>
+        </div>
+      </section>
+    ) : null;
   return (
     <section className="limitHold" role="status" aria-label={name + " usage limit"}>
       <Clock />
@@ -125,7 +143,7 @@ export function ThreadLimit({
   const thread_id = Number(thread);
   const ask = !!hold && !hold.waiting && gone !== key;
   const targets = useQuery<string[]>(ask ? "thread_limit_targets" : "", { thread_id }, hold?.resets_at_ms);
-  if (!hold || gone === key) return null;
+  if (!hold) return null;
   const act = (sent: Promise<unknown>) => {
     setBusy(true);
     sent.then(refresh, (e) => report(reason(e))).finally(() => setBusy(false));
@@ -135,6 +153,7 @@ export function ThreadLimit({
       hold={hold}
       targets={hold.waiting ? (hold.switch_to ? [hold.switch_to] : []) : targets.data || []}
       busy={busy}
+      dismissed={gone === key}
       onAuto={(on) => act(rpc("thread_auto_resume", { thread_id, on }))}
       onSwitch={(to) => act(rpc("thread_limit_switch", { thread_id, to }))}
       onDismiss={() => dismiss(key)}
