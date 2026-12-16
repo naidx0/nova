@@ -48,7 +48,7 @@ if os.environ.get("FAKE_HOME_CAPTURE"):
     with open(os.environ["FAKE_HOME_CAPTURE"], "w", encoding="utf-8") as f: json.dump(_capture, f)
 if os.environ.get("FAKE_ENV_CAPTURE"):
     # Write then rename: a test polls for this file and must never read it half written (ticket 919).
-    with open(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: json.dump({"CLAUDE_CODE_ENTRYPOINT": os.environ.get("CLAUDE_CODE_ENTRYPOINT")}, f)
+    with open(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: json.dump({k: os.environ.get(k) for k in ("CLAUDE_CODE_ENTRYPOINT", "ENABLE_CLAUDEAI_MCP_SERVERS")}, f)
     os.replace(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", os.environ["FAKE_ENV_CAPTURE"])
 if "--version" in a:
     # FAKE_REFUSE_ARG: an argument this CLI does not take (a renamed permission mode, say). Like the real CLI, it checks
