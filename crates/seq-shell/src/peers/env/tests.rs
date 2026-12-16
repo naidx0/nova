@@ -1357,11 +1357,9 @@ fn test_connection_reports_the_path_round_trip_and_clis_or_what_to_do() {
     let _here = start(&air);
     let _there = start(&studio);
     // Studio runs, but has not admitted this computer: its own refusal, and where to fix it.
-    down(
-        &connect::ping(&api, studio.key, "Studio", PING_WAIT),
-        "Studio refused",
-        "On Studio",
-    );
+    let p = connect::ping(&api, studio.key, "Studio", PING_WAIT);
+    down(&p, "Studio refused", "On Studio");
+    assert!(hidden(&p), "{p:?}");
     studio.peers.connect.update(&[air.key]);
     // Reachable with no agent CLI: it answers, but cannot run a thread, and says so.
     let p = connect::ping(&api, studio.key, "Studio", PING_WAIT);

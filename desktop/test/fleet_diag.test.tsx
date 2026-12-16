@@ -95,11 +95,12 @@ test("a computer revoked or changed while its test runs never shows that test's 
   card.drop();
   answers[0](reachable);
   await late;
-  assert.deepEqual(shown, [undefined], "the dropped card shows nothing, and the late answer is not shown");
+  // Both starting a test and dropping clear any previous report; the late answer is discarded.
+  assert.deepEqual(shown, [undefined, undefined], "the dropped card shows nothing, and the late answer is not shown");
   assert.deepEqual(busy, [true, false]);
 });
 
-test("a newer test on the same card wins over an older one that answers last", async (t) => {
+test("a newer test on the same card clears the prior report and wins over an older one that answers last", async (t) => {
   const answers = held(t);
   const shown: (ConnectPing | undefined)[] = [];
   const card = diag.tester((r) => shown.push(r), () => {});
@@ -110,7 +111,7 @@ test("a newer test on the same card wins over an older one that answers last", a
   await second;
   answers[0](reachable);
   await first;
-  assert.deepEqual(shown, [fresh]);
+  assert.deepEqual(shown, [undefined, undefined, fresh]);
 });
 
 test("only an admitted computer's card offers Test connection", () => {

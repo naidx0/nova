@@ -23,6 +23,7 @@ export function tester(show: (report: ConnectPing | undefined) => void, busy: (o
   return {
     async run(key: string) {
       const mine = ++current;
+      show(undefined);
       busy(true);
       const report = await testConnection(key);
       if (mine !== current) return;

@@ -407,6 +407,7 @@ fn not_admitted(name: &str) -> Ping {
 /// report. Admission is checked before asking and again once the answer is in, so a computer revoked meanwhile gets
 /// none of it.
 pub fn ping(api: &Api, key: KeyId, name: &str, wait: Duration) -> Ping {
+    let deadline = Instant::now() + wait;
     let peers = match api.peers() {
         Ok(p) => p,
         Err(why) => {
@@ -428,7 +429,8 @@ pub fn ping(api: &Api, key: KeyId, name: &str, wait: Duration) -> Ping {
         );
     };
     let start = Instant::now();
-    let answer = env.call(key, "connect.info", json!({}), wait);
+    let remaining = deadline.saturating_duration_since(start);
+    let answer = env.call(key, "connect.info", json!({}), remaining);
     let rtt = start.elapsed().as_millis() as u64;
     if peers.connect.check(&peers, key).is_err() {
         return not_admitted(name);
@@ -455,7 +457,8 @@ pub fn ping(api: &Api, key: KeyId, name: &str, wait: Duration) -> Ping {
         }
         Err(r) => {
             let (problem, hint) = unreachable(name, path, &r);
-            Ping::down(Some(path), problem, hint)
+            let shown = (r.code != "connect").then_some(path);
+            Ping::down(shown, problem, hint)
         }
     }
 }
