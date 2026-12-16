@@ -1238,6 +1238,7 @@ mod tests {
                 },
                 (false, false),
                 (true, true),
+                None,
             ),
         };
         let brief = |thread: i64, read_only: bool, peer: bool| {

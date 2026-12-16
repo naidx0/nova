@@ -1468,4 +1468,5 @@ test("a copy of another computer's thread opens its file links in this computer'
   assert.equal(app.rootOf(copy, rows), "/work/atlas", "the same repository's, not the other atlas");
   assert.equal(app.rootOf(stranger, rows), undefined, "a name alone never matches");
   assert.equal(app.rootOf(undefined, rows), undefined);
+  assert.match(source, /root=\{current \? rootOf\(current, rows\) : scope\.project\}/);
 });

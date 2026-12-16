@@ -366,6 +366,7 @@ pub(crate) fn host_reach(
     switches: seq_mcp::ToolSwitches,
     run: (bool, bool),
     has: (bool, bool),
+    setup_tools: Option<&[String]>,
 ) -> sequence_core::pilot_prompt::HostReach {
     use sequence_core::pilot_prompt::{DelegateReach, HostReach};
     if read_only || codes_elsewhere {
@@ -376,8 +377,17 @@ pub(crate) fn host_reach(
             }),
         };
     }
+    let shell = setup_tools.is_none_or(|tools| {
+        tools.iter().any(|t| {
+            matches!(
+                t.to_ascii_lowercase().as_str(),
+                "bash" | "powershell" | "shell" | "exec"
+            )
+        })
+    });
     let (browser, screen, _) = tool_caps(switches, run, has.0, has.1);
     HostReach::Works {
+        shell,
         browser,
         screen,
         ask_browser: has.0 && !browser,
@@ -413,6 +423,7 @@ pub(crate) fn host_of(
                 crate::browser::chrome::ChromeDriver::available(),
                 live.computer.get().is_some(),
             ),
+            hub.run_setup_tools(run_id).as_deref(),
         ),
     }
 }

@@ -2644,7 +2644,7 @@ function App() {
                     agents={children}
                     stopAgents={() => void Promise.all(children.filter((a) => a.running)
                       .map((a) => call("stopChild", { thread, id: a.id }))).then(refresh, (e) => report(reason(e)))}
-                    root={rootOf(current, rows) || scope.project}
+                    root={current ? rootOf(current, rows) : scope.project}
                   />
                 </>
               )}

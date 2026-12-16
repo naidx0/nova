@@ -134,6 +134,7 @@ pub enum HostReach {
     /// A run that works here: files and shell through its own tools, the browser and computer tools it lists, and
     /// `ask_*` for one this computer has that is off (`request_tools` turns it on).
     Works {
+        shell: bool,
         browser: bool,
         screen: bool,
         ask_browser: bool,
@@ -169,12 +170,17 @@ impl PromptHost {
         };
         let how = match self.reach {
             HostReach::Works {
+                shell,
                 browser,
                 screen,
                 ask_browser,
                 ask_screen,
             } => {
-                let mut with = vec!["its files and shell through your own tools"];
+                let mut with = vec![if shell {
+                    "its files and shell through your own tools"
+                } else {
+                    "its files through your own tools"
+                }];
                 if browser {
                     with.push("a browser through the browser tools");
                 }
@@ -1041,6 +1047,7 @@ mod tests {
             out[line..].lines().next().unwrap().to_string()
         };
         let full = at(HostReach::Works {
+            shell: true,
             browser: true,
             screen: true,
             ask_browser: false,
@@ -1053,6 +1060,7 @@ mod tests {
         assert!(!full.contains("request_tools"), "nothing left to turn on");
 
         let asks = at(HostReach::Works {
+            shell: true,
             browser: true,
             screen: false,
             ask_browser: false,
@@ -1062,6 +1070,7 @@ mod tests {
                                browser tools. request_tools turns on the computer tool when you need it."), "{asks}");
 
         let bare = at(HostReach::Works {
+            shell: true,
             browser: false,
             screen: false,
             ask_browser: false,
@@ -1071,6 +1080,19 @@ mod tests {
             bare.ends_with("You run on it: its files and shell through your own tools."),
             "{bare}"
         );
+
+        let no_shell = at(HostReach::Works {
+            shell: false,
+            browser: false,
+            screen: false,
+            ask_browser: false,
+            ask_screen: false,
+        });
+        assert!(
+            no_shell.ends_with("You run on it: its files through your own tools."),
+            "{no_shell}"
+        );
+        assert!(!no_shell.contains("shell"), "{no_shell}");
 
         let dm = at(HostReach::Reads {
             delegate: Some(DelegateReach::Writes),
