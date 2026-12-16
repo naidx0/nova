@@ -1395,6 +1395,9 @@ function App() {
   const fleet = useQuery("machines", {}, config);
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs", {}, rev + config);
   const link = useConnect();
+  useEffect(() => {
+    if (link.offered) go("Machines");
+  }, [link.offered]);
   const legacy: Data[] = fleet.data?.machines || [];
   const machines: Data[] = link.rows.length ? link.rows.map((m) => {
     const stats = legacy.find((r) => r.key === m.key || (m.this && r.this));
@@ -1709,9 +1712,15 @@ function App() {
         setRoomLink(url);
       }
     });
+    // A Nova Connect Worker's page offered itself: Nova Connect asks before it uses it.
+    const takeConnect = () => window.nova.connectLink?.().then((offer) => {
+      if (offer) link.offer(offer);
+    });
     queueMicrotask(takeLink);
+    queueMicrotask(takeConnect);
     const unlisten = window.nova.listen(({ topic, payload }) => {
       if (topic === "room-link") return void takeLink();
+      if (topic === "connect-link") return void takeConnect();
       if (topic === "peers://join_request" && !reviewingRoom.current && payload?.target?.into === "chat") {
         notify((toast) => toast("Someone wants to join " + payload.target.title, {
           action: { label: "Review", onClick: () => form("Join room") },

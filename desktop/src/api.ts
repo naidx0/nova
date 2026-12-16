@@ -167,6 +167,9 @@ declare global {
       platform: string;
       call: <T = any>(method: string, params?: Data) => Promise<T>;
       roomLink: () => Promise<string | undefined>;
+      connectLink?: () => Promise<ConnectLink | undefined>;
+      // The address to save for a connect link's host, after its /health answers as Nova Connect (main.cjs).
+      connectCheck?: (host: string) => Promise<string>;
       listen: (fn: (msg: Data) => void) => () => void;
       folder: (project: boolean) => Promise<string | undefined>;
       openExternal: (url: string) => Promise<void>;
@@ -605,6 +608,8 @@ export type UpdateBridge = {
   (op: "install", resume: UpdateResume): Promise<{ version: string }>;
   (op: "resume"): Promise<UpdateResume | null>;
 };
+// sequence://connect/<host>: a Nova Connect Worker's page offering itself (room_links.cjs).
+export type ConnectLink = { host: string; fragment?: string };
 export type ConnectStart =
   | { provider: "github" | "google" }
   | { provider: "email"; email: string };
