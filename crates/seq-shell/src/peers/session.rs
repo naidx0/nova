@@ -163,7 +163,7 @@ pub fn send_if_shared(
         {
             return Ok(false);
         }
-        host_call(api, m, &chat, m.key(), "session.send", &json!(req))?;
+        host_call(api, m, &chat, m.key(), "session.send", &json!(req), None)?;
         Ok(true)
     })
 }
@@ -242,6 +242,9 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
                 Ok(result) => return result,
                 Err(mpsc::RecvTimeoutError::Timeout) if snapshot && started.elapsed() < timeout => {
                     if let Err(why) = peers.with(|m| {
+                        if started.elapsed() >= timeout {
+                            return Err("Host did not respond.".into());
+                        }
                         if m.sessions.pending.contains_key(&key) {
                             send(m)?;
                         }
@@ -337,7 +340,7 @@ pub(super) fn receive(
                 if now_ms() >= deadline {
                     return Err(EXPIRED.into());
                 }
-                host_call(&api, m, &chat, key, &method, &args)
+                host_call(&api, m, &chat, key, &method, &args, Some(deadline))
             })
         }
         .map_err(|why| match why.as_str() {
@@ -380,6 +383,7 @@ fn host_call(
     key: KeyId,
     method: &str,
     p: &Value,
+    deadline: Option<i64>,
 ) -> R<Value> {
     let owner = m.key();
     let h = m.hosted(chat).ok_or(CLOSED)?;
@@ -409,6 +413,9 @@ fn host_call(
         .iter()
         .find(|(_, t)| **t == tid)
         .map(|(id, _)| id.clone());
+    if deadline.is_some_and(|end| now_ms() >= end) {
+        return Err(EXPIRED.into());
+    }
     let active = || {
         run.as_deref()
             .filter(|id| p["run_id"] == *id)
@@ -590,10 +597,10 @@ fn handle(
     p: &Value,
 ) -> R<Value> {
     if !matches!(method, "session.snapshot" | "session.presence") {
-        return peers.with(|m| host_call(api, m, chat, key, method, p));
+        return peers.with(|m| host_call(api, m, chat, key, method, p, None));
     }
     let (mut result, owner, history, git) = peers.with_quiet(|m| {
-        let result = host_call(api, m, chat, key, method, p)?;
+        let result = host_call(api, m, chat, key, method, p, None)?;
         let owner = m.key() == key;
         let room = m.sessions.rooms.get_mut(chat).ok_or(CLOSED)?;
         Ok((
