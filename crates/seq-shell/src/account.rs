@@ -1739,7 +1739,7 @@ mod tests {
         );
 
         // Signed out of the registry: the account's relay closes.
-        switch_registry(&store, "", Some(&b)).unwrap();
+        switch_registry(&store, &sb, "", Some(&b)).unwrap();
         assert!(
             !(view(&b)["relay_list"].as_array().unwrap().iter()).any(|r| r["url"] == ws.as_str()),
             "{}",
