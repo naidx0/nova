@@ -4,7 +4,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { EventEmitter } from "node:events";
-import { compressSteps, isSkillSlug, projectRuleFromSkill, redactText, safeTeachUrl, synthesizeSkillMarkdown, type TeachStep } from "../src/teach_trace";
+import {
+  compressSteps,
+  isSkillSlug,
+  moveStep,
+  projectRuleFromSkill,
+  redactText,
+  removeStep,
+  safeTeachUrl,
+  setStepAvoid,
+  synthesizeSkillMarkdown,
+  type TeachStep,
+} from "../src/teach_trace";
 import TeachPanel, * as panelModule from "../src/teach_panel";
 import { TeachToggle } from "../src/teach_toggle";
 
@@ -100,7 +111,7 @@ test("the Browser toolbar opens a lazy Teach panel with trace and export control
   assert.match(renderToStaticMarkup(<TeachToggle open={false} toggle={() => {}} />), /aria-pressed="false"[^>]*>Teach<\/button>/);
   assert.match(renderToStaticMarkup(<TeachToggle open toggle={() => {}} />), /aria-pressed="true"[^>]*>Teach<\/button>/);
   const panel = renderToStaticMarkup(<TeachPanel view="browser" active project="Studio" />);
-  for (const label of ["Start recording", "Add assertion", "Counterexample", "Save skill", "Save project rule", "Preview"])
+  for (const label of ["Start recording", "Add assertion", "Counterexample", "Save skill", "Save project rule", "Copy Markdown", "Preview"])
     assert.ok(panel.includes(label), label);
 });
 
@@ -138,4 +149,211 @@ test("relative and protocol-relative URLs in fills drop query strings and fragme
   const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
   assert.match(main, /failedTarget = url;/);
   assert.match(main, /url === previewDisplayUrl\(failedTarget\)\s*\?\s*failedTarget\s*:\s*url/);
+});
+
+test("moveStep reorders steps without mutating input and stays safe at boundaries", () => {
+  const original: TeachStep[] = [
+    { kind: "navigate", url: "https://example.test/orders" },
+    { kind: "click", target: "button#filter", label: "Filter" },
+    { kind: "click", target: "button#open", label: "Open" },
+  ];
+  const snapshot = structuredClone(original);
+  assert.deepEqual(moveStep(original, 1, -1), [original[1], original[0], original[2]]);
+  assert.deepEqual(moveStep(original, 1, 1), [original[0], original[2], original[1]]);
+  assert.deepEqual(moveStep(original, 0, -1), original);
+  assert.deepEqual(moveStep(original, 2, 1), original);
+  assert.deepEqual(moveStep(original, -1, 1), original);
+  assert.deepEqual(moveStep(original, 5, -1), original);
+  assert.deepEqual(original, snapshot);
+});
+
+test("removeStep deletes a step and trace edits support one-click undo", () => {
+  const { teachTraceReducer } = panelModule;
+  const steps: TeachStep[] = [
+    { kind: "navigate", url: "https://example.test/orders" },
+    { kind: "click", target: "button#wrong", label: "Wrong click" },
+    { kind: "click", target: "button#right", label: "Open order" },
+  ];
+  assert.deepEqual(removeStep(steps, 1), [steps[0], steps[2]]);
+  assert.deepEqual(removeStep(steps, -1), steps);
+  assert.deepEqual(removeStep(steps, 9), steps);
+
+  let state: panelModule.TeachTraceState = { steps };
+  state = teachTraceReducer(state, { type: "remove", index: 1 });
+  assert.equal(state.steps.length, 2);
+  assert.ok(state.undo, "deleting a step records an undo snapshot");
+  state = teachTraceReducer(state, { type: "undo" });
+  assert.deepEqual(state.steps, steps);
+  assert.equal(state.undo, undefined);
+
+  state = teachTraceReducer(state, { type: "move", index: 2, delta: -1 });
+  assert.deepEqual(state.steps, [steps[0], steps[2], steps[1]]);
+  assert.ok(state.undo, "moving a step records an undo snapshot");
+  // Out-of-bounds move must be a no-op and preserve the pending undo snapshot.
+  const same = teachTraceReducer(state, { type: "move", index: 0, delta: -1 });
+  assert.deepEqual(same.steps, state.steps);
+  assert.deepEqual(same.undo, state.undo);
+  state = teachTraceReducer(state, { type: "undo" });
+  assert.deepEqual(state.steps, steps);
+
+  state = teachTraceReducer(state, { type: "clear" });
+  assert.deepEqual(state.steps, []);
+  assert.ok(state.undo);
+  state = teachTraceReducer(state, { type: "undo" });
+  assert.deepEqual(state.steps, steps);
+});
+
+test("inline step counterexamples synthesize cleanly and redact secrets and URL queries", () => {
+  const specimen = "sample-" + "0123456789".repeat(4);
+  const rawSteps: TeachStep[] = [
+    { kind: "navigate", url: "https://example.test/orders?token=" + specimen + "#frag" },
+    { kind: "click", target: "button#archive", label: "Archive" },
+    { kind: "fill", target: "input#secret", value: "private password specimen", sensitive: true },
+    { kind: "click", target: "button#details", label: "Open details" },
+    { kind: "assert_text", text: "Order accepted" },
+    { kind: "counterexample", actual: "Opened inventory", expected: "Open orders" },
+  ];
+  let edited = setStepAvoid(rawSteps, 1, {
+    instead: "Open https://example.test/orders/42?token=" + specimen + "#private instead",
+  });
+  edited = setStepAvoid(edited, 2, {
+    instead: "Authorization: Bearer " + specimen,
+  });
+
+  const skill = synthesizeSkillMarkdown({
+    name: "check-order",
+    description: "Use when checking an order.",
+    steps: edited,
+  });
+  const rule = projectRuleFromSkill(skill);
+
+  // Avoided steps move out of ordered Steps into Do NOT / Counterexample.
+  const stepsSection = skill.slice(skill.indexOf("## Steps"), skill.indexOf("## Verification"));
+  assert.doesNotMatch(stepsSection, /Archive|input#secret/);
+  assert.match(stepsSection, /1\. Navigate[^\n]*https:\/\/example\.test\/orders/);
+  assert.match(stepsSection, /2\. Click[^\n]*Open details/);
+
+  assert.match(skill, /## Do NOT \/ Counterexample[\s\S]*Actual:.*Opened inventory[\s\S]*Expected:.*Open orders/);
+  assert.match(skill, /Do not:.*Click Archive \(button#archive\)\./);
+  assert.match(skill, /Instead:.*Open https:\/\/example\.test\/orders\/42 instead/);
+  assert.match(skill, /Do not:.*Fill input#secret with the required value/);
+  assert.match(skill, /Instead:.*\[redacted\]/);
+
+  for (const output of [JSON.stringify(edited[1].avoid), JSON.stringify(edited[2].avoid), JSON.stringify(compressSteps(edited)), skill, rule]) {
+    assert.doesNotMatch(output, /private|0123456789|\?token=|#frag/);
+  }
+  assert.match(rule, /### Do NOT \/ Counterexample[\s\S]*Click Archive/);
+
+  // Bare avoid (without an instead note) omits the Instead line and still moves out of Steps.
+  const bareAvoid = setStepAvoid(rawSteps, 1, {});
+  const bareSkill = synthesizeSkillMarkdown({ name: "check-order", description: "Check order.", steps: bareAvoid });
+  assert.match(bareSkill, /- Do not:.*Click Archive \(button#archive\)\./);
+  assert.doesNotMatch(bareSkill, /- Instead:/);
+
+  // Removing avoid restores the step back to ordered Steps.
+  const restored = setStepAvoid(edited, 1, undefined);
+  const restoredSkill = synthesizeSkillMarkdown({ name: "check-order", description: "Check order.", steps: restored });
+  const restoredSteps = restoredSkill.slice(restoredSkill.indexOf("## Steps"), restoredSkill.indexOf("## Verification"));
+  assert.match(restoredSteps, /Archive/);
+});
+
+test("copyTeachMarkdown copies redacted Markdown and reports clipboard failures gracefully", async () => {
+  const { copyTeachMarkdown } = panelModule;
+  const specimen = "sample-" + "0123456789".repeat(4);
+  const markdown = synthesizeSkillMarkdown({
+    name: "check-order",
+    description: "Check an order.",
+    steps: [
+      { kind: "navigate", url: "https://example.test/orders?token=" + specimen },
+      { kind: "click", target: "button#open", label: "Open" },
+    ],
+  });
+  let copied = "";
+  const ok = await copyTeachMarkdown(markdown, {
+    writeText: async (text: string) => { copied = text; },
+  });
+  assert.deepEqual(ok, { ok: true });
+  assert.equal(copied, markdown);
+  assert.doesNotMatch(copied, /0123456789|\?token=/);
+
+  const failed = await copyTeachMarkdown(markdown, {
+    writeText: async () => { throw new Error("Clipboard permission denied"); },
+  });
+  assert.deepEqual(failed, { ok: false, error: "Clipboard permission denied" });
+
+  const unavailable = await copyTeachMarkdown(markdown, undefined);
+  assert.equal(unavailable.ok, false);
+
+  const empty = await copyTeachMarkdown("", { writeText: async () => {} });
+  assert.equal(empty.ok, false);
+});
+
+test("TeachTraceList and TeachUndoBar render accessible controls and Brand Book v2 hygiene holds", () => {
+  const { TeachTraceList, TeachUndoBar } = panelModule;
+  const steps: TeachStep[] = [
+    { kind: "navigate", url: "https://example.test/orders" },
+    { kind: "click", target: "button#archive", label: "Archive", avoid: { instead: "Click Details" } },
+    { kind: "click", target: "button#details", label: "Details" },
+  ];
+  const html = renderToStaticMarkup(
+    <TeachTraceList
+      steps={steps}
+      onMove={() => {}}
+      onRemove={() => {}}
+      onEditLabel={() => {}}
+      onEditAvoid={() => {}}
+    />,
+  );
+  // Boundary buttons disabled cleanly on first and last step, enabled on middle step.
+  assert.match(html, /aria-label="Move step 1 up"[^>]*disabled=""/);
+  assert.doesNotMatch(html, /aria-label="Move step 1 down"[^>]*disabled=""/);
+  assert.doesNotMatch(html, /aria-label="Move step 2 up"[^>]*disabled=""/);
+  assert.doesNotMatch(html, /aria-label="Move step 2 down"[^>]*disabled=""/);
+  assert.doesNotMatch(html, /aria-label="Move step 3 up"[^>]*disabled=""/);
+  assert.match(html, /aria-label="Move step 3 down"[^>]*disabled=""/);
+  assert.match(html, /aria-label="Delete step 2"/);
+  assert.match(html, /aria-pressed="true"[^>]*aria-label="Edit avoid note for step 2"/);
+  assert.match(html, /Do not do this — instead: Click Details/);
+  assert.match(html, /<li[^>]*><span>Navigate to https:\/\/example\.test\/orders\.<\/span>/);
+
+  const undoHtml = renderToStaticMarkup(<TeachUndoBar label="Deleted step 2" onUndo={() => {}} />);
+  assert.match(undoHtml, /Deleted step 2/);
+  assert.match(undoHtml, />Undo<\/button>/);
+
+  const panelSource = readFileSync(new URL("../src/teach_panel.tsx", import.meta.url), "utf8");
+  const cssSource = readFileSync(new URL("../src/teach.css", import.meta.url), "utf8");
+  assert.doesNotMatch(panelSource, /\bstyle=/, "teach_panel.tsx must not use inline styles");
+  assert.doesNotMatch(panelSource, /\u00b7/, "teach_panel.tsx must not contain U+00B7 middle dots");
+  assert.doesNotMatch(cssSource, /#[0-9a-fA-F]{3,8}\b/, "teach.css must use Brand Book v2 tokens, never raw hex colors");
+  assert.doesNotMatch(cssSource, /\u00b7/, "teach.css must not contain U+00B7 middle dots");
+});
+
+test("label and avoid edits invalidate stale undo snapshots, and append never collapses earlier reordered steps", () => {
+  const { teachTraceReducer } = panelModule;
+  const initial: TeachStep[] = [
+    { kind: "navigate", url: "https://example.test/a" },
+    { kind: "click", target: "button#x", label: "X" },
+    { kind: "navigate", url: "https://example.test/a" },
+  ];
+
+  // Deleting step 3, then labeling step 1 or marking step 2 avoided must clear stale undo so edits are not lost.
+  let state = teachTraceReducer({ steps: initial }, { type: "remove", index: 2 });
+  assert.ok(state.undo);
+  state = teachTraceReducer(state, { type: "label", index: 0, label: "Start" });
+  assert.equal(state.undo, undefined);
+  state = teachTraceReducer({ steps: initial }, { type: "remove", index: 2 });
+  state = teachTraceReducer(state, { type: "avoid", index: 1, avoid: { instead: "Click Y" } });
+  assert.equal(state.undo, undefined);
+  const afterUndo = teachTraceReducer(state, { type: "undo" });
+  assert.deepEqual(afterUndo.steps, state.steps);
+
+  // Moving step 2 down puts two identical navigates next to each other; appending a new click must keep all 4 steps.
+  let moved = teachTraceReducer({ steps: initial }, { type: "move", index: 1, delta: 1 });
+  assert.equal(moved.steps.length, 3);
+  moved = teachTraceReducer(moved, { type: "append", step: { kind: "click", target: "button#z", label: "Z" } });
+  assert.equal(moved.steps.length, 4);
+  assert.equal(moved.steps[0].kind, "navigate");
+  assert.equal(moved.steps[1].kind, "navigate");
+  assert.equal(moved.steps[2].kind, "click");
+  assert.equal(moved.steps[3].kind, "click");
 });

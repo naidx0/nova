@@ -1,4 +1,5 @@
-type Labeled = { label?: string };
+export type StepAvoid = { instead?: string };
+type Labeled = { label?: string; avoid?: StepAvoid };
 export type Counterexample = { kind: "counterexample"; actual: string; expected: string };
 export type TeachStep = Labeled & (
   | { kind: "navigate"; url: string }
@@ -59,20 +60,27 @@ export function safeTeachUrl(input: string): string | null {
   }
 }
 
+function cleanAvoid(step: TeachStep): { avoid?: StepAvoid } {
+  if (step.kind === "counterexample" || !step.avoid) return {};
+  const instead = step.avoid.instead?.trim();
+  return { avoid: instead ? { instead: redactText(instead) } : {} };
+}
+
 function cleanStep(step: TeachStep): TeachStep | undefined {
   const label = step.label ? { label: redactText(step.label) } : {};
+  const avoid = cleanAvoid(step);
   switch (step.kind) {
     case "navigate": {
       const url = safeTeachUrl(step.url);
-      return url ? { kind: "navigate", url, ...label } : undefined;
+      return url ? { kind: "navigate", url, ...label, ...avoid } : undefined;
     }
-    case "click": return { kind: "click", target: redactText(step.target), ...label };
+    case "click": return { kind: "click", target: redactText(step.target), ...label, ...avoid };
     case "fill": {
       const value = step.sensitive ? REDACTED : redactText(step.value);
-      return { kind: "fill", target: redactText(step.target), value, ...(value === REDACTED ? { sensitive: true } : {}), ...label };
+      return { kind: "fill", target: redactText(step.target), value, ...(value === REDACTED ? { sensitive: true } : {}), ...label, ...avoid };
     }
-    case "press": return { kind: "press", key: redactText(step.key), ...(step.target ? { target: redactText(step.target) } : {}), ...label };
-    case "assert_text": return { kind: "assert_text", text: redactText(step.text), ...label };
+    case "press": return { kind: "press", key: redactText(step.key), ...(step.target ? { target: redactText(step.target) } : {}), ...label, ...avoid };
+    case "assert_text": return { kind: "assert_text", text: redactText(step.text), ...label, ...avoid };
     case "counterexample": return { kind: "counterexample", actual: redactText(step.actual), expected: redactText(step.expected), ...label };
     case "scroll": return undefined;
   }
@@ -84,13 +92,43 @@ export function compressSteps(steps: readonly TeachStep[]): TeachStep[] {
     const next = cleanStep(raw);
     if (!next) continue;
     const previous = result.at(-1);
-    if (next.kind === "fill" && previous?.kind === "fill" && next.target === previous.target) {
+    if (next.kind === "fill" && previous?.kind === "fill" && next.target === previous.target && !previous.avoid && !next.avoid) {
       result[result.length - 1] = previous.label && !next.label ? { ...next, label: previous.label } : next;
-    } else if (next.kind !== "navigate" || previous?.kind !== "navigate" || next.url !== previous.url) {
+    } else if (next.kind !== "navigate" || previous?.kind !== "navigate" || next.url !== previous.url || previous.avoid || next.avoid) {
       result.push(next);
     }
   }
   return result;
+}
+
+export function moveStep(trace: readonly TeachStep[], index: number, delta: number): TeachStep[] {
+  const next = trace.slice();
+  const target = index + delta;
+  if (!Number.isInteger(index) || !Number.isInteger(delta) || delta === 0
+    || index < 0 || index >= next.length || target < 0 || target >= next.length) {
+    return next;
+  }
+  const [item] = next.splice(index, 1);
+  next.splice(target, 0, item);
+  return next;
+}
+
+export function removeStep(trace: readonly TeachStep[], index: number): TeachStep[] {
+  if (!Number.isInteger(index) || index < 0 || index >= trace.length) return trace.slice();
+  return [...trace.slice(0, index), ...trace.slice(index + 1)];
+}
+
+export function setStepAvoid(trace: readonly TeachStep[], index: number, avoid?: StepAvoid): TeachStep[] {
+  if (!Number.isInteger(index) || index < 0 || index >= trace.length) return trace.slice();
+  return trace.map((step, i) => {
+    if (i !== index || step.kind === "counterexample") return step;
+    if (!avoid) {
+      const { avoid: _dropped, ...rest } = step;
+      return rest;
+    }
+    const instead = avoid.instead?.trim();
+    return { ...step, avoid: instead ? { instead: redactText(instead) } : {} };
+  });
 }
 
 export function isSkillSlug(value: string): boolean {
@@ -105,19 +143,27 @@ function literal(text: string): string {
   return fence + " " + content + " " + fence;
 }
 
-export function stepInstruction(step: TeachStep): string {
-  const label = step.label ? literal(step.label) + " (" : "";
-  const target = (selector: string) => label + literal(selector) + (label ? ")" : "");
+function formatStep(step: TeachStep, quote: (text: string) => string): string {
+  const label = step.label ? quote(step.label) + " (" : "";
+  const target = (selector: string) => label + quote(selector) + (label ? ")" : "");
   switch (step.kind) {
     case "navigate": return "Navigate to " + target(step.url) + ".";
     case "click": return "Click " + target(step.target) + ".";
     case "fill": return "Fill " + target(step.target) + " with " +
-      (step.sensitive ? "the required value from the user or an approved credential source." : literal(JSON.stringify(step.value)) + ".");
-    case "press": return "Press " + literal(step.key) + (step.target ? " on " + target(step.target) : "") + ".";
-    case "assert_text": return "Confirm the page shows " + literal(step.text) + ".";
-    case "counterexample": return "Expected " + literal(step.expected) + " after observing " + literal(step.actual) + ".";
+      (step.sensitive ? "the required value from the user or an approved credential source." : quote(JSON.stringify(step.value)) + ".");
+    case "press": return "Press " + quote(step.key) + (step.target ? " on " + target(step.target) : "") + ".";
+    case "assert_text": return "Confirm the page shows " + quote(step.text) + ".";
+    case "counterexample": return "Expected " + quote(step.expected) + " after observing " + quote(step.actual) + ".";
     case "scroll": return "";
   }
+}
+
+export function stepInstruction(step: TeachStep): string {
+  return formatStep(step, literal);
+}
+
+export function stepSummary(step: TeachStep): string {
+  return formatStep(step, oneLine);
 }
 
 export function synthesizeSkillMarkdown({ name, description, steps, counterexample }: {
@@ -128,19 +174,27 @@ export function synthesizeSkillMarkdown({ name, description, steps, counterexamp
 }): string {
   if (!isSkillSlug(name)) throw Error("Enter a lowercase skill slug of up to 64 characters.");
   const safe = compressSteps(counterexample ? [...steps, counterexample] : steps);
-  const actions = safe.filter((step) => step.kind !== "assert_text" && step.kind !== "counterexample");
-  const checks = safe.filter((step) => step.kind === "assert_text");
+  const actions = safe.filter((step) => step.kind !== "assert_text" && step.kind !== "counterexample" && !step.avoid);
+  const checks = safe.filter((step) => step.kind === "assert_text" && !step.avoid);
+  const avoided = safe.filter((step) => step.kind !== "counterexample" && Boolean(step.avoid));
   const examples = safe.filter((step) => step.kind === "counterexample");
+  const notes = [
+    ...examples.flatMap((step) => [
+      "- Actual: " + literal(step.actual),
+      "- Expected: " + literal(step.expected),
+    ]),
+    ...avoided.flatMap((step) => [
+      "- Do not: " + literal(stepSummary(step)),
+      ...(step.avoid?.instead ? ["- Instead: " + literal(step.avoid.instead)] : []),
+    ]),
+  ];
   return [
     "---", "name: " + JSON.stringify(name), "description: " + JSON.stringify(oneLine(redactText(description))), "---",
     "", '# ' + name, "", '## Steps', "",
     ...actions.map((step, i) => (i + 1) + ". " + stepInstruction(step)),
     "", '## Verification', "",
     ...(checks.length ? checks.map((step) => "- " + stepInstruction(step)) : ["- Confirm the final page matches the intended outcome."]),
-    ...(examples.length ? ["", '## Do NOT / Counterexample', "", ...examples.flatMap((step) => [
-      "- Actual: " + literal(step.actual),
-      "- Expected: " + literal(step.expected),
-    ])] : []),
+    ...(notes.length ? ["", '## Do NOT / Counterexample', "", ...notes] : []),
     "",
   ].join("\n");
 }

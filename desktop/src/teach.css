@@ -25,8 +25,55 @@
   padding-inline-start: 24px;
   list-style: decimal;
 }
-.teachTrace li { padding-block: 4px; overflow-wrap: anywhere; }
-.teachTrace li button { margin-inline-start: 4px; color: var(--t2); }
+.teachTrace li {
+  padding: 4px 6px;
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+}
+.teachTrace li.teachStepAvoid {
+  background: var(--badw);
+}
+.teachStepControls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: 6px;
+  vertical-align: middle;
+}
+.teachStepControls button {
+  min-height: 24px;
+  padding: 2px 6px;
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.teachStepControls button.teachAvoidActive {
+  background: var(--badw);
+  color: var(--bad);
+}
+.teachAvoidNote {
+  display: block;
+  margin-block-start: 2px;
+  font-size: var(--f12);
+  color: var(--bad);
+}
+.teachUndo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--s1);
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.teachUndo button {
+  min-height: 24px;
+  padding: 2px 8px;
+  color: var(--t1);
+}
 .teachForm { display: grid; gap: 8px; }
 .teachForm label { display: grid; gap: 4px; }
 .teachForm input {
