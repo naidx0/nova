@@ -67,7 +67,7 @@ test("a run still pending when the person picks another tool never shows under i
   guard.pick("ping");
   land(done);
   assert.equal(await stale, false);
-  assert.deepEqual(shown, [], "search's result never shows under ping");
+  assert.equal(shown.length, 0, "search's result never shows under ping");
   // Control: a run that is still current shows, and a second run of the same tool makes the first stale.
   guard.pick("search");
   const first = inspector.runCurrent(guard, "gh", "search", "{}", (r) => shown.push(r));
