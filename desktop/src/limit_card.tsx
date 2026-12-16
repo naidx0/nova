@@ -162,7 +162,22 @@ export function ThreadLimit({
   );
 }
 
-export function RunAction({ thread, checkpoint, live, provider, model, name, effort, refresh, report }: {
+type Visit = { current: { visit: number } };
+
+export async function finishSwap(work: Promise<unknown>, place: Visit, clear: () => void, report: (message: string) => void) {
+  const visit = place.current.visit;
+  try {
+    await work;
+    if (visit === place.current.visit) clear();
+  } catch (e) {
+    if (visit === place.current.visit) report(reason(e));
+  }
+}
+
+export function RunAction({ thread, checkpoint, live, limited, provider, model, name, effort, place, clear, refresh, report }: {
+  limited?: boolean;
+  place: Visit;
+  clear: () => void;
   thread: string;
   checkpoint: { prompt: number; agent: string; model: string; effort?: string };
   live: boolean;
@@ -175,13 +190,15 @@ export function RunAction({ thread, checkpoint, live, provider, model, name, eff
 }) {
   const [busy, setBusy] = useState(false);
   const changed = checkpoint.agent !== provider;
+  if (limited) return null;
   if (live && !changed && checkpoint.model === model && (checkpoint.effort || "") === effort) return null;
   async function resume() {
     setBusy(true);
     try {
-      await rpc("thread_hotswap", { thread_id: +thread, prompt: checkpoint.prompt, provider, model, effort });
-    } catch (e) {
-      report(reason(e));
+      await finishSwap(
+        rpc("thread_hotswap", { thread_id: +thread, prompt: checkpoint.prompt, provider, model, effort }),
+        place, clear, report,
+      );
     } finally {
       refresh();
       setBusy(false);

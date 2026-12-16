@@ -3912,30 +3912,7 @@ impl Store {
         kind: &str,
         body: &str,
     ) -> Result<i64> {
-        let tx = self.conn.unchecked_transaction()?;
-        let at = now();
-        tx.execute(
-            "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,?2,?3,?4,?5)",
-            params![thread_id, role, kind, body, at],
-        )?;
-        let msg_id = tx.last_insert_rowid();
-        tx.execute(
-            "UPDATE threads SET updated_at=?2 WHERE id=?1",
-            params![thread_id, at],
-        )?;
-        tx.execute(
-            "INSERT INTO run_messages(run_id,thread_id,msg_id) VALUES(?1,?2,?3)",
-            params![run_id, thread_id, msg_id],
-        )?;
-        if !streamed_piece(role, kind, body) {
-            crate::memlayers::oplog::msg_pending(&tx)?;
-        }
-        tx.commit()?;
-        if role == "user" && kind == "text" {
-            self.runlog_sink_user(thread_id, body, None);
-        }
-        self.message_written(thread_id, !streamed_piece(role, kind, body));
-        Ok(msg_id)
+        self.add_run_message_by(run_id, thread_id, role, kind, body, None)
     }
 
     /// The assignment that opened a child session, independent of the visible page.
@@ -3988,6 +3965,24 @@ impl Store {
         author: Option<&str>,
     ) -> Result<i64> {
         let tx = self.conn.unchecked_transaction()?;
+        let (msg_id, _) =
+            Self::insert_run_message(&tx, run_id, thread_id, role, kind, body, author)?;
+        tx.commit()?;
+        if role == "user" && kind == "text" {
+            self.runlog_sink_user(thread_id, body, author);
+        }
+        self.message_written(thread_id, !streamed_piece(role, kind, body));
+        Ok(msg_id)
+    }
+    fn insert_run_message(
+        tx: &Transaction<'_>,
+        run_id: &str,
+        thread_id: i64,
+        role: &str,
+        kind: &str,
+        body: &str,
+        author: Option<&str>,
+    ) -> Result<(i64, i64)> {
         let at = now();
         tx.execute(
             "INSERT INTO messages(thread_id,role,kind,body,author,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
@@ -4003,14 +3998,47 @@ impl Store {
             params![run_id, thread_id, msg_id],
         )?;
         if !streamed_piece(role, kind, body) {
-            crate::memlayers::oplog::msg_pending(&tx)?;
+            crate::memlayers::oplog::msg_pending(tx)?;
         }
+        Ok((msg_id, at))
+    }
+
+    /// Keep the previous checkpoint resumable until the entire new turn is durable.
+    pub fn start_checkpoint_turn(
+        &self,
+        thread: i64,
+        run: &str,
+        prompt: &str,
+        side: &crate::context_handoff::Side,
+        folders: (&str, &str),
+        handoff: Option<&crate::context_handoff::Plan>,
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        if self.imported_key(thread)?.is_some() {
+            return Err(read_only());
+        }
+        if let Some(plan) = handoff {
+            self.record_context_handoff(thread, plan, run, None)?;
+        }
+        let (id, at) = Self::insert_run_message(&tx, run, thread, "user", "text", prompt, None)?;
+        self.set_kv(
+            &crate::turnqueue::own_prompt_key(thread),
+            &format!("{id}:{at}"),
+        )?;
+        tx.execute(
+            "UPDATE turn_next SET resume_at=NULL, updated_at=?2 WHERE thread_id=?1",
+            params![thread, at],
+        )?;
+        if self.thread(thread)?.is_some_and(|t| t.agent != side.agent) {
+            let who = serde_json::json!({"type":"who","agent":side.agent}).to_string();
+            self.add_message(thread, "agent", "who", &who)?;
+        }
+        self.begin_checkpoint(thread, run, id, side, folders.0, folders.1)?;
+        write_thread_status(&tx, thread, "running", at)?;
         tx.commit()?;
-        if role == "user" && kind == "text" {
-            self.runlog_sink_user(thread_id, body, author);
-        }
-        self.message_written(thread_id, !streamed_piece(role, kind, body));
-        Ok(msg_id)
+        self.runlog_sink_user(thread, prompt, None);
+        self.message_written(thread, true);
+        Ok(())
     }
     /// 1057: a reply that has ended is stored as one row. Each reply among the thread's trailing streamed text rows (after
     /// its last other row) is folded into the newest of its rows, which keeps its id (and so stays unread and in its run).

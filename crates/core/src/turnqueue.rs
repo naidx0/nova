@@ -190,9 +190,21 @@ impl Store {
 
     /// [`Self::set_thread_permission_mode`]'s `(provider, mode)` for `thread_id`; `None` until one is picked.
     pub fn thread_permission_mode(&self, thread_id: i64) -> Option<(String, String)> {
-        let v = self.kv(&perm_mode_key(thread_id)).ok().flatten()?;
-        let (p, m) = v.split_once('\n')?;
-        Some((p.to_string(), m.to_string()))
+        self.checked_thread_permission_mode(thread_id)
+            .ok()
+            .flatten()
+    }
+
+    pub fn checked_thread_permission_mode(
+        &self,
+        thread_id: i64,
+    ) -> rusqlite::Result<Option<(String, String)>> {
+        self.kv(&perm_mode_key(thread_id))?
+            .map(|v| {
+                let (p, m) = v.split_once('\n').ok_or(rusqlite::Error::InvalidQuery)?;
+                Ok((p.to_string(), m.to_string()))
+            })
+            .transpose()
     }
 
     /// The mode the queued turn taken last for `thread_id` runs in ([`Self::queue_add_in`]), once: the turn that starts

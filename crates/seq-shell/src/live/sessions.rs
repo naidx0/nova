@@ -465,8 +465,9 @@ impl Live {
         project: Option<PathBuf>,
         pilot: Option<&str>,
         stop: &mut oneshot::Receiver<()>,
+        expected_account: Option<&str>,
     ) -> Result<OpenedSession, String> {
-        let how = Opening::Chat(pilot);
+        let how = expected_account.map_or(Opening::Chat(pilot), Opening::Continuation);
         self.open_with(
             agent,
             program,

@@ -57,6 +57,7 @@ pub struct RunRegistry {
     instance: u64,
     stops: Mutex<HashMap<String, (i64, oneshot::Sender<()>)>>,
     draining: Mutex<HashMap<String, oneshot::Sender<()>>>,
+    starting: Mutex<HashSet<i64>>,
 }
 
 impl Default for RunRegistry {
@@ -67,6 +68,7 @@ impl Default for RunRegistry {
             instance,
             stops: Mutex::new(HashMap::new()),
             draining: Mutex::default(),
+            starting: Mutex::default(),
         }
     }
 }
@@ -81,7 +83,51 @@ fn process_nonce() -> u128 {
     })
 }
 
+/// Serializes the status check through launch, including the gap between two runs.
+pub struct StartReservation {
+    registry: std::sync::Arc<RunRegistry>,
+    thread: i64,
+    pending: Option<String>,
+}
+
+impl StartReservation {
+    pub fn watch(&mut self, run: &str) -> oneshot::Receiver<()> {
+        let (tx, rx) = oneshot::channel();
+        self.registry.register(run, self.thread, tx);
+        self.pending = Some(run.into());
+        rx
+    }
+
+    /// The turn's event pump now owns cleanup of the same handle.
+    pub fn launched(&mut self) {
+        self.pending = None;
+    }
+}
+
+impl Drop for StartReservation {
+    fn drop(&mut self) {
+        if let Some(run) = &self.pending {
+            self.registry.finish(run);
+        }
+        self.registry.starting.lock().unwrap().remove(&self.thread);
+    }
+}
+
 impl RunRegistry {
+    pub fn reserve_start(
+        self: &std::sync::Arc<Self>,
+        thread: i64,
+    ) -> Result<StartReservation, &'static str> {
+        if !self.starting.lock().unwrap().insert(thread) {
+            return Err("A turn is already starting on this thread.");
+        }
+        Ok(StartReservation {
+            registry: self.clone(),
+            thread,
+            pending: None,
+        })
+    }
+
     /// A run id unique across this process and unlikely to collide with an earlier process.
     pub fn run_id(&self, thread_id: i64, agent: &str) -> String {
         let n = self.seq.fetch_add(1, Ordering::Relaxed) + 1;

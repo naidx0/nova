@@ -159,7 +159,32 @@ enum Opening<'a> {
     /// A chat turn's open: the id of the Pilot the turn is for (named directly, or the DM's) when it
     /// is one, so the session's identity keys on the same Pilot the brief is for.
     Chat(Option<&'a str>),
+    Continuation(&'a str),
     Member(&'a str),
+}
+
+/// A restrictive provider mode has no implicit equivalent on another CLI.
+pub(crate) fn continuation_mode(
+    store: &sequence_core::Store,
+    thread: i64,
+    agent: &str,
+) -> Result<Option<String>, String> {
+    use seq_providers::modes::{provider_modes, ModeKind};
+    let Some((provider, mode)) = store
+        .checked_thread_permission_mode(thread)
+        .map_err(crate::e)?
+    else {
+        return Ok(None);
+    };
+    let selected =
+        provider_modes(&provider).and_then(|p| p.modes.into_iter().find(|m| m.id == mode));
+    match selected {
+        Some(_) if provider == agent => Ok(Some(mode)),
+        Some(m) if m.kind == ModeKind::Full => Ok(None),
+        _ => Err(format!(
+            "Choose a permission mode for {agent} before continuing."
+        )),
+    }
 }
 
 #[derive(Clone)]
@@ -897,6 +922,7 @@ impl Live {
         }
         let (chat, mate, pilot) = match how {
             Opening::Chat(pilot) => (true, None, pilot),
+            Opening::Continuation(_) => (true, None, None),
             Opening::Member(mate) => (false, Some(mate), Some(mate)),
             Opening::Run => (false, None, None),
         };
@@ -911,7 +937,9 @@ impl Live {
         // the check (a new pin or default) refuses it.
         let checked = (self.starts.guard().get(run_id)).and_then(|s| s.checked.get(agent).cloned());
         // The turn the limit card's "Switch now" started: the account its target was checked on, taken once.
-        let switched = {
+        let switched = if let Opening::Continuation(expected) = how {
+            Some(expected.to_owned())
+        } else {
             let mut bound = self.switch_checked.guard();
             match bound.get(&thread_id) {
                 Some(b) if b.agent == agent => (bound.remove(&thread_id))
@@ -920,7 +948,11 @@ impl Live {
                 _ => None,
             }
         };
-        if checked.or(switched).is_some_and(|want| want != account_id) {
+        if checked
+            .into_iter()
+            .chain(switched)
+            .any(|want| want != account_id)
+        {
             return Err(format!(
                 "{agent} cannot take over: its account changed after it was checked"
             ));
@@ -988,8 +1020,16 @@ impl Live {
         // The person's pick of this agent's own permission mode for the thread (the composer's mode pill), on the
         // thread's own chat runs; a Pilot's member run keeps its own, and a friend's run its asking mode.
         if chat && mate.is_none() {
-            let picked = self.store.guard().thread_permission_mode(thread_id);
-            if let Some((_, mode)) = picked.filter(|(p, _)| p == agent) {
+            let picked = if matches!(how, Opening::Continuation(_)) {
+                continuation_mode(&self.store.guard(), thread_id, agent)?
+            } else {
+                self.store
+                    .guard()
+                    .thread_permission_mode(thread_id)
+                    .filter(|(p, _)| p == agent)
+                    .map(|(_, m)| m)
+            };
+            if let Some(mode) = picked {
                 seq_providers::modes::apply(&mut spec, &mode);
             }
         }

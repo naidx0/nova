@@ -2830,6 +2830,8 @@ function App() {
                   <Suspense fallback={null}>
                     <RunAction thread={thread} checkpoint={detail.data.checkpoint} live={running}
                       provider={provider.id} model={model.id} name={modelName} effort={effort}
+                      limited={!!detail.data.detail.limit} place={place}
+                      clear={() => pin((current) => current === kept ? undefined : current)}
                       refresh={refresh} report={report} />
                   </Suspense>
                 )}

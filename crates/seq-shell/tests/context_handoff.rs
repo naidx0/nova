@@ -1651,3 +1651,227 @@ async fn hotswap_recovers_the_interrupted_request_on_the_same_provider() {
     assert!(api.continuation_pick(t).unwrap().is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_refuses_unanswered_approval() {
+    let dir = scratch("swap-held");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    {
+        let s = api.store.lock().unwrap();
+        let c = s.run_checkpoint(t).unwrap().unwrap();
+        s.put_held(
+            "wait",
+            &c.run,
+            Some(t),
+            "agent",
+            "edit",
+            "Review",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+    }
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "running"
+    );
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_refuses_an_open_question() {
+    let dir = scratch("swap-question");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    let card = serde_json::json!({"card":"question","title":"Where?","options":["Here","There"]});
+    api.store
+        .lock()
+        .unwrap()
+        .add_message(t, "agent", "card", &card.to_string())
+        .unwrap();
+    assert!(api
+        .thread_hotswap(t, id, target())
+        .await
+        .unwrap_err()
+        .contains("question"));
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_refuses_to_drop_plan_mode() {
+    let dir = scratch("swap-plan");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    api.store
+        .lock()
+        .unwrap()
+        .set_thread_permission_mode(t, "claude", "plan")
+        .unwrap();
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "running"
+    );
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_oversized_plan_leaves_the_run_alive() {
+    let dir = scratch("swap-large");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    {
+        let s = api.store.lock().unwrap();
+        let c = s.run_checkpoint(t).unwrap().unwrap();
+        let plan = serde_json::json!({"type":"plan","items":[{"text":"large ".repeat(40000),"status":"pending"}]});
+        s.add_run_message(&c.run, t, "agent", "plan", &plan.to_string())
+            .unwrap();
+    }
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "running"
+    );
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_checkpoint_rolls_back_a_failed_start() {
+    let dir = scratch("swap-rollback");
+    let (_live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    api.v2_stop_thread(t.to_string()).unwrap();
+    wait_for("stop", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
+    })
+    .await;
+    let db = rusqlite::Connection::open(dir.join("data/sequence.db")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_start BEFORE UPDATE OF status ON threads WHEN NEW.status='running' BEGIN SELECT RAISE(ABORT,'no start'); END;").unwrap();
+    assert!(api.thread_hotswap(t, id, target()).await.is_err());
+    let s = api.store.lock().unwrap();
+    assert_eq!(s.handoff_mark(t).unwrap(), id);
+    assert_eq!(s.run_checkpoint(t).unwrap().unwrap().prompt, id);
+    assert_eq!(
+        s.turn_retry(t).unwrap().prompt,
+        "fix the failing alpha test"
+    );
+}
+
+async fn draining_swap(
+    dir: &Path,
+    api: &Arc<seq_shell::Api>,
+) -> (i64, String, tokio::task::JoinHandle<Result<(), String>>) {
+    connect_target(dir, api);
+    let t = thread(api, dir);
+    let run = api.runs.run_id(t, "claude");
+    let id = {
+        let s = api.store.lock().unwrap();
+        let id = s
+            .add_run_message(&run, t, "user", "text", "finish")
+            .unwrap();
+        s.mark_own_prompt(t, id).unwrap();
+        s.begin_checkpoint(
+            t,
+            &run,
+            id,
+            &Side {
+                agent: "claude".into(),
+                ..Default::default()
+            },
+            &project(dir),
+            &project(dir),
+        )
+        .unwrap();
+        s.set_status(t, "running").unwrap();
+        id
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    api.runs.register(&run, t, tx);
+    let app = api.clone();
+    let swap = tokio::spawn(async move { app.thread_hotswap(t, id, target()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    api.store.lock().unwrap().set_status(t, "stopped").unwrap();
+    (t, run, swap)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_stop_during_drain_cancels_the_replacement() {
+    let dir = scratch("swap-stop");
+    let (_live, api) = boot(&dir);
+    let (t, run, swap) = draining_swap(&dir, &api).await;
+    api.v2_stop_thread(t.to_string()).unwrap();
+    api.runs.finish(&run);
+    assert!(swap.await.unwrap().is_err());
+    assert!(spawns(&dir, "codex").is_empty());
+    assert_eq!(
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
+        "stopped"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_excludes_send_during_drain() {
+    let dir = scratch("swap-send");
+    let (_live, api) = boot(&dir);
+    let (t, run, swap) = draining_swap(&dir, &api).await;
+    let req = serde_json::from_value(
+        serde_json::json!({"thread_id":t.to_string(),"model":"","effort":"","text":"second"}),
+    )
+    .unwrap();
+    let result = api.v2_send_prompt(req);
+    api.runs.finish(&run);
+    assert!(result.is_err());
+    swap.await.unwrap().unwrap();
+    wait_for("only one turn", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert_eq!(prompts(&dir, "codex").len(), 1);
+    assert!(prompts(&dir, "claude").is_empty());
+}
+
+#[test]
+fn checkpoint_keeps_redacted_tool_and_computer_completions() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("test", "claude", None).unwrap();
+    s.add_message(t, "user", "text", "finish").unwrap();
+    for kind in ["tool", "computer"] {
+        let body = serde_json::json!({"type":"step","kind":kind,"label":format!("finished-{kind} {KEY}"),"status":"done","detail":"private-input"});
+        s.add_message(t, "agent", "step", &body.to_string())
+            .unwrap();
+    }
+    let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+    let built = sequence_core::context_handoff::build_checkpoint(&turns, &[], 24000).unwrap();
+    assert!(built.text.contains("finished-tool") && built.text.contains("finished-computer"));
+    assert!(!built.text.contains(KEY) && !built.text.contains("private-input"));
+}

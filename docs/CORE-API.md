@@ -523,13 +523,19 @@ plan, replies and tool results. The checkpoint copies no prompt, output or accou
 
 `thread_hotswap {thread_id, prompt, provider, model, effort} -> null` continues that run in the same thread.
 Use the displayed numeric IDs and an offered provider and model. An empty effort means the default.
-A live swap validates the target before signalling that run and waits for its event pump to finish. A stopped
-or failed run can continue after restart. Remote pins, changed runs, queued messages, unavailable accounts,
-unsupported picks and missing workspaces refuse the request. The normal approval policy still applies.
+A live swap checks the target and handoff budget before stopping the run, waits for its event pump, then
+checks the final transcript again. Stop cancels the pending replacement. A simultaneous send or swap
+cannot start another turn. A stopped or failed run can continue after restart. The engine commits the
+new request, ownership marker, checkpoint and running status together.
+
+Remote pins, changed runs, queued messages, unresolved questions or approvals, unsupported picks and
+missing workspaces refuse the request. The target must launch on the exact account checked for this run.
+To leave a restrictive provider mode, explicitly select a permission mode for the target first.
 
 A continuation sends the bounded, redacted context handoff through the checkpoint even when the provider
 stays the same. It refuses a handoff that would carry only the latest question. The new turn asks the agent to
-verify unfinished work and skip completed steps. The boundary is the saved transcript and existing files.
+verify unfinished work and skip completed steps. Completed tool actions carry redacted labels and row IDs.
+The boundary is the saved transcript and existing files.
 There is no rollback or replay of tool calls, and an interrupted external operation can have an unknown outcome.
 
 ### The limit card (`seq_shell::v2_bridge::limits`)

@@ -1514,6 +1514,7 @@ impl Api {
             );
         }
 
+        let mut reservation = None;
         let (tid, agent, resolved_project, is_working) = if let Some(raw_id) =
             req.thread_id.as_deref().filter(|s| !s.trim().is_empty())
         {
@@ -1521,6 +1522,9 @@ impl Api {
                 .trim()
                 .parse::<i64>()
                 .map_err(|_| format!("invalid thread id: {raw_id}"))?;
+            if live_app.is_some() {
+                reservation = Some(self.runs.reserve_start(tid)?);
+            }
             let (thread, owner, pilot_dm) = {
                 let s = self.store.lock().map_err(crate::e)?;
                 let thread = s
@@ -1609,10 +1613,8 @@ impl Api {
             if let Some(m) = &picked_mode {
                 offered_mode(&agent, m)?;
             }
-            let is_working = matches!(
-                ThreadStatus::parse(&thread.status),
-                Some(ThreadStatus::Running | ThreadStatus::Queued)
-            );
+            let is_working =
+                ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);
             (tid, agent, resolved_project, is_working)
         } else {
             if live_app.is_some() && project.is_none() {
@@ -1668,6 +1670,9 @@ impl Api {
                     req.worktree.then_some(true),
                 )?
             };
+            if live_app.is_some() {
+                reservation = Some(self.runs.reserve_start(tid)?);
+            }
             (tid, agent, project, false)
         };
         if let Some(m) = &picked_mode {
@@ -1695,6 +1700,7 @@ impl Api {
                 let started = now_ms();
                 let said = text_owned.clone();
                 crate::rt::spawn(async move {
+                    let _start = reservation;
                     let run = app
                         .run_agent(
                             tid,

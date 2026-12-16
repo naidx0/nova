@@ -98,6 +98,7 @@ pub struct Turn {
     pub reply: String,
     pub plan: Vec<PlanItem>,
     pub commands: Vec<Command>,
+    pub completed: Vec<String>,
     pub files: Vec<FileChange>,
     pub errors: Vec<String>,
 }
@@ -331,7 +332,7 @@ pub(crate) fn command_result(command: &str, exit: Option<i32>) -> String {
 
 /// One turn as text, each field scrubbed then cut, unable to close the prompt's blocks. `ask_only`: the person's
 /// message alone (a turn whose whole does not fit). Returns the text and how many command outputs were cut.
-fn render(t: &Turn, ask_only: bool) -> (String, usize) {
+fn render(t: &Turn, ask_only: bool, checkpoint: bool) -> (String, usize) {
     let mut s = String::new();
     let mut cut = 0;
     if ask_only {
@@ -359,6 +360,11 @@ fn render(t: &Turn, ask_only: bool) -> (String, usize) {
         s.push_str("Plan:\n");
         for p in &t.plan {
             s.push_str(&format!("- {}: {}\n", plan_word(p.status), scrub(&p.text)));
+        }
+    }
+    if checkpoint {
+        for action in &t.completed {
+            s.push_str(&format!("Completed (verify before repeating): {action}\n"));
         }
     }
     for c in &t.commands {
@@ -439,7 +445,8 @@ fn build_inner(
         + estimate_tokens(CLOSE)
         + LEFT_OUT_ROOM / 4;
     let mut room = budget.checked_sub(frame)?;
-    let rendered: Vec<(String, usize)> = turns.iter().map(|t| render(t, false)).collect();
+    let rendered: Vec<(String, usize)> =
+        turns.iter().map(|t| render(t, false, checkpoint)).collect();
     let mut kept: Vec<Option<(String, usize)>> = vec![None; turns.len()];
     let mut take = |i: usize, text: (String, usize), room: &mut usize| {
         let t = estimate_tokens(&text.0);
@@ -455,13 +462,13 @@ fn build_inner(
         if checkpoint {
             return None;
         }
-        take(n - 1, render(&turns[n - 1], true), &mut room);
+        take(n - 1, render(&turns[n - 1], true, false), &mut room);
     }
     if n > 1 && !take(0, rendered[0].clone(), &mut room) {
         if checkpoint && turns[1..].iter().all(|t| t.ask == CONTINUE) {
             return None;
         }
-        take(0, render(&turns[0], true), &mut room);
+        take(0, render(&turns[0], true, false), &mut room);
     }
     for i in (1..n.saturating_sub(1)).rev() {
         if !take(i, rendered[i].clone(), &mut room) {
@@ -880,12 +887,7 @@ impl Store {
                         Ok(AgentEvent::Plan { items }) => t.plan = items,
                         Ok(AgentEvent::Done { summary }) => done = summary,
                         Ok(AgentEvent::Error { message }) => t.errors.push(message),
-                        Ok(
-                            ev @ AgentEvent::Step {
-                                kind: StepKind::Term | StepKind::Edit,
-                                ..
-                            },
-                        ) => {
+                        Ok(ev @ AgentEvent::Step { .. }) => {
                             let AgentEvent::Step {
                                 id, label, target, ..
                             } = &ev
@@ -956,6 +958,13 @@ impl Store {
                             removed: r,
                         }),
                     }
+                }
+                StepKind::Think => {}
+                _ if status == StepStatus::Done => {
+                    t.completed.push(format!(
+                        "{kind:?} #{msg_id} {}",
+                        cut_middle(&scrub(&label), 256)
+                    ));
                 }
                 _ => {}
             }
