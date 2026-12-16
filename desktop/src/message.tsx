@@ -873,8 +873,11 @@ function useNow(on: boolean) {
   const [now, set] = useState(() => Date.now());
   useEffect(() => {
     if (!on) return;
-    const id = setInterval(() => set(Date.now()), 1000);
-    return () => clearInterval(id);
+    let id = setTimeout(function tick() {
+      set(Date.now());
+      id = setTimeout(tick, 1000);
+    }, 1000);
+    return () => clearTimeout(id);
   }, [on]);
   return now;
 }
