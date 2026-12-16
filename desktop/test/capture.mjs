@@ -1147,7 +1147,9 @@ try {
   await page.locator(".threadRow .threadLink").first().click();
   await page.locator("textarea").fill("USAGE LIMIT");
   await click("Send");
-  const hold = page.locator(".limitHold");
+  // Around Send the composer can show and drop a `.limitHold` that is not the limit (the checkpoint's continue card);
+  // the limit's own card replaces it, so wait for that card before counting.
+  const hold = page.getByRole("status", { name: "Claude usage limit" });
   await hold.waitFor();
   assert.equal(await page.locator(".limitHold").count(), 1, "one recovery card for a usage limit");
   assert.match(await hold.innerText(), /Claude reached its usage limit[\s\S]*Resets [\s\S]*Auto-resume armed/);
@@ -1157,7 +1159,7 @@ try {
   assert.equal((await call("settings")).auto_resume_on_reset, false);
   await snap("limit-paused");
   await hold.getByRole("button", { name: "Dismiss", exact: true }).click();
-  await hold.waitFor({ state: "detached" });
+  await page.locator(".limitHold").waitFor({ state: "detached" });
   await click("Usage");
   await page.locator(".usagePop .usageOpen").click();
   await page.locator(".usage").waitFor();
