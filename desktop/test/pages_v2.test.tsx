@@ -963,3 +963,24 @@ test("a CLI whose version could not be read is never called up to date", () => {
   assert.match(known, />Update now</, "it can still be updated");
   assert.match(render({}), /Checked for a new version at launch and every 6 hours\./);
 });
+
+test("Control counts a thread waiting on its side threads as running", () => {
+  const thread = { id: "9", title: "Fan out", workspace: "Studio", branch: "", machine_name: "", status: "Waiting",
+    diff_add: 0, diff_del: 0, last_at_ms: DAY };
+  const html = station({ page: "Control", home: { ...home, pending: [], workbench: { threads: [thread] } } });
+  assert.match(html, />1<\/strong>Running/);
+});
+
+test("a dismissed limit card keeps an armed resume in sight with its countdown and Cancel", async () => {
+  const { LimitCard } = await import("../src/limit_card");
+  const hold = { provider: "claude", resets_at_ms: HOUR + 14 * 60_000, armed: true, waiting: false };
+  const props = { targets: [], now: 0, onAuto() {}, onSwitch() {}, onDismiss() {} };
+  const chip = renderToStaticMarkup(<LimitCard hold={hold} {...props} dismissed />);
+  assert.match(chip, /class="limitHold limitChip" role="status" aria-label="Claude auto-resume"/);
+  assert.match(chip, /<b>Claude<\/b><span>Resumes in 1h 14m<\/span>/);
+  assert.match(chip, />Cancel<\/button>/);
+  assert.doesNotMatch(chip, /Dismiss|Switch to|\u00b7/);
+  // Nothing armed, nothing left to cancel: a dismissed card is gone.
+  assert.equal(renderToStaticMarkup(<LimitCard hold={{ ...hold, armed: false }} {...props} dismissed />), "");
+  assert.match(renderToStaticMarkup(<LimitCard hold={hold} {...props} />), />Dismiss</);
+});
