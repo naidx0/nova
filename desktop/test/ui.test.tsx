@@ -934,9 +934,10 @@ test("a published drawing or page of blocks is stored as code, and still gets it
   assert.ok(chip(turn[1]).includes(glyph(icons.Artifact)), "published JSON is a document of blocks");
   assert.ok(chip(turn[2]).includes(glyph(icons.Artifact)), "published CSV is a table");
   assert.ok(chip(turn[3]).includes(glyph(icons.ImageGlyph)), "a drawn .svg file");
-  // A drawing opens as a page in Browser, never as Markdown text.
-  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
-  assert.match(main, /a\.kind === "html" \|\| a\.language === "html" \|\| artifactGlyph\(a\) === ImageGlyph/);
+  // A drawing opens as a page in Browser, never as Markdown text. The opener moved out of the launch chunk into
+  // turn_files.tsx, which main.tsx loads when a chip is clicked.
+  const opener = readFileSync(new URL("../src/turn_files.tsx", import.meta.url), "utf8");
+  assert.match(opener, /a\.kind === "html" \|\| a\.language === "html" \|\| artifactGlyph\(a\) === ImageGlyph/);
 });
 
 test("each artifact launcher wears its kind's glyph before its title, and sits close under the reply", async () => {

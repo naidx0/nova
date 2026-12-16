@@ -225,26 +225,44 @@ pub fn dispatch(
             };
             let members = api.chat_members(sequence_core::groupchat::chat_id_of(id()?))?;
             let tid = id()?;
-            let artifacts = api.reads(move |db| -> R<Vec<Value>> {
-                let page = db.artifacts_meta_page(tid, None).map_err(e)?.items;
-                let (Some(first), Some(last)) = (page.first(), page.last()) else {
-                    return Ok(Vec::new());
-                };
-                let owners = db.artifact_turns(tid, first.id, last.id).map_err(e)?;
-                Ok(page
-                    .iter()
-                    .map(|a| {
-                        let mut item = json!(a);
-                        item["turn_id"] = json!(owners.get(&a.id));
-                        item
+            // A thread another computer runs shows that computer's artifacts; one whose computer is not named, none.
+            let artifacts = match files::host(api, &p) {
+                // Each says the thread to ask for its content with.
+                Ok(Some(h)) => (seq_shell::peers::thread_files::thread_artifacts_kept(api, &h))
+                    .into_iter()
+                    .map(|mut a| {
+                        a["thread"] = json!(tid.to_string());
+                        a
                     })
-                    .collect())
-            })?;
-            json!({"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":api.thread_messages(tid,None,None)?,"artifacts":artifacts})
+                    .collect(),
+                Err(_) => vec![],
+                Ok(None) => api.reads(move |db| -> R<Vec<Value>> {
+                    let page = db.artifacts_meta_page(tid, None).map_err(e)?.items;
+                    let (Some(first), Some(last)) = (page.first(), page.last()) else {
+                        return Ok(Vec::new());
+                    };
+                    let owners = db.artifact_turns(tid, first.id, last.id).map_err(e)?;
+                    Ok(page
+                        .iter()
+                        .map(|a| {
+                            let mut item = json!(a);
+                            item["turn_id"] = json!(owners.get(&a.id));
+                            item
+                        })
+                        .collect())
+                })?,
+            };
+            json!({"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":api.thread_messages(tid,None,None)?,"artifacts":artifacts,"host":files::host_state(api,&p)})
         }
-        "artifact" => json!(seq_shell::rt::block_on(
-            api.artifact_content(p["id"].as_i64().ok_or("Missing artifact")?)
-        )?),
+        "artifact" => {
+            let id = p["id"].as_i64().ok_or("Missing artifact")?;
+            match files::host(api, &p)? {
+                Some(h) => json!(seq_shell::peers::thread_files::thread_artifact(
+                    api, &h, id
+                )?),
+                None => json!(seq_shell::rt::block_on(api.artifact_content(id))?),
+            }
+        }
         "send" => {
             let req: seq_shell::v2_bridge::V2PromptRequest = from_value(p).map_err(e)?;
             let (tid, row) = send(api, req.clone())?;
@@ -295,7 +313,14 @@ pub fn dispatch(
         }
         "skill_save" if p["create"] == true => crate::teach::skill(&p)?,
         "skill_text" | "skill_save" => files::skill(api, &p, method == "skill_save")?,
-        "rules_save" if p["append"] == true => crate::teach::append_rule(api, &p)?,
+        // A copy of another computer's thread saves nothing here, whatever project it names.
+        "rules_save" => {
+            files::here(api, &p)?;
+            match p["append"] == true {
+                true => crate::teach::append_rule(api, &p)?,
+                false => crate::engine::dispatch(api, method, &p)?,
+            }
+        }
         "stopChild" => json!(api.v2_stop_subagent(s("thread")?, s("id")?)?),
         "stop" => json!(api.v2_stop_thread(s("thread")?)?),
         "action" => {
@@ -685,7 +710,11 @@ pub fn dispatch(
             &api.thread_messages(id()?, None, None)?,
         ),
         "changes" => files::changes(&folder()?)?,
-        "read" => files::read(&folder()?, &s("name")?)?,
+        "read" => match files::host(api, &p)? {
+            Some(h) => files::read_remote(api, &h, &s("name")?)?,
+            None => files::read(&folder()?, &s("name")?)?,
+        },
+        "thread_file" => files::thread_file(api, &p)?,
         "processes" => json!(api.v2_live_processes(s("thread")?)?),
         _ => {
             let result = crate::engine::dispatch(api, method, &p)?;
