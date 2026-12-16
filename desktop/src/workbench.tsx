@@ -1,6 +1,7 @@
 import { useId, useState, useEffect, useRef, useMemo, useSyncExternalStore } from "react";
 import { Menu, Item, under, type Point } from "./menu";
 import { lazy, Suspense } from "react";
+import { openPage } from "./turn_files";
 import {
   FileCode2,
   ChevronRight,
@@ -79,12 +80,17 @@ export function Stats({ add, del }: Pick<Change, "add" | "del">) {
     </span>
   );
 }
+// A page among the changes opens in the sandboxed preview; any other file opens its diff.
+const PAGE = /\.html?$/i;
 export function Changed({
   changes,
   open,
+  thread,
 }: {
   changes: Change[];
   open: (p: Panel) => void;
+  // The thread the changes are of: a page is read from where it runs.
+  thread?: string;
 }) {
   const [more, set] = useState(false);
   if (!changes.length) return null;
@@ -102,7 +108,7 @@ export function Changed({
         <button
           className="wide"
           key={c.name}
-          onClick={() => open({ tool: "Changes", name: c.name })}
+          onClick={() => (thread && PAGE.test(c.name) ? void openPage(thread, c.name, open) : open({ tool: "Changes", name: c.name }))}
         >
           <FileCode2 />
           <span className="truncate">{c.name.split("/").at(-1)}</span>
@@ -867,6 +873,7 @@ export function Workbench({
           <Suspense>
             <ArtifactActions label="Artifact actions" target={pane}
               copy={panel.source ?? panel.markdown ?? panel.html ?? ""}
+              source={panel.file ? () => open({ tool: "Changes", name: panel.file }) : undefined}
               external={panel.html == null ? undefined : () => void window.nova.openHtml(panel.html!).catch((e) =>
                 notify((toast) => toast("Could not open the page", { description: reason(e) })))} />
           </Suspense>

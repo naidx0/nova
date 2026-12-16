@@ -1,4 +1,4 @@
-import { Component, Suspense, createContext, lazy, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, Suspense, createContext, lazy, memo, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Data, TurnArtifact } from "./api";
 import { inlineWidget, reasons, type InlineV1 } from "./inline_ui";
 import {
@@ -105,6 +105,37 @@ const picture = /\.(?:png|jpe?g|webp|gif)$/i;
 // file of the same name on this computer. `online`: that computer is linked now.
 export type ThreadHost = { thread: string; online: boolean };
 export const Host = createContext<ThreadHost | null | undefined>(null);
+// At the top of a thread another computer runs while that computer cannot be reached: what it shows may be behind.
+export function OfflineBanner({ host }: { host?: ThreadHost | null }) {
+  if (!host || host.online) return null;
+  return (
+    <div className="hostOffline" role="status">
+      <b>Host computer offline</b>
+      <span>This thread runs on another computer. It shows here again once that computer is back.</span>
+    </div>
+  );
+}
+// A picture pasted into a prompt as the composer writes it (`images.ts`): `@path`, or `@"path"` when the path has a
+// space, the file named `<time>-<id>.<type>` in the attachments folder. Any other mention stays in the words.
+const pastedRef = /(^|\s)@("(?:[^"\\]|\\.)*"|\S+)/g;
+const pastedName = /[\\/]\d{13}-[a-f0-9]{24}\.(?:png|jpg|gif|webp)$/;
+export function pastedPictures(text: string) {
+  const paths: string[] = [];
+  const rest = text.replace(pastedRef, (all, lead: string, token: string) => {
+    let path = token;
+    if (token.startsWith('"')) {
+      try {
+        path = JSON.parse(token);
+      } catch {
+        return all;
+      }
+    }
+    if (!pastedName.test(path)) return all;
+    paths.push(path);
+    return lead;
+  });
+  return { text: paths.length ? rest.trim() : text, paths };
+}
 // The Markdown renderer is the largest part of a reply and no reply is drawn at launch, so it loads after the first
 // paint. A reply that arrives before it has loaded shows as plain text for that frame.
 let markdown: typeof import("./markdown") | undefined;
@@ -165,6 +196,7 @@ export const Message = memo(function Message({
   inline = false,
   author,
   face,
+  thread,
 }: {
   text: string;
   user: boolean;
@@ -172,18 +204,24 @@ export const Message = memo(function Message({
   inline?: boolean;
   author?: string;
   face?: React.ReactNode;
+  // A prompt's thread: its pasted pictures are read from where that thread runs.
+  thread?: string;
 }) {
   const [more, set] = useState(false);
   const [, loaded] = useState(!!markdown);
+  const pasted = useMemo(() => (user && thread ? pastedPictures(text) : { text, paths: [] }), [user, thread, text]);
   useEffect(() => {
-    if (!user && !markdown) void loadMarkdown().then(() => loaded(true));
-  }, [user]);
+    if ((!user || pasted.paths.length) && !markdown) void loadMarkdown().then(() => loaded(true));
+  }, [user, pasted.paths.length]);
   if (user) {
+    text = pasted.text;
     // A long prompt keeps every word: closed, it stops at six lines and its last two fade out (theme.css).
     const long = text.length > 700 || text.split("\n").length > 10;
     return (
       <div className="prompt" data-fold={long ? (more ? "open" : "closed") : undefined}>
-        <div className="promptText">{text}</div>
+        {text && <div className="promptText">{text}</div>}
+        {/* Read from where the thread runs; it comes with the Markdown renderer, loaded after first paint. */}
+        {thread && markdown && pasted.paths.map((path) => <markdown.PastedPicture key={path} thread={thread} path={path} />)}
         {long && (
           <button onClick={() => set(!more)}>
             Show {more ? "less" : "more"}

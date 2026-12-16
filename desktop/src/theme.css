@@ -1680,6 +1680,45 @@ footer[inert] {
   inherits: true;
   initial-value: 0px;
 }
+/* A picture the person pasted, in its prompt, read from where the thread runs. */
+.prompt .pastedPicture {
+  display: block;
+  max-width: min(320px, 100%);
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: var(--r-ctl);
+  background: var(--s2);
+}
+.prompt .pastedMissing {
+  padding: 6px 10px;
+  border-radius: var(--r-ctl);
+  background: var(--s2);
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.prompt > :is(.pastedPicture, .pastedMissing):not(:first-child) {
+  margin-top: 8px;
+}
+/* At the top of a thread another computer runs while that computer cannot be reached: a calm, neutral note. */
+.hostOffline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  width: 100%;
+  max-width: 744px;
+  margin: 12px auto 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--s1);
+  color: var(--t2);
+  font-size: var(--f13);
+}
+.hostOffline b {
+  color: var(--t1);
+  font-weight: 500;
+}
 .prompt[data-fold] {
   --fade: 0px;
   interpolate-size: allow-keywords;
