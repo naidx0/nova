@@ -223,7 +223,7 @@ pub fn pasted(
                 Component::RootDir | Component::Prefix(_) | Component::Normal(_)
             )
         })
-        || !(parent == Some(given) || parent == Some(dir.as_path()))
+        || (parent != Some(given) && parent != Some(dir.as_path()))
         || parent.and_then(real).as_deref() != Some(dir.as_path())
     {
         return Err(no());
