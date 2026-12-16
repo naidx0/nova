@@ -13,6 +13,7 @@ use sequence_core::{
     ids::new_id,
     proof::redact_secrets,
     sync::Mutex,
+    threadstatus::ThreadStatus,
 };
 use serde_json::{json, Value};
 use std::{
@@ -770,7 +771,7 @@ async fn consume(weak: std::sync::Weak<Api>, chat: String, tid: i64) {
                 if s.thread(tid)
                     .ok()
                     .flatten()
-                    .is_some_and(|t| t.status == "queued")
+                    .is_some_and(|t| ThreadStatus::Queued.is(&t.status))
                 {
                     let _ = s.set_status(tid, "failed");
                 }
