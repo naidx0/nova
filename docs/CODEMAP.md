@@ -15,7 +15,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `app/` | retired Tauri shell: only the app/ui npm manifest stubs remain (hosted-Pages install compat, #387) |
 | `assets/` | icons and brand marks shared by the desktop app |
 | `crates/` | the Rust workspace members, one folder per crate |
-| `deploy/` | deployable services that are not the app: the hosted member relay Worker (`deploy/member-relay`), and the mailbox Worker template a person deploys to their own Cloudflare account (`deploy/mailbox`); nothing here is deployed without the owner |
+| `deploy/` | deployable services that are not the app: the hosted member relay Worker (`deploy/member-relay`), the mailbox Worker template a person deploys to their own Cloudflare account (`deploy/mailbox`), and Nova Connect (`deploy/nova-connect`): seq-idd on D1 and seq-relay on a hibernating Durable Object in one Worker, deployable in one click; nothing here is deployed without the owner |
 | `desktop/` | Electron parent, isolated preload, React screens and the desktop launch tests |
 | `docs/` | plans, the core contract, research, handoffs and the ledger; start at docs/INDEX.md |
 | `scripts/` | verification, benchmark, packaging and installer scripts (Node, PowerShell, sh) |
@@ -37,11 +37,11 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-guards/` | tests that scan the tree for repo rules (no middle dot, no token reads, ToS lint, no network in seqd); no dependencies |
 | `crates/seq-http-bridge/` | Streamable HTTP MCP client for HTTP connectors; lives in the app process only |
 | `crates/seq-id/` | the optional Sequence account registry (coordination, never data): persons, email-code and provider-claims sign-in, machine-key attestations, admit/revoke by a trusted computer; holds no private key and no payload |
-| `crates/seq-idd/` | `seq-idd`: the account registry served over HTTP on loopback (TLS proxy in front): code sign-in, attestation, admit/revoke, sign-out; sendmail or log mailer |
+| `crates/seq-idd/` | `seq-idd`: the account registry served over HTTP on loopback (TLS proxy in front): code sign-in, attestation, admit/revoke, sign-out; sendmail or log mailer; its Worker twin is deploy/nova-connect/src/idd.js, which must keep the same calls |
 | `crates/seq-mcp/` | rmcp harness MCP server (approve, delegate, await, memory, run_search, run_read, artifact, show, browser, computer) and its in-process host |
 | `crates/seq-peer/` | peer group chats: signed envelopes, roles, sealing, codes, friends, transports (WebSocket, iroh) |
 | `crates/seq-providers/` | provider sessions for agent CLIs: Claude stream-json, Codex app-server, Pi RPC and ACP drivers, failover, model discovery |
-| `crates/seq-relay/` | seq-relay, the self-hostable WebSocket relay for peer chats; stores nothing |
+| `crates/seq-relay/` | seq-relay, the self-hostable WebSocket relay for peer chats; stores nothing; its Worker twin is deploy/nova-connect/src/relay.js, which must keep the same protocol |
 | `crates/seq-shell/` | desktop engine API, events and runtime used by the Rust bridge |
 | `crates/seq-sync/` | device sync of the memory op log between a person's computers: version vectors, signed chain heads, batches over the circle's sync channel; no network code of its own |
 | `crates/seq-usage/` | usage and limits from the CLIs' own logs: incremental ingest, 5 h blocks, pricing, rollups, habits |

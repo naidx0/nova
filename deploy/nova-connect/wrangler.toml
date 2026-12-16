@@ -1,0 +1,22 @@
+# Nova Connect: the account registry and the relay in one Worker, on the free plan.
+# Variables (dashboard, or `npx wrangler secret put NAME`); neither is a secret, both are optional:
+#   GITHUB_CLIENT_ID  a GitHub OAuth app's client id, with Device Flow enabled: turns on GitHub sign-in
+#   GOOGLE_CLIENT_ID  a Google OAuth client id: turns on Google sign-in
+name = "nova-connect"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# The relay: one SQLite-backed Durable Object (the kind the free plan allows) with hibernating WebSockets.
+[[durable_objects.bindings]]
+name = "RELAY_ROOM"
+class_name = "RelayRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayRoom"]
+
+# The registry. No database_id: `wrangler deploy` and the Deploy to Cloudflare button create the database.
+[[d1_databases]]
+binding = "DB"
+database_name = "nova-connect"
+migrations_dir = "migrations"
