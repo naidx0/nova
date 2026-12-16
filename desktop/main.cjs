@@ -321,16 +321,18 @@ async function preview(spec) {
     });
     const contents = pane.webContents;
     const reportUrl = (_, nextUrl) => {
-      if (pane?.webContents !== contents) return;
       source = nextUrl;
       tell(true);
       if (win && !win.isDestroyed() && /^https?:\/\//.test(nextUrl))
         win.webContents.send("event", { topic: "preview.url", url: nextUrl });
     };
-    pane.webContents.on("did-navigate", reportUrl);
-    pane.webContents.on("did-navigate-in-page", (event, nextUrl, mainFrame) => {
+    contents.on("did-navigate", (event, nextUrl) => {
+      if (pane?.webContents === contents) reportUrl(event, nextUrl);
+    });
+    contents.on("did-navigate-in-page", (event, nextUrl, mainFrame) => {
+      if (pane?.webContents !== contents) return;
       if (mainFrame) reportUrl(event, nextUrl);
-      else if (pane?.webContents === contents) tell(true);
+      else tell(true);
     });
     win.contentView.addChildView(pane);
     source = target;
