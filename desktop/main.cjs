@@ -327,10 +327,10 @@ async function preview(spec) {
     });
     const contents = pane.webContents;
     const reportUrl = (_, nextUrl) => {
-      failedTarget = "";
       source = nextUrl;
       tell(true);
       const url = previewDisplayUrl(nextUrl);
+      failedTarget = "";
       if (win && !win.isDestroyed() && url)
         win.webContents.send("event", { topic: "preview.url", url });
     };
