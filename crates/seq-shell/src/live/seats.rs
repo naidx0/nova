@@ -78,9 +78,11 @@ pub fn apply_thread_setup(
     }
 }
 
-/// Holds a run whose teammate cannot be loaded to Ask with no tool.
+/// Holds a run whose teammate cannot be loaded to Ask with no tool, and to reads: so it launches with only the servers
+/// Nova dispatches (`Live::open_with`), not the person's own, whose writes no setup of its allows.
 pub fn apply_unloadable_setup(hub: &ApprovalHub, run_id: &str) {
     hub.set_run_ceiling(run_id, Mode::Ask);
+    hub.set_run_pilot(run_id, true, &[]);
     hub.set_run_setup_tools(
         run_id,
         "teammate unavailable",
