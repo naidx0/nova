@@ -1674,10 +1674,15 @@ the app's own throwaway profile and never in the person's signed-in browser unle
   `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `0.0.0.0/8`, `localhost` and `*.localhost`, `::1`, `::`, `fc00::/7`,
   `fe80::/10` and IPv4-mapped forms, read the way a browser reads a host: `127.1`, `2130706433`, `0x7f.1`, full-width digits,
   percent escapes) are refused before anything is asked, whether opened, linked to or landed on by a redirect; a page that lands
-  on one is cleared (`about:blank`) before it is read. `browser_read`, `browser_screenshot` and `browser_evaluate` check where
-  the page is now first (read and screenshot again after), so a page a script or timer moved to a domain the run was not allowed
-  onto asks before it is read and a no clears it. Pressing Space asks as a submit, as Enter does. Only a test's own fixture
-  server reaches a private host (`BrowserTool::allow_private_host`); the app never allows one.
+  on one is cleared (`about:blank`) before it is read. A name is resolved (`seq_mcp::browser::Resolve`, the system's resolver in
+  the app) before the browser goes there and again wherever a page lands: a name with any private address, or none, is refused
+  the same way. `browser_read`, `browser_screenshot` and `browser_evaluate` check where the page is now first (read and screenshot
+  again after), so a page a script or timer moved to a domain the run was not allowed onto asks before it is read and a no clears
+  it. A script runs only if, once the person answered, the page is still on the host it was allowed on, and its answer comes back
+  only if the page it leaves is one the run may read. Where a page is comes from the browser's own record of the tab
+  (`Page.getNavigationHistory`), never from the page's scripts; only an explicit `about:blank` is blank, and a page whose address
+  the browser cannot give is refused. Pressing Space asks as a submit, as Enter does. Only a test's own fixture server reaches a
+  private host (`BrowserTool::allow_private_host`); the app never allows one.
 - **Socket op** `{"op":"browser","caller":{...},"args":BrowserArgs}` -> `{"ok": BrowserOut}`, where `BrowserArgs` is the tool by its
   name after `browser_` and that tool's arguments (`{"tool": "click", "ref": "e3"}`) and `BrowserOut {action, text, url, title,
   image?, label?}` (`image` is base64; `label`: what a click on a ref clicked, as the page names it). `Harness::browser` defaults to a refusal ("this harness has no browser"): `seqd` has no driver and
@@ -5635,8 +5640,12 @@ use a string `thread` while shell operations take numeric `thread_id`.
   agents inspect the page or stops them and returns `link` (`{shared, url, viewport, opened}`); stopping fails
   every inspection still waiting. Sharing starts off each time the engine starts (fail closed): until the person turns
   it on, every inspection is refused before the host is asked. The Browser tab draws the switch from the engine's
-  `link.shared` (off until `preview.detect` answers, off when it fails), and a `preview.share` or `preview.stop` that
-  fails keeps the state the engine had and shows why; Stop marks the server stopped only once it stopped. When the
+  `link.shared` (off until `preview.detect` answers); when `preview.detect` fails it asks `preview.share({on: false})`
+  and shows what that answers, or on with why when the engine cannot be reached. A `preview.share` or `preview.stop`
+  that fails keeps the state the engine had and shows why; Stop marks the server stopped only once it stopped. The
+  "Agent inspecting" badge shows for every `preview.inspect` event. `preview.stop` clears the link (no page) and fails
+  every inspection still waiting. Each inspection belongs to the page it was asked on: a `preview.state` with another
+  `url` fails it at once, and `preview.answer` is taken only while that page still shows and may still be inspected. When the
   page itself fails to load, the host hides the blank page and sends the window `preview.failed {url, description}`,
   and the Browser draws the failure with a Retry in its place. `preview.inspect({what})` (`state`, `console`, `screenshot` or `dom`) is refused
   unless sharing is on and the page is a loopback build or one the person opened; it sends a `preview.inspect`

@@ -1016,6 +1016,22 @@ test("the share switch shows what the engine holds: a failed ask keeps the state
   assert.deepEqual(await bench.shareWith(true, false, async () => ({})), { shared: false });
   assert.deepEqual(await bench.shareWith(true, false, async () => null as never), { shared: false });
 });
+test("when the preview cannot be read the bar asks the engine to shut agents out, and never says off unless it is", async () => {
+  const asked: boolean[] = [];
+  // The engine answers: off, as it says.
+  assert.deepEqual(await bench.shutAgentsOut(async (on) => (asked.push(on), { shared: false })), { shared: false });
+  assert.deepEqual(asked, [false]);
+  // The engine cannot be reached either: it may still be sharing, so the switch shows on, with why.
+  const unknown = await bench.shutAgentsOut(async () => {
+    throw Error("Engine unavailable");
+  });
+  assert.deepEqual(unknown, { shared: true, error: "Could not change agents' access: Engine unavailable" });
+  const src = readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8");
+  assert.match(src, /setDev\(null\);\n\s*const done = await shutAgentsOut\(/, "a failed read shuts agents out through the engine");
+  // An agent's look always shows its badge: the engine only lets one through while sharing is on.
+  assert.match(src, /\{looking \? \(\n\s*<span className="agentBadge"/);
+  assert.doesNotMatch(src, /looking && shared/);
+});
 test("Stop marks the dev server stopped only once the engine stopped it", async () => {
   const ready = { state: "ready" as const, url: "http://localhost:5173/" };
   assert.deepEqual(await bench.stopServer(ready, async () => null), { server: { state: "stopped" } });

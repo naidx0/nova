@@ -164,6 +164,9 @@ export async function shareWith(on: boolean, was: boolean, ask: (on: boolean) =>
     return { shared: was, error: "Could not change agents' access: " + reason(err) };
   }
 }
+// The preview could not be read: ask the engine to shut agents out. Until it says it did, they may still be let in,
+// so the switch shows on, with why; it never says off for an engine it could not reach.
+export const shutAgentsOut = (ask: (on: boolean) => Promise<Data>) => shareWith(false, true, ask);
 // Stop, marked stopped only once the engine stopped the dev server; a failed Stop keeps it running and says why.
 export async function stopServer(server: Server, ask: () => Promise<unknown>): Promise<{ server: Server; error?: string }> {
   try {
@@ -213,10 +216,13 @@ export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle
         share(info.link?.shared === true);
         if (info.server) setServer({ state: info.server.url ? "ready" : "starting", url: info.server.url ?? undefined });
       },
-      () => {
+      async () => {
         if (!live) return;
         setDev(null);
-        share(false);
+        const done = await shutAgentsOut((next) => call<Data>("preview.share", { on: next }));
+        if (!live) return;
+        share(done.shared);
+        warn(done.error);
       },
     );
     return () => {
@@ -311,7 +317,7 @@ export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle
         <span>Console</span>
         {counts.errors > 0 ? <b className="red">{counts.errors}</b> : counts.warnings > 0 ? <b className="warn">{counts.warnings}</b> : null}
       </button>
-      {looking && shared ? (
+      {looking ? (
         <span className="agentBadge" role="status">
           <BotIcon />
           <span className="truncate">Agent inspecting</span>

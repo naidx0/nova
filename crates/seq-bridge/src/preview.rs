@@ -405,7 +405,27 @@ struct Shared {
     opened: bool,
     shared: bool,
     next: u64,
-    waiting: Vec<(u64, mpsc::SyncSender<R<Value>>)>,
+    /// Each look waiting on the host: its id, the page it was asked on, and where its answer goes.
+    waiting: Vec<(u64, String, mpsc::SyncSender<R<Value>>)>,
+}
+
+/// The page an agent may inspect now, or why not.
+fn eligible(s: &Shared) -> Result<&str, String> {
+    if !s.shared {
+        return Err(
+            "The preview is not shared with agents: the person turns that on in the Browser tab"
+                .into(),
+        );
+    }
+    let url = s.url.as_deref().ok_or("No build preview is open")?;
+    let web = url.starts_with("http://") || url.starts_with("https://");
+    if !web || !(loopback(url) || s.opened) {
+        return Err(
+            "The preview shows a page that is neither a local build nor one the person opened"
+                .into(),
+        );
+    }
+    Ok(url)
 }
 
 /// The shared preview an agent may inspect, and the inspections waiting on the host. Fail closed: no preview, a page
@@ -428,20 +448,31 @@ impl Link {
 
     /// Fail every inspection still waiting with `why`.
     fn fail_waiting(s: &mut Shared, why: &str) {
-        for (_, tx) in s.waiting.drain(..) {
+        for (_, _, tx) in s.waiting.drain(..) {
             let _ = tx.send(Err(why.into()));
         }
     }
 
-    /// The preview the host shows now; `None` when it closed.
+    /// The preview the host shows now; `None` when it closed. A look asked on another page fails: its answer would be
+    /// of a page nobody asked about.
     pub fn set_state(&self, url: Option<String>, viewport: String, opened: bool) {
         let Ok(mut s) = self.0.lock() else { return };
         if url.is_none() {
             Self::fail_waiting(&mut s, "The preview closed");
+        } else if url != s.url {
+            Self::fail_waiting(&mut s, "The preview moved to another page");
         }
         s.url = url;
         s.viewport = viewport;
         s.opened = opened;
+    }
+
+    /// The preview ended (Stop): forget the page and fail what is waiting.
+    pub fn clear(&self, why: &str) {
+        let Ok(mut s) = self.0.lock() else { return };
+        s.url = None;
+        s.opened = false;
+        Self::fail_waiting(&mut s, why);
     }
 
     /// The person lets agents inspect the preview, or stops them; stopping fails what is waiting at once.
@@ -467,43 +498,40 @@ impl Link {
         }
         let (id, answer) = {
             let mut s = self.0.lock().map_err(e)?;
-            if !s.shared {
-                return Err("The preview is not shared with agents: the person turns that on in the Browser tab".into());
-            }
-            let url = s.url.as_deref().ok_or("No build preview is open")?;
-            let web = url.starts_with("http://") || url.starts_with("https://");
-            if !web || !(loopback(url) || s.opened) {
-                return Err(
-                    "The preview shows a page that is neither a local build nor one the person opened".into(),
-                );
-            }
+            let url = eligible(&s)?.to_owned();
             if s.waiting.len() >= WAITING {
                 return Err("The preview is busy. Try again in a moment.".into());
             }
             s.next += 1;
             let id = s.next;
             let (tx, rx) = mpsc::sync_channel(1);
-            s.waiting.push((id, tx));
+            s.waiting.push((id, url, tx));
             (id, rx)
         };
         events.emit("preview.inspect", json!({"id":id,"what":what}));
         answer.recv_timeout(wait).unwrap_or_else(|_| {
             if let Ok(mut s) = self.0.lock() {
-                s.waiting.retain(|(n, _)| *n != id);
+                s.waiting.retain(|(n, _, _)| *n != id);
             }
             Err("The preview did not answer".into())
         })
     }
 
-    /// The host's answer to inspection `id`.
+    /// The host's answer to inspection `id`, taken only while the page it was asked on still shows and may still be
+    /// inspected; otherwise the agent is refused.
     pub fn answer(&self, id: u64, result: R<Value>) -> R<()> {
         let mut s = self.0.lock().map_err(e)?;
         let at = s
             .waiting
             .iter()
-            .position(|(n, _)| *n == id)
+            .position(|(n, _, _)| *n == id)
             .ok_or("No inspection is waiting")?;
-        let (_, tx) = s.waiting.swap_remove(at);
+        let (_, asked_on, tx) = s.waiting.swap_remove(at);
+        if eligible(&s).ok() != Some(asked_on.as_str()) {
+            let why = "The preview changed while it was inspected";
+            let _ = tx.send(Err(why.into()));
+            return Err(why.into());
+        }
         let _ = tx.send(result);
         Ok(())
     }
@@ -545,6 +573,7 @@ pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
             start(&root, &dev, api.events.clone())?
         }
         "preview.stop" => {
+            LINK.clear("The preview was stopped");
             if stop() {
                 api.events
                     .emit("preview.server", json!({"state":"stopped"}));
@@ -855,6 +884,101 @@ mod tests {
         link.share(false);
         assert!(inspect("console").is_err());
         assert_eq!(events.0.lock().expect("heard").len(), 1);
+    }
+
+    /// An inspection waiting on the host, from another thread, and its id once the host was asked.
+    fn waiting(
+        link: &Arc<Link>,
+        events: &Arc<Heard>,
+        what: &'static str,
+    ) -> (std::thread::JoinHandle<R<Value>>, u64) {
+        let before = events.0.lock().expect("heard").len();
+        let (l, e) = (link.clone(), events.clone());
+        let handle = std::thread::spawn(move || l.inspect(what, &*e, Duration::from_secs(10)));
+        let id = loop {
+            let heard = events.0.lock().expect("heard");
+            if heard.len() > before {
+                break heard.last().expect("asked").1["id"].as_u64().expect("id");
+            }
+            drop(heard);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        (handle, id)
+    }
+
+    /// Stop ends the preview for agents too: the link forgets the page and every inspection still waiting fails at
+    /// once, so nothing of the stopped page reaches an agent afterwards.
+    #[test]
+    fn stopping_the_preview_clears_the_link_and_fails_what_waits() {
+        let link = Arc::new(Link::new());
+        let events = Arc::new(Heard::default());
+        link.share(true);
+        link.set_state(
+            Some("http://localhost:5173/".into()),
+            "desktop".into(),
+            true,
+        );
+        let (look, id) = waiting(&link, &events, "dom");
+        let started = std::time::Instant::now();
+        link.clear("The preview was stopped");
+        assert!(look.join().expect("joined").is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(link.status()["url"].is_null());
+        assert!(link.answer(id, Ok(json!({"text": "late"}))).is_err());
+        assert!(link
+            .inspect("dom", &*events, Duration::from_millis(50))
+            .is_err());
+        // The bridge's Stop clears the link.
+        let source = include_str!("preview.rs");
+        let stop = &source[source.find("\"preview.stop\" => {").expect("stop")..];
+        assert!(stop[..stop.find("\"preview.state\"").expect("next")].contains("LINK.clear("));
+    }
+
+    /// A look belongs to the page it was asked on: the page changing fails it at once, and an answer is taken only
+    /// while that page still shows and may still be shared.
+    #[test]
+    fn a_look_is_answered_only_for_the_page_it_was_asked_on() {
+        let link = Arc::new(Link::new());
+        let events = Arc::new(Heard::default());
+        link.share(true);
+        link.set_state(
+            Some("http://localhost:5173/a".into()),
+            "desktop".into(),
+            false,
+        );
+        // Another page: the look fails, and its late answer is refused.
+        let (look, id) = waiting(&link, &events, "dom");
+        link.set_state(
+            Some("http://localhost:5173/b".into()),
+            "desktop".into(),
+            false,
+        );
+        assert!(look.join().expect("joined").is_err());
+        assert!(link.answer(id, Ok(json!({"text": "a"}))).is_err());
+        // The same page at another width keeps the look (negative control).
+        let (look, id) = waiting(&link, &events, "state");
+        link.set_state(
+            Some("http://localhost:5173/b".into()),
+            "phone".into(),
+            false,
+        );
+        link.answer(id, Ok(json!({"title": "B"})))
+            .expect("answered");
+        assert_eq!(look.join().expect("joined").expect("state")["title"], "B");
+        // A page the person opened that walks off their site loses its right to be inspected: the answer is refused.
+        link.set_state(
+            Some("https://app.example.com/".into()),
+            "desktop".into(),
+            true,
+        );
+        let (look, id) = waiting(&link, &events, "dom");
+        link.set_state(
+            Some("https://app.example.com/".into()),
+            "desktop".into(),
+            false,
+        );
+        assert!(link.answer(id, Ok(json!({"text": "secret"}))).is_err());
+        assert!(look.join().expect("joined").is_err());
     }
 
     #[test]
