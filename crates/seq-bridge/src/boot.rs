@@ -164,6 +164,7 @@ pub struct Booted {
     pub paths: Paths,
     pub events: async_channel::Receiver<Event>,
     pub _instance: Instance,
+    pub peer_start: Option<PeerStart>,
 }
 /// Opens this computer's peer state in a folder (`<data>/peers`): its key, its store and its network. The app's opens
 /// the OS credential store and iroh; a test's an in-memory key and network.
@@ -320,10 +321,12 @@ pub(crate) fn boot_with_seqd(
     });
     let _ = live.api.set(Arc::downgrade(&api));
     api.watch_chat_changes();
-    if let Some(peer_start) = peer_start.filter(|_| paths.guard_id.is_some()) {
+    if let Some(peer_start) = peer_start.clone() {
         let dir = paths.data.join("peers");
         let on = seq_shell::peers::store::on_record(&dir.join("peers.db")).unwrap_or_default();
-        if on.consent && (on.devices || account) {
+        if on.consent
+            && (on.devices || account || seq_shell::peers::store::has_rooms(&dir.join("peers.db")))
+        {
             start_peers(&live, peer_start, account).map_err(BootError::Failed)?;
         }
     }
@@ -339,6 +342,7 @@ pub(crate) fn boot_with_seqd(
         paths,
         events: rx,
         _instance: instance,
+        peer_start,
     })
 }
 /// Starts the background work the previous app runs (seq_shell::services): teammate routines, the idle archive, the
@@ -373,6 +377,8 @@ pub fn start_peers(
     peer_start: PeerStart,
     connect: bool,
 ) -> Result<(), String> {
+    static START: Mutex<()> = Mutex::new(());
+    let _one = START.lock().map_err(seq_shell::e)?;
     if live.peers.get().is_none() {
         let p: Peers = Arc::new(peer_start(&live.data.join("peers")));
         if connect {
@@ -392,7 +398,10 @@ pub fn start_peers(
                 env.attach(seq_shell::peers::env::Side::of(live));
             }
             // The person's computers signed in to one GitHub account find each other and link (github_link.rs).
-            if !connect {
+            if !connect
+                && seq_shell::peers::store::on_record(&live.data.join("peers/peers.db"))
+                    .is_ok_and(|on| on.devices)
+            {
                 seq_shell::peers::github_link::spawn(p.clone());
             }
             // The company corpus: served to the circle, kept current from its sources (peers/corpus.rs).

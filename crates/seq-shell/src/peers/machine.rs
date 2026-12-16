@@ -1562,6 +1562,10 @@ impl Machine {
     /// machine hosts it and the line is someone else's (the owner's own lines are the thread's already). None for an
     /// agent's line, a chat not hosted here, or the owner.
     pub(crate) fn shared_line_author(&self, chat: &str, from: &str) -> Option<String> {
+        if let Some(j) = self.joined.get(chat).filter(|_| chat.starts_with("r:")) {
+            let person = j.s.roster()?.person(from)?;
+            return (person.key != self.key()).then(|| person.name.clone());
+        }
         let h = self.hosted.get(chat)?;
         if from == h.s.person() {
             return None;
@@ -2357,10 +2361,11 @@ impl Machine {
             h.s.roster()
                 .agents
                 .iter()
-                .find(|a| a.agent.as_deref() == Some(provider))?
-                .id
-                .clone();
-        let run = run_id(&format!("own-{turn}"), &agent);
+                .find(|a| a.agent.as_deref() == Some(provider))
+                .map(|a| a.id.clone());
+        if agent.is_none() && !chat.starts_with("r:") {
+            return None;
+        }
         let hide = self
             .chat_meta(chat)
             .map(|m| self.hide_for(m))
@@ -2369,6 +2374,8 @@ impl Machine {
         if !asked.is_empty() {
             let _ = self.send(chat, &asked, &[], None, now);
         }
+        let agent = agent?;
+        let run = run_id(&format!("own-{turn}"), &agent);
         let from_key = self.key();
         self.active.insert(
             (chat.to_string(), run.clone()),
@@ -3076,6 +3083,14 @@ impl Machine {
     fn offer(&self, code: &Code) -> Option<&Offered> {
         let id = code.display();
         self.offers.iter().find(|(c, _)| *c == id).map(|(_, o)| o)
+    }
+
+    pub(crate) fn room_joining(&self, code: &Code) -> bool {
+        self.joining.contains_key(&code.display())
+            || self
+                .waiting
+                .iter()
+                .any(|w| w.code.display() == code.display())
     }
 
     pub(crate) fn offer_of(&self, code: &Code) -> Option<&Option<Target>> {

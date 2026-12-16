@@ -103,6 +103,7 @@ const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
 const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
 // The limit card loads with the pages, only when a usage limit holds the open thread.
 const ThreadLimit = lazy(loadPages);
+const RoomInvite = lazy(() => import("./room_invite"));
 const Switches = lazy(() => import("./switches"));
 // Each agent's own mark: it loads with the pages, after the first paint.
 let Logo: typeof import("./connectors_logos").ProviderLogo | undefined;
@@ -1090,8 +1091,11 @@ function Thumbnail({ file }: { file: File }) {
 }
 function App() {
   const [edit, setEdit] = useState("");
+  const [roomLink, setRoomLink] = useState("");
+  const roomDialog = ["Join room", "Share room", "Invite person"].includes(edit);
   const [rosterTarget, targetPilot] = useState<string>();
   function form(action: string, id?: string) {
+    setRoomLink("");
     targetPilot(id);
     setEdit(action);
   }
@@ -1498,7 +1502,7 @@ function App() {
     pilot,
     channel,
     activity: activity.data,
-    edit,
+    edit: roomDialog ? "" : edit,
     rosterTarget,
     form,
     messagePilot,
@@ -1579,7 +1583,20 @@ function App() {
           refresh();
         }, 140);
     };
+    const takeLink = () => window.nova.roomLink?.().then((url) => {
+      if (url) {
+        form("Join room");
+        setRoomLink(url);
+      }
+    });
+    queueMicrotask(takeLink);
     const unlisten = window.nova.listen(({ topic, payload }) => {
+      if (topic === "room-link") return void takeLink();
+      if (topic === "peers://join_request" && payload?.target?.into === "chat") {
+        notify((toast) => toast("Someone wants to join " + payload.target.title, {
+          action: { label: "Review", onClick: () => form("Join room") },
+        }));
+      }
       if (topic.startsWith("terminal://")) return;
       // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
       if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
@@ -2402,6 +2419,9 @@ function App() {
                     <Plus />
                   </button>
                 </div>
+                <button className="wide" onClick={() => form("Join room")}>
+                  <MessageSquare />Join room
+                </button>
                 {!home.channels.length && <p>No channels yet</p>}
                 {home.channels.map((c) => (
                   <Room
@@ -2524,6 +2544,9 @@ function App() {
             <Suspense fallback={null}>
               <SideThreads agents={children} pending={home.pending} open={open} />
             </Suspense>
+          )}
+          {(channel || (coding && current)) && (
+            <button className="tb" onClick={() => form("Share room")}>Share room</button>
           )}
           {coding && current && targets.length > 0 && (
             <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
@@ -3116,6 +3139,12 @@ function App() {
             <Admit machine={pending} busy={link.busy} update={link.update} />
           </div>
         </section>
+      )}
+      {roomDialog && (
+        <Suspense fallback={null}>
+          <RoomInvite key={edit + roomLink} action={edit} initial={roomLink} channels={home.channels}
+            thread={thread} close={() => form("")} open={(id) => { form(""); refresh(); go("Thread", id); }} />
+        </Suspense>
       )}
       {popup === "Settings" && (
         <Suspense fallback={null}>

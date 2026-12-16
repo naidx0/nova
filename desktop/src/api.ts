@@ -143,6 +143,7 @@ declare global {
       saveImage: (bytes: Uint8Array) => Promise<string>;
       platform: string;
       call: <T = any>(method: string, params?: Data) => Promise<T>;
+      roomLink: () => Promise<string | undefined>;
       listen: (fn: (msg: Data) => void) => () => void;
       folder: (project: boolean) => Promise<string | undefined>;
       openExternal: (url: string) => Promise<void>;
@@ -584,7 +585,20 @@ type Probe = { given: unknown; when: string; expect: unknown; preserve: string[]
 
 export type PreviewLink = { shared: boolean; url: string | null; viewport: string; opened: boolean };
 
+type RoomLink = { id: string; link: string; code: string; expires_at: number };
+type RoomTarget = { title: string; chat_id: string };
 export interface DesktopRpc {
+  "room.state": [{}, {
+    notice: string | null;
+    rooms: { thread: string; chat_id: string; role: string; link: string }[];
+    pending: { request: string; name: string; fingerprint: string; target: RoomTarget }[];
+    invites: { id: string; target: RoomTarget }[];
+  }];
+  "room.invite.create": [{ thread: string; consent: boolean }, RoomLink];
+  "room.invite.preview": [{ code: string; consent: boolean }, { maker: { name: string; fingerprint: string }; target: RoomTarget }];
+  "room.invite.redeem": [{ code: string }, { reply: string }];
+  "room.invite.revoke": [{ id: string }, boolean];
+  "room.join.answer": [{ request: string; yes: boolean }, { ok: boolean }];
   parallax_investigate: [{ working: Snapshot; broken: Snapshot; budget: number }, ResearchBrief];
   parallax_investigate_git: [
     { repo: string; working_rev: string; broken_rev: string; check_argv: string[]; budget: number },
@@ -914,7 +928,7 @@ export interface DesktopRpc {
   ];
   chat_invite_cancel: [{ chat_id: string; member_id: string }, boolean];
   chat_invite_person: [
-    { chat_id: string; member: Data; by?: string | null },
+    { chat_id: string; member: Data; by?: string | null } | { chat_id: string; consent: boolean },
     Data,
   ];
   chat_invite_resend: [{ chat_id: string; member_id: string }, Data | null];

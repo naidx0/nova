@@ -4,6 +4,8 @@ mod connect;
 mod engine;
 mod files;
 mod preview;
+#[cfg(test)]
+mod room_tests;
 mod rpc;
 mod terminal;
 pub mod usage_watch;
@@ -215,6 +217,7 @@ async fn run() -> R<()> {
                 let connect=connect.clone();
                 let tx=tx.clone();
                 let api=app.api.clone();
+                let peer_start=app.peer_start.clone();
                 let permit=match admission.admit(id,&method) {
                     Ok(permit)=>permit,
                     Err(busy)=>{
@@ -223,7 +226,7 @@ async fn run() -> R<()> {
                     }
                 };
                 tokio::spawn(async move{
-                    let result=tokio::task::spawn_blocking(move||rpc::dispatch(&api,login,connect,&method,params)).await.unwrap_or_else(|_|Err("Command failed".into()));
+                    let result=tokio::task::spawn_blocking(move||rpc::dispatch(&api,login,connect,peer_start,&method,params)).await.unwrap_or_else(|_|Err("Command failed".into()));
                     drop(permit);
                     let _=tx.send(response(id,result)).await;
                 });

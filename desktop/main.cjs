@@ -433,6 +433,18 @@ function handle(name, fn) {
     return fn(...args);
   });
 }
+const links = require("./room_links.cjs").inbox(process.argv, () => {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  win.webContents.send("event", { topic: "room-link" });
+});
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  links.open(url);
+});
+app.on("second-instance", (_, argv) => argv.forEach(links.open));
 app.on("before-quit", stop);
 app.on("before-quit", () => poller?.stop());
 // Quit waits for the engine, at most until stop()'s kill. An engine left running holds the instance lock on
@@ -445,9 +457,11 @@ app.on("before-quit", (event) => {
   held = true;
 });
 app.on("window-all-closed", () => app.quit());
-app
+if (!app.requestSingleInstanceLock()) app.quit();
+else app
   .whenReady()
   .then(async () => {
+    if (app.isPackaged && !profile) app.setAsDefaultProtocolClient("sequence");
     await engine();
     lock(session.defaultSession, entry);
     const mac = process.platform === "darwin";
@@ -489,6 +503,7 @@ app
       stop();
     });
     handle("rpc", request);
+    handle("roomLink", links.take);
     handle("saveImage", saveImage);
     handle("clipboardImage", () => {
       const image = clipboard.readImage();

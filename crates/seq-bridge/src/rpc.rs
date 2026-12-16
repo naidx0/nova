@@ -1,5 +1,5 @@
 use crate::{files, views};
-use seq_shell::{e, Api, R};
+use seq_shell::{e, peers::commands as rooms, Api, R};
 use sequence_core::approval::Decision;
 use serde_json::{from_value, json, Value};
 use std::sync::Arc;
@@ -111,6 +111,7 @@ pub fn dispatch(
     api: &Arc<Api>,
     login: CodeLogin,
     connect: crate::connect::Client,
+    peer_start: Option<crate::boot::PeerStart>,
     method: &str,
     p: Value,
 ) -> R<Value> {
@@ -123,7 +124,46 @@ pub fn dispatch(
     let project = p["project"].as_str().map(str::to_owned);
     let thread = p["thread"].as_str().map(str::to_owned);
     let folder = || files::folder(api, &p);
+    let room_peers = |start: bool| {
+        let live = api.live.get().ok_or("No peer runtime")?;
+        let consent = p["consent"] == true && start;
+        if live.peers.get().is_none() && consent {
+            crate::boot::start_peers(live, peer_start.clone().ok_or("No peer runtime")?, false)?;
+        }
+        let peers = live.peers.get().ok_or("Peer consent required")?;
+        if !peers.with(|m| Ok(m.consented()))? {
+            if !consent {
+                return Err("Peer consent required".to_string());
+            }
+            rooms::peer_acknowledge(peers)?;
+        }
+        Ok::<_, String>(peers)
+    };
     Ok(match method {
+        "room.state" => rooms::room_state(api)?,
+        "room.invite.create" => rooms::create_room_link(api, room_peers(true)?, id()?)?,
+        "chat_invite_person" if p.get("member").is_none() => {
+            let chat = s("chat_id")?;
+            let thread = chat
+                .strip_prefix('n')
+                .ok_or("Invalid channel")?
+                .parse()
+                .map_err(e)?;
+            rooms::create_room_link(api, room_peers(true)?, thread)?
+        }
+        "room.invite.preview" | "room.invite.redeem" => {
+            seq_shell::rt::block_on(rooms::use_room_link(
+                room_peers(method == "room.invite.preview")?,
+                s("code")?,
+                method == "room.invite.redeem",
+            ))?
+        }
+        "room.invite.revoke" => json!(rooms::revoke_room_link(room_peers(false)?, s("id")?)?),
+        "room.join.answer" => rooms::answer_room(
+            room_peers(false)?,
+            s("request")?,
+            p["yes"].as_bool().ok_or("Missing yes")?,
+        )?,
         "connect.status" | "connect.machines" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
@@ -246,6 +286,7 @@ pub fn dispatch(
                 api,
                 login,
                 connect,
+                peer_start,
                 "answer",
                 json!({"thread":s("thread")?,"id":s("id")?,"decision":"always"}),
             )
@@ -588,15 +629,18 @@ pub fn dispatch(
                     json!({"thread_id":tid,"author":author,"event":event}),
                 );
             });
-            json!(seq_shell::rt::block_on(api.group_chat_turn(
+            let text = s("text")?;
+            let replies = seq_shell::rt::block_on(api.group_chat_turn(
                 sequence_core::groupchat::chat_id_of(tid),
                 tid,
                 "me".into(),
-                s("text")?,
+                text.clone(),
                 vec![],
                 emit,
-                || project
-            ))?)
+                || project,
+            ))?;
+            rooms::share_human_message(api, tid, &text)?;
+            json!(replies)
         }
         "tools" => {
             json!({"catalog":api.tools_catalog()?,"installed":api.connectors_list(None)?.connectors})

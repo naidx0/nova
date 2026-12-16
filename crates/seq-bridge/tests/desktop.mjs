@@ -77,6 +77,17 @@ async function session(t, registry = "") {
   return { call, project, events, socket, unasked, env };
 }
 
+test("room state is local until explicit consent, even without a registry", async (t) => {
+  const { call } = await session(t);
+  const state = await call("room.state");
+  assert.ok(state.notice);
+  assert.deepEqual(state.rooms, []);
+  const thread = await call("channel", { name: "Planning" });
+  await assert.rejects(call("room.invite.create", { thread }), /consent/i);
+  await assert.rejects(call("room.invite.preview", { code: "invalid" }), /consent/i);
+  assert.deepEqual(await call("room.state"), state);
+});
+
 test(
   "a frame that is no request is answered and the engine reads on",
   { timeout: 30000 },

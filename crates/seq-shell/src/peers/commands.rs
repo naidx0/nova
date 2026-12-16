@@ -15,6 +15,7 @@ use seq_peer::stream::{PeerOutcome, PeerOutcomeKind};
 use seq_peer::transport::Wake;
 use seq_peer::workspace::FetchConfig;
 use sequence_core::approval::Mode;
+use sequence_core::rooms::{shared_by, shared_session};
 use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -274,6 +275,9 @@ fn spawn_pump_with(
         let store = live.store.clone();
         let _ = peers.with_quiet(|m| {
             if let Ok(s) = store.lock() {
+                for chat in m.joined_ids() {
+                    let _ = m.bind_guest(&s, &chat);
+                }
                 if let Err(e) = m.db.import_into_rooms(&s) {
                     eprintln!("peer chats into rooms: {e}");
                 }
@@ -408,6 +412,14 @@ fn spawn_pump_with(
                     }
                 }
                 for (name, payload) in events {
+                    if name == "peers://redeemed" && payload["reply"] == "accepted" {
+                        if let Some(chat) = payload["target"]["chat_id"].as_str() {
+                            let _ = peers.with_quiet(|m| {
+                                let s = live.store.lock().map_err(crate::e)?;
+                                m.bind_guest(&s, chat)
+                            });
+                        }
+                    }
                     if name == "peer://team_note" {
                         // A note the chat's host ordered: materialize it into the shared brain (S10). Deduped by
                         // uid; a replayed log entry writes nothing twice.
@@ -1145,7 +1157,11 @@ pub fn keep_shared_line(
     // Never "me", the store's word for the owner (`seq_peer::peer_person_id`).
     let from = seq_peer::peer_person_id(from);
     let from = from.as_str();
-    let thread = chat.strip_prefix('n')?.parse::<i64>().ok()?;
+    let thread = s
+        .shared_thread(chat)
+        .ok()?
+        .or_else(|| chat.strip_prefix('n')?.parse::<i64>().ok())?;
+    let local = sequence_core::groupchat::chat_id_of(thread);
     s.thread(thread).ok().flatten()?;
     let mark = format!("share:kept:{chat}");
     let last = s
@@ -1156,9 +1172,9 @@ pub fn keep_shared_line(
     if text.trim().is_empty() || last.is_some_and(|l| host_seq <= l) {
         return None;
     }
-    let members = s.chat_members(chat).ok()?;
+    let members = s.chat_members(&local).ok()?;
     if !members.iter().any(|m| m.id == from) {
-        s.add_chat_member(chat, &ChatMember::person(from, name))
+        s.add_chat_member(&local, &ChatMember::person(from, name))
             .ok()?;
     }
     let before = s.thread_max_id(thread).ok()?;
@@ -1244,7 +1260,15 @@ pub(crate) fn guest_thread(s: &sequence_core::Store, chat: &str) -> Option<i64> 
 /// shared.
 pub(crate) fn shared_chat(app: &Api, thread_id: i64) -> Option<(Peers, String)> {
     let peers = app.peers().ok().filter(|p| p.running())?;
-    let chat = peers.with_quiet(|m| Ok(m.tap_chat(thread_id))).ok()??;
+    let bound = app.store.lock().ok()?.shared_session_for(thread_id).ok()?;
+    let chat = peers
+        .with_quiet(|m| {
+            Ok(match bound {
+                Some(chat) => m.has_chat(&chat).then_some(chat),
+                None => m.tap_chat(thread_id),
+            })
+        })
+        .ok()??;
     Some((peers, chat))
 }
 
@@ -1967,6 +1991,168 @@ pub fn unlock_invite(p: P<'_>, id: String) -> R<bool> {
     p.with(|m| Ok(m.unlock_invite(&id, now_ms())))
 }
 
+/// Only room capabilities pass these commands. In particular the generic code
+/// protocol also carries device, team and friend offers.
+pub fn room_state(app: &Api) -> R<Value> {
+    let mut state = json!({"notice":super::RISK_NOTICE,"rooms":[],"pending":[],"invites":[]});
+    let Some(p) = app.live.get().and_then(|l| l.peers.get()) else {
+        return Ok(state);
+    };
+    p.with_quiet(|m| {
+        if m.consented() {
+            state["notice"] = Value::Null;
+        }
+        let s = app.store.lock().map_err(crate::e)?;
+        let mut rooms = vec![];
+        for chat in m
+            .hosted_ids()
+            .into_iter()
+            .chain(m.joined_ids())
+            .filter(|c| c.starts_with("r:"))
+        {
+            let host = m
+                .joined_session(&chat)
+                .map_or_else(|| m.key(), |j| j.host());
+            if !shared_by(&chat, &host.to_hex()) {
+                continue;
+            }
+            if let Some(thread) = s.shared_thread(&chat).map_err(crate::e)? {
+                let mut row = m.chat_status(&chat)?;
+                row["thread"] = json!(thread.to_string());
+                rooms.push(row);
+            }
+        }
+        state["rooms"] = json!(rooms);
+        let now = now_ms();
+        let active = |id: &str| m.room_code(id, now);
+        state["pending"] = json!(m
+            .book
+            .pending()
+            .iter()
+            .filter(|r| active(&r.code))
+            .map(|r| m.code_join_view(r))
+            .collect::<Vec<_>>());
+        state["invites"] = json!(m
+            .book
+            .codes()
+            .iter()
+            .filter(|c| active(&c.id))
+            .map(|c| json!({"id":c.id,"target":super::views::target(&c.target)}))
+            .collect::<Vec<_>>());
+        Ok(state)
+    })
+}
+
+pub fn create_room_link(app: &Api, p: P<'_>, thread: i64) -> R<Value> {
+    let chat = p.with(|m| {
+        let host = m.key().to_hex();
+        let (chat, title) = {
+            let s = app.store.lock().map_err(crate::e)?;
+            let t = s
+                .thread(thread)
+                .map_err(crate::e)?
+                .ok_or("Unknown thread")?;
+            let local = sequence_core::groupchat::chat_id_of(thread);
+            let uid = sequence_core::rooms::room_for_chat(&s, &local)
+                .map_err(crate::e)?
+                .room_uid;
+            let chat = shared_session(&host, &uid);
+            s.bind_shared_room(&chat, &host, Some(thread), &t.title)
+                .map_err(crate::e)?;
+            (chat, t.title)
+        };
+        if !m.has_chat(&chat) {
+            m.host_chat(
+                &chat,
+                &chat_title(&title),
+                None,
+                &[],
+                Mode::Ask,
+                None,
+                now_ms(),
+            )?;
+        }
+        Ok(chat)
+    })?;
+    let start = std::time::Instant::now();
+    loop {
+        let result = p.with(|m| {
+            m.create_invite(
+                "invitation",
+                Some(json!({"into":"chat","chat_id":chat})),
+                false,
+                Some(600_000),
+                now_ms(),
+            )
+        });
+        if !matches!(&result, Err(e) if e == super::RELAY_WAIT)
+            || start.elapsed() >= Duration::from_secs(8)
+        {
+            return result;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
+fn chat_title(title: &str) -> String {
+    if super::views::plain_line(title, 200) {
+        title.to_owned()
+    } else {
+        "Shared room".into()
+    }
+}
+
+pub async fn use_room_link(p: P<'_>, raw: String, join: bool) -> R<Value> {
+    if raw.len() > 256 {
+        return Err("Check the invitation link or code.".into());
+    }
+    let code =
+        seq_peer::code::Code::parse(&raw).map_err(|_| "Check the invitation link or code.")?;
+    let step = p.with(|m| {
+        if join {
+            m.check_room_offer(&code)?;
+        }
+        m.redeem_start(&raw, join, now_ms())
+    })?;
+    let v = finish_redeem(p.clone(), step).await?;
+    if join && matches!(v["reply"].as_str(), Some("pending" | "accepted")) {
+        return Ok(v);
+    }
+    if !join
+        && v["offer"]["expires_at"]
+            .as_i64()
+            .is_some_and(|at| at > now_ms())
+        && v["offer"]["auto_accept"] == false
+    {
+        p.with_quiet(|m| m.check_room_offer(&code))?;
+        return Ok(v["offer"].clone());
+    }
+    Err("This invitation is no longer available.".into())
+}
+
+pub fn answer_room(p: P<'_>, request: String, yes: bool) -> R<Value> {
+    p.with(|m| {
+        let now = now_ms();
+        if !m
+            .book
+            .pending()
+            .iter()
+            .any(|r| r.id == request && m.room_code(&r.code, now))
+        {
+            return Err("Unknown or expired room request".into());
+        }
+        m.approve_join_as(&request, yes, Some(Mode::Ask), now)?;
+        Ok(json!({"ok":true}))
+    })
+}
+
+pub fn revoke_room_link(p: P<'_>, id: String) -> R<bool> {
+    p.with(|m| {
+        let now = now_ms();
+        Ok(m.room_code(&id, now) && m.revoke_invite(&id, now))
+    })
+}
+
 /// A code's steps travel to its maker's machine; the answer is awaited here without holding the machine (its pump
 /// keeps running), 30 seconds at most per step.
 pub async fn redeem_invite(
@@ -1978,7 +2164,11 @@ pub async fn redeem_invite(
 ) -> R<Value> {
     let _ = (person_id, name);
     let peers: Peers = p.clone();
-    let mut step = peers.with(|m| m.redeem_start(&code, join.unwrap_or(false), now_ms()))?;
+    let step = peers.with(|m| m.redeem_start(&code, join.unwrap_or(false), now_ms()))?;
+    finish_redeem(peers, step).await
+}
+
+async fn finish_redeem(peers: Peers, mut step: Redeemed) -> R<Value> {
     for _ in 0..4 {
         match step {
             Redeemed::Done(v) => return Ok(v),

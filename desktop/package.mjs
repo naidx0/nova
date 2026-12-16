@@ -40,6 +40,8 @@ if (mac) {
     execFileSync("plutil", ["-replace", key, "-string", value, plist], {
       windowsHide: true,
     });
+  execFileSync("plutil", ["-replace", "CFBundleURLTypes", "-json",
+    JSON.stringify([{ CFBundleURLName: "app.sequence.next.room", CFBundleURLSchemes: ["sequence"] }]), plist]);
   copy(join(src, "icons", "nova.icns"), join(base, "Resources", "nova.icns"));
 } else copy(dirname(executable), stage);
 renameSync(
@@ -53,7 +55,7 @@ if (win) {
 copy(bridge, join(bin, "seq-bridge" + suffix));
 copy(daemon, join(bin, "seqd" + suffix));
 mkdirSync(resources, { recursive: true });
-for (const f of ["main.cjs", "preload.cjs", "google.cjs", "preview.cjs", "updater.cjs", "icons", "dist", "node_modules/ws"])
+for (const f of ["main.cjs", "room_links.cjs", "preload.cjs", "google.cjs", "preview.cjs", "updater.cjs", "icons", "dist", "node_modules/ws"])
   copy(join(src, f), join(resources, f));
 writeFileSync(
   join(resources, "package.json"),

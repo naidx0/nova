@@ -2479,6 +2479,27 @@ Review inbox (core only for now; `Store::review_inbox(limit)`, no shell command 
 
 `Completion` (`proof::Completion`, the completion gate of every Pilot run, AGENT-SYSTEM 3.4): `verified` (no finished edit since the last check; a run that changed nothing is verified), `last_check?` (the last command that ran the project's own test or build runner, `proof::is_project_check`, passed or failed), `edits_after_check` (finished edits since then, every edit when there was none), `reason?` (plain words, only when not verified). A command is read as a POSIX shell or PowerShell reads it (`&`, script blocks, `$( .. )`, `pwsh -Command` by the script it runs; `-EncodedCommand`, `-File` and anything not parsed confidently never count), and it counts only when every part is that runner or a no-op (`cd`, `echo`, a read-only pipe filter) and no part writes a file: `npm test; rm -rf x` and `dotnet test > out` are not checks. A drive keeps it from its steps; a run that edited after its last check gets one continuation asking for a check (counted against `MAX_CONTINUE`; Stop wins), and the drive then hands the record to `Host::completed` when the run finished. The shell draws no row for it; goals and reports read it.
 
+## Desktop room invitations
+
+Share room and Join room use the peer listener independently of account sign-in and Connect. Before first use show
+`room.state.notice` verbatim and pass `consent: true` only on agreement. Reading state and opening a deep link do
+not grant consent. The listener resumes on launch for saved shared rooms. No room operation adds a device or friend.
+
+| Method | Parameters | Result |
+|---|---|---|
+| `room.state` | none | `{notice: string or null, rooms, pending, invites}`. Rooms are peer status rows with local `thread` strings. Pending holds only room code requests. Invites holds active `{id,target}` rows without codes. |
+| `room.invite.create` | `thread: string, consent?: boolean` | Single-use invitation `{id,code,link,kind,into,auto_accept:false,expires_at,uses:1}`. The link is `sequence://join/<code>`. Expires in ten minutes (Unix milliseconds), or on host restart. |
+| `chat_invite_person` | `chat_id: "n<thread>", consent?: boolean` without a member | Same live invitation as create for the channel. The legacy member form below records a local invitation. |
+| `room.invite.preview` | `code: string, consent?: boolean` | The signed maker's offer `{maker,kind,target,expires_at,auto_accept,pair_number}`. Accepts the link or plain code. Only a room hosted by that maker is eligible. |
+| `room.invite.redeem` | `code: string` | Submit the previewed room for admission. Returns `{reply:"pending", request}` or an accepted reply. The peer pump delivers the final `peers://redeemed` event. |
+| `room.invite.revoke` | `id: string` | Boolean indicating whether an active room invitation was closed. |
+| `room.join.answer` | `request: string, yes: boolean` | `{ok:true}` after admission or refusal. Only an unexpired request from `room.state.pending` can be answered. |
+| `post` | unchanged | Also sends the person's channel message to the bound peer room. Incoming messages use the local thread and deduplicate by host sequence. |
+
+A room session id combines the host's room UID with a 100-bit SHA-256 tag of the authenticated host key and UID.
+Each guest allocates a local channel and saves the mapping. The host's numeric thread id never selects a guest's
+thread. Invalid, expired, revoked, already joined or non-room invitations fail without granting access.
+
 ## Peer chats
 
 The protocol, roles, sessions, streaming, files and transports are crates (`crates/seq-peer`); the app's glue is

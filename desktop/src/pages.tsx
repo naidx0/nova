@@ -2707,7 +2707,6 @@ function WorkspaceFlow({
   edit,
   form,
   home,
-  channel,
   pilot,
   space,
   project,
@@ -2717,12 +2716,9 @@ function WorkspaceFlow({
 }: PageProps & { space?: Data }) {
   const [step, next] = useState(0);
   const [name, setName] = useState<string>(edit === "Rename workspace" ? space?.name || "" : "");
-  const [member, setMember] = useState("");
   const [selected, pick] = useState(pilot?.id || "");
-  const [chat, choose] = useState(channel?.id || home.channels[0]?.id || "");
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
-  const invite = edit === "Invite person";
   const newChannel = edit === "New channel";
   const newWorkspace = edit === "New workspace";
   const choices = [
@@ -2732,24 +2728,8 @@ function WorkspaceFlow({
     ["Invite person", "Invite someone to a channel", MessageSquare],
   ] as const;
   const fields = [
-    ...(invite
-      ? [
-          <label key="channel">
-            Choose a channel
-            <SelectPill
-              label="Channel"
-              options={home.channels.map((c) => ({
-                value: c.id,
-                label: c.title,
-              }))}
-              value={chat}
-              onChange={choose}
-            />
-          </label>,
-        ]
-      : []),
     <label key="name">
-      {invite ? "Their name" : newChannel ? "Channel name" : "Workspace name"}
+      {newChannel ? "Channel name" : "Workspace name"}
       <input
         autoFocus
         required
@@ -2774,30 +2754,12 @@ function WorkspaceFlow({
           </label>,
         ]
       : []),
-    ...(invite
-      ? [
-          <label key="member">
-            Member ID
-            <input
-              autoFocus
-              required
-              pattern=".*\S.*"
-              value={member}
-              onChange={(e) => setMember(e.target.value)}
-            />
-          </label>,
-        ]
-      : []),
-    ...(newWorkspace || newChannel || invite
+    ...(newWorkspace || newChannel
       ? [
           <section key="review" className="group my-4! p-4!">
             <b className="break-words">{name}</b>
             <p className="break-words">
-              {invite
-                ? member +
-                  " / #" +
-                  home.channels.find((c) => c.id === chat)?.title
-                : newWorkspace
+              {newWorkspace
                   ? "You’ll own this workspace."
                   : home.pilots.find((p) => p.id === selected)?.name ||
                     "No Pilot"}
@@ -2824,11 +2786,6 @@ function WorkspaceFlow({
           pilot: selected || undefined,
         });
         go("Thread", tid);
-      } else if (invite) {
-        await rpc("chat_invite_person", {
-          chat_id: chat,
-          member: { name: name.trim(), id: member.trim(), kind: "person" },
-        });
       } else {
         const saved = await rpc("workspace", {
           id: newWorkspace ? undefined : space?.id,
@@ -2886,17 +2843,6 @@ function WorkspaceFlow({
               <ChevronRight />
             </button>
           ))
-        ) : invite && !home.channels.length ? (
-          <>
-            <p>Create a channel to invite someone.</p>
-            <button
-              type="button"
-              className="primary mt-4"
-              onClick={() => form("New channel")}
-            >
-              New channel
-            </button>
-          </>
         ) : (
           <>
             {fields.length > 1 && (
@@ -2923,11 +2869,9 @@ function WorkspaceFlow({
                   ? "Saving…"
                   : !last
                     ? "Continue"
-                    : invite
-                      ? "Invite"
-                      : newChannel || newWorkspace
-                        ? "Create"
-                        : "Save"}
+                    : newChannel || newWorkspace
+                      ? "Create"
+                      : "Save"}
               </button>
             </div>
           </>
