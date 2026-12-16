@@ -531,6 +531,8 @@ new request, ownership marker, checkpoint and running status together.
 Remote pins, changed runs, queued messages, unresolved questions or approvals, unsupported picks and
 missing workspaces refuse the request. The target must launch on the exact account checked for this run.
 To leave a restrictive provider mode, explicitly select a permission mode for the target first.
+A continuation stays on the selected provider even when project failover is enabled. Timed retries
+reserve the thread before consuming a timer. Messages sent to an active turn can still steer it.
 
 A continuation sends the bounded, redacted context handoff through the checkpoint even when the provider
 stays the same. It refuses a handoff that would carry only the latest question. The new turn asks the agent to

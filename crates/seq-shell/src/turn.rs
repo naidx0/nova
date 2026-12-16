@@ -1590,7 +1590,12 @@ async fn start_checked_turn(
             }
             None => None,
         };
-        let cont = s.prepare_continue(thread_id, &agent, model.as_deref().unwrap_or(""));
+        // A checkpoint handoff supplies its own history. Its identity is published only on commit.
+        let cont = if checkpoint_folders.is_some() && handing.is_some() {
+            None
+        } else {
+            s.prepare_continue(thread_id, &agent, model.as_deref().unwrap_or(""))
+        };
         let hist = if cont.is_some() || peer {
             s.text_messages(thread_id, 4000).map_err(e)?
         } else {
@@ -1657,9 +1662,10 @@ async fn start_checked_turn(
             let rec = sequence_core::runlog::policy_record(&agent, w);
             let _ = sequence_core::runlog::RunLog::at(root).append(thread_id, rec);
         }
-        let on = s
-            .failover_enabled(&project_key(project.clone()))
-            .unwrap_or(false);
+        // A continuation authorizes exactly the selected provider, including at the plan limit.
+        let on = launch.is_none()
+            && s.failover_enabled(&project_key(project.clone()))
+                .unwrap_or(false);
         // The workbench's "what this turn was given" is a convenience: if it cannot be stored the turn still runs.
         record_recall_best_effort(&s, thread_id, &recall.rows());
         // A memory source with "Also save" on gets the notes written since the last turn, in the background.

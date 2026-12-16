@@ -1772,12 +1772,18 @@ async fn hotswap_checkpoint_rolls_back_a_failed_start() {
         api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "stopped"
     })
     .await;
+    let before = api.store.lock().unwrap().turn_retry(t).unwrap();
     let db = rusqlite::Connection::open(dir.join("data/sequence.db")).unwrap();
     db.execute_batch("CREATE TRIGGER reject_start BEFORE UPDATE OF status ON threads WHEN NEW.status='running' BEGIN SELECT RAISE(ABORT,'no start'); END;").unwrap();
     assert!(api.thread_hotswap(t, id, target()).await.is_err());
     let s = api.store.lock().unwrap();
     assert_eq!(s.handoff_mark(t).unwrap(), id);
     assert_eq!(s.run_checkpoint(t).unwrap().unwrap().prompt, id);
+    assert_eq!(
+        s.turn_retry(t).unwrap(),
+        before,
+        "rollback keeps the retry identity"
+    );
     assert_eq!(
         s.turn_retry(t).unwrap().prompt,
         "fix the failing alpha test"
@@ -1831,12 +1837,18 @@ async fn hotswap_stop_during_drain_cancels_the_replacement() {
     let (t, run, swap) = draining_swap(&dir, &api).await;
     // Codex uses app-server for the required account/read probe before the drain.
     let probes = spawns(&dir, "codex");
+    let before = api.store.lock().unwrap().turn_retry(t).unwrap();
     assert_eq!(probes.len(), 1);
     assert_eq!(probes[0]["argv"], serde_json::json!(["app-server"]));
     api.v2_stop_thread(t.to_string()).unwrap();
     api.runs.finish(&run);
     assert_eq!(swap.await.unwrap().unwrap_err(), "Continuation stopped.");
     assert_eq!(spawns(&dir, "codex"), probes, "no replacement process");
+    assert_eq!(
+        api.store.lock().unwrap().turn_retry(t).unwrap(),
+        before,
+        "Stop keeps the retry identity"
+    );
     assert!(prompts(&dir, "codex").is_empty());
     assert_eq!(
         api.store.lock().unwrap().thread(t).unwrap().unwrap().status,
@@ -1879,4 +1891,100 @@ fn checkpoint_keeps_redacted_tool_and_computer_completions() {
     let built = sequence_core::context_handoff::build_checkpoint(&turns, &[], 24000).unwrap();
     assert!(built.text.contains("finished-tool") && built.text.contains("finished-computer"));
     assert!(!built.text.contains(KEY) && !built.text.contains("private-input"));
+}
+
+#[test]
+fn checkpoint_preserves_repeated_idless_tool_calls_before_a_new_attempt() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("test", "claude", None).unwrap();
+    s.add_message(t, "user", "text", "finish").unwrap();
+    for status in ["running", "done", "running", "done", "running"] {
+        let body = serde_json::json!({"type":"step","kind":"tool","label":"create ticket","target":"board","status":status});
+        s.add_message(t, "agent", "step", &body.to_string())
+            .unwrap();
+    }
+    let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+    let built = sequence_core::context_handoff::build_checkpoint(&turns, &[], 24000).unwrap();
+    assert_eq!(built.text.matches("create ticket").count(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_reservation_prevents_a_timed_retry_from_claiming_the_prompt() {
+    let dir = scratch("swap-timer");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    {
+        let s = api.store.lock().unwrap();
+        let id = s.add_message(t, "user", "text", "resume work").unwrap();
+        s.mark_own_prompt(t, id).unwrap();
+        s.set_status(t, "running").unwrap();
+        s.set_status(t, "failed").unwrap();
+        s.turn_resume_at(t, Some(100)).unwrap();
+    }
+    let pending = api.runs.reserve_start(t).unwrap();
+    assert_eq!(api.resume_due(100).await.unwrap(), 0);
+    assert_eq!(api.turn_next_get(t).unwrap().resume_at, Some(100));
+    assert!(prompts(&dir, "claude").is_empty());
+    drop(pending);
+    assert_eq!(api.resume_due(100).await.unwrap(), 1);
+    assert_eq!(api.resume_due(100).await.unwrap(), 0);
+    wait_for("retry finished", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert_eq!(prompts(&dir, "claude").len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hotswap_read_only_target_at_99_percent_cannot_fail_over() {
+    let dir = scratch("swap-preempt");
+    let (live, api) = boot(&dir);
+    let (t, id) = held_checkpoint(&dir, &api).await;
+    connect_target(&dir, &api);
+    std::fs::write(dir.join("home/.claude/.signed-in"), "").unwrap();
+    api.accounts_use_default("claude", "Main", "default")
+        .unwrap();
+    std::fs::remove_file(dir.join("claude.env")).unwrap();
+    api.project_failover_set(true, Some(project(&dir))).unwrap();
+    api.agent_failover_set("codex".into(), vec!["claude".into()])
+        .unwrap();
+    api.store
+        .lock()
+        .unwrap()
+        .set_thread_permission_mode(t, "codex", "read-only")
+        .unwrap();
+    let now = seq_accounts::now_ms();
+    let usage =
+        seq_usage::Usage::open(dir.join("data/usage.db"), jiff::tz::TimeZone::system()).unwrap();
+    for (provider, used_pct) in [("codex", 99.0), ("claude", 10.0)] {
+        usage
+            .insert_limit(&seq_usage::LimitSnapshot {
+                provider: provider.into(),
+                account_id: live.try_account_for(t, provider).unwrap().account_id,
+                window: seq_usage::WindowKind::FiveHour,
+                used_pct,
+                resets_at: Some(now + seq_usage::BLOCK),
+                source: seq_usage::Source::Server,
+                observed_at: now,
+                freshness: seq_usage::Freshness::Live,
+                via: None,
+                note: None,
+                scope: None,
+            })
+            .unwrap();
+    }
+    let before = prompts(&dir, "claude");
+    api.thread_hotswap(t, id, target()).await.unwrap();
+    wait_for("continuation finished", || {
+        api.store.lock().unwrap().thread(t).unwrap().unwrap().status == "done"
+    })
+    .await;
+    assert_eq!(
+        prompts(&dir, "codex").len(),
+        1,
+        "only the authorized provider receives the continuation"
+    );
+    assert_eq!(prompts(&dir, "claude"), before);
+    let _ = std::fs::remove_dir_all(dir);
 }

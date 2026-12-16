@@ -4036,6 +4036,9 @@ impl Store {
         self.begin_checkpoint(thread, run, id, side, folders.0, folders.1)?;
         write_thread_status(&tx, thread, "running", at)?;
         tx.commit()?;
+        if handoff.is_some() {
+            let _ = self.prepare_continue(thread, &side.agent, &side.model);
+        }
         self.runlog_sink_user(thread, prompt, None);
         self.message_written(thread, true);
         Ok(())

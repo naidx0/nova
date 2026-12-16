@@ -1522,20 +1522,23 @@ impl Api {
                 .trim()
                 .parse::<i64>()
                 .map_err(|_| format!("invalid thread id: {raw_id}"))?;
-            if live_app.is_some() {
-                reservation = Some(self.runs.reserve_start(tid)?);
-            }
-            let (thread, owner, pilot_dm) = {
+            let (thread, owner, pilot_dm, is_working) = {
                 let s = self.store.lock().map_err(crate::e)?;
                 let thread = s
                     .thread(tid)
                     .map_err(crate::e)?
                     .ok_or_else(|| format!("thread {tid} not found"))?;
+                // A steer only adds a queue row. Reserve fresh starts under the same lock as the status read.
+                let working =
+                    ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);
+                if live_app.is_some() && !working {
+                    reservation = Some(self.runs.reserve_start(tid)?);
+                }
                 let pilot_dm = project.is_none()
                     && thread.project.is_none()
                     && (s.dm_teammate(tid).map_err(crate::e)?.is_some()
                         || s.thread_teammate(tid).is_some());
-                (thread, s.thread_owner(tid)?, pilot_dm)
+                (thread, s.thread_owner(tid)?, pilot_dm, working)
             };
             let agent = req.provider.unwrap_or_else(|| {
                 resolve_agent_for_model(&reg, model.as_deref().unwrap_or(""), Some(&thread.agent))
@@ -1613,8 +1616,6 @@ impl Api {
             if let Some(m) = &picked_mode {
                 offered_mode(&agent, m)?;
             }
-            let is_working =
-                ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);
             (tid, agent, resolved_project, is_working)
         } else {
             if live_app.is_some() && project.is_none() {

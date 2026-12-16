@@ -870,7 +870,7 @@ impl Store {
         };
         let mut texts: Vec<Message> = vec![];
         let mut done = String::new();
-        // A step by its call id (or its label and target when the agent gives none): its last row and what it said.
+        // Without a call id, only an unfinished step can take an update with the same label and target.
         let mut steps: Vec<(Option<String>, String, i64, AgentEvent)> = vec![];
         for m in &msgs {
             if m.id == start {
@@ -895,9 +895,18 @@ impl Store {
                                 continue;
                             };
                             let name = format!("{label}\t{target}");
-                            match steps.iter_mut().find(|(i, n, _, _)| match (i, id) {
+                            match steps.iter_mut().find(|(i, n, _, previous)| match (i, id) {
                                 (Some(a), Some(b)) => a == b,
-                                (None, None) => *n == name,
+                                (None, None) => {
+                                    *n == name
+                                        && matches!(
+                                            previous,
+                                            AgentEvent::Step {
+                                                status: StepStatus::Running,
+                                                ..
+                                            }
+                                        )
+                                }
                                 _ => false,
                             }) {
                                 Some(s) => {

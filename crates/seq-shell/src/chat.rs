@@ -973,12 +973,24 @@ impl Api {
     /// store's `turns_due` rules). Returns how many turns it started.
     pub async fn resume_due(&self, now: i64) -> C<u32> {
         let mut sent = 0;
-        for r in self.turns_due(now)? {
-            let (project, effort) = {
+        let due = self
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .due_threads(now)?;
+        for id in due {
+            let Ok(start) = self.runs.reserve_start(id) else {
+                continue;
+            };
+            let (r, project, effort) = {
                 let s = self.store.lock().unwrap();
+                let Some(r) = s.claim_due_turn(id, now)? else {
+                    continue;
+                };
                 (
-                    s.thread(r.thread_id).ok().flatten().and_then(|t| t.project),
-                    s.turn_next_get(r.thread_id).ok().and_then(|n| n.effort),
+                    r,
+                    s.thread(id)?.and_then(|t| t.project),
+                    s.turn_next_get(id)?.effort,
                 )
             };
             let quiet: crate::Emit = Arc::new(|_| false);
@@ -1006,6 +1018,7 @@ impl Api {
             {
                 continue;
             }
+            drop(start);
             sent += 1;
             // Nobody watches: its queue goes when the turn ends, as for a chat that is closed (gap 5).
             let _ = self
