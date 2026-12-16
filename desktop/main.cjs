@@ -440,8 +440,8 @@ const links = require("./room_links.cjs").inbox(process.argv, () => {
   win.focus();
   win.webContents.send("event", { topic: "room-link" });
 });
-app.on("open-url", (event, url) => {
-  event.preventDefault();
+app.on("open-url", (urlEvent, url) => {
+  urlEvent.preventDefault();
   links.open(url);
 });
 app.on("second-instance", (_, argv) => argv.forEach(links.open));
