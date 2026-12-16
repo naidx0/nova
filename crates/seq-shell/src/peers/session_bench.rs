@@ -370,7 +370,7 @@ pub(super) fn receive(
     chat: &str,
     key: KeyId,
     (id, method, args): (String, String, Value),
-    deadline: i64,
+    deadline: std::time::Instant,
 ) {
     let slot = (chat.to_owned(), key);
     let taken = peers.with_quiet(|m| {
@@ -384,7 +384,9 @@ pub(super) fn receive(
     let (api, peers, chat) = (api.clone(), peers.clone(), chat.to_owned());
     crate::rt::spawn_blocking(move || {
         let result = match taken {
-            Ok(true) if now_ms() < deadline => serve(&api, &peers, &chat, key, &method, &args),
+            Ok(true) if std::time::Instant::now() < deadline => {
+                serve(&api, &peers, &chat, key, &method, &args)
+            }
             Ok(true) => Err("This request expired.".to_owned()),
             _ => Err("The host is busy. Try again.".to_owned()),
         };

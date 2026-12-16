@@ -29,7 +29,7 @@ const EXPIRED: &str = "This run or question has ended.";
 type Pending = HashMap<(String, String), mpsc::Sender<R<Value>>>;
 #[derive(Default)]
 pub(super) struct Sessions {
-    pub inbox: Vec<(String, KeyId, String, i64)>,
+    pub inbox: Vec<(String, KeyId, String, Instant)>,
     loading: HashSet<(String, KeyId)>,
     pending: Pending,
     rooms: HashMap<String, Room>,
@@ -48,6 +48,7 @@ struct Room {
     download: Arc<Mutex<Download>>,
     histories: HashMap<KeyId, Arc<Mutex<History>>>,
     git: Arc<Mutex<Option<(String, String)>>>,
+    wake: Arc<tokio::sync::Notify>,
 }
 struct Prompt {
     id: String,
@@ -222,6 +223,9 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
     if method == "session.send" && args.get("client_id").is_none() {
         args["client_id"] = json!(new_id().to_hyphenated());
     }
+    if !snapshot {
+        args["ttl_ms"] = json!(CONTROL_TTL_MS);
+    }
     let frame = Duration::from_millis(seq_peer::host::SESSION_TIMEOUT_MS);
     let exchange = |args: &Value, timeout: Duration| -> R<Value> {
         let id = new_id().to_hyphenated();
@@ -313,6 +317,9 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
         match guest.apply(&page) {
             Ok(Some(messages)) => {
                 result["messages"] = messages;
+                if guest.omitted > 0 {
+                    result["omitted"] = json!(guest.omitted);
+                }
                 return Ok(result);
             }
             Ok(None) => (),
@@ -332,11 +339,12 @@ pub(super) fn receive(
     chat: &str,
     key: KeyId,
     raw: &str,
-    deadline: i64,
+    received: Instant,
 ) {
     let Ok((id, method, args)) = serde_json::from_str::<(String, String, Value)>(raw) else {
         return;
     };
+    let deadline = expiry(&args, received);
     if id.len() > 64 || !chat.starts_with("r:s") {
         return;
     }
@@ -354,12 +362,7 @@ pub(super) fn receive(
         let result = if snapshot {
             handle(&api, &peers, &chat, key, &method, &args)
         } else {
-            peers.with(|m| {
-                if now_ms() >= deadline {
-                    return Err(EXPIRED.into());
-                }
-                host_call(&api, m, &chat, key, &method, &args, Some(deadline))
-            })
+            peers.with(|m| host_call(&api, m, &chat, key, &method, &args, Some(deadline)))
         }
         .map_err(|why| match why.as_str() {
             DENIED | EXPIRED => why,
@@ -386,6 +389,23 @@ pub(super) fn receive(
     }
 }
 
+/// Guests ask for less than the signed frame's four seconds, leaving room for the trip there and back.
+const CONTROL_TTL_MS: u64 = 3000;
+
+/// When a guest's control request stops being worth acting on: counted on this computer's clock from its arrival,
+/// so a guest clock that runs ahead or behind can neither stretch nor shorten it.
+pub(super) fn expiry(args: &Value, received: Instant) -> Instant {
+    let ttl = args["ttl_ms"]
+        .as_u64()
+        .unwrap_or(CONTROL_TTL_MS)
+        .min(seq_peer::host::SESSION_TIMEOUT_MS);
+    received + Duration::from_millis(ttl)
+}
+
+fn expired(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|end| Instant::now() >= end)
+}
+
 fn access(room: &Room, owner: KeyId, key: KeyId) -> &str {
     if key == owner {
         "control"
@@ -401,8 +421,11 @@ fn host_call(
     key: KeyId,
     method: &str,
     p: &Value,
-    deadline: Option<i64>,
+    deadline: Option<Instant>,
 ) -> R<Value> {
+    if expired(deadline) {
+        return Err(EXPIRED.into());
+    }
     let owner = m.key();
     let h = m.hosted(chat).ok_or(CLOSED)?;
     if h.state() != &seq_peer::HostState::Active {
@@ -460,7 +483,7 @@ fn host_call(
         .iter()
         .find(|(_, t)| **t == tid)
         .map(|(id, _)| id.clone());
-    if deadline.is_some_and(|end| now_ms() >= end) {
+    if expired(deadline) {
         return Err(EXPIRED.into());
     }
     let active = || {
@@ -551,9 +574,12 @@ fn host_call(
             }
             receipts.push_back((prompt.client_id.clone(), "queued".into()));
             room.queue.push_back(prompt);
-            if !room.draining {
+            if room.draining {
+                room.wake.notify_one();
+            } else {
                 room.draining = true;
-                crate::rt::spawn(consume(Arc::downgrade(api), chat.into(), tid));
+                let wake = room.wake.clone();
+                crate::rt::spawn(consume(Arc::downgrade(api), chat.into(), tid, wake));
             }
         }
 
@@ -730,21 +756,13 @@ fn handle(
         .map(|q| json!({"id":q.id,"label":clean(&q.label)}))
         .collect::<Vec<_>>();
     result["approvals"] = json!(approvals);
-    let build = || -> R<String> {
+    let build = || -> R<Vec<Line>> {
         let rows = api
             .store
             .lock()
             .map_err(e)?
             .transcript(tid, 10000)
             .map_err(e)?;
-        #[derive(serde::Serialize)]
-        struct Line {
-            id: i64,
-            role: String,
-            author: String,
-            host: bool,
-            body: String,
-        }
         let mut lines: Vec<Line> = vec![];
         for row in rows {
             if row.role == "agent" {
@@ -774,21 +792,53 @@ fn handle(
         for line in &mut lines {
             line.body = clean(&line.body);
         }
-        serde_json::to_string(&lines).map_err(e)
+        Ok(lines)
     };
     if owner {
         result["messages"] = if method == "session.presence" {
             json!([])
         } else {
-            serde_json::from_str(&build()?).map_err(e)?
+            json!(build()?)
         };
     } else {
-        result["page"] = history.lock().map_err(e)?.page(&p["page"], latest, build)?;
+        result["page"] = history.lock().map_err(e)?.page(&p["page"], latest, || {
+            build()?
+                .iter()
+                .map(|l| Ok((l.id, serde_json::to_string(l).map_err(e)?)))
+                .collect()
+        })?;
     }
     Ok(result)
 }
 
-async fn consume(weak: std::sync::Weak<Api>, chat: String, tid: i64) {
+/// A paused or busy thread is looked at again after 80, 160 and 320 ms, then every 500 ms.
+#[derive(Default)]
+struct Backoff(u32);
+impl Backoff {
+    fn next(&mut self) -> Duration {
+        let ms = (80 << self.0.min(3)).min(500);
+        self.0 = self.0.saturating_add(1);
+        Duration::from_millis(ms)
+    }
+}
+
+/// Waits out the next step, or less when a new prompt arrives, which starts the steps over.
+async fn pause(wake: &tokio::sync::Notify, backoff: &mut Backoff) {
+    if tokio::time::timeout(backoff.next(), wake.notified())
+        .await
+        .is_ok()
+    {
+        *backoff = Backoff::default();
+    }
+}
+
+async fn consume(
+    weak: std::sync::Weak<Api>,
+    chat: String,
+    tid: i64,
+    wake: Arc<tokio::sync::Notify>,
+) {
+    let mut backoff = Backoff::default();
     loop {
         let Some(api) = weak.upgrade() else { return };
         let Ok(peers) = api.peers() else { return };
@@ -831,9 +881,10 @@ async fn consume(weak: std::sync::Weak<Api>, chat: String, tid: i64) {
         let Ok(Some(prompt)) = next else { return };
         let Some(prompt) = prompt else {
             drop(api);
-            tokio::time::sleep(Duration::from_millis(80)).await;
+            pause(&wake, &mut backoff).await;
             continue;
         };
+        backoff = Backoff::default();
         let result = start(&api, &chat, tid, &prompt).await;
         let _ = peers.with_quiet(|m| {
             if let Some(room) = m.sessions.rooms.get_mut(&chat) {
@@ -958,31 +1009,67 @@ const MAX_HISTORY: usize = 8 * 1024 * 1024;
 const PAGE: usize = 24576;
 const INVALID: &str = "Invalid shared history page.";
 
+#[derive(serde::Serialize)]
+struct Line {
+    id: i64,
+    role: String,
+    author: String,
+    host: bool,
+    body: String,
+}
+
+/// The JSON array a guest reads: the lines from `after` on when the host still has that line and they fit,
+/// else the newest lines that fit [`MAX_HISTORY`], with how many older ones were left out.
+fn window(lines: &[(i64, String)], after: Option<i64>) -> (String, Value) {
+    let size = |part: &[(i64, String)]| part.iter().map(|(_, l)| l.len() + 1).sum::<usize>() + 1;
+    let join = |part: &[(i64, String)]| {
+        let rows = part.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>();
+        format!("[{}]", rows.join(","))
+    };
+    if let Some(at) = after.and_then(|a| lines.iter().position(|(id, _)| *id == a)) {
+        if size(&lines[at..]) <= MAX_HISTORY {
+            return (join(&lines[at..]), json!({ "after": after }));
+        }
+    }
+    let (mut total, mut start) = (size(lines), 0);
+    while total > MAX_HISTORY && start < lines.len() {
+        total -= lines[start].1.len() + 1;
+        start += 1;
+    }
+    (join(&lines[start..]), json!({ "omitted": start }))
+}
+
 // A guest finishes the same immutable, scrubbed window even if the next row has already arrived.
 #[derive(Default)]
 struct History {
-    anchor: Option<i64>,
+    anchor: Option<(i64, Option<i64>)>,
     text: String,
+    meta: Value,
 }
 impl History {
-    fn page(&mut self, p: &Value, latest: i64, build: impl FnOnce() -> R<String>) -> R<Value> {
+    fn page(
+        &mut self,
+        p: &Value,
+        latest: i64,
+        build: impl FnOnce() -> R<Vec<(i64, String)>>,
+    ) -> R<Value> {
         let offset = p["offset"]
             .as_u64()
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(0);
+        let after = p["after"].as_i64();
         if offset == 0 {
-            if self.anchor != Some(latest) {
-                let text = build()?;
-                if text.len() > MAX_HISTORY {
-                    return Err("Shared history is too large.".into());
-                }
-                self.text = text;
-                self.anchor = Some(latest);
-            }
             if p["known"] == latest {
                 return Ok(json!({"unchanged":true}));
             }
-        } else if self.anchor.is_none() || p["anchor"].as_i64() != self.anchor {
+            if self.anchor != Some((latest, after)) {
+                (self.text, self.meta) = window(&build()?, after);
+                self.anchor = Some((latest, after));
+            }
+        } else if self
+            .anchor
+            .is_none_or(|(at, base)| p["anchor"].as_i64() != Some(at) || base != after)
+        {
             return Err(INVALID.into());
         }
         let tail = self
@@ -991,7 +1078,11 @@ impl History {
             .filter(|t| !t.is_empty())
             .ok_or(INVALID)?;
         let end = tail.floor_char_boundary(PAGE.min(tail.len()));
-        Ok(json!({"anchor":self.anchor,"offset":offset,"delta":&tail[..end],"more":end<tail.len()}))
+        let mut page = json!({"anchor":self.anchor.map(|(at, _)| at),"offset":offset,"delta":&tail[..end],"more":end<tail.len()});
+        if let (Some(page), Some(meta)) = (page.as_object_mut(), self.meta.as_object()) {
+            page.extend(meta.clone());
+        }
+        Ok(page)
     }
 }
 
@@ -1000,15 +1091,25 @@ struct Download {
     anchor: Option<i64>,
     text: String,
     known: Option<i64>,
-    messages: Value,
+    /// Each line with its length in the JSON array, so trimming to the budget never serializes the whole copy.
+    lines: VecDeque<(Value, usize)>,
+    omitted: u64,
 }
 impl Download {
     fn request(&self) -> Value {
-        json!({"anchor":self.anchor,"offset":self.text.len(),"known":self.known})
+        // A prompt line never changes once written; the reply after it may still be growing.
+        let after = self
+            .known
+            .and(self.lines.iter().rev().find(|(l, _)| l["role"] == "user"))
+            .map(|(l, _)| l["id"].clone());
+        json!({"anchor":self.anchor,"offset":self.text.len(),"known":self.known,"after":after})
+    }
+    fn messages(&self) -> Value {
+        Value::Array(self.lines.iter().map(|(l, _)| l.clone()).collect())
     }
     fn apply(&mut self, result: &Value) -> R<Option<Value>> {
         if result["unchanged"] == true && self.known.is_some() && self.text.is_empty() {
-            return Ok(Some(self.messages.clone()));
+            return Ok(Some(self.messages()));
         }
         let anchor = result["anchor"].as_i64().ok_or(INVALID)?;
         let more = result["more"].as_bool().ok_or(INVALID)?;
@@ -1027,20 +1128,67 @@ impl Download {
         if more {
             return Ok(None);
         }
-        let messages: Value = serde_json::from_str(&self.text).map_err(e)?;
-        if !messages.is_array() {
-            return Err(INVALID.into());
-        }
-        self.known = self.anchor.take();
+        let rows: Vec<Value> = serde_json::from_str(&self.text).map_err(|_| INVALID)?;
+        let known = self.anchor.take();
         self.text.clear();
-        self.messages = messages.clone();
-        Ok(Some(messages))
+        if let Some(after) = result["after"].as_i64() {
+            let at = self.lines.iter().position(|(l, _)| l["id"] == after);
+            match at.filter(|_| rows.first().is_some_and(|r| r["id"] == after)) {
+                Some(at) => self.lines.truncate(at),
+                None => {
+                    // Not a continuation of this copy: start over with a whole read.
+                    *self = Self::default();
+                    return Ok(None);
+                }
+            }
+        } else {
+            self.lines.clear();
+            self.omitted = result["omitted"].as_u64().unwrap_or(0);
+        }
+        for row in rows {
+            let size = row.to_string().len() + 1;
+            self.lines.push_back((row, size));
+        }
+        let mut total = self.lines.iter().map(|(_, n)| n).sum::<usize>() + 1;
+        while total > MAX_HISTORY {
+            let Some((_, n)) = self.lines.pop_front() else {
+                break;
+            };
+            total -= n;
+            self.omitted += 1;
+        }
+        self.known = known;
+        Ok(Some(self.messages()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn line(id: i64, role: &str, body: &str) -> (i64, String) {
+        (id, json!({"id":id,"role":role,"body":body}).to_string())
+    }
+
+    /// Runs one guest read against `lines` and returns the guest's messages and every page the host sent.
+    fn read(
+        history: &mut History,
+        guest: &mut Download,
+        latest: i64,
+        lines: &[(i64, String)],
+    ) -> (Value, Vec<Value>) {
+        let mut sent = vec![];
+        for _ in 0..512 {
+            let reply = history
+                .page(&guest.request(), latest, || Ok(lines.to_vec()))
+                .unwrap();
+            sent.push(reply.clone());
+            if let Some(messages) = guest.apply(&reply).unwrap() {
+                return (messages, sent);
+            }
+        }
+        panic!("the read did not finish");
+    }
 
     #[test]
     fn coding_history_finishes_a_growing_window() {
@@ -1057,7 +1205,7 @@ mod tests {
             let reply = history.page(&args, last, || {
                 builds += 1;
                 let rows = s.transcript(tid, 10000).unwrap();
-                Ok(json!([{"id":rows[0].id,"body":rows.iter().map(|r| r.body.as_str()).collect::<String>()}]).to_string())
+                Ok(vec![(rows[0].id, json!({"id":rows[0].id,"body":rows.iter().map(|r| r.body.as_str()).collect::<String>()}).to_string())])
             }).unwrap();
             s.add_text_events(tid, &["new".into()]).unwrap();
             if let Some(lines) = guest.apply(&reply).unwrap() {
@@ -1077,5 +1225,166 @@ mod tests {
         assert!(guest
             .apply(&json!({"anchor":3,"offset":0,"delta":"","more":true}))
             .is_err());
+    }
+
+    #[test]
+    fn coding_history_sends_only_what_follows_the_last_prompt() {
+        let mut history = History::default();
+        let mut guest = Download::default();
+        let mut host = vec![
+            line(1, "user", "first prompt"),
+            line(2, "agent", "an old reply nobody resends"),
+            line(3, "user", "second prompt"),
+            line(4, "agent", "Working"),
+        ];
+        let (first, _) = read(&mut history, &mut guest, 4, &host);
+        assert_eq!(first.as_array().unwrap().len(), 4);
+
+        // The reply grows and a new prompt follows it.
+        host[3] = line(4, "agent", "Working on it");
+        host.push(line(6, "user", "third prompt"));
+        let (next, sent) = read(&mut history, &mut guest, 6, &host);
+        let text = sent
+            .iter()
+            .map(|p| p["delta"].as_str().unwrap())
+            .collect::<String>();
+        assert!(!text.contains("old reply"), "{text}");
+        assert_eq!(sent.last().unwrap()["after"], 3);
+        let whole = host
+            .iter()
+            .map(|(_, l)| serde_json::from_str::<Value>(l).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(next, json!(whole));
+
+        // Nothing changed: no rows at all.
+        let (same, sent) = read(&mut history, &mut guest, 6, &host);
+        assert_eq!(same, json!(whole));
+        assert_eq!(sent, vec![json!({"unchanged":true})]);
+    }
+
+    #[test]
+    fn coding_history_falls_back_to_a_whole_read_when_the_cursor_is_gone() {
+        let mut history = History::default();
+        let mut guest = Download::default();
+        read(
+            &mut history,
+            &mut guest,
+            2,
+            &[line(1, "user", "a"), line(2, "agent", "b")],
+        );
+
+        // The thread was reset: the guest's last prompt no longer exists on the host.
+        let reset = [line(9, "user", "fresh"), line(10, "agent", "start")];
+        let (messages, sent) = read(&mut history, &mut guest, 10, &reset);
+        assert!(sent.last().unwrap().get("after").is_none());
+        assert_eq!(messages.as_array().unwrap().len(), 2);
+        assert_eq!(messages[0]["body"], "fresh");
+
+        // A reply naming a cursor this guest never had starts over with a whole read.
+        let mut guest = Download::default();
+        read(&mut History::default(), &mut guest, 10, &reset);
+        let stray = json!({"anchor":11,"offset":0,"delta":json!([{"id":42,"role":"user","body":"x"}]).to_string(),"more":false,"after":42});
+        assert_eq!(guest.apply(&stray).unwrap(), None);
+        assert_eq!(guest.request()["known"], Value::Null);
+        assert_eq!(guest.request()["offset"], 0);
+    }
+
+    #[test]
+    fn coding_history_over_the_budget_shows_the_newest_window() {
+        let body = "x".repeat(1024 * 1024);
+        let host = (1..=10)
+            .map(|id| {
+                line(
+                    id,
+                    if id % 2 == 1 { "user" } else { "agent" },
+                    &format!("{id}{body}"),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut history = History::default();
+        let mut guest = Download::default();
+        let (messages, sent) = read(&mut history, &mut guest, 10, &host);
+        let shown = messages.as_array().unwrap();
+        assert!(!shown.is_empty() && shown.len() < 10);
+        assert_eq!(shown.last().unwrap()["id"], 10);
+        assert_eq!(guest.omitted, 10 - shown.len() as u64);
+        assert_eq!(sent.last().unwrap()["omitted"], guest.omitted);
+        assert!(messages.to_string().len() <= MAX_HISTORY);
+    }
+
+    #[test]
+    fn coding_history_keeps_a_growing_guest_copy_under_the_budget() {
+        let body = "y".repeat(3 * 1024 * 1024);
+        let mut host = vec![
+            line(1, "user", "one"),
+            line(2, "agent", &body),
+            line(3, "user", "two"),
+            line(4, "agent", &body),
+        ];
+        let mut history = History::default();
+        let mut guest = Download::default();
+        read(&mut history, &mut guest, 4, &host);
+        assert_eq!(guest.omitted, 0);
+        // What follows the last prompt fits, but the guest's copy with it would not.
+        host.push(line(5, "user", "three"));
+        host.push(line(6, "agent", &body));
+        let (messages, sent) = read(&mut history, &mut guest, 6, &host);
+        assert_eq!(sent.last().unwrap()["after"], 3);
+        let ids = messages
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, [3, 4, 5, 6]);
+        assert_eq!(guest.omitted, 2);
+        assert!(messages.to_string().len() <= MAX_HISTORY);
+    }
+
+    #[test]
+    fn control_deadline_counts_from_arrival_on_the_host_clock() {
+        let arrived = Instant::now();
+        let ttl = |args: Value| expiry(&args, arrived) - arrived;
+        assert_eq!(ttl(json!({"ttl_ms":1500})), Duration::from_millis(1500));
+        assert_eq!(ttl(json!({})), Duration::from_millis(CONTROL_TTL_MS));
+        assert_eq!(
+            ttl(json!({"ttl_ms":-5})),
+            Duration::from_millis(CONTROL_TTL_MS)
+        );
+        // A guest can never stretch its window past the signed frame's.
+        assert_eq!(
+            ttl(json!({"ttl_ms":600_000})),
+            Duration::from_millis(seq_peer::host::SESSION_TIMEOUT_MS)
+        );
+        // Waiting behind the lock past the ttl expires the request.
+        let waited = arrived.checked_sub(Duration::from_millis(5000)).unwrap();
+        assert!(expired(Some(expiry(&json!({"ttl_ms":4000}), waited))));
+        assert!(!expired(Some(expiry(&json!({"ttl_ms":4000}), arrived))));
+        assert!(!expired(None));
+    }
+
+    #[test]
+    fn paused_prompt_backs_off_to_a_cap() {
+        let mut b = Backoff::default();
+        let steps = (0..6).map(|_| b.next().as_millis()).collect::<Vec<_>>();
+        assert_eq!(steps, [80, 160, 320, 500, 500, 500]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn paused_prompt_wakes_at_once_when_poked() {
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let mut b = Backoff::default();
+        for _ in 0..4 {
+            b.next();
+        }
+        let poke = wake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            poke.notify_one();
+        });
+        let start = tokio::time::Instant::now();
+        pause(&wake, &mut b).await;
+        assert_eq!(start.elapsed(), Duration::from_millis(10));
+        assert_eq!(b.next(), Duration::from_millis(80));
     }
 }
