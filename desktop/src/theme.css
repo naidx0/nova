@@ -2185,6 +2185,106 @@ article .fileRef:hover > code {
   background: var(--s2);
   color: var(--t1);
 }
+/* A command the turn still runs: its glyph holds still, the words shimmer, and the command reads in the code face. */
+.waitingOn > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--t2);
+}
+.waitingOn .cmd {
+  font: var(--f12) var(--mono);
+}
+.waitingOn .clock {
+  flex: none;
+  margin-right: 4px;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+/* Details of the waiting line: a floating panel listing each piece of work, its whole command or task in a quiet
+   code surface, and its actions. Space separates the items; no lines between them. */
+.backgroundWork {
+  display: grid;
+  gap: 20px;
+  width: min(560px, 92vw);
+  padding: 20px;
+}
+.backgroundWork:focus {
+  outline: none;
+}
+.backgroundWork .bgHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.backgroundWork h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--f14);
+  font-weight: 550;
+  color: var(--t1);
+}
+.backgroundWork .close {
+  min-height: 28px;
+  padding: 0 6px;
+  color: var(--t2);
+}
+.backgroundWork .close:hover {
+  background: var(--s2);
+  color: var(--t1);
+}
+.backgroundWork .bgItem {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.backgroundWork .bgLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--f13);
+}
+.backgroundWork .bgLine > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--t2);
+}
+.backgroundWork .bgTitle {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--t1);
+}
+.backgroundWork .bgState {
+  flex: none;
+  color: var(--t2);
+}
+.backgroundWork .clock {
+  flex: none;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+.backgroundWork .bgDetail {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--r-xs);
+  background: var(--s1);
+  color: var(--t1);
+  user-select: text;
+}
+.backgroundWork .bgActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.backgroundWork .bgActions button.sq {
+  min-height: 32px;
+  min-width: 0;
+  padding: 0 14px;
+  font-size: var(--f12);
+}
 /* A turn a usage limit stopped: a layer that comes out of the top of the chatbox, inset from its corners, on the
    chatbox's own surface and outline. The words sit loose on it; the answers are small square buttons on the right. The
    chatbox's top line closes it. */

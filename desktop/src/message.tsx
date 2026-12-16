@@ -1,4 +1,5 @@
 import { Component, Suspense, createContext, lazy, memo, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Data, TurnArtifact } from "./api";
 import { inlineWidget, reasons, type InlineV1 } from "./inline_ui";
 import {
@@ -22,6 +23,7 @@ import {
   Sliders,
   SquarePen,
   Terminal,
+  X,
 } from "./icons";
 export const shortCount = (n: number) =>
   new Intl.NumberFormat("en-US", {
@@ -796,23 +798,164 @@ export function waitingOn(turn: Data[], agents: Data[]): Data[] {
   }
   return [];
 }
-// The line a turn shows while its subagents work, with the working ring and shimmering words: how many, the newest
-// one, and a way to it or to stop them.
-export function WaitingOn({ agents, details, stop }: {
-  agents: Data[];
-  details: (id: string) => void;
+// One piece of work a live turn hands off and waits on: a side thread it started, or a command still running.
+export type Background = {
+  id: string;
+  kind: "thread" | "command";
+  title: string;
+  // The whole command, or the side thread's task.
+  detail: string;
+  // What the command has printed so far.
+  output?: string;
+  model?: string;
+  // When it began (ms since the epoch).
+  since?: number;
+};
+const sideWork = (a: Data): Background => ({
+  id: a.id, kind: "thread", title: a.title || a.model || "Side thread", detail: a.title || "", model: a.model || undefined,
+  since: a.started_at_ms ?? undefined,
+});
+const callId = (row: Data): string | undefined => {
+  try {
+    return JSON.parse(row.body)?.id;
+  } catch {
+    return undefined;
+  }
+};
+// The command a live turn is still running: its newest step runs a command that has not finished. It counts from the
+// first row of that call, not its latest update.
+export function runningCommand(turn: Data[]): Background | undefined {
+  const row = mergeSteps(turn).findLast((r) => r.role !== "user");
+  if (row?.kind !== "step") return undefined;
+  let event: Data;
+  try {
+    event = JSON.parse(row.body);
+  } catch {
+    return undefined;
+  }
+  if (event?.kind !== "term" || event.status !== "running") return undefined;
+  const command = String(event.target || event.label || "");
+  const first = event.id ? turn.find((r) => r.kind === "step" && r.run_id === row.run_id && callId(r) === event.id) : row;
+  return {
+    id: "command:" + (event.id ?? row.id), kind: "command", title: command, detail: command,
+    output: event.detail || undefined, since: (first ?? row).created_at,
+  };
+}
+const elapsed = (since: number, now: number) => duration(Math.max(0, Math.floor((now - since) / 1000)));
+// The line a turn shows while it waits on work it handed off, with the working ring and shimmering words: what it
+// waits on, the newest one, how long, and a way to the details or to stop it.
+export function WaitingLine({ work, now, details, stop }: {
+  work: Background[];
+  now: number;
+  details: () => void;
   stop: () => void;
 }) {
-  const newest = agents.at(-1)!;
+  const newest = work.at(-1)!;
+  const command = newest.kind === "command";
+  const since = Math.min(...work.map((w) => w.since ?? Infinity));
+  const verb = command ? "Waiting" : "Waiting on " + work.length + (work.length === 1 ? " subagent" : " subagents");
   return (
     <div className="waitingOn" role="status">
-      <Ring />
-      <Shimmer className="verb" text={"Waiting on " + agents.length + (agents.length === 1 ? " subagent" : " subagents")} />
+      {command ? <Terminal /> : <Ring />}
+      <Shimmer className="verb" text={verb} />
       {newest.model && <span className="model">{newest.model}</span>}
-      <span className="what truncate" title={newest.title}>{newest.title || newest.model}</span>
-      <button type="button" onClick={() => details(newest.id)}>Details</button>
+      <span className={command ? "what truncate cmd" : "what truncate"} title={newest.detail || newest.title}>{newest.title}</span>
+      {Number.isFinite(since) && <span className="clock">{elapsed(since, now)}</span>}
+      <button type="button" aria-haspopup="dialog" onClick={details}>Details</button>
       <button type="button" onClick={stop}>Stop</button>
     </div>
+  );
+}
+// Details: each piece of work the turn waits on, what it runs in full, and a way to stop it or, for a side thread, to
+// go to it. Escape, the backdrop and the close button shut it.
+export function BackgroundWork({ work, now, close, stop, open }: {
+  work: Background[];
+  now: number;
+  close: () => void;
+  stop: (w: Background) => void;
+  open?: (w: Background) => void;
+}) {
+  return (
+    <div className="mask" onMouseDown={(e) => {
+      if (e.target === e.currentTarget) close();
+    }}>
+      <div className="dialog backgroundWork enter" role="dialog" aria-modal="true" aria-label="Background work" tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          e.stopPropagation();
+          close();
+        }}>
+        <div className="bgHead">
+          <h2>Background work</h2>
+          <button type="button" className="close" title="Close" aria-label="Close" autoFocus onClick={close}>
+            <X />
+          </button>
+        </div>
+        {work.map((w) => {
+          const text = w.kind === "command"
+            ? [w.detail, w.output].filter(Boolean).join("\n\n")
+            : [w.detail, w.model && "Model  " + w.model].filter(Boolean).join("\n\n");
+          return (
+            <section key={w.id} className="bgItem">
+              <div className="bgLine">
+                {w.kind === "command" ? <Terminal /> : <MessageSquare />}
+                <span className="bgTitle truncate" title={w.title}>{w.title}</span>
+                <span className="bgState">{w.kind === "command" ? "Running" : "Waiting"}</span>
+                {w.since !== undefined && <span className="clock">{elapsed(w.since, now)}</span>}
+              </div>
+              {text && <pre className="bgDetail">{text}</pre>}
+              <div className="bgActions">
+                {w.kind === "thread" && open && <button type="button" className="sq" onClick={() => open(w)}>Open</button>}
+                {text && (
+                  <button type="button" className="sq" onClick={() => void navigator.clipboard?.writeText(text).catch(() => {})}>
+                    Copy
+                  </button>
+                )}
+                <button type="button" className="sq" onClick={() => stop(w)}>Stop</button>
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+// The time now, a tick a second while `on`. It moves a clock's digits, never an animation.
+function useNow(on: boolean) {
+  const [now, set] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const id = setInterval(() => set(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [on]);
+  return now;
+}
+// The waiting line and its Details: the side threads a turn waits on, or the command it still runs. `details` goes to
+// a side thread; `stop` stops all of it, `stopThread` one side thread.
+export function WaitingOn({ agents = [], command, details, stop, stopThread }: {
+  agents?: Data[];
+  command?: Background;
+  details: (id: string) => void;
+  stop: () => void;
+  stopThread?: (id: string) => void;
+}) {
+  const work = command ? [command] : agents.map(sideWork);
+  const [shown, show] = useState(false);
+  const now = useNow(!!work.length);
+  if (!work.length) return null;
+  return (
+    <>
+      <WaitingLine work={work} now={now} details={() => show(true)} stop={stop} />
+      {shown && createPortal(
+        <BackgroundWork work={work} now={now} close={() => show(false)}
+          stop={(w) => (w.kind === "thread" && stopThread ? stopThread(w.id) : stop())}
+          open={(w) => {
+            show(false);
+            details(w.id);
+          }} />,
+        document.body,
+      )}
+    </>
   );
 }
 // One glyph per live state, never shared: thinking waves, searching scans, working (running, writing) orbits, and
