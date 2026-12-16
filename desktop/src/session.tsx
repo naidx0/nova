@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { Monitor, Repo, GitBranch } from "./icons";
+import { ArrowUp, Monitor, Repo, GitBranch, Shield } from "./icons";
 import { rpc, reason, type Data } from "./api";
 
 export function Execution({ session: s }: { session: Data }) {
@@ -130,14 +130,16 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
       }}>
         <div className="measure">
           {s.messages.map((m: Data) => <section key={m.id} className="py-3">
-            <b>{m.author}</b>{m.host && <small className="muted ml-2">Host</small>}<p className="whitespace-pre-wrap break-words">{m.body}</p>
+            <b className={m.role === "agent" ? "capitalize" : ""}>{m.author}</b>{m.host && <small className="muted ml-2">Host</small>}<p className="whitespace-pre-wrap break-words">{m.body}</p>
           </section>)}
-          {s.run_id && <small className="muted">Working…</small>}
+          {s.run_id && !s.approvals.length && <small className="muted">Working…</small>}
         </div>
       </div>
       <div className="measure composerArea">
-        {s.approvals.map((q: Data) => <div className="line" key={q.id}>{q.label}
-          {control && (["deny", "allow"] as const).map(decision => <button className="sq" disabled={busy} key={decision}
+        {s.approvals.map((q: Data) => <div className="approval flex items-center gap-2 flex-wrap" key={q.id}>
+          <Shield className="text-(color:--plan)" />
+          <b className="grow min-w-0 break-words">{q.label}</b>
+          {control && (["deny", "allow"] as const).map(decision => <button className={decision === "allow" ? "primary" : ""} disabled={busy} key={decision}
             onClick={() => act(rpc("session.answer", { thread, decision, run_id: s.run_id, approval_id: q.id }))}>
             {decision === "deny" ? "Deny" : "Allow once"}</button>)}</div>)}
         {notice && <p role="status">{notice}</p>}
@@ -154,10 +156,10 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
             <textarea className="w-full" value={text} disabled={busy} onChange={e => { retry.current = ""; type(e.target.value); }}
               onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
               placeholder={"Ask " + s.execution.provider + " on " + s.execution.machine} />
-            <div className="dialogFoot">
-              {control && s.run_id && <button type="button" className="sq" disabled={busy}
+            <div className="composeBar">
+              {control && s.run_id && <button type="button" className="task" disabled={busy}
                 onClick={() => act(rpc("session.stop", { thread, run_id: s.run_id }))}>Stop</button>}
-              <button className="sq solid" disabled={busy || !text.trim()}>Send</button>
+              <button className="primary send" title="Send" aria-label="Send" disabled={busy || !text.trim()}><ArrowUp /></button>
             </div>
           </form>}
       </div>
