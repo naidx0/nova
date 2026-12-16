@@ -5341,11 +5341,12 @@ export function ServerSetup({ server, open, needed, toggle, saved, fail }: {
   </details>;
 }
 
-export function SignIn() {
+// `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
+export function SignIn({ failed = false }: { failed?: boolean }) {
   const link = useContext(ConnectContext);
   const [saved, savedServer] = useState(0);
   const server = useQuery<AccountServer>("account_url", {}, saved);
-  const [setup, showSetup] = useState(false);
+  const [setup, showSetup] = useState(failed);
   // The sign-in the person asked for before a server was set: it goes on once one is saved.
   const [waiting, hold] = useState<ConnectStart>();
   const [challenge, set] = useState<ConnectChallenge>();
@@ -5427,7 +5428,7 @@ export function SignIn() {
   }
   return <section className="connectSign">
     <b>Nova Connect</b>
-    {challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
+    {failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
       : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
       : email ? <form className="connectActions" key={challenge ? "code" : "email"}
         onSubmit={(e) => {
@@ -5506,7 +5507,7 @@ function ConnectPanel({ machines, active }: {
       <b>Nova Connect</b><span className="muted">{link.status.person?.email}</span>
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
         ? "Access revoked" : "Waiting for admission"}</span>}
-    </div> : link.status ? <SignIn /> : !link.error && <p>Checking computers…</p>}
+    </div> : link.status || link.error ? <SignIn failed={!link.status} /> : <p>Checking computers…</p>}
     {active && <div className="flex">
       <Segments name="Connection" options={["All", "Online", "Offline"]} value={filter} onChange={select} />
     </div>}

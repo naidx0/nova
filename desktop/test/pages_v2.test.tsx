@@ -817,6 +817,19 @@ test("Remote jobs list every job with its check, open to a review, and say when 
     assert.ok(detail.includes(word), word);
 });
 
+test("when Connect's status fails, the account server setup stays in reach to fix or clear it", () => {
+  // A mistyped account server (a GitHub profile) answers status with an error, so there is no status to show.
+  const link = { error: "the account server answered 404", refreshStatus() {} };
+  const html = renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
+    <pages.Station {...{ home, providers, machines: [], page: "Machines" } as any} />
+  </fleet.ConnectContext.Provider>);
+  assert.match(html, /the account server answered 404/);
+  assert.match(html, /Retry/);
+  assert.match(html, /<section class="connectSign"><b>Nova Connect<\/b>/, "the section that holds the account server");
+  assert.doesNotMatch(html, /Sign in with GitHub/, "no sign-in to offer until the server answers");
+  assert.doesNotMatch(html, /Checking computers/);
+});
+
 test("a Capability Card names its transport rung and refreshes from the linked computer", () => {
   assert.deepEqual(["lan", "direct", "relay", "mailbox"].map((r) => pages.rungName(r as any)),
     ["Local network", "Direct P2P", "Relay", "Mailbox"]);
