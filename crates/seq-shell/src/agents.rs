@@ -215,6 +215,17 @@ pub fn cli_update_run(
         c.arg("-c").arg(command);
         c
     };
+    // The shell searches the PATH it is given, and an app started from Finder or the Dock inherits only
+    // `/usr/bin:/bin:/usr/sbin:/sbin`: the CLI's own folder leads, then the PATH the app found it on.
+    let app_path = seq_clis::app_path();
+    let dirs = program
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .into_iter()
+        .map(std::path::Path::to_path_buf);
+    if let Ok(path) = std::env::join_paths(dirs.chain(std::env::split_paths(&app_path))) {
+        c.env("PATH", path);
+    }
     sequence_core::process::hide_console(&mut c);
     let run = c
         .stdin(std::process::Stdio::null())
@@ -934,6 +945,55 @@ mod tests {
             seen[1],
             serde_json::json!({ "name": "claude", "state": "done", "version": "2.0.0" })
         );
+    }
+
+    /// An app started from Finder or the Dock gets PATH `/usr/bin:/bin:/usr/sbin:/sbin`, so `claude update` failed
+    /// with `sh: claude: command not found` for a `claude` the app had found in `~/.local/bin`. The CLI's own command
+    /// must reach the CLI the app found, wherever its folder is: this one sits in a folder no PATH names.
+    #[test]
+    fn an_update_runs_the_cli_found_outside_the_launch_path() {
+        let dir = std::env::temp_dir().join(format!("seq-cli-update-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("updated");
+        let m = marker.to_string_lossy().into_owned();
+        let name = "seq-fake-own-update-cli";
+        let program = if cfg!(windows) {
+            let p = dir.join(format!("{name}.cmd"));
+            let body = format!(
+                "@echo off\r\nif \"%1\"==\"update\" (echo x> \"{m}\" & exit /b 0)\r\nif exist \"{m}\" (echo 2.0.0) else (echo 1.0.0)\r\n"
+            );
+            std::fs::write(&p, body).unwrap();
+            p
+        } else {
+            let p = dir.join(name);
+            let body = format!(
+                "#!/bin/sh\nif [ \"$1\" = update ]; then touch '{m}'; exit 0; fi\nif [ -e '{m}' ]; then echo 2.0.0; else echo 1.0.0; fi\n"
+            );
+            std::fs::write(&p, body).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            p
+        };
+        let launch_path = std::env::var_os("PATH").unwrap_or_default();
+        assert!(
+            !std::env::split_paths(&launch_path).any(|d| d == dir),
+            "the fake's folder must not be on this process's PATH"
+        );
+        let mut seen = vec![];
+        let v = cli_update_run(
+            "claude",
+            &program,
+            &format!("{name} update"),
+            PATIENT,
+            &mut |e| seen.push(e),
+        );
+        assert_eq!(v, Ok(Some(String::from("2.0.0"))), "{seen:?}");
+        assert!(marker.exists(), "the update never ran the found CLI");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
