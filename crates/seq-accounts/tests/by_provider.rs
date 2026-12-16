@@ -780,10 +780,26 @@ fn a_legacy_and_an_explicit_named_provider_default_resolve_the_same_in_settings_
         (shown(&s, "codex"), s.default_for(&global, "codex").unwrap()),
         (cli.id.clone(), None)
     );
-    // Chosen since: OpenRouter's own default wins over the legacy row, in both.
+    // Setting a Codex default must preserve the legacy OpenRouter default rather than overwriting it.
+    s.set_default("global", "codex", &cli.id).unwrap();
+    assert_eq!(shown(&s, &group), r2.id);
+    assert_eq!(s.default_for(&global, &group).unwrap(), Some(r2.id.clone()));
+    assert_eq!(
+        s.default_for(&global, "codex").unwrap(),
+        Some(cli.id.clone())
+    );
+    // Re-insert a stale legacy row alongside an explicit one, then clear the explicit default: the legacy row must not reappear.
     s.set_default("global", &group, &r1.id).unwrap();
     assert_eq!(shown(&s, &group), r1.id);
     assert_eq!(s.default_for(&global, &group).unwrap(), Some(r1.id.clone()));
-    assert_eq!(s.default_for(&global, "codex").unwrap(), None);
+    rusqlite::Connection::open(d.join("data").join("accounts.db"))
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO account_defaults VALUES('global', 'codex', ?1)",
+            [&r2.id],
+        )
+        .unwrap();
+    assert!(s.clear_default("global", &group).unwrap());
+    assert_eq!(s.default_for(&global, &group).unwrap(), None);
     let _ = std::fs::remove_dir_all(&d);
 }

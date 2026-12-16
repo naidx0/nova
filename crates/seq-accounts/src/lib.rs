@@ -1132,6 +1132,7 @@ impl Accounts {
         account_id: &str,
     ) -> Result<AccountDefault> {
         valid_scope(scope)?;
+        self.normalize_legacy_defaults()?;
         let a = self.get(account_id)?;
         let group = a.group();
         if a.provider != provider && group != provider {
@@ -1154,6 +1155,7 @@ impl Accounts {
 
     pub fn clear_default(&self, scope: &str, provider: &str) -> Result<bool> {
         valid_scope(scope)?;
+        self.normalize_legacy_defaults()?;
         // A pilot scope also clears its pre-rename `captain:` twin, or the old row would come back as the default.
         let twin = legacy_twin(scope).unwrap_or_else(|| scope.to_string());
         Ok(self.db.execute(
@@ -1192,6 +1194,31 @@ impl Accounts {
             }
         }
         Ok(None)
+    }
+
+    /// Rewrite any legacy harness-keyed default row under its account's actual group before mutating
+    /// `account_defaults`. Keeps an existing explicit row if both exist, and drops the stale legacy row so setting
+    /// a harness default never overwrites it and clearing the explicit row never resurrects it.
+    fn normalize_legacy_defaults(&self) -> Result<()> {
+        let all = self.list()?;
+        for d in self.defaults()? {
+            let Some(acc) = all.iter().find(|a| a.id == d.account_id) else {
+                continue;
+            };
+            let group = acc.group();
+            if group == d.provider {
+                continue;
+            }
+            self.db.execute(
+                "INSERT OR IGNORE INTO account_defaults(scope, provider, account_id) VALUES(?1, ?2, ?3)",
+                params![d.scope, group, d.account_id],
+            )?;
+            self.db.execute(
+                "DELETE FROM account_defaults WHERE scope=?1 AND provider=?2 AND account_id=?3",
+                params![d.scope, d.provider, d.account_id],
+            )?;
+        }
+        Ok(())
     }
 
     /// Every default as (scope, row, account), the row being the one its account lists under ([`Account::group`]), so
