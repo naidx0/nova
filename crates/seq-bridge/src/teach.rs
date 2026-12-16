@@ -40,7 +40,8 @@ pub fn skill(p: &Value) -> R<Value> {
         return Err("Skill frontmatter must name the skill and describe when to use it".into());
     }
     let _guard = EXPORT.lock().map_err(e)?;
-    let home = Directory::open(&skills::home_dir().ok_or("No home folder")?)?;
+    let home_dir = skills::home_dir().ok_or("No home folder")?;
+    let home = Directory::open(&fs::canonicalize(&home_dir).map_err(e)?)?;
     let claude = home.child(".claude", false)?;
     let paused = claude.path().join("skills-off");
     match fs::symlink_metadata(&paused) {
@@ -76,7 +77,8 @@ pub fn append_rule(api: &Api, p: &Value) -> R<Value> {
     }
     let text = document(p)?;
     let _guard = EXPORT.lock().map_err(e)?;
-    let root = Directory::open(&super::files::folder(api, p)?)?;
+    let folder = super::files::folder(api, p)?;
+    let root = Directory::open(&fs::canonicalize(&folder).map_err(e)?)?;
     runfolder::check(root.path())?;
     let path = root.path().join(AGENTS);
     let existing = if root.file_metadata(AGENTS)?.is_some() {
