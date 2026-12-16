@@ -132,13 +132,13 @@ fn a_path_out_of_the_threads_folder_is_refused() {
             &f.root,
             ".sequence/notes.txt",
             0,
-            &[f.own.clone()]
+            std::slice::from_ref(&f.own)
         ))
         .1,
         SECRET
     );
     // A thread that runs inside one of Sequence's own folders (a worktree it keeps) still has its own files.
-    assert!(thread_file(&f.own, "notes.txt", 0, &[f.own.clone()]).is_ok());
+    assert!(thread_file(&f.own, "notes.txt", 0, std::slice::from_ref(&f.own)).is_ok());
     assert!(
         thread_file(&f.root, "shots", 0, &[]).is_err(),
         "a folder is no file"
