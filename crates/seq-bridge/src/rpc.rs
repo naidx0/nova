@@ -738,7 +738,7 @@ pub fn dispatch(
             let dir = match p["catalog"].as_str() {
                 Some(id) => {
                     if !seq_shell::catalog::CATALOG.iter().any(|c| c.id == id) {
-                        return Err(format!("\"{id}\" is not in the plugin catalog.").into());
+                        return Err(format!("\"{id}\" is not in the plugin catalog."));
                     }
                     id.to_string()
                 }

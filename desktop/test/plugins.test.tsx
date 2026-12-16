@@ -53,7 +53,7 @@ test("a plugin on for no agent says Disabled and names no agent", () => {
   assert.match(html, /data-on="false"[^>]*>Disabled</);
   assert.doesNotMatch(html, />Enabled</);
   assert.match(html, /role="switch"[^>]*aria-checked="false"/);
-  assert.doesNotMatch(html, /·/);
+  assert.doesNotMatch(html, /\u00b7/);
 });
 
 test("a plugin on for some agents says Enabled and names each one", () => {
@@ -144,7 +144,7 @@ test("each plugin offers Check, Inspect and Uninstall, and the inspector loads o
   const source = readFileSync(new URL("../src/plugins.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /^import[^;]*from "\.\/mcp_inspector"/m, "never a static import");
   assert.match(source, /import\("\.\/mcp_inspector"\)/);
-  assert.doesNotMatch(source, /·/);
+  assert.doesNotMatch(source, /\u00b7/);
   assert.doesNotMatch(source, /#[0-9a-f]{3,8}\b/i, "no raw colours");
 });
 
