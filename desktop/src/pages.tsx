@@ -1,6 +1,6 @@
 import { Admit, ConnectContext } from "./connect";
 import { createPortal } from "react-dom";
-import { useContext, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Hash,
@@ -1520,6 +1520,8 @@ export function ThroughAgent({ name, providers, loading, failed, current, pick, 
   );
 }
 
+const McpInspector = lazy(() => import("./mcp_inspector").then((m) => ({ default: m.McpInspector })));
+
 export function Connectors({
   tools,
   pilots,
@@ -1536,6 +1538,7 @@ export function Connectors({
   const [agent, pick] = useState("");
   const [signing, sign] = useState("");
   const [through, went] = useState<Through>();
+  const [inspecting, inspect] = useState<{ id: string; name: string }>();
   const credential = useRef<HTMLInputElement>(null);
   const known = row?.known;
   const via = ["gmail", "drive", "calendar", "slack"].includes(known?.id);
@@ -1701,6 +1704,9 @@ export function Connectors({
                   </button>
                 )
               )}
+              <button aria-label={"Inspect " + c.name} onClick={() => inspect({ id: c.id, name: c.name })}>
+                Inspect
+              </button>
               <button onClick={() => rpc("remove", { id: c.id }).then(refresh)}>
                 Remove
               </button>
@@ -1789,6 +1795,11 @@ export function Connectors({
             </button>
           </div>
         ))}
+      {inspecting && (
+        <Suspense fallback={null}>
+          <McpInspector connector={inspecting} close={() => inspect(undefined)} />
+        </Suspense>
+      )}
       {row && (
         <div
           className="mask"

@@ -1,0 +1,97 @@
+/* Builders Toolkit inspector (mcp_inspector.tsx): the tool list on the left, the chosen tool's schema, arguments and
+   last run on the right. Flat surfaces inside one floating dialog, tokens only, so light and dark follow theme.css. */
+.inspector {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+  width: min(880px, 94vw);
+  height: min(600px, 88vh);
+  max-height: none;
+  padding: 20px;
+  overflow: hidden;
+}
+.inspector .cols {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+.inspector .tools {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  overflow: auto;
+}
+.inspector .tools button {
+  justify-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--r-row);
+  font: 400 var(--f12) / 1.5 var(--mono);
+}
+.inspector .tool {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  overflow: auto;
+}
+.inspector .tool h3 {
+  font: 550 var(--f14) / 1.4 var(--mono);
+  color: var(--t1);
+}
+.inspector .label {
+  margin-top: 8px;
+  font-size: var(--f11);
+  color: var(--t3);
+}
+.inspector pre,
+.inspector textarea {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-ctl);
+  font: 400 var(--f12) / 1.5 var(--mono);
+  color: var(--t1);
+}
+.inspector pre {
+  max-height: 220px;
+  overflow: auto;
+  background: var(--s1);
+}
+.inspector textarea {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  border: 1px solid var(--line2);
+  background: var(--bg);
+}
+.inspector .meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--t3);
+  font-size: var(--f12);
+  font-variant-numeric: tabular-nums;
+}
+.inspector .state {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 12px;
+}
+.inspector p.state {
+  display: flex;
+  gap: 8px;
+}
+.inspector [role="alert"] {
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  box-shadow: none;
+  background: var(--badw);
+  color: var(--del-text);
+  overflow-wrap: anywhere;
+}
