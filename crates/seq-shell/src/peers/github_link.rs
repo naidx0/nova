@@ -899,7 +899,7 @@ pub(crate) const ACCOUNT_START: &str = "account_start";
 /// Whether this computer's launch started it linking by the account and the person has not read that notice yet. One
 /// kept that does not read is set aside and the notice is said once more, until the person reads it.
 /// Where a computer keeps the Nova Connect host its linked computers' lines name ([`connect_found`]).
-const CONNECT_FOUND: &str = "account_connect_found";
+pub(crate) const CONNECT_FOUND: &str = "account_connect_found";
 
 /// The host of the Nova Connect another of the person's linked computers uses, as the account's list last said: what
 /// `account_url` offers while this computer has none set. Only ever offered: the person says yes, and the app checks

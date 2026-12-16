@@ -924,17 +924,19 @@ impl Api {
     /// of the Nova Connect another of the person's linked computers uses (GitHub Link,
     /// [`crate::peers::github_link::connect_found`]), for the app to offer: never saved here without the person's yes.
     pub fn account_url(&self) -> R<serde_json::Value> {
-        let saved = self.store.lock().unwrap().kv(URL_KEY).ok().flatten();
+        let saved = self.store.lock().unwrap().kv(URL_KEY);
         let env = std::env::var("SEQUENCE_ID_URL")
             .ok()
             .filter(|u| !u.is_empty());
-        let (url, from) = match (env, saved.filter(|u| !u.is_empty())) {
+        let setting = saved.as_ref().ok().cloned().flatten();
+        let (url, from) = match (env, setting.filter(|u| !u.is_empty())) {
             (Some(u), _) => (Some(u), "env"),
             (None, Some(u)) => (Some(u), "setting"),
             (None, None) => (None, "none"),
         };
+        // Only when the store said there is none: one it could not read may hold a server the offer would replace.
         let found = (self.account_peers())
-            .filter(|_| url.is_none())
+            .filter(|_| url.is_none() && saved.is_ok())
             .and_then(|p| {
                 p.with_quiet(|m| Ok(crate::peers::github_link::connect_found(m)))
                     .ok()
@@ -1320,6 +1322,69 @@ pub(crate) mod tests {
         ] {
             assert_eq!(public_host(url), None, "{url}");
         }
+    }
+
+    /// With no server set, `account_url` names the Nova Connect a linked computer uses, as the GitHub Link round left it
+    /// in this computer's peer store; with one saved here it names none, so a saved server is never second-guessed.
+    #[test]
+    fn with_no_server_set_account_url_names_the_connect_a_linked_computer_uses() {
+        if std::env::var_os("SEQUENCE_ID_URL").is_some() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (hub, _) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
+        let store = Arc::new(Mutex::new(
+            Store::open(dir.path().join("store.db")).unwrap(),
+        ));
+        let api = Api {
+            store: store.clone(),
+            trace_db_path: None,
+            hub: hub.clone(),
+            socket: dir.path().join("approvals.sock"),
+            runs: Arc::default(),
+            events: Arc::new(NoEvents),
+            live: Default::default(),
+        };
+        let none = serde_json::json!({"url": null, "from": "none"});
+        assert_eq!(
+            api.account_url().unwrap(),
+            none,
+            "no peers running: nothing found"
+        );
+        let live = crate::live::Live::new_in(
+            store,
+            hub,
+            Arc::default(),
+            dir.path().join("approvals.sock"),
+            dir.path().join("seqd-not-built.exe"),
+            Arc::new(NoEvents),
+            dir.path().join("data"),
+            dir.path().join("home"),
+            Box::new(Vec::new),
+        );
+        let net = crate::peers::net::MemNetwork::new();
+        let mut m = crate::peers::github_link::fake::machine(&net, "Laptop");
+        (m.save(
+            crate::peers::github_link::CONNECT_FOUND,
+            &Some("nova-connect.home.workers.dev"),
+        ))
+        .unwrap();
+        assert!(live
+            .peers
+            .set(Arc::new(crate::peers::commands::PeersApp::on(m)))
+            .is_ok());
+        assert!(api.live.set(live).is_ok());
+        assert_eq!(
+            api.account_url().unwrap(),
+            serde_json::json!({"url": null, "from": "none", "found": "nova-connect.home.workers.dev"})
+        );
+        set_url(&api.store.lock().unwrap(), "https://id.example.com").unwrap();
+        assert_eq!(
+            api.account_url().unwrap(),
+            serde_json::json!({"url": "https://id.example.com", "from": "setting"}),
+            "a saved server: nothing offered over it"
+        );
     }
 
     #[derive(Clone, Default)]
