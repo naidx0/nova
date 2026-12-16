@@ -2028,6 +2028,16 @@ article .fileRef:hover > code {
   background: var(--s1);
   box-shadow: 0 0 0 1px var(--line);
 }
+/* A picture a step of another computer's thread read, while that computer is off: its place says so. */
+.steps .stepMissing {
+  align-self: flex-start;
+  margin: 4px 0 8px 24px;
+  padding: 6px 10px;
+  border-radius: var(--r-ctl);
+  background: var(--s1);
+  color: var(--t2);
+  font-size: var(--f12);
+}
 /* A long turn's steps: only the lines in view are drawn, each at its place in a list of the full height. */
 .longList {
   position: relative;

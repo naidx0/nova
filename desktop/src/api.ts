@@ -121,6 +121,8 @@ export type TurnArtifact = {
   path: string;
   kind: string;
   language?: string;
+  /** The thread to ask for its content with: set only when another computer runs the thread. */
+  thread?: string;
 };
 export type Panel = {
   tool: string;
@@ -131,6 +133,8 @@ export type Panel = {
   markdown?: string;
   // An artifact's own content, for Copy and Open in browser; `html` is the page the pane draws from it.
   source?: string;
+  // The thread of another computer the artifact came from: its pictures come from there.
+  thread?: string;
 };
 export const initial = {
   theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
@@ -710,6 +714,9 @@ export interface DesktopRpc {
       members: ChatMember[];
       artifacts: Artifact[];
       pilot: string | null;
+      /** Null for a thread this computer runs; else whether the computer that runs it is linked now. Such a thread's
+       * `artifacts` are that computer's, with `turn_id` the prompt's id here. */
+      host?: { thread: string; online: boolean } | null;
     },
   ];
   device_question_answer: [
@@ -813,7 +820,9 @@ export interface DesktopRpc {
   branches: [ProjectScope, string[]];
   files: [ProjectScope, string[]];
   changes: [ProjectScope, Change[]];
-  read: [ProjectScope & { name: string }, { before: string; after: string }];
+  // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
+  read: [ProjectScope & { name: string }, { before: string | null; after: string }];
+  thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
   turnChanges: [{ thread: string }, TurnChanges[]];
   search: [ProjectScope & { query: string; commands?: string[] }, SearchResult];
   memory: [NoArgs, MemorySnapshot];
@@ -826,7 +835,7 @@ export interface DesktopRpc {
   audit: [{ limit?: number }, AuditRow[]];
   skills: [{ project?: string }, Skill[]];
   artifacts: [{ thread?: string; before?: number }, Artifact[]];
-  artifact: [{ id: number }, string | null];
+  artifact: [{ id: number; thread?: string }, string | null];
   plugins: [NoArgs, Plugin[]];
   review: [{ path: string }, Data];
   install: [{ path: string; secrets?: Data[] }, Connector];

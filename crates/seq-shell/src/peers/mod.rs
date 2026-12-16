@@ -27,6 +27,7 @@ pub mod session;
 pub mod store;
 pub mod sync;
 mod teams;
+pub mod thread_files;
 pub mod vault;
 pub mod views;
 pub mod watch;

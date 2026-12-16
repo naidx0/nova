@@ -79,7 +79,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/detect.rs` | finds agent CLIs on PATH |
 | `crates/core/src/diffstat.rs` | what a ticket's branch changed: `git diff --numstat <base>...<branch>`, read-only, 5 s limit, "Branch not found" as an answer |
 | `crates/core/src/docs.rs` | the docs index of Home's Docs tab: the newest version of each artifact published in the person's chats and what sits on their project canvases |
-| `crates/core/src/envapi.rs` | what one of the person's computers tells the others (the `env` channel's commands): its name and system, its threads, its projects, bounded folder listings and file reads under the roots it shares, never its own data folder or a secret |
+| `crates/core/src/envapi.rs` | what one of the person's computers tells the others (the `env` channel's commands): its name and system, its threads, its projects, bounded folder listings and file reads under the roots it shares, never its own data folder or a secret; `thread.rs`: a thread's own pictures, pages, text and artifacts in pages, only inside its folder, for the computer showing it |
 | `crates/core/src/event.rs` | the event protocol: one AgentEvent per CLI line, with adapters for Claude and Codex JSON |
 | `crates/core/src/factory.rs` | the factory board view over tickets: columns, time in stage, what needs the person |
 | `crates/core/src/factorystore.rs` | the factory.json setting: which database holds the factory's tickets, checked read-only before it is saved |
@@ -205,7 +205,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-bridge/src/boot.rs` | Profile selection, single instance, store startup and shell services |
 | `crates/seq-bridge/src/connect.rs` | Headless enrollment and the Connect RPCs for sign-in, admissions, fleet, previews and handoff |
 | `crates/seq-bridge/src/engine.rs` | Allowlist of named engine operations and the arguments each takes over IPC |
-| `crates/seq-bridge/src/files.rs` | Scoped project reads, working tree comparison and command execution |
+| `crates/seq-bridge/src/files.rs` | Scoped project reads, working tree comparison and command execution; a thread another computer runs reads its files from there |
 | `crates/seq-bridge/src/preview.rs` | The Browser build preview: the project's dev server run and stopped for the person, and the fail-closed link an agent inspects the preview through |
 | `crates/seq-bridge/src/room_tests.rs` | Live coding sessions, isolated room invitations, admission, message delivery and restart without accounts |
 | `crates/seq-bridge/src/rpc.rs` | Desktop commands translated to the shell API |
@@ -387,7 +387,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the headless engine, linking by device code and a typed yes, or by the GitHub account (`--github`) |
 | `crates/seq-shell/src/oauth.rs` | oauth_start, oauth_finish (sends oauth://done) and oauth_cancel for Settings > Providers |
 | `crates/seq-shell/src/parallax.rs` | Parallax and Witness shell API, isolated command captures, output normalization and regression replay |
-| `crates/seq-shell/src/peers/` | Live coding thread snapshots and signed controls in `session.rs`, Connect previews and handoff in `connect.rs`, peer chats: store, vault glue, the network behind a trait, the commands and the pump that turns their events into the Api's events, and durable checked jobs in `jobs.rs` (exercised by seq-shell/examples/connect_v2_e2e.rs) |
+| `crates/seq-shell/src/peers/` | Live coding thread snapshots and signed controls in `session.rs`, Connect previews and handoff in `connect.rs`, a thread from another computer's files and artifacts read from there in `thread_files.rs`, peer chats: store, vault glue, the network behind a trait, the commands and the pump that turns their events into the Api's events, and durable checked jobs in `jobs.rs` (exercised by seq-shell/examples/connect_v2_e2e.rs) |
 | `crates/seq-shell/src/pilot_morning_tests.rs` | the "Takes initiative" card's Api tests: no run means `None`, the newest self-started run wins, a person's run does not count, results cap and map, unknown slug is `None` |
 | `crates/seq-shell/src/pr_watch.rs` | watching a thread's pull request until green or merged: one note per verdict change, fix turns for a red check or a conflict (three at most) |
 | `crates/seq-shell/src/provider_env.rs` | a provider's own environment variables (Settings, Providers): names and plain values on the device's store, a secret's value in the OS credential store only, added to each session it starts |
