@@ -122,6 +122,8 @@ import {
   chipLabel,
   liveVerb,
   Working,
+  PilotLive,
+  pilotVerb,
   workLog,
   duration,
   loadMarkdown,
@@ -308,6 +310,22 @@ export function rowState(t: { status: string; last_at_ms?: number }, needs: bool
 }
 // A turn waiting on its side threads is still running: Stop shows and Control counts it with the working ones.
 export const inTurn = (status?: string) => status === "Working" || status === "Waiting";
+// The open thread is in a turn by its row in the list, its live reply, a send still in flight, or its own detail's
+// running turn: a Pilot's DM has no row in the list, and its call returns once the run starts.
+export function threadRunning(thread: string | undefined, o: { status?: string; streaming?: boolean; asked?: boolean; detail?: Data }) {
+  const started = !!thread && o.detail?.thread_id === thread && o.detail.turn_started_at_ms != null;
+  return inTurn(o.status) || !!o.streaming || !!o.asked || started;
+}
+// A send that failed gives its words back to its own thread: the open composer, or that thread's draft for when the
+// person comes back. Words typed since are never overwritten.
+export function giveBack(said: string, id: string, open: string | undefined, drafts: Map<string, string>,
+  type: (next: (now: string) => string) => void) {
+  if (open === id) type((now) => now || said);
+  else if (!drafts.get(id)) drafts.set(id, said);
+}
+// How long a DM send stays in flight after its call returns while the run is not yet seen: a run this computer never
+// hears about must not leave Stop up for good.
+const LAUNCH_GRACE_MS = 15_000;
 // Where a model pick lands: an open thread keeps it for itself, New thread also makes it the app's default, and any
 // other composer (a task from a channel) uses it for its next send only.
 export const pickScope = (thread?: string, task?: boolean, newThread?: boolean) =>
@@ -967,10 +985,11 @@ export function SideComposer({ title, running, send }: {
     </form>
   );
 }
-function Transcript({
+export function Transcript({
   messages,
   live,
   working,
+  sent,
   changes,
   turns = [],
   conversation,
@@ -990,6 +1009,8 @@ function Transcript({
   messages: Data[];
   live: string;
   working: boolean;
+  // When a message to this DM or channel was sent, while its run is still in flight.
+  sent?: number;
   changes: Change[];
   turns?: { id: number; files: Change[] }[];
   conversation?: { pilot?: Data; members: Data[]; pilots: Data[]; speaker?: string };
@@ -1029,6 +1050,11 @@ function Transcript({
   }));
   // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
   const writing = !!parts.at(-1)?.reply.length;
+  // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
+  const last = groups.at(-1);
+  const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
+  const now = ours ? last ?? [] : [];
+  const verb = pilotVerb(now, !!live);
   return (
     <div
       className="scroll transcript"
@@ -1113,7 +1139,14 @@ function Transcript({
         {!groups.length && live && (
           <Message {...byline(conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working} />
         )}
-        {working && (writing || conversation || !groups.length) && (
+        {working && conversation?.pilot ? (
+          <PilotLive
+            turn={now}
+            writing={!!live}
+            since={now[0]?.created_at ?? sent}
+            face={<Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
+          />
+        ) : working && (writing || conversation || !groups.length) && (
           <Working since={groups.at(-1)?.[0]?.created_at} verb={conversation ? "Working" : liveVerb(groups.at(-1) ?? [])} />
         )}
         {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
@@ -1125,6 +1158,8 @@ function Transcript({
     </div>
   );
 }
+// A stored message's time and the moment it was sent are read from two clocks of one computer.
+const SENT_SLACK_MS = 2000;
 function Thumbnail({ file }: { file: File }) {
   const img = useRef<HTMLImageElement>(null);
   useEffect(() => {
@@ -1294,6 +1329,17 @@ function App() {
   const [streams, stream] = useState<Record<string, Stream>>({}),
     [busy, working] = useState(false),
     [stopping, setStopping] = useState<string>();
+  // A message to a Pilot's DM or a channel is in flight from its send, by when it was sent, until its run shows in the
+  // thread's detail, ends, fails or is stopped: the call returns as soon as the run starts, before any of that is read.
+  const [asking, ask] = useState<Record<string, number>>({});
+  const settle = (id: string, at?: number) =>
+    ask((a) => {
+      if (!(id in a) || (at !== undefined && a[id] !== at)) return a;
+      const { [id]: _, ...rest } = a;
+      return rest;
+    });
+  // The thread open now, for a send that finishes after the person has moved on.
+  const opened = useRef<string>(undefined);
   const refresh = useCallback(() => bump(++revision.current), []);
   const input = useRef<HTMLTextAreaElement>(null);
   const archived = useQuery<Pick<Thread, "id" | "title">[]>(
@@ -1430,7 +1476,18 @@ function App() {
   const questions = home.pending.filter(
     (q) => String(q.item.thread_id) === thread,
   );
-  const running = inTurn(current?.status) || !!streams[thread || ""];
+  opened.current = thread;
+  const running = threadRunning(thread, {
+    status: current?.status,
+    streaming: !!streams[thread || ""],
+    asked: !!asking[thread || ""],
+    detail: detail.data?.detail,
+  });
+  // Once the detail shows the run, it carries the thread from there.
+  const launched = !!thread && detail.data?.detail.thread_id === thread && detail.data.detail.turn_started_at_ms != null;
+  useEffect(() => {
+    if (launched) settle(thread!);
+  }, [launched, thread]);
   useEffect(() => {
     if (!running) setStopping(undefined);
   }, [running]);
@@ -1440,6 +1497,7 @@ function App() {
     const id = thread!;
     setStopping(id);
     call("stop", { thread: id })
+      .then(() => settle(id))
       .then(() =>
         stream((last) =>
           last[id] ? { ...last, [id]: { ...last[id], finished: revision.current + 1 } } : last,
@@ -1554,6 +1612,8 @@ function App() {
     model: model?.id,
     pilot,
     channel,
+    // The Pilot in front is in a turn: its details say so before the activity read catches up.
+    live: !!pilot && running,
     activity: activity.data,
     edit: roomDialog ? "" : edit,
     rosterTarget,
@@ -1668,8 +1728,10 @@ function App() {
         pending.text += event.delta;
       } else {
         if (topic === "thread://event" && event?.type === "done") settings((n) => n + 1);
-        if (id && endsStream(event))
+        if (id && endsStream(event)) {
           (batch[id] ??= { text: "" }).finished = revision.current + 1;
+          settle(String(id));
+        }
         update();
       }
       if (!frame)
@@ -1883,16 +1945,29 @@ function App() {
         return;
       }
       if (!task && (channel || detail.data?.pilot)) {
-        await call(channel ? "post" : "message", {
-          thread,
-          // A Pilot's DM works in its own folder (pilotPlaceholder), never in whichever project was picked last.
-          project: channel ? scope.project : undefined,
-          text: prompt,
-          pilot: detail.data?.pilot,
-        });
-        updatePictures(() => []);
+        const id = thread!;
+        const said = text;
+        // Sent: the box clears and the thread shows its run at once; the words come back if the send fails.
         type("");
-        refresh();
+        updatePictures(() => []);
+        const at = Date.now();
+        ask((a) => ({ ...a, [id]: at }));
+        try {
+          await call(channel ? "post" : "message", {
+            thread,
+            // A Pilot's DM works in its own folder (pilotPlaceholder), never in whichever project was picked last.
+            project: channel ? scope.project : undefined,
+            text: prompt,
+            pilot: detail.data?.pilot,
+          });
+        } catch (err) {
+          settle(id, at);
+          giveBack(said, id, opened.current, drafts, type);
+          throw err;
+        } finally {
+          refresh();
+        }
+        window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
       }
       const tid = await call<string>("send", {
@@ -2716,6 +2791,7 @@ function App() {
                     } : undefined}
                     live={streams[thread!]?.text || ""}
                     working={running && !questions.length}
+                    sent={asking[thread!]}
                     changes={coding ? changes.data || [] : []}
                     turns={coding ? edits.data : undefined}
                     artifacts={detail.data?.artifacts || []}

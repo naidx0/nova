@@ -1552,7 +1552,10 @@ test("a turn waiting on its side threads keeps Stop on the composer", () => {
   assert.ok(app.inTurn("Working"));
   assert.ok(!app.inTurn("Done"));
   assert.ok(!app.inTurn(undefined));
-  assert.match(source, /const running = inTurn\(current\?\.status\)/);
+  // The composer's running state now goes through threadRunning (a Pilot's DM has no row in the list); it still reads
+  // the thread's row status through inTurn, so a turn waiting on side threads keeps Stop.
+  assert.ok(app.threadRunning("7", { status: "Waiting" }));
+  assert.match(source, /const running = threadRunning\(thread, \{\s*status: current\?\.status,/);
 });
 
 test("a chosen computer offers only its own providers in the model picker", () => {

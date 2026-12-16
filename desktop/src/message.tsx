@@ -823,8 +823,59 @@ export function liveGlyph(verb: string) {
   if (verb === "Waiting") return <Ping />;
   return <Ring />;
 }
-// The line under a live turn: what it is doing, shimmering, and how long the turn has run, a tick a second.
-export function Working({ since, verb }: { since?: number; verb: string }) {
+// What a Pilot does now in its DM, from the newest row of its turn: thinking, the step it is on and what that step
+// works on, or writing its reply. A tool no verb names is running. Words streaming in are writing, whatever row the
+// store has last.
+export function pilotVerb(turn: Data[], writing = false) {
+  if (writing) return "Writing…";
+  const rows = mergeSteps(turn);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.role === "user") break;
+    if (row.kind === "text") return "Writing…";
+    if (row.kind === "thinking") return "Thinking…";
+    if (row.kind === "error") return "Working…";
+    if (row.kind === "step") {
+      const step = rowStep(row);
+      if (step.kind === "think") return "Thinking…";
+      const now = step.now === step.verb ? "Running " + step.verb : step.now;
+      return [now, step.what].filter(Boolean).join(" ") + "…";
+    }
+  }
+  return "Thinking…";
+}
+// A Pilot's DM while its turn is in flight, from the moment it is sent: the Pilot's mark moves, what it does now
+// shimmers beside the clock, and the last few steps it took this turn show under it as they land.
+export function PilotLive({ face, turn, since, writing = false }: {
+  face: React.ReactNode;
+  turn: Data[];
+  since?: number;
+  // Words of the reply are streaming in now.
+  writing?: boolean;
+}) {
+  const newest = mergeSteps(turn).findLast((r) => r.role !== "user");
+  const steps = group(stepRows(turn).map(toStep)).filter((s) => s.kind !== "think");
+  // A tool step happening now is the shimmering line, so it leaves the list of done ones. A thought is not in that
+  // list, and once words stream in the newest step is done.
+  const onStep = !writing && newest?.kind === "step" && rowStep(newest).kind !== "think";
+  const done = onStep ? steps.slice(0, -1) : steps;
+  const from = Math.max(0, done.length - 3);
+  return (
+    <div className="pilotLive">
+      <Working since={since} verb={pilotVerb(turn, writing)} face={face} />
+      {!!done.length && (
+        <div className="steps" aria-live="polite">
+          <div className="stepList">
+            {done.slice(from).map((s, i) => <Row key={from + i} step={s} />)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+// The line under a live turn: what it is doing, shimmering, and how long the turn has run, a tick a second. A Pilot's
+// DM shows the Pilot's own moving mark in place of the glyph.
+export function Working({ since, verb, face }: { since?: number; verb: string; face?: React.ReactNode }) {
   const [opened] = useState(Date.now);
   const start = since ?? opened;
   const [now, tick] = useState(Date.now);
@@ -841,7 +892,7 @@ export function Working({ since, verb }: { since?: number; verb: string }) {
   }, [start]);
   return (
     <div className="working">
-      {liveGlyph(verb)}
+      {face ?? liveGlyph(verb)}
       <Shimmer key={verb} text={verb} />
       <span className="elapsed num">{duration(Math.max(0, Math.floor((now - start) / 1000)))}</span>
     </div>

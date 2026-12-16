@@ -933,6 +933,8 @@ type PageProps = {
   channel?: Data;
   compact?: boolean;
   visible?: boolean;
+  // The Pilot in front is in a turn now.
+  live?: boolean;
   activity?: Data;
   edit: string;
   rosterTarget?: string;
@@ -3464,16 +3466,7 @@ export function Station(props: PageProps) {
   const prs = useQuery(page === "PRs" ? "prs" : "", {}, rev);
   const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
   const outputs: Data[] = activity?.outputs[pilot?.id] || [];
-  const stats = activity?.usage[pilot?.id] || { tokens: 0, runs: 0 };
   const status = activity?.status.find((r: Data) => r.id === pilot?.id);
-  const activeThreads: Data[] = (activity?.threads || [])
-    .filter(([id]: [string, Data]) => id === pilot?.id)
-    .map(([, t]: [string, Data]) => ({ ...t, thread_id: t.id }));
-  if (
-    status?.thread_id &&
-    !activeThreads.some((t) => t.thread_id === status.thread_id)
-  )
-    activeThreads.unshift(status);
   function active(r: Data) {
     return (
       <button
@@ -3700,13 +3693,13 @@ export function Station(props: PageProps) {
             {compact && !channel && props.pilot && (
               <>
                 <div className="profile" {...menuOn({ pilot: pilot.id })}>
-                  <Bot id={pilot.id} size={40} />
+                  <Bot id={pilot.id} size={40} state={props.live ? "working" : undefined} />
                   <div className="min-w-0 flex-1">
                     <h1 className="break-words">{pilot.name}</h1>
                     <p className="pilotSummary">{pilot.role}</p>
                   </div>
+                  {/* These details sit beside the Pilot's own DM, so there is no Message to go to. */}
                   <div className="actions">
-                    <MessageButton />
                     <button className="pill" onClick={() => act("Edit Pilot", { pilot: pilot.id })}>
                       Edit
                     </button>
@@ -3714,17 +3707,13 @@ export function Station(props: PageProps) {
                   {moreFor({ pilot: pilot.id }, pilot.name)}
                 </div>
                 <div className="metrics" style={{ gridTemplateColumns: "auto minmax(0,1fr)" }}>
-                  <PilotState state={status?.state} />
+                  <PilotState state={props.live && status?.state !== "waiting" ? "working" : status?.state} />
                   <PilotSettings
                     key={pilot.id}
                     pilot={pilot}
                     providers={props.providers}
                     refresh={refresh}
                   />
-                  <span>
-                    This week <b>{stats.runs === 1 ? "1 run" : stats.runs + " runs"}</b>
-                  </span>
-                  <span>{!!stats.last && <>Last active <Stamp at={stats.last} /></>}</span>
                 </div>
                 {!(pilot as Data).device && <PilotFolder key={pilot.id} pilot={pilot} rev={rev} refresh={refresh} />}
                 {(pilot as Data).permission && (
@@ -3732,12 +3721,6 @@ export function Station(props: PageProps) {
                     Pilot access /{" "}
                     {accessOptions.find(o => o.value === (pilot as Data).permission)?.label || (pilot as Data).permission}
                   </p>
-                )}
-                <h3>Active threads ({activeThreads.length})</h3>
-                {activeThreads.length ? (
-                  activeThreads.map(active)
-                ) : (
-                  <p>Nothing running right now.</p>
                 )}
                 <h3>Recent outputs ({outputs.length})</h3>
                 {outputs.length ? outputs.map(active) : <p>No outputs yet.</p>}
