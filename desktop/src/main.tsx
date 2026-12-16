@@ -2791,7 +2791,7 @@ function App() {
                   </div>
                 )}
                 {unoffered && (
-                  <section className="limitHold" role="alert">
+                  <section className="limitHold" role="status">
                     <span className="limitHoldText">{unoffered}</span>
                   </section>
                 )}
