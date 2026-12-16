@@ -1,11 +1,12 @@
 // Nova Connect on Cloudflare: the account registry (seq-idd) and the relay (seq-relay) in one Worker.
 //
 //   GET  /         a page with one button, Open in Nova, that hands the app sequence://connect/<host> (src/landing.js)
+//   GET  /add      where an Add a device link opens: its script hands the app sequence://connect/<host>#<invite>
 //   GET  /health   {"ok":true,"service":"nova-connect"}
 //   /v1/...        the registry's HTTP calls, backed by D1 (src/idd.js)
 //   WebSocket      any upgrade, on any path, joins the relay: one Durable Object holds every room (src/relay.js)
 import { handle } from "./idd.js";
-import { landing } from "./landing.js";
+import { addDevice, landing } from "./landing.js";
 
 export { RelayRoom } from "./relay.js";
 
@@ -17,6 +18,7 @@ export default {
     const url = new URL(req.url);
     const { pathname } = url;
     if (pathname === "/" && req.method === "GET") return landing(url);
+    if (pathname === "/add" && req.method === "GET") return addDevice(url);
     if (pathname === "/health" && req.method === "GET") {
       return Response.json({ ok: true, service: "nova-connect" });
     }
