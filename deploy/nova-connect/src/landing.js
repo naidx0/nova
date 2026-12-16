@@ -33,7 +33,7 @@ export function landing(url) {
 <script>
   document.getElementById("copy").onclick = async (e) => {
     try {
-      await navigator.clipboard.writeText("https://" + document.getElementById("host").textContent);
+      await navigator.clipboard.writeText(location.origin);
       e.target.textContent = "Copied";
     } catch {}
   };

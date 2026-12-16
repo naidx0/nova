@@ -62,8 +62,13 @@ test("a connect link's host is used only once its /health answers as the Worker,
   await assert.rejects(checkConnect("connect.example.test", answer(200, { service: SERVICE })), /is not a/);
   await assert.rejects(checkConnect("connect.example.test", answer(404, { ok: true, service: SERVICE })), /is not a/);
   await assert.rejects(checkConnect("connect.example.test", async () => { throw new Error("offline"); }), /could not reach connect\.example\.test/);
+  // It answered, so it was reached: a page that is not JSON is some other site, never a network failure.
+  const page = async () => new Response("<!doctype html><title>Parked</title>", { status: 200 });
+  await assert.rejects(checkConnect("connect.example.test", page), (e: Error) =>
+    /^connect\.example\.test is not a/.test(e.message) && !/could not reach/.test(e.message));
   const before = asked.length;
-  for (const bad of ["user@connect.example.test", "connect.example.test/x", "connect.example.test#t", ""])
-    await assert.rejects(checkConnect(bad, healthy), /not a .* address/);
+  // Only a string is a host: undefined, null or a number never becomes "https://undefined/health".
+  for (const bad of ["user@connect.example.test", "connect.example.test/x", "connect.example.test#t", "", undefined, null, 8787, ["a.test"]])
+    await assert.rejects(checkConnect(bad, healthy), /not a .* address/, String(bad));
   assert.equal(asked.length, before, "a host that is not one is never fetched");
 });

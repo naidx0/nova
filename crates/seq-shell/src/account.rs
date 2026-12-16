@@ -195,20 +195,45 @@ fn base(store: &Store) -> R<String> {
     Ok(u.trim_end_matches('/').to_string())
 }
 
-/// Settings' registry URL changed (or cleared): a session read from the old registry grants nothing more.
-pub fn switch_registry(store: &Store, url: &str, peers: Option<&Peers>) -> R<()> {
+/// Settings' registry URL changed (or cleared): the old registry's session token goes first ([`leave_registry`]), so
+/// the next server is never sent it, and a session read from the old one grants nothing more.
+pub fn switch_registry(
+    store: &Store,
+    secrets: &dyn seq_vault::Store,
+    url: &str,
+    peers: Option<&Peers>,
+) -> R<()> {
+    leave_registry(store, secrets, url)?;
     set_url(store, url)?;
     invalidate(peers);
     Ok(())
 }
 
-/// Set (or, empty, clear) the registry URL; checked by the connectors' https-except-loopback rule.
-pub fn set_url(store: &Store, url: &str) -> R<()> {
+/// Before another address (or none) replaces the saved one, its session token is deleted. A store that will not delete
+/// it keeps the old address; with no credential store here there is no token to delete.
+fn leave_registry(store: &Store, secrets: &dyn seq_vault::Store, url: &str) -> R<()> {
+    let u = checked(url)?;
+    let was = store.kv(URL_KEY).map_err(e)?.unwrap_or_default();
+    if was.trim_end_matches('/') == u.trim_end_matches('/') {
+        return Ok(());
+    }
+    match secrets.delete(&seq_vault::name(SESSION_LABEL).map_err(e)?) {
+        Ok(()) | Err(seq_vault::VaultError::NoStore(_)) => Ok(()),
+        Err(why) => Err(format!("the old session could not be removed: {why}")),
+    }
+}
+
+fn checked(url: &str) -> R<&str> {
     let u = url.trim();
     if !u.is_empty() {
         seq_http_bridge::url_allowed(u)?;
     }
-    store.set_kv(URL_KEY, u).map_err(e)
+    Ok(u)
+}
+
+/// Set (or, empty, clear) the registry URL; checked by the connectors' https-except-loopback rule.
+pub fn set_url(store: &Store, url: &str) -> R<()> {
+    store.set_kv(URL_KEY, checked(url)?).map_err(e)
 }
 
 fn token(secrets: &dyn seq_vault::Store) -> Result<Option<String>, String> {
@@ -876,8 +901,13 @@ impl Api {
 
     /// Settings field for the registry URL ("" clears it).
     pub fn account_set_url(&self, url: &str) -> R<()> {
+        // A keychain may ask the person before it deletes, so the old session goes before the chat writer is held;
+        // switch_registry's own check then finds nothing left to delete.
+        let secrets = seq_vault::default_store();
+        self.registry_read(|store| leave_registry(store, &*secrets, url))?;
         switch_registry(
             &self.store.lock().unwrap(),
+            &*secrets,
             url,
             self.account_peers().as_ref(),
         )
@@ -1861,7 +1891,8 @@ mod tests {
                         signout(&store, &x.sec2, &TcpId(x.port), &NoEvents, Some(&x.peers2))
                             .unwrap()
                     }
-                    _ => switch_registry(&store, "https://other.example", Some(&x.peers2)).unwrap(),
+                    _ => switch_registry(&store, &x.sec2, "https://other.example", Some(&x.peers2))
+                        .unwrap(),
                 }
                 assert!(
                     !connects(&x.peers2, x.k1),
@@ -2119,7 +2150,7 @@ mod tests {
         let x = admitted_pair();
         let store = Store::open(&x.db).unwrap();
         assert!(watching(&x.peers2) && connects(&x.peers2, x.k1));
-        switch_registry(&store, " ", Some(&x.peers2)).unwrap();
+        switch_registry(&store, &x.sec2, " ", Some(&x.peers2)).unwrap();
         assert_eq!(id_url(&store), None);
         assert!(!connects(&x.peers2, x.k1), "a cleared server admits nobody");
         assert!(tick(&store, &x.sec2, &x.kv2, &Unasked, &x.peers2).is_none());
@@ -2175,6 +2206,67 @@ mod tests {
         assert!(has_session(&secrets));
         drop_token(&secrets);
         assert!(!has_session(&secrets));
+    }
+
+    /// A session token belongs to the account server that issued it: another address, or none, deletes it before the
+    /// address is saved, so no read ever sends it to the new server. The same address saved again keeps it, and a store
+    /// that will not delete it keeps the old address too.
+    #[test]
+    fn another_account_server_never_gets_the_old_ones_session_token() {
+        struct Refuses(seq_vault::MemStore, fn() -> seq_vault::VaultError);
+        impl seq_vault::Store for Refuses {
+            fn get(&self, n: &seq_vault::Name) -> Result<Option<Vec<u8>>, seq_vault::VaultError> {
+                self.0.get(n)
+            }
+            fn put(&self, n: &seq_vault::Name, v: &[u8]) -> Result<(), seq_vault::VaultError> {
+                self.0.put(n, v)
+            }
+            fn delete(&self, _: &seq_vault::Name) -> Result<(), seq_vault::VaultError> {
+                Err((self.1)())
+            }
+        }
+        let store = Store::memory_db().unwrap();
+        let setting = || store.kv(URL_KEY).unwrap().unwrap_or_default();
+        let secrets = seq_vault::MemStore::default();
+        let token = "ab".repeat(32);
+        switch_registry(&store, &secrets, "https://id.one.example", None).unwrap();
+        save_token(&secrets, &token).unwrap();
+        switch_registry(&store, &secrets, " https://id.one.example/ ", None).unwrap();
+        assert!(has_session(&secrets), "the same server keeps its session");
+        switch_registry(&store, &secrets, "http://id.two.example", None).unwrap_err();
+        assert!(has_session(&secrets), "a refused address changes nothing");
+        switch_registry(&store, &secrets, "https://id.two.example", None).unwrap();
+        assert_eq!(setting(), "https://id.two.example");
+        assert!(
+            !has_session(&secrets),
+            "the old server's token is still here for the new one"
+        );
+        // So the next read has nothing to send: it never asks the new server anything.
+        let keys = crate::peers::testing::MemVault::default();
+        assert!(
+            !status(&store, &secrets, &keys, &Unasked, None)
+                .unwrap()
+                .signed_in
+        );
+        save_token(&secrets, &token).unwrap();
+        switch_registry(&store, &secrets, "", None).unwrap();
+        assert!(!has_session(&secrets), "a cleared server keeps no session");
+
+        // A store that refuses the delete: the token is never paired with the new address.
+        let locked = Refuses(Default::default(), || {
+            seq_vault::VaultError::Locked("locked".into())
+        });
+        set_url(&store, "https://id.one.example").unwrap();
+        save_token(&locked.0, &token).unwrap();
+        switch_registry(&store, &locked, "https://id.two.example", None).unwrap_err();
+        assert_eq!(setting(), "https://id.one.example");
+        assert!(has_session(&locked.0));
+        // No credential store at all holds no token, so the address still changes.
+        let none = Refuses(Default::default(), || {
+            seq_vault::VaultError::NoStore("none".into())
+        });
+        switch_registry(&store, &none, "https://id.two.example", None).unwrap();
+        assert_eq!(setting(), "https://id.two.example");
     }
 
     /// A credential store that counts its reads: on a Mac each read of a kept item the app may not open is a

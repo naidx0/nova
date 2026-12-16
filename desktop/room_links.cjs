@@ -33,17 +33,20 @@ function inbox(argv, wake, parse) {
 // The address to save for a connect link's host, once its /health says it is a Nova Connect Worker: https, or http only
 // for this computer itself (a local `wrangler dev`). Throws the reason to show otherwise.
 async function checkConnect(host, fetch, timeoutMs = 10_000) {
+  // From the renderer: anything but a string would read as a host named "undefined" or "8787".
+  if (typeof host !== "string") throw Error("That is not a Nova Connect address");
   const link = connect(`sequence://connect/${host}`);
   if (!link || link.fragment) throw Error("That is not a Nova Connect address");
   const name = link.host.replace(/:\d+$/, "");
   const url = (name === "localhost" || name === "127.0.0.1" ? "http://" : "https://") + link.host;
-  let health;
+  let res;
   try {
-    const res = await fetch(url + "/health", { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
-    health = res.ok ? await res.json() : null;
+    res = await fetch(url + "/health", { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
   } catch {
     throw Error(`Nova could not reach ${link.host}. Check that it finished deploying and try again.`);
   }
+  // It answered, so it was reached: a body that is not JSON is some other site.
+  const health = res.ok ? await res.json().catch(() => null) : null;
   if (health?.ok !== true || health?.service !== "nova-connect") throw Error(`${link.host} is not a Nova Connect`);
   return url;
 }

@@ -686,6 +686,49 @@ test("a connect link asks before it is used, and says what it replaces", () => {
   assert.match(renderToStaticMarkup(<pages.ConnectOffer {...card.props} busy />), /disabled=""[^>]*>Use it/);
 });
 
+test("a connect link is asked about only once the address in effect is known and is this app's to change", () => {
+  const link = { offered: { host: "connect.example.test" }, offer() {} } as any;
+  const render = (props: Parameters<typeof pages.SignIn>[0]) => renderToStaticMarkup(
+    <fleet.ConnectContext.Provider value={link}><pages.SignIn {...props} /></fleet.ConnectContext.Provider>);
+  const saved = { url: "https://old.example.test", from: "setting" };
+  const notUsed = /, so <b>connect\.example\.test<\/b> was not used\.<\/p><button class="pill">OK<\/button>/;
+  // Known and saved here: asked, and the offer stands alone, with no sign-in or Cancel left over beneath it.
+  const asked = render({ server: saved });
+  assert.match(asked, /Use \w+ Connect at <b>connect\.example\.test<\/b>\?/);
+  assert.match(asked, /It replaces https:\/\/old\.example\.test\./);
+  assert.doesNotMatch(asked, /Cancel|Sign in with GitHub|Email|Enter an address|Address \//);
+  // The address is not read yet: nothing to answer, and nothing to sign in with underneath.
+  const unread = render({});
+  assert.doesNotMatch(unread, /Use it|Sign in with GitHub/);
+  // Sign-in status could not be read, so this computer may be signed in: never offered, whatever the address says.
+  for (const server of [undefined, saved, { url: null, from: "none" }]) {
+    const failed = render({ failed: true, server });
+    assert.doesNotMatch(failed, /Use it|replaces/, JSON.stringify(server));
+    assert.match(failed, /could not check whether this computer is signed in/);
+    assert.match(failed, notUsed);
+  }
+  // SEQUENCE_ID_URL wins over any saved address: never promised, and the sign-in it names is still there.
+  const env = render({ server: { url: "https://id.internal.test", from: "env" } });
+  assert.doesNotMatch(env, /Use it|replaces/);
+  assert.match(env, /SEQUENCE_ID_URL/);
+  assert.match(env, notUsed);
+  assert.match(env, /Sign in with GitHub/);
+  // The Machines page: a status read that failed, or a computer already signed in, never offers it either.
+  const page = (state: object) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={{ ...link, rows: [], ...state }}>
+    <pages.Station {...{ home, providers, machines: [], page: "Machines" } as any} />
+  </fleet.ConnectContext.Provider>);
+  for (const state of [{ error: "the account server answered 404" }, { status: { signed_in: true, bound: true } }]) {
+    const html = page(state);
+    assert.doesNotMatch(html, /Use it/, JSON.stringify(state));
+    assert.match(html, notUsed, JSON.stringify(state));
+  }
+  // OK lets the link go.
+  const gone: string[] = [];
+  find(pages.NotUsed({ host: "connect.example.test", why: "Set elsewhere", dismiss: () => gone.push("ok") }),
+    (p) => p.children === "OK").props.onClick();
+  assert.deepEqual(gone, ["ok"]);
+});
+
 // Admit takes the code typed from the new computer's screen, never the row's: test/connect_ui.test.tsx.
 
 test("Revoke confirms the selected computer and only submits from the danger dialog", async (t) => {

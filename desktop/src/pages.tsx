@@ -5370,11 +5370,20 @@ export function ConnectOffer({ host, current, busy, use, dismiss }: {
   </div>;
 }
 
+// A connect link that was not used, and why; OK lets it go.
+export function NotUsed({ host, why, dismiss }: { host: string; why: string; dismiss: () => void }) {
+  return <div className="connectOffer" role="status">
+    <p>{why}, so <b>{host}</b> was not used.</p>
+    <button className="pill" onClick={dismiss}>OK</button>
+  </div>;
+}
+
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
-export function SignIn({ failed = false }: { failed?: boolean }) {
+// `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
+export function SignIn({ failed = false, server, reload = () => {} }: {
+  failed?: boolean; server?: AccountServer; reload?: () => void;
+}) {
   const link = useContext(ConnectContext);
-  const [saved, savedServer] = useState(0);
-  const server = useQuery<AccountServer>("account_url", {}, saved);
   const [setup, showSetup] = useState(failed);
   // The sign-in the person asked for before a server was set: it goes on once one is saved.
   const [waiting, hold] = useState<ConnectStart>();
@@ -5431,7 +5440,7 @@ export function SignIn({ failed = false }: { failed?: boolean }) {
     if (failed) return;
     void submit({ provider: "github" });
   }, [failed, link?.asked]);
-  async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server.data)) {
+  async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server)) {
     if (busy) return;
     if (start && !ready) {
       hold(start);
@@ -5462,12 +5471,14 @@ export function SignIn({ failed = false }: { failed?: boolean }) {
     const id = ++generation.current;
     wait(true);
     fail("");
+    // The offer replaced whatever sign-in was open: GitHub's starts next, never a leftover email form.
+    enter(false);
     try {
       await adoptConnect(host);
       link?.offer(undefined);
       hold(undefined);
       showSetup(false);
-      savedServer((n) => n + 1);
+      reload();
       await link?.refreshStatus();
       if (id !== generation.current) return;
       wait(false);
@@ -5478,13 +5489,23 @@ export function SignIn({ failed = false }: { failed?: boolean }) {
       wait(false);
     }
   }
-  const offered = link?.offered;
-  const unset = needsServer(server.data);
+  const offered = challenge ? undefined : link?.offered;
+  const dismiss = () => link?.offer(undefined);
+  // Fail closed: with its sign-in status unread this computer may be signed in, and SEQUENCE_ID_URL wins over any
+  // address saved here. Otherwise the link is asked about once the address in effect is read, and stands alone.
+  const refused = offered && (failed ? "Nova could not check whether this computer is signed in"
+    : server?.from === "env" ? "SEQUENCE_ID_URL sets the account server here" : "");
+  if (offered && !refused) return <section className="connectSign">
+    <b>Nova Connect</b>
+    {server && <ConnectOffer host={offered.host} current={server.url} busy={busy}
+      use={() => void useOffered(offered.host)} dismiss={dismiss} />}
+    {error && <span className="red" role="status">{error}</span>}
+  </section>;
+  const unset = needsServer(server);
   return <section className="connectSign">
     <b>Nova Connect</b>
-    {offered && !challenge ? <ConnectOffer host={offered.host} current={server.data?.url} busy={busy}
-      use={() => void useOffered(offered.host)} dismiss={() => link?.offer(undefined)} />
-      : failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
+    {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
+    {failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
       : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
       : email ? <form className="connectActions" key={challenge ? "code" : "email"}
         onSubmit={(e) => {
@@ -5510,9 +5531,9 @@ export function SignIn({ failed = false }: { failed?: boolean }) {
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && <span className="red" role="status">{error}</span>}
-    {!challenge && !offered && server.data && <ServerSetup server={server.data} open={setup}
+    {!challenge && server && <ServerSetup server={server} open={setup}
       toggle={showSetup} fail={fail} saved={async (url) => {
-        savedServer((n) => n + 1);
+        reload();
         await link?.refreshStatus();
         fail("");
         // Cleared, the setup stays open for the right address, and a sign-in waiting on one keeps waiting.
@@ -5547,6 +5568,8 @@ function ConnectPanel({ machines, active }: {
   machines: Data[]; active?: (run: Data) => React.ReactNode;
 }) {
   const link = useContext(ConnectContext)!;
+  const [saved, savedServer] = useState(0);
+  const server = useQuery<AccountServer>("account_url", {}, saved);
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
   const [cards, keep] = useState<Record<string, CapabilityCard | string>>({});
@@ -5564,11 +5587,10 @@ function ConnectPanel({ machines, active }: {
       <b>Nova Connect</b><span className="muted">{link.status.person?.email}</span>
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
         ? "Access revoked" : "Waiting for admission"}</span>}
-    </div> : link.status || link.error ? <SignIn failed={!link.status} /> : <p>Checking computers…</p>}
-    {link.offered && link.status?.signed_in && <div className="connectOffer" role="status">
-      <p>Nova Connect is already signed in here, so <b>{link.offered.host}</b> was not used.</p>
-      <button className="pill" onClick={() => link.offer(undefined)}>OK</button>
-    </div>}
+    </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data}
+      reload={() => savedServer((n) => n + 1)} /> : <p>Checking computers…</p>}
+    {link.offered && link.status?.signed_in && <NotUsed host={link.offered.host}
+      why="Nova Connect is already signed in here" dismiss={() => link.offer(undefined)} />}
     {active && <div className="flex">
       <Segments name="Connection" options={["All", "Online", "Offline"]} value={filter} onChange={select} />
     </div>}
