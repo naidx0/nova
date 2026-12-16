@@ -3,7 +3,7 @@
 One Worker that runs both halves of Nova Connect on a free Cloudflare account:
 
 - **The account server** (`seq-idd`): sign-in, machine attestation, admit, revoke and sign-out, with its tables in
-  D1. Same calls, JSON and status codes as `crates/seq-idd`, so the app's Account server setting works with it unchanged.
+  D1. Same calls, JSON and status codes as `crates/seq-idd`, so the app's Nova Connect setting works with it unchanged.
 - **The relay** (`seq-relay/1`): the WebSocket relay of `crates/seq-relay`, as one Durable Object with hibernating
   sockets. It forwards sealed envelopes it cannot read, and holds a capped, expiring blind mailbox for keys that are
   offline.
@@ -15,17 +15,25 @@ message in the clear or a provider credential.
 
 ## Set it up
 
-1. **Deploy.** Click the button above and follow Cloudflare's steps. It creates the Worker, the Durable Object and
-   the D1 database. The Worker creates its own tables on its first request.
-2. **Turn on GitHub sign-in.** On GitHub, open Settings > Developer settings > OAuth Apps > New OAuth App. Any homepage
-   and callback URL will do. Then select **Enable Device Flow** and copy the app's **Client ID**. In the Cloudflare
-   dashboard, open your Worker > Settings > Variables and Secrets. Add `GITHUB_CLIENT_ID` with that value. The client
-   ID is not a secret, and the device flow needs no client secret.
-3. **Use it.** In Nova, open Nova Connect > Account server. Enter `https://nova-connect.<your-subdomain>.workers.dev`,
-   then select Save and sign in with GitHub.
+1. **Deploy.** In Nova, open Nova Connect and select **Set up Nova Connect**, or click the button above. Follow
+   Cloudflare's steps. It creates the Worker, the Durable Object and the D1 database. The Worker creates its own tables
+   on its first request.
+2. **Open your Worker's page.** When Cloudflare finishes, open the Worker's address,
+   `https://nova-connect.<your-subdomain>.workers.dev`.
+3. **Click Open in Nova.** Nova asks whether to use this Nova Connect, checks it, and starts GitHub sign-in. Nothing is
+   copied or typed.
 
-To check it, open `https://nova-connect.<your-subdomain>.workers.dev/health`. The answer is
-`{"ok":true,"service":"nova-connect"}`.
+The first person to sign in owns the Worker. Anyone else who tries is told "This Nova Connect belongs to someone else".
+Friends' chats still pass through the relay. To let a team sign in to one Worker, set `OPEN_SIGNUP` to `1`.
+
+GitHub sign-in needs `GITHUB_CLIENT_ID`. Until it ships in `wrangler.toml`, set it yourself: on GitHub, open Settings >
+Developer settings > OAuth Apps > New OAuth App. Any homepage and callback URL will do. Then select **Enable Device
+Flow** and copy the app's **Client ID**. In the Cloudflare dashboard, open your Worker > Settings > Variables and
+Secrets. Add `GITHUB_CLIENT_ID` with that value. The client ID is not a secret, and the device flow needs no client
+secret.
+
+To enter the address by hand instead, open Nova Connect > Enter an address. To check the Worker, open
+`https://nova-connect.<your-subdomain>.workers.dev/health`. The answer is `{"ok":true,"service":"nova-connect"}`.
 
 ## Settings
 
@@ -33,6 +41,7 @@ To check it, open `https://nova-connect.<your-subdomain>.workers.dev/health`. Th
 |---|---|
 | `GITHUB_CLIENT_ID` | GitHub sign-in (device flow). Without it, the GitHub calls answer "GitHub sign-in is not set up on this registry". |
 | `GOOGLE_CLIENT_ID` | Google sign-in: `POST /v1/signin/google` checks Google ID tokens issued for this OAuth client ID. |
+| `OPEN_SIGNUP` | `1` lets more than one person sign in. Otherwise the first person to sign in owns the Worker, and any other sign-in answers 403 "This Nova Connect belongs to someone else". |
 
 A Google sign-in finds its account by Google's account ID (`sub`), which never changes. The first time, it joins the
 account with the same email only when Google owns the address: Gmail, or a Workspace domain the token names in `hd`.
@@ -46,6 +55,7 @@ sign-in is not set up on this registry". To use emailed codes, run `seq-idd` ins
 
 | Route | What answers |
 |---|---|
+| `GET /` | a page with one button, **Open in Nova**, that opens `sequence://connect/<host>` |
 | `GET /health` | `{"ok":true,"service":"nova-connect"}` |
 | `/v1/...` | the account server (`src/idd.js`) |
 | WebSocket upgrade on any path | the relay (`src/relay.js`). Connect as `wss://nova-connect.<your-subdomain>.workers.dev`. |

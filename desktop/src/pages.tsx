@@ -1,4 +1,4 @@
-import { Admit, ConnectContext } from "./connect";
+import { adoptConnect, Admit, ConnectContext } from "./connect";
 import { Plugins } from "./plugins";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
@@ -5296,14 +5296,16 @@ export function Headless() {
 }
 
 type Device = Extract<ConnectChallenge, { provider: "github" }>;
+// One click copies the code and opens GitHub's page for it, where the person pastes it.
 export function DeviceCode({ challenge }: { challenge: Device }) {
   return <>
-    <p>Enter this code on GitHub. Nova will check automatically.</p>
+    <p>Paste this code on GitHub. Nova will check automatically.</p>
     <div className="connectActions">
-      <CopyValue name="code" value={challenge.user_code} />
-      <button className="connectUrl" onClick={() => window.nova.openExternal(challenge.verification_uri)}>
-        {challenge.verification_uri}
-      </button>
+      <code className="connectCode">{challenge.user_code}</code>
+      <button className="primary" onClick={async () => {
+        await navigator.clipboard.writeText(challenge.user_code).catch(() => {});
+        await window.nova.openExternal(challenge.verification_uri);
+      }}><Copy />Copy code and open GitHub</button>
     </div>
   </>;
 }
@@ -5313,9 +5315,14 @@ type AccountServer = { url?: string | null; from?: string | null };
 // yet, a sign-in opens its setup instead of asking the bridge, which could only answer with the setting's name.
 export const needsServer = (server?: AccountServer) => !!server && !server.url;
 
-// Save sets the address and Clear removes it ("" to the bridge), so a mistyped one never has to be typed over.
-export function ServerSetup({ server, open, needed, toggle, saved, fail }: {
-  server: AccountServer; open: boolean; needed: boolean;
+// Cloudflare's one-click deploy of deploy/nova-connect: the Worker's own page then hands Nova its address.
+export const DEPLOY_CONNECT =
+  "https://deploy.workers.cloudflare.com/?url=https://github.com/naidx0/nova/tree/main/deploy/nova-connect";
+
+// With no server, one button deploys Nova Connect; the address can still be typed under Enter an address. Save sets
+// it and Clear removes it ("" to the bridge), so a mistyped one never has to be typed over.
+export function ServerSetup({ server, open, toggle, saved, fail }: {
+  server: AccountServer; open: boolean;
   toggle: (open: boolean) => void; saved: (url: string) => Promise<void>; fail: (why: string) => void;
 }) {
   async function save(url: string) {
@@ -5324,27 +5331,59 @@ export function ServerSetup({ server, open, needed, toggle, saved, fail }: {
       await saved(url);
     } catch (e) { fail(reason(e)); }
   }
-  return <details className="connectServer" open={open} onToggle={(e) => toggle(e.currentTarget.open)}>
-    <summary>Account server{server.url ? " / " + server.url : ""}</summary>
-    {needed && <p className="connectNeed" role="status">
-      Nova Connect signs in through your account server. Add its address to continue.</p>}
-    {server.from !== "env" && <form className="connectActions" key={server.url || ""} onSubmit={(e) => {
-      e.preventDefault();
-      void save(String(new FormData(e.currentTarget).get("server")).trim());
-    }}>
-      <input type="url" required name="server" autoFocus={needed} placeholder="Account server URL"
-        defaultValue={server.url || ""} />
-      <button className="pill">Save</button>
-      {server.url && <button type="button" onClick={() => save("")}>Clear</button>}
-    </form>}
-  </details>;
+  return <div className="connectServer">
+    {!server.url && <>
+      <div className="connectActions">
+        <button className="primary" onClick={() => window.nova.openExternal(DEPLOY_CONNECT).catch((e) => fail(reason(e)))}>
+          Set up Nova Connect
+        </button>
+      </div>
+      <p>When Cloudflare finishes, open your Worker and click Open in Nova.</p>
+    </>}
+    <details open={open} onToggle={(e) => toggle(e.currentTarget.open)}>
+      <summary>{server.url ? "Address / " + server.url : "Enter an address"}</summary>
+      {server.from !== "env" && <form className="connectActions" key={server.url || ""} onSubmit={(e) => {
+        e.preventDefault();
+        void save(String(new FormData(e.currentTarget).get("server")).trim());
+      }}>
+        <input type="url" required name="server" placeholder="https://nova-connect.example.workers.dev"
+          defaultValue={server.url || ""} />
+        <button className="pill">Save</button>
+        {server.url && <button type="button" onClick={() => save("")}>Clear</button>}
+      </form>}
+    </details>
+  </div>;
+}
+
+// sequence://connect/<host> asks first: nothing is saved until the person says yes and the Worker answers as Nova
+// Connect. Signed in, it is never asked (ConnectPanel): the change would cut that account off.
+export function ConnectOffer({ host, current, busy, use, dismiss }: {
+  host: string; current?: string | null; busy: boolean; use: () => void; dismiss: () => void;
+}) {
+  return <div className="connectOffer" role="group" aria-label="Use Nova Connect">
+    <p className="connectAsk">Use Nova Connect at <b>{host}</b>?</p>
+    {current && <p>It replaces {current}.</p>}
+    <div className="connectActions">
+      <button className="primary" disabled={busy} onClick={use}>Use it</button>
+      <button className="pill" disabled={busy} onClick={dismiss}>Not now</button>
+    </div>
+  </div>;
+}
+
+// A connect link that was not used, and why; OK lets it go.
+export function NotUsed({ host, why, dismiss }: { host: string; why: string; dismiss: () => void }) {
+  return <div className="connectOffer" role="status">
+    <p>{why}, so <b>{host}</b> was not used.</p>
+    <button className="pill" onClick={dismiss}>OK</button>
+  </div>;
 }
 
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
-export function SignIn({ failed = false }: { failed?: boolean }) {
+// `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
+export function SignIn({ failed = false, server, reload = () => {} }: {
+  failed?: boolean; server?: AccountServer; reload?: () => void;
+}) {
   const link = useContext(ConnectContext);
-  const [saved, savedServer] = useState(0);
-  const server = useQuery<AccountServer>("account_url", {}, saved);
   const [setup, showSetup] = useState(failed);
   // The sign-in the person asked for before a server was set: it goes on once one is saved.
   const [waiting, hold] = useState<ConnectStart>();
@@ -5401,11 +5440,10 @@ export function SignIn({ failed = false }: { failed?: boolean }) {
     if (failed) return;
     void submit({ provider: "github" });
   }, [failed, link?.asked]);
-  async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server.data)) {
+  async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server)) {
     if (busy) return;
     if (start && !ready) {
       hold(start);
-      showSetup(true);
       fail("");
       return;
     }
@@ -5426,8 +5464,47 @@ export function SignIn({ failed = false }: { failed?: boolean }) {
       if (id === generation.current) wait(false);
     }
   }
+  // Yes to an offered Nova Connect: main.cjs checks its /health and gives the address to save, then GitHub sign-in
+  // starts as if the person had pressed it.
+  async function useOffered(host: string) {
+    if (busy) return;
+    const id = ++generation.current;
+    wait(true);
+    fail("");
+    // The offer replaced whatever sign-in was open: GitHub's starts next, never a leftover email form.
+    enter(false);
+    try {
+      await adoptConnect(host);
+      link?.offer(undefined);
+      hold(undefined);
+      showSetup(false);
+      reload();
+      await link?.refreshStatus();
+      if (id !== generation.current) return;
+      wait(false);
+      await submit({ provider: "github" }, undefined, true);
+    } catch (e) {
+      if (id !== generation.current) return;
+      fail(reason(e));
+      wait(false);
+    }
+  }
+  const offered = challenge ? undefined : link?.offered;
+  const dismiss = () => link?.offer(undefined);
+  // Fail closed: with its sign-in status unread this computer may be signed in, and SEQUENCE_ID_URL wins over any
+  // address saved here. Otherwise the link is asked about once the address in effect is read, and stands alone.
+  const refused = offered && (failed ? "Nova could not check whether this computer is signed in"
+    : server?.from === "env" ? "SEQUENCE_ID_URL sets the account server here" : "");
+  if (offered && !refused) return <section className="connectSign">
+    <b>Nova Connect</b>
+    {server && <ConnectOffer host={offered.host} current={server.url} busy={busy}
+      use={() => void useOffered(offered.host)} dismiss={dismiss} />}
+    {error && <span className="red" role="status">{error}</span>}
+  </section>;
+  const unset = needsServer(server);
   return <section className="connectSign">
     <b>Nova Connect</b>
+    {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
     {failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
       : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
       : email ? <form className="connectActions" key={challenge ? "code" : "email"}
@@ -5441,7 +5518,8 @@ export function SignIn({ failed = false }: { failed?: boolean }) {
           autoComplete={challenge ? "one-time-code" : "email"}
           placeholder={challenge ? "Code from email" : "Email address"} />
         <button disabled={busy} className="primary">{challenge ? "Verify code" : "Send code"}</button>
-      </form> : <>
+      </form> : unset ? <p>Nova Connect runs on your own free Cloudflare account. Set it up once, then sign in on each
+        computer to share threads and open remote previews.</p> : <>
         <p>Sign in on each computer to share threads and open remote previews.</p>
         <div className="connectActions">
           <button className="primary" disabled={busy} onClick={() => submit({ provider: "github" })}>
@@ -5453,9 +5531,9 @@ export function SignIn({ failed = false }: { failed?: boolean }) {
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && <span className="red" role="status">{error}</span>}
-    {!challenge && server.data && <ServerSetup server={server.data} open={setup} needed={!!waiting}
+    {!challenge && server && <ServerSetup server={server} open={setup}
       toggle={showSetup} fail={fail} saved={async (url) => {
-        savedServer((n) => n + 1);
+        reload();
         await link?.refreshStatus();
         fail("");
         // Cleared, the setup stays open for the right address, and a sign-in waiting on one keeps waiting.
@@ -5490,6 +5568,8 @@ function ConnectPanel({ machines, active }: {
   machines: Data[]; active?: (run: Data) => React.ReactNode;
 }) {
   const link = useContext(ConnectContext)!;
+  const [saved, savedServer] = useState(0);
+  const server = useQuery<AccountServer>("account_url", {}, saved);
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
   const [cards, keep] = useState<Record<string, CapabilityCard | string>>({});
@@ -5507,7 +5587,10 @@ function ConnectPanel({ machines, active }: {
       <b>Nova Connect</b><span className="muted">{link.status.person?.email}</span>
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
         ? "Access revoked" : "Waiting for admission"}</span>}
-    </div> : link.status || link.error ? <SignIn failed={!link.status} /> : <p>Checking computers…</p>}
+    </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data}
+      reload={() => savedServer((n) => n + 1)} /> : <p>Checking computers…</p>}
+    {link.offered && link.status?.signed_in && <NotUsed host={link.offered.host}
+      why="Nova Connect is already signed in here" dismiss={() => link.offer(undefined)} />}
     {active && <div className="flex">
       <Segments name="Connection" options={["All", "Online", "Offline"]} value={filter} onChange={select} />
     </div>}

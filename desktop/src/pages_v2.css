@@ -1150,6 +1150,8 @@ button.connectCopy {
   background: var(--s2);
 }
 .connectServer {
+  display: grid;
+  gap: 12px;
   overflow-wrap: anywhere;
 }
 .connectServer summary {
@@ -1158,16 +1160,22 @@ button.connectCopy {
 .connectServer form {
   margin-top: 8px;
 }
-.connectServer .connectNeed {
-  margin-top: 8px;
-  color: var(--t1);
-}
 .connectServer input {
   flex: 1;
 }
-button.connectUrl {
-  color: var(--plan);
-  text-decoration: underline;
+.connectOffer {
+  display: grid;
+  gap: 12px;
+}
+.connectOffer b, .connectAsk {
+  color: var(--t1);
+}
+.connectCode {
+  font-family: var(--mono);
+  font-size: var(--f14);
+  font-weight: 550;
+  color: var(--t1);
+  user-select: all;
 }
 
 .connectPanel .connectCard {

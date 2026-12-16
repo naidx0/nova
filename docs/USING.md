@@ -118,9 +118,13 @@ fact only a Pilot said is marked unverified until you accept it. Open **Home > M
 
 ## Your computers and your friends
 
-Open **Settings > Computers & Mesh** or **Command Center > Machines**. Set **Account server** to your
-Nova registry URL unless it comes from `SEQUENCE_ID_URL`. Use the same registry and account on each computer.
-For GitHub, copy the code and open the verification link. Nova checks for approval automatically. Email uses
+Open **Settings > Computers & Mesh** or **Command Center > Machines**. With no account server yet, select
+**Set up Nova Connect**: Cloudflare deploys it to your own free account. When it finishes, open your Worker's page
+and click **Open in Nova**. Nova asks before it uses it, checks it, and starts GitHub sign-in. Nova does not use it
+while this computer is signed in, while Nova cannot check whether it is, or while `SEQUENCE_ID_URL` is set. To type an
+address instead, open **Enter an address**; `SEQUENCE_ID_URL` overrides it. A different address signs this computer
+out of the old one. The first person to sign in owns that Nova Connect. Use the same one and account on each computer.
+For GitHub, select **Copy code and open GitHub** and paste the code there. Nova checks for approval automatically. Email uses
 a code from your inbox. Google opens in your browser and requires the registry's Google web client to list
 `http://127.0.0.1:47831` as an authorized JavaScript origin.
 

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useRef, useState } from "react";
-import { connect, reason, subscribe, type ConnectMachine, type ConnectStatus, type Data } from "./api";
+import { connect, reason, rpc, subscribe, type ConnectLink, type ConnectMachine, type ConnectStatus, type Data } from "./api";
 import { Monitor } from "./icons";
 import { Item } from "./menu";
 
@@ -10,6 +10,8 @@ export function useConnect() {
   const [busy, setBusy] = useState(false);
   // A sign-in asked for from elsewhere (the profile menu), which Nova Connect's sign-in starts when it shows.
   const [asked, ask] = useState<"github">();
+  // A Nova Connect offered by sequence://connect/<host>, waiting for the person to say yes or no.
+  const [offered, offer] = useState<ConnectLink>();
   const version = useRef(0);
   const changed = useCallback((next: ConnectStatus) => {
     const id = ++version.current;
@@ -65,7 +67,16 @@ export function useConnect() {
       setBusy(false);
     }
   }
-  return { status, rows, error, busy, changed, refreshStatus, update, asked, ask };
+  return { status, rows, error, busy, changed, refreshStatus, update, asked, ask, offered, offer };
+}
+
+// Yes to sequence://connect/<host>: main.cjs checks the host's /health answers as Nova Connect and gives back the address
+// (https, or http only for this computer), and only then is it saved. A failed check saves nothing.
+export async function adoptConnect(host: string, check = window.nova.connectCheck) {
+  if (!check) throw Error("This version of Nova cannot check a Nova Connect address");
+  const url = await check(host);
+  await rpc("account_set_url", { url });
+  return url;
 }
 
 export const ConnectContext = createContext<ReturnType<typeof useConnect> | null>(null);
