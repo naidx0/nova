@@ -1563,7 +1563,11 @@ where
 
 /// Every header value `bridge` sends, and each one's token without its scheme (`Bearer`).
 pub(crate) fn bridge_secrets(bridge: &seq_http_bridge::Bridge) -> Vec<String> {
-    let all = bridge.secrets();
+    secret_values(bridge.secrets())
+}
+
+/// Header values `all`, and each one's token without its scheme (`Bearer`): what a scrub removes.
+pub(crate) fn secret_values(all: Vec<String>) -> Vec<String> {
     let bare = all
         .iter()
         .filter_map(|v| v.split_once(' ').map(|(_, t)| t.trim().to_string()));

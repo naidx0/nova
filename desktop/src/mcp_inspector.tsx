@@ -49,6 +49,40 @@ export async function runTool(id: string, tool: string, text: string): Promise<R
   }
 }
 
+/** Which run may still show its result: only the newest, and only while its tool is the one picked. */
+export function runGuard() {
+  let newest = 0;
+  let picked: string | undefined;
+  return {
+    /** The person picked `name` (or nothing): every run before this is stale. */
+    pick(name?: string) {
+      picked = name;
+      newest++;
+    },
+    /** A run of `name` begins: whether it is still current when it lands. */
+    start(name: string) {
+      const mine = ++newest;
+      return () => mine === newest && picked === name;
+    },
+  };
+}
+export type RunGuard = ReturnType<typeof runGuard>;
+
+/** Run `tool` and hand its result to `show` only if it is still current when it lands; whether it was shown. */
+export async function runCurrent(
+  guard: RunGuard,
+  id: string,
+  tool: string,
+  text: string,
+  show: (result: Result) => void,
+): Promise<boolean> {
+  const current = guard.start(tool);
+  const got = await runTool(id, tool, text);
+  if (!current()) return false;
+  show(got);
+  return true;
+}
+
 export function InspectorView({
   name,
   listing,
@@ -130,7 +164,7 @@ export function InspectorView({
                 {result && "ms" in result && (
                   <span className="meta">
                     <span>{(result.ok ? "Done in " : "Failed in ") + result.ms + " ms"}</span>
-                    {result.truncated && <span>Output cut at 64 KB</span>}
+                    {result.truncated && <span>Output cut short</span>}
                   </span>
                 )}
               </div>
@@ -152,7 +186,10 @@ export function McpInspector({ connector, close }: { connector: { id: string; na
   const [args, edit] = useState("{}");
   const [result, show] = useState<Result>();
   const [running, working] = useState(false);
+  const [guard] = useState(runGuard);
   const pick = (t?: McpTool) => {
+    guard.pick(t?.name);
+    working(false);
     choose(t);
     edit(t ? skeleton(t.inputSchema) : "{}");
     show(undefined);
@@ -183,8 +220,7 @@ export function McpInspector({ connector, close }: { connector: { id: string; na
     if (!tool || running) return;
     working(true);
     show(undefined);
-    show(await runTool(connector.id, tool.name, args));
-    working(false);
+    if (await runCurrent(guard, connector.id, tool.name, args, show)) working(false);
   }
   return (
     <div

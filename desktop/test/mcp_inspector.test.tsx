@@ -56,6 +56,30 @@ test("Run sends the parsed arguments to the configured connector, and bad JSON n
   assert.deepEqual(await inspector.runTool("gh", "search", "{}"), { error: "That connector is gone." });
 });
 
+test("a run still pending when the person picks another tool never shows under it", async (t) => {
+  let land!: (r: object) => void;
+  t.mock.method(inspector.mcp, "run", () => new Promise((resolve) => (land = resolve)));
+  const done = { ok: true, output: "{}", truncated: false, ms: 3 };
+  const guard = inspector.runGuard();
+  const shown: unknown[] = [];
+  guard.pick("search");
+  const stale = inspector.runCurrent(guard, "gh", "search", "{}", (r) => shown.push(r));
+  guard.pick("ping");
+  land(done);
+  assert.equal(await stale, false);
+  assert.deepEqual(shown, [], "search's result never shows under ping");
+  // Control: a run that is still current shows, and a second run of the same tool makes the first stale.
+  guard.pick("search");
+  const first = inspector.runCurrent(guard, "gh", "search", "{}", (r) => shown.push(r));
+  const landFirst = land;
+  const second = inspector.runCurrent(guard, "gh", "search", "{}", (r) => shown.push(r));
+  land(done);
+  landFirst(done);
+  assert.equal(await second, true);
+  assert.equal(await first, false);
+  assert.deepEqual(shown, [done]);
+});
+
 test("the inspector lists the tools beside the chosen tool's schema, arguments and Run", () => {
   const html = renderToStaticMarkup(
     <inspector.InspectorView
@@ -103,7 +127,7 @@ test("a run's output and a failure each show, with their time", () => {
   const ok = view({ ok: true, output: '{\n  "n": 3\n}', truncated: true, ms: 12 });
   assert.match(ok, /<pre[^>]*aria-label="Output"[^>]*>\{\n  &quot;n&quot;: 3\n\}<\/pre>/);
   assert.match(ok, /Done in 12 ms/);
-  assert.match(ok, /Output cut at 64 KB/);
+  assert.match(ok, /Output cut short/);
   assert.doesNotMatch(ok, /role="alert"/);
   const bad = view({ ok: false, output: "", truncated: false, error: "q is required", ms: 7 });
   assert.match(bad, /role="alert"[^>]*>q is required</);
