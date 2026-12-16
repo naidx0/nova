@@ -125,7 +125,7 @@ test("an HTML file from the Changes list opens in the sandboxed preview, with it
   const opened: any[] = [];
   await openPage("7", "site/report.html", (p) => opened.push(p));
   assert.deepEqual(calls, [{ method: "thread_file", params: { thread: "7", path: "site/report.html" } }]);
-  assert.deepEqual(opened, [{ tool: "Browser", name: "report.html", html: page, source: page, file: "site/report.html" }]);
+  assert.deepEqual(opened.splice(0), [{ tool: "Browser", name: "report.html", html: page, source: page, file: "site/report.html" }]);
   // The Browser draws it as every artifact, in the same sandbox: Nova's base comes first, the page's markup is kept.
   const shown = artifact(page, false);
   assert.match(shown.html, /^<!doctype html><html><head><style data-nova-base>/);
@@ -133,21 +133,18 @@ test("an HTML file from the Changes list opens in the sandboxed preview, with it
 
   // A file the host does not show as a page opens its diff as before; with the host off the pane says so.
   answer = async () => ({ mime: "text/plain", data: "" });
-  opened.length = 0;
   await openPage("7", "site/notes.html", (p) => opened.push(p));
-  assert.deepEqual(opened, [{ tool: "Changes", name: "site/notes.html" }]);
+  assert.deepEqual(opened.splice(0), [{ tool: "Changes", name: "site/notes.html" }]);
   answer = async () => {
     throw new Error(HOST_OFFLINE);
   };
-  opened.length = 0;
   await openPage("7", "site/report.html", (p) => opened.push(p));
-  assert.deepEqual(opened, [{ tool: "Preview", name: "report.html", markdown: HOST_OFFLINE }]);
+  assert.deepEqual(opened.splice(0), [{ tool: "Preview", name: "report.html", markdown: HOST_OFFLINE }]);
   answer = async () => {
     throw new Error("site/gone.html is not there.");
   };
-  opened.length = 0;
   await openPage("7", "site/gone.html", (p) => opened.push(p));
-  assert.deepEqual(opened, [{ tool: "Changes", name: "site/gone.html" }]);
+  assert.deepEqual(opened.splice(0), [{ tool: "Changes", name: "site/gone.html" }]);
 
   const bench = source("src/workbench.tsx");
   // A page row of the Changes list opens the page; every other row opens its diff.

@@ -215,13 +215,14 @@ export const Message = memo(function Message({
   }, [user, pasted.paths.length]);
   if (user) {
     text = pasted.text;
+    const Pasted = markdown?.PastedPicture;
     // A long prompt keeps every word: closed, it stops at six lines and its last two fade out (theme.css).
     const long = text.length > 700 || text.split("\n").length > 10;
     return (
       <div className="prompt" data-fold={long ? (more ? "open" : "closed") : undefined}>
         {text && <div className="promptText">{text}</div>}
         {/* Read from where the thread runs; it comes with the Markdown renderer, loaded after first paint. */}
-        {thread && markdown && pasted.paths.map((path) => <markdown.PastedPicture key={path} thread={thread} path={path} />)}
+        {thread && Pasted && pasted.paths.map((path) => <Pasted key={path} thread={thread} path={path} />)}
         {long && (
           <button onClick={() => set(!more)}>
             Show {more ? "less" : "more"}
