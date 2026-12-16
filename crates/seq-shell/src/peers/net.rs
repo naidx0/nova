@@ -107,6 +107,19 @@ pub trait Net: Send {
     fn mapping(&self) -> serde_json::Value {
         serde_json::Value::Null
     }
+    /// The `seq-relay` WebSocket this machine joins as a companion path to its device circle (`ws_net.rs`), or none.
+    /// Called again, the relay, room or members are replaced; a network without one ignores it.
+    fn ws_relay(&self, _relay: Option<WsRelay>) {}
+}
+
+/// A `seq-relay` room on one relay: the device circle's room, and the circle's computers this one takes frames from
+/// and sends to there (nobody else in the room is heard).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WsRelay {
+    /// `wss://`, or `ws://` to this computer only.
+    pub url: String,
+    pub room: String,
+    pub members: Vec<KeyId>,
 }
 
 /// A boxed transport is a transport (so a channel can be wrapped in `seq_peer::Sealed`).

@@ -58,12 +58,40 @@ fn box_ok(b: &str) -> bool {
 pub fn card_in(s: &Store, name: &str, key: &str) -> R<Value> {
     // Only the post address: the box id itself is the read secret and never leaves this machine (H5).
     let b = sequence_core::memberrelay::post_address(&my_box(s)?);
-    let url = s.kv(URL_KEY).map_err(crate::e)?.unwrap_or_default();
+    let url = mailbox_url_in(s)?.unwrap_or_default();
     let address = match url.trim_end_matches('/') {
         "" => b,
         u => format!("{u}/box/{b}"),
     };
     Ok(json!({ "name": name, "key": key, "relay_box": address }))
+}
+
+/// The hosted mailbox's URL: the relay set, unless it is a WebSocket relay (that one carries this person's own
+/// computers' links, `peers/ws_net.rs`, and holds no boxes).
+fn mailbox_url_in(s: &Store) -> R<Option<String>> {
+    let u = s.kv(URL_KEY).map_err(crate::e)?;
+    Ok(u.filter(|u| !u.is_empty() && !crate::peers::ws_net::is_ws(u)))
+}
+
+/// The `seq-relay` WebSocket set for this person's computers (`wss://`, or `ws://` to this computer), if one is.
+pub fn ws_relay_in(s: &Store) -> Option<String> {
+    let u = s.kv(URL_KEY).ok().flatten()?;
+    // Checked again on the way out: a value edited in the store keeps the same rule as `relay_set_url`.
+    (crate::peers::ws_net::is_ws(&u))
+        .then(|| crate::peers::ws_net::ws_url_allowed(&u).ok())
+        .flatten()
+}
+
+/// The running peers take the WebSocket relay set in `store` (or let one go), read before the peers' lock is taken.
+pub fn apply_ws_relay(
+    store: &sequence_core::sync::Mutex<Store>,
+    peers: &crate::peers::commands::Peers,
+) {
+    let url = store.lock().ok().and_then(|s| ws_relay_in(&s));
+    let _ = peers.with(|m| {
+        m.set_ws_relay(url);
+        Ok(())
+    });
 }
 
 /// A card's `relay_box`: a bare box id, or one addressed on a relay the bridge allows (`https://`, or
@@ -148,17 +176,38 @@ impl Api {
     }
 
     /// Where the hosted relay is: `https://` anywhere, `http://` only to this computer (the same
-    /// rule as the connector bridge). `None` (or blank) clears it.
+    /// rule as the connector bridge). `None` (or blank) clears it. A `seq-relay` WebSocket (`wss://` anywhere, `ws://`
+    /// only to this computer) is the relay this person's computers meet on instead: the running peers take it at once,
+    /// over the account's, and the member mailbox has none.
     pub fn relay_set_url(&self, url: Option<String>) -> R<()> {
-        let url = url.as_deref().map(str::trim).filter(|u| !u.is_empty());
-        if let Some(u) = url {
-            seq_http_bridge::url_allowed(u)?;
+        let url = match url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+            Some(u) if crate::peers::ws_net::is_ws(u) => {
+                Some(crate::peers::ws_net::ws_url_allowed(u)?)
+            }
+            Some(u) => {
+                seq_http_bridge::url_allowed(u)?;
+                Some(u.to_string())
+            }
+            None => None,
+        };
+        (self.store.lock().unwrap())
+            .set_kv(URL_KEY, url.as_deref().unwrap_or(""))
+            .map_err(crate::e)?;
+        if let Some(p) = self.live.get().and_then(|l| l.peers.get()) {
+            let ws = url.filter(|u| crate::peers::ws_net::is_ws(u));
+            let _ = p.with(|m| {
+                m.set_ws_relay(ws);
+                Ok(())
+            });
         }
-        self.store
-            .lock()
-            .unwrap()
-            .set_kv(URL_KEY, url.unwrap_or(""))
-            .map_err(crate::e)
+        Ok(())
+    }
+
+    /// The relay set, when it is the member mailbox (not a WebSocket relay).
+    fn mailbox_url(&self) -> R<Option<String>> {
+        Ok(self
+            .relay_url()?
+            .filter(|u| !crate::peers::ws_net::is_ws(u)))
     }
 
     pub fn relay_url(&self) -> R<Option<String>> {
@@ -169,9 +218,9 @@ impl Api {
     /// The sealed transport to the stored relay. Never an unsealed one: with no machine key there is
     /// nothing to seal or open with, so this is an error rather than a plaintext fallback.
     pub fn relay_transport(&self) -> R<RelayTransport> {
-        let addr = self
-            .relay_url()?
-            .ok_or("no member relay URL is set (relay_set_url)")?;
+        let addr = self.mailbox_url()?.ok_or(
+            "no member relay URL is set (relay_set_url): a WebSocket relay holds no mailbox",
+        )?;
         let (_, id) = self.relay_who()?;
         let http: Option<Arc<dyn RelayHttp>> = Some(Arc::new(HttpsRelay::new()?));
         transport_in(&self.store.lock().unwrap(), id, http, &addr)
@@ -192,7 +241,7 @@ impl Api {
         invitee: String,
         role: Option<String>,
     ) -> R<Invite> {
-        if self.relay_url()?.is_none() {
+        if self.mailbox_url()?.is_none() {
             return Err(crate::team::not_sent(NotSent::NoRelay));
         }
         let t = self
@@ -658,5 +707,51 @@ mod tests {
         assert!(api.relay_url().unwrap().is_none());
         // With no URL there is no transport at all (and no vault is touched).
         assert!(api.relay_transport().is_err());
+    }
+
+    /// A `seq-relay` WebSocket is a relay for this person's computers: `wss://` anywhere, `ws://` only to this
+    /// computer, and never the member mailbox (no box is addressed on it, no mailbox transport is made for it).
+    #[test]
+    fn a_websocket_relay_is_wss_or_loopback_ws_and_never_the_mailbox() {
+        let api = api();
+        for bad in [
+            "ws://relay.example",
+            "ws://192.168.1.5:8787",
+            "wss://user@relay.example",
+        ] {
+            assert!(api.relay_set_url(Some(bad.into())).is_err(), "{bad}");
+            assert!(api.relay_url().unwrap().is_none(), "{bad} was kept");
+        }
+        api.relay_set_url(Some("wss://relay.example/".into()))
+            .unwrap();
+        assert_eq!(
+            api.relay_url().unwrap().as_deref(),
+            Some("wss://relay.example")
+        );
+        let s = api.store.lock().unwrap();
+        assert_eq!(ws_relay_in(&s).as_deref(), Some("wss://relay.example"));
+        let card = card_in(&s, "rae", &"ab".repeat(32)).unwrap();
+        assert!(
+            !card["relay_box"].as_str().unwrap().contains("://"),
+            "{card}"
+        );
+        drop(s);
+        let err = api.relay_transport().err().unwrap();
+        assert!(err.contains("WebSocket"), "{err}");
+        api.relay_set_url(Some("ws://127.0.0.1:8787".into()))
+            .unwrap();
+        assert_eq!(
+            ws_relay_in(&api.store.lock().unwrap()).as_deref(),
+            Some("ws://127.0.0.1:8787")
+        );
+        // A value edited in the store keeps the rule: a query (or anything relay_set_url refuses) is no relay.
+        (api.store.lock().unwrap())
+            .set_kv(URL_KEY, "wss://relay.example/?room=1")
+            .unwrap();
+        assert_eq!(ws_relay_in(&api.store.lock().unwrap()), None);
+        // Positive control: an https relay is the mailbox again, and no WebSocket relay is left.
+        api.relay_set_url(Some("https://x.workers.dev".into()))
+            .unwrap();
+        assert_eq!(ws_relay_in(&api.store.lock().unwrap()), None);
     }
 }

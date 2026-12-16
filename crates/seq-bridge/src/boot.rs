@@ -386,6 +386,8 @@ pub fn start_peers(
             seq_shell::peers::commands::peer_acknowledge_by_account(&p)?;
         }
         if live.peers.set(p.clone()).is_ok() {
+            // A seq-relay WebSocket the person set for their computers; the account's comes with its status.
+            seq_shell::teamrelay::apply_ws_relay(&live.store, &p);
             spawn_pump(live.clone(), p.clone());
             // The person's memory goes between their own computers while the node runs (MEMORY-SYNC S7), on events only.
             seq_shell::peers::sync::spawn(live.store.clone(), live.events.clone(), p.clone());

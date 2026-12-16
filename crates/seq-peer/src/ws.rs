@@ -30,6 +30,12 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
+/// Bytes a caller may put in front of a sealed frame to route it on the far side (a channel's tag), on top of
+/// [`MAX_SEALED_BYTES`]. The relay's [`MAX_FRAME`] leaves room for it.
+pub const ROUTE_HEAD: usize = 64;
+/// Longest reason [`WsTransport::last_error`] keeps.
+pub const MAX_ERROR: usize = 200;
+
 const ONLINE: u8 = 0;
 const CONNECTING: u8 = 1;
 const OFFLINE: u8 = 2;
@@ -43,6 +49,8 @@ pub struct WsOptions {
     pub backoff_min: Duration,
     pub backoff_max: Duration,
     pub keepalive: Duration,
+    /// Notified when a frame or a link change arrives, so a pump that waits on it reads at once.
+    pub wake: Option<crate::transport::Wake>,
     /// `wss://`: trust the roots in this computer's certificate store. On by default; off pins the relay to
     /// [`WsOptions::extra_roots_der`].
     pub system_roots: bool,
@@ -60,6 +68,7 @@ impl Default for WsOptions {
             backoff_min: Duration::from_millis(200),
             backoff_max: Duration::from_secs(15),
             keepalive: Duration::from_secs(30),
+            wake: None,
             system_roots: true,
             extra_roots_der: vec![],
             allow_plain_remote: false,
@@ -150,6 +159,8 @@ pub fn tls_config(opts: &WsOptions) -> Result<Arc<rustls::ClientConfig>, String>
 }
 
 pub struct WsTransport {
+    /// Dropped with the transport: the socket thread stops at once, even mid-connect or mid-handshake.
+    _stop: tokio::sync::oneshot::Sender<()>,
     key: KeyId,
     out: tokio::sync::mpsc::Sender<Cmd>,
     inbox: mpsc::Receiver<Received>,
@@ -192,6 +203,7 @@ impl WsTransport {
             }
             None
         };
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let (out_tx, out_rx) = tokio::sync::mpsc::channel(opts.out_queue.max(1));
         let (in_tx, in_rx) = mpsc::sync_channel(opts.in_queue.max(1));
         let status = Arc::new(AtomicU8::new(CONNECTING));
@@ -221,10 +233,17 @@ impl WsTransport {
                     status: st,
                     last_error: err,
                 };
-                rt.block_on(run(link, out_rx, in_tx));
+                rt.block_on(async {
+                    tokio::select! {
+                        biased;
+                        _ = stopped => {}
+                        _ = run(link, out_rx, in_tx) => {}
+                    }
+                });
             })
             .map_err(|e| e.to_string())?;
         Ok(WsTransport {
+            _stop: stop,
             key: id.key(),
             out: out_tx,
             inbox: in_rx,
@@ -254,7 +273,15 @@ struct Link {
 }
 
 impl Link {
+    fn wake(&self) {
+        if let Some(w) = &self.opts.wake {
+            w.notify();
+        }
+    }
+
     fn failed(&self, why: String) -> End {
+        // The relay's own words (a refusal code) are untrusted and may be a whole frame long.
+        let why = why.chars().take(MAX_ERROR).collect();
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
         End::Lost { ready: false }
     }
@@ -284,6 +311,7 @@ async fn run(
                 link.status.store(OFFLINE, Ordering::SeqCst);
                 if ready {
                     let _ = inbox.try_send(Received::Link(LinkEvent::Down));
+                    link.wake();
                     backoff = link.opts.backoff_min;
                 }
             }
@@ -359,7 +387,12 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
         Some(Ok(Message::Text(t))) => crate::json_from_str::<FromRelay>(t.as_str()).ok(),
         _ => None,
     };
-    let Some(FromRelay::Challenge { nonce, .. }) = next(stream.next().await) else {
+    // A relay that accepts the socket and then says nothing must not hold the link (and its retries) forever.
+    let first = tokio::time::timeout(STEP, stream.next())
+        .await
+        .ok()
+        .flatten();
+    let Some(FromRelay::Challenge { nonce, .. }) = next(first) else {
         return link.failed("the relay sent no challenge".into());
     };
     let hello = ToRelay::Hello {
@@ -367,10 +400,17 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
         key: link.id.key().to_hex(),
         sig: hex(&link.id.sign(&auth_bytes(&link.room, &nonce))),
     };
-    if sink.send(text(&hello)).await.is_err() {
-        return End::Lost { ready: false };
+    if !matches!(
+        tokio::time::timeout(STEP, sink.send(text(&hello))).await,
+        Ok(Ok(()))
+    ) {
+        return link.failed("the relay did not take the hello".into());
     }
-    let peers = match next(stream.next().await) {
+    let answer = tokio::time::timeout(STEP, stream.next())
+        .await
+        .ok()
+        .flatten();
+    let peers = match next(answer) {
         Some(FromRelay::Ready { peers }) => peers,
         Some(FromRelay::Error { code }) => {
             return link.failed(format!("the relay refused: {code}"))
@@ -383,6 +423,7 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
     for p in peers.iter().filter_map(|p| KeyId::from_hex(p)) {
         let _ = inbox.try_send(Received::Link(LinkEvent::PeerUp(p)));
     }
+    link.wake();
     let mut keepalive = tokio::time::interval(link.opts.keepalive);
     keepalive.tick().await;
     loop {
@@ -392,12 +433,14 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
                     Ok(FromRelay::Recv { from, data }) => {
                         if let Some(from) = KeyId::from_hex(&from) {
                             let _ = inbox.try_send(Received::Frame { from, bytes: data.into_bytes() });
+                            link.wake();
                         }
                     }
                     Ok(FromRelay::Peer { key, up }) => {
                         if let Some(k) = KeyId::from_hex(&key) {
                             let ev = if up { LinkEvent::PeerUp(k) } else { LinkEvent::PeerDown(k) };
                             let _ = inbox.try_send(Received::Link(ev));
+                            link.wake();
                         }
                     }
                     _ => {}
@@ -434,7 +477,7 @@ impl Transport for WsTransport {
         if self.status.load(Ordering::SeqCst) != ONLINE {
             return Err(TransportError::Offline);
         }
-        if bytes.len() > MAX_SEALED_BYTES {
+        if bytes.len() > MAX_SEALED_BYTES + ROUTE_HEAD {
             return Err(TransportError::TooLarge);
         }
         let data = String::from_utf8(bytes).map_err(|_| TransportError::TooLarge)?;
@@ -504,6 +547,104 @@ mod tests {
             ..WsOptions::default()
         };
         assert!(WsTransport::connect("ws://192.0.2.1:7878", &room, &id, opts).is_ok());
+    }
+
+    /// A relay that refuses with a reason a whole frame long: what is kept of it is short.
+    #[test]
+    fn a_relays_long_refusal_is_kept_short() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let l = tokio::net::TcpListener::from_std(l).unwrap();
+                let (tcp, _) = l.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                let challenge = FromRelay::Challenge {
+                    nonce: "00".repeat(16),
+                    proto: "seq-relay/1".into(),
+                };
+                let send = |m: &FromRelay| Message::text(crate::json_to_string(m).unwrap());
+                ws.send(send(&challenge)).await.unwrap();
+                let _hello = ws.next().await;
+                let code = "x".repeat(500);
+                ws.send(send(&FromRelay::Error { code })).await.unwrap();
+                let _ = ws.next().await;
+            });
+        });
+        let opts = WsOptions {
+            backoff_min: Duration::from_secs(60),
+            ..WsOptions::default()
+        };
+        let id = Identity::from_seed(&[2; 32]);
+        let t = WsTransport::connect(
+            &format!("ws://127.0.0.1:{port}"),
+            &"ab".repeat(16),
+            &id,
+            opts,
+        )
+        .unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let why = loop {
+            if let Some(why) = t.last_error() {
+                break why;
+            }
+            assert!(std::time::Instant::now() < end, "never refused");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(why.starts_with("the relay refused: xxx"), "{why}");
+        assert_eq!(why.chars().count(), MAX_ERROR);
+    }
+
+    /// A relay that takes the connection and never answers the handshake: dropping the transport (sign-out, the
+    /// address cleared, relays off) closes it at once, long before the handshake would time out.
+    #[test]
+    fn dropping_the_transport_ends_a_stalled_handshake_at_once() {
+        use std::io::Read;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let id = Identity::from_seed(&[3; 32]);
+        let t = WsTransport::connect(
+            &format!("ws://127.0.0.1:{port}"),
+            &"ab".repeat(16),
+            &id,
+            WsOptions::default(),
+        )
+        .unwrap();
+        let (mut c, _) = l.accept().unwrap();
+        c.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        // The upgrade request arrives, and is never answered.
+        let mut buf = [0u8; 4096];
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        let got = loop {
+            match c.read(&mut buf) {
+                Ok(n) if n > 0 => break n,
+                _ => assert!(std::time::Instant::now() < end, "no upgrade request"),
+            }
+        };
+        assert!(buf[..got].starts_with(b"GET "));
+        let dropped = std::time::Instant::now();
+        drop(t);
+        loop {
+            match c.read(&mut buf) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => break,
+            }
+            assert!(
+                dropped.elapsed() < Duration::from_secs(3),
+                "the connection outlived its transport"
+            );
+        }
     }
 
     #[cfg(not(feature = "tls"))]

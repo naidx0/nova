@@ -355,6 +355,7 @@ pub fn boot(store_dir: &Path, data: &Path, home: PathBuf, peers: Peers) -> R<Arc
     // Requests a linked computer's runs opened here are read, settled and watched as in the app.
     live.start_pr_poll();
     if live.peers.set(peers.clone()).is_ok() {
+        crate::teamrelay::apply_ws_relay(&live.store, &peers);
         spawn_pump(live.clone(), peers.clone());
         crate::peers::sync::spawn(live.store.clone(), live.events.clone(), peers.clone());
         // A server is one of the person's computers too: its threads, projects and folders (peers/env.rs).
@@ -412,7 +413,8 @@ mod main_loop {
                 s.relays = r.clone();
             }
             let net = crate::peers::iroh_net::IrohNet::start_tuned(id, &s, &outbox, tune)?;
-            Ok(Box::new(net) as Box<dyn crate::peers::net::Net>)
+            // `--relays off` is off for the circle's WebSocket relay too, whatever the stored settings say.
+            Ok(crate::peers::ws_net::with_relay(Box::new(net), id, &s))
         })
     }
 

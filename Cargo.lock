@@ -5184,6 +5184,7 @@ dependencies = [
  "seq-mcp",
  "seq-peer",
  "seq-providers",
+ "seq-relay",
  "seq-shell",
  "seq-sync",
  "seq-usage",

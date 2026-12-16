@@ -3028,8 +3028,11 @@ Chat `Presence` optionally carries `agents: [{ member, name, project, branch, st
 // link: "online" | "connecting" | "offline". relays: "public" | "custom" | "off". rung: how the link's traffic travels
 // now (null until a connection has picked its path), the nearest of its connections: "lan" (straight to an address of this network: private, link-local or loopback),
 // "direct" (straight to any other address), "own_relay" (through a relay of this machine's `custom` list), "relay"
-// (through any other relay: n0's public ones, or one the other machine named). relay_list: every relay of this
-// machine's list (empty with relays off), each "connected" (this machine is reachable through it), "reachable" (the
+// (through any other relay: n0's public ones, or one the other machine named), "websocket" (a computer of the device
+// circle with no QUIC connection, reached through the circle's seq-relay WebSocket: the Nova Connect server's own,
+// `wss://` from its https address, or the one `relay_set_url` set; connections 1, direct false). relay_list: every
+// relay of this machine's list (empty with relays off), then that WebSocket relay while one is in effect (the device
+// circle's room on it, with relays not off), each "connected" (this machine is reachable through it), "reachable" (the
 // endpoint's last check of the network got an answer from it in latency_ms), "unreachable" (that check got none) or
 // "checking" (no check has ended yet: the first seconds). latency_ms is left out when not measured; "error" (at most 200
 // characters) is there when the relay this machine listens on refused or dropped it. mapping: null while port_mapping is
