@@ -448,9 +448,22 @@ test("the effort slider glides on the compositor under one fade and an even, qui
   for (const selector of layers) {
     const block = rule(selector);
     assert.match(block, /\n\s*transform: translateX?\(/, selector);
-    assert.match(block, /\n\s*transition: transform var\(--t-sheet\) var\(--settle\)/, selector);
+    // Too quick: --settle leaves at four and a half times its average speed, so a landing read as a snap. The
+    // critically damped spring leaves at under one and a half and still never overshoots.
+    assert.match(block, /\n\s*transition: transform var\(--t-sheet\) var\(--soft\)/, selector);
+    assert.doesNotMatch(block, /--settle|--spring/, selector);
     assert.doesNotMatch(block, /\n\s*(left|width|right|margin-left):[^;]*--at/, selector + " never lays out per frame");
   }
+  // Pressed, the knob keeps its size: a scale that switched on with no glide was a twitch on every press.
+  assert.doesNotMatch(css, /\.effortTrack\[data-drag\][^{]*\{[^}]*scale\(/);
+  assert.doesNotMatch(rule(".effortTrack .knob"), /scale\(/);
+  // With reduced motion the slider lands without a glide and its ripple stands still.
+  const reduce = css.match(/@media \(prefers-reduced-motion: reduce\) \{\n((?:  .*\n|\n)*?)\}/g)?.find((m) => m.includes(".effortTrack"));
+  assert.ok(reduce, "a reduced-motion block for the slider");
+  for (const selector of layers)
+    assert.match(reduce, new RegExp("\\n  " + selector.replace(/[.>:()]/g, (c) => "\\" + c) + "[,\\s]"), selector);
+  assert.match(reduce, /\n    transition: none;/);
+  assert.match(reduce, /\n  \.effortTrack \.fill > i::after \{\n    animation: none;/);
   // Nothing slides past the track's ends: the knob is the round knob itself, one knob wide, and slides by the track's
   // own width (container units), so a stop that takes focus never scrolls the picker sideways under the pointer.
   assert.match(rule(".effortTrack"), /\n\s*container-type: inline-size;/);
@@ -492,40 +505,150 @@ test("the effort slider glides on the compositor under one fade and an even, qui
     assert.match(rule(selector), /\n\s*transform: translateX\(round\(to-zero, /, selector);
 });
 
-test("a drag of the effort knob measures the track once, then slides it with no layout read and no render per move", () => {
-  // Jittery at 120Hz: every pointer move read the track's box and style (a forced layout) and re-rendered the slider.
+// A track 300px wide at x 20 with a 34px knob and five stops: stop `s` rests at x(s), 66.5px apart.
+const effortTrack = () => {
   const slid: string[] = [];
   const near: (number | undefined)[] = [];
-  let measured = 0;
+  const frames: ((t: number) => void)[] = [];
+  const box = { measured: 0, dragging: false, now: 0 };
   const track = {
-    getBoundingClientRect: () => (measured++, { left: 20, width: 300 }),
+    getBoundingClientRect: () => (box.measured++, { left: 20, width: 300 }),
     style: { setProperty: (name: string, value: string) => void slid.push(name + "=" + value) },
+    toggleAttribute: (name: string, on: boolean) => (assert.equal(name, "data-drag"), (box.dragging = on)),
   };
-  const drag = app.effortDrag((stop) => near.push(stop));
-  drag.down(track, 20 + 17, 5, 34);
-  for (let x = 37; x <= 320; x += 0.5) drag.move(track, x);
-  assert.equal(measured, 1, "measured once, on the press");
-  assert.ok(slid.length > 500 && slid.every((s) => s.startsWith("--i=")), "every move slides the knob itself");
-  assert.ok(slid.some((s) => !Number.isInteger(Number(s.slice(4)))), "between stops the knob follows the pointer");
-  assert.deepEqual(near, [0, 1, 2, 3, 4], "the nearest stop is told only when it changes");
-  assert.equal(drag.up(track), 4, "let go, it lands on the nearest stop");
+  const drag = app.effortDrag((stop) => near.push(stop), (f) => frames.push(f));
+  // Runs the frames that are due, `n` at a time `ms` apart.
+  const pump = (n = 1, ms = 16) => {
+    for (let k = 0; k < n; k++) frames.splice(0).forEach((f) => f((box.now += ms)));
+  };
+  const i = () => Number(slid.at(-1)!.slice("--i=".length));
+  return { slid, near, frames, box, track, drag, pump, i, x: (s: number) => 20 + 17 + 66.5 * s };
+};
+
+test("a drag of the effort knob measures the track once and slides it one frame at a time, eased toward the pointer", () => {
+  // Jittery at 120Hz: every pointer move read the track's box and style (a forced layout) and re-rendered the slider.
+  // Then every move wrote --i and the knob tracked the hand's tremor 1:1, and a press teleported the knob.
+  const { slid, near, frames, box, track, drag, pump, i, x } = effortTrack();
+  drag.down(track, x(4), 5, 34, 0);
+  assert.equal(box.measured, 1, "measured once, on the press");
+  assert.ok(box.dragging, "the drag turns the CSS glide off at once");
+  for (let px = x(4); px > x(4) - 6; px -= 0.5) drag.move(px);
+  assert.equal(slid.length, 0, "moves only aim: nothing is written until a frame");
+  assert.equal(frames.length, 1, "many moves in a frame queue one frame");
+  pump();
+  assert.equal(slid.length, 1, "one write per frame");
+  assert.ok(i() > 0.5 && i() < 3, "a press far from the knob glides there, never jumps: " + i());
+  const seen = [i()];
+  for (let k = 0; k < 6; k++) pump(), seen.push(i());
+  assert.ok(seen.every((v, k) => k === 0 || v > seen[k - 1]), "it eases toward the pointer and never past it: " + seen);
+  pump(40);
+  assert.ok(Math.abs(i() - (4 - 5.5 / 66.5)) < 0.003, "it catches the pointer: " + i());
+  assert.equal(frames.length, 0, "and stops asking for frames once it has");
+  assert.deepEqual(near, [4], "the lit stop is told once, when it changes");
+  assert.equal(box.measured, 1);
+  assert.equal(drag.up(), 4, "let go, it lands on the lit stop");
   assert.equal(slid.at(-1), "--i=4");
+  assert.equal(box.dragging, false, "the glide comes back for the landing");
   assert.equal(near.at(-1), undefined, "and the drag is over");
   const after = slid.length;
-  drag.move(track, 60);
+  drag.move(60);
+  pump(3);
   assert.equal(slid.length, after, "a move with no press does nothing");
-  assert.equal(drag.up(track), undefined);
-  drag.down(track, 200, 5, 34);
-  drag.cancel(track, 1);
-  assert.equal(slid.at(-1), "--i=1", "a cancelled drag goes back to the level it had");
+  assert.equal(drag.up(), undefined);
+});
+
+test("the effort knob's lit stop changes only past the midpoint, so a hand resting there never flickers it", () => {
+  const { slid, near, track, drag, pump, x } = effortTrack();
+  drag.down(track, x(1), 5, 34, 1);
+  // A hand resting on the midpoint between medium and high trembles a few pixels either side of it.
+  const mid = (x(1) + x(2)) / 2;
+  for (let k = 0; k < 400; k++) drag.move(mid + 5 * Math.sin(k * 1.7)), k % 4 || pump();
+  assert.deepEqual(near, [], "no flicker at the midpoint");
+  drag.move(x(1.65));
+  assert.deepEqual(near, [2], "well past it, the next stop lights");
+  for (let k = 0; k < 400; k++) drag.move(mid + 5 * Math.sin(k * 1.3)), k % 4 || pump();
+  assert.deepEqual(near, [2], "and stays lit back at the midpoint");
+  drag.move(x(1.35));
+  assert.deepEqual(near, [2, 1], "well back, the first one lights again");
+  pump(40);
+  assert.equal(drag.up(), 1);
+  assert.equal(slid.at(-1), "--i=1", "the knob lands on the stop that was lit");
+  // A frame queued before the release writes nothing after it.
+  drag.down(track, x(3), 5, 34, 1);
+  const before = slid.length;
+  assert.equal(drag.up(), 3);
+  pump(3);
+  assert.equal(slid.length, before + 1, "only the landing is written");
+});
+
+test("a click, a drag and a cancel each land the effort knob on the right stop", () => {
+  const { slid, near, box, track, drag, pump, i, x } = effortTrack();
+  // A quick click lands on the stop clicked, though the eased knob has not reached it yet.
+  drag.down(track, x(3), 5, 34, 0);
+  pump();
+  assert.ok(i() < 3);
+  assert.equal(drag.up(), 3, "a click on high picks high");
+  assert.equal(slid.at(-1), "--i=3");
+  // A slow drag from medium to the last stop picks the last stop.
+  drag.down(track, x(1), 5, 34, 1);
+  for (let px = x(1); px <= x(4) + 30; px += 2) drag.move(px), pump();
+  assert.equal(drag.up(), 4, "dragged to max, max");
+  // Past either end the knob stays on the track.
+  drag.down(track, -200, 5, 34, 2);
+  pump(40);
+  assert.equal(i(), 0);
+  assert.equal(drag.up(), 0);
+  // A cancelled drag goes back to the level it had, with the glide back on.
+  drag.down(track, x(4), 5, 34, 1);
+  pump(2);
+  drag.cancel(1);
+  assert.equal(slid.at(-1), "--i=1");
+  assert.equal(box.dragging, false);
   assert.equal(near.at(-1), undefined);
-  assert.equal(measured, 2);
+  assert.equal(box.measured, 4);
+});
+
+test("the effort knob's ease is the same at any frame rate, and reduced motion follows the pointer exactly", () => {
+  // What is left of the way to the pointer 48ms after the first frame.
+  const left = (ms: number) => {
+    const t = effortTrack();
+    t.drag.down(t.track, t.x(4), 5, 34, 0);
+    t.pump(1, ms);
+    const first = t.i();
+    t.pump(48 / ms, ms);
+    return (4 - t.i()) / (4 - first);
+  };
+  assert.ok(left(16) > 0.2 && left(16) < 0.6, "48ms in, part of the way is still to go: " + left(16));
+  assert.ok(Math.abs(left(16) - left(8)) < 0.001, "60Hz " + left(16) + " and 120Hz " + left(8) + " are as far along");
+  assert.ok(Math.abs(left(16) - left(4)) < 0.001, "and 240Hz " + left(4));
+  const still = effortTrack();
+  still.drag.down(still.track, still.x(4), 5, 34, 0, true);
+  still.pump();
+  assert.equal(still.i(), 4, "with reduced motion the first frame is where the pointer is");
+});
+
+test("the effort slider steps by arrow keys, Home and End, and stays inside its stops", () => {
+  const keys = ["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown", "Home", "End"];
+  assert.deepEqual(keys.map((k) => app.effortKey(k, 2, 5)), [3, 3, 1, 1, 0, 4]);
+  assert.deepEqual(keys.map((k) => app.effortKey(k, 0, 5)), [1, 1, 0, 0, 0, 4]);
+  assert.deepEqual(keys.map((k) => app.effortKey(k, 4, 5)), [4, 4, 3, 3, 0, 4]);
+  assert.equal(app.effortKey("Tab", 2, 5), undefined, "other keys pass through");
+  assert.equal(app.effortKey("a", 2, 5), undefined);
+});
+
+test("the effort slider hands its pointer to the drag, with the level it starts from and the reduced-motion setting", () => {
+  // At rest the slider carries no drag mark; the drag sets and clears it itself, in the same step as the landing.
+  assert.doesNotMatch(renderToStaticMarkup(<app.Effort levels={["low", "high"]} value="low" pick={none} />), /data-drag/);
   // The slider hands its moves to that drag and keeps layout reads out of them.
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   const effort = main.slice(main.indexOf("export function Effort("), main.indexOf("\nfunction UsageList("));
   const move = effort.slice(effort.indexOf("onPointerMove="), effort.indexOf("onPointerUp="));
   assert.match(move, /drag\.current!\.move\(/);
   assert.doesNotMatch(move, /getBoundingClientRect|getComputedStyle|useState|move\(stop/);
+  const press = effort.slice(effort.indexOf("onPointerDown="), effort.indexOf("onPointerMove="));
+  assert.match(press, /drag\.current!\.down\([^;]*, at, matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches\)/);
+  assert.doesNotMatch(effort, /data-drag=/, "React never holds the drag mark, so a landing never waits on a render");
+  assert.match(effort, /effortKey\(e\.key, at, levels\.length\)/);
   // Each moving layer keeps its own compositor layer, so a drag never repaints the track.
   for (const selector of [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"])
     assert.match(rule(selector), /\n\s*will-change: transform;/, selector);

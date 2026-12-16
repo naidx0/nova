@@ -88,7 +88,7 @@
   --soft: linear(0, 0.066, 0.204, 0.357, 0.498, 0.618, 0.715, 0.79, 0.847, 0.889, 0.921, 0.944, 0.96, 0.972, 0.98,
     0.986, 0.99, 0.993, 0.995, 0.997, 0.998, 0.998, 1);
   --glide: cubic-bezier(0.42, 0, 0.58, 1);
-  /* A long, soft landing with no overshoot: a knob let go glides onto its stop. */
+  /* A long, soft landing with no overshoot. */
   --settle: cubic-bezier(0.22, 1, 0.36, 1);
   --drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --t-drawer: 420ms;
@@ -3047,7 +3047,7 @@ kbd {
   overflow: hidden;
   transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (var(--at) - 1)), 1px));
   will-change: transform;
-  transition: transform var(--t-sheet) var(--settle);
+  transition: transform var(--t-sheet) var(--soft);
 }
 .effortTrack .fill > i::before {
   content: "";
@@ -3056,7 +3056,7 @@ kbd {
   background: linear-gradient(in oklch 90deg, var(--effort-start), var(--effort-mid) 60%, var(--effort-end));
   transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (1 - var(--at))), 1px));
   will-change: transform;
-  transition: transform var(--t-sheet) var(--settle);
+  transition: transform var(--t-sheet) var(--soft);
 }
 /* The grain: an even grid of dots in the surface's own ink, with ripples rolling out from below the track's start
    (--ripple, one band a loop). A ripple only eases each dot between a faint trough and a soft crest, so the grid
@@ -3081,7 +3081,7 @@ kbd {
   animation: ripple 3.2s linear infinite;
   transform: translateX(round(to-zero, calc((100% - 2 * var(--edge)) * (1 - var(--at))), 1px));
   will-change: transform;
-  transition: transform var(--t-sheet) var(--settle);
+  transition: transform var(--t-sheet) var(--soft);
 }
 .effortTrack .knob {
   position: absolute;
@@ -3094,7 +3094,7 @@ kbd {
   box-shadow: var(--knob-shadow);
   transform: translate(calc((100cqw - var(--dot)) * var(--at)), -50%);
   will-change: transform;
-  transition: transform var(--t-sheet) var(--settle), box-shadow var(--t-hover) ease-out;
+  transition: transform var(--t-sheet) var(--soft), box-shadow var(--t-hover) ease-out;
   pointer-events: none;
 }
 .effortTrack[data-drag] .knob,
@@ -3103,8 +3103,17 @@ kbd {
 .effortTrack[data-drag] .fill > i::after {
   transition: none;
 }
-.effortTrack[data-drag] .knob {
-  transform: translate(calc((100cqw - var(--dot)) * var(--at)), -50%) scale(1.04);
+/* Reduced motion: a landing is a cut, and the ripple stands still. */
+@media (prefers-reduced-motion: reduce) {
+  .effortTrack .knob,
+  .effortTrack .fill > i,
+  .effortTrack .fill > i::before,
+  .effortTrack .fill > i::after {
+    transition: none;
+  }
+  .effortTrack .fill > i::after {
+    animation: none;
+  }
 }
 .menu .effortTrack button {
   position: relative;
