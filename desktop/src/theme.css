@@ -805,11 +805,6 @@ main,
   height: 14px;
   width: 14px;
 }
-/* An agent's own mark beside its name: on the model chip, and on a thread row at the row's glyph size. */
-.glyph {
-  height: 14px;
-  width: 14px;
-}
 .rowMeta .glyph {
   height: 13px;
   width: 13px;

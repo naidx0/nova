@@ -722,15 +722,17 @@ try {
   assert.ok(await foot.evaluate((el) => {
     const sample = el.cloneNode(true);
     const reading = sample.querySelector(".gaugeReading");
-    const name = reading.querySelector("span");
-    name.textContent = "Antigravity";
-    reading.replaceChildren(name, "100%");
+    // The plan shows just its percentage. Context still has a label.
+    if (!/^(\d+%|—)$/.test(reading.textContent)) return false;
+    reading.textContent = "100%";
+    const context = sample.querySelector(".context .gaugeReading");
+    context.lastChild.textContent = "100%";
     el.after(sample);
-    const fits = name.scrollWidth <= name.clientWidth && sample.scrollWidth <= sample.clientWidth &&
-      reading.getBoundingClientRect().right <= sample.getBoundingClientRect().right;
+    const fits = [reading, context, context.querySelector("span"), sample].every((node) => node.scrollWidth <= node.clientWidth) &&
+      context.getBoundingClientRect().right <= sample.getBoundingClientRect().right;
     sample.remove();
     return fits;
-  }), "the full provider and percentage fit even at 280px");
+  }), "the plan percentage and labelled context reading fit even at 280px");
   await foot.evaluate((el) => el.style.removeProperty("width"));
   await snap("footer-usage");
   for (const gauge of await gauges.all()) {

@@ -35,7 +35,7 @@ export function Meter({ value, cells }: { value?: number; cells: number }) {
 function Gauge({ label, percent, alternate, description, provider, open, expanded, mark, tick }: {
   tick?: number;
   mark?: number;
-  label: string; percent?: number; alternate?: string; description: string;
+  label?: string; percent?: number; alternate?: string; description: string;
   provider?: string; open: () => void; expanded: boolean;
 }) {
   return (
@@ -47,7 +47,7 @@ function Gauge({ label, percent, alternate, description, provider, open, expande
       {mark !== undefined && <b className="mark" style={{ left: Math.min(100, mark * 100) + "%" }} />}
       {tick !== undefined && <i className="gaugePace" style={{ left: tick + "%" }} />}
       <span className="gaugeReading">
-        <span>{label}</span>
+        {label && <span>{label}</span>}
         {percent === undefined ? "—" : percent + "%"}
       </span>
       {alternate && <span className="gaugeAlt">{alternate}</span>}
@@ -133,8 +133,11 @@ export function compactAt(provider?: string, max?: number, reported?: number) {
 }
 
 const nameOf = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+const reportedWindows = (a: Data): Data[] => a.windows || [a.session, a.weekly].filter(Boolean);
+// After a reset the engine can send no windows and mark the last reading as lapsed.
+export const reportsLimit = (a: Data) => reportedWindows(a).length > 0 || a.state?.why === "lapsed";
 export function windowsOf(a: Data): Data[] {
-  return (a.windows || [a.session, a.weekly].filter(Boolean)).filter(
+  return reportedWindows(a).filter(
     (w: Data) =>
       Number.isFinite(w.used_pct) && (!w.resets_at || w.resets_at > Date.now()),
   );
@@ -146,6 +149,7 @@ function peak(accounts: Data[]) {
 function describe(accounts: Data[]) {
   return (
     accounts
+      .filter(reportsLimit)
       .map((a) => {
         const rows = windowsOf(a).map(
           (w) =>
@@ -163,7 +167,7 @@ function describe(accounts: Data[]) {
         ]
           .filter(Boolean)
           .join("  ");
-        return [account, ...(rows.length ? rows : ["Quota unavailable"])].join(
+        return [account, ...(rows.length ? rows : ["Reset since the last reading"])].join(
           "\n",
         );
       })
@@ -251,7 +255,7 @@ export function Footer({
     <footer inert={covered}>
       {children}
       <div className="grow" />
-      <Gauge label={id ? nameOf(id) : "Plan"} provider={id} percent={plan} tick={highest && pace(highest, now).tick}
+      <Gauge provider={id} percent={plan} tick={highest && pace(highest, now).tick}
         alternate={highest?.resets_at > now ? span(highest.resets_at - now) : undefined}
         description={describe(plans)} open={open} expanded={expanded} />
       {detail && <Gauge label="Context" percent={context} description={tip} mark={mark}
@@ -264,8 +268,9 @@ export function Footer({
 
 export function PlanBreakdown({ limits, providers }: { limits: Data[]; providers?: Provider[] }) {
   const now = Date.now();
-  if (!limits.length) return <p className="muted usageNone">Plan quota unavailable</p>;
-  return limits.map((a) => (
+  const shown = limits.filter(reportsLimit);
+  if (!shown.length) return <p className="muted usageNone">No plan limits reported</p>;
+  return shown.map((a) => (
     <section key={a.provider + "/" + a.account_id} className="usageAccount">
       <div className="usageWho">
         <b>{providers?.find((p) => p.id === a.provider)?.name || nameOf(a.provider)}</b>
@@ -274,7 +279,7 @@ export function PlanBreakdown({ limits, providers }: { limits: Data[]; providers
       {windowsOf(a).map((w) => (
         <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} />
       ))}
-      {!windowsOf(a).length && <p className="muted">Quota unavailable</p>}
+      {!windowsOf(a).length && <p className="muted">Reset since the last reading</p>}
     </section>
   ));
 }

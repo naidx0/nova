@@ -92,7 +92,7 @@ import {
 import { ProviderLogo, ServiceLogo } from "./connectors_logos";
 import { SelectPill } from "./select_pill";
 import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes, type Point } from "./menu";
-import { asTokens, asUsd, Figure, PlanWindow, Waffle, windowsOf, type Format } from "./quota";
+import { asTokens, asUsd, Figure, PlanWindow, reportsLimit, Waffle, windowsOf, type Format } from "./quota";
 import "./pages_v2.css";
 import previewFrame from "./preview_frame.json";
 // The pages chunk's default is the limit card, which the thread view loads with them only when a limit holds a thread.
@@ -765,11 +765,7 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
   );
   const now = Date.now();
   const [all, expand] = useState("");
-  // Only providers that report a limit, now or before a reset since (the engine sends a lapsed window as no windows
-  // and state.why "lapsed"): one that never says leaves no card.
-  const reported = (a: Data) =>
-    ((a.windows || [a.session, a.weekly].filter(Boolean)) as Data[]).length > 0 || a.state?.why === "lapsed";
-  const shown = limits.filter(reported);
+  const shown = limits.filter(reportsLimit);
   if (!shown.length)
     return (
       <section className="group limitEmpty">
