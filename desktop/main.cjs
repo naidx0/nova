@@ -56,6 +56,8 @@ const entry = pathToFileURL(join(__dirname, "dist", "index.html")).href;
 // Nova's own icon (icon.mjs), never Electron's: Windows draws the window's in the taskbar, and a source run's Dock shows
 // Electron's own until it is set.
 const appIcon = join(__dirname, "icons", process.platform === "win32" ? "nova.ico" : "nova.png");
+// Windows groups taskbar buttons and Alt+Tab by this id; left unset, Nova shares Electron's default identity.
+if (process.platform === "win32") app.setAppUserModelId("app.sequence.next");
 let win,
   child,
   socket,
