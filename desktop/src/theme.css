@@ -805,15 +805,6 @@ main,
   height: 14px;
   width: 14px;
 }
-/* An agent's own mark beside its name: on the model chip, and on a thread row at the row's glyph size. */
-.glyph {
-  height: 14px;
-  width: 14px;
-}
-.rowMeta .glyph {
-  height: 13px;
-  width: 13px;
-}
 .shelf[aria-expanded="false"] svg {
   transform: rotate(-90deg);
 }
@@ -2222,43 +2213,6 @@ article .fileRef:hover > code {
   background: var(--t1);
   box-shadow: none;
 }
-/* A dismissed limit whose resume is still armed: the same layer, one line high, with its countdown and Cancel. */
-.limitChip {
-  padding: 5px 5px 6px 14px;
-}
-.limitChip b {
-  font-weight: 500;
-  color: var(--t1);
-}
-.limitChip .limitHoldActions button {
-  min-height: 28px;
-  padding: 0 12px;
-}
-/* Another agent or model took the thread over: a flat rule across the transcript with one quiet line in its middle. */
-.switchLine {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 12px 0;
-  font-size: var(--f12);
-  color: var(--t3);
-}
-.switchLine::before,
-.switchLine::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--line);
-}
-.switchLine span {
-  max-width: 80%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.switchLine[data-failed] {
-  color: var(--del-text);
-}
 /* Settings > Usage > Continuity: the same translucent card, under the plan limits. */
 .continuity {
   margin-top: 16px;
@@ -3577,6 +3531,89 @@ button.sq.ghost svg {
 }
 .group > .line + .line {
   border-top: 1px solid var(--line);
+}
+/* Settings > Providers: every provider in a list on the left, the one open on the right. */
+.providers {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.providerList {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.providerTab {
+  min-height: 48px;
+  padding: 6px 10px;
+  gap: 10px;
+  border-radius: var(--r-row);
+  text-align: left;
+}
+.providerTab:hover {
+  background: var(--hov);
+}
+.providerTab[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--t1);
+}
+.providerTabName {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.providerTabName small {
+  display: flex;
+  gap: 8px;
+  font-size: var(--f11);
+  font-weight: 400;
+  color: var(--t3);
+}
+.providerDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.providerDot[data-state="ready"] {
+  background: var(--add);
+  box-shadow: none;
+}
+.providerDot[data-state="attention"] {
+  background: var(--warn);
+  box-shadow: none;
+}
+.providerDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.providerDetail > .line h2 {
+  font-size: 19px;
+  font-weight: 550;
+  letter-spacing: -0.025em;
+}
+.providerDetail > .line h3 {
+  margin: 16px 0 0;
+}
+.providerDetail > .line p {
+  font-size: var(--f12);
+}
+.accountMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.providerDetail .modelName {
+  font: 400 var(--f12) / 1.5 var(--mono);
+  color: var(--t1);
 }
 .selectPill {
   position: relative;

@@ -56,6 +56,7 @@ import {
   type Pilot,
   type Provider,
   type CliUpdate,
+  type Defaults,
   providerModels,
   visibleProviders,
   type AnchorCount,
@@ -158,7 +159,7 @@ function Control({
   const state = (t: Data) =>
     pending.has(t.id) || t.status === "NeedsYou"
       ? "Needs you"
-      : t.status === "Working" || t.status === "Waiting"
+      : t.status === "Working"
         ? "Running"
         : t.status;
   const choices = ["Needs you", "Running", "Failed"];
@@ -4245,7 +4246,7 @@ export function ProviderSetup({
             Check again
           </button>
           {probe?.installed && (canSignIn || signedIn) && (
-            <button className="primary" disabled={!!busy} onClick={connect}>
+            <button className="sq solid" disabled={!!busy} onClick={connect}>
               {signedIn ? "Use CLI account" : "Sign in"}
             </button>
           )}
@@ -4255,9 +4256,56 @@ export function ProviderSetup({
   );
 }
 
-// A provider's card: its logo and name, whether the model picker lists it, each account with what can be done with it,
-// and the models it offers, current first with the older ones folded.
-function ProviderCard({
+/** Where a provider stands in the list: an account of it can run now, it has accounts but none can, or it has none. */
+export function providerState(accounts: Data[]) {
+  if (accounts.some((a) => a.sign_in === "signed_in")) return "ready";
+  return accounts.length ? "attention" : "none";
+}
+
+// One provider in the list on the left of Settings > Providers: its logo, its name, its accounts and whether one can
+// run now. Pressing it opens the provider on the right.
+function ProviderTab({
+  id,
+  name,
+  accounts,
+  hidden,
+  open,
+  choose,
+}: {
+  id: string;
+  name: string;
+  accounts: Data[];
+  hidden: boolean;
+  open: boolean;
+  choose: () => void;
+}) {
+  const state = providerState(accounts);
+  return (
+    <button type="button" className="providerTab" aria-pressed={open} onClick={choose}>
+      <ProviderLogo id={id} className="size-5" />
+      <span className="providerTabName">
+        <b className="truncate">{name}</b>
+        <small>
+          <span>
+            {accounts.length
+              ? accounts.length + (accounts.length === 1 ? " account" : " accounts")
+              : "No account"}
+          </span>
+          {hidden && <span>Hidden</span>}
+        </small>
+      </span>
+      <i
+        className="providerDot"
+        data-state={state}
+        title={state === "ready" ? "Signed in" : state === "attention" ? "Needs sign-in" : "No account"}
+      />
+    </button>
+  );
+}
+
+// The provider open on the right of Settings > Providers: its CLI, its accounts on this computer (which one new chats
+// run on, each one's plan, and what can be done with it) and its models (which the picker lists, and the default).
+function ProviderDetail({
   id,
   provider,
   accounts,
@@ -4271,6 +4319,8 @@ function ProviderCard({
   cli,
   updateCli,
   autoUpdate,
+  defaults,
+  setDefault,
 }: {
   id: string;
   provider?: Provider;
@@ -4285,189 +4335,256 @@ function ProviderCard({
   cli?: CliUpdate;
   updateCli?: (name: string) => void;
   autoUpdate?: (on: boolean) => void;
+  defaults?: Defaults;
+  setDefault: (model: string, effort?: string) => void;
 }) {
   const [editing, edit] = useState("");
   const [draft, write] = useState("");
   const [removing, confirm] = useState("");
   const [older, showOlder] = useState(false);
   const name = provider?.name || label(id);
-  const list = providerModels(provider?.models || []);
+  const models = provider?.models || [];
+  const list = providerModels(models);
   const shown = !hidden?.includes(id);
+  const flip = (key: string) =>
+    hide?.(hidden?.includes(key) ? hidden.filter((h) => h !== key) : [...(hidden || []), key]);
+  const pick = defaults?.default?.provider === id ? defaults.default : undefined;
   return (
-    <section className="group mb-3">
+    <section className="providerDetail" aria-label={name}>
       <div className="line">
         <span>
           <ProviderLogo id={id} className="size-5" />
-          {name}
+          <h2>{name}</h2>
         </span>
-        <span>
-          <Badge>
-            {accounts.length ? accounts.length + (accounts.length === 1 ? " account" : " accounts") : "No account"}
-          </Badge>
-          {hide && !!provider?.models.length && (
-            <Toggle
-              name={"Show " + name + " in the model picker"}
-              checked={shown}
-              change={() => hide(shown ? [...(hidden || []), id] : (hidden || []).filter((h) => h !== id))}
-            />
-          )}
-        </span>
+        {hide && !!models.length && (
+          <span>
+            <span className="muted">In the model picker</span>
+            <Toggle name={"Show " + name + " in the model picker"} checked={shown} change={() => flip(id)} />
+          </span>
+        )}
       </div>
-      {cli && <CliUpdateRows cli={cli} name={name} busy={busy} update={() => updateCli?.(name)} auto={autoUpdate} />}
-      {accounts.map((a) => {
-        const ready = a.sign_in === "signed_in";
-        const title = a.name || a.identity || name;
-        if (editing === a.id)
-          return (
-            <form
-              className="line"
-              key={a.id}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const next = draft.trim();
-                if (!next) return;
-                run("Renaming", async () => {
-                  await rpc("accounts_rename", { account_id: a.id, name: next });
-                  edit("");
-                  refresh();
-                });
-              }}
-            >
-              <input
-                className="grow"
-                aria-label="Account name"
-                value={draft}
-                autoFocus
-                onChange={(e) => write(e.target.value)}
-              />
-              <span>
-                <button type="button" disabled={!!busy} onClick={() => edit("")}>
-                  Cancel
-                </button>
-                <button className="primary" disabled={!!busy || !draft.trim()}>
-                  Save
-                </button>
-              </span>
-            </form>
-          );
-        if (removing === a.id)
-          return (
-            <div className="line flex-wrap" key={a.id}>
-              <p className="grow min-w-0">
-                Remove {title} from Nova? {name}'s own sign-in on this computer stays as it is.
-              </p>
-              <span>
-                <button disabled={!!busy} onClick={() => confirm("")}>
-                  Cancel
-                </button>
-                <button
-                  className="primary"
-                  disabled={!!busy}
-                  onClick={() =>
-                    run("Removing", async () => {
-                      await rpc("accounts_remove", { account_id: a.id });
-                      confirm("");
-                      refresh();
-                    })
-                  }
-                >
-                  Remove
-                </button>
-              </span>
-            </div>
-          );
-        return (
-          <div className="line flex-wrap" key={a.id}>
-            <div className="grow min-w-0">
-              <b className="break-words">{title}</b>
-              <p>
-                {[a.identity && a.identity !== title && a.identity, a.plan, a.is_default && "Default"]
-                  .filter(Boolean)
-                  .join(", ")}
-              </p>
-            </div>
-            <span>
-              <span className={ready ? "green" : "muted"}>
-                {ready
-                  ? a.connected_as === "cli_sign_in" ? "Signed in" : "Ready"
-                  : a.sign_in === "expired" ? "Expired" : "Signed out"}
-              </span>
-              {!ready && (
-                <button disabled={!!busy} className="pill" onClick={() => signIn(a.id)}>
-                  Sign in again
-                </button>
-              )}
-              {ready && !a.is_default && (
-                <button
-                  className="pill"
-                  disabled={!!busy}
-                  onClick={() =>
-                    run("Saving", async () => {
-                      await rpc("accounts_set_default", { account_id: a.id });
-                      refresh();
-                    })
-                  }
-                >
-                  Make default
-                </button>
-              )}
-              <button
-                className="pill"
-                title="Rename"
-                aria-label={"Rename " + title}
-                disabled={!!busy}
-                onClick={() => {
-                  confirm("");
-                  write(a.name || "");
-                  edit(a.id);
-                }}
-              >
-                <PenLine />
-              </button>
-              <button
-                className="pill"
-                title="Remove"
-                aria-label={"Remove " + title}
-                disabled={!!busy}
-                onClick={() => {
-                  edit("");
-                  confirm(a.id);
-                }}
-              >
-                <X />
-              </button>
-            </span>
-          </div>
-        );
-      })}
+      {cli && (
+        <section className="group">
+          <CliUpdateRows cli={cli} name={name} busy={busy} update={() => updateCli?.(name)} auto={autoUpdate} />
+        </section>
+      )}
       <div className="line">
-        <button className="pill" disabled={!!busy} onClick={addAccount}>
+        <div>
+          <h3>Accounts on this computer</h3>
+          <p>New chats run on the default.</p>
+        </div>
+        <button className="pill shrink-0" disabled={!!busy} onClick={addAccount}>
           <Plus />
           Add account
         </button>
       </div>
-      {!!provider?.models.length && (
-        <div className="py-3">
-          <p className="muted">
-            {provider.source === "cli" ? "Models from the CLI" : "Built-in models"}
-          </p>
-          <div className="flex flex-wrap gap-2 mt-3">
-            {[...list.current, ...(older ? list.older : [])].map((m) => (
-              <Badge key={m.id}>{m.label}</Badge>
-            ))}
+      <section className="group">
+        {!accounts.length && (
+          <div className="line">
+            <p>No account yet. Add one to run {name} on this computer.</p>
           </div>
-          {!!list.older.length && (
-            <button className="mt-3" aria-expanded={older} onClick={() => showOlder(!older)}>
-              {older ? "Hide older models" : "Show older models (" + list.older.length + ")"}
-            </button>
-          )}
-        </div>
+        )}
+        {accounts.map((a) => {
+          const ready = a.sign_in === "signed_in";
+          const title = a.name || a.identity || name;
+          if (editing === a.id)
+            return (
+              <form
+                className="line"
+                key={a.id}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const next = draft.trim();
+                  if (!next) return;
+                  run("Renaming", async () => {
+                    await rpc("accounts_rename", { account_id: a.id, name: next });
+                    edit("");
+                    refresh();
+                  });
+                }}
+              >
+                <input
+                  className="grow"
+                  aria-label="Account name"
+                  value={draft}
+                  autoFocus
+                  onChange={(e) => write(e.target.value)}
+                />
+                <span>
+                  <button type="button" disabled={!!busy} onClick={() => edit("")}>
+                    Cancel
+                  </button>
+                  <button className="sq solid" disabled={!!busy || !draft.trim()}>
+                    Save
+                  </button>
+                </span>
+              </form>
+            );
+          if (removing === a.id)
+            return (
+              <div className="line flex-wrap" key={a.id}>
+                <p className="grow min-w-0">
+                  Remove {title} from Nova? {name}'s own sign-in on this computer stays as it is.
+                </p>
+                <span>
+                  <button disabled={!!busy} onClick={() => confirm("")}>
+                    Cancel
+                  </button>
+                  <button
+                    className="sq solid"
+                    disabled={!!busy}
+                    onClick={() =>
+                      run("Removing", async () => {
+                        await rpc("accounts_remove", { account_id: a.id });
+                        confirm("");
+                        refresh();
+                      })
+                    }
+                  >
+                    Remove
+                  </button>
+                </span>
+              </div>
+            );
+          return (
+            <div className="line" key={a.id}>
+              <div className="grow min-w-0">
+                <span className="accountMeta">
+                  <b className="break-words">{title}</b>
+                  {a.is_default && <Badge>Default</Badge>}
+                  {a.plan && <Badge>{a.plan}</Badge>}
+                </span>
+                <p className="accountMeta">
+                  <span className={ready ? "green" : a.sign_in === "expired" ? "red" : undefined}>
+                    {ready ? "Signed in" : a.sign_in === "expired" ? "Expired" : "Signed out"}
+                  </span>
+                  {a.identity && a.identity !== title && <span>{a.identity}</span>}
+                  <span>
+                    {a.connected_as === "api_key" ? "API key" : a.connected_as === "proxy" ? "Proxy" : "CLI sign-in"}
+                  </span>
+                </p>
+              </div>
+              <span className="shrink-0">
+                {!ready && (
+                  <button disabled={!!busy} className="pill" onClick={() => signIn(a.id)}>
+                    Sign in again
+                  </button>
+                )}
+                {ready && !a.is_default && (
+                  <button
+                    className="pill"
+                    disabled={!!busy}
+                    onClick={() =>
+                      run("Saving", async () => {
+                        await rpc("accounts_set_default", { account_id: a.id });
+                        refresh();
+                      })
+                    }
+                  >
+                    Make default
+                  </button>
+                )}
+                <button
+                  className="pill"
+                  title="Refresh sign-in, plan and limits"
+                  aria-label={"Refresh " + title}
+                  disabled={!!busy}
+                  onClick={() =>
+                    run("Refreshing " + title, async () => {
+                      await rpc("accounts_refresh", { account_id: a.id });
+                      refresh();
+                    })
+                  }
+                >
+                  <RefreshCw />
+                </button>
+                <button
+                  className="pill"
+                  title="Rename"
+                  aria-label={"Rename " + title}
+                  disabled={!!busy}
+                  onClick={() => {
+                    confirm("");
+                    write(a.name || "");
+                    edit(a.id);
+                  }}
+                >
+                  <PenLine />
+                </button>
+                <button
+                  className="pill"
+                  title="Remove"
+                  aria-label={"Remove " + title}
+                  disabled={!!busy}
+                  onClick={() => {
+                    edit("");
+                    confirm(a.id);
+                  }}
+                >
+                  <X />
+                </button>
+              </span>
+            </div>
+          );
+        })}
+      </section>
+      {!!models.length && (
+        <>
+          <div className="line">
+            <div>
+              <h3>Models</h3>
+              <p>{provider?.source === "cli" ? "As the CLI lists them" : "Built in"}</p>
+            </div>
+          </div>
+          <section className="group">
+            <Row
+              title="Default for new chats"
+              note={pick ? undefined : "New chats start on another provider."}
+            >
+              {pick ? (
+                <ModelEffort
+                  provider={provider}
+                  model={pick.model}
+                  effort={pick.effort || undefined}
+                  disabled={!!busy}
+                  change={(choice) => setDefault(choice.model, choice.effort)}
+                />
+              ) : (
+                <button className="pill" disabled={!!busy} onClick={() => setDefault(models[0].id)}>
+                  Use for new chats
+                </button>
+              )}
+            </Row>
+            {[...list.current, ...(older ? list.older : [])].map((m) => (
+              <div className="line" key={m.id}>
+                <span className="modelName truncate">{m.label}</span>
+                <span>
+                  {pick?.model === m.id && <Badge>Default</Badge>}
+                  {hide && (
+                    <Toggle
+                      name={"Show " + m.label + " in the model picker"}
+                      checked={!hidden?.includes(id + "/" + m.id)}
+                      change={() => flip(id + "/" + m.id)}
+                    />
+                  )}
+                </span>
+              </div>
+            ))}
+            {!!list.older.length && (
+              <div className="line">
+                <button aria-expanded={older} onClick={() => showOlder(!older)}>
+                  {older ? "Hide older models" : "Show older models (" + list.older.length + ")"}
+                </button>
+              </div>
+            )}
+          </section>
+        </>
       )}
     </section>
   );
 }
 
-/** A provider's CLI on its card: the version it runs against the newest Nova found, "Update", and whether it updates
+/** A provider's CLI in its detail: the version it runs against the newest Nova found, "Update", and whether it updates
  * by itself once no chat is using it. */
 export function CliUpdateRows({
   cli,
@@ -4519,6 +4636,7 @@ export function ProviderSettings({
   refresh,
   hidden,
   hide,
+  defaults,
 }: {
   providers: Provider[];
   accounts: Data[];
@@ -4526,9 +4644,12 @@ export function ProviderSettings({
   refresh: () => void;
   hidden?: string[];
   hide?: (hidden: string[]) => void;
+  defaults?: Defaults;
 }) {
   const [adding, add] = useState(startAdding);
   const [selected, pick] = useState("");
+  // The provider open on the right; the first in the list when it is none of them (or was just removed).
+  const [opened, openProvider] = useState("");
   const [probe, checked] = useState<Data>();
   const [progress, update] = useState<Data>();
   const [busy, working] = useState("");
@@ -4598,6 +4719,7 @@ export function ProviderSettings({
   );
   function connect(provider: string, account_id?: string, own = false) {
     pick(provider);
+    openProvider(provider);
     add(true);
     login.current = account_id || provider;
     run("Starting sign-in", async () => {
@@ -4609,6 +4731,7 @@ export function ProviderSettings({
   }
   function check(kind: string) {
     pick(kind);
+    openProvider(kind);
     add(true);
     checked(undefined);
     update(undefined);
@@ -4634,11 +4757,27 @@ export function ProviderSettings({
       recheck((n) => n + 1);
     });
   }
-  // A card for every provider the model picker can list, and for any other that holds an account.
-  const cards = [
+  // Every provider the model picker can list, and any other that holds an account.
+  const listed = [
     ...providers.filter((p) => p.models.length || saved.some((a) => a.provider === p.id)).map((p) => p.id),
     ...accounts.map((g) => g.provider as string).filter((id) => !providers.some((p) => p.id === id)),
   ];
+  const open = listed.includes(opened) ? opened : listed[0] || "";
+  const accountsOf = (id: string): Data[] => accounts.find((g) => g.provider === id)?.accounts || [];
+  const nameOf = (id: string) => providers.find((p) => p.id === id)?.name || label(id);
+  function setDefault(provider: string, model: string, effort?: string) {
+    const m = providers.find((p) => p.id === provider)?.models.find((x) => x.id === model);
+    const level =
+      (effort && m?.efforts.includes(effort) ? effort : "") ||
+      defaults?.efforts[provider + "/" + model] ||
+      m?.recommended ||
+      m?.efforts[0] ||
+      "";
+    run("Saving", async () => {
+      await rpc("default", { provider, model, effort: level });
+      refresh();
+    });
+  }
   return (
     <>
       <div className="line my-4 flex-wrap">
@@ -4668,7 +4807,7 @@ export function ProviderSettings({
         </button>
         {!adding && (
           <button
-            className="primary"
+            className="sq solid"
             disabled={!!busy}
             onClick={() => {
               add(true);
@@ -4736,7 +4875,7 @@ export function ProviderSettings({
                     </button>
                     <button
                       disabled={!!busy}
-                      className="primary"
+                      className="sq solid"
                       onClick={() =>
                         run("Connecting", async () => {
                           const account = await rpc("accounts_adopt_login", {
@@ -4793,7 +4932,7 @@ export function ProviderSettings({
                         name="code"
                         aria-label="Sign-in code"
                       />
-                      <button className="primary" disabled={!!busy}>
+                      <button className="sq solid" disabled={!!busy}>
                         Submit code
                       </button>
                     </form>
@@ -4830,37 +4969,51 @@ export function ProviderSettings({
             />
           )}
         </section>
+      ) : !listed.length ? (
+        <p>No providers yet. Add one to start.</p>
       ) : (
-        <>
-          {!cards.length && <p>No providers yet. Add one to start.</p>}
-          {cards.map((id) => (
-            <ProviderCard
-              key={id}
-              id={id}
-              provider={providers.find((p) => p.id === id)}
-              accounts={accounts.find((g) => g.provider === id)?.accounts || []}
+          <div className="providers">
+            <nav className="providerList" aria-label="Providers">
+              {listed.map((id) => (
+                <ProviderTab
+                  key={id}
+                  id={id}
+                  name={nameOf(id)}
+                  accounts={accountsOf(id)}
+                  hidden={!!hidden?.includes(id)}
+                  open={id === open}
+                  choose={() => openProvider(id)}
+                />
+              ))}
+            </nav>
+            <ProviderDetail
+              key={open}
+              id={open}
+              provider={providers.find((p) => p.id === open)}
+              accounts={accountsOf(open)}
               hidden={hidden}
               hide={hide}
               busy={busy}
               run={run}
-              signIn={(account_id) => connect(id, account_id)}
+              signIn={(account_id) => connect(open, account_id)}
               addAccount={() => {
                 show("");
-                check(id);
+                check(open);
               }}
               refresh={refresh}
-              cli={clis.data?.find((c) => c.name === id)}
-              updateCli={(title) => updateCli(id, title)}
+              cli={clis.data?.find((c) => c.name === open)}
+              updateCli={(title) => updateCli(open, title)}
               autoUpdate={(on) =>
                 run("Saving", async () => {
-                  await rpc("cli_auto_update", { name: id, on });
+                  await rpc("cli_auto_update", { name: open, on });
                   recheck((n) => n + 1);
                 })
               }
+              defaults={defaults}
+              setDefault={(model, effort) => setDefault(open, model, effort)}
             />
-          ))}
-        </>
-      )}
+          </div>
+        )}
     </>
   );
 }
@@ -4873,6 +5026,7 @@ export function Settings({
   model,
   providers,
   accounts,
+  defaults,
   refresh,
   home,
   machines,
@@ -4884,6 +5038,7 @@ export function Settings({
   model: string;
   providers: Provider[];
   accounts: Data[];
+  defaults?: Defaults;
   refresh: () => void;
   home: Home;
   machines: Data[];
@@ -5103,6 +5258,7 @@ export function Settings({
               refresh={refresh}
               hidden={prefs.hidden}
               hide={(hidden) => save({ hidden })}
+              defaults={defaults}
             />
           )}
           {/* Failover is between providers, so it is set where they are. */}
