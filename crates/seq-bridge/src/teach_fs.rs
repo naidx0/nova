@@ -23,6 +23,7 @@ impl Directory {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
+            let resolved = macos_system_root(path);
             let mut dir = Self {
                 path: PathBuf::from("/"),
                 handle: OpenOptions::new()
@@ -31,7 +32,7 @@ impl Directory {
                     .open("/")
                     .map_err(e)?,
             };
-            for part in path.components() {
+            for part in resolved.components() {
                 if let Component::Normal(name) = part {
                     dir = dir.child_unix(name, false, false)?;
                 }
@@ -218,6 +219,19 @@ fn is_link(meta: &Metadata) -> bool {
     }
     #[cfg(not(windows))]
     meta.file_type().is_symlink()
+}
+
+#[cfg(unix)]
+fn macos_system_root(path: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        for (alias, target) in [("/var", "/private/var"), ("/tmp", "/private/tmp")] {
+            if let Ok(rest) = path.strip_prefix(alias) {
+                return Path::new(target).join(rest);
+            }
+        }
+    }
+    path.to_path_buf()
 }
 
 #[cfg(unix)]
