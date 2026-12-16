@@ -181,7 +181,6 @@ function dispose() {
   if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);
   pane = source = undefined;
   paneTeachView = paneTarget = teachPreload = undefined;
-  failedTarget = "";
   tell(true);
 }
 const origin = (url) => {
