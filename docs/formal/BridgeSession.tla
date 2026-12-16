@@ -10,6 +10,8 @@
 (* nobody reached. The intruder is any web content (a preview pane, a page   *)
 (* in a browser): it cannot read the credential and its WebSocket always     *)
 (* carries an Origin.                                                         *)
+(* The sandboxed Teach recorder uses trace IPC scoped to its preview frame.    *)
+(* It exposes no page API and has no access to the bridge credential or RPC.   *)
 (*                                                                            *)
 (* The bridge's loop breaks on stdin EOF (parent.next_line), a close frame,  *)
 (* or a dead socket (Notice). Teardown is run() returning: Terminals::drop   *)

@@ -125,6 +125,11 @@ function artifact(html, dark, system = dark) {
 }
 // A failed load the Browser shows in the page's place: the page's own frame, never a load the next navigation replaced
 // (-3) or a frame inside the page.
+function previewDisplayUrl(raw) {
+  const url = URL.parse(raw);
+  return url && (url.protocol === "http:" || url.protocol === "https:") ? url.origin + url.pathname : null;
+}
+
 function failure(code, description, url, mainFrame) {
   if (!mainFrame || code === -3) return null;
   return { url: String(url || ""), description: String(description || "The page did not load") };
@@ -171,4 +176,4 @@ async function writePage(html, root = tmpdir()) {
   return file;
 }
 
-module.exports = { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages };
+module.exports = { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl };
