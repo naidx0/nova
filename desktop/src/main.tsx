@@ -1764,7 +1764,7 @@ function App() {
     input.current?.focus();
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
-  const chosen = lands === "thread" ? undefined : machines.find((m) => !m.this && m.key === machine);
+  const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = offerNote(providers, provider?.id, chosen?.providers, chosen?.name);
   const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   async function send() {
