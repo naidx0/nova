@@ -499,6 +499,8 @@ mod tests {
         let notes = dir.path().join("notes");
         std::fs::create_dir_all(&notes).unwrap();
         let notes = notes.to_string_lossy().into_owned();
+        // Another repository that is also called nova.
+        let fork = repo(dir.path(), "fork-nova", "git@gitlab.com:else/nova.git");
 
         let mut pc = Store::memory_db().unwrap();
         pc.set_auto_thread_backfill(true);
@@ -507,6 +509,8 @@ mod tests {
             .unwrap();
         pc.add_message(pc_fix, "user", "text", "go").unwrap();
         let mac = Store::memory_db().unwrap();
+        mac.create_thread_as("Fork work", "claude", None, "chat", Some(&fork))
+            .unwrap();
         let on_main = mac
             .create_thread_as("Mac on main", "claude", None, "chat", Some(&worktree))
             .unwrap();
@@ -537,6 +541,17 @@ mod tests {
         );
         assert_eq!(mine.folder, worktree, "this computer's own folder");
         assert_eq!(copy.folder, "", "a copy's folder stays on its computer");
+        assert_eq!(
+            (mine.repo.as_str(), copy.repo.as_str()),
+            ("git:github.com/owner/nova", "git:github.com/owner/nova"),
+            "both group and match by the repository"
+        );
+        let fork = row("Fork work");
+        assert_eq!(fork.workspace, "nova", "shown by its name");
+        assert_eq!(
+            fork.repo, "git:gitlab.com/else/nova",
+            "another repository of the same name stays apart"
+        );
         assert_eq!(loose.id, in_notes.to_string());
         assert_eq!(
             (loose.workspace.as_str(), loose.folder.as_str()),

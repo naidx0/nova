@@ -842,6 +842,11 @@ function UsageList({ limits, providers, open }: { limits: Data[]; providers: Pro
 type Mark = { pattern: string; tone: string };
 // A project is known by its folder's name, so its threads and the new-thread line, on any computer, share one mark.
 const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
+// The folder a thread's file links open against: its own here, else (a copy of another computer's) this computer's
+// folder of the same repository, matched by `repo`, never by a name another repository may share.
+export function rootOf(thread: Thread | undefined, rows: Thread[]) {
+  return thread?.folder || (thread?.repo && rows.find((r) => r.folder && r.repo === thread.repo)?.folder) || undefined;
+}
 // Every project has a mark before anyone picks one: its path chooses a tone and a pattern.
 function autoMark(path: string): Mark {
   let h = 0;
@@ -1876,9 +1881,11 @@ function App() {
     const closed = shelvesClosed.includes(s);
     const projects = new Map<string, Thread[]>();
     if (groupByProject) {
+      // One group per repository (`repo`), so two that share a name stay apart; it is shown by its name.
       for (const t of items) {
-        if (!projects.has(t.workspace)) projects.set(t.workspace, []);
-        projects.get(t.workspace)!.push(t);
+        const key = t.repo || t.workspace;
+        if (!projects.has(key)) projects.set(key, []);
+        projects.get(key)!.push(t);
       }
     }
     function row(t: Thread & Data) {
@@ -2020,11 +2027,11 @@ function App() {
           {items.length}
           <ChevronDown />
         </button>
-        {!closed && (groupByProject ? [...projects].map(([name, threads]) => (
-          <details key={name} open>
+        {!closed && (groupByProject ? [...projects].map(([key, threads]) => (
+          <details key={key} open>
             <summary className="projectGroup cursor-pointer truncate p-2 text-(--t2)">
-              <ProjectMark {...markOf(name)} />
-              {name.split(/[\\/]/).at(-1)}
+              <ProjectMark {...markOf(threads[0].workspace)} />
+              {threads[0].workspace.split(/[\\/]/).at(-1)}
             </summary>
             {threads.map(row)}
           </details>
@@ -2637,8 +2644,7 @@ function App() {
                     agents={children}
                     stopAgents={() => void Promise.all(children.filter((a) => a.running)
                       .map((a) => call("stopChild", { thread, id: a.id }))).then(refresh, (e) => report(reason(e)))}
-                    root={current?.folder || home.projects.find((p) => p.name === projectName(current?.workspace || ""))?.path
-                      || scope.project}
+                    root={rootOf(current, rows) || scope.project}
                   />
                 </>
               )}

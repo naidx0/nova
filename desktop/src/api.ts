@@ -7,6 +7,8 @@ export type Thread = {
   workspace: string;
   /** Its folder on this computer; empty for a copy of another computer's thread. */
   folder?: string;
+  /** Its project's identity on every computer: `git:host/owner/repo`, `path:<hash>` for a folder with no remote. */
+  repo?: string;
   pinned: boolean;
   settled: boolean;
   status: string;
