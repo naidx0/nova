@@ -97,7 +97,7 @@ import {
   type TurnArtifact,
   type DesktopRpc,
 } from "./api";
-import { Bot, ChannelTile, PilotModel, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
+import { Bot, ChannelTile, PilotModel, pilotPlaceholder, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
 // The pages and Settings are not drawn at launch: they load after the first paint, before anyone opens one.
 const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
@@ -843,6 +843,11 @@ function UsageList({ limits, providers, open }: { limits: Data[]; providers: Pro
 type Mark = { pattern: string; tone: string };
 // A project is known by its folder's name, so its threads and the new-thread line, on any computer, share one mark.
 const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
+// The folder a thread's file links open against: its own here, else (a copy of another computer's) this computer's
+// folder of the same repository, matched by `repo`, never by a name another repository may share.
+export function rootOf(thread: Thread | undefined, rows: Thread[]) {
+  return thread?.folder || (thread?.repo && rows.find((r) => r.folder && r.repo === thread.repo)?.folder) || undefined;
+}
 // Every project has a mark before anyone picks one: its path chooses a tone and a pattern.
 function autoMark(path: string): Mark {
   let h = 0;
@@ -1399,6 +1404,7 @@ function App() {
   const newThread = page === "New thread";
   const starter = newThread || !!thread;
   const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
+  const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }, rev).data?.project as string | undefined;
   const pilotProvider = pilot && providers.find((p) => p.id === pilot.agent);
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
@@ -1816,7 +1822,8 @@ function App() {
       if (!task && (channel || detail.data?.pilot)) {
         await call(channel ? "post" : "message", {
           thread,
-          project: channel ? scope.project : project || undefined,
+          // A Pilot's DM works in its own folder (pilotPlaceholder), never in whichever project was picked last.
+          project: channel ? scope.project : undefined,
           text: prompt,
           pilot: detail.data?.pilot,
         });
@@ -1875,9 +1882,11 @@ function App() {
     const closed = shelvesClosed.includes(s);
     const projects = new Map<string, Thread[]>();
     if (groupByProject) {
+      // One group per repository (`repo`), so two that share a name stay apart; it is shown by its name.
       for (const t of items) {
-        if (!projects.has(t.workspace)) projects.set(t.workspace, []);
-        projects.get(t.workspace)!.push(t);
+        const key = t.repo || t.workspace;
+        if (!projects.has(key)) projects.set(key, []);
+        projects.get(key)!.push(t);
       }
     }
     function row(t: Thread & Data) {
@@ -2019,11 +2028,11 @@ function App() {
           {items.length}
           <ChevronDown />
         </button>
-        {!closed && (groupByProject ? [...projects].map(([name, threads]) => (
-          <details key={name} open>
+        {!closed && (groupByProject ? [...projects].map(([key, threads]) => (
+          <details key={key} open>
             <summary className="projectGroup cursor-pointer truncate p-2 text-(--t2)">
-              <ProjectMark {...markOf(name)} />
-              {name.split(/[\\/]/).at(-1)}
+              <ProjectMark {...markOf(threads[0].workspace)} />
+              {threads[0].workspace.split(/[\\/]/).at(-1)}
             </summary>
             {threads.map(row)}
           </details>
@@ -2636,8 +2645,7 @@ function App() {
                     agents={children}
                     stopAgents={() => void Promise.all(children.filter((a) => a.running)
                       .map((a) => call("stopChild", { thread, id: a.id }))).then(refresh, (e) => report(reason(e)))}
-                    root={home.projects.find((p) =>
-                      p.path === current?.workspace || p.name === projectName(current?.workspace || ""))?.path || scope.project}
+                    root={current ? rootOf(current, rows) : scope.project}
                   />
                 </>
               )}
@@ -2855,7 +2863,7 @@ function App() {
                         : task
                           ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "…"
                           : pilot
-                            ? "Message " + pilot.name
+                            ? pilotPlaceholder(pilot.name, pilotFolder)
                             : channel
                               ? "Message #" + channel.title
                               : "Send a follow-up…"

@@ -356,6 +356,78 @@ pub(super) fn tool_caps(
     )
 }
 
+/// What a Pilot's top-level run reaches on this computer, decided as [`AppHarness::caps`] lists its tools: a read only
+/// run (its Pilot's, a plan turn's) or one outside a coding thread reads, and a thread it delegates writes unless the
+/// run itself is read only (`delegate`); any other run works with the browser and screen [`tool_caps`] gives it and
+/// may turn on, through `request_tools`, one this computer has that is off.
+pub(crate) fn host_reach(
+    read_only: bool,
+    codes_elsewhere: bool,
+    switches: seq_mcp::ToolSwitches,
+    run: (bool, bool),
+    has: (bool, bool),
+    setup_tools: Option<&[String]>,
+) -> sequence_core::pilot_prompt::HostReach {
+    use sequence_core::pilot_prompt::{DelegateReach, HostReach};
+    if read_only || codes_elsewhere {
+        return HostReach::Reads {
+            delegate: Some(match read_only {
+                true => DelegateReach::Reads,
+                false => DelegateReach::Writes,
+            }),
+        };
+    }
+    let shell = setup_tools.is_none_or(|tools| {
+        tools.iter().any(|t| {
+            matches!(
+                t.to_ascii_lowercase().as_str(),
+                "bash" | "powershell" | "shell" | "exec"
+            )
+        })
+    });
+    let (browser, screen, _) = tool_caps(switches, run, has.0, has.1);
+    HostReach::Works {
+        shell,
+        browser,
+        screen,
+        ask_browser: has.0 && !browser,
+        ask_screen: has.1 && !screen,
+    }
+}
+
+/// [`host_reach`] of run `run_id` in thread `thread_id`, with this computer's name and system: its Pilot's prompt
+/// (section 4) says what it can use here. Takes the store's lock: call it without holding it.
+pub(crate) fn host_of(
+    live: &super::Live,
+    run_id: &str,
+    thread_id: i64,
+) -> sequence_core::pilot_prompt::PromptHost {
+    let switches = {
+        let s = live.store.guard();
+        let ws = s.thread_workspace(thread_id).ok().flatten();
+        listed_switches(&s, &live.data, ws.as_deref())
+    };
+    let hub = &live.hub;
+    sequence_core::pilot_prompt::PromptHost {
+        machine: crate::peers::devices::default_device_name(),
+        os: std::env::consts::OS.to_string(),
+        reach: host_reach(
+            hub.run_read_only(run_id),
+            hub.run_codes_elsewhere(run_id),
+            switches,
+            (
+                hub.run_tool_on(run_id, "browser"),
+                hub.run_tool_on(run_id, "computer"),
+            ),
+            (
+                crate::browser::chrome::ChromeDriver::available(),
+                live.computer.get().is_some(),
+            ),
+            hub.run_setup_tools(run_id).as_deref(),
+        ),
+    }
+}
+
 /// The `app_kv` key of thread `tid`'s New worktree base branch (`Api::thread_set_worktree_base`).
 pub(crate) fn worktree_base_key(tid: i64) -> String {
     format!("worktree_base.{tid}")
