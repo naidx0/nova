@@ -34,6 +34,7 @@
 .inspector .tool {
   display: grid;
   align-content: start;
+  grid-auto-rows: max-content;
   gap: 8px;
   min-width: 0;
   overflow: auto;
@@ -56,16 +57,19 @@
   color: var(--t1);
 }
 .inspector pre {
-  max-height: 220px;
+  max-height: 140px;
   overflow: auto;
   background: var(--s1);
 }
 .inspector textarea {
   width: 100%;
-  min-height: 96px;
+  min-height: 72px;
   resize: vertical;
   border: 1px solid var(--line2);
   background: var(--bg);
+}
+.inspector pre[aria-label="Output"] {
+  max-height: 260px;
 }
 .inspector .meta {
   display: flex;
@@ -85,7 +89,12 @@
   display: flex;
   gap: 8px;
 }
+/* In the flow of the panel, not the app's bottom toast. */
 .inspector [role="alert"] {
+  position: static;
+  transform: none;
+  z-index: auto;
+  justify-self: stretch;
   margin: 0;
   padding: 10px 12px;
   border: 0;
