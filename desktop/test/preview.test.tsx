@@ -220,3 +220,58 @@ test("a page that fails to load is reported with why; a replaced load or a frame
   assert.match(host, /pane\?\.setVisible\(false\);/);
   assert.match(host, /topic: "preview\.failed", \.\.\.failed/);
 });
+
+const host = createRequire(import.meta.url)("../preview.cjs");
+const app = "file:///C:/apps/client/dist/index.html";
+
+test("the app's own window may take the screen for Expand; no other page, frame or permission may", () => {
+  assert.equal(host.permits("fullscreen", { requestingUrl: app, isMainFrame: true }, app), true);
+  assert.equal(host.permits("fullscreen", { requestingUrl: app + "#/thread/7", isMainFrame: true }, app), true, "a route inside the app is the app");
+  // Missing isMainFrame fails closed (Electron always sets isMainFrame: true on top-frame requests).
+  assert.equal(host.permits("fullscreen", { requestingUrl: app }, app), false, "missing isMainFrame fails closed");
+  for (const requestingUrl of ["https://example.com/", "file:///C:/elsewhere/index.html", "data:text/html,x", "", undefined])
+    assert.equal(host.permits("fullscreen", { requestingUrl, isMainFrame: true }, app), false, String(requestingUrl));
+  assert.equal(host.permits("fullscreen", { requestingUrl: app, isMainFrame: false }, app), false, "a frame inside the app may not");
+  // The build preview's session names no app: it may take nothing, the screen included.
+  assert.equal(host.permits("fullscreen", { requestingUrl: app, isMainFrame: true }, undefined), false);
+  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: "https://example.com/", isMainFrame: true }, undefined), false);
+  // The app's top frame may write to the clipboard; unrelated origins and subframes may not.
+  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: app, isMainFrame: true }, app), true);
+  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: "https://example.com/", isMainFrame: false }, app), false);
+  assert.equal(host.permits("clipboard-sanitized-write", { requestingUrl: app, isMainFrame: false }, app), false);
+  for (const permission of ["media", "geolocation", "notifications", "pointerLock", "openExternal", "clipboard-read"])
+    assert.equal(host.permits(permission, { requestingUrl: app, isMainFrame: true }, app), false, permission);
+});
+
+test("a page opened in the system browser gets a private folder of its own and a file made new", async () => {
+  const { mkdtempSync, realpathSync, readFileSync: read, statSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join, dirname } = await import("node:path");
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pages-")));
+  try {
+    const a = await host.writePage("<p>one</p>", root);
+    const b = await host.writePage("<p>one</p>", root);
+    assert.notEqual(dirname(a), dirname(b), "the same page twice is two private folders, never one shared path");
+    assert.equal(dirname(dirname(a)), root);
+    assert.equal(read(a, "utf8"), "<p>one</p>");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(dirname(a)).mode & 0o777, 0o700);
+      assert.equal(statSync(a).mode & 0o777, 0o600);
+    }
+    // The cap counts bytes: 11.2 million euro signs are under 32 Mi characters but over 32 MiB.
+    const wide = "\u20ac".repeat(11_200_000);
+    assert.ok(wide.length < 32 * 1024 * 1024);
+    await assert.rejects(host.writePage(wide, root), /Not a page/);
+    await assert.rejects(host.writePage(42, root), /Not a page/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the host opens pages through the private writer and locks both sessions through permits", () => {
+  const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
+  assert.match(main, /shell\.openPath\(await writePage\(html\)\)/);
+  assert.doesNotMatch(main, /nova-artifacts/);
+  assert.match(main, /lock\(session\.defaultSession, entry\)/);
+  assert.match(main, /lock\(sandbox\)/);
+});

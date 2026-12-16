@@ -787,6 +787,19 @@ function autoMark(path: string): Mark {
   h = Math.abs(h);
   return { tone: tones[h % tones.length], pattern: patterns[(h >> 3) % patterns.length] };
 }
+// The slash commands a coding thread offers. /model and /diff are Nova's own and work on every provider; the rest are
+// commands the Claude and Codex CLIs also know.
+const SLASH: [command: string, hint: string, everyProvider: boolean][] = [
+  ["/plan", "Plan a change", false],
+  ["/compact", "Summarize the session", false],
+  ["/review", "Review the working tree", false],
+  ["/clear", "Start a fresh thread", false],
+  ["/model", "Choose model and effort", true],
+  ["/status", "Show context and plan usage", false],
+  ["/diff", "Open working tree changes", true],
+];
+export const slashCommands = (provider: string) =>
+  SLASH.filter(([, , every]) => every || provider === "claude" || provider === "codex").map(([c, hint]) => [c, hint] as const);
 // Overview docks beside the chat where the full 744px column, its 28px gutters and the 264px Overview fit; the column
 // moves left of it (theme.css .chat[data-beside]) and never narrows.
 export const overviewFits = (width: number) => width >= 744 + 2 * 28 + 264;
@@ -972,8 +985,8 @@ function Transcript({
                     const content = await call("artifact", { id: a.id });
                     open(
                       a.kind === "html" || a.language === "html" || artifactGlyph(a) === ImageGlyph || a.path.endsWith(".html")
-                        ? { tool: "Browser", name: a.title || a.path, html: content }
-                        : { tool: "Preview", name: a.title || a.path, markdown: content },
+                        ? { tool: "Browser", name: a.title || a.path, html: content, source: content }
+                        : { tool: "Preview", name: a.title || a.path, markdown: content, source: content },
                     );
                   }}
                 />
@@ -1267,7 +1280,7 @@ function App() {
   const fileList = useRef<string[]>(undefined);
   fileList.current = steadyList(fileList.current, files.data);
   const projectFiles = useMemo(
-    () => (fileList.current ? { list: fileList.current, open: (name: string) => open({ tool: "Files", name }) } : null),
+    () => (fileList.current ? { list: fileList.current, open: (name: string, line?: number) => open({ tool: "Files", name, line }) } : null),
     [fileList.current],
   );
   const messages: Data[] = detail.data?.messages || [];
@@ -1584,7 +1597,7 @@ function App() {
     else go(t);
   }
   const commands = ["New thread", ...pages, ...tools, "Settings"];
-  const supportsCli = coding && ["codex", "claude"].includes(provider?.id);
+  const slashes = coding && provider ? slashCommands(provider.id) : [];
   const reported = useQuery<{ name: string; description: string }[]>(
     slash && coding && provider ? "agent_commands" : "", { ...scope, provider: provider?.id }, rev,
   );
@@ -1593,15 +1606,7 @@ function App() {
   const groups = new Map<string, Suggestion[]>();
   const cli = new Map<string, string>();
   if (slash) {
-    if (supportsCli) {
-      cli.set("/plan", "Plan a change");
-      cli.set("/compact", "Summarize the session");
-      cli.set("/review", "Review the working tree");
-      cli.set("/clear", "Start a fresh thread");
-      cli.set("/model", "Choose model and effort");
-      cli.set("/status", "Show context and plan usage");
-      cli.set("/diff", "Open working tree changes");
-    }
+    for (const [c, hint] of slashes) cli.set(c, hint);
     for (const c of reported.data || []) cli.set("/" + c.name, c.description);
     if (cli.size) groups.set(provider.name, [...cli]
       .filter(([c]) => matchesToken(c))
@@ -1649,7 +1654,7 @@ function App() {
       document.getElementById("suggestion-" + pickAt)?.scrollIntoView({ block: "nearest" });
   }, [pickAt, suggesting]);
   function localSlash(t: string) {
-    if (!supportsCli) return false;
+    if (!slashes.some(([c]) => c === t)) return false;
     if (t === "/model") {
       showModes(false);
       menu("Models");

@@ -106,8 +106,12 @@ export type TurnArtifact = {
 export type Panel = {
   tool: string;
   name?: string;
+  // The line Files opens its file at.
+  line?: number;
   html?: string;
   markdown?: string;
+  // An artifact's own content, for Copy and Open in browser; `html` is the page the pane draws from it.
+  source?: string;
 };
 export const initial = {
   theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
@@ -140,6 +144,7 @@ declare global {
       listen: (fn: (msg: Data) => void) => () => void;
       folder: (project: boolean) => Promise<string | undefined>;
       openExternal: (url: string) => Promise<void>;
+      openHtml: (html: string) => Promise<void>;
       update?: UpdateBridge;
       googleSignin: (client: string) => Promise<ConnectResult>;
       cancelGoogle: () => Promise<void>;
@@ -192,10 +197,17 @@ export function useQuery<T = Data>(
   return value?.key === key ? value : { key, revision: -1 };
 }
 export const reason = (err: unknown) => String(err).split("Error: ").at(-1)!;
-export const label = (s: string) =>
-  (({ opencode: "OpenCode", monitor: "Desktop" }) as Record<string, string>)[
-    s
-  ] || s.charAt(0).toUpperCase() + s.slice(1);
+const names: Record<string, string> = {
+  opencode: "OpenCode",
+  lmstudio: "LM Studio",
+  ollama: "Ollama",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  xai: "xAI",
+  deepseek: "DeepSeek",
+  monitor: "Desktop",
+};
+export const label = (s: string) => names[s] || s.charAt(0).toUpperCase() + s.slice(1);
 export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces"];
 
 export type ProjectScope = { thread?: string; project?: string };

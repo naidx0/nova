@@ -11,29 +11,190 @@ Read it before you design, review or build any Nova screen. The values live in c
 | The fonts | `desktop/src/fonts/Geist.ttf`, `desktop/src/fonts/GeistMono.ttf` |
 | The mark | `docs/design/v2/brand/orbital-aperture.svg`, with light and dark tiles beside it |
 | The living reference | `docs/design/v2/brand-book.html` and `docs/design/v2/round-18.html` |
+| The homepage the app's language comes from | `site/src/landing/desktop.css` (read it; the site keeps its own tokens) |
 | The rules as a skill | `.claude/skills/nova-design/SKILL.md` |
 
-When this page and `theme.css` disagree, `theme.css` is right: fix this page in the same change. The marketing site keeps
-its own book in `docs/brand/concepts/good-company/` (the site's tests read it); it does not govern the app.
+When this page and `theme.css` disagree, `theme.css` is right: fix this page in the same change. Every rule here is a
+token, a blueprint row or a rule with the check that enforces it named beside it. `scripts/brand-v2.test.mjs` fails
+when:
+
+- `tokens.json` differs from the CSS, or a colour token has no dark value;
+- this page names a token or a colour `theme.css` does not declare;
+- a **blueprint row** (every table headed **Selector** and **`theme.css` sets**) is not what `theme.css` gives that
+  selector;
+- a TypeScript file in `desktop/src` spells a raw colour.
+
+The marketing site keeps its own book in `docs/brand/concepts/good-company/` (the site's tests read it); it does not
+govern the app.
 
 ## Principles
 
 1. **Quiet canvas, one accent.** Most of the screen is neutral. Colour means something; it is never decoration.
 2. **Space before lines.** Separate with whitespace first, hairlines second, shadows only for what floats.
-3. **Motion explains, then gets out of the way.** Short, eased out, and nothing moves while it waits on a person.
-4. **Same thing, same look.** One glyph, one colour and one word per concept, everywhere it appears.
+3. **Flat at rest, glass only when it floats.** What sits in the conversation is an opaque card. Only what floats over
+   the window blurs or casts a shadow.
+4. **Motion explains, then gets out of the way.** Short, eased out, and nothing moves while it waits on a person.
+5. **Same thing, same look.** One glyph, one colour, one surface and one word per concept, everywhere it appears.
+
+## One language with the homepage
+
+The homepage (`site/src/landing/desktop.css`) and the shipped app (v0.3.1 and v0.3.2) speak one language at two scales.
+Build app UI from the right-hand column; read the site for the feel, never copy its values.
+
+| On the homepage | In the app |
+|---|---|
+| Interface text in Geist 500, 14 px, -0.02em | Body in Geist 400 at `--f13`; Geist 500 at -0.02em on washed actions and glass |
+| Display headlines in Geist 500, -0.04em | Titles in Geist 550: `h1` 26 px at -0.04em |
+| `.action`: borderless, a 9% ink wash over a 20 px blur, 2 px corners, 52 px tall | `button.sq`: the same wash, blur and corners, 44 px tall |
+| `.primary`: ink at 92%, page-coloured text, the second ink on hover | `button.sq.solid`: `--t1` at 92%, `--bg` text, `--t2` on hover |
+| Floating cards: a thin fill, a strong blur, 4 px corners | Glass sheets: the same recipe, for one decision at a time |
+| Eyebrows in Geist Mono, uppercase, +0.06em | `--f11` Geist Mono 450, uppercase, +0.06em |
+| The orbital aperture | The same mark |
+
+The site's custom properties are not the app's. Never import one into `desktop/`; use the app token in the right-hand
+column.
+
+## Surface and corner grammar
+
+Every box in Nova is one of six surfaces. Pick the surface first; its corner, fill, edge and depth follow. A box never
+mixes two: a flat card never takes a shadow, a glass sheet never takes an opaque fill.
+
+| Surface | For | Corner | Fill | Edge | Depth |
+|---|---|---|---|---|---|
+| Flat card | one thing a turn made or asks for, in the flow | 4 px, `--r-xs` | opaque `--s1`, `--s2` on hover | none | none |
+| List group | a list of rows to read and change: Settings, the Control Plane | 12 px, `--r-card` | `--card18` | 1 px `--line`, hairlines between rows | none |
+| Washed action | a standalone action: install, send, confirm | 2 px | `--t1` at 9% over a 20 px blur | none | none |
+| Glass sheet | one decision floating over everything | 4 px, `--r-xs` | `--pop` at 52% over a 40 px blur | 1 px, `--t1` at 7% | `--pop-shadow` |
+| Floating panel | menus, tooltips, dialogs, the Settings sheet, the Overview drawer | 12 px `--r-card`, Settings 18 px | opaque `--pop` or `--bg` | 1 px `--line2` | `--pop-shadow` or `--shadow` |
+| Pill | the composer, the effort track, toggles, round sends | half its height | `--bg` (composer), `--s2` (track) | 1 px inset hairline | none |
+
+**Corners come from one ladder:** 2 px (washed actions, usage boxes), 4 px `--r-xs` (flat cards, glass sheets, the
+tiles and buttons inside them), 5 px (inline code), 6 px `--r-sm` (rows inside a card), 8 px `--r-row` and `--r-ctl`
+(rows, plain buttons), 12 px `--r-card` (list groups, floating panels, artifact previews), 14 px `--r-win` and `--r-cz`
+(the window), 16 px (a new chat's composer), 18 px (the Settings sheet), 22 px (a thread's composer, a pill at one
+line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer radius minus padding).
+
+### Flat cards
+
+- Opaque `--s1`, no border, `--r-xs`, `--s2` on hover. No shadow and no blur: a card that needs an edge to be seen is
+  on the wrong ground.
+- One level only. A card never holds another card; the tiles and buttons inside it are flat on the same 4 px grammar.
+- A one-line card is at least 40 px tall: artifact launchers, the waiting line, answer tiles.
+- Overview sections are the one translucent flat card (`--s1` at 70%), 12 px apart, with no dividers between them.
+- An agent's question floats over the composer, so it is the one flat card with depth: `--pop` and `--pop-shadow`.
+
+### List groups
+
+- `.group`: 12 px corners, `--card18`, a 1 px `--line` edge, 16 px inline padding, rows at least 60 px tall with a
+  `--line` hairline between them. The one surface that divides with lines, because its rows are dense.
+- Used where a person reviews or changes many rows: Settings pages and the Control Plane page (Needs you, remote jobs,
+  memory health). Never in the conversation.
+
+### Washed actions
+
+- `button.sq`, as the homepage's `.action`: borderless, 2 px corners, `--t1` at 9% over `blur(20px) saturate(1.4)`,
+  Geist 500 at -0.02em, 44 px tall, at least 150 px wide, 22 px inline padding. `--line2` on hover.
+- `button.sq.solid` is the primary: `--t1` at 92%, `--bg` text, `--t2` on hover, `--s2` with `--quiet` text when
+  disabled. One solid action per surface, first in the row; washed actions follow, a text link last.
+- `button.sq.ghost` is a 32 px square icon action with no fill until hover.
+- New standalone actions use `button.sq`. `button.primary` (a 20 px round-cornered pill) is the earlier primary: it
+  moves to `button.sq.solid` when its screen is next touched, and no new screen adds one.
+- Controls inside rows, toolbars and the composer's foot stay plain `button`: 8 px `--r-ctl`, no fill at rest, `--s1`
+  on hover.
+
+### Glass sheets
+
+- A thin fill (`--pop` at 52%; a glass card inside Settings `--s1` at 72%), a strong blur (40 px at 1.8 saturation; 16
+  px at 1.2 for the inner card), a hairline edge (1 px at `--t1` 7%, or an inset `--line`), 4 px corners.
+- The veil behind a glass sheet is light, `--bg2` at 24%, so the page reads through the glass.
+- No nested boxes. Rows sit loose on the glass, 16 px apart in groups; the actions are washed actions, whose wash
+  reads on glass.
+- Glass holds one decision at a time (an update, a confirmation). A page of settings, a list or a form is a floating
+  panel or a list group, not glass.
+
+### Pill composers
+
+- In a thread the composer is a pill at one line: 22 px corners around a 30 px text box inset 7 px, so one line is 44
+  px tall with round ends. It grows as lines wrap; the corners never change.
+- The side-thread composer mirrors it: the same corners and inset, a 30 px round send, nothing under it.
+- A new chat's composer is a 16 px rounded box with its footer under it.
+- The composer's edge is a 1 px inset hairline that darkens on focus. It never takes the violet focus ring.
+
+| Part | Selector | `theme.css` sets |
+|---|---|---|
+| Flat card: an approval | `.approval` | `border: 0`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
+| Flat card: an artifact launcher | `.artifactChip` | `min-height: 40px`, `padding: 10px 16px`, `gap: 10px`, `margin: 0 8px 12px 0`, `border: 0`, `border-radius: var(--r-xs)`, `background: var(--s1)`, `font-size: var(--f13)`, `font-weight: 500` |
+| The launcher on hover | `.artifactChip:hover` | `background: var(--s2)` |
+| Flat card: the waiting line | `.waitingOn` | `min-height: 40px`, `border: 0`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
+| Flat card: an answer tile | `.ask .askOption` | `min-height: 40px`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
+| An agent's question, floating | `.approval.ask` | `background: var(--pop)`, `box-shadow: var(--pop-shadow)` |
+| Overview section | `.overview .ovSection` | `margin-bottom: 12px`, `border-radius: var(--r-xs)`, `background: color-mix(in srgb, var(--s1) 70%, transparent)` |
+| List group | `.group` | `border-radius: var(--r-card)`, `border: 1px solid var(--line)`, `padding: 0 16px`, `background: var(--card18)` |
+| A list group's row | `.group > .line` | `min-height: 60px` |
+| The hairline between rows | `.group > .line + .line` | `border-top: 1px solid var(--line)` |
+| Washed action | `button.sq` | `min-height: 44px`, `min-width: 150px`, `padding: 0 22px`, `border: 0`, `border-radius: 2px`, `background: color-mix(in srgb, var(--t1) 9%, transparent)`, `backdrop-filter: blur(20px) saturate(1.4)`, `font-weight: 500`, `letter-spacing: -0.02em` |
+| Washed action on hover | `button.sq:not(:disabled):hover` | `background: var(--line2)` |
+| Primary | `button.sq.solid` | `background: color-mix(in srgb, var(--t1) 92%, transparent)`, `color: var(--bg)` |
+| Primary on hover | `button.sq.solid:not(:disabled):hover` | `background: var(--t2)` |
+| Primary, disabled | `button.sq.solid:disabled` | `background: var(--s2)`, `color: var(--quiet)` |
+| Icon action | `button.sq.ghost` | `width: 32px`, `min-height: 32px`, `background: transparent`, `backdrop-filter: none` |
+| Glass sheet | `.updateSheet` | `gap: 16px`, `padding: 20px`, `border-radius: var(--r-xs)`, `border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent)`, `background: color-mix(in srgb, var(--pop) 52%, transparent)`, `backdrop-filter: blur(40px) saturate(1.8)`, `box-shadow: var(--pop-shadow)`, `font-weight: 500`, `letter-spacing: -0.02em` |
+| The veil under glass | `.mask:has(> .updateSheet)` | `background: color-mix(in srgb, var(--bg2) 24%, transparent)` |
+| Glass card in Settings | `.continuity` | `border-radius: var(--r-xs)`, `background: color-mix(in srgb, var(--s1) 72%, transparent)`, `box-shadow: inset 0 0 0 1px var(--line)`, `backdrop-filter: blur(16px) saturate(1.2)` |
+| Floating panel: a menu | `.menu` | `background: var(--pop)`, `border: 1px solid var(--line2)`, `box-shadow: var(--pop-shadow)`, `border-radius: var(--r-card)`, `z-index: 70` |
+| What a sheet sits on | `.mask` | `z-index: 55` |
+| Floating panel: Settings | `.sheet` | `width: min(980px, 94vw)`, `height: min(680px, 92vh)`, `border-radius: 18px`, `background: var(--bg)`, `border: 1px solid var(--line2)`, `box-shadow: var(--shadow)` |
+| Settings' page list | `.sheet nav` | `width: 228px` |
+| Floating panel: the Overview drawer | `.overview[data-drawer]` | `border-radius: var(--r-card)`, `background: var(--pop)`, `box-shadow: var(--pop-shadow)` |
+| The composer's inset | `.composerArea` | `--cz-in: 7px` |
+| A new chat's composer | `.composer` | `background: var(--bg)`, `border-radius: 16px` |
+| The composer focused | `.composer textarea` | `outline: none` |
+| Pill composer in a thread | `.chat:not(.new) .composer` | `padding: var(--cz-in)`, `border-radius: 22px` |
+| Its text at one line | `.chat:not(.new) .composer textarea` | `min-height: 30px` |
+| Side-thread composer | `.sideComposer` | `--cz-in: 7px`, `padding: var(--cz-in)`, `border-radius: 22px` |
+| Its round send | `.sideComposer .send` | `width: 30px`, `height: 30px`, `border-radius: 50%` |
 
 ## Typography
 
-- **Geist** for every interface word: `--sans` (`"Geist", system-ui, sans-serif`). Weights 400, 500 and 600, and 450
-  where round 18 sets it (idle row titles, quiet step lines). No Thin, Light or Black.
-- **Geist Mono** only for code, diffs, paths, commands and terminal output: `--mono`. The terminal is `--term-size`
-  (13 px).
-- Sizes: `--f11` 11 px, `--f12` 12 px, `--f13` 13 px (body, line height 1.5), `--f14` 14 px. Four to six sizes per view.
+- **Geist** for every interface word: `--sans` (`"Geist", system-ui, sans-serif`).
+- **Geist Mono** only for code, diffs, paths, commands, model names, terminal output and uppercase eyebrows: `--mono`.
+  The terminal is `--term-size` (13 px).
+- **Weights:** 400 (body, meta), 450 (idle row titles, quiet step lines, eyebrows), 500 (controls, emphasis, actions,
+  glass), 550 (titles), 600 (display numbers, strong labels). No Thin, Light, Bold (700) or Black.
+- **Sizes:** `--f11` 11 px, `--f12` 12 px, `--f13` 13 px (body, line height 1.5), `--f14` 14 px, and three title sizes
+  (19, 22 and 26 px). Four to six sizes per view.
+- **Tracking tightens as type grows:** 0 at 11 to 14 px, -0.02em on washed actions and glass, -0.025em at 19 px,
+  -0.03em at 22 px, -0.04em at 26 px. Geist Mono is never tightened; uppercase mono opens to +0.06em.
 - Numbers that change or line up in columns use `font-variant-numeric: tabular-nums` (the body sets it).
 - Both fonts ship with the app and load with `font-display: block`, so text never flashes in a fallback face.
+- **No middle dots (U+00B7)** in code, docs, CSS or copy. Separate with a gap; use `/` for a path.
+  `crates/seq-guards/tests/no_middle_dot.rs` enforces it.
+
+| Part | Selector | `theme.css` sets |
+|---|---|---|
+| Body | `body` | `font: 400 var(--f13)/1.5 var(--sans)`, `font-variant-numeric: tabular-nums` |
+| Page title | `h1` | `font-size: 26px`, `line-height: 1.25`, `font-weight: 550`, `letter-spacing: -0.04em` |
+| Section title | `h2` | `font-size: 19px`, `font-weight: 550`, `letter-spacing: -0.025em` |
+| Group title | `h3` | `font-size: var(--f14)`, `font-weight: 550` |
+| A control | `button` | `min-height: 30px`, `border-radius: var(--r-ctl)`, `font-weight: 500` |
+| Display number | `.updateJump b` | `font: 600 22px/1.2 var(--sans)`, `letter-spacing: -0.03em` |
+| Eyebrow | `.updateJump small` | `font: 450 var(--f11)/1.5 var(--mono)`, `letter-spacing: 0.06em`, `text-transform: uppercase` |
+| A model's name | `.waitingOn .model` | `font: var(--f12) var(--mono)` |
+| Inline code | `code` | `background: var(--s1)`, `border-radius: 5px` |
+| Inline code in a reply | `article :not(pre) > code` | `font-size: 0.86em`, `box-shadow: inset 0 0 0 1px var(--line)` |
 
 ## Colour
+
+### Tokens only
+
+- **No raw colour in TypeScript.** A colour in `desktop/src` is `var(--token)` or a class, never a hex, `rgb()`,
+  `hsl()` or `oklch()`. `scripts/brand-v2.test.mjs` fails on one.
+- **No raw value in a new rule.** A rule you add to `theme.css` takes its colour, radius, size and duration from a token
+  or from a step this page names. Change a token in `:root` and its dark twin together, then `tokens.json`.
+- **No fixed layout inline.** A `style` prop carries only what is computed at render: a width, an offset, a custom
+  property the CSS reads. A fixed grid, alignment or overflow is a class in `theme.css`.
+- **Light and dark parity.** Every colour token has a dark value. The one exception is the avatar tile's three
+  tokens, a fixed dark tile in both themes. `scripts/brand-v2.test.mjs` checks it.
 
 ### Neutral surfaces
 
@@ -41,14 +202,17 @@ its own book in `docs/brand/concepts/good-company/` (the site's tests read it); 
 |---|---|---|---|
 | `--bg` | `#ffffff` | `#141414` | the window and the chat canvas |
 | `--bg2` | `#f7f7f7` | `#0e0e0e` | the sidebar and recessed ground |
-| `--s1` | `#f3f3f3` | `#1f1f1f` | the first raised step: cards, inputs |
-| `--s2` | `#eaeaea` | `#262626` | the second step: pressed, nested |
-| `--s3` | `#dfdfdf` | `#303030` | the third step: strongest fill |
+| `--s1` | `#f3f3f3` | `#1f1f1f` | the first raised step: flat cards, inputs |
+| `--s2` | `#eaeaea` | `#262626` | the second step: hover on a card, pressed, nested |
+| `--s3` | `#dfdfdf` | `#303030` | the third step: strongest fill, empty usage boxes |
+| `--card18` | `#f9f9f9` | `#1a1a1a` | list groups |
+| `--pop` | `#ffffff` | `#141414` | menus, popovers and, at 52%, glass sheets |
 | `--line` | `rgba(0, 0, 0, 0.07)` | `rgba(255, 255, 255, 0.07)` | hairlines |
 | `--line2` | `rgba(0, 0, 0, 0.13)` | `rgba(255, 255, 255, 0.13)` | stronger hairlines, outlines at rest |
-| `--t1` | `#141414` | `#f5f5f5` | primary text, active titles, primary buttons' fill |
+| `--t1` | `#141414` | `#f5f5f5` | primary text, active titles, the primary action's fill |
 | `--t2` | `#525252` | `#b0b0b0` | secondary text, idle titles |
 | `--t3` | `#6e6e6e` | `#878787` | tertiary text, metadata |
+| `--quiet` | `#5c5c5c` | `#a8a8a8` | muted meta (`.muted`), disabled text |
 | `--hov`, `--sel` | `#f3f3f3`, `#ececec` | `#1b1b1b`, `#242424` | hover and selected rows |
 
 Never pure black. Surfaces step by tone; a drop shadow (`--shadow`, `--pop-shadow`) is only for what floats above the
@@ -58,9 +222,9 @@ window: menus, popovers, sheets.
 
 `--plan` is `#6e56cf` in light and `#a594ff` in dark, with its wash `--planw` (`rgba(110, 86, 207, 0.1)` light,
 `rgba(165, 148, 255, 0.15)` dark). Violet means **a person is needed**: a question waiting (`.NeedsYou`), an approval
-(`.approval`), a plan ready for a go-ahead, the count of what waits. It also marks where you are: keyboard focus rings
-and the chosen option in a picker. It is never decoration, never a running state, and no second colour ever competes
-with it for "needs you".
+(`.approval`), a plan ready for a go-ahead, the count of what waits. It also marks where you are and what you can
+press: keyboard focus rings, the chosen option in a picker, a file chip's edge on hover. It is never decoration, never
+a running state, and no second colour ever competes with it for "needs you".
 
 ### Status
 
@@ -71,17 +235,19 @@ with it for "needs you".
 | Warning | `--warn` | `#c2410c` | `#fb923c` |
 | Running | `--live` wash plus the shimmer on the live line | `rgba(20, 20, 20, 0.03)` | `rgba(245, 245, 245, 0.035)` |
 
-Running is shown by motion on the live line, never by a colour. Primary buttons are inverted monochrome: `--t1` fill,
-`--bg` text.
+Running is shown by motion on the live line, never by a colour.
 
 ### Other palettes
 
 - **Project marks**: ten tones, `--mark-slate` to `--mark-cyan`, one per project, tuned per theme.
 - **Charts** in inline visuals: `--chart-1` to `--chart-6` (the first is `--plan`).
 - **Usage**: `--u0`, `--u1`, `--u2`, one per provider.
+- **Effort**: one fade, rose into violet into indigo (`--effort-start`, `--effort-mid`, `--effort-end`, which follow
+  `--mark-rose`, `--mark-violet` and `--mark-indigo`), the same at every level.
 
 Every visible text passes WCAG AA against the surface it actually sits on, in both themes: 4.5:1 for body text, 3:1 for
-large text and controls.
+large text and controls. On glass, measure against the colour the glass composites to over the lightest and the
+darkest page it can float over.
 
 ## Pilots
 
@@ -102,12 +268,10 @@ The orbital aperture, `docs/design/v2/brand/orbital-aperture.svg`, is drawn in `
 For an icon tile use `orbital-aperture-tile-light.svg` or `orbital-aperture-tile-dark.svg` (1024 px, radius 236).
 Never recolour it with an accent, stretch it or add effects.
 
-## Shape and spacing
+## Spacing
 
-- Radii: `--r-win` and `--r-cz` 14 px (window, composer), `--r-card` 12 px, `--r-row` and `--r-ctl` 8 px, `--r-sm` 6 px,
-  `--r-xs` 4 px, `--pill` 999 px. Nested corners stay concentric: inner radius = max(4 px, outer radius minus padding).
 - Gaps inside a group run 2 to 12 px, 8 px by default; sections sit 16 to 28 px apart. Lines come only where space
-  cannot carry the grouping.
+  cannot carry the grouping (list groups).
 - Widths: sidebar `--lw` 304 px, chat column `--cw` 800 px, side panel `--pw` 456 px.
 
 ## Motion
@@ -120,28 +284,172 @@ Never recolour it with an accent, stretch it or add effects.
 | `--t-menu` | 160 ms | menus and popovers |
 | `--t-panel`, `--med` | 200 ms | panels |
 | `--t-fold` | 220 ms | folding a section |
-| `--t-sheet` | 240 ms | sheets |
+| `--t-sheet` | 240 ms | sheets, the effort knob landing |
 | `--t-snap` | 380 ms | a split snapping into place |
 | `--t-drawer` | 420 ms | the drawer, on `--drawer` |
 | `--t-spin` | 560 ms | one turn of a spinner |
 
 - Curves: `--ease` and `--easeout` for entrances and exits, `--glide` (ease in and out) only for travel across the
-  screen, `--spring` (one 4% overshoot) and `--soft` (no overshoot) for things that settle, `--linear` only for loops.
-  Nothing eases in.
+  screen, `--spring` (one 4% overshoot), `--soft` and `--settle` (no overshoot) for things that settle, `--linear` only
+  for loops. Nothing eases in.
 - The more often something happens, the faster it is: what you do a hundred times a day (menus by keyboard, switching
   tabs) is instant.
 - Only work that is actually running animates. Nothing waiting on a person moves.
-- With reduced motion on, every animation and transition is off (`theme.css`, `prefers-reduced-motion: reduce`).
+
+### Smooth on the GPU
+
+- **Move with transform and opacity.** A moving part is a layer slid by `transform` (the effort track's knob, fill
+  and fade, the Overview drawer), so a drag never lays the page out again. The one animated layout property is a
+  split's snap (`flex-grow`), which runs once after the drag ends.
+- **A drag runs at the display's rate** (120 fps on a 120 Hz screen): while a drag holds, every transition on what it
+  moves is off, so the part tracks the pointer each frame; the eased landing runs on release.
+- **Loops are pure CSS.** The shimmer on the one line happening now is a CSS animation of a gradient's position,
+  clipped to the words, 2.4 s and linear; low power steps it at 20 fps. No JavaScript timer drives a loop.
+- **Live glyphs** are 14 px dot-matrix reels stepped by a composited transform (`desktop/src/motion.ts`), one per
+  meaning: Ring for working and running, Wave for thinking, Dots for searching, Ping for waiting on another thread.
+  Nothing else spins.
+- **The waiting line** is a flat card: the Ring, the shimmering count ("Waiting on 2 subagents"), the newest model's
+  name in Geist Mono, its task, then Details and Stop.
+- **Reduced motion** turns every animation and transition off (`prefers-reduced-motion: reduce`); the shimmer's words
+  hold the peak ink.
+
+| Part | Selector | `theme.css` sets |
+|---|---|---|
+| The shimmer | `.shimmer` | `--sweep: 2400ms`, `animation: sweep var(--sweep) linear infinite`, `background-clip: text` |
+| The shimmer in low power | `:root[data-motion="low"] .shimmer` | `animation-timing-function: steps(48)` |
+| Reduced motion | `*` | `animation: none !important`, `transition: none !important` |
+| The effort track | `.effortTrack` | `height: 28px`, `border-radius: var(--pill)`, `background: var(--s2)`, `touch-action: none` |
+| The effort fade | `.effortTrack .fill > i::before` | `background: linear-gradient(in oklch 90deg, var(--effort-start), var(--effort-mid) 60%, var(--effort-end))`, `will-change: transform`, `transition: transform var(--t-sheet) var(--settle)` |
+| The knob | `.effortTrack .knob` | `will-change: transform`, `border-radius: 50%` |
+| The knob while dragged | `.effortTrack[data-drag] .knob` | `transition: none` |
+| A split's snap | `.split[data-snapping]:not([data-resizing]) > [data-panel]` | `transition: flex-grow var(--t-snap) var(--soft)` |
+| The Overview drawer | `.overview[data-drawer]` | `transition: transform var(--t-drawer) var(--drawer), opacity var(--t-drawer) var(--drawer), box-shadow var(--t-drawer) var(--drawer)` |
+
+## Component blueprints
+
+### Control Plane
+
+- The Control Plane page lists what needs a person, remote jobs and memory health in list groups. A row leads with
+  its glyph (the shield in `--plan` for a request), then its title over one line of muted meta; its actions sit on the
+  right.
+- Do: one list group per section, a heading above it with its count, an empty state in one line ("Nothing waiting for
+  you.").
+- Don't: a card per row, a border on a row, a second accent for "needs you", a chart in a list group.
+
+### Overview
+
+- The Overview (Environment, Changed, Agents, Context, Plan Usage) is a column of translucent flat cards, 12 px apart,
+  with 28 px rows inside. Docked it sits on the canvas; as a drawer it is a floating panel that slides in by transform.
+- Don't: dividers between sections, a second level of cards, colour pills around monochrome server and command icons.
+
+### Artifact launchers and panes
+
+- What a turn made opens from a launcher under the reply: a flat card at least 40 px tall, its kind's glyph (16 px,
+  `--t2`) and its title in 13 px Geist 500, 10 by 16 px padding, 8 px apart, 12 px under the last launcher.
+- The reply above the launchers keeps 12 px of bottom padding, so reply and launchers read as one block.
+- A launcher opens its artifact as a tab in the workbench beside the chat: Browser for a page or an image, Preview
+  for the rest. A preview card has 12 px corners, a `--line2` inset edge and a half-scale miniature of the page on top.
+- Don't: a border or shadow on a launcher, a launcher inside another card, a launcher that opens a new window.
+
+### Usage
+
+- Each provider's limit is a pace grid of 20 boxes, ten to a row: 8 px squares, 2 px apart, 2 px corners. An empty box
+  is `--s3`; a used box is the provider's colour; the box the limit is partly through fills by width; a 2 px `--t1`
+  tick marks the even pace.
+- Provider colours: Claude `--u0`, Codex `--add-text`, Gemini `--mark-azure`, Antigravity `--mark-cyan`. The same
+  colour marks the provider everywhere its usage shows.
+- Usage shows thick numbers and grids, not prose. Don't: a percentage without the grid, a second colour for one
+  provider, an explanatory paragraph.
+
+### Inline file chips
+
+- Inline code that names a file the open project lists draws as a chip that opens the file in Files. At rest it is
+  exactly the inline code chip (`--s1`, 5 px corners, a `--line` edge, 0.86em Geist Mono); on hover it steps to
+  `--s2` with a `--plan` edge.
+- Anything the project does not list, anything outside it, a URI and an ambiguous name stay plain code.
+
+### Settings and live views
+
+- **Settings** is a floating panel over a veil: at most 980 by 680 px, 18 px corners, a 228 px page list on the left,
+  list groups on the right. It holds what stays set: General, Appearance, Providers, Computers & Mesh, Approvals,
+  Pilots and Keybinds. Its menus layer above it
+  (`.menu` at 70 over the sheet's 55).
+- **Live views** (the chat, the Overview, the usage strip under the composer) sit on the canvas and show state as it
+  changes. Their actions act on the thing in front of you (Approve, Details, Stop, Open) and never grow a form; a choice
+  that stays set lives in Settings, and the live view links to it.
+- Multi-step setup (add a provider, create a Pilot) asks one question per screen.
+
+### Window chrome
+
+- **macOS:** the traffic lights sit in a 48 px strip of their own (`--mac-bar`) at the window's top left, centred by
+  `trafficLightPosition` (16, 18) in `desktop/main.cjs`. The rail starts under the strip, the strip drags the window,
+  and the sidebar's title starts 28 px in, past the lights. Nothing sits at the top right.
+- **Windows and Linux:** the system's caption buttons draw over a transparent 40 px title bar overlay
+  (`titleBarOverlay`); the 48 px header leaves 152 px on its right for them.
+- Don't: a custom close, minimise or zoom control; content under the lights; a coloured title bar.
+
+| Part | Selector | `theme.css` sets |
+|---|---|---|
+| Control Plane and Settings groups | `.group` | `border-radius: var(--r-card)`, `background: var(--card18)` |
+| An Overview row | `.overview .ovRow` | `min-height: 28px`, `height: 28px`, `border-radius: var(--r-sm)` |
+| The reply above launchers | `article:has(+ .artifactChip)` | `padding-bottom: 12px` |
+| An artifact preview card | `.artifactCard` | `border-radius: var(--r-card)`, `max-width: 420px`, `box-shadow: inset 0 0 0 1px var(--line2)` |
+| A pace grid | `.quotaGrid` | `grid-template-columns: repeat(10, var(--square, 8px))`, `gap: 2px` |
+| A box | `.quotaGrid i` | `aspect-ratio: 1`, `border-radius: 2px`, `background: var(--s3)` |
+| A used box | `.quotaGrid i.on` | `background: var(--quota)` |
+| The even-pace tick | `.quotaGrid b` | `width: 2px`, `background: var(--t1)` |
+| Claude's colour | `.quotaGrid[data-provider="claude"]` | `--quota: var(--u0)` |
+| Codex's colour | `.quotaGrid[data-provider="codex"]` | `--quota: var(--add-text)` |
+| Gemini's colour | `.quotaGrid[data-provider="gemini"]` | `--quota: var(--mark-azure)` |
+| Antigravity's colour | `.quotaGrid[data-provider="antigravity"]` | `--quota: var(--mark-cyan)` |
+| A file chip at rest | `article .fileRef` | `display: inline`, `border: 0`, `background: none`, `font: inherit` |
+| A file chip on hover | `article .fileRef:hover > code` | `background: var(--s2)`, `box-shadow: inset 0 0 0 1px var(--plan)` |
+| The focus ring | `button:focus-visible` | `outline: 1.5px solid var(--plan)`, `outline-offset: 2px` |
+| macOS: the rail under the lights | `:root[data-platform="macos"] .rail` | `padding-top: var(--mac-bar)` |
+| macOS: the strip that drags | `:root[data-platform="macos"] .rail::before` | `height: var(--mac-bar)`, `-webkit-app-region: drag` |
+| macOS: the sidebar's title | `:root[data-platform="macos"] .sidebar > .line` | `padding-left: 28px` |
+| The header, room for caption buttons | `header` | `height: 48px`, `padding: 0 152px 0 12px` |
+| macOS: no caption buttons | `:root[data-platform="macos"] header` | `padding-right: 12px` |
+
+### Anti-patterns
+
+| Don't | Do |
+|---|---|
+| A border or a shadow on a flat card | Opaque `--s1`, no edge; let the tone step carry it |
+| A card inside a card, or boxed rows on glass | One level; rows loose on the surface, apart by space |
+| A pill-shaped or outlined primary in a new screen | `button.sq.solid`, 2 px corners, borderless |
+| Blur on something that does not float | Blur only on glass sheets and washed actions |
+| Violet for running, or a second "needs you" colour | Motion on the live line; violet only for a person needed |
+| A raw hex in TypeScript, or a fixed layout in `style` | `var(--token)` or a class in `theme.css` |
+| Animating width, height, top or left; a transition during a drag | `transform` and `opacity`; transitions off while dragging |
+| A JavaScript timer driving a shimmer or a spinner | A CSS animation, or a reel stepped by transform |
+| A middle dot between two words | A gap, or `/` in a path |
+| Ease-in, or a tween over 300 ms for something done often | `--easeout` at the token for how often it happens |
 
 ## Copy
 
 - Plain words, sentence case, no jargon the person did not choose.
-- **No middle dots (U+00B7)** anywhere: code, docs, CSS or copy. Separate with a gap; use `/` for a path.
-  `crates/seq-guards/tests/no_middle_dot.rs` enforces it.
+- No middle dots, as above.
 - Fictional names only in examples and fixtures.
+
+## Proof standard
+
+A change to how Nova looks, feels or performs ships with proof a reviewer can see without running it. It goes in the
+pull request's **Before and after** section.
+
+| The change | The proof | How |
+|---|---|---|
+| A UI fix or a new screen | Screenshots before and after: the same screen at the same window size, light and dark | `node scripts/desktop-check.mjs` or `npm run capture --prefix desktop`, into `target/proof/desktop/shots/` |
+| How a flow or an interaction feels | A short video (under 30 s) of the flow before and after, at the same window size | A screen recording of the isolated launch (`SEQUENCE_DEBUG_PROFILE` and its own `SEQUENCE_DATA`) |
+| Performance or any other number | A chart of the metric before and after, the same machine and the same number of runs, the numbers in a table under it | `npm run perf --prefix desktop` (cold launch, idle memory, frame pacing) |
+
+Look at every shot before you attach it. A screenshot nobody looked at is not proof.
 
 ## Checking a change
 
 - Use a token, never a raw colour, size or duration, in a screen.
-- Shoot every screen you touch in light and dark (`npm run capture --prefix desktop`) and look at both.
-- `node --test scripts/brand-v2.test.mjs` keeps `tokens.json` equal to `theme.css`.
+- Pick the surface from the grammar above; add a blueprint row when you add a part another screen should copy.
+- Shoot every screen you touch in light and dark and look at both.
+- `node --test scripts/brand-v2.test.mjs` keeps `tokens.json`, the blueprint rows and this page equal to `theme.css`.
+- `node scripts/v2-checks.mjs --strict` and `cargo nextest run -p seq-guards --locked` keep the rest of the v2 rules
+  and the middle-dot guard green.

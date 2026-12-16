@@ -24,8 +24,9 @@ export function resolveFileRef(text: string, files: readonly string[]): FileRef 
   if (!ref || /\s/.test(ref[1]) || /^[a-z][a-z\d+.-]*:/i.test(ref[1])) return null;
   const path = ref[1].replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
   if (/^[/~]/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) return null;
-  const n = Number(ref[2] ?? ref[3]);
-  const at = (hit: string): FileRef => (n > 0 ? { path: hit, line: n } : { path: hit });
+  // A line named is kept, a 0 as the first line, so the chip still moves an editor open further down.
+  const n = ref[2] ?? ref[3];
+  const at = (hit: string): FileRef => (n === undefined ? { path: hit } : { path: hit, line: Math.max(1, Number(n)) });
   const { all, byName } = index(files);
   if (all.has(path)) return at(path);
   const name = path.slice(path.lastIndexOf("/") + 1);
