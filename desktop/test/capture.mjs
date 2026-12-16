@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import executablePath from "electron";
 import { memory } from "./memory.mjs";
+import { verifyTeach } from "./teach_live.mjs";
 const world = mkdtempSync(join(tmpdir(), "client-")),
   evidence = resolve("../target/proof/desktop");
 mkdirSync(evidence, { recursive: true });
@@ -653,6 +654,7 @@ try {
   await click("Back");
   await address("http://localhost:4321");
   await snap("browser");
+  await verifyTeach({ app, page, project, home: env.HOME, snap });
   // + opens another tool as a tab.
   await click("Open a tool");
   await page.locator(".toolMenu").getByRole("button", { name: "Traces" }).click();

@@ -251,7 +251,9 @@ pub fn dispatch(
                 json!({"thread":s("thread")?,"id":s("id")?,"decision":"always"}),
             )
         }
+        "skill_save" if p["create"] == true => crate::teach::skill(&p)?,
         "skill_text" | "skill_save" => files::skill(api, &p, method == "skill_save")?,
+        "rules_save" if p["append"] == true => crate::teach::append_rule(api, &p)?,
         "stopChild" => json!(api.v2_stop_subagent(s("thread")?, s("id")?)?),
         "stop" => json!(api.v2_stop_thread(s("thread")?)?),
         "action" => {

@@ -168,6 +168,7 @@ declare global {
       googleSignin: (client: string) => Promise<ConnectResult>;
       cancelGoogle: () => Promise<void>;
       preview: (spec: Data | null) => Promise<void>;
+      teachControl: (view: string, id: string, mode: "start" | "stop" | "cancel") => Promise<void>;
       previewConsole?: (op?: "clear") => Promise<{ level: string; text: string; source?: string; at: number }[]>;
     };
   }
@@ -650,7 +651,11 @@ export interface DesktopRpc {
   clone_repo: [{ source: string; parent: string }, { path: string; note: string | null }];
   new_local_project: [{ name: string; parent: string }, { path: string; note: string | null }];
   skill_text: [Pick<Skill, "dir" | "scope"> & { project?: string }, string];
-  skill_save: [DesktopRpc["skill_text"][0] & { previous: string; text: string }, null];
+  skill_save: [
+    (DesktopRpc["skill_text"][0] & { previous: string; text: string })
+      | { dir: string; scope: "user"; text: string; create: true },
+    null,
+  ];
   action: [
     {
       thread: string;
@@ -1197,7 +1202,7 @@ export interface DesktopRpc {
   routines_set_hold: [{ hours: number }, unknown];
   routines_state: [NoArgs, unknown];
   rules_files: [{ project?: string | null }, Array<Data>];
-  rules_save: [{ path: string; text: string; project?: string | null }, Data];
+  rules_save: [{ path: string; text: string; project?: string | null; thread?: string; append?: true }, Data];
   run_receipt: [{ thread_id: number }, Data];
   sandbox_restart: [{ id: string }, Data];
   sandbox_setup: [{ id: string; allow: boolean }, Data];

@@ -22,7 +22,8 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
-const { fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages } = require("./preview.cjs");
+const { fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl } = require("./preview.cjs");
+const { teachCapture } = require("./teach_capture.cjs");
 const updater = require("./updater.cjs");
 let google;
 // A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
@@ -73,6 +74,10 @@ let win,
   noted;
 const logs = ring();
 const page = pages();
+const teach = teachCapture(ipcMain, (event) => {
+  if (win && !win.isDestroyed()) win.webContents.send("event", event);
+});
+let paneTeachView, paneTarget, teachPreload, failedTarget = "";
 const pending = new Map();
 function stop() {
   if (closing) return;
@@ -171,8 +176,11 @@ function lock(s, app) {
 function dispose() {
   if (!pane) return;
   win.contentView.removeChildView(pane);
+  teach.detach(pane.webContents);
   pane.webContents.close();
+  if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);
   pane = source = undefined;
+  paneTeachView = paneTarget = teachPreload = undefined;
   tell(true);
 }
 const origin = (url) => {
@@ -221,13 +229,15 @@ function watch(contents) {
   contents.on("did-fail-load", (_, code, description, url, mainFrame) => {
     // -3 is a load the next navigation replaced, not a failure.
     if (code === -3) return;
-    logs.push("error", (mainFrame ? "The page failed to load: " : "A load failed: ") + description, url);
+    const displayUrl = previewDisplayUrl(url);
+    logs.push("error", (mainFrame ? "The page failed to load: " : "A load failed: ") + description, displayUrl);
     note();
     // The page itself did not load: its blank pane steps aside and the Browser shows why, with a Retry.
     const failed = failure(code, description, url, mainFrame);
     if (!failed || pane?.webContents !== contents) return;
     pane?.setVisible(false);
-    if (win && !win.isDestroyed()) win.webContents.send("event", { topic: "preview.failed", ...failed });
+    failedTarget = url;
+    if (win && !win.isDestroyed()) win.webContents.send("event", { topic: "preview.failed", ...failed, url: displayUrl ?? "" });
   });
   contents.on("render-process-gone", (_, details) => {
     logs.push("error", "The page stopped: " + details.reason);
@@ -264,16 +274,21 @@ async function inspect({ id, what, gen } = {}) {
 async function preview(spec) {
   if (!spec) return dispose();
   const { url, html, rect, viewport: width = "desktop" } = spec;
+  const teachView = html == null ? spec.teachView : undefined;
   // An artifact wears Nova's theme unless its own colours need a light page (preview.cjs `artifact`).
   const page = html != null ? artifact(String(html), !!spec.dark, nativeTheme.shouldUseDarkColors) : undefined;
   const dark = page ? page.dark : !!spec.dark;
+  const requested = html == null && failedTarget && url && url === previewDisplayUrl(failedTarget)
+    ? failedTarget
+    : url;
+  failedTarget = "";
   const target = page
     ? "data:text/html;charset=utf-8," + encodeURIComponent(page.html)
-    : new URL(url).href;
+    : new URL(requested).href;
   if (html == null && !/^https?:\/\//.test(target))
     throw Error("Only HTTP and HTTPS pages are supported");
   const bg = SURFACES[dark ? "dark" : "light"].bg;
-  if (!pane || source !== target) {
+  if (!pane || paneTarget !== target || paneTeachView !== teachView) {
     dispose();
     // One in-memory session serves every preview and is wiped between pages: a session made per page is never freed.
     if (!sandbox) {
@@ -288,9 +303,16 @@ async function preview(spec) {
         /^(blob|data):/.test(d.url);
       next({ cancel: !safe });
     });
+    if (teachView) teachPreload = sandbox.registerPreloadScript({
+      type: "frame",
+      filePath: join(__dirname, "dist", "teach_preload.cjs"),
+    });
     pane = new WebContentsView({
       webPreferences: { ...isolated, session: sandbox },
     });
+    paneTeachView = teachView;
+    paneTarget = target;
+    if (teachView) teach.attach(pane.webContents, teachView);
     pane.setBackgroundColor(bg);
     if (target !== logged) {
       logs.clear();
@@ -303,14 +325,23 @@ async function preview(spec) {
         pane.webContents.loadURL(nextUrl).catch(() => {});
       return { action: "deny" };
     });
+    const contents = pane.webContents;
     const reportUrl = (_, nextUrl) => {
       source = nextUrl;
       tell(true);
-      if (win && !win.isDestroyed() && /^https?:\/\//.test(nextUrl))
-        win.webContents.send("event", { topic: "preview.url", url: nextUrl });
+      const url = previewDisplayUrl(nextUrl);
+      failedTarget = "";
+      if (win && !win.isDestroyed() && url)
+        win.webContents.send("event", { topic: "preview.url", url });
     };
-    pane.webContents.on("did-navigate", reportUrl);
-    pane.webContents.on("did-navigate-in-page", reportUrl);
+    contents.on("did-navigate", (event, nextUrl) => {
+      if (pane?.webContents === contents) reportUrl(event, nextUrl);
+    });
+    contents.on("did-navigate-in-page", (event, nextUrl, mainFrame) => {
+      if (pane?.webContents !== contents) return;
+      if (mainFrame) reportUrl(event, nextUrl);
+      else tell(true);
+    });
     win.contentView.addChildView(pane);
     source = target;
     opened = html == null ? target : undefined;
@@ -512,6 +543,7 @@ app
     // Previews run one at a time: a page is only shown once the last one's session is wiped.
     let shown = Promise.resolve();
     handle("preview", (spec) => (shown = shown.catch(() => {}).then(() => preview(spec))));
+    handle("teachControl", (view, id, mode) => teach.control(view, id, mode));
     handle("previewConsole", (op) => {
       if (op === "clear") {
         logs.clear();
