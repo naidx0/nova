@@ -417,7 +417,7 @@ mod socket {
             self.quic.contains(k) || self.relayed.contains(k)
         }
 
-        fn from_primary(&mut self, r: Received) {
+        fn on_primary(&mut self, r: Received) {
             match r {
                 Received::Link(LinkEvent::PeerUp(k)) => {
                     let was = self.up(&k);
@@ -442,7 +442,7 @@ mod socket {
             }
         }
 
-        fn from_relay(&mut self, r: Received) {
+        fn on_relay(&mut self, r: Received) {
             match r {
                 Received::Link(LinkEvent::PeerUp(k)) => {
                     let was = self.up(&k);
@@ -507,7 +507,7 @@ mod socket {
                     return Some(r);
                 }
                 if let Some(r) = self.primary.try_recv() {
-                    self.from_primary(r);
+                    self.on_primary(r);
                     continue;
                 }
                 if let Some(shared) = self.shared.upgrade() {
@@ -516,7 +516,7 @@ mod socket {
                     }
                 }
                 match self.inbox.try_recv() {
-                    Ok(r) => self.from_relay(r),
+                    Ok(r) => self.on_relay(r),
                     Err(_) => return None,
                 }
             }

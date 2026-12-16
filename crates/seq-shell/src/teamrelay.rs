@@ -200,6 +200,13 @@ impl Api {
         Ok(())
     }
 
+    /// The relay set, when it is the member mailbox (not a WebSocket relay).
+    fn mailbox_url(&self) -> R<Option<String>> {
+        Ok(self
+            .relay_url()?
+            .filter(|u| !crate::peers::ws_net::is_ws(u)))
+    }
+
     pub fn relay_url(&self) -> R<Option<String>> {
         let u = self.store.lock().unwrap().kv(URL_KEY).map_err(crate::e)?;
         Ok(u.filter(|u| !u.is_empty()))
@@ -208,7 +215,7 @@ impl Api {
     /// The sealed transport to the stored relay. Never an unsealed one: with no machine key there is
     /// nothing to seal or open with, so this is an error rather than a plaintext fallback.
     pub fn relay_transport(&self) -> R<RelayTransport> {
-        let addr = mailbox_url_in(&self.store.lock().unwrap())?.ok_or(
+        let addr = self.mailbox_url()?.ok_or(
             "no member relay URL is set (relay_set_url): a WebSocket relay holds no mailbox",
         )?;
         let (_, id) = self.relay_who()?;
@@ -231,7 +238,7 @@ impl Api {
         invitee: String,
         role: Option<String>,
     ) -> R<Invite> {
-        if mailbox_url_in(&self.store.lock().unwrap())?.is_none() {
+        if self.mailbox_url()?.is_none() {
             return Err(crate::team::not_sent(NotSent::NoRelay));
         }
         let t = self
