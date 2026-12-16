@@ -209,6 +209,8 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-bridge/src/preview.rs` | The Browser build preview: the project's dev server run and stopped for the person, and the fail-closed link an agent inspects the preview through |
 | `crates/seq-bridge/src/room_tests.rs` | Isolated room invitations, admission, message delivery and restart without accounts |
 | `crates/seq-bridge/src/rpc.rs` | Desktop commands translated to the shell API |
+| `crates/seq-bridge/src/teach.rs` | Validates and writes personal skills and project rules exported by the Browser recorder |
+| `crates/seq-bridge/src/teach_fs.rs` | Opens export directories without following links and publishes documents inside them |
 | `crates/seq-bridge/src/terminal.rs` | Terminal PTYs, one owner per socket so a blocked paste never holds up resize or close |
 | `crates/seq-bridge/src/usage_watch.rs` | Watch local usage files and notify the desktop of updated rollups |
 | `crates/seq-bridge/src/views.rs` | Settings, usage meters, machines and search views assembled for the desktop |
@@ -377,6 +379,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/login_pty.rs` | Claude's sign-in on a terminal of its own (its prompt needs one): finds the paste-the-code prompt, takes the code the person pastes and never logs, stores or repeats it |
 | `crates/seq-shell/src/login_pty_windows.rs` | Claude's pasted-code sign-in through Windows ConPTY: hidden pipes, a pseudo-console process, output reading and handle cleanup |
 | `crates/seq-shell/src/mcp_import.rs` | read-only import of MCP servers from the Claude, Codex and Cursor config files |
+| `crates/seq-shell/src/mcp_inspect.rs` | Builders Toolkit: list a configured connector's tools with their schemas and run one by hand, inside its grant, time limit and output cap, secrets scrubbed |
 | `crates/seq-shell/src/mem_repeats.rs` | a Pilot's repeated memory search in one run answered from the first, with no second request row; any write forgets them |
 | `crates/seq-shell/src/memsources.rs` | asks the switched-on memory sources over MCP HTTP for a turn (a short wait, errors to stderr, secrets from the vault) and sends new notes to a source set to save |
 | `crates/seq-shell/src/naming.rs` | names a chat after its first turn with a cheap model, in an empty folder |

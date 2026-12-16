@@ -378,7 +378,7 @@ pub async fn connect_with(
             crate::accounts::NewAccount::CliSignIn,
         )?
     };
-    login_account(db, account, program, extra_env, on)
+    login_account(db, account, true, program, extra_env, on)
         .await
         .map(Some)
 }
@@ -459,12 +459,23 @@ pub async fn sign_in_again(
         .ok_or_else(|| format!("{} has no one-click sign-in", account.provider))?;
     on(Connect::Starting);
     let _ = db()?.sign_out(account_id, &program);
-    login_account(db, account, program, extra_env, std::sync::Arc::new(on)).await
+    login_account(
+        db,
+        account,
+        false,
+        program,
+        extra_env,
+        std::sync::Arc::new(on),
+    )
+    .await
 }
 
+/// The CLI's login on `account`. A login that does not finish takes the account away only when it was `new` (made for
+/// this Connect): an account signed in again keeps its id, default and pinned chats, signed out until a login finishes.
 async fn login_account(
     db: impl Fn() -> R<seq_accounts::Accounts>,
     account: seq_accounts::Account,
+    new: bool,
     program: PathBuf,
     extra_env: Vec<(String, String)>,
     on: std::sync::Arc<impl Fn(Connect) + Send + Sync + 'static>,
@@ -529,7 +540,11 @@ async fn login_account(
             Ok(account)
         }
         Err(reason) => {
-            let _ = db.remove_with_pins(&account.id);
+            if new {
+                let _ = db.remove_with_pins(&account.id);
+            } else {
+                let _ = db.status(&account.id, Some(&program));
+            }
             on(Connect::Failed {
                 reason: reason.clone(),
             });
@@ -1648,6 +1663,45 @@ mod tests {
             .is_empty());
         let (got, _) = connect_steps(&dir, "gemini", "fake-codex", &[]).await;
         assert!(got.is_err(), "Gemini CLI has no headless login");
+    }
+
+    /// Signing an existing account in again is not adding one: a login that does not finish leaves the account, its
+    /// default and the chats pinned to it as they were. It used to take the account away like a new one's.
+    #[tokio::test]
+    async fn a_sign_in_again_that_does_not_finish_keeps_the_account_its_default_and_its_pins() {
+        let dir = fresh("sign-in-again-fail");
+        let (first, _) = connect_steps(&dir, "codex", "fake-codex", &[]).await;
+        let (second, _) = connect_steps(&dir, "codex", "fake-codex", &[]).await;
+        let (a, b) = (first.unwrap(), second.unwrap());
+        let db = accounts_at(&dir)().unwrap();
+        crate::accounts::set_default(&db, &b.id).unwrap();
+        db.pin_thread(7, &b.id).unwrap();
+        let steps = std::sync::Arc::new(Mutex::new(vec![]));
+        let s2 = steps.clone();
+        let got = sign_in_again(
+            accounts_at(&dir),
+            &b.id,
+            fake("fake-codex"),
+            vec![("FAKE_LOGIN_FAIL".to_string(), "1".to_string())],
+            move |c| s2.lock().unwrap().push(c),
+        )
+        .await;
+        assert_eq!(got.unwrap_err(), "Login cancelled");
+        assert!(matches!(
+            steps.lock().unwrap().last(),
+            Some(Connect::Failed { .. })
+        ));
+        let db = accounts_at(&dir)().unwrap();
+        assert_eq!(db.get(&b.id).unwrap().id, b.id, "the account stays");
+        assert_eq!(db.get(&a.id).unwrap().id, a.id);
+        let rows = crate::accounts::list(&db).unwrap();
+        let default = rows[0].accounts.iter().find(|x| x.is_default).unwrap();
+        assert_eq!(default.id, b.id, "its default stays");
+        assert_eq!(
+            db.pin(7).unwrap().unwrap().account_id,
+            b.id,
+            "its pin stays"
+        );
     }
 
     /// The race forced: the failure goes to stderr first, and the code reaches stdout only after a pause, so the last

@@ -483,10 +483,7 @@ pub(super) fn lineage_account(
             accounts.run_env(&id).map_err(crate::e)?.into_account(),
         ));
     }
-    let Some(first) = (accounts.list().map_err(crate::e)?)
-        .into_iter()
-        .find(|x| x.provider == provider)
-    else {
+    let Some(first) = accounts.first_for(provider).map_err(crate::e)? else {
         return Ok(None);
     };
     Ok(Some(

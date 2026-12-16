@@ -1093,7 +1093,8 @@ const HISTORY_COLS: &str =
 /// `project_policies` (a folder's own run policy: ceiling and ask-before words) is a table made on open, so it has no
 /// version of its own. Full auto: nothing reads or writes it now; a row an older build stored is left as it is.
 /// 50: `threads.settled_at` and `threads.color` (still-open S1, T3 Code's settled threads): when the person settled a
-///    thread (a message from them unsettles it, by trigger) and the colour it wears (a `project_look` colour name).
+///    thread (a message from them written after it unsettles it, by trigger) and the colour it wears (a `project_look`
+///    colour name).
 /// 51: a stored Lead profile with the demo preset job is rewritten to the generic Lead job.
 /// 52: `invite_links` is emptied: a join link was known only to the store that made it, and nothing makes one now.
 /// 53: a thread an older build deleted, whose portable id stayed mapped to its row number, is kept as gone and the
@@ -1106,7 +1107,9 @@ const HISTORY_COLS: &str =
 ///    An open that already has those tables, their triggers, and a summary for every room only reads.
 /// 56: `room_stage_tabs` gains `artifact_id` and a `tab_kind` check (`rooms::STAGE_TABS_V56`); the table is rebuilt
 ///    with every row kept (`rooms::stage_tabs_v56`).
-pub(crate) const SCHEMA_VERSION: i64 = 56;
+/// 57: `thread_unsettle` becomes `thread_unsettle_after`: only a message from the person written after the settle
+///    reopens a thread, so one the device sync brings in from before it leaves the thread settled.
+pub(crate) const SCHEMA_VERSION: i64 = 57;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -2241,9 +2244,12 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         if !has("threads", "color")? {
             conn.execute_batch("ALTER TABLE threads ADD COLUMN color TEXT")?;
         }
+        // Version 57: only a message written after the settle reopens it: one from before that arrives later (another
+        // computer's, folded in by the device sync) leaves it settled. `thread_unsettle` reopened on any message.
         conn.execute_batch(
-            "CREATE TRIGGER IF NOT EXISTS thread_unsettle AFTER INSERT ON messages WHEN new.role='user' BEGIN
-               UPDATE threads SET settled_at=NULL WHERE id=new.thread_id AND settled_at IS NOT NULL; END;",
+            "DROP TRIGGER IF EXISTS thread_unsettle;
+             CREATE TRIGGER IF NOT EXISTS thread_unsettle_after AFTER INSERT ON messages WHEN new.role='user' BEGIN
+               UPDATE threads SET settled_at=NULL WHERE id=new.thread_id AND settled_at < new.created_at; END;",
         )?;
         conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS messages_uid ON messages(uid)")?;
         // Version 51: Lead's first preset named the demo's topics and Pilots. Only the exact legacy job is
@@ -3505,8 +3511,8 @@ impl Store {
         Ok(words)
     }
     /// Settle a thread at `at` (ms), or unsettle it (still-open S1, as T3 Code settles a finished thread): the sidebar
-    /// folds a settled thread under Settled. Does not touch `updated_at`. A message from the person unsettles it (the
-    /// `thread_unsettle` trigger). `false` when there is no such thread.
+    /// folds a settled thread under Settled. Does not touch `updated_at`. A message from the person written after `at`
+    /// unsettles it (the `thread_unsettle_after` trigger). `false` when there is no such thread.
     pub fn set_thread_settled(&self, id: i64, settled: bool, at: i64) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE threads SET settled_at=?2 WHERE id=?1",
@@ -6527,6 +6533,52 @@ mod tests {
         assert!(s.set_thread_settled(a, false, 3_000).unwrap());
         assert!(s.set_thread_color(b, None).unwrap());
         assert!(s.thread_marks().unwrap().is_empty());
+    }
+
+    /// A store already at version 56 kept the old `thread_unsettle` trigger (a migration runs only below the version),
+    /// so a synced message from before the settle still reopened the thread. Version 57 replaces it on such a store:
+    /// the settle it had survives the upgrade, a message from before it or at the same time leaves it settled, and only
+    /// a later one reopens it.
+    #[test]
+    fn a_v56_store_upgrades_to_the_trigger_that_keeps_a_settle_against_older_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let t = {
+            let s = Store::open(&db).unwrap();
+            let t = s.create_thread("Old work", "claude", None).unwrap();
+            s.conn
+                .execute_batch(
+                    "DROP TRIGGER IF EXISTS thread_unsettle_after;
+                     CREATE TRIGGER thread_unsettle AFTER INSERT ON messages WHEN new.role='user' BEGIN
+                       UPDATE threads SET settled_at=NULL WHERE id=new.thread_id AND settled_at IS NOT NULL; END;
+                     PRAGMA user_version=56;",
+                )
+                .unwrap();
+            assert!(s.set_thread_settled(t, true, 5_000).unwrap());
+            t
+        };
+        let s = Store::open(&db).unwrap();
+        assert_eq!(user_version(&s.conn).unwrap(), SCHEMA_VERSION);
+        let settled = |s: &Store| s.thread_marks().unwrap().get(&t).and_then(|m| m.settled_at);
+        assert_eq!(settled(&s), Some(5_000), "the upgrade keeps the settle");
+        let synced = |at: i64| {
+            s.conn
+                .execute(
+                    "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,'user','text','synced',?2)",
+                    params![t, at],
+                )
+                .unwrap();
+        };
+        synced(4_000);
+        assert_eq!(settled(&s), Some(5_000), "a message from before the settle");
+        synced(5_000);
+        assert_eq!(
+            settled(&s),
+            Some(5_000),
+            "a message at the settle's own time"
+        );
+        synced(5_001);
+        assert_eq!(settled(&s), None, "control: a later message reopens it");
     }
 
     /// 1055: the read-only connection reads a WAL store while the writer holds an open write transaction, sees only

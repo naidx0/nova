@@ -1995,6 +1995,9 @@ The Claude mapper (`seq-providers/src/claude.rs`, `map_line`) changed shape in t
 - `first_run_set_done(done)` writes or clears `<data>/first-run.json`; "Run setup again" passes `false`.
 - Sign in is `accounts_connect(provider)`: the CLI's own login (`claude auth login`, `codex login --device-auth`), one
   line of progress; nothing reads or copies a token. Its plan name arrives on the account (`accounts_read_plans`).
+- `accounts_refresh { account_id }` (app command) reads that one account again: its CLI's own status (sign-in,
+  identity, plan; someone else's login replaces the plan, never keeps the last one's) and its plan limits. It returns
+  the `Account` and says `usage://limits` and `accounts://changed`. No other account is asked.
 - The folder question shows `nova_data::default_folder_path()` (`~/Documents/Agent Work`), which the first chat
   that needs it makes (`default_folder`).
 
@@ -2164,6 +2167,8 @@ when it is absent or not a folder (the same default as `project_failover_*`). Ta
 | `skill_remove` (ticket 76) | `{ scope: "project" or "user", dir, project? }` | `null`. Deletes that one skill folder, on or off (a link in its place is removed as a link); named by scope and folder only; a skill Sequence ships (not on disk) or a name that is not one of the person's is refused |
 | `rules_files` | `{ project? }` | `RuleFile[]` for the fixed names `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `GEMINI.md`, `.sequence/rules.md` (existing or not) |
 | `rules_save` | `{ path, text, project? }` | `RuleFile`. Only those five names are accepted; any other path is an error. Written to a temporary file next to the real file and renamed over it; a rules file that is a symbolic link (CLAUDE.md to AGENTS.md) is written through the link and stays a link |
+| `rules_save` (desktop recorder) | `{ path: "AGENTS.md", text, append: true, thread or project }` | `RuleFile`. Appends a Markdown block once. The bridge resolves a thread to its active worktree or project, or resolves an explicit project through the registered projects. Refuses protected folders, linked parents and files, unreadable files and blocks over 64 KiB |
+| `skill_save` (desktop recorder) | `{ dir, scope: "user", text, create: true }` | `null`. Creates a personal `SKILL.md` of up to 64 KiB. The 1–64 character slug uses lowercase ASCII letters, digits and hyphens, includes a letter or digit and cannot be a Windows device name. The frontmatter name must match. Existing and linked skills are refused |
 | `memory_forget` | `{ id }` | `boolean` (the note with that id; see Memory below) |
 
 **Git hooks.** On Unix, new hooks installed by the app are v2 POSIX sh scripts. They embed the absolute path to the sibling `seqd` sidecar and pass Git's ref data to `seqd gate-hook`; the shell never reads `gates.tsv`. `seqd` reads and validates the enabled gate list beneath `<git common dir>/sequence-gates/gates.tsv` (id, event, branch glob, timeout, blocking, name, command, tab separated), matches branches, runs each command from the repository root with no stdin, a per-check timeout, and a 64 KiB cap per output stream, then writes v2 result files to `<git common dir>/sequence-gates/runs/*.rec`. On Unix the runner stops the command's process group; a command that deliberately starts a new session can escape that group and may keep the bounded reader threads open until the escaped process closes its pipes. Escape behavior and power-loss recovery have not been fault-injected here. Claim, result, config and deletion paths sync their containing directories before reporting completion. Config updates use same-directory temporary files and atomic replacement. Config and spool reads are bounded regular-file reads beneath the Git common folder; Unix opens each path component without following symlinks, and spool writes use descriptor-relative no-follow traversal. Bounded v2 hook installation and execution currently fail closed on Windows with an actionable error; Windows hook execution has not been natively validated and needs native checks for reparse-point swaps, process-tree termination, and Git's `sh.exe` invocation before enablement. The stored and printed tail is at most 4,000 characters. A blocking push gate that fails, times out, exceeds the output cap, or cannot start makes `pre-push` exit 1; a merge gate only reports. Each check is bounded by its configured timeout and stream caps, but aggregate hook time can add up across matching checks and pushed branch refs. Installing v2 refuses when the sibling sidecar is missing, and a later missing or relocated helper fails closed. Older v1 hooks remain recognized for upgrade/removal and continue using their self-contained runner until a person confirms installation of v2; their output log is not bounded while the command runs. `gate_hook_status.installed` recognizes owned v1 and v2 hooks, while `bounded` is true only when both hooks are v2; the Control page offers an explicit confirmed upgrade for v1. Spool ingestion scans at most 4,096 directory entries and stores at most 100 results per call. It keeps at most 16 active directory iterators; unreadable files stay in the spool for a later pass. A claimed file under `sequence-gates/runs/.gate-ingest-*.processing` after an interrupted ingest is reported as uncertain for manual review; inspect the matching gate history before restoring it to `.rec` or removing it. The app never automatically replays such a claim.
@@ -3028,8 +3033,27 @@ Service with the same attributes); the profile keeps their names.
 | `connector_set` | `{ id, who, on? }`: `who` `agents` (every agent), an agent id, `teammate:<id>` (`on` null clears it) or `subagents` | `Connector` |
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
+| `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
+| `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
 | `connectors_import_scan` | `{}` | `[{ source: "claude" \| "codex" \| "cursor", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env", var? }], scope, skip? }] }]` |
 | `connectors_import` | `{ source, names, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents`, its tools counted after |
+
+**Inspect and run** (Builders Toolkit, `crates/seq-shell/src/mcp_inspect.rs`, desktop bridge methods): only a configured
+connector `id` is reached, never a command or address the caller names; an unknown id fails with `That connector is
+gone.` and starts nothing. A stdio server runs through `seqd connector-run` in a probe run of its own, released however
+the line ends; an HTTP server through the app's bridge with the headers kept for that row at that address
+(`bridge_headers`: a row removed and added again elsewhere under the same id fails, never sends). Starting the server
+waits 10 seconds in all (`The server did not start within 10 seconds.`), then each answer 10 seconds.
+`mcp_inspect_tools` lists the server's tools (an entry without a name is left out, a missing schema reads
+`{ "type": "object" }`, a tool off the connector's allowlist is not shown) and fails with the server's error.
+`mcp_test_tool` is the person's own call: arguments that are not an object fail the request; a tool the connector's
+grant does not cover is refused before the server is reached, and the stored row is read again right before the call
+(a scope turned off meanwhile is refused; a row removed or changed is `The connector was removed or changed meanwhile;
+nothing was sent.`), each `ok: false` with `error`; a server that does not start or answer, or a result marked
+`isError`, is `ok: false` with `error` (400 characters at most). `output` is the whole `tools/call` result as pretty
+JSON, cut at 64 KiB; `truncated` says it was cut there, or that a stdio server's result already arrived cut by the
+wrapper (32 KiB of body, its `[truncated N ...]` marker line). Every kept secret is scrubbed from the tools, their
+descriptions and schemas, the output and every error, a failed HTTP hello included.
 
 **Import** (ui-wave2 slices 2 and 13, `crates/seq-shell/src/mcp_import.rs`): the servers in Claude Code's `~/.claude.json`
 (`mcpServers`, then each project's), Codex's `$CODEX_HOME/config.toml` or `~/.codex/config.toml` (`[mcp_servers.<name>]`)
@@ -5374,6 +5398,7 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.port_forward` | `{key,port}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<id>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
 | `connect.update` | `{key,version}`, a release version (three whole numbers, an optional leading `v`) | `{queued:true}` once that computer took the ask; it emits `connect://update` `{version}` to its own app, whose updater installs only a release its own signed check found |
+| `connect.ping` | `{key}` of another active computer | `ConnectPing`, within about three seconds; an unreachable computer is a report, not an error |
 
 `ConnectStatus` carries `signed_in`, `bound`, nullable `person` and `machine`, `pending` machine rows for an
 approver, and `online_count` including this computer. While waiting for admission, refresh status every two
@@ -5383,6 +5408,17 @@ except that another computer's pending row has no `fingerprint`: its code is rea
 State is Active, Pending or Revoked. Transport is Direct P2P or Relay when known. The fleet call probes online
 computers over the sealed channel for OS, providers, the Nova release it runs (`version`) and round-trip time in milliseconds. Unknown measurements
 are null and unknown providers are an empty list.
+
+`ConnectPing` is what Test connection on a Machines card shows: `reachable`, `transport` (`lan`, `direct` or
+`relay` for the live path, `mailbox` when there is none, as on a capability card; null until admission is confirmed,
+so a computer that is not admitted is told nothing about the link), `rtt_ms`, `os`, `version`, `providers` (the agent
+CLIs that computer answered with) and `problem` and `hint`, two sentences saying what is wrong and what to do, both
+null when the computer can take work. One wait of three seconds (`connect::PING_WAIT`) covers the account check and
+the other computer's answer; an account check that takes longer ends in a report that admission could not be
+confirmed. Admission is checked again once the answer is in, so a computer revoked meanwhile gets none of it. A
+computer this one has not admitted, a channel that is not running yet, a refusal from the other computer, no answer in
+time and a computer with no agent CLI each have their own problem and hint. The Machines card offers the test only for
+an active computer, and a card whose computer changes or loses admission drops any answer still on its way.
 
 Both preview and handoff require current admission and circle membership on each end. A preview stream asks the
 serving computer for bytes every 10 ms while either side sends, and five times less often each quiet round down to

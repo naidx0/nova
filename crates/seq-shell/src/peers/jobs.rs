@@ -121,7 +121,7 @@ impl Machine {
         Ok(self.db.job::<Record>(&id)?.map(|r| (id, r.acked)))
     }
 
-    fn path_to(&self, key: KeyId) -> Option<Rung> {
+    pub(super) fn path_to(&self, key: KeyId) -> Option<Rung> {
         self.net
             .peers()
             .into_iter()

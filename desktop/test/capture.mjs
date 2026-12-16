@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import executablePath from "electron";
 import { memory } from "./memory.mjs";
+import { verifyTeach } from "./teach_live.mjs";
 const world = mkdtempSync(join(tmpdir(), "client-")),
   evidence = resolve("../target/proof/desktop");
 mkdirSync(evidence, { recursive: true });
@@ -653,6 +654,7 @@ try {
   await click("Back");
   await address("http://localhost:4321");
   await snap("browser");
+  await verifyTeach({ app, page, project, home: env.HOME, snap });
   // + opens another tool as a tab.
   await click("Open a tool");
   await page.locator(".toolMenu").getByRole("button", { name: "Traces" }).click();
@@ -722,15 +724,17 @@ try {
   assert.ok(await foot.evaluate((el) => {
     const sample = el.cloneNode(true);
     const reading = sample.querySelector(".gaugeReading");
-    const name = reading.querySelector("span");
-    name.textContent = "Antigravity";
-    reading.replaceChildren(name, "100%");
+    // The plan shows just its percentage. Context still has a label.
+    if (!/^(\d+%|—)$/.test(reading.textContent)) return false;
+    reading.textContent = "100%";
+    const context = sample.querySelector(".context .gaugeReading");
+    context.lastChild.textContent = "100%";
     el.after(sample);
-    const fits = name.scrollWidth <= name.clientWidth && sample.scrollWidth <= sample.clientWidth &&
-      reading.getBoundingClientRect().right <= sample.getBoundingClientRect().right;
+    const fits = [reading, context, context.querySelector("span"), sample].every((node) => node.scrollWidth <= node.clientWidth) &&
+      context.getBoundingClientRect().right <= sample.getBoundingClientRect().right;
     sample.remove();
     return fits;
-  }), "the full provider and percentage fit even at 280px");
+  }), "the plan percentage and labelled context reading fit even at 280px");
   await foot.evaluate((el) => el.style.removeProperty("width"));
   await snap("footer-usage");
   for (const gauge of await gauges.all()) {

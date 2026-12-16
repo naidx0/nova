@@ -723,6 +723,18 @@ CREATE TABLE IF NOT EXISTS account_defaults(scope TEXT NOT NULL, provider TEXT N
 const COLS: &str =
     "id,provider,label,color,home,imported,created_at,identity,plan,kind,base_url,key_ref,provider_name,model,wire_api,brought";
 
+impl Account {
+    /// The provider row the account lists under in Settings: its provider's, except a named provider's endpoint
+    /// account (OpenRouter run on Codex), which lists under its own name (`custom_<name>`). The default a row shows and
+    /// the account a chat on that provider runs on are both chosen within this group.
+    pub fn group(&self) -> String {
+        match (self.kind, &self.provider_name) {
+            (AccountKind::Endpoint, Some(n)) => format!("{CUSTOM_PREFIX}{}", slug(n)),
+            _ => self.provider.clone(),
+        }
+    }
+}
+
 /// A name's id-safe form (`OpenRouter` -> `openrouter`): lowercase alnum, the rest `_`.
 pub fn slug(s: &str) -> String {
     let s: String = s
@@ -1102,10 +1114,17 @@ impl Accounts {
         }
         self.db
             .execute("DELETE FROM account_state WHERE account_id=?1", [id])?;
+        // The login that named the identity and the plan is gone: so are they.
+        self.db.execute(
+            "UPDATE accounts SET identity=NULL, plan=NULL WHERE id=?1",
+            [id],
+        )?;
         self.status(id, Some(program))
     }
 
-    /// The person's default account for `provider` in `scope` (`global`, `workspace:<id>`, `project:<id>`).
+    /// The person's default account for `provider` in `scope` (`global`, `workspace:<id>`, `project:<id>`). It is
+    /// kept for the row the account lists under ([`Account::group`]): a named provider's account (OpenRouter run on
+    /// Codex) becomes that provider's default, never the Codex default a Codex chat runs on.
     pub fn set_default(
         &self,
         scope: &str,
@@ -1113,13 +1132,16 @@ impl Accounts {
         account_id: &str,
     ) -> Result<AccountDefault> {
         valid_scope(scope)?;
+        self.normalize_legacy_defaults()?;
         let a = self.get(account_id)?;
-        if a.provider != provider {
+        let group = a.group();
+        if a.provider != provider && group != provider {
             return Err(Error::Invalid(format!(
                 "{} is a {} account, not {provider}",
                 a.label, a.provider
             )));
         }
+        let provider = group.as_str();
         self.db.execute(
             "INSERT INTO account_defaults VALUES(?1,?2,?3) ON CONFLICT(scope, provider) DO UPDATE SET account_id=?3",
             params![scope, provider, account_id],
@@ -1133,6 +1155,7 @@ impl Accounts {
 
     pub fn clear_default(&self, scope: &str, provider: &str) -> Result<bool> {
         valid_scope(scope)?;
+        self.normalize_legacy_defaults()?;
         // A pilot scope also clears its pre-rename `captain:` twin, or the old row would come back as the default.
         let twin = legacy_twin(scope).unwrap_or_else(|| scope.to_string());
         Ok(self.db.execute(
@@ -1158,36 +1181,75 @@ impl Accounts {
     }
 
     /// The default the person set for `provider` in the first of `scopes` that has one (nearest first: project,
-    /// workspace, global). A thread's pin always comes before this; this never looks at usage.
+    /// workspace, global). A thread's pin always comes before this; this never looks at usage. A row an older build
+    /// kept under the harness for a named provider's account is not that harness's default ([`Self::set_default`]).
     pub fn default_for(&self, scopes: &[String], provider: &str) -> Result<Option<String>> {
+        let rows = self.effective_defaults()?;
         for scope in scopes {
-            let hit: Option<String> = self
-                .db
-                .query_row(
-                    "SELECT account_id FROM account_defaults WHERE scope=?1 AND provider=?2",
-                    params![scope, provider],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if hit.is_some() {
-                return Ok(hit);
-            }
             // Rows written before the Captain -> Pilot rename carry `captain:<id>`: read them, never write them.
-            if let Some(old) = legacy_twin(scope) {
-                let hit: Option<String> = self
-                    .db
-                    .query_row(
-                        "SELECT account_id FROM account_defaults WHERE scope=?1 AND provider=?2",
-                        params![old, provider],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                if hit.is_some() {
-                    return Ok(hit);
+            for scope in std::iter::once(scope.clone()).chain(legacy_twin(scope)) {
+                if let Some((.., id)) = rows.iter().find(|(s, g, _)| *s == scope && g == provider) {
+                    return Ok(Some(id.clone()));
                 }
             }
         }
         Ok(None)
+    }
+
+    /// Rewrite any legacy harness-keyed default row under its account's actual group before mutating
+    /// `account_defaults`. Keeps an existing explicit row if both exist, and drops the stale legacy row so setting
+    /// a harness default never overwrites it and clearing the explicit row never resurrects it.
+    fn normalize_legacy_defaults(&self) -> Result<()> {
+        let all = self.list()?;
+        for d in self.defaults()? {
+            let Some(acc) = all.iter().find(|a| a.id == d.account_id) else {
+                continue;
+            };
+            let group = acc.group();
+            if group == d.provider {
+                continue;
+            }
+            self.db.execute(
+                "INSERT OR IGNORE INTO account_defaults(scope, provider, account_id) VALUES(?1, ?2, ?3)",
+                params![d.scope, group, d.account_id],
+            )?;
+            self.db.execute(
+                "DELETE FROM account_defaults WHERE scope=?1 AND provider=?2 AND account_id=?3",
+                params![d.scope, d.provider, d.account_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Every default as (scope, row, account), the row being the one its account lists under ([`Account::group`]), so
+    /// Settings and a run read the same one. A row an older build kept under the harness for a named provider's
+    /// account counts for that provider, and loses to one kept under the provider itself. A default whose account
+    /// cannot be read keeps its stored provider: running it fails, never a fall to the next account.
+    fn effective_defaults(&self) -> Result<Vec<(String, String, String)>> {
+        let all = self.list()?;
+        let mut out: Vec<(String, String, String, bool)> = vec![];
+        for d in self.defaults()? {
+            let group = all
+                .iter()
+                .find(|a| a.id == d.account_id)
+                .map_or_else(|| d.provider.clone(), Account::group);
+            let own = group == d.provider;
+            match out
+                .iter_mut()
+                .find(|(s, g, ..)| *s == d.scope && *g == group)
+            {
+                Some(row) if own && !row.3 => *row = (d.scope, group, d.account_id, own),
+                Some(_) => {}
+                None => out.push((d.scope, group, d.account_id, own)),
+            }
+        }
+        Ok(out.into_iter().map(|(s, g, a, _)| (s, g, a)).collect())
+    }
+
+    /// The first-added account that lists under `provider` ([`Account::group`]): the one a chat on it runs on when the
+    /// person set no default, as Settings marks it.
+    pub fn first_for(&self, provider: &str) -> Result<Option<Account>> {
+        Ok(self.list()?.into_iter().find(|a| a.group() == provider))
     }
 
     /// Opt-in custom endpoint ("your own CLIProxyAPI"): an account whose CLI talks to the person's proxy at `base_url`,
@@ -1301,10 +1363,6 @@ impl Accounts {
     /// A named provider's endpoint account is a row of its own (`custom_<name>`), not one of the harness CLI's.
     pub fn by_provider(&self) -> Result<Vec<sequence_core::accounts::ProviderAccounts>> {
         let all = self.list()?;
-        let group = |a: &Account| match (a.kind, &a.provider_name) {
-            (AccountKind::Endpoint, Some(n)) => format!("{CUSTOM_PREFIX}{}", slug(n)),
-            _ => a.provider.clone(),
-        };
         let rows = all
             .iter()
             .map(|a| -> Result<_> {
@@ -1312,7 +1370,7 @@ impl Accounts {
                     sign_in: self.sign_in(a)?,
                     connected_as: a.connected_as(),
                     id: a.id.clone(),
-                    provider: group(a),
+                    provider: a.group(),
                     name: a.label.clone(),
                     plan: a.plan.clone(),
                     identity: a.identity.clone(),
@@ -1321,19 +1379,10 @@ impl Accounts {
                 })
             })
             .collect::<Result<_>>()?;
-        let defaults: Vec<(String, String, String)> = self
-            .defaults()?
-            .into_iter()
-            .map(|d| {
-                let provider = all
-                    .iter()
-                    .find(|a| a.id == d.account_id)
-                    .map(group)
-                    .unwrap_or(d.provider);
-                (d.scope, provider, d.account_id)
-            })
-            .collect();
-        Ok(sequence_core::accounts::by_provider(rows, &defaults))
+        Ok(sequence_core::accounts::by_provider(
+            rows,
+            &self.effective_defaults()?,
+        ))
     }
 
     /// The sign-in Settings > Providers draws for `a`: what the CLI's status last reported (the daemon checks every
@@ -1643,10 +1692,24 @@ impl Accounts {
             }
             _ => {}
         }
-        if st.identity.is_some() || st.plan.is_some() {
+        let plan = st.plan.as_ref().map(|p| p.name.clone());
+        if st.state == SignInState::SignedOut {
+            // Signed out, here or by the CLI's own logout: no login names an identity or a plan any more.
+            self.db.execute(
+                "UPDATE accounts SET identity=NULL, plan=NULL WHERE id=?1",
+                [id],
+            )?;
+        } else if st.identity.is_some() && st.identity != a.identity {
+            // Someone else's login: the plan is the one it reported, never the last login's.
+            self.db.execute(
+                "UPDATE accounts SET identity=?2, plan=?3 WHERE id=?1",
+                params![id, st.identity, plan],
+            )?;
+        } else if st.identity.is_some() || plan.is_some() {
+            // The same login: a status that did not name the plan keeps the one read before.
             self.db.execute(
                 "UPDATE accounts SET identity=COALESCE(?2, identity), plan=COALESCE(?3, plan) WHERE id=?1",
-                params![id, st.identity, st.plan.as_ref().map(|p| p.name.clone())],
+                params![id, st.identity, plan],
             )?;
         }
         Ok(st)

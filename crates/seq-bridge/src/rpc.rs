@@ -176,6 +176,7 @@ pub fn dispatch(
             crate::connect::dispatch(api, &connect, method, &p)?
         }
         "connect.update" => crate::connect::dispatch(api, &connect, method, &p)?,
+        "connect.ping" => crate::connect::ping(api.clone(), &p)?,
         "home" => {
             let pending = api
                 .approvals_pending()
@@ -292,7 +293,9 @@ pub fn dispatch(
                 json!({"thread":s("thread")?,"id":s("id")?,"decision":"always"}),
             )
         }
+        "skill_save" if p["create"] == true => crate::teach::skill(&p)?,
         "skill_text" | "skill_save" => files::skill(api, &p, method == "skill_save")?,
+        "rules_save" if p["append"] == true => crate::teach::append_rule(api, &p)?,
         "stopChild" => json!(api.v2_stop_subagent(s("thread")?, s("id")?)?),
         "stop" => json!(api.v2_stop_thread(s("thread")?)?),
         "action" => {
@@ -651,6 +654,12 @@ pub fn dispatch(
             from_value(p.clone()).map_err(e)?,
             from_value(p["secrets"].clone()).map_err(e)?
         ))?),
+        "mcp_inspect_tools" => json!(seq_shell::rt::block_on(api.mcp_inspect_tools(s("id")?))?),
+        "mcp_test_tool" => json!(seq_shell::rt::block_on(api.mcp_test_tool(
+            s("id")?,
+            s("tool")?,
+            p["arguments"].clone()
+        ))?),
         "switch" => {
             json!(api.connector_set(s("id")?, s("provider")?, Some(p["enabled"] == true))?)
         }
@@ -683,6 +692,7 @@ pub fn dispatch(
             if matches!(
                 method,
                 "accounts_set_default"
+                    | "accounts_refresh"
                     | "accounts_remove"
                     | "accounts_adopt_login"
                     | "accounts_rename"

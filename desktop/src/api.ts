@@ -3,7 +3,12 @@ export type Data = Record<string, any>;
 export type Thread = {
   id: string;
   title: string;
+  /** The project it is filed under: its repository's name on every computer, else its folder's. */
   workspace: string;
+  /** Its folder on this computer; empty for a copy of another computer's thread. */
+  folder?: string;
+  /** Its project's identity on every computer: `git:host/owner/repo`, `path:<hash>` for a folder with no remote. */
+  repo?: string;
   pinned: boolean;
   settled: boolean;
   status: string;
@@ -68,9 +73,21 @@ export function providerModels(models: Model[]) {
   const row = (m: Model) => ({ id: m.id, label: names.get(m.id) || m.name });
   return { current: models.filter((m) => !old.has(m.id)).map(row), older: models.filter((m) => old.has(m.id)).map(row) };
 }
-// The providers the model picker lists: every one the person has not hidden, and the one the thread runs on.
-export function visibleProviders<P extends { id: string }>(providers: P[], hidden: string[] | undefined, current?: string) {
-  return providers.filter((p) => p.id === current || !hidden?.includes(p.id));
+// Whether a picker row is the thread's model: by id, since a provider with a hidden model is a copy (visibleProviders).
+export const samePick = (provider: { id: string } | undefined, model: { id: string } | undefined, p: { id: string }, m: { id: string }) =>
+  provider?.id === p.id && model?.id === m.id;
+// The providers the model picker lists: every one the person has not hidden, and the one the thread runs on. A model
+// is hidden as "<provider>/<model>" (Settings > Providers), except the one the thread runs on.
+export function visibleProviders<P extends { id: string; models?: Model[] }>(
+  providers: P[],
+  hidden: string[] | undefined,
+  current?: string,
+  model?: string,
+) {
+  const off = (p: P, m: Model) => !(p.id === current && m.id === model) && !!hidden?.includes(p.id + "/" + m.id);
+  return providers
+    .filter((p) => p.id === current || !hidden?.includes(p.id))
+    .map((p) => (p.models?.some((m) => off(p, m)) ? { ...p, models: p.models.filter((m) => !off(p, m)) } : p));
 }
 // The newest message of a channel or a Pilot's DM, as `home` gives it.
 export type Last = {
@@ -152,6 +169,7 @@ declare global {
       googleSignin: (client: string) => Promise<ConnectResult>;
       cancelGoogle: () => Promise<void>;
       preview: (spec: Data | null) => Promise<void>;
+      teachControl: (view: string, id: string, mode: "start" | "stop" | "cancel") => Promise<void>;
       previewConsole?: (op?: "clear") => Promise<{ level: string; text: string; source?: string; at: number }[]>;
     };
   }
@@ -443,6 +461,10 @@ export type Connector = {
   teammates: Record<string, boolean>;
 };
 export type Plugin = Connector & { plugin: { id: string; version?: string } };
+/** One tool as its MCP server lists it (`mcp_inspect_tools`). */
+export type McpTool = { name: string; description: string; inputSchema: Data };
+/** One run of a tool by hand (`mcp_test_tool`): the whole result as JSON text, or why it failed. */
+export type McpToolRun = { ok: boolean; output: string; truncated: boolean; error?: string | null; ms: number };
 export type Routine = {
   enabled: boolean;
   prompt: string;
@@ -461,7 +483,7 @@ type Answer = { thread: string; id: string } & (
   | { decision: "decline"; reason: string }
 );
 type ModelPick = { provider: string; model: string; effort: string };
-type Defaults = {
+export type Defaults = {
   default: (Omit<ModelPick, "effort"> & { effort: string | null }) | null;
   efforts: Record<string, string>;
 };
@@ -534,6 +556,20 @@ export type ConnectMachine = {
   providers: string[];
   /** The Nova release it runs, when known: this computer's, and an online one's as it answered. */
   version?: string | null;
+};
+/** What Test connection found for one computer (`connect.ping`): an unreachable computer is a report, never an error. */
+export type ConnectPing = {
+  reachable: boolean;
+  /** The path a message takes now; `mailbox` when there is no live link; null until admission is confirmed. */
+  transport: CapabilityCard["transport_rung"] | null;
+  rtt_ms: number | null;
+  os: string | null;
+  version: string | null;
+  /** The agent CLIs that computer runs, as it answered. */
+  providers: string[];
+  /** Why it cannot take work now, and what the person can do about it; null when it can. */
+  problem: string | null;
+  hint: string | null;
 };
 export type ConnectStatus = {
   signed_in: boolean;
@@ -620,6 +656,7 @@ export interface DesktopRpc {
   "connect.port_forward": [{ key: string; port: number }, { url: string }];
   "connect.handoff": [{ key: string; thread: string }, { thread: string }];
   "connect.update": [{ key: string; version: string }, { queued: boolean }];
+  "connect.ping": [{ key: string }, ConnectPing];
   agent_commands: [ProjectScope & { provider: string }, { name: string; description: string; hint?: string }[]];
   archived_threads: [NoArgs, { id: string; title: string }[]];
   restore_thread: [{ thread: string }, boolean];
@@ -628,7 +665,11 @@ export interface DesktopRpc {
   clone_repo: [{ source: string; parent: string }, { path: string; note: string | null }];
   new_local_project: [{ name: string; parent: string }, { path: string; note: string | null }];
   skill_text: [Pick<Skill, "dir" | "scope"> & { project?: string }, string];
-  skill_save: [DesktopRpc["skill_text"][0] & { previous: string; text: string }, null];
+  skill_save: [
+    (DesktopRpc["skill_text"][0] & { previous: string; text: string })
+      | { dir: string; scope: "user"; text: string; create: true },
+    null,
+  ];
   action: [
     {
       thread: string;
@@ -886,6 +927,7 @@ export interface DesktopRpc {
     { account_id: string },
     { removed: boolean; unpinned: number[] },
   ];
+  accounts_refresh: [{ account_id: string }, Account];
   accounts_rename: [{ account_id: string; name: string }, Account];
   accounts_set_default: [
     { account_id: string },
@@ -947,6 +989,8 @@ export interface DesktopRpc {
   computer_state: [NoArgs, unknown];
   connector_sign_in_cancel: [{ id: string }, boolean];
   connector_test: [{ id: string }, Data];
+  mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
+  mcp_test_tool: [{ id: string; tool: string; arguments?: Data }, McpToolRun];
   connectors_import: [
     { source: string; names: Array<string>; agents: Array<string> },
     Data,
@@ -1172,7 +1216,7 @@ export interface DesktopRpc {
   routines_set_hold: [{ hours: number }, unknown];
   routines_state: [NoArgs, unknown];
   rules_files: [{ project?: string | null }, Array<Data>];
-  rules_save: [{ path: string; text: string; project?: string | null }, Data];
+  rules_save: [{ path: string; text: string; project?: string | null; thread?: string; append?: true }, Data];
   run_receipt: [{ thread_id: number }, Data];
   sandbox_restart: [{ id: string }, Data];
   sandbox_setup: [{ id: string; allow: boolean }, Data];
@@ -1335,6 +1379,7 @@ export const connect = {
   revoke: (key: string) => rpc("connect.revoke", { key }),
   port_forward: (key: string, port: number) => rpc("connect.port_forward", { key, port }),
   handoff: (key: string, thread: string) => rpc("connect.handoff", { key, thread }),
+  ping: (key: string) => rpc("connect.ping", { key }),
 };
 
 export const restore_thread = (thread: string) => rpc("restore_thread", { thread });

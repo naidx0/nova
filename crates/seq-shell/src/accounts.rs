@@ -240,12 +240,12 @@ pub fn custom_providers(db: &Accounts) -> R<Vec<CustomProvider>> {
     Ok(out)
 }
 
-/// The account a new chat of its provider runs on (the `global` default; a chat's pin still comes first).
 /// A new name for an account (1 to 80 characters).
 pub fn rename(db: &Accounts, account_id: &str, name: &str) -> R<Account> {
     db.rename(account_id, name).map_err(e)
 }
 
+/// The account a new chat of its provider runs on (the `global` default; a chat's pin still comes first).
 pub fn set_default(db: &Accounts, account_id: &str) -> R<AccountDefault> {
     let a = db.get(account_id).map_err(e)?;
     db.set_default("global", &a.provider, &a.id).map_err(e)

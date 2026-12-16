@@ -7,6 +7,8 @@ mod preview;
 #[cfg(test)]
 mod room_tests;
 mod rpc;
+mod teach;
+mod teach_fs;
 mod terminal;
 pub mod usage_watch;
 mod views;

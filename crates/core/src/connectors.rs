@@ -2948,6 +2948,16 @@ impl StdioSession {
         arguments: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
+        tool_payload(&self.call_result(tool, arguments, timeout).await?)
+    }
+
+    /// Call `tool` with `arguments`: the whole `tools/call` result, unfenced, `isError` and all.
+    pub async fn call_result(
+        &mut self,
+        tool: &str,
+        arguments: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         let mut r = self
             .request(
                 "tools/call",
@@ -2956,7 +2966,23 @@ impl StdioSession {
             )
             .await?;
         unfence(&mut r);
-        tool_payload(&r)
+        Ok(r)
+    }
+
+    /// Every `tools/list` entry as the server sent it, page by page (20 pages at most).
+    pub async fn tools(&mut self, timeout: Duration) -> Result<Vec<Value>, String> {
+        let mut all = vec![];
+        let mut cursor: Option<String> = None;
+        for _ in 0..20 {
+            let params = cursor.map_or_else(|| json!({}), |c| json!({ "cursor": c }));
+            let r = self.request("tools/list", params, timeout).await?;
+            all.extend(r["tools"].as_array().into_iter().flatten().cloned());
+            cursor = r["nextCursor"].as_str().map(String::from);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     async fn request(

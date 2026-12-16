@@ -117,6 +117,110 @@ pub struct RemoteConstraints {
     pub effort: Option<String>,
 }
 
+/// The computer a local Pilot's run is on and what of it the run reaches (section 4), so a Pilot asked to look at or do
+/// something on it says how, and never promises a tool its run does not list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptHost {
+    /// This computer's name.
+    pub machine: String,
+    /// `std::env::consts::OS`: `macos`, `windows`, `linux`.
+    pub os: String,
+    pub reach: HostReach,
+}
+
+/// What a run reaches on its computer, as its harness lists its tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostReach {
+    /// A run that works here: files and shell through its own tools, the browser and computer tools it lists, and
+    /// `ask_*` for one this computer has that is off (`request_tools` turns it on).
+    Works {
+        shell: bool,
+        browser: bool,
+        screen: bool,
+        ask_browser: bool,
+        ask_screen: bool,
+    },
+    /// A run that only reads here: a read-only Pilot's, a plan turn's, or one outside a coding thread (a direct
+    /// message, a room, a Pilot's thread with no folder). `delegate`: what a thread it delegates may do; `None` when it
+    /// cannot delegate.
+    Reads { delegate: Option<DelegateReach> },
+}
+
+/// What a thread a reading run delegates may do on its computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelegateReach {
+    /// It changes files and runs commands (it gets its own tools there).
+    Writes,
+    /// It only reads, as the run that made it does.
+    Reads,
+}
+
+impl PromptHost {
+    fn line(&self) -> String {
+        let os = match self.os.as_str() {
+            "macos" => "macOS",
+            "windows" => "Windows",
+            "linux" => "Linux",
+            other => other,
+        };
+        let list = |parts: Vec<&str>| match parts.split_last() {
+            Some((last, [])) => last.to_string(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+            None => String::new(),
+        };
+        let how = match self.reach {
+            HostReach::Works {
+                shell,
+                browser,
+                screen,
+                ask_browser,
+                ask_screen,
+            } => {
+                let mut with = vec![if shell {
+                    "its files and shell through your own tools"
+                } else {
+                    "its files through your own tools"
+                }];
+                if browser {
+                    with.push("a browser through the browser tools");
+                }
+                if screen {
+                    with.push("its screen and apps through the computer tool");
+                }
+                let mut asks = vec![];
+                if ask_browser {
+                    asks.push("the browser tools");
+                }
+                if ask_screen {
+                    asks.push("the computer tool");
+                }
+                let mut how = format!("You run on it: {}.", list(with));
+                if !asks.is_empty() {
+                    how.push_str(&format!(" request_tools turns on {} when you need it.", list(asks)));
+                }
+                if screen || ask_screen {
+                    how.push_str(" Never tell the person you cannot see or use this computer.");
+                }
+                how
+            }
+            HostReach::Reads { delegate } => match delegate {
+                Some(DelegateReach::Writes) => "Here you only read its files; a thread you delegate runs on this \
+                     computer and can change files and run commands: delegate when the person asks you to do \
+                     something on it, rather than saying you cannot."
+                    .to_string(),
+                Some(DelegateReach::Reads) => {
+                    "Here you only read its files, and a thread you delegate only reads too.".to_string()
+                }
+                None => "Here you only read its files.".to_string(),
+            },
+        };
+        format!(
+            "This computer: {} ({os}). {how}\n",
+            sanitize_prompt_text(&self.machine)
+        )
+    }
+}
+
 /// Canonical input to [`assemble`]. Both local Pilot turns and remote `runner::plan` build this
 /// struct so sections 1-6 and 8 are byte-for-byte identical for the same Pilot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +251,8 @@ pub struct PilotPromptInput {
     pub memory_slice: Vec<PromptMemoryEntry>,
     pub roster: Vec<PromptRosterEntry>,
     pub remote: Option<RemoteConstraints>,
+    /// The computer a local run is on (section 4); `None` on a remote or guest run, and for the profile alone.
+    pub host: Option<PromptHost>,
     pub ask_before: Vec<String>,
     /// The Pilot's own permission: Full access and Ask first add their line to section 8 (`None` on a remote ask).
     pub permission: Option<Permission>,
@@ -261,6 +367,7 @@ impl PilotPromptInput {
             memory_slice,
             roster,
             remote: None,
+            host: None,
             ask_before: ask_before(t),
             permission: c.permission,
             guest_from,
@@ -446,6 +553,9 @@ pub fn assemble_body(input: &PilotPromptInput) -> String {
         _ => {
             out.push_str("Allowed tools: All tools allowed by active permission mode\n");
         }
+    }
+    if let Some(host) = &input.host {
+        out.push_str(&host.line());
     }
     if input.connected_servers.is_empty() {
         out.push_str("Connected MCP servers: none\n");
@@ -898,5 +1008,107 @@ mod tests {
         assert!(out.contains("Never write to memory."));
         assert!(!out.contains("Private owner preference"));
         assert!(out.contains("Owner memory is not pre-injected on guest runs."));
+    }
+
+    /// A Pilot on a Mac told the person it could not see or use anything on their desktop: nothing in its prompt said
+    /// which computer it ran on or what of it the run reaches. Section 4 now says both, from what the run's harness
+    /// lists: a working run its files and shell, the browser and screen it has and what request_tools can turn on; a
+    /// reading run (a direct message, a room, a read-only Pilot) its files, and what a thread it delegates may do. It
+    /// never names a tool the run does not have, and the profile alone names no computer.
+    #[test]
+    fn a_local_pilot_is_told_the_computer_it_runs_on_and_only_what_it_reaches_there() {
+        let t = sample_teammate();
+        let mut input = PilotPromptInput::from_local(
+            &t,
+            &[],
+            &[],
+            &[],
+            vec![],
+            vec![],
+            None,
+            None,
+            Mode::Auto,
+            None,
+        );
+        assert!(!assemble(&input).contains("This computer:"));
+        let mut at = |reach: HostReach| {
+            input.host = Some(PromptHost {
+                machine: "Studio MacBook Pro".into(),
+                os: "macos".into(),
+                reach,
+            });
+            let out = assemble(&input);
+            let caps = out.find("## 4. Capabilities").unwrap();
+            let memory = out.find("## 5. Bounded Memory").unwrap();
+            let line = out
+                .find("This computer: Studio MacBook Pro (macOS). ")
+                .expect("the line");
+            assert!(caps < line && line < memory, "in section 4");
+            out[line..].lines().next().unwrap().to_string()
+        };
+        let full = at(HostReach::Works {
+            shell: true,
+            browser: true,
+            screen: true,
+            ask_browser: false,
+            ask_screen: false,
+        });
+        assert!(full.ends_with(
+            "You run on it: its files and shell through your own tools, a browser through the browser tools and its \
+             screen and apps through the computer tool. Never tell the person you cannot see or use this computer."
+        ), "{full}");
+        assert!(!full.contains("request_tools"), "nothing left to turn on");
+
+        let asks = at(HostReach::Works {
+            shell: true,
+            browser: true,
+            screen: false,
+            ask_browser: false,
+            ask_screen: true,
+        });
+        assert!(asks.contains("You run on it: its files and shell through your own tools and a browser through the \
+                               browser tools. request_tools turns on the computer tool when you need it."), "{asks}");
+
+        let bare = at(HostReach::Works {
+            shell: true,
+            browser: false,
+            screen: false,
+            ask_browser: false,
+            ask_screen: false,
+        });
+        assert!(
+            bare.ends_with("You run on it: its files and shell through your own tools."),
+            "{bare}"
+        );
+
+        let no_shell = at(HostReach::Works {
+            shell: false,
+            browser: false,
+            screen: false,
+            ask_browser: false,
+            ask_screen: false,
+        });
+        assert!(
+            no_shell.ends_with("You run on it: its files through your own tools."),
+            "{no_shell}"
+        );
+        assert!(!no_shell.contains("shell"), "{no_shell}");
+
+        let dm = at(HostReach::Reads {
+            delegate: Some(DelegateReach::Writes),
+        });
+        assert!(dm.contains("Here you only read its files; a thread you delegate runs on this computer and can change \
+                             files and run commands"), "{dm}");
+        let read_only = at(HostReach::Reads {
+            delegate: Some(DelegateReach::Reads),
+        });
+        assert!(read_only
+            .ends_with("Here you only read its files, and a thread you delegate only reads too."));
+        for restricted in [&dm, &read_only] {
+            for tool in ["request_tools", "browser", "computer tool", "shell"] {
+                assert!(!restricted.contains(tool), "{tool} in {restricted}");
+            }
+        }
+        assert!(at(HostReach::Reads { delegate: None }).ends_with("Here you only read its files."));
     }
 }
