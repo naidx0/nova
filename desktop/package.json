@@ -5,7 +5,7 @@
   "main": "main.cjs",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node teach_build.mjs",
     "test": "tsx --test test/*.test.tsx",
     "start": "electron .",
     "package": "npm run build && node package.mjs",

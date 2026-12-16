@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { existsSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -415,6 +415,36 @@ test("skill edits round-trip paused instructions and refuse stale or unlisted fi
   await assert.rejects(call("skill_text", { ...spec, dir: "linked" }));
   await call("skill_remove", spec);
   await assert.rejects(call("skill_text", spec));
+});
+
+test("Teach exports a new personal skill exclusively and appends a project rule", async (t) => {
+  const { call, project, env } = await session(t);
+  const spec = { scope: "user", dir: "check-order", create: true,
+    text: "---\nname: check-order\ndescription: Check an order.\n---\n\n# Check an order\n" };
+  for (const dir of ["../escape", "a/b", "a\\b", "con", "a\n"]) {
+    await assert.rejects(call("skill_save", { ...spec, dir }), /slug/i);
+  }
+  await call("skill_save", spec);
+  const path = join(env.HOME, ".claude", "skills", spec.dir, "SKILL.md");
+  assert.equal(readFileSync(path, "utf8"), spec.text);
+  await assert.rejects(call("skill_save", { ...spec, text: spec.text + "Do something else." }), /exists/i);
+  assert.equal(readFileSync(path, "utf8"), spec.text);
+  const linked = join(env.HOME, ".claude", "skills", "linked");
+  symlinkSync(project, linked, process.platform === "win32" ? "junction" : "dir");
+  await assert.rejects(call("skill_save", { ...spec, dir: "linked", text: spec.text.replace("name: check-order", "name: linked") }), /exists/i);
+  assert.equal(existsSync(join(project, "SKILL.md")), false);
+
+  const rulePath = join(project, "AGENTS.md");
+  writeFileSync(rulePath, "# Existing rules\n\n- Keep this.\n");
+  const rule = { path: "AGENTS.md", project, text: "## Browser flow: check-order\n\n1. Open the orders page.\n", append: true };
+  await call("rules_save", rule);
+  await call("rules_save", rule);
+  assert.equal(readFileSync(rulePath, "utf8"), "# Existing rules\n\n- Keep this.\n\n" + rule.text);
+  await assert.rejects(call("rules_save", { ...rule, project: join(env.HOME, "unregistered") }), /project/i);
+  const alias = join(env.HOME, "outside.md");
+  linkSync(rulePath, alias);
+  await assert.rejects(call("rules_save", { ...rule, text: rule.text + "Another step.\n" }), /link/i);
+  assert.equal(readFileSync(alias, "utf8"), "# Existing rules\n\n- Keep this.\n\n" + rule.text);
 });
 
 test("a new Pilot greets once, keeps its mark and supports a local folder override", async (t) => {

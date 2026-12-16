@@ -5,6 +5,7 @@ mod engine;
 mod files;
 mod preview;
 mod rpc;
+mod teach;
 mod terminal;
 pub mod usage_watch;
 mod views;

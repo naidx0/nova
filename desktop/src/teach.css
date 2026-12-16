@@ -1,0 +1,48 @@
+.previewBar .teachToggle[aria-pressed="true"] {
+  background: var(--s2);
+  color: var(--t1);
+}
+.teachPanel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 2);
+  max-block-size: 48%;
+  overflow: auto;
+  padding: 12px;
+  border-block-start: 1px solid var(--line);
+  color: var(--t1);
+  background: var(--bg);
+  font-size: var(--f13);
+}
+.teachActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.teachTrace {
+  margin: 0;
+  padding-inline-start: 24px;
+  list-style: decimal;
+}
+.teachTrace li { padding-block: 4px; overflow-wrap: anywhere; }
+.teachTrace li button { margin-inline-start: 4px; color: var(--t2); }
+.teachForm { display: grid; gap: 8px; }
+.teachForm label { display: grid; gap: 4px; }
+.teachForm input {
+  padding: 4px 8px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-ctl);
+  background: var(--s1);
+  color: var(--t1);
+}
+.teachHint { margin: 0; color: var(--t2); }
+.teachPanel summary { cursor: pointer; }
+.teachPanel pre {
+  margin-block: 8px 0;
+  padding: 8px;
+  border-radius: var(--r-xs);
+  background: var(--s1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

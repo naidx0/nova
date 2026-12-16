@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, useSyncExternalStore } from "react";
+import { useId, useState, useEffect, useRef, useMemo, useSyncExternalStore } from "react";
 import { Menu, Item, under, type Point } from "./menu";
 import { lazy, Suspense } from "react";
 import {
@@ -35,6 +35,7 @@ import {
   toolIcons,
 } from "./icons";
 import { SelectPill } from "./select_pill";
+import { TeachToggle } from "./teach_toggle";
 import { blockPage, BlockView } from "./blocks";
 import {
   call,
@@ -53,6 +54,7 @@ import { Meter, Figure, contextPercent, PlanBreakdown } from "./quota";
 import { Bot } from "./roster";
 import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, type Span } from "./message";
 const DiffEditor = lazy(() => import("./editor"));
+const TeachPanel = lazy(async () => (await Promise.all([import("./teach_panel"), import("./teach.css")]))[0]);
 // The artifact pane's actions load with the first artifact, not at launch (the inline visuals' chunk shares them).
 const ArtifactActions = lazy(() => import("./artifact_actions").then((m) => ({ default: m.ArtifactActions })));
 function Editor(props: React.ComponentProps<typeof DiffEditor>) {
@@ -159,9 +161,10 @@ const hostOf = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "
 // The build preview's controls under the address bar: the project's dev server, run and stopped here and opened once it
 // prints its address; the width the page is shown at; the page's console; and whether agents may inspect the page, with
 // a badge and Stop while one does.
-export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle }: {
+export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle, teach }: {
   scope?: Data; go: (url: string) => void; viewport: Viewport; choose: (v: Viewport) => void;
   counts: Counts; drawer: boolean; toggle: () => void;
+  teach?: React.ReactNode;
 }) {
   const [dev, setDev] = useState<Data | null>(null);
   const [server, setServer] = useState<Server>({ state: "idle" });
@@ -267,6 +270,7 @@ export function PreviewBar({ scope, go, viewport, choose, counts, drawer, toggle
         <span>Console</span>
         {counts.errors > 0 ? <b className="red">{counts.errors}</b> : counts.warnings > 0 ? <b className="warn">{counts.warnings}</b> : null}
       </button>
+      {teach}
       {looking && shared ? (
         <span className="agentBadge" role="status">
           <BotIcon />
@@ -324,13 +328,16 @@ function Browser({
   start = "",
   hidden,
   scope,
+  teachProject,
 }: {
   html?: string;
   start?: string;
   hidden: boolean;
   scope?: Data;
+  teachProject?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const teachView = useId();
   hidden = useOverlay() || hidden;
   const [trail, move] = useState({ pages: [] as string[], at: -1, load: 0 });
   const url = trail.pages[trail.at] || "";
@@ -338,6 +345,7 @@ function Browser({
   const [viewport, choose] = useState<Viewport>("desktop");
   const [counts, count] = useState<Counts>({ errors: 0, warnings: 0, total: 0 });
   const [drawer, showDrawer] = useState(false);
+  const [teaching, showTeach] = useState<boolean>();
   const width = useRef(viewport);
   width.current = viewport;
   const resync = useRef<() => void>(undefined);
@@ -360,6 +368,7 @@ function Browser({
         html,
         url,
         dark,
+        teachView,
         viewport: html == null ? width.current : "desktop",
         rect: {
           x: Math.round(x),
@@ -440,12 +449,21 @@ function Browser({
       )}
       {html == null && (
         <PreviewBar scope={scope} go={go} viewport={viewport} choose={choose} counts={counts} drawer={drawer}
-          toggle={() => showDrawer(!drawer)} />
+          toggle={() => { showDrawer(!drawer); if (!drawer && teaching) showTeach(false); }}
+          teach={<TeachToggle open={!!teaching} toggle={() => {
+            if (!teaching) showDrawer(false);
+            showTeach(!teaching);
+          }} />} />
       )}
       <div className="viewport" ref={host} data-device={html == null && viewport !== "desktop" ? viewport : undefined}>
         {!url && html == null && <p className="muted">Open a page: type an address, run the preview, or click a link in the chat</p>}
       </div>
       {html == null && drawer && <ConsoleDrawer counts={counts} close={() => showDrawer(false)} />}
+      {html == null && teaching !== undefined && (
+        <Suspense fallback={teaching ? <small>Opening Teach…</small> : null}>
+          <TeachPanel key={scope?.thread ?? teachProject} view={teachView} active={teaching && !hidden} project={teachProject} thread={scope?.thread} />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -619,6 +637,7 @@ export function Traces({ rows }: { rows: Data[] }) {
 const Console = lazy(() => import("./terminal"));
 export function Workbench({
   scope,
+  teachProject,
   panel,
   open,
   changes,
@@ -631,6 +650,7 @@ export function Workbench({
   error,
 }: {
   scope: Data;
+  teachProject?: string;
   panel: Panel;
   open: (p?: Panel) => void;
   changes: Change[];
@@ -747,7 +767,7 @@ export function Workbench({
           </Suspense>
         );
       case "Browser":
-        return <Browser start={(p as Data).url} hidden={hidden || !front} scope={scope} />;
+        return <Browser start={(p as Data).url} hidden={hidden || !front} scope={scope} teachProject={teachProject} />;
       case "Traces":
         return <Traces rows={traces} />;
     }

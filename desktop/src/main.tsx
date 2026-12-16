@@ -2110,6 +2110,7 @@ function App() {
               {...{
                 panel,
                 scope,
+                teachProject: project,
                 open,
                 save,
                 prefs: { ...prefs, theme },
