@@ -470,8 +470,10 @@ export type Connector = {
   name: string;
   providers: Record<string, boolean>;
   teammates: Record<string, boolean>;
+  /** On for every agent; an agent's own entry in `providers` still wins. */
+  all_agents?: boolean;
 };
-export type Plugin = Connector & { plugin: { id: string; version?: string } };
+export type Plugin = Connector & { description?: string; plugin: { id: string; version?: string; kind?: string } };
 /** One tool as its MCP server lists it (`mcp_inspect_tools`). */
 export type McpTool = { name: string; description: string; inputSchema: Data };
 /** One run of a tool by hand (`mcp_test_tool`): the whole result as JSON text, or why it failed. */
@@ -858,8 +860,9 @@ export interface DesktopRpc {
   artifacts: [{ thread?: string; before?: number }, Artifact[]];
   artifact: [{ id: number; thread?: string }, string | null];
   plugins: [NoArgs, Plugin[]];
-  review: [{ path: string }, Data];
-  install: [{ path: string; secrets?: Data[] }, Connector];
+  review: [{ path: string } | { catalog: string }, Data];
+  install: [({ path: string } | { catalog: string }) & { secrets?: Data[] }, Connector];
+  plugin_catalog: [NoArgs, { id: string; name: string; url: string; note: string }[]];
   uninstall: [
     { id: string },
     { removed: boolean; unremoved_secrets: string[] },

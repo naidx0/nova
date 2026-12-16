@@ -1,4 +1,5 @@
 import { Admit, ConnectContext } from "./connect";
+import { Plugins } from "./plugins";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import {
@@ -42,6 +43,7 @@ import {
   type ConnectStatus,
   reason,
   uninstall_plugin,
+  type Plugin,
   type Skill,
   label,
   useQuery,
@@ -3453,7 +3455,7 @@ export function Station(props: PageProps) {
     {},
     rev,
   );
-  const plugins = useQuery<Data[]>(
+  const plugins = useQuery<Plugin[]>(
     page === "Plugins" ? "plugins" : "",
     {},
     rev,
@@ -3938,67 +3940,17 @@ export function Station(props: PageProps) {
               />
             )}
             {page === "Plugins" && (
-              <>
-                <div className="line">
-                  <h2>{page}</h2>
-                  <button
-                    className="pill"
-                    onClick={async () => {
-                      const path = await window.nova.folder(false);
-                      if (path) {
-                        inspect({
-                          path,
-                          ...(await call("review", { path })),
-                        });
-                        form("Review plugin");
-                      }
-                    }}
-                  >
-                    <Package />
-                    Review local plugin
-                  </button>
-                </div>
-                {pluginNote && <p role="status">{pluginNote}</p>}
-                {plugins.data?.length === 0 && <p>No plugins installed.</p>}
-                {plugins.data?.map((p) => (
-                  <div key={p.id} className="line toolRow min-h-13!">
-                    <span className="min-w-0 grow">
-                      <Package />
-                      <span className="min-w-0">
-                        <b className="block truncate font-medium!">{p.name || p.id}</b>
-                        <p className="truncate" title={p.description}>
-                          {p.description || [label(p.plugin.kind || "tool"), p.plugin.version].filter(Boolean).join(" / ")}
-                        </p>
-                      </span>
-                    </span>
-                    <button
-                      className="shrink-0"
-                      onClick={() => {
-                        inspect(p);
-                        form("Uninstall plugin");
-                      }}
-                    >
-                      Uninstall
-                    </button>
-                    {provider && (
-                      <span className="shrink-0 muted text-xs">
-                        {label(provider)}
-                        <Toggle
-                          name={(p.name || p.id) + " for " + label(provider)}
-                          checked={p.providers[provider] ?? p.all_agents ?? false}
-                          change={() =>
-                            rpc("switch", {
-                              id: p.id,
-                              provider,
-                              enabled: !(p.providers[provider] ?? p.all_agents),
-                            }).then(refresh)
-                          }
-                        />
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </>
+              <Plugins
+                plugins={plugins.data}
+                providers={props.providers}
+                provider={provider}
+                note={pluginNote}
+                refresh={refresh}
+                open={(name, p) => {
+                  inspect(p);
+                  form(name);
+                }}
+              />
             )}
           </div>
         </div>
@@ -4025,7 +3977,7 @@ export function Station(props: PageProps) {
             submit={async () => {
               setPluginNote("");
               if (edit === "Review plugin")
-                await rpc("install", { path: review.path });
+                await rpc("install", review.catalog ? { catalog: review.catalog } : { path: review.path });
               else {
                 const result = await uninstall_plugin(review.plugin.id);
                 if (!result.removed) throw Error("Plugin was not removed.");
