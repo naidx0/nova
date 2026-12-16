@@ -68,9 +68,21 @@ export function providerModels(models: Model[]) {
   const row = (m: Model) => ({ id: m.id, label: names.get(m.id) || m.name });
   return { current: models.filter((m) => !old.has(m.id)).map(row), older: models.filter((m) => old.has(m.id)).map(row) };
 }
-// The providers the model picker lists: every one the person has not hidden, and the one the thread runs on.
-export function visibleProviders<P extends { id: string }>(providers: P[], hidden: string[] | undefined, current?: string) {
-  return providers.filter((p) => p.id === current || !hidden?.includes(p.id));
+// Whether a picker row is the thread's model: by id, since a provider with a hidden model is a copy (visibleProviders).
+export const samePick = (provider: { id: string } | undefined, model: { id: string } | undefined, p: { id: string }, m: { id: string }) =>
+  provider?.id === p.id && model?.id === m.id;
+// The providers the model picker lists: every one the person has not hidden, and the one the thread runs on. A model
+// is hidden as "<provider>/<model>" (Settings > Providers), except the one the thread runs on.
+export function visibleProviders<P extends { id: string; models?: Model[] }>(
+  providers: P[],
+  hidden: string[] | undefined,
+  current?: string,
+  model?: string,
+) {
+  const off = (p: P, m: Model) => !(p.id === current && m.id === model) && !!hidden?.includes(p.id + "/" + m.id);
+  return providers
+    .filter((p) => p.id === current || !hidden?.includes(p.id))
+    .map((p) => (p.models?.some((m) => off(p, m)) ? { ...p, models: p.models.filter((m) => !off(p, m)) } : p));
 }
 // The newest message of a channel or a Pilot's DM, as `home` gives it.
 export type Last = {
@@ -460,7 +472,7 @@ type Answer = { thread: string; id: string } & (
   | { decision: "decline"; reason: string }
 );
 type ModelPick = { provider: string; model: string; effort: string };
-type Defaults = {
+export type Defaults = {
   default: (Omit<ModelPick, "effort"> & { effort: string | null }) | null;
   efforts: Record<string, string>;
 };
@@ -872,6 +884,7 @@ export interface DesktopRpc {
     { account_id: string },
     { removed: boolean; unpinned: number[] },
   ];
+  accounts_refresh: [{ account_id: string }, Account];
   accounts_rename: [{ account_id: string; name: string }, Account];
   accounts_set_default: [
     { account_id: string },

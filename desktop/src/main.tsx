@@ -82,6 +82,7 @@ import {
   olderModels,
   modelLabels,
   visibleProviders,
+  samePick,
   said,
   label,
   type Home,
@@ -627,14 +628,14 @@ export function ModelPicker({
       <div className="flex modelRow" key={key}>
         <button
           className="grow"
-          data-current={(provider === p && m === model) || undefined}
+          data-current={samePick(provider, model, p, m) || undefined}
           onClick={() => {
             selectModel(p, m);
             list(false);
           }}
         >
           <span className="truncate">{modelLabels(p.models).get(m.id) || m.name}</span>
-          {provider === p && m === model && <Check />}
+          {samePick(provider, model, p, m) && <Check />}
         </button>
         {save && <button
           aria-pressed={star}
@@ -673,7 +674,7 @@ export function ModelPicker({
               {providers.filter((p) => p.models.length).map((p) => {
                 const old = olderModels(p.models);
                 const rest = p.models.filter((m) => !stars.includes(p.id + "/" + m.id));
-                const shown = olderOpen.includes(p.id) || (provider === p && old.has(model?.id));
+                const shown = olderOpen.includes(p.id) || (provider.id === p.id && old.has(model?.id));
                 return (
                   <section key={p.id} className="pickProvider">
                     <h4>
@@ -2724,7 +2725,7 @@ function App() {
                 )}
                 {popup === "Models" && (
                   <ModelPicker
-                    provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id), chosen?.providers)} model={model} effort={effort}
+                    provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id, model?.id), chosen?.providers)} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
                     close={() => {
@@ -3127,6 +3128,7 @@ function App() {
               model: model?.id || "",
               providers,
               accounts,
+              defaults: models.data?.defaults,
               home,
               machines,
               close: () => menu(""),

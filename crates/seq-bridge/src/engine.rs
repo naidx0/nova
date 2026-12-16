@@ -142,6 +142,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             api.accounts_login(s(p, "account_id")?)?;
             Value::Null
         }
+        "accounts_refresh" => json!(api.accounts_refresh(s(p, "account_id")?)?),
         "accounts_remove" => json!(api.accounts_remove(s(p, "account_id")?)?),
         "accounts_rename" => json!(api.accounts_rename(s(p, "account_id")?, s(p, "name")?)?),
         "accounts_set_default" => json!(api.accounts_set_default(s(p, "account_id")?)?),

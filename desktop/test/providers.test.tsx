@@ -173,23 +173,64 @@ const accounts = [
   },
 ];
 
-test("Settings > Providers gives each provider a card with its logo, its accounts and what can be done with them", () => {
+// Settings > Providers is a master-detail view since the stacked cards grew too tall to scan: every provider in a list on
+// the left, the one open on the right with its CLI, its accounts on this computer and its models.
+test("Settings > Providers lists every provider on the left and opens the first on the right", () => {
   const html = renderToStaticMarkup(
     <pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} hidden={["codex"]} hide={() => {}} />,
   );
-  for (const id of ["claude", "codex"]) assert.match(html, new RegExp('data-logo="' + id + '"'), id + " has a card");
-  assert.doesNotMatch(html, /data-logo="kiro"/, "a provider with no models and no account has no card");
-  assert.match(html, /aria-label="Rename Home"/);
-  assert.match(html, /aria-label="Remove Home"/);
-  assert.match(html, /Make default/, "the second account can become the default");
-  assert.equal(html.match(/Make default/g)?.length, 1, "the default account is not offered it again");
-  assert.match(html, /Add account/);
-  assert.match(html, /role="switch" class="[^"]*" aria-label="Show Claude Code in the model picker" aria-checked="true"/);
-  assert.match(html, /role="switch" class="[^"]*" aria-label="Show Codex in the model picker" aria-checked="false"/);
-  assert.match(html, /Show older models \(3\)/);
-  assert.equal(html.match(/>Opus 5\.5</g)?.length, 1, "Opus 5.5 is listed once by that name");
-  assert.match(html, />Opus 5\.5 \(default\)</);
-  assert.doesNotMatch(html, />Opus 4\.8</, "older models stay folded");
+  const [list, detail] = html.split('class="providerDetail"');
+  assert.ok(detail, "a provider is open on the right");
+  for (const id of ["claude", "codex"]) assert.match(list, new RegExp('data-logo="' + id + '"'), id + " is in the list");
+  assert.doesNotMatch(list, /data-logo="kiro"/, "a provider with no models and no account is not listed");
+  assert.match(list, /aria-pressed="true"[^>]*>.*?Claude Code/, "the first provider is the open one");
+  assert.match(list, /data-state="ready"/, "Claude has an account that can run");
+  assert.match(list, /data-state="none"/, "Codex has no account");
+  assert.match(list, /2 accounts/);
+  assert.match(list, />Hidden</, "the list says which provider the model picker leaves out");
+  assert.doesNotMatch(detail, /data-logo="codex"/, "only the open provider's detail is drawn");
+  assert.match(detail, /role="switch" class="[^"]*" aria-label="Show Claude Code in the model picker" aria-checked="true"/);
+  // Accounts: this provider's only, which is the default, its plan, and what can be done with each.
+  assert.match(detail, /Accounts on this computer/);
+  assert.match(detail, /aria-label="Refresh Work"/, "each account refreshes on its own");
+  assert.match(detail, /aria-label="Refresh Home"/);
+  assert.match(detail, /aria-label="Rename Home"/);
+  assert.match(detail, /aria-label="Remove Home"/);
+  assert.equal(detail.match(/Make default/g)?.length, 1, "the default account is not offered it again");
+  assert.match(detail, />Default</);
+  assert.match(detail, new RegExp(">" + accounts[0].accounts[0].plan + "<"), "the plan is shown");
+  assert.match(detail, /Add account/);
+  // Models: one row each, current first with the older folded, each with its own switch, and the default for new chats.
+  assert.match(detail, /Default for new chats/);
+  assert.match(detail, /aria-label="Show Opus 5\.5 \(default\) in the model picker" aria-checked="true"/);
+  assert.match(detail, /Show older models \(3\)/);
+  assert.equal(detail.match(/>Opus 5\.5</g)?.length, 1, "Opus 5.5 is listed once by that name");
+  assert.doesNotMatch(detail, />Opus 4\.8</, "older models stay folded");
+});
+
+test("a provider's detail names its default model and a hidden model is switched off", () => {
+  const html = renderToStaticMarkup(
+    <pages.ProviderSettings
+      providers={providers}
+      accounts={accounts}
+      refresh={() => {}}
+      hidden={["claude/claude-fable-5-1"]}
+      hide={() => {}}
+      defaults={{ default: { provider: "claude", model: "fable", effort: "high" }, efforts: {} }}
+    />,
+  );
+  assert.match(html, /aria-label="Model and effort"/, "the default model and effort can be changed here");
+  assert.match(html, />Fable 5\.2</);
+  assert.match(html, /aria-label="Show Fable 5\.1 in the model picker" aria-checked="false"/);
+  assert.match(html, /aria-label="Show Fable 5\.2 in the model picker" aria-checked="true"/);
+});
+
+test("a hidden model leaves the model picker, unless the thread already runs on it", () => {
+  const providers = [{ id: "claude", models: [model("a", "A"), model("b", "B")] }] as any[];
+  const ids = (list: any[]) => list[0].models.map((m: any) => m.id);
+  assert.deepEqual(ids(api.visibleProviders(providers, ["claude/b"])), ["a"]);
+  assert.deepEqual(ids(api.visibleProviders(providers, ["claude/b"], "claude", "b")), ["a", "b"]);
+  assert.equal(api.visibleProviders(providers, ["codex/b"])[0], providers[0], "nothing hidden: the same provider");
 });
 
 test("choosing a provider to add lists each with its logo", () => {
@@ -215,4 +256,15 @@ test("the configure step names the account, says whether the CLI is ready, and c
   assert.match(missing, />Check again</);
   const checking = renderToStaticMarkup(<pages.ProviderSetup {...props} provider={providers[2]} probe={undefined} busy="Checking provider" />);
   assert.match(checking, /Checking Kiro/);
+});
+
+// Hiding a sibling model hands the picker a copy of the provider (visibleProviders), so the picker tells its current row
+// by id: compared by object, the thread's own model lost its check mark as soon as any other model was hidden.
+test("the picker's current model stays marked when a sibling model is hidden", () => {
+  const claude = { id: "claude", name: "Claude Code", plan: "", models: [model("a", "A"), model("b", "B")] } as any;
+  const [shown] = api.visibleProviders([claude], ["claude/b"], "claude", "a");
+  assert.notEqual(shown, claude, "the picker gets a copy");
+  assert.ok(api.samePick(claude, claude.models[0], shown, shown.models[0]), "the thread's model is still current");
+  assert.ok(!api.samePick(claude, claude.models[0], shown, model("b", "B")), "control: another model is not");
+  assert.ok(!api.samePick(claude, claude.models[0], { id: "codex" }, claude.models[0]), "control: nor another provider");
 });

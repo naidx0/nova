@@ -178,6 +178,28 @@ pub fn probe_all(
         .collect()
 }
 
+/// One account's Refresh in Settings > Providers: its CLI's own status again (sign-in, identity, plan) and, for a Claude
+/// or Codex CLI account, its plan limits as its CLI reports them into `usage`. Only that account is asked. `program` is its
+/// provider's installed CLI (`None`: not installed, so only what needs no CLI is read). Returns the account as stored.
+pub fn refresh_account(
+    db: &seq_accounts::Accounts,
+    usage: Option<&Usage>,
+    prober: &dyn Prober,
+    program: Option<&std::path::Path>,
+    id: &str,
+    now: i64,
+) -> crate::R<Account> {
+    let a = db.get(id).map_err(crate::e)?;
+    db.status(id, program).map_err(crate::e)?;
+    // Only the probes the CLI itself answers (Claude's initialize, Codex's app-server): Antigravity's and Gemini's read
+    // the sign-in kept in the account's profile, which Refresh never does (AGENTS.md "Vendor terms").
+    let cli_answers = matches!(a.provider.as_str(), "claude" | "codex");
+    if let Some(usage) = usage.filter(|_| a.kind == AccountKind::Cli && cli_answers) {
+        record(usage, &a.provider, id, prober.probe(&a), now);
+    }
+    db.get(id).map_err(crate::e)
+}
+
 /// The providers turned off in Settings, Providers: `providers.off` in `<data>/ui-settings.json`, one kind a line.
 pub fn providers_off(data: &std::path::Path) -> std::collections::BTreeSet<String> {
     std::fs::read_to_string(data.join("ui-settings.json"))
@@ -350,6 +372,39 @@ impl crate::Api {
         }
     }
 
+    /// Settings > Providers' Refresh on one account ([`refresh_account`]), on the caller's thread: says `usage://limits`
+    /// once its limits are in.
+    pub fn accounts_refresh(&self, account_id: &str) -> crate::R<Account> {
+        let (data, home) = match self.live.get() {
+            Some(l) => (l.data.clone(), l.home.clone()),
+            None => (crate::live::data_dir(), crate::live::user_home()),
+        };
+        let open = || seq_accounts::Accounts::open(data.clone(), home.clone()).map_err(crate::e);
+        let accounts = open()?;
+        let detected = self.detected();
+        let provider = accounts.get(account_id).map_err(crate::e)?.provider;
+        let program = detected
+            .iter()
+            .find(|d| d.kind == provider)
+            .map(|d| d.path.clone());
+        let usage = Usage::open(data.join("usage.db"), jiff::tz::TimeZone::system()).ok();
+        let prober = CliProber {
+            accounts: open()?,
+            detected,
+        };
+        let got = refresh_account(
+            &accounts,
+            usage.as_ref(),
+            &prober,
+            program.as_deref(),
+            account_id,
+            jiff::Timestamp::now().as_millisecond(),
+        )?;
+        self.events
+            .emit("usage://limits", serde_json::json!({ "probed": 1 }));
+        Ok(got)
+    }
+
     /// [`Api::limits_probe`]'s ask on the caller's thread, returning each account's reason.
     /// `None` when one is already running (it says `usage://limits` itself) or nothing would open.
     pub fn limits_probe_wait(&self) -> Option<Vec<(String, ProbeReason)>> {
@@ -459,6 +514,107 @@ mod tests {
         };
         assert_eq!(usage["rate_limits_available"], true);
         assert_eq!(usage["rate_limits"]["five_hour"]["utilization"], 40.0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Settings > Providers' Refresh on one account: that account's CLI is asked again for its sign-in, its plan (even
+    /// when one was read before: a plan that changed used to stay as first read) and its limits. No other account is.
+    #[test]
+    fn refreshing_one_account_reads_that_account_again_and_no_other() {
+        let d = std::env::temp_dir().join(format!("seqs-refresh-one-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let accounts = seq_accounts::Accounts::open(d.join("data"), d.join("home")).unwrap();
+        let codex = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/fake-bins/fake-codex")
+            .with_extension(if cfg!(windows) { "cmd" } else { "" });
+        let signed_in = |plan: &str| {
+            let a = accounts.add("codex", plan, None, false).unwrap();
+            std::fs::write(a.home.join(".signed-in"), "").unwrap();
+            std::fs::write(a.home.join(".fake-plan"), plan).unwrap();
+            accounts.status(&a.id, Some(&codex)).unwrap();
+            a
+        };
+        let (a, b) = (signed_in("plus"), signed_in("plus"));
+        std::fs::write(a.home.join(".fake-plan"), "pro").unwrap();
+        std::fs::write(b.home.join(".fake-plan"), "pro").unwrap();
+        std::fs::remove_file(b.home.join(".signed-in")).unwrap();
+        let u = usage("refresh-one");
+        let asked = sequence_core::sync::Mutex::new(vec![]);
+        struct Asked<'a>(&'a sequence_core::sync::Mutex<Vec<String>>);
+        impl Prober for Asked<'_> {
+            fn probe(&self, a: &Account) -> Result<LimitsAnswer, String> {
+                self.0.lock().unwrap().push(a.id.clone());
+                Err("not logged in".into())
+            }
+        }
+        let got =
+            refresh_account(&accounts, Some(&u), &Asked(&asked), Some(&codex), &a.id, 5).unwrap();
+        assert_eq!(got.id, a.id);
+        assert_eq!(
+            got.plan.as_deref(),
+            Some("ChatGPT Pro"),
+            "the new plan is read"
+        );
+        assert_eq!(
+            *asked.lock().unwrap(),
+            std::slice::from_ref(&a.id),
+            "only that account is probed"
+        );
+        assert_eq!(
+            u.probe_reason(&a.id).map(|r| r.0),
+            Some(ProbeReason::SignedOut)
+        );
+        assert_eq!(
+            u.probe_reason(&b.id),
+            None,
+            "the other account's limits are not asked"
+        );
+        let rows = accounts.by_provider().unwrap();
+        let state = |id: &str| {
+            rows[0]
+                .accounts
+                .iter()
+                .find(|r| r.id == id)
+                .unwrap()
+                .sign_in
+        };
+        use sequence_core::accounts::SignIn;
+        assert_eq!(state(&a.id), SignIn::SignedIn);
+        assert_eq!(
+            (state(&b.id), accounts.get(&b.id).unwrap().plan.as_deref()),
+            (SignIn::SignedIn, Some("ChatGPT Plus")),
+            "the other account is not read again: its sign-in and plan stay as last read"
+        );
+        assert!(
+            refresh_account(&accounts, Some(&u), &Asked(&asked), None, "acc_nobody", 5).is_err()
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Refresh asks a CLI and reads no file: Antigravity's and Gemini's quota probes read the sign-in kept in the
+    /// account's profile, so Refresh never runs them on those accounts (AGENTS.md "Vendor terms"). A Claude account, which its
+    /// CLI answers for, is still asked.
+    #[test]
+    fn refreshing_an_account_never_runs_a_probe_that_reads_a_credential_file() {
+        let d = std::env::temp_dir().join(format!("seqs-refresh-no-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let accounts = seq_accounts::Accounts::open(d.join("data"), d.join("home")).unwrap();
+        let u = usage("refresh-no-file");
+        let asked = sequence_core::sync::Mutex::new(vec![]);
+        struct Asked<'a>(&'a sequence_core::sync::Mutex<Vec<String>>);
+        impl Prober for Asked<'_> {
+            fn probe(&self, a: &Account) -> Result<LimitsAnswer, String> {
+                self.0.lock().unwrap().push(a.provider.clone());
+                Err("x".into())
+            }
+        }
+        for provider in ["antigravity", "gemini", "claude"] {
+            let a = accounts.add(provider, provider, None, false).unwrap();
+            refresh_account(&accounts, Some(&u), &Asked(&asked), None, &a.id, 5).unwrap();
+            let probed = u.probe_reason(&a.id).is_some();
+            assert_eq!(probed, provider == "claude", "{provider}");
+        }
+        assert_eq!(*asked.lock().unwrap(), ["claude"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

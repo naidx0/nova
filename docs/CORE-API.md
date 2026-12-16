@@ -1995,6 +1995,9 @@ The Claude mapper (`seq-providers/src/claude.rs`, `map_line`) changed shape in t
 - `first_run_set_done(done)` writes or clears `<data>/first-run.json`; "Run setup again" passes `false`.
 - Sign in is `accounts_connect(provider)`: the CLI's own login (`claude auth login`, `codex login --device-auth`), one
   line of progress; nothing reads or copies a token. Its plan name arrives on the account (`accounts_read_plans`).
+- `accounts_refresh { account_id }` (app command) reads that one account again: its CLI's own status (sign-in,
+  identity, plan; someone else's login replaces the plan, never keeps the last one's) and its plan limits. It returns
+  the `Account` and says `usage://limits` and `accounts://changed`. No other account is asked.
 - The folder question shows `nova_data::default_folder_path()` (`~/Documents/Agent Work`), which the first chat
   that needs it makes (`default_folder`).
 
