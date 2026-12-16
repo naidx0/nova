@@ -130,6 +130,7 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
                 ),
                 "connect.handoff" => connect::handoff(api, key, arg("thread")?.parse().map_err(e)?),
                 "connect.update" => connect::update(api, key, arg("version")?),
+                "connect.ping" => Ok(json!(connect::ping(api, id, &m.name))),
                 _ => Err("Invalid Connect request".into()),
             }
         }

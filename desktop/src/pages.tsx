@@ -1,6 +1,6 @@
 import { Admit, ConnectContext } from "./connect";
 import { createPortal } from "react-dom";
-import { useContext, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Hash,
@@ -97,6 +97,8 @@ import "./pages_v2.css";
 import previewFrame from "./preview_frame.json";
 // The pages chunk's default is the limit card, which the thread view loads with them only when a limit holds a thread.
 export { ThreadLimit as default } from "./limit_card";
+// Its own chunk: only the Machines card needs it.
+const TestConnection = lazy(() => import("./fleet_diag").then((m) => ({ default: m.TestConnection })));
 function modelName(id: string) {
   return id
     .replace(/ \(default\)$/i, "")
@@ -5432,6 +5434,7 @@ function ConnectPanel({ machines, active }: {
           </button>}
           {failed && <small className="red" role="alert">{failed}</small>}
         </div>
+        {!m.this && <Suspense fallback={null}><TestConnection machine={m.key} /></Suspense>}
         {active && <>
           <div className="connectStats">
             <span>Active runs <b>{m.running.length}</b></span>

@@ -1,0 +1,48 @@
+import { useState } from "react";
+import { connect, label, reason, type ConnectPing } from "./api";
+// Loaded only from pages, so this import adds nothing to the launch chunk.
+import { rungName } from "./pages";
+import { Activity } from "./icons";
+
+/** Ask about one computer. A call that fails before the engine answers is still a report the person reads. */
+export async function testConnection(key: string): Promise<ConnectPing> {
+  try {
+    return await connect.ping(key);
+  } catch (e) {
+    return {
+      reachable: false, transport: "mailbox", rtt_ms: null, os: null, version: null, providers: [],
+      problem: reason(e), hint: "Check this computer is signed in to Nova Connect, then test again.",
+    };
+  }
+}
+
+export function PingReport({ report }: { report: ConnectPing }) {
+  return <div className="connectStats" role="status">
+    <span>Connection <b className={report.reachable ? "green" : "red"}>
+      {report.reachable ? "Reachable" : "Unreachable"}</b></span>
+    <span>Path <b>{report.transport === "mailbox" ? "No live link" : rungName(report.transport)}</b></span>
+    {report.rtt_ms != null && <span>Round trip <b>{report.rtt_ms} ms</b></span>}
+    {report.reachable && <span>Agent CLIs <b>{report.providers.length
+      ? report.providers.map(label).join(", ") : "None"}</b></span>}
+    {report.problem && <p className="red">{report.problem}</p>}
+    {report.hint && <p>{report.hint}</p>}
+  </div>;
+}
+
+export function TestConnection({ machine }: { machine: string }) {
+  const [report, keep] = useState<ConnectPing>();
+  const [busy, setBusy] = useState(false);
+  return <>
+    <div className="connectActions">
+      <button className="pill" disabled={busy} onClick={async () => {
+        setBusy(true);
+        keep(await testConnection(machine));
+        setBusy(false);
+      }}>
+        <Activity />
+        {busy ? "Testing…" : "Test connection"}
+      </button>
+    </div>
+    {report && <PingReport report={report} />}
+  </>;
+}

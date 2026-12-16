@@ -3,6 +3,7 @@ use super::commands::Peers;
 use crate::{e, Api, R};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use seq_peer::{
+    env::{transport_rung, Refusal, TransportRung},
     id::{sha256_hex, KeyId},
     tunnel::{LoopbackGuard, MAX_ACTIVE_TUNNELS, MAX_TUNNEL_CHUNK},
 };
@@ -350,6 +351,123 @@ pub fn info(api: &Api, key: KeyId) -> R<Value> {
     Ok(v)
 }
 
+/// How long Test connection waits for the other computer: a relay round trip fits, and the person is not left waiting.
+pub const PING_WAIT: Duration = Duration::from_secs(3);
+
+/// What Test connection found for one of the person's computers (`connect.ping`, docs/CORE-API.md).
+#[derive(Debug, Serialize)]
+pub struct Ping {
+    pub reachable: bool,
+    /// The path a message takes now; `mailbox` when there is no live link.
+    pub transport: TransportRung,
+    pub rtt_ms: Option<u64>,
+    pub os: Option<String>,
+    pub version: Option<String>,
+    /// The agent CLIs that computer runs, as it answered.
+    pub providers: Vec<String>,
+    /// Why it cannot take work now, and what the person can do about it; both none when it can.
+    pub problem: Option<String>,
+    pub hint: Option<String>,
+}
+
+impl Ping {
+    fn down(transport: TransportRung, problem: String, hint: String) -> Ping {
+        Ping {
+            reachable: false,
+            transport,
+            rtt_ms: None,
+            os: None,
+            version: None,
+            providers: vec![],
+            problem: Some(problem),
+            hint: Some(hint),
+        }
+    }
+}
+
+/// Test whether computer `key` (named `name`) can take work from this one now. Always a report, within [`PING_WAIT`]
+/// of asking it.
+pub fn ping(api: &Api, key: KeyId, name: &str) -> Ping {
+    let peers = match api.peers() {
+        Ok(p) => p,
+        Err(why) => {
+            return Ping::down(
+                TransportRung::Mailbox,
+                why,
+                "Restart Nova on this computer, then test again.".into(),
+            )
+        }
+    };
+    let path = || {
+        peers
+            .with_quiet(|m| Ok(transport_rung(m.path_to(key), false)))
+            .unwrap_or(TransportRung::Mailbox)
+    };
+    if peers.connect.check(&peers, key).is_err() {
+        return Ping::down(
+            path(),
+            format!("{name} is not admitted on this computer."),
+            format!("Admit {name} under Machines, or sign in to Nova Connect on both computers with the same account."),
+        );
+    }
+    let Some(env) = peers.env() else {
+        return Ping::down(
+            path(),
+            super::env::NOT_READY.into(),
+            "Wait a few seconds while Nova connects, then test again.".into(),
+        );
+    };
+    let start = Instant::now();
+    let answer = env.call(key, "connect.info", json!({}), PING_WAIT);
+    let rtt = start.elapsed().as_millis() as u64;
+    match answer {
+        Ok(v) => {
+            let text = |k: &str| v[k].as_str().map(String::from);
+            let providers: Vec<String> = (v["providers"].as_array().into_iter().flatten())
+                .filter_map(|p| p.as_str().map(String::from))
+                .collect();
+            let idle = providers.is_empty();
+            Ping {
+                reachable: true,
+                transport: path(),
+                rtt_ms: Some(rtt),
+                os: text("os"),
+                version: text("version"),
+                providers,
+                problem: idle.then(|| format!("{name} has no agent CLI set up, so it cannot run a thread.")),
+                hint: idle.then(|| format!("Install Claude Code, Codex or another agent CLI on {name}, then test again.")),
+            }
+        }
+        Err(r) => {
+            let transport = path();
+            let (problem, hint) = unreachable(name, transport, &r);
+            Ping::down(transport, problem, hint)
+        }
+    }
+}
+
+/// What a refused or unanswered ping means for the person, and what to do about it.
+fn unreachable(name: &str, transport: TransportRung, r: &Refusal) -> (String, String) {
+    match (r.code.as_str(), transport) {
+        ("offline", TransportRung::Mailbox) => (
+            format!("{name} is offline."),
+            format!("Open Nova on {name} and check it is connected to the internet, then test again."),
+        ),
+        ("offline", _) => (
+            format!("{name} is connected but did not answer within {} seconds.", PING_WAIT.as_secs()),
+            format!("Nova on {name} may be busy or out of date: update or restart Nova there, then test again."),
+        ),
+        ("connect", _) => (
+            format!("{name} refused this computer: {}", r.message),
+            format!("On {name}, open Machines and check this computer is admitted, then test again."),
+        ),
+        _ => (
+            format!("{name} could not answer: {}", r.message),
+            "Update Nova on both computers to the same release, then test again.".into(),
+        ),
+    }
+}
+
 pub fn handoff(api: &Api, key: &str, thread: i64) -> R<Value> {
     let key = KeyId::from_hex(key).ok_or("Invalid computer key")?;
     let peers = api.peers()?;
@@ -528,4 +646,37 @@ fn forward(peers: &Peers, key: KeyId, port: u16, mut tcp: TcpStream) -> R<()> {
     let result = run();
     let _ = ask(peers, key, "connect.close", json!({"id":id}));
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With no live link the person is told the computer is offline; with one, that Nova there did not answer.
+    #[test]
+    fn an_unanswered_ping_names_the_likely_cause_by_the_path() {
+        let off = Refusal::new("offline", "That computer did not answer.");
+        let (problem, hint) = unreachable("Studio", TransportRung::Mailbox, &off);
+        assert_eq!(problem, "Studio is offline.");
+        assert!(hint.contains("connected to the internet"), "{hint}");
+        for path in [
+            TransportRung::Lan,
+            TransportRung::Direct,
+            TransportRung::Relay,
+        ] {
+            let (problem, hint) = unreachable("Studio", path, &off);
+            assert!(
+                problem.contains("did not answer within 3 seconds"),
+                "{problem}"
+            );
+            assert!(hint.contains("restart Nova there"), "{hint}");
+        }
+        let (problem, hint) = unreachable(
+            "Studio",
+            TransportRung::Lan,
+            &Refusal::new("not_found", "Unknown method"),
+        );
+        assert_eq!(problem, "Studio could not answer: Unknown method");
+        assert!(hint.contains("Update Nova"), "{hint}");
+    }
 }

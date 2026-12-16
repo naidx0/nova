@@ -1322,3 +1322,96 @@ fn connect_job_direct_cancel_expiry_and_review() {
     );
     assert_eq!(cached.transport_rung, seq_peer::env::TransportRung::Mailbox);
 }
+
+/// Test connection (`connect.ping`) always comes back within its wait, as a report and never an error: the path and
+/// round trip with the agent CLIs that computer runs, or what is wrong and what the person can do about it.
+#[test]
+fn test_connection_reports_the_path_round_trip_and_clis_or_what_to_do() {
+    use crate::peers::connect::{self, PING_WAIT};
+    use seq_peer::env::TransportRung;
+    use std::time::Instant;
+    let net = MemNetwork::new();
+    let (air, studio, tower) = (pc("Air", &net), pc("Studio", &net), pc("Tower", &net));
+    circle(&[&air, &studio, &tower]);
+    let api = api_of(&air);
+    let down = |p: &connect::Ping, problem: &str, hint: &str| {
+        assert!(!p.reachable, "{p:?}");
+        assert!(p.rtt_ms.is_none() && p.providers.is_empty(), "{p:?}");
+        assert!(
+            p.problem.as_deref().is_some_and(|s| s.contains(problem)),
+            "{p:?}"
+        );
+        assert!(p.hint.as_deref().is_some_and(|s| s.contains(hint)), "{p:?}");
+    };
+    // This computer has not admitted Studio for Connect.
+    down(
+        &connect::ping(&api, studio.key, "Studio"),
+        "Studio is not admitted",
+        "Machines",
+    );
+    air.peers.connect.update(&[studio.key, tower.key]);
+    // Admitted, but this computer's channel to its others is not running yet.
+    down(
+        &connect::ping(&api, studio.key, "Studio"),
+        super::NOT_READY,
+        "test again",
+    );
+    let _here = start(&air);
+    let _there = start(&studio);
+    // Studio runs, but has not admitted this computer: its own refusal, and where to fix it.
+    down(
+        &connect::ping(&api, studio.key, "Studio"),
+        "Studio refused",
+        "On Studio",
+    );
+    studio.peers.connect.update(&[air.key]);
+    // Reachable with no agent CLI: it answers, but cannot run a thread, and says so.
+    let p = connect::ping(&api, studio.key, "Studio");
+    assert!(p.reachable, "{p:?}");
+    assert_eq!(p.transport, TransportRung::Lan);
+    assert!(
+        p.rtt_ms.is_some() && p.os.as_deref() == Some(std::env::consts::OS),
+        "{p:?}"
+    );
+    assert!(
+        p.problem
+            .as_deref()
+            .is_some_and(|s| s.contains("no agent CLI")),
+        "{p:?}"
+    );
+    assert!(
+        p.hint.as_deref().is_some_and(|s| s.contains("Install")),
+        "{p:?}"
+    );
+    studio
+        .peers
+        .with_quiet(|m| {
+            m.set_device_agents(vec![(
+                "claude".into(),
+                "Claude Code".into(),
+                "claude".into(),
+            )]);
+            Ok(())
+        })
+        .unwrap();
+    let p = connect::ping(&api, studio.key, "Studio");
+    assert!(
+        p.reachable && p.problem.is_none() && p.hint.is_none(),
+        "{p:?}"
+    );
+    assert_eq!(p.providers, ["claude"]);
+    // Tower is linked but its Nova never answers: the report comes back once the wait is over, not later.
+    let t = Instant::now();
+    let p = connect::ping(&api, tower.key, "Tower");
+    assert!(
+        t.elapsed() < PING_WAIT + Duration::from_secs(2),
+        "{:?}",
+        t.elapsed()
+    );
+    down(&p, "did not answer", "restart Nova");
+    assert_eq!(p.transport, TransportRung::Lan);
+    // The report is what the desktop reads: the path in the words of a capability card.
+    let v = serde_json::to_value(&p).unwrap();
+    assert_eq!(v["transport"], "lan");
+    assert_eq!(v["reachable"], false);
+}
