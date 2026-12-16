@@ -55,9 +55,48 @@ test("an executable stamped with nova.ico carries only Nova's icon and Nova's na
   assert.equal(strings[0].ProductName, "Nova");
 });
 
-// Electron's own electron.exe, which package.mjs copies to sequence.exe: present once `npm ci` has downloaded it.
+test("a malformed or empty .ico fails the stamp instead of leaving an executable with no icon", () => {
+  const exe = ResEdit.NtExecutable.createEmpty().generate();
+  const header = (count: number, type = 1) => {
+    const b = Buffer.alloc(6);
+    b.writeUInt16LE(type, 2);
+    b.writeUInt16LE(count, 4);
+    return b;
+  };
+  /** An .ico of one entry claiming `size` bytes at `offset`, followed by `image`. */
+  const one = (image: Buffer, size = image.length, offset = 22) => {
+    const e = Buffer.alloc(16);
+    e[0] = e[1] = 16;
+    e.writeUInt16LE(1, 4);
+    e.writeUInt16LE(32, 6);
+    e.writeUInt32LE(size, 8);
+    e.writeUInt32LE(offset, 12);
+    return Buffer.concat([header(1), e, image]);
+  };
+  const png = icoImages(ico)[0];
+  const firstPng = ico.subarray(ico.readUInt32LE(18), ico.readUInt32LE(18) + ico.readUInt32LE(14));
+  assert.equal(firstPng.readUInt32BE(16), png.width, "a control: the first image of nova.ico");
+  assert.ok(brandExe(exe, one(firstPng)).length > 0, "a control: one good image stamps");
+  for (const [why, bad] of [
+    ["no images", header(0)],
+    ["not an icon", Buffer.concat([header(1, 2), Buffer.alloc(16)])],
+    ["shorter than its directory", header(3)],
+    ["an empty image", one(Buffer.alloc(0))],
+    ["an image past the end", one(firstPng, firstPng.length + 10)],
+    ["neither PNG nor bitmap", one(Buffer.from("not an image at all"))],
+    ["empty bytes", Buffer.alloc(0)],
+  ] as const)
+    assert.throws(() => brandExe(exe, bad), /\.ico/, why);
+});
+
+// Electron's own electron.exe, which package.mjs copies to sequence.exe. Electron 43 downloads it on first use, so the
+// Windows CI job installs it before the tests and this test must see it there; elsewhere it may be absent.
 const electronExe = join(dirname(createRequire(import.meta.url).resolve("electron")), "dist", "electron.exe");
-test("Electron's electron.exe loses its atom and its name once stamped", { skip: !existsSync(electronExe) && "no electron.exe here" }, () => {
+const requireElectron = Boolean(process.env.CI) && process.platform === "win32";
+test("Windows CI has Electron's real electron.exe to stamp", { skip: !requireElectron && "only Windows CI must have it" }, () => {
+  assert.ok(existsSync(electronExe), `${electronExe} is missing: run node node_modules/electron/install.js`);
+});
+test("Electron's electron.exe loses its atom and its name once stamped", { skip: !requireElectron && !existsSync(electronExe) && "no electron.exe here" }, () => {
   const before = resources(readFileSync(electronExe));
   assert.ok(before.strings.some((s) => s.ProductName === "Electron"), "a control: the copy starts as Electron");
   const { groups, strings } = resources(brandExe(readFileSync(electronExe), ico));

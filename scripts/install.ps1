@@ -35,6 +35,56 @@ $ProgressPreference = 'SilentlyContinue'
 
 function Fail([string]$m) { throw "Nova install: $m" }
 
+# Sets System.AppUserModel.ID (PKEY_AppUserModel_ID, {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3} 5) on a shortcut.
+$shortcutId = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+public static class NovaShortcut {
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+  class ShellLink {}
+
+  [StructLayout(LayoutKind.Sequential, Pack = 4)]
+  struct PropertyKey { public Guid fmtid; public uint pid; }
+
+  // A PROPVARIANT holding a VT_LPWSTR: the type at 0, the pointer at 8, 24 bytes in all on x64.
+  [StructLayout(LayoutKind.Explicit, Size = 24)]
+  struct PropVariant { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr value; }
+
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+  interface IPropertyStore {
+    void GetCount(out uint count);
+    void GetAt(uint index, out PropertyKey key);
+    void GetValue(ref PropertyKey key, out PropVariant value);
+    void SetValue(ref PropertyKey key, ref PropVariant value);
+    void Commit();
+  }
+
+  public static void SetAppId(string path, string id) {
+    object link = new ShellLink();
+    try {
+      ((IPersistFile)link).Load(path, 2);
+      PropertyKey key = new PropertyKey();
+      key.fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+      key.pid = 5;
+      PropVariant value = new PropVariant();
+      value.vt = 31;
+      value.value = Marshal.StringToCoTaskMemUni(id);
+      try {
+        ((IPropertyStore)link).SetValue(ref key, ref value);
+        ((IPropertyStore)link).Commit();
+      } finally {
+        Marshal.FreeCoTaskMem(value.value);
+      }
+      ((IPersistFile)link).Save(path, true);
+    } finally {
+      Marshal.ReleaseComObject(link);
+    }
+  }
+}
+'@
+
 $base = if ($env:SEQ_BASE_URL) { $env:SEQ_BASE_URL.TrimEnd('/') } else { 'https://github.com/naidx0/nova/releases/latest/download' }
 if ($env:NOVA_VERSION -and -not $env:SEQ_BASE_URL) {
   $v = $env:NOVA_VERSION -replace '^v', ''
@@ -112,8 +162,9 @@ try {
   Get-ChildItem -LiteralPath $unpacked -Force | Copy-Item -Destination $Prefix -Recurse -Force
 
   New-Item -ItemType Directory -Force $StartMenu | Out-Null
+  $lnkPath = Join-Path $StartMenu 'Nova.lnk'
   $shell = New-Object -ComObject WScript.Shell
-  $lnk = $shell.CreateShortcut((Join-Path $StartMenu 'Nova.lnk'))
+  $lnk = $shell.CreateShortcut($lnkPath)
   $lnk.TargetPath = Join-Path $Prefix 'sequence.exe'
   $lnk.WorkingDirectory = $Prefix
   # Nova's own .ico, not the exe's: Windows caches an exe's icon by its path, so an update over a build that wore
@@ -121,6 +172,10 @@ try {
   $ico = Join-Path $Prefix 'resources\app\icons\nova.ico'
   if (Test-Path -LiteralPath $ico) { $lnk.IconLocation = "$ico,0" }
   $lnk.Save()
+  # The AppUserModelID main.cjs gives Nova's windows: without the same id on the shortcut, a pinned Nova and the
+  # running one are two taskbar buttons. WScript.Shell cannot set it, so the shortcut's property store does.
+  if (-not ('NovaShortcut' -as [type])) { Add-Type -TypeDefinition $shortcutId }
+  [NovaShortcut]::SetAppId($lnkPath, $id)
 
   # seqd on the PATH without the app's own DLLs: a one-line shim in bin, and only bin joins the user PATH.
   New-Item -ItemType Directory -Force $bin | Out-Null
