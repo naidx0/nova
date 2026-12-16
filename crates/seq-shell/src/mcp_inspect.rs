@@ -482,7 +482,14 @@ mod tests {
             answer: json!({"isError":true,"content":[{"type":"text","text":format!("bad key {secret}")}]}),
             ..Fake::default()
         };
-        let ran = run_on(&mut f, "whoami", json!({}), WAIT, &[secret.clone()]).await;
+        let ran = run_on(
+            &mut f,
+            "whoami",
+            json!({}),
+            WAIT,
+            std::slice::from_ref(&secret),
+        )
+        .await;
         assert!(!ran.output.contains(&secret), "{}", ran.output);
         assert!(!ran.error.as_deref().unwrap().contains(&secret));
         assert!(

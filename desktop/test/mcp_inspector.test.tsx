@@ -80,7 +80,7 @@ test("the inspector lists the tools beside the chosen tool's schema, arguments a
   assert.match(html, /<textarea[^>]*aria-label="Arguments"/);
   assert.match(html, /<button[^>]*class="sq solid"[^>]*>.*Run<\/button>/);
   assert.doesNotMatch(html, /style="/, "no inline styles");
-  assert.doesNotMatch(html, /·/);
+  assert.doesNotMatch(html, /\u00b7/);
 });
 
 test("a run's output and a failure each show, with their time", () => {
