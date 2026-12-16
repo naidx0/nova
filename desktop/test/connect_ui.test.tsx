@@ -131,7 +131,7 @@ const named = (text: string) => (props: any) => props.children === text;
 
 test("a mistyped account server is cleared with Clear: the bridge is told \"\" and the field comes back empty", async () => {
   // The bridge's account.id_url: a GitHub profile typed by mistake.
-  let url: string | null = "https://github.com/naidx0";
+  let url: string | null = "https://example.invalid/profile";
   const asked: Array<{ method: string; params: any }> = [];
   const was = bridge;
   bridge = async (method: string, params: any) => {

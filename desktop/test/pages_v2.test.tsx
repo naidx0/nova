@@ -825,7 +825,7 @@ test("when Connect's status fails, the account server setup stays in reach to fi
   </fleet.ConnectContext.Provider>);
   assert.match(html, /the account server answered 404/);
   assert.match(html, /Retry/);
-  assert.match(html, /<section class="connectSign"><b>Nova Connect<\/b>/, "the section that holds the account server");
+  assert.match(html, /<section class="connectSign"><b>[^<]+Connect<\/b>/, "the section that holds the account server");
   assert.doesNotMatch(html, /Sign in with GitHub/, "no sign-in to offer until the server answers");
   assert.doesNotMatch(html, /Checking computers/);
 });
