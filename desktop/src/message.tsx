@@ -809,8 +809,10 @@ export function liveGlyph(verb: string) {
   return <Ring />;
 }
 // What a Pilot does now in its DM, from the newest row of its turn: thinking, the step it is on and what that step
-// works on, or writing its reply. A tool no verb names is running.
-export function pilotVerb(turn: Data[]) {
+// works on, or writing its reply. A tool no verb names is running. Words streaming in are writing, whatever row the
+// store has last.
+export function pilotVerb(turn: Data[], writing = false) {
+  if (writing) return "Writing…";
   const rows = mergeSteps(turn);
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
@@ -829,15 +831,23 @@ export function pilotVerb(turn: Data[]) {
 }
 // A Pilot's DM while its turn is in flight, from the moment it is sent: the Pilot's mark moves, what it does now
 // shimmers beside the clock, and the last few steps it took this turn show under it as they land.
-export function PilotLive({ face, turn, since }: { face: React.ReactNode; turn: Data[]; since?: number }) {
+export function PilotLive({ face, turn, since, writing = false }: {
+  face: React.ReactNode;
+  turn: Data[];
+  since?: number;
+  // Words of the reply are streaming in now.
+  writing?: boolean;
+}) {
   const newest = mergeSteps(turn).findLast((r) => r.role !== "user");
   const steps = group(stepRows(turn).map(toStep)).filter((s) => s.kind !== "think");
-  // The step happening now is the shimmering line; the ones under it are done.
-  const done = newest?.kind === "step" ? steps.slice(0, -1) : steps;
+  // A tool step happening now is the shimmering line, so it leaves the list of done ones. A thought is not in that
+  // list, and once words stream in the newest step is done.
+  const onStep = !writing && newest?.kind === "step" && rowStep(newest).kind !== "think";
+  const done = onStep ? steps.slice(0, -1) : steps;
   const from = Math.max(0, done.length - 3);
   return (
     <div className="pilotLive">
-      <Working since={since} verb={pilotVerb(turn)} face={face} />
+      <Working since={since} verb={pilotVerb(turn, writing)} face={face} />
       {!!done.length && (
         <div className="steps" aria-live="polite">
           <div className="stepList">

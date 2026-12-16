@@ -310,6 +310,22 @@ export function rowState(t: { status: string; last_at_ms?: number }, needs: bool
 }
 // A turn waiting on its side threads is still running: Stop shows and Control counts it with the working ones.
 export const inTurn = (status?: string) => status === "Working" || status === "Waiting";
+// The open thread is in a turn by its row in the list, its live reply, a send still in flight, or its own detail's
+// running turn: a Pilot's DM has no row in the list, and its call returns once the run starts.
+export function threadRunning(thread: string | undefined, o: { status?: string; streaming?: boolean; asked?: boolean; detail?: Data }) {
+  const started = !!thread && o.detail?.thread_id === thread && o.detail.turn_started_at_ms != null;
+  return inTurn(o.status) || !!o.streaming || !!o.asked || started;
+}
+// A send that failed gives its words back to its own thread: the open composer, or that thread's draft for when the
+// person comes back. Words typed since are never overwritten.
+export function giveBack(said: string, id: string, open: string | undefined, drafts: Map<string, string>,
+  type: (next: (now: string) => string) => void) {
+  if (open === id) type((now) => now || said);
+  else if (!drafts.get(id)) drafts.set(id, said);
+}
+// How long a DM send stays in flight after its call returns while the run is not yet seen: a run this computer never
+// hears about must not leave Stop up for good.
+const LAUNCH_GRACE_MS = 15_000;
 // Where a model pick lands: an open thread keeps it for itself, New thread also makes it the app's default, and any
 // other composer (a task from a channel) uses it for its next send only.
 export const pickScope = (thread?: string, task?: boolean, newThread?: boolean) =>
@@ -1004,7 +1020,7 @@ export function Transcript({
   const last = groups.at(-1);
   const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
   const now = ours ? last ?? [] : [];
-  const verb = pilotVerb(now);
+  const verb = pilotVerb(now, !!live);
   return (
     <div
       className="scroll transcript"
@@ -1092,6 +1108,7 @@ export function Transcript({
         {working && conversation?.pilot ? (
           <PilotLive
             turn={now}
+            writing={!!live}
             since={now[0]?.created_at ?? sent}
             face={<Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
           />
@@ -1278,9 +1295,17 @@ function App() {
   const [streams, stream] = useState<Record<string, Stream>>({}),
     [busy, working] = useState(false),
     [stopping, setStopping] = useState<string>();
-  // A message to a Pilot's DM or a channel holds its call until the run it starts ends: from its send until then the
-  // thread is in flight, by when it was sent, even before the run's first event.
+  // A message to a Pilot's DM or a channel is in flight from its send, by when it was sent, until its run shows in the
+  // thread's detail, ends, fails or is stopped: the call returns as soon as the run starts, before any of that is read.
   const [asking, ask] = useState<Record<string, number>>({});
+  const settle = (id: string, at?: number) =>
+    ask((a) => {
+      if (!(id in a) || (at !== undefined && a[id] !== at)) return a;
+      const { [id]: _, ...rest } = a;
+      return rest;
+    });
+  // The thread open now, for a send that finishes after the person has moved on.
+  const opened = useRef<string>(undefined);
   const refresh = useCallback(() => bump(++revision.current), []);
   const input = useRef<HTMLTextAreaElement>(null);
   const archived = useQuery<Pick<Thread, "id" | "title">[]>(
@@ -1417,7 +1442,18 @@ function App() {
   const questions = home.pending.filter(
     (q) => String(q.item.thread_id) === thread,
   );
-  const running = inTurn(current?.status) || !!streams[thread || ""] || !!asking[thread || ""];
+  opened.current = thread;
+  const running = threadRunning(thread, {
+    status: current?.status,
+    streaming: !!streams[thread || ""],
+    asked: !!asking[thread || ""],
+    detail: detail.data?.detail,
+  });
+  // Once the detail shows the run, it carries the thread from there.
+  const launched = !!thread && detail.data?.detail.thread_id === thread && detail.data.detail.turn_started_at_ms != null;
+  useEffect(() => {
+    if (launched) settle(thread!);
+  }, [launched, thread]);
   useEffect(() => {
     if (!running) setStopping(undefined);
   }, [running]);
@@ -1427,6 +1463,7 @@ function App() {
     const id = thread!;
     setStopping(id);
     call("stop", { thread: id })
+      .then(() => settle(id))
       .then(() =>
         stream((last) =>
           last[id] ? { ...last, [id]: { ...last[id], finished: revision.current + 1 } } : last,
@@ -1657,8 +1694,10 @@ function App() {
         pending.text += event.delta;
       } else {
         if (topic === "thread://event" && event?.type === "done") settings((n) => n + 1);
-        if (id && endsStream(event))
+        if (id && endsStream(event)) {
           (batch[id] ??= { text: "" }).finished = revision.current + 1;
+          settle(String(id));
+        }
         update();
       }
       if (!frame)
@@ -1877,7 +1916,8 @@ function App() {
         // Sent: the box clears and the thread shows its run at once; the words come back if the send fails.
         type("");
         updatePictures(() => []);
-        ask((a) => ({ ...a, [id]: Date.now() }));
+        const at = Date.now();
+        ask((a) => ({ ...a, [id]: at }));
         try {
           await call(channel ? "post" : "message", {
             thread,
@@ -1887,12 +1927,13 @@ function App() {
             pilot: detail.data?.pilot,
           });
         } catch (err) {
-          type((now) => now || said);
+          settle(id, at);
+          giveBack(said, id, opened.current, drafts, type);
           throw err;
         } finally {
-          ask(({ [id]: _, ...rest }) => rest);
           refresh();
         }
+        window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
       }
       const tid = await call<string>("send", {

@@ -18,7 +18,7 @@ g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 const app = await import("../src/main");
-const { pilotVerb } = await import("../src/message");
+const { pilotVerb, PilotLive } = await import("../src/message");
 const pages = await import("../src/pages");
 
 const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -82,10 +82,59 @@ test("the live phase reads the newest row of the turn", () => {
   const at = Date.now();
   assert.equal(pilotVerb([user("Go", at)]), "Thinking…");
   assert.equal(pilotVerb([user("Go", at), { role: "agent", kind: "thinking", body: "{}" }]), "Thinking…");
-  assert.equal(pilotVerb([user("Go", at), step("Searched", "invoices", at)]), "Searching invoices…");
+  assert.equal(pilotVerb([user("Go", at), step("Searched", "reports", at)]), "Searching reports…");
   assert.equal(pilotVerb([user("Go", at), step("linear_search", "open bugs", at, "tool")]), "Running linear_search open bugs…");
   assert.equal(pilotVerb([user("Go", at), step("Ran", "ls", at), said("Here.", at)]), "Writing…");
   assert.equal(pilotVerb([step("Ran", "old", at), user("Go", at)]), "Thinking…", "an earlier turn's step is not this one's");
+});
+
+test("a Pilot's DM stays running after its call returns, while its detail shows the run", () => {
+  // The DM has no row in the list (no status), the call has returned (nothing asked), and no words stream yet.
+  const detail = { thread_id: "12", turn_started_at_ms: Date.now() - 3_000 };
+  assert.equal(app.threadRunning("12", { detail }), true, "the detail's running turn keeps it in flight");
+  assert.equal(app.threadRunning("12", { detail: { thread_id: "12", turn_started_at_ms: null } }), false, "done");
+  assert.equal(app.threadRunning("12", { detail: { ...detail, thread_id: "9" } }), false, "another thread's detail says nothing");
+  assert.equal(app.threadRunning("12", { asked: true }), true, "a send in flight before the detail is read");
+  assert.equal(app.threadRunning(undefined, { detail }), false);
+});
+
+test("a failed send gives its words back to its own thread, never to the one open now", () => {
+  let box = "";
+  const type = (next: (now: string) => string) => void (box = next(box));
+  const drafts = new Map<string, string>();
+  app.giveBack("Check the build", "12", "12", drafts, type);
+  assert.equal(box, "Check the build", "still open: back in the composer");
+  box = "";
+  app.giveBack("Check the build", "12", "7", drafts, type);
+  assert.equal(box, "", "the composer of the thread open now is left alone");
+  assert.equal(drafts.get("12"), "Check the build", "its own thread's draft has it for when the person returns");
+  drafts.set("12", "newer words");
+  app.giveBack("Check the build", "12", "7", drafts, type);
+  assert.equal(drafts.get("12"), "newer words", "words typed since are kept");
+  box = "typing";
+  app.giveBack("Check the build", "12", "12", drafts, type);
+  assert.equal(box, "typing");
+});
+
+test("while the reply streams in, the live line says Writing and the last step is done", () => {
+  const at = Date.now();
+  const turn = [user("Go", at), step("Searched", "reports", at + 1, "search"), step("Ran", "npm test", at + 2, "term")];
+  assert.equal(pilotVerb(turn, true), "Writing…");
+  const html = renderToStaticMarkup(<PilotLive face={null} turn={turn} writing />);
+  assert.match(html, /<span class="shimmer">Writing…<\/span>/);
+  assert.match(html, /class="step" data-kind="run"/, "the step before the words is done, so it is listed");
+  assert.match(html, /class="step" data-kind="search"/);
+  const before = renderToStaticMarkup(<PilotLive face={null} turn={turn} />);
+  assert.doesNotMatch(before, /class="step" data-kind="run"/, "before the words, it is the line happening now");
+});
+
+test("a thought as the newest step keeps the tool step before it in the list", () => {
+  const at = Date.now();
+  const turn = [user("Go", at), step("Ran", "npm test", at + 1, "term"), step("I should read the log first.", "", at + 2)];
+  assert.equal(pilotVerb(turn), "Thinking…");
+  const html = renderToStaticMarkup(<PilotLive face={null} turn={turn} />);
+  assert.match(html, /class="step" data-kind="run"/);
+  assert.match(html, /npm test/);
 });
 
 test("a channel keeps its plain Working line", () => {
