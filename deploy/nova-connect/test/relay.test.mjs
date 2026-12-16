@@ -343,3 +343,54 @@ test("a sender over its byte budget loses the excess, though under the frame rat
   assert.equal(a.ws.take().length, 1, "4 MiB a second refills");
   assert.equal(b.ws.closed, null, "dropped, not closed, as seq-relay drops over-rate frames");
 });
+
+test("a failed send stops payout and retains undelivered mail for reconnect", async () => {
+  const state = new FakeState();
+  const r = relay(state);
+  const a = await join(r, A);
+  const msg = (i) => `m${i}`;
+  for (let i = 0; i < 48; i++) await send(r, a.ws, { t: "send", to: B.pub, data: msg(i) });
+  const b1 = await join(r, B);
+  const got = b1.ready.slice(1).map((f) => f.data);
+  assert.equal(got.length, 16);
+  // Fail the second batch on the 4th frame.
+  let left = 3;
+  const rawSend = b1.ws.send.bind(b1.ws);
+  b1.ws.send = (text) => {
+    if (left-- <= 0) throw new Error("socket closed");
+    rawSend(text);
+  };
+  r.tick(100);
+  await r.alarm();
+  got.push(...b1.ws.take().map((f) => f.data));
+  assert.equal(got.length, 19);
+  // Reconnect delivers the remaining 29 messages in order with zero loss.
+  const b2 = await join(r, B);
+  got.push(...b2.ready.slice(1).map((f) => f.data));
+  while (b2.ws.deserializeAttachment().owed) {
+    r.tick(100);
+    await r.alarm();
+    got.push(...b2.ws.take().map((f) => f.data));
+  }
+  assert.deepEqual(got, Array.from({ length: 48 }, (_, i) => msg(i)));
+});
+
+test("two owed peers share one alarm turn's 16-envelope and 1 MiB payout budget", async () => {
+  const state = new FakeState();
+  const r = relay(state);
+  const a = await join(r, A);
+  for (let i = 0; i < 24; i++) {
+    await send(r, a.ws, { t: "send", to: B.pub, data: `b${i}` });
+    await send(r, a.ws, { t: "send", to: C.pub, data: `c${i}` });
+  }
+  const b = await join(r, B);
+  const c = await join(r, C);
+  b.ws.take();
+  c.ws.take();
+  r.tick(100);
+  await r.alarm();
+  const batchB = b.ws.take().length;
+  const batchC = c.ws.take().length;
+  assert.ok(batchB + batchC <= 16, `alarm sent ${batchB + batchC} envelopes across two peers`);
+  assert.equal(batchB + batchC, 16);
+});

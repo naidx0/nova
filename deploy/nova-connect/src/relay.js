@@ -169,22 +169,25 @@ export class RelayRoom {
     if (owed) await this.arm(this.now() + PAYOUT_GAP_MS);
   }
 
-  // Send one batch of what `key` is owed; true while more is left.
-  payOut(ws, room, key) {
+  // Send one batch of what `key` is owed within the shared turn `budget`; true while more is left.
+  payOut(ws, room, key, budget = { count: PAYOUT_PAGE, bytes: PAYOUT_BYTES, any: false }) {
+    if (budget.count <= 0) return true;
     const cutoff = this.now() - LIMITS.mailTtlMs;
     const page = this.sql
-      .exec("SELECT id, sender, data, bytes, at FROM mail WHERE room = ? AND key = ? ORDER BY id LIMIT ?", room, key, PAYOUT_PAGE)
+      .exec("SELECT id, sender, data, bytes, at FROM mail WHERE room = ? AND key = ? ORDER BY id LIMIT ?", room, key, budget.count)
       .toArray();
-    let sent = 0;
     let last = null;
     for (const r of page) {
-      if (last !== null && sent + r.bytes > PAYOUT_BYTES) break;
-      if (r.at >= cutoff) send(ws, frame({ t: "recv", from: r.sender, data: r.data }));
-      sent += r.bytes;
+      if (r.at >= cutoff) {
+        if (budget.any && r.bytes > budget.bytes) break;
+        if (!send(ws, frame({ t: "recv", from: r.sender, data: r.data }))) break;
+        budget.count -= 1;
+        budget.bytes -= r.bytes;
+        budget.any = true;
+      }
       last = r.id;
     }
-    if (last === null) return false;
-    this.sql.exec("DELETE FROM mail WHERE room = ? AND key = ? AND id <= ?", room, key, last);
+    if (last !== null) this.sql.exec("DELETE FROM mail WHERE room = ? AND key = ? AND id <= ?", room, key, last);
     return this.sql.exec("SELECT COUNT(*) AS n FROM mail WHERE room = ? AND key = ?", room, key).one().n > 0;
   }
 
@@ -283,6 +286,7 @@ export class RelayRoom {
     const at = this.now();
     let next = Infinity;
     let soon = false;
+    const budget = { count: PAYOUT_PAGE, bytes: PAYOUT_BYTES, any: false };
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
       if (!a) continue;
@@ -294,7 +298,7 @@ export class RelayRoom {
       }
       next = Math.min(next, deadline);
       if (a.owed) {
-        const owed = this.rooms.get(a.room)?.get(a.key) === ws && this.payOut(ws, a.room, a.key);
+        const owed = this.rooms.get(a.room)?.get(a.key) === ws && this.payOut(ws, a.room, a.key, budget);
         ws.serializeAttachment({ ...a, owed });
         soon ||= owed;
       }
@@ -315,7 +319,10 @@ export class RelayRoom {
 function send(ws, text) {
   try {
     ws.send(text);
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function close(ws, code, reason) {
