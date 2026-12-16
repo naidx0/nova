@@ -34,6 +34,11 @@ To check it, open `https://nova-connect.<your-subdomain>.workers.dev/health`. Th
 | `GITHUB_CLIENT_ID` | GitHub sign-in (device flow). Without it, the GitHub calls answer "GitHub sign-in is not set up on this registry". |
 | `GOOGLE_CLIENT_ID` | Google sign-in: `POST /v1/signin/google` checks Google ID tokens issued for this OAuth client ID. |
 
+A Google sign-in finds its account by Google's account ID (`sub`), which never changes. The first time, it joins the
+account with the same email only when Google owns the address: Gmail, or a Workspace domain the token names in `hd`.
+Any other address can pass to someone else while Google still calls it verified, so that sign-in gets an account of
+its own, shown as `google:<id>`. `seq-idd` links by email alone.
+
 Emailed sign-in codes need a mail server, which a Worker does not have. On this Worker, those two calls answer "Email
 sign-in is not set up on this registry". To use emailed codes, run `seq-idd` instead.
 
@@ -50,10 +55,12 @@ peer-chat relay setting takes iroh relays, a different protocol, so do not enter
 
 ## Limits
 
-These are the same as the Rust servers. The relay allows 1024 rooms, 64 peers in a room and 4096 connections. A frame
+These match the Rust servers except where noted. The relay allows 1024 rooms, 64 peers in a room and 4096 connections. A frame
 can be up to 1.5 MiB, and each connection can send 200 frames a second (bursts of 400). A connection must say hello
-within 10 s and is closed after 120 s with no frames. The mailbox holds 64 envelopes for each key and 2048 for each
-room, for up to 7 days. Each client can start 20 provider sign-ins a minute.
+within 10 s and is closed after 120 s with no frames. The mailbox holds 64 envelopes and 8 MiB for each key, and 2048
+envelopes and 64 MiB for each room, for up to 7 days. It pays out 16 envelopes at a time. The byte caps are this
+Worker's own: `seq-relay` keeps its mailbox in memory and caps only the count. Each client can start 20 provider
+sign-ins a minute, and ask for 20 nonces a minute without signing in.
 
 ## Develop
 

@@ -11,22 +11,26 @@ function run(db, sql, args) {
 }
 
 class D1Statement {
-  constructor(db, sql, args = []) {
-    this.db = db;
+  constructor(d1, sql, args = []) {
+    this.d1 = d1;
     this.sql = sql;
     this.args = args;
   }
   bind(...args) {
-    return new D1Statement(this.db, this.sql, args);
+    return new D1Statement(this.d1, this.sql, args);
+  }
+  exec() {
+    this.d1.interleave([this]);
+    return run(this.d1.db, this.sql, this.args);
   }
   async first() {
-    return run(this.db, this.sql, this.args).results[0] ?? null;
+    return this.exec().results[0] ?? null;
   }
   async all() {
-    return { success: true, ...run(this.db, this.sql, this.args) };
+    return { success: true, ...this.exec() };
   }
   async run() {
-    return { success: true, ...run(this.db, this.sql, this.args) };
+    return { success: true, ...this.exec() };
   }
 }
 
@@ -34,11 +38,22 @@ class D1Statement {
 export class FakeD1 {
   constructor() {
     this.db = new DatabaseSync(":memory:");
+    this.hooks = [];
   }
   prepare(sql) {
-    return new D1Statement(this.db, sql);
+    return new D1Statement(this, sql);
+  }
+  // Run `fn` once, just before the first statement (or batch) whose SQL matches `pattern`: another request's
+  // write landing between this request's reads and its write.
+  before(pattern, fn) {
+    this.hooks.push({ pattern, fn });
+  }
+  interleave(stmts) {
+    const at = this.hooks.findIndex((h) => stmts.some((s) => h.pattern.test(s.sql)));
+    if (at >= 0) this.hooks.splice(at, 1)[0].fn(this.db);
   }
   async batch(stmts) {
+    this.interleave(stmts);
     this.db.exec("BEGIN");
     try {
       const out = stmts.map((s) => ({ success: true, ...run(this.db, s.sql, s.args) }));

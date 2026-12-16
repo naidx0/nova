@@ -25,8 +25,8 @@ function registry({ github = GITHUB_ID, google = GOOGLE_ID } = {}) {
       net.calls.push({ url, init });
       const answer = net.routes[url];
       if (!answer) throw new Error(`unscripted ${url}`);
-      const [status, body] = typeof answer === "function" ? answer(init) : answer;
-      return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+      const [status, body, headers] = typeof answer === "function" ? answer(init) : answer;
+      return new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers });
     },
   };
   const reg = {
@@ -436,10 +436,11 @@ test("calls answer seq-idd's statuses: 401 without a token, 400 for a bad body o
 });
 
 // Google: a test-only RSA key stands in for Google's, served as its JWKS.
-function scriptGoogle(reg) {
+function scriptGoogle(reg, { maxAge } = {}) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" };
-  reg.net.routes["https://www.googleapis.com/oauth2/v3/certs"] = [200, { keys: [jwk] }];
+  const headers = maxAge === undefined ? {} : { "cache-control": `public, max-age=${maxAge}, must-revalidate` };
+  reg.net.routes["https://www.googleapis.com/oauth2/v3/certs"] = [200, { keys: [jwk] }, headers];
   const b64 = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
   return (claims, header = { alg: "RS256", kid: "k1", typ: "JWT" }) => {
     const head = `${b64(header)}.${b64(claims)}`;
@@ -453,15 +454,16 @@ test("Google: a token for this client proves its email; anything else is refused
   const claims = (over = {}) => ({
     iss: "https://accounts.google.com",
     aud: GOOGLE_ID,
+    sub: "1000002",
     exp: Math.floor(reg.clock / 1000) + 600,
-    email: "Ana@Example.com",
+    email: "Ana@Gmail.com",
     email_verified: true,
     ...over,
   });
   assert.deepEqual(await reg.call("GET", "/v1/signin/google/client"), { status: 200, body: { client_id: GOOGLE_ID } });
   const ok = await reg.call("POST", "/v1/signin/google", { body: { credential: token(claims()) } });
   assert.equal(ok.status, 200);
-  assert.equal(ok.body.person.email, "ana@example.com");
+  assert.equal(ok.body.person.email, "ana@gmail.com");
   const refused = [
     [token(claims({ aud: "someone-else" })), "the sign-in was not meant for this service"],
     [token(claims({ iss: "https://evil.test" })), "the sign-in did not come from Google"],
@@ -477,4 +479,195 @@ test("Google: a token for this client proves its email; anything else is refused
   }
   const fetches = reg.net.calls.filter((c) => c.url.includes("googleapis")).length;
   assert.equal(fetches, 1, "an unknown kid refetches at most once a minute");
+});
+
+// ---- review regressions: authority is checked in the same write that acts on it ----
+
+// Two computers on one account, each with a session bound to itself.
+async function twoComputers(reg) {
+  const A = edKey(1);
+  const B = edKey(2);
+  const a = await firstComputer(reg, A);
+  const b = await githubSignIn(reg);
+  await reg.call("POST", "/v1/machines", { token: b.session, body: { attestation: await attest(reg, b.session, B, a.person, "register") } });
+  const admit = await attest(reg, a.token, A, a.person, "admit", admitName(B.pub, null));
+  assert.equal((await reg.call("POST", "/v1/machines/admit", { token: a.token, body: { key: B.pub, attestation: admit } })).status, 200);
+  await reg.call("POST", "/v1/session/bind", { token: b.session, body: { attestation: await attest(reg, b.session, B, a.person, "bind") } });
+  return { A, B, person: a.person, a: a.token, b: b.session };
+}
+
+const states = (reg) => reg.db.rows("SELECT key, state FROM machines ORDER BY rowid").map((r) => r.state);
+
+test("two computers revoking each other at once: one wins, and the account keeps an active computer", async () => {
+  const reg = registry();
+  const { A, B, person, a, b } = await twoComputers(reg);
+  const aProof = await attest(reg, a, A, person, "revoke", revokeName(B.pub));
+  const bProof = await attest(reg, b, B, person, "revoke", revokeName(A.pub));
+  const results = await Promise.all([
+    reg.call("POST", "/v1/machines/revoke", { token: a, body: { key: B.pub, attestation: aProof } }),
+    reg.call("POST", "/v1/machines/revoke", { token: b, body: { key: A.pub, attestation: bProof } }),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [204, 400]);
+  assert.deepEqual(states(reg).sort(), ["active", "revoked"]);
+});
+
+test("a revocation whose signer was revoked just before its write is refused", async () => {
+  const reg = registry();
+  const { A, B, person, a } = await twoComputers(reg);
+  const proof = await attest(reg, a, A, person, "revoke", revokeName(B.pub));
+  reg.db.before(/state = 'revoked'/, (db) => db.prepare("UPDATE machines SET state = 'revoked' WHERE key = ?").run(A.pub));
+  const r = await reg.call("POST", "/v1/machines/revoke", { token: a, body: { key: B.pub, attestation: proof } });
+  assert.deepEqual(r, { status: 400, body: { error: "remove it from a computer this account already trusts" } });
+  assert.deepEqual(states(reg), ["revoked", "active"]);
+});
+
+test("an admission whose signer was revoked just before its write is refused", async () => {
+  const reg = registry();
+  const { A, B, person, a } = await twoComputers(reg);
+  const C = edKey(3);
+  const c = await githubSignIn(reg);
+  await reg.call("POST", "/v1/machines", { token: c.session, body: { attestation: await attest(reg, c.session, C, person, "register") } });
+  const proof = await attest(reg, a, A, person, "admit", admitName(C.pub, null));
+  reg.db.before(/state = 'active'/, (db) => db.prepare("UPDATE machines SET state = 'revoked' WHERE key = ?").run(A.pub));
+  const r = await reg.call("POST", "/v1/machines/admit", { token: a, body: { key: C.pub, attestation: proof } });
+  assert.deepEqual(r, { status: 400, body: { error: "admit it from a computer this account already trusts" } });
+  assert.deepEqual(states(reg), ["revoked", "active", "pending"]);
+  void B;
+});
+
+test("a first computer cannot admit itself once another became active just before its write", async () => {
+  const reg = registry();
+  const X = edKey(1);
+  const Y = edKey(2);
+  const s = await githubSignIn(reg);
+  const person = s.person.id;
+  await reg.call("POST", "/v1/machines", { token: s.session, body: { attestation: await attest(reg, s.session, X, person, "register") } });
+  await reg.call("POST", "/v1/machines", { token: s.session, body: { attestation: await attest(reg, s.session, Y, person, "register") } });
+  const proof = await attest(reg, s.session, X, person, "admit", admitName(X.pub, null));
+  reg.db.before(/state = 'active'/, (db) => db.prepare("UPDATE machines SET state = 'active' WHERE key = ?").run(Y.pub));
+  const r = await reg.call("POST", "/v1/machines/admit", { token: s.session, body: { key: X.pub, attestation: proof } });
+  assert.deepEqual(r, { status: 400, body: { error: "admit it from a computer this account already trusts" } });
+  assert.deepEqual(states(reg), ["pending", "active"]);
+});
+
+test("registering cannot turn a computer admitted or revoked meanwhile back to pending", async () => {
+  for (const meanwhile of ["active", "revoked"]) {
+    const reg = registry();
+    const X = edKey(1);
+    const s = await githubSignIn(reg);
+    const person = s.person.id;
+    await reg.call("POST", "/v1/machines", { token: s.session, body: { attestation: await attest(reg, s.session, X, person, "register") } });
+    const again = await attest(reg, s.session, X, person, "register");
+    reg.db.before(/INSERT INTO machines/, (db) => db.prepare("UPDATE machines SET state = ? WHERE key = ?").run(meanwhile, X.pub));
+    const r = await reg.call("POST", "/v1/machines", { token: s.session, body: { attestation: again } });
+    assert.deepEqual(r, { status: 400, body: { error: "that computer is already registered" } }, meanwhile);
+    assert.deepEqual(states(reg), [meanwhile]);
+  }
+});
+
+// ---- review regressions: Google links by its immutable subject, and by email only where Google owns the address ----
+
+function googleClaims(reg, over = {}) {
+  return {
+    iss: "https://accounts.google.com",
+    aud: GOOGLE_ID,
+    sub: "1000001",
+    exp: Math.floor(reg.clock / 1000) + 600,
+    email: "rae@example.com",
+    email_verified: true,
+    ...over,
+  };
+}
+
+test("a verified Google email on a domain Google does not own never joins the account with that email", async () => {
+  const reg = registry();
+  const token = scriptGoogle(reg);
+  const owner = await githubSignIn(reg, "rae@example.com");
+  const r = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg)) } });
+  assert.equal(r.status, 200);
+  assert.notEqual(r.body.person.id, owner.person.id);
+  assert.equal(r.body.person.email, "google:1000001");
+  const again = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg)) } });
+  assert.equal(again.body.person.id, r.body.person.id, "the same Google account finds its own person again");
+});
+
+test("Gmail and a Workspace domain Google vouches for (hd) link by email, then by subject even after the email changes", async () => {
+  const reg = registry();
+  const token = scriptGoogle(reg);
+  const gmail = await githubSignIn(reg, "rae@gmail.com");
+  const g = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { email: "Rae@Gmail.com" })) } });
+  assert.equal(g.body.person.id, gmail.person.id);
+  const renamed = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { email: "rae.new@gmail.com" })) } });
+  assert.equal(renamed.body.person.id, gmail.person.id, "the subject decides once linked");
+  const work = await githubSignIn(reg, "ana@corp.example");
+  const w = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { sub: "2", email: "ana@corp.example", hd: "corp.example" })) } });
+  assert.equal(w.body.person.id, work.person.id);
+  const wrongHd = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { sub: "3", email: "bo@corp.example", hd: "other.example" })) } });
+  assert.equal(wrongHd.body.person.email, "google:3");
+});
+
+test("a second Google account cannot take over an address already linked to another", async () => {
+  const reg = registry();
+  const token = scriptGoogle(reg);
+  const first = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { email: "rae@gmail.com" })) } });
+  assert.equal(first.status, 200);
+  const other = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { sub: "9", email: "rae@gmail.com" })) } });
+  assert.deepEqual(other, { status: 400, body: { error: "this account already signs in with another Google account" } });
+  const noSub = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { sub: undefined })) } });
+  assert.deepEqual(noSub.body, { error: "the sign-in is not a Google token" });
+});
+
+// ---- review regressions: Google's key cache ----
+
+test("concurrent sign-ins on a cold key cache share one download and all succeed", async () => {
+  const reg = registry();
+  const token = scriptGoogle(reg);
+  const results = await Promise.all(
+    [1, 2, 3].map((n) => reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { sub: String(n), email: `u${n}@gmail.com` })) } })),
+  );
+  assert.deepEqual(results.map((r) => r.status), [200, 200, 200]);
+  assert.equal(reg.net.calls.filter((c) => c.url.includes("googleapis")).length, 1);
+});
+
+test("Google's keys are kept only as long as Cache-Control allows, at most an hour", async () => {
+  const reg = registry();
+  const token = scriptGoogle(reg, { maxAge: 120 });
+  const ok = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { email: "a@gmail.com" })) } });
+  assert.equal(ok.status, 200);
+  reg.net.routes["https://www.googleapis.com/oauth2/v3/certs"] = [200, { keys: [] }];
+  reg.clock += 119_000;
+  assert.equal((await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { email: "a@gmail.com" })) } })).status, 200, "still fresh");
+  reg.clock += 2_000;
+  assert.deepEqual((await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { email: "a@gmail.com" })) } })).body, {
+    error: "Google did not sign this token",
+  }, "a retired key stops counting once its time is up");
+  const long = registry();
+  const t2 = scriptGoogle(long, { maxAge: 86_400 });
+  await long.call("POST", "/v1/signin/google", { body: { credential: t2(googleClaims(long, { email: "a@gmail.com" })) } });
+  long.clock += 3600_000 + 1;
+  await long.call("POST", "/v1/signin/google", { body: { credential: t2(googleClaims(long, { email: "a@gmail.com" })) } });
+  assert.equal(long.net.calls.filter((c) => c.url.includes("googleapis")).length, 2, "a day's max-age is clamped to an hour");
+});
+
+// ---- review regressions: nonces ----
+
+test("nonce cleanup searches an index on expires_at", () => {
+  const reg = registry();
+  const db = reg.db;
+  for (const s of SCHEMA) db.db.exec(s);
+  const plan = db.rows("EXPLAIN QUERY PLAN DELETE FROM nonces WHERE expires_at < ?", 1).map((r) => r.detail).join("\n");
+  assert.match(plan, /USING (COVERING )?INDEX nonces_expires/);
+});
+
+test("nonces without a session are limited per client; with a session they are not", async () => {
+  const reg = registry();
+  const s = await githubSignIn(reg);
+  for (let i = 0; i < 20; i++) assert.equal((await reg.call("POST", "/v1/nonce", { body: { email: "x@example.com", purpose: "signin" } })).status, 200);
+  assert.deepEqual(await reg.call("POST", "/v1/nonce", { body: { email: "x@example.com", purpose: "signin" } }), {
+    status: 429,
+    body: { error: "too many sign-in requests from here; wait a minute and try again" },
+  });
+  assert.equal((await reg.call("POST", "/v1/nonce", { token: s.session, body: { purpose: "register" } })).status, 200);
+  reg.clock += 60_000;
+  assert.equal((await reg.call("POST", "/v1/nonce", { body: { email: "x@example.com", purpose: "signin" } })).status, 200);
 });

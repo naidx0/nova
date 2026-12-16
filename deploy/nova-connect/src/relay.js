@@ -28,8 +28,14 @@ export const LIMITS = {
   idleTimeoutMs: 120_000,
   mailboxPerKey: 64,
   mailboxPerRoom: 2048,
+  // Bytes as well as envelopes, which seq-relay keeps in process memory: here a payout must fit in an isolate's
+  // 128 MB, and the boxes in the object's storage.
+  mailboxBytesPerKey: 8 * 1024 * 1024,
+  mailboxBytesPerRoom: 64 * 1024 * 1024,
   mailTtlMs: 7 * 24 * 3600 * 1000,
 };
+// Envelopes read from the mailbox at once while paying out.
+const PAYOUT_PAGE = 16;
 
 export function validRoom(room) {
   return typeof room === "string" && room.length >= 32 && room.length <= 64 && room.length % 2 === 0 && /^[0-9a-f]*$/.test(room);
@@ -45,8 +51,12 @@ export async function verifyHello(room, key, sig, nonce) {
 const frame = (m) => JSON.stringify(m);
 
 function utf8Length(s) {
-  // Cheap bound first: no string under a third of the cap can be over it.
-  return s.length * 3 <= MAX_FRAME ? s.length : new TextEncoder().encode(s).length;
+  let n = s.length;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0x80) n += c < 0x800 || (c >= 0xd800 && c <= 0xdfff) ? 1 : 2;
+  }
+  return n;
 }
 
 export class RelayRoom {
@@ -56,9 +66,10 @@ export class RelayRoom {
     this.now = () => Date.now();
     this.sql = ctx.storage.sql;
     this.sql.exec(
-      "CREATE TABLE IF NOT EXISTS mail (id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, key TEXT NOT NULL, sender TEXT NOT NULL, data TEXT NOT NULL, at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS mail (id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, key TEXT NOT NULL, sender TEXT NOT NULL, data TEXT NOT NULL, bytes INTEGER NOT NULL, at INTEGER NOT NULL)",
     );
     this.sql.exec("CREATE INDEX IF NOT EXISTS mail_box ON mail (room, key, id)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS mail_at ON mail (at)");
     // room -> key -> socket, rebuilt from the sockets' attachments each time the object wakes.
     this.rooms = new Map();
     // Token buckets live in memory: a woken object starts every socket at a full burst.
@@ -124,6 +135,8 @@ export class RelayRoom {
   }
 
   async hello(ws, a, msg) {
+    // The deadline holds on arrival too: the alarm only sweeps sockets that stay silent.
+    if (this.now() - a.since > LIMITS.helloTimeoutMs) return this.refuse(ws, "hello");
     let m = null;
     try {
       m = typeof msg === "string" ? JSON.parse(msg) : null;
@@ -145,17 +158,20 @@ export class RelayRoom {
     ws.serializeAttachment({ ...a, room: m.room, key: m.key, last: this.now() });
     if (old && old !== ws) close(old, 1000, "replaced");
     send(ws, frame({ t: "ready", peers }));
-    // The mailbox pays out first, in the order it was filled.
-    for (const r of this.takeMail(m.room, m.key)) send(ws, frame({ t: "recv", from: r.sender, data: r.data }));
+    // The mailbox pays out first, in the order it was filled, a page at a time.
+    this.payOut(ws, m.room, m.key);
   }
 
-  takeMail(room, key) {
+  payOut(ws, room, key) {
     const cutoff = this.now() - LIMITS.mailTtlMs;
-    const rows = this.sql
-      .exec("SELECT sender, data, at FROM mail WHERE room = ? AND key = ? ORDER BY id", room, key)
-      .toArray();
-    this.sql.exec("DELETE FROM mail WHERE room = ? AND key = ?", room, key);
-    return rows.filter((r) => r.at >= cutoff);
+    for (;;) {
+      const page = this.sql
+        .exec("SELECT id, sender, data, at FROM mail WHERE room = ? AND key = ? ORDER BY id LIMIT ?", room, key, PAYOUT_PAGE)
+        .toArray();
+      if (page.length === 0) return;
+      for (const r of page) if (r.at >= cutoff) send(ws, frame({ t: "recv", from: r.sender, data: r.data }));
+      this.sql.exec("DELETE FROM mail WHERE room = ? AND key = ? AND id <= ?", room, key, page.at(-1).id);
+    }
   }
 
   forward(room, from, to, data) {
@@ -171,14 +187,30 @@ export class RelayRoom {
     // Offline: the blind mailbox holds the sealed envelope until the key's next join.
     const at = this.now();
     this.sql.exec("DELETE FROM mail WHERE room = ? AND at < ?", room, at - LIMITS.mailTtlMs);
-    const inRoom = this.sql.exec("SELECT COUNT(*) AS n FROM mail WHERE room = ?", room).one().n;
-    const forKey = this.sql.exec("SELECT COUNT(*) AS n FROM mail WHERE room = ? AND key = ?", room, to).one().n;
-    if (inRoom >= LIMITS.mailboxPerRoom || forKey >= LIMITS.mailboxPerKey) {
+    const bytes = utf8Length(data);
+    const held = (where, ...args) =>
+      this.sql.exec(`SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS b FROM mail WHERE ${where}`, ...args).one();
+    const inRoom = held("room = ?", room);
+    const forKey = held("room = ? AND key = ?", room, to);
+    if (
+      inRoom.n >= LIMITS.mailboxPerRoom ||
+      forKey.n >= LIMITS.mailboxPerKey ||
+      inRoom.b + bytes > LIMITS.mailboxBytesPerRoom ||
+      forKey.b + bytes > LIMITS.mailboxBytesPerKey
+    ) {
       const sender = members.get(from);
       if (sender) send(sender, frame({ t: "error", code: "mailbox_full" }));
       return;
     }
-    this.sql.exec("INSERT INTO mail (room, key, sender, data, at) VALUES (?, ?, ?, ?, ?)", room, to, from, data, at);
+    this.sql.exec(
+      "INSERT INTO mail (room, key, sender, data, bytes, at) VALUES (?, ?, ?, ?, ?, ?)",
+      room,
+      to,
+      from,
+      data,
+      bytes,
+      at,
+    );
   }
 
   // The frame budget: framesPerSec a second with a burst of twice that.

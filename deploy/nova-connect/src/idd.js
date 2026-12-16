@@ -4,6 +4,11 @@
 // keeps persons, hashed session tokens, hashed nonces and public machine keys; no private key, message or provider
 // credential. Sign-in is GitHub's device flow (GITHUB_CLIENT_ID) or a Google ID token (GOOGLE_CLIENT_ID). Emailed
 // codes need a mailer a Worker does not have, so those two calls say so.
+//
+// Two deliberate differences from the Rust server. D1 runs requests side by side where seq-idd takes turns on one
+// sqlite connection, so every check of a signer's authority is repeated inside the write it allows. And a Google
+// sign-in joins a person by Google's immutable subject, and by email only where Google owns the address (Gmail, or a
+// Workspace domain named in `hd`): elsewhere a verified address can change hands.
 import { keyFromHex, randomHex, sha256Hex, unhex, verify } from "./ed25519.js";
 import { SCHEMA } from "./schema.js";
 
@@ -18,6 +23,11 @@ const PROVIDER_CALLS = 20;
 const PROVIDER_WINDOW_MS = 60 * 1000;
 const GOOGLE_JWKS = "https://www.googleapis.com/oauth2/v3/certs";
 const GOOGLE_REFETCH_MS = 60 * 1000;
+// How long Google's keys are kept: its Cache-Control max-age, between these bounds; the default when it sends none.
+const GOOGLE_KEYS_MIN_MS = 60 * 1000;
+const GOOGLE_KEYS_MAX_MS = 3600 * 1000;
+const GOOGLE_KEYS_DEFAULT_MS = 300 * 1000;
+const GOOGLE_DOMAINS = ["gmail.com", "googlemail.com"];
 const PURPOSES = ["signin", "signin/google", "register", "bind", "admit", "relay", "revoke"];
 
 class Refusal extends Error {
@@ -179,14 +189,51 @@ class Registry {
     return { key: a.key, person_id: personId, name, state: "pending", attested_at: a.at, added_at: at };
   }
 
-  // A provider proved `email`: find or make the person and open a session, bound to the machine when `a` is
-  // an attestation from one already active.
+  // A provider proved `email`: find or make its person and open a session.
   async signedIn(email, a, purpose) {
     email = cleanEmail(email);
     if (!validEmail(email)) throw no("the sign-in did not prove an email");
-    await this.q("INSERT INTO persons (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING",
-      `p-${randomHex(32).slice(0, 16)}`, email, this.now()).run();
-    const person = await this.q("SELECT id, email, created_at FROM persons WHERE email = ?", email).first();
+    return this.openSession(await this.personFor(email), a, purpose);
+  }
+
+  async personFor(email) {
+    await this.q(
+      "INSERT INTO persons (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING",
+      `p-${randomHex(32).slice(0, 16)}`,
+      email,
+      this.now(),
+    ).run();
+    return this.q("SELECT id, email, created_at FROM persons WHERE email = ?", email).first();
+  }
+
+  // Google proved `c.sub` (and an email). A subject already linked keeps its person. Otherwise the email joins its
+  // person only where Google owns the address, and only if that person has no other Google account linked; any other
+  // address gets a person of its own, named for the subject, so a recycled address never opens someone else's account.
+  async googleSignedIn(c, a) {
+    const linked = () =>
+      this.q("SELECT person_id FROM identities WHERE provider = 'google' AND subject = ?", c.sub).first();
+    let row = await linked();
+    if (!row) {
+      const email = cleanEmail(c.email);
+      const domain = email.slice(email.lastIndexOf("@") + 1);
+      const owned =
+        validEmail(email) && (GOOGLE_DOMAINS.includes(domain) || (isStr(c.hd) && c.hd.toLowerCase() === domain));
+      const person = await this.personFor(owned ? email : `google:${c.sub}`);
+      await this.q(
+        `INSERT INTO identities (provider, subject, person_id) SELECT 'google', ?1, ?2
+         WHERE NOT EXISTS (SELECT 1 FROM identities WHERE provider = 'google' AND person_id = ?2)
+         ON CONFLICT (provider, subject) DO NOTHING`,
+        c.sub,
+        person.id,
+      ).run();
+      row = await linked();
+      if (!row) throw no("this account already signs in with another Google account");
+    }
+    return this.openSession(await this.person(row.person_id), a, "signin/google");
+  }
+
+  // A session for `person`, bound to the machine when `a` is an attestation from one already active.
+  async openSession(person, a, purpose) {
     let machine = null;
     if (a) {
       const m = await this.checked(person.id, a, purpose, this.now());
@@ -227,10 +274,11 @@ class Registry {
       if (stored.state !== "pending") throw no("that computer is already registered");
       m.added_at = stored.added_at;
     }
-    await this.q(
+    const written = await this.q(
       `INSERT INTO machines (person_id, key, name, state, attested_at, added_at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (person_id, key) DO UPDATE SET name = excluded.name, state = excluded.state,
-         attested_at = excluded.attested_at, added_at = excluded.added_at`,
+         attested_at = excluded.attested_at, added_at = excluded.added_at
+       WHERE machines.state = 'pending'`,
       m.person_id,
       m.key,
       m.name,
@@ -238,6 +286,8 @@ class Registry {
       m.attested_at,
       m.added_at,
     ).run();
+    // Admitted or revoked since the read above: the write left it alone.
+    if (written.meta.changes !== 1) throw no("that computer is already registered");
     return machineJson({ ...m, circle: null, relay_hint: 0 });
   }
 
@@ -251,28 +301,50 @@ class Registry {
     }
     const signer = (await this.checked(person.id, proof, "admit", this.now())).key;
     const at = this.now();
-    let trusted;
-    if (s.machine === signer) {
-      trusted = (await this.machine(person.id, signer))?.state === "active";
-    } else {
+    const bySigner = s.machine === signer;
+    const trusted = async () => {
+      if (bySigner) return (await this.machine(person.id, signer))?.state === "active";
       const machines = await this.machines(person.id);
       const first = machines.find((m) => at - m.attested_at <= FIRST_CLAIM_MS);
-      trusted =
+      return (
         s.machine === null &&
         signer === keyHex &&
         circle === null &&
         first?.key === keyHex &&
-        machines.every((m) => m.state === "pending");
-    }
-    if (!trusted) throw no("admit it from a computer this account already trusts");
+        machines.every((m) => m.state === "pending")
+      );
+    };
+    const untrusted = "admit it from a computer this account already trusts";
+    if (!(await trusted())) throw no(untrusted);
     const m = await this.machine(person.id, keyHex);
     if (!m) throw no("that computer has not registered");
     if (m.state !== "pending") throw no("that computer is not waiting");
-    const writes = [this.q("UPDATE machines SET state = 'active' WHERE person_id = ? AND key = ?", person.id, keyHex)];
-    if (circle !== null) {
-      writes.unshift(this.q("UPDATE machines SET circle = ? WHERE person_id = ? AND key = ?", circle, person.id, keyHex));
+    // The reads above choose the message; this write decides. It repeats the trust rule in SQL, so a signer revoked
+    // or another computer admitted meanwhile cannot slip between the check and the change.
+    const written = await (bySigner
+      ? this.q(
+          `UPDATE machines SET state = 'active', circle = COALESCE(?1, circle)
+           WHERE person_id = ?2 AND key = ?3 AND state = 'pending'
+             AND EXISTS (SELECT 1 FROM machines WHERE person_id = ?2 AND key = ?4 AND state = 'active')`,
+          circle,
+          person.id,
+          keyHex,
+          signer,
+        )
+      : this.q(
+          `UPDATE machines SET state = 'active'
+           WHERE person_id = ?1 AND key = ?2 AND state = 'pending'
+             AND NOT EXISTS (SELECT 1 FROM machines WHERE person_id = ?1 AND state != 'pending')
+             AND key = (SELECT key FROM machines WHERE person_id = ?1 AND ?3 - attested_at <= ?4 ORDER BY rowid LIMIT 1)`,
+          person.id,
+          keyHex,
+          at,
+          FIRST_CLAIM_MS,
+        )
+    ).run();
+    if (written.meta.changes !== 1) {
+      throw no((await trusted()) ? "that computer is not waiting" : untrusted);
     }
-    await this.db.batch(writes);
     return machineJson({ ...m, state: "active", circle: circle ?? m.circle });
   }
 
@@ -317,18 +389,26 @@ class Registry {
     if (signer !== bound || (await this.machine(person.id, bound))?.state !== "active") throw no(trusts);
     if (!keyFromHex(keyHex)) throw no("the machine key is not a key");
     if (keyHex === bound) throw no("a computer cannot remove itself");
-    const [, revoked] = await this.db.batch([
+    const [revoked] = await this.db.batch([
       this.q(
-        `DELETE FROM sessions WHERE person_id = ? AND machine = ? AND EXISTS
-           (SELECT 1 FROM machines WHERE person_id = ? AND key = ? AND state = 'active')`,
+        `UPDATE machines SET state = 'revoked' WHERE person_id = ?1 AND key = ?2 AND state = 'active'
+           AND EXISTS (SELECT 1 FROM machines WHERE person_id = ?1 AND key = ?3 AND state = 'active')`,
         person.id,
         keyHex,
+        bound,
+      ),
+      this.q(
+        `DELETE FROM sessions WHERE person_id = ?1 AND machine = ?2
+           AND EXISTS (SELECT 1 FROM machines WHERE person_id = ?1 AND key = ?2 AND state = 'revoked')`,
         person.id,
         keyHex,
       ),
-      this.q("UPDATE machines SET state = 'revoked' WHERE person_id = ? AND key = ? AND state = 'active'", person.id, keyHex),
     ]);
-    if (revoked.meta.changes !== 1) throw no("that computer is not active");
+    if (revoked.meta.changes !== 1) {
+      // Two computers removing each other at once: the second finds its own signer gone and changes nothing.
+      if ((await this.machine(person.id, bound))?.state !== "active") throw no(trusts);
+      throw no("that computer is not active");
+    }
   }
 
   async signOutEverywhere(token) {
@@ -452,36 +532,52 @@ function jwtPart(s) {
   throw no("the sign-in is not a Google token");
 }
 
+// Google's key set, kept per isolate. Concurrent sign-ins share one download; keys count only while Cache-Control
+// allows; a kid the set does not know triggers one refetch, at most once a minute.
 async function googleKey(io, kid) {
-  const cache = (io.googleCache ??= { keys: new Map(), fetchedAt: 0 });
-  if (!cache.keys.has(kid) && io.now() - cache.fetchedAt > GOOGLE_REFETCH_MS) {
-    cache.fetchedAt = io.now();
-    let text;
-    try {
-      const r = await io.fetch(GOOGLE_JWKS, { signal: AbortSignal.timeout(10_000) });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      text = await r.text();
-    } catch (e) {
-      throw no(`Google's keys did not download: ${e.message}`);
-    }
-    let jwks;
-    try {
-      jwks = JSON.parse(text);
-    } catch {}
-    if (!Array.isArray(jwks?.keys) || !jwks.keys.every((k) => isStr(k?.kty) && isStr(k.n) && isStr(k.e) && opt(isStr)(k.kid))) {
-      throw no("Google's keys were not the expected JSON");
-    }
-    cache.keys = new Map(
-      jwks.keys.filter((k) => k.kty === "RSA" && isStr(k.kid) && b64url(k.n) && b64url(k.e)).map((k) => [k.kid, k]),
-    );
+  const cache = (io.googleCache ??= { keys: new Map(), fetchedAt: -Infinity, expiresAt: 0, loading: null });
+  const now = io.now();
+  if (now >= cache.expiresAt || (!cache.keys.has(kid) && now - cache.fetchedAt > GOOGLE_REFETCH_MS)) {
+    cache.loading ??= loadGoogleKeys(io, cache).finally(() => (cache.loading = null));
   }
+  if (cache.loading) await cache.loading;
   const k = cache.keys.get(kid);
   if (!k) throw no("Google did not sign this token");
   return k;
 }
 
-// The email a Google ID token proves for this client id (crates/seq-idd/src/claims.rs).
-async function googleEmail(io, clientId, credential) {
+async function loadGoogleKeys(io, cache) {
+  const at = io.now();
+  cache.fetchedAt = at;
+  // Until a download succeeds, no old key counts.
+  cache.keys = new Map();
+  cache.expiresAt = at + GOOGLE_KEYS_MIN_MS;
+  let text;
+  let maxAge;
+  try {
+    const r = await io.fetch(GOOGLE_JWKS, { signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    text = await r.text();
+    maxAge = /(?:^|,)\s*max-age=(\d+)/i.exec(r.headers.get("cache-control") ?? "")?.[1];
+  } catch (e) {
+    throw no(`Google's keys did not download: ${e.message}`);
+  }
+  let jwks;
+  try {
+    jwks = JSON.parse(text);
+  } catch {}
+  if (!Array.isArray(jwks?.keys) || !jwks.keys.every((k) => isStr(k?.kty) && isStr(k.n) && isStr(k.e) && opt(isStr)(k.kid))) {
+    throw no("Google's keys were not the expected JSON");
+  }
+  cache.keys = new Map(
+    jwks.keys.filter((k) => k.kty === "RSA" && isStr(k.kid) && b64url(k.n) && b64url(k.e)).map((k) => [k.kid, k]),
+  );
+  const keep = maxAge === undefined ? GOOGLE_KEYS_DEFAULT_MS : Number(maxAge) * 1000;
+  cache.expiresAt = at + Math.min(GOOGLE_KEYS_MAX_MS, Math.max(GOOGLE_KEYS_MIN_MS, keep));
+}
+
+// What a Google ID token proves for this client id (crates/seq-idd/src/claims.rs): its subject, email and hd.
+async function googleClaims(io, clientId, credential) {
   const parts = credential.split(".");
   if (parts.length !== 3) throw no("the sign-in is not a Google token");
   const h = jwtPart(parts[0]);
@@ -506,14 +602,23 @@ async function googleEmail(io, clientId, credential) {
   }
   if (!ok) throw no("the sign-in signature does not check");
   const b = jwtPart(parts[1]);
-  if (!isStr(b.iss) || !isStr(b.aud) || !Number.isSafeInteger(b.exp) || !isStr(b.email) || !opt((x) => typeof x === "boolean")(b.email_verified)) {
+  if (
+    !isStr(b.iss) ||
+    !isStr(b.aud) ||
+    !isStr(b.sub) ||
+    !b.sub ||
+    !Number.isSafeInteger(b.exp) ||
+    !isStr(b.email) ||
+    !opt((x) => typeof x === "boolean")(b.email_verified) ||
+    !opt(isStr)(b.hd)
+  ) {
     throw no("the sign-in is not a Google token");
   }
   if (b.iss !== "accounts.google.com" && b.iss !== "https://accounts.google.com") throw no("the sign-in did not come from Google");
   if (b.aud !== clientId) throw no("the sign-in was not meant for this service");
   if (b.exp * 1000 <= io.now()) throw no("the sign-in has expired; sign in with Google again");
   if (!b.email || b.email_verified !== true) throw no("the sign-in did not prove an email");
-  return b.email;
+  return { sub: b.sub, email: b.email, hd: b.hd ?? null };
 }
 
 // ---- the HTTP surface ----
@@ -587,7 +692,7 @@ async function route(call, raw, auth, client, reg, env, io) {
       if (!googleId) throw notSetUp("Google");
       const b = body(raw, { credential: isStr, attestation: opt(isAtt) });
       await reg.turn(client);
-      return reg.signedIn(await googleEmail(io, googleId, b.credential), att(b.attestation), "signin/google");
+      return reg.googleSignedIn(await googleClaims(io, googleId, b.credential), att(b.attestation));
     }
     case "GET /v1/signin/google/client": {
       if (!googleId) throw notSetUp("Google");
@@ -607,6 +712,8 @@ async function route(call, raw, auth, client, reg, env, io) {
         if (!open) throw no("sign in first", 401);
         owner = open.person.id;
       } else if (b.email != null) {
+        // Anyone may ask for these, so each client gets PROVIDER_CALLS a window, like a provider sign-in.
+        await reg.turn(`nonce:${client}`);
         const email = cleanEmail(b.email);
         const p = await reg.db.prepare("SELECT id FROM persons WHERE email = ?").bind(email).first();
         owner = p ? p.id : `nobody:${email}`;

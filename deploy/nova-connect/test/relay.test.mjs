@@ -269,3 +269,48 @@ test("a request that is not a WebSocket upgrade is told so", async () => {
   const res = await r.fetch(new Request("https://relay.test/"));
   assert.equal(res.status, 426);
 });
+
+// ---- review regressions ----
+
+test("a hello that arrives after its deadline is refused at once, without waiting for the alarm", async () => {
+  const r = relay();
+  const { ws, challenge } = await connect(r);
+  r.tick(10_500);
+  await send(r, ws, { t: "hello", room: ROOM, key: A.pub, sig: A.sign(`seq-relay/v1/auth\n${ROOM}\n${challenge.nonce}`) });
+  assert.deepEqual(ws.take(), [{ t: "error", code: "hello" }]);
+  assert.ok(ws.closed);
+  assert.equal(r.rooms.size, 0);
+});
+
+test("the mailbox is capped in bytes per key and per room, not only in envelopes", async (t) => {
+  const { mailboxBytesPerKey, mailboxBytesPerRoom } = LIMITS;
+  t.after(() => Object.assign(LIMITS, { mailboxBytesPerKey, mailboxBytesPerRoom }));
+  Object.assign(LIMITS, { mailboxBytesPerKey: 1000, mailboxBytesPerRoom: 1500 });
+  const r = relay();
+  const a = await join(r, A);
+  await send(r, a.ws, { t: "send", to: B.pub, data: "x".repeat(600) });
+  await send(r, a.ws, { t: "send", to: B.pub, data: "y".repeat(600) });
+  assert.deepEqual(a.ws.take(), [{ t: "error", code: "mailbox_full" }], "over the key's bytes");
+  await send(r, a.ws, { t: "send", to: C.pub, data: "z".repeat(600) });
+  await send(r, a.ws, { t: "send", to: C.pub, data: "w".repeat(400) });
+  assert.deepEqual(a.ws.take(), [{ t: "error", code: "mailbox_full" }], "over the room's bytes");
+  const b = await join(r, B);
+  assert.deepEqual(b.ready.slice(1).map((f) => f.data.length), [600]);
+});
+
+test("the mailbox pays out in bounded pages, never reading a key's whole box at once", async () => {
+  const state = new FakeState();
+  const exec = state.storage.sql.exec;
+  let widest = 0;
+  state.storage.sql.exec = (sql, ...args) => {
+    const c = exec(sql, ...args);
+    if (/SELECT .*data/.test(sql)) widest = Math.max(widest, c.toArray().length);
+    return c;
+  };
+  const r = relay(state);
+  const a = await join(r, A);
+  for (let i = 0; i < LIMITS.mailboxPerKey; i++) await send(r, a.ws, { t: "send", to: B.pub, data: String(i) });
+  const b = await join(r, B);
+  assert.deepEqual(b.ready.slice(1).map((f) => f.data), Array.from({ length: LIMITS.mailboxPerKey }, (_, i) => String(i)));
+  assert.ok(widest > 0 && widest <= 16, `read ${widest} rows at once`);
+});
