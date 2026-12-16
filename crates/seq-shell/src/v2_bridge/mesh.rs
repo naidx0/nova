@@ -472,6 +472,78 @@ mod tests {
         assert_eq!(mac_nova_rows[0].thread_id, mac_fix.to_string());
     }
 
+    /// The sidebar filed a thread under its folder's last name, so a Mac worktree folder called `main` showed as "main"
+    /// and the PC's thread in the same repository showed as "Main" (a copy has no folder here). Both now file under
+    /// the repository's name, the same on every computer; each row keeps this computer's own folder, and a copy has
+    /// none. A folder with no remote keeps its own name.
+    #[test]
+    fn the_sidebar_files_one_repository_under_its_name_on_every_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mac_nova = repo(dir.path(), "mac-nova", "git@github.com:Owner/Nova.git");
+        let pc_nova = repo(dir.path(), "pc-nova", "https://github.com/owner/nova");
+        // A worktree of the Mac's clone in a folder named after its branch.
+        let wt_git = Path::new(&mac_nova)
+            .join(".git")
+            .join("worktrees")
+            .join("main");
+        std::fs::create_dir_all(&wt_git).unwrap();
+        std::fs::write(wt_git.join("commondir"), "../..\n").unwrap();
+        let worktree = dir.path().join("wt").join("main");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", wt_git.display()),
+        )
+        .unwrap();
+        let worktree = worktree.to_string_lossy().into_owned();
+        let notes = dir.path().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        let notes = notes.to_string_lossy().into_owned();
+
+        let mut pc = Store::memory_db().unwrap();
+        pc.set_auto_thread_backfill(true);
+        let pc_fix = pc
+            .create_thread_as("PC fix", "codex", None, "chat", Some(&pc_nova))
+            .unwrap();
+        pc.add_message(pc_fix, "user", "text", "go").unwrap();
+        let mac = Store::memory_db().unwrap();
+        let on_main = mac
+            .create_thread_as("Mac on main", "claude", None, "chat", Some(&worktree))
+            .unwrap();
+        let in_notes = mac
+            .create_thread_as("Notes", "claude", None, "chat", Some(&notes))
+            .unwrap();
+        let device = pc.mem_device().unwrap();
+        mac.mem_apply(&pc.mem_ops_since(&device, 0).unwrap())
+            .unwrap();
+        mac.key_thread_owners(|d| (d == device).then(|| "pc-key".to_string()))
+            .unwrap();
+        let api = api(mac);
+
+        let snap = api.v2_workbench_snapshot().unwrap();
+        let row = |title: &str| {
+            snap.threads
+                .iter()
+                .find(|t| t.title == title)
+                .unwrap_or_else(|| panic!("no row {title}"))
+                .clone()
+        };
+        let (mine, copy, loose) = (row("Mac on main"), row("PC fix"), row("Notes"));
+        assert_eq!(mine.id, on_main.to_string());
+        assert_eq!(
+            (mine.workspace.as_str(), copy.workspace.as_str()),
+            ("nova", "nova"),
+            "one repository, one project on both computers"
+        );
+        assert_eq!(mine.folder, worktree, "this computer's own folder");
+        assert_eq!(copy.folder, "", "a copy's folder stays on its computer");
+        assert_eq!(loose.id, in_notes.to_string());
+        assert_eq!(
+            (loose.workspace.as_str(), loose.folder.as_str()),
+            ("notes", notes.as_str())
+        );
+    }
+
     /// A copy whose computer Devices does not list is still shown, under a computer of its own that is offline; this
     /// computer is listed first even when Devices names it later, and with no device list at all.
     #[test]

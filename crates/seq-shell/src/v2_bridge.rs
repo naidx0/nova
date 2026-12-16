@@ -6,6 +6,7 @@
 //! handles or mock records are ever hardcoded.
 use crate::peers::devices::DeviceRow;
 use crate::{Api, Events, R};
+use sequence_core::memlayers::project_repo;
 use sequence_core::rooms::RoomSummaryRow;
 use sequence_core::store::{Store, Thread, ThreadStatus};
 use sequence_core::sync::Mutex;
@@ -46,7 +47,12 @@ pub enum V2ThreadStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct V2ThreadRow {
     pub id: String,
+    /// The project it is filed under: its repository's name when its folder is in a git repository (here, or on the
+    /// computer that owns it), the same on every computer; else the folder's name, its workspace, or Main.
     pub workspace: String,
+    /// Its folder on this computer; empty for none and for a copy of another computer's thread.
+    #[serde(default)]
+    pub folder: String,
     pub title: String,
     pub status: V2ThreadStatus,
     pub elapsed_secs: u64,
@@ -371,7 +377,22 @@ fn path_basename(raw: &str) -> String {
         .to_string()
 }
 
-fn workspace_for_thread(thread: &Thread, workspaces: &HashMap<i64, String>) -> String {
+/// The project a thread is filed under ([`V2ThreadRow::workspace`]). `repo` is its folder's repository
+/// ([`sequence_core::memlayers::project_repo`]): this computer's folder's, or for a copy of another computer's thread the
+/// one that computer logged. A git repository is named by its last path part, so a worktree folder named `main` and
+/// every computer's clone file under one name.
+fn workspace_for_thread(
+    thread: &Thread,
+    repo: Option<&str>,
+    workspaces: &HashMap<i64, String>,
+) -> String {
+    if let Some(name) = repo
+        .and_then(|r| r.strip_prefix("git:"))
+        .and_then(|r| r.rsplit('/').next())
+        .filter(|n| !n.is_empty())
+    {
+        return name.to_string();
+    }
     if let Some(project) = thread.project.as_deref().filter(|p| !p.trim().is_empty()) {
         return path_basename(project);
     }
@@ -1047,7 +1068,7 @@ impl Api {
             .filter(|t| t.parent_id.is_some())
             .map(|t| t.id)
             .collect();
-        let (started, side_devices) = self
+        let (started, side_devices, owners) = self
             .reads(move |s| {
                 let started: HashMap<i64, i64> = live_ids
                     .into_iter()
@@ -1060,9 +1081,28 @@ impl Api {
                         (!name.is_empty()).then_some((id, name))
                     })
                     .collect();
-                Ok::<_, String>((started, devices))
+                Ok::<_, String>((started, devices, s.thread_owners()?))
             })
             .unwrap_or_default();
+        // Each folder here by its repository, read on the blocking pool (each looks for its `.git`).
+        let mut folders: Vec<String> = snap
+            .threads
+            .iter()
+            .filter(|t| !owners.contains_key(&t.id))
+            .filter_map(|t| t.project.clone())
+            .filter(|f| !f.trim().is_empty())
+            .collect();
+        folders.sort();
+        folders.dedup();
+        let repos: HashMap<String, String> = off_ui(move || {
+            folders
+                .into_iter()
+                .map(|f| {
+                    let k = sequence_core::memlayers::project_key(&f);
+                    (f, project_repo(&k).to_string())
+                })
+                .collect()
+        })?;
 
         let now = now_ms();
         let mut threads = Vec::new();
@@ -1117,9 +1157,20 @@ impl Api {
             } else {
                 t.title.clone()
             };
+            let (repo, folder) = match owners.get(&t.id) {
+                Some(o) => (o.project.as_deref().map(project_repo), None),
+                None => (
+                    t.project
+                        .as_deref()
+                        .and_then(|f| repos.get(f))
+                        .map(String::as_str),
+                    t.project.clone(),
+                ),
+            };
             threads.push(V2ThreadRow {
                 id: t.id.to_string(),
-                workspace: workspace_for_thread(t, &snap.thread_workspaces),
+                workspace: workspace_for_thread(t, repo, &snap.thread_workspaces),
+                folder: folder.unwrap_or_default(),
                 title,
                 status,
                 elapsed_secs,

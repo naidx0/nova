@@ -3,7 +3,10 @@ export type Data = Record<string, any>;
 export type Thread = {
   id: string;
   title: string;
+  /** The project it is filed under: its repository's name on every computer, else its folder's. */
   workspace: string;
+  /** Its folder on this computer; empty for a copy of another computer's thread. */
+  folder?: string;
   pinned: boolean;
   settled: boolean;
   status: string;
