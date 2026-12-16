@@ -434,7 +434,10 @@ header .chTile {
   text-overflow: ellipsis;
   color: var(--t1);
 }
+/* Number Flow pads its digits by half its mask height, rounded to whole pixels, above and below twice over: at the
+   default 0.25em a 12px figure stands 20px and lifts the row off its line. 0.2em keeps it inside the line. */
 .um-f {
+  --number-flow-mask-height: 0.2em;
   text-align: right;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
