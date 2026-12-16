@@ -322,12 +322,13 @@ export function switchNote(next: Data | undefined, from: string, to: string, com
 // Any of them moving makes an earlier confirmation stale.
 export const handKey = (thread?: string, from?: Data, to?: string, model?: string, at?: number) =>
   [thread, from?.agent, from?.model, to, model, at].join("/");
-// The providers a chosen computer offers: all of them on this computer, or when it has not said.
+// The providers a chosen computer offers: all of them on this computer, or when it has not said (`undefined`).
+// An explicitly advertised empty list (`[]`) offers none.
 export const offered = <P extends { id: string }>(list: P[], there?: { id: string }[]) =>
-  there?.length ? list.filter((p) => there.some((o) => o.id === p.id)) : list;
+  there ? list.filter((p) => there.some((o) => o.id === p.id)) : list;
 // Why New thread cannot send to the chosen computer: it does not run the picked agent, or none set up here.
 export function offerNote(list: { id: string }[], current = "", there?: { id: string }[], name = "That computer") {
-  if (!there?.length || there.some((o) => o.id === current)) return;
+  if (!there || there.some((o) => o.id === current)) return;
   return offered(list, there).length
     ? name + " does not run " + label(current) + ". Pick another model."
     : name + " runs none of the agents set up here. Choose another computer.";
@@ -1249,9 +1250,10 @@ function App() {
   const defaults =
     (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
-  // Where the person is, for a send that awaits: it stops if they moved on meanwhile.
-  const place = useRef("");
-  place.current = page + "/" + thread;
+  // Where the person is, for a send that awaits: a monotonic visit stops A -> B -> A from reusing a stale preview.
+  const place = useRef({ key: "", visit: 0 });
+  const here = page + "/" + thread;
+  if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
   const provider =
     providers.find((p) => p.id === defaults?.provider) ||
     providers.find((p) => p.id === "claude") ||
@@ -1278,7 +1280,9 @@ function App() {
     const stats = legacy.find((r) => r.key === m.key || (m.this && r.this));
     return {
       running: [], queued: 0, ...stats, ...m, connection: m,
-      providers: m.providers.length ? m.providers.map((id) => ({ id })) : stats?.providers || [],
+      providers: Array.isArray(m.providers)
+        ? m.providers.map((id) => ({ id }))
+        : stats?.providers,
     };
   }) : legacy;
   const targets = link.status?.bound ? destinations(link.rows) : [];
@@ -1760,7 +1764,7 @@ function App() {
     input.current?.focus();
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
-  const chosen = lands === "thread" ? undefined : machines.find((m) => m.key === machine);
+  const chosen = lands === "thread" ? undefined : machines.find((m) => !m.this && m.key === machine);
   const unoffered = offerNote(providers, provider?.id, chosen?.providers, chosen?.name);
   const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   async function send() {
@@ -1785,11 +1789,11 @@ function App() {
       }
       if (lands === "thread" && coding && seat?.agent && seat.agent !== provider.id && handing?.key !== hand) {
         const away = location && location !== "local" ? (current as Data)?.machine_name || "Another computer" : undefined;
-        const was = place.current;
+        const was = place.current.visit;
         const next = away ? undefined : await rpc("handoff_preview", {
           thread_id: +thread!, agent: provider.id, model: model.id, effort,
         });
-        if (was !== place.current) return;
+        if (was !== place.current.visit) return;
         const said = switchNote(next, seat.agent, provider.id, away);
         if (said) return said.block ? report(said.text) : warn({ key: hand, text: said.text });
       }

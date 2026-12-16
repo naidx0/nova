@@ -1321,8 +1321,8 @@ test("a turn waiting on its side threads keeps Stop on the composer", () => {
 test("a chosen computer offers only its own providers in the model picker", () => {
   const list = [{ id: "claude" }, { id: "codex" }, { id: "gemini" }];
   assert.deepEqual(app.offered(list, [{ id: "codex" }]).map((p) => p.id), ["codex"]);
-  // This computer, or one that has not said what it runs, offers every provider.
-  assert.equal(app.offered(list, []), list);
+  // An explicitly advertised empty list offers none; undefined (this computer or unknown) offers all.
+  assert.deepEqual(app.offered(list, []), []);
   assert.equal(app.offered(list, undefined), list);
   assert.match(source, /providers=\{offered\(visibleProviders\(/);
   assert.match(source, /const there = offered\(providers, m\.providers\);/);
@@ -1407,8 +1407,9 @@ test("a confirmed switch stands for one thread, its agent and model, the pick an
   ])
     assert.notEqual(other, key);
   assert.match(source, /const hand = handKey\(thread, seat, provider\?\.id, model\?\.id, current\?\.last_at_ms\);/);
-  // A preview that answers after the person moved on sends nothing.
-  assert.match(source, /if \(was !== place\.current\) return;/);
+  // A preview that answers after the person moved on (including A -> B -> A) sends nothing.
+  assert.match(source, /const was = place\.current\.visit;/);
+  assert.match(source, /if \(was !== place\.current\.visit\) return;/);
 });
 
 test("New thread on a computer that runs none of the picked agents says so and does not send", () => {
@@ -1417,6 +1418,8 @@ test("New thread on a computer that runs none of the picked agents says so and d
   assert.equal(app.offerNote(here, "claude", [{ id: "claude" }], "Studio"), undefined);
   assert.equal(app.offerNote(here, "claude", [{ id: "codex" }], "Studio"), "Studio does not run Claude. Pick another model.");
   assert.equal(app.offerNote(here, "claude", [{ id: "kiro" }], "Studio"),
+    "Studio runs none of the agents set up here. Choose another computer.");
+  assert.equal(app.offerNote(here, "claude", [], "Studio"),
     "Studio runs none of the agents set up here. Choose another computer.");
   assert.match(source, /&& \(!thread \|\| detail\.data\) && !unoffered;/);
 });

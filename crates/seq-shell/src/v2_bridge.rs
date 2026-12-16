@@ -1019,6 +1019,11 @@ impl Api {
             .unwrap_or_default();
         let machines_total = devices.len().max(1);
         let machines_online = devices.iter().filter(|d| d.online).count().max(1);
+        let local_key = devices
+            .iter()
+            .find(|d| d.this)
+            .map(|d| d.key.as_str())
+            .filter(|k| !k.is_empty());
         let local_name = devices
             .iter()
             .find(|d| d.this)
@@ -1119,12 +1124,20 @@ impl Api {
                 0
             };
             // The room's host, else the computer the thread is pinned to run on: either way its turns run there.
-            let host = summary.and_then(|r| r.host_device_id.as_deref());
-            let pin = pins.get(&t.id).map(String::as_str);
+            let host = summary
+                .and_then(|r| r.host_device_id.as_deref())
+                .filter(|k| !k.is_empty());
+            let pin = pins
+                .get(&t.id)
+                .map(String::as_str)
+                .filter(|k| !k.is_empty());
+            let target = host.or(pin);
             let (machine_name, machine_transport) =
-                match host.or(pin).and_then(|k| device_by_key.get(k).copied()) {
+                match target.and_then(|k| device_by_key.get(k).copied()) {
                     Some(dev) => (dev.name.clone(), device_transport(dev)),
-                    None if pin.is_some() => ("Another computer".to_string(), "relay".to_string()),
+                    None if target.is_some() && target != local_key => {
+                        ("Another computer".to_string(), "relay".to_string())
+                    }
                     None => (local_name.clone(), "local".to_string()),
                 };
             let branch = t
@@ -2116,6 +2129,39 @@ mod tests {
         };
         assert_ne!(row(pinned).machine_transport, "local");
         assert_eq!(row(pinned).machine_name, "Another computer");
+        assert_eq!(row(here).machine_transport, "local");
+    }
+
+    #[test]
+    fn a_thread_hosted_by_an_unlisted_remote_device_is_remote_in_its_row() {
+        let api = test_api();
+        let (hosted, here) = {
+            let s = api.store.lock().unwrap();
+            let hosted = s
+                .create_thread_as("Remote host", "codex", None, "chat", Some("/work/nova"))
+                .unwrap();
+            let here = s
+                .create_thread_as("Here", "codex", None, "chat", Some("/work/nova"))
+                .unwrap();
+            s.resolve_or_create_room(
+                hosted,
+                None,
+                sequence_core::ids::RoomKind::CodeThread,
+                Some("unlisted-remote-host"),
+                None,
+            )
+            .unwrap();
+            (hosted, here)
+        };
+        let snap = api.v2_workbench_snapshot().unwrap();
+        let row = |id: i64| {
+            snap.threads
+                .iter()
+                .find(|t| t.id == id.to_string())
+                .unwrap()
+        };
+        assert_ne!(row(hosted).machine_transport, "local");
+        assert_eq!(row(hosted).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");
     }
 
