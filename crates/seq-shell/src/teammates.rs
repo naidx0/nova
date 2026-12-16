@@ -41,17 +41,18 @@ pub fn brief_with_memory(
     project: Option<&str>,
     peer: bool,
 ) -> String {
-    with_memory(s, t, roster, project, peer, false)
+    with_memory(s, t, roster, project, peer, None)
 }
 
-/// [`brief_with_memory`] for a run on this computer that is (`dm`) or is not the Pilot's direct message.
+/// [`brief_with_memory`] naming the computer the run is on and what of it the run reaches (`host`, from
+/// `live::host_of`); a delegated child's brief names none, its reach being its own.
 fn with_memory(
     s: &Store,
     t: &Teammate,
     roster: &[Teammate],
     project: Option<&str>,
     peer: bool,
-    dm: bool,
+    host: Option<sequence_core::pilot_prompt::PromptHost>,
 ) -> String {
     let given = match peer {
         true => vec![],
@@ -59,27 +60,7 @@ fn with_memory(
             .mate_recall_in(&t.id, project, mm::PROMPT_TOKENS)
             .unwrap_or_default(),
     };
-    assemble(
-        Some(s),
-        t,
-        roster,
-        project,
-        &given,
-        peer,
-        Some(this_computer(dm)),
-    )
-}
-
-/// The computer a Pilot's run here is on, for section 4: its name and system, and whether a browser and the screen are
-/// within the tools' reach (`computer` drives a screen on macOS and Windows only).
-fn this_computer(dm: bool) -> sequence_core::pilot_prompt::PromptHost {
-    sequence_core::pilot_prompt::PromptHost {
-        machine: crate::peers::devices::default_device_name(),
-        os: std::env::consts::OS.to_string(),
-        browser: crate::browser::chrome::ChromeDriver::available(),
-        screen: cfg!(any(windows, target_os = "macos")),
-        dm,
-    }
+    assemble(Some(s), t, roster, project, &given, peer, host)
 }
 
 /// [`brief`] and [`brief_with_memory`]: with a store, the connectors this Pilot's run gets (`connectors::for_run`)
@@ -438,6 +419,7 @@ pub fn turn_brief(
     role_brief: Option<&str>,
     project: Option<&str>,
     peer: bool,
+    host: Option<sequence_core::pilot_prompt::PromptHost>,
 ) -> Option<String> {
     match turn_mate(s, mate, thread_id) {
         Some(t) => Some(with_memory(
@@ -446,7 +428,7 @@ pub fn turn_brief(
             &s.teammates().unwrap_or_default(),
             project,
             peer,
-            crate::dm::teammate_of(s, thread_id).is_some(),
+            host,
         )),
         None => lead_brief(s, role_brief),
     }
@@ -926,7 +908,7 @@ mod tests {
         .unwrap();
         assert_eq!(g["scope"], "global");
         memory_call(&s, &ja, &add("Tags here are vN.N.N", "project")).unwrap();
-        let in_b = turn_brief(&s, Some(&j), chat_b, None, Some(pb), false).unwrap();
+        let in_b = turn_brief(&s, Some(&j), chat_b, None, Some(pb), false, None).unwrap();
         // Changed contract (item 6): section 1's heading, then who it is.
         assert!(
             in_b.starts_with("## 1. Identity & Role\nYou are Juniper"),
@@ -942,13 +924,22 @@ mod tests {
         );
         // Backslashes and a trailing slash are one spelling of the folder on every OS; a case difference is
         // another folder off Windows ([`project_scope`], same contract as `project_key`).
-        let in_a = turn_brief(&s, Some(&j), chat_a, None, Some("C:\\src\\app\\"), false).unwrap();
+        let in_a = turn_brief(
+            &s,
+            Some(&j),
+            chat_a,
+            None,
+            Some("C:\\src\\app\\"),
+            false,
+            None,
+        )
+        .unwrap();
         assert!(
             in_a.contains("[this workspace] Tags here are vN.N.N"),
             "{in_a}"
         );
         // Another teammate.
-        let miso = turn_brief(&s, Some(&m), chat_a, None, Some(pa), false).unwrap();
+        let miso = turn_brief(&s, Some(&m), chat_a, None, Some(pa), false, None).unwrap();
         assert!(
             !miso.contains("plain words") && !miso.contains("vN.N.N"),
             "{miso}"
@@ -977,10 +968,10 @@ mod tests {
         .unwrap();
         assert_eq!(no["removed"], false);
         // A lead's prompt is not the teammate's: it carries no memory.
-        let lead = turn_brief(&s, None, chat_b, None, Some(pb), false).unwrap_or_default();
+        let lead = turn_brief(&s, None, chat_b, None, Some(pb), false, None).unwrap_or_default();
         assert!(!lead.contains("plain words"), "{lead}");
         // Someone else's prompt in a peer chat gets none of it.
-        let peer = turn_brief(&s, Some(&j), chat_b, None, Some(pb), true).unwrap();
+        let peer = turn_brief(&s, Some(&j), chat_b, None, Some(pb), true, None).unwrap();
         assert!(
             !peer.contains("plain words") && !peer.contains("teammate_memory"),
             "{peer}"
@@ -1011,7 +1002,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(yes["removed"], true);
-        let after = turn_brief(&s, Some(&j), chat_b, None, Some(pb), false).unwrap();
+        let after = turn_brief(&s, Some(&j), chat_b, None, Some(pb), false, None).unwrap();
         assert!(!after.contains("plain words"), "deleted: {after}");
     }
 
@@ -1220,43 +1211,76 @@ mod tests {
     }
 
     /// A Pilot on a Mac said it could not see or use anything on the desktop: its turn never said which computer it ran
-    /// on. A Pilot's turn here names this computer and its system, in a chat with the tools that reach it and in its
-    /// direct message (which reads the workspace only) by a thread it delegates; a peer's prompt (a guest) gets neither.
+    /// on. A Pilot's turn names this computer and what of it the run reaches, from what its harness lists
+    /// (`live::host_reach`): a full working run its files, shell, browser and what request_tools can turn on; a run in
+    /// its direct message (outside a coding thread) its files and a delegated thread that works; a read-only Pilot's run
+    /// its files and a delegated thread that only reads. A peer's prompt (a guest) gets none.
     #[test]
-    fn a_pilots_turn_names_this_computer_and_how_it_reaches_it() {
+    fn a_pilots_turn_names_this_computer_and_only_what_its_run_reaches() {
+        use sequence_core::pilot_prompt::PromptHost;
         let s = Store::memory_db().unwrap();
         let j = mate("Juniper", "Review", None);
         s.put_teammate(&j).unwrap();
-        let chat = s.create_thread("Chat", "claude", None).unwrap();
+        let folder = std::env::temp_dir().to_string_lossy().into_owned();
+        let chat = s
+            .create_thread_as("Chat", "claude", None, "chat", Some(&folder))
+            .unwrap();
         let dm = crate::dm::open(&s, &j, None).unwrap();
-        let here = format!(
-            "This computer: {} (",
-            crate::peers::devices::default_device_name()
-        );
-        let os = match std::env::consts::OS {
-            "macos" => "macOS",
-            "windows" => "Windows",
-            other => other,
+        let host = |read_only: bool, thread: i64| PromptHost {
+            machine: "Studio".into(),
+            os: "macos".into(),
+            reach: crate::live::host_reach(
+                read_only,
+                sequence_core::groupchat::routes_code(&s, thread, true),
+                seq_mcp::ToolSwitches {
+                    browser: true,
+                    computer: false,
+                },
+                (false, false),
+                (true, true),
+            ),
         };
-        let in_chat = turn_brief(&s, Some(&j), chat, None, None, false).unwrap();
-        assert!(in_chat.contains(&here) && in_chat.contains(os), "{in_chat}");
-        assert!(in_chat.contains("You run on it: its files and shell through your own tools"));
-        assert!(in_chat.contains("Never tell the person you cannot see or use this computer."));
-        assert_eq!(
-            in_chat.contains("its screen and apps through the computer tool"),
-            cfg!(any(windows, target_os = "macos"))
-        );
-        let in_dm = turn_brief(&s, Some(&j), dm, None, None, false).unwrap();
+        let brief = |thread: i64, read_only: bool, peer: bool| {
+            turn_brief(
+                &s,
+                Some(&j),
+                thread,
+                None,
+                None,
+                peer,
+                Some(host(read_only, thread)),
+            )
+            .unwrap()
+        };
+        let working = brief(chat, false, false);
         assert!(
-            in_dm.contains("a thread you delegate runs on this computer with its files and shell"),
+            working.contains(
+                "This computer: Studio (macOS). You run on it: its files and shell through your own tools and a \
+                 browser through the browser tools. request_tools turns on the computer tool when you need it."
+            ),
+            "{working}"
+        );
+        let in_dm = brief(dm, false, false);
+        assert!(
+            in_dm.contains("Here you only read its files; a thread you delegate runs on this computer and can change files"),
             "{in_dm}"
         );
+        let read_only = brief(chat, true, false);
+        assert!(read_only
+            .contains("Here you only read its files, and a thread you delegate only reads too."));
+        for restricted in [&in_dm, &read_only] {
+            assert!(!restricted.contains("request_tools") && !restricted.contains("browser tools"));
+        }
         assert!(
-            !in_dm.contains("request_tools"),
-            "a DM lists no request_tools"
+            !brief(chat, false, true).contains("This computer:"),
+            "a guest"
         );
-        let guest = turn_brief(&s, Some(&j), chat, None, None, true).unwrap();
-        assert!(!guest.contains("This computer:"), "{guest}");
+        assert!(
+            !turn_brief(&s, Some(&j), chat, None, None, false, None)
+                .unwrap()
+                .contains("This computer:"),
+            "a child's brief names none"
+        );
     }
 
     /// Persona once (lane A): a Pilot's full block is sent on a fresh vendor session and on a native
@@ -1271,7 +1295,7 @@ mod tests {
         s.mate_remember("juniper", mm::GLOBAL, "Tags are vN.N.N", None)
             .unwrap();
         let chat = s.create_thread("Chat", "claude", None).unwrap();
-        let full = turn_brief(&s, Some(&j), chat, None, None, false).unwrap();
+        let full = turn_brief(&s, Some(&j), chat, None, None, false, None).unwrap();
         assert!(
             full.contains("You are Juniper") && full.contains("vN.N.N") && full.contains('\n'),
             "the fixture has a persona to lose: {full}"

@@ -1572,6 +1572,8 @@ pub(crate) async fn start_bound_turn(
             // read the `seq` server's MCP instructions also gets the tools note (polish 1.2).
             // A lead also reads who its AI teammates are and when to hand them work (wave 28).
             // A teammate's turn (named directly, or its own side thread) reads its persona and its own memory instead.
+            // What this run reaches here, as its harness lists its tools (read before the store is locked below).
+            let host = live::host_of(&lv, &run_id, thread_id);
             let (lead, turn_mate) = {
                 let s = app.store.lock().unwrap();
                 let turn_mate = teammates::turn_mate(&s, mate.as_ref(), thread_id);
@@ -1583,6 +1585,7 @@ pub(crate) async fn start_bound_turn(
                         brief,
                         project.as_deref(),
                         peer,
+                        Some(host),
                     ),
                     turn_mate,
                 )
