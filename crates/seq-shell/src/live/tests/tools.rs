@@ -427,18 +427,26 @@ async fn a_read_only_run_is_refused_a_linked_computer() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A read only Claude run launches with `--strict-mcp-config`: the `--mcp-config` Nova writes (the seq
-/// harness and the connectors it wraps, whose calls the hub judges) is all the session loads, so a
-/// user-configured write-capable MCP server cannot run under bypassPermissions. A plan turn's and a run
-/// outside a coding thread's launch gets the same; a writable run's is unchanged.
+/// A run held to reads (a plan turn, a read only Pilot, one whose Pilot cannot be loaded) and a friend's run launch
+/// Claude with `--strict-mcp-config`: the `--mcp-config` Nova writes (the seq harness and the connectors it wraps,
+/// whose calls the hub judges) is all the session loads, so a user-configured write-capable MCP server cannot run
+/// under bypassPermissions.
+/// A run outside a coding thread (a Pilot's own chat, a Pilot with no folder, a room) only hands its code
+/// off and keeps its other tools: it once launched strict too, which also dropped Claude Code's own claude.ai
+/// connectors, the only way Gmail, Drive, Calendar and Slack reach Pilots (`through_agents`). Its launch, like
+/// a writable run's, keeps them: no strict flag, and `ENABLE_CLAUDEAI_MCP_SERVERS` passed through untouched.
 #[tokio::test]
-async fn a_read_only_runs_claude_launches_with_strict_mcp_config() {
+async fn only_a_run_held_to_reads_launches_claude_with_strict_mcp_config() {
     let dir = scratch("ro-strict");
     let args_file = dir.join("argv");
+    let env_file = dir.join("env");
     let claude = fake_with_env(
         &dir,
         "fake-claude",
-        &[("FAKE_ARG_CAPTURE", args_file.to_string_lossy().into_owned())],
+        &[
+            ("FAKE_ARG_CAPTURE", args_file.to_string_lossy().into_owned()),
+            ("FAKE_ENV_CAPTURE", env_file.to_string_lossy().into_owned()),
+        ],
     );
     let app = live_app(&dir, vec![("claude", claude.clone())]);
     let live = &app.live;
@@ -448,22 +456,37 @@ async fn a_read_only_runs_claude_launches_with_strict_mcp_config() {
         .unwrap()
         .create_thread("t", "claude", None)
         .unwrap();
-    live.hub.set_run_mode("ro-plan", Mode::Auto);
-    live.hub.set_run_mode("ro-chat", Mode::Auto);
-    live.hub.set_run_mode("own", Mode::Auto);
+    for run in ["ro-plan", "ro-pilot", "ro-chat", "own"] {
+        live.hub.set_run_mode(run, Mode::Auto);
+    }
     live.hub.set_run_plan("ro-plan");
+    live.hub.set_run_pilot("ro-pilot", true, &[]);
     live.hub.set_run_codes_elsewhere("ro-chat");
-    let argv = |run: &str| {
+    // A run whose Pilot cannot be loaded fails closed: no tool, and only the servers Nova dispatches.
+    live.hub.set_run_mode("unloadable", Mode::Auto);
+    crate::live::seats::apply_unloadable_setup(&live.hub, "unloadable");
+    live.hub.set_run_peer("friend", Mode::Ask);
+    let held = ["ro-plan", "ro-pilot", "unloadable", "friend"];
+    let written = |file: &std::path::Path, run: &str| {
         for _ in 0..100 {
-            if let Ok(s) = std::fs::read_to_string(&args_file) {
+            if let Ok(s) = std::fs::read_to_string(file) {
                 return s;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        panic!("{run}: fake-claude wrote no argv");
+        panic!("{run}: fake-claude wrote no {}", file.display());
     };
-    for run in ["ro-plan", "ro-chat", "own"] {
+    let inherited = std::env::var("ENABLE_CLAUDEAI_MCP_SERVERS").ok();
+    for run in [
+        "ro-plan",
+        "ro-pilot",
+        "unloadable",
+        "friend",
+        "ro-chat",
+        "own",
+    ] {
         let _ = std::fs::remove_file(&args_file);
+        let _ = std::fs::remove_file(&env_file);
         let mut opened = live
             .open_in_with_resume("claude", claude.clone(), thread, run, 0, vec![], None)
             .await
@@ -473,18 +496,21 @@ async fn a_read_only_runs_claude_launches_with_strict_mcp_config() {
             .prompt("hi")
             .await
             .unwrap_or_else(|e| panic!("{run}: {e}"));
-        let args = argv(run);
-        if run == "own" {
-            assert!(
-                !args.lines().any(|l| l == "--strict-mcp-config"),
-                "{run}: {args}"
-            );
-        } else {
-            assert!(
-                args.lines().any(|l| l == "--strict-mcp-config"),
-                "{run}: {args}"
-            );
-        }
+        let args = written(&args_file, run);
+        assert!(args.lines().any(|l| l == "--mcp-config"), "{run}: {args}");
+        assert_eq!(
+            args.lines().any(|l| l == "--strict-mcp-config"),
+            held.contains(&run),
+            "{run}: {args}"
+        );
+        let env: serde_json::Value = crate::json_from_str(&written(&env_file, run)).unwrap();
+        // A friend's run gets an environment cut to an allow-list (`proc::FRIEND_ENV`).
+        let want = (run != "friend").then_some(inherited.as_deref()).flatten();
+        assert_eq!(
+            env["ENABLE_CLAUDEAI_MCP_SERVERS"].as_str(),
+            want,
+            "{run}: {env}"
+        );
         drop(opened);
     }
     let _ = std::fs::remove_dir_all(dir);

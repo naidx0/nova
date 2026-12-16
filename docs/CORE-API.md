@@ -1312,7 +1312,7 @@ person's own paired computer) is the one exception: its agent starts in its own 
 | The person's own | `--permission-mode bypassPermissions` | `never` | `danger-full-access` |
 | A friend's (`asks`) | `--permission-mode default`; `--setting-sources=`, so no settings file loads; in its `--settings`, `disableAllHooks`, `autoMemoryEnabled: false`, an `autoMemoryDirectory` in its own folder, and Nova's deny rules on the person's memory folders (`Read` and `Edit` of `<config home>/agent-memory/**` and `<config home>/projects/*/memory/**`); `--strict-mcp-config` with Nova's harness alone (`live::configure_connectors`); an environment cut to an allow-list (`proc::FRIEND_ENV`) plus the account's sign-in variables, with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and its temp folder (`CLAUDE_CODE_TMPDIR`, `TMPDIR`, `TEMP`, `TMP`) in its own folder | refused | refused |
 | The person's own, with a mode picked in the composer (`modes::apply`) | `--permission-mode default`, `acceptEdits`, `plan` or `auto` | Read only: `on-request`; Auto: `on-request` | Read only: `read-only`; Auto: `workspace-write` |
-| One that only reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes) | its shell and edit tools in `--disallowedTools`; `--strict-mcp-config`, so only the servers Nova dispatches load (a user-configured write-capable MCP server cannot run its writes under bypassPermissions; strict shapes the session identity, so a read only turn never warms a writable session) | as above | `read-only` |
+| One that only reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes) | its shell and edit tools in `--disallowedTools`; a run held to reads (a plan turn, a read only Pilot) also takes `--strict-mcp-config`, so only the servers Nova dispatches load (a user-configured write-capable MCP server cannot run its writes under bypassPermissions; strict shapes the session identity, so a held turn never warms a writable session); a run outside a coding thread only hands its code off and keeps the person's own servers and Claude Code's claude.ai connectors, the way Gmail, Drive, Calendar and Slack reach Pilots (`through_agents`) | as above | `read-only` |
 
 Claude keeps `--permission-prompt-tool stdio` in every run: the agent's questions (AskUserQuestion, which asks under bypass
 too) reach the person through it. In the person's own run, Claude's own deny rules and hooks, and Codex's exec-policy rules, still hold. Nova sets no
@@ -3206,8 +3206,9 @@ enabled for nobody (never auto-trusted).
 
 Default: Nova's list **plus** the CLI's own servers (the person's `~/.claude.json`, `~/.codex/config.toml`, Gemini settings).
 "Load only these servers" (strict) gives Claude `--strict-mcp-config` and Codex the whole `mcp_servers` table in one key
-(replacing the person's own for that thread; their file is never written). A read only run launches strict too — its
-only servers are the ones Nova dispatches, so a configured server cannot run a write the run is held from. ACP has no
+(replacing the person's own for that thread; their file is never written). A run held to reads (a plan turn, a read only
+Pilot) launches strict too: its only servers are the ones Nova dispatches, so a configured server cannot run a write the
+run is held from. A run outside a coding thread does not: it keeps Claude Code's claude.ai connectors (`Live::open_with`). ACP has no
 such switch: an ACP agent's own servers still load.
 
 **The wrapper** (`seqd connector-run`, `crates/daemon/src/connector.rs`, `connectors::relay`): reads the named secrets from the

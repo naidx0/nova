@@ -970,6 +970,59 @@ async fn acp_fork_is_refused_when_the_agent_does_not_advertise_it() {
     s.close().await;
 }
 
+/// Grok Build's ACP launch is `grok agent stdio`, and its model flag is an option of `grok agent`: `stdio` takes none,
+/// and the real parser (grok 2.0.15) exits 2 on `grok agent stdio -m grok-4`, "unexpected argument '-m' found". Every
+/// Grok run that named a model, a handoff among them, failed as "Grok Build could not start." The run's flags and the
+/// person's own launch arguments go before `stdio`; a run that names no model starts as before.
+#[tokio::test]
+async fn grok_build_starts_with_its_flags_before_stdio() {
+    let grok = sequence_core::providers::registry()
+        .provider("grok")
+        .unwrap()
+        .clone();
+    for (model, want) in [
+        (
+            "grok-4",
+            vec!["agent", "-m", "grok-4", "--always-approve", "stdio"],
+        ),
+        ("default", vec!["agent", "--always-approve", "stdio"]),
+    ] {
+        let d = tempdir::Dir::new("acp-grok");
+        let argv = d.0.join("argv");
+        let mut acct = acp_account(
+            &d,
+            &[
+                ("FAKE_ACP_SUBCOMMAND", "stdio"),
+                ("FAKE_ARG_CAPTURE", argv.to_str().unwrap()),
+            ],
+        );
+        acct.provider = "grok".into();
+        let mut spec = SessionSpec::new(bin("fake-acp"), acct);
+        spec.args = seq_providers::start_args("grok", grok.args(model, Some("medium")));
+        spec.launch_args = vec!["--always-approve".into()];
+        let mut s = acp::AcpSession::start(spec)
+            .await
+            .unwrap_or_else(|e| panic!("{model}: {e}"));
+        let got = std::fs::read_to_string(&argv).unwrap();
+        assert_eq!(got.lines().collect::<Vec<_>>(), want, "{model}");
+        s.close().await;
+    }
+}
+
+/// A CLI that exits before it starts says why: its own last words reach the error, not only "could not start".
+#[tokio::test]
+async fn an_acp_agent_that_exits_at_start_says_why() {
+    let d = tempdir::Dir::new("acp-exit");
+    let acct = acp_account(&d, &[("FAKE_ACP_SUBCOMMAND", "stdio")]);
+    let mut spec = SessionSpec::new(bin("fake-acp"), acct);
+    spec.args = vec!["stdio".into(), "-m".into(), "x".into()];
+    let e = acp::AcpSession::start(spec).await.err().expect("it exits");
+    assert!(
+        e.to_string().contains("unexpected argument '-m' found"),
+        "{e}"
+    );
+}
+
 #[tokio::test]
 async fn acp_refused_config_model_stops_the_session() {
     let d = tempdir::Dir::new("acp-refuse");

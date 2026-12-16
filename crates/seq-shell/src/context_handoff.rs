@@ -358,12 +358,36 @@ pub fn too_small(agent: &str) -> String {
 pub enum Unsent<'a> {
     /// The person stopped the turn first.
     Stopped,
-    /// The agent's CLI could not start.
-    NoStart,
+    /// The agent's CLI could not start, and the error its open gave.
+    NoStart(&'a str),
+    /// It never reached its open, for a reason already worded for the person (the agent is not installed, cannot
+    /// run in a chat, or a workspace policy bars it).
+    Refused(&'a str),
     /// Failover started the turn on, or moved it to, this agent before the handed prompt went out.
     Moved(&'a str),
     /// Rebuilt once the session was open, it no longer fit.
     TooSmall,
+}
+
+/// How much of what an agent printed as it failed to start a handoff's record keeps: its stderr can run to kilobytes.
+const REASON_TAIL: usize = 280;
+
+/// `why` as a handoff's record keeps it: any secret redacted, on one line, its first line (the plain sentence) whole
+/// and of the rest the last [`REASON_TAIL`] characters, where the agent says why it stopped.
+fn kept(why: &str) -> String {
+    let why = sequence_core::proof::redact_secrets(why);
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (first, rest) = why.split_once('\n').unwrap_or((why.as_str(), ""));
+    let rest = flat(rest);
+    let rest = match rest.char_indices().rev().nth(REASON_TAIL - 1) {
+        Some((at, _)) if at > 0 => format!("\u{2026}{}", rest[at..].trim_start()),
+        _ => rest,
+    };
+    [flat(first), rest]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Settle the handoff of run `run` as failed when it is still pending: its turn ended before `agent` got it.
@@ -373,7 +397,8 @@ pub fn unsent(store: &Mutex<Store>, thread_id: i64, run: &str, agent: &str, why:
             "The turn was stopped before it reached {}.",
             agent_label(agent)
         ),
-        Unsent::NoStart => format!("{} could not start.", agent_label(agent)),
+        Unsent::NoStart(error) => kept(&crate::turn::start_failure(agent, error)),
+        Unsent::Refused(line) => kept(line),
         Unsent::Moved(to) => format!(
             "The turn moved to {} before it reached {}.",
             agent_label(to),
@@ -475,6 +500,76 @@ impl Session for Handing {
 #[cfg(test)]
 mod tests {
     use super::Preview;
+
+    /// The reason a pending handoff's record keeps once `why` settles it.
+    fn settled_reason(agent: &str, why: super::Unsent) -> String {
+        use sequence_core::context_handoff::{Plan, Side, State};
+        let store = sequence_core::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
+        let t = store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let plan = Plan {
+            from: vec![],
+            to: Side::default(),
+            since: 0,
+        };
+        store
+            .lock()
+            .unwrap()
+            .record_context_handoff(t, &plan, "r1", None)
+            .unwrap();
+        super::unsent(&store, t, "r1", agent, why);
+        let r = store.lock().unwrap().context_handoffs(t).unwrap();
+        let r = r.into_iter().rfind(|r| r.run == "r1").unwrap();
+        assert_eq!(r.state, State::Failed);
+        r.reason.unwrap()
+    }
+
+    /// "Handoff to Grok default medium failed: Grok Build could not start." said nothing of why: the open's own error
+    /// (what the agent printed as it exited) never reached the handoff's record. It does now, on one line.
+    #[test]
+    fn a_handoff_that_could_not_start_says_why() {
+        let error =
+            "protocol: the agent (grok) exited before it started: error: unknown model 'default'";
+        let reason = settled_reason("grok", super::Unsent::NoStart(error));
+        assert!(reason.starts_with("Grok Build "), "{reason}");
+        assert!(
+            reason.ends_with("error: unknown model 'default'"),
+            "{reason}"
+        );
+        assert!(!reason.contains('\n'), "{reason}");
+    }
+
+    /// The agent's stderr can run to kilobytes and can hold a secret. The record keeps the plain sentence and the end
+    /// of what the agent printed, where it says why it stopped, with any secret in it redacted.
+    #[test]
+    fn a_long_start_error_keeps_its_end_and_no_secret() {
+        let error = format!(
+            "protocol: the agent (grok) exited before it started: {}API_KEY=plantedvalue123\nerror: unexpected argument '-m' found",
+            "loading the workspace settings\n".repeat(200)
+        );
+        let reason = settled_reason("grok", super::Unsent::NoStart(&error));
+        assert!(
+            reason.starts_with("Grok Build stopped before it could answer. \u{2026}"),
+            "{reason}"
+        );
+        assert!(
+            reason.ends_with("error: unexpected argument '-m' found"),
+            "{reason}"
+        );
+        assert!(!reason.contains("plantedvalue123"), "{reason}");
+        assert!(reason.chars().count() <= 400, "{reason}");
+    }
+
+    /// A handoff that never reached its open (the agent is not installed, or a policy bars it) keeps the line it was
+    /// refused with: worded again as a start failure, "Install it or sign in" read as a lost sign-in.
+    #[test]
+    fn a_refusal_before_the_open_keeps_its_own_words() {
+        let line = "grok is not installed or not signed in on this computer. Install it or sign in, then send again.";
+        assert_eq!(settled_reason("grok", super::Unsent::Refused(line)), line);
+    }
 
     /// The previews docs/CORE-API.md "Context handoff" shows parse as [`Preview`] and write back the same bytes.
     #[test]

@@ -191,6 +191,27 @@ fn last_line(err: &str, out: &str) -> String {
         .to_string()
 }
 
+/// The PATH a CLI's update and its `--version` run on. An app started from Finder or the Dock inherits only
+/// `/usr/bin:/bin:/usr/sbin:/sbin`, where the shell finds no `claude` in `~/.local/bin` and an npm CLI's
+/// `#!/usr/bin/env node` finds no node: the CLI's own folder leads, then `app_path`, the PATH the app found it on. No
+/// folder twice, and no empty entry, which `sh` reads as the current folder.
+fn update_path(program: &std::path::Path, app_path: &str) -> String {
+    let mut dirs: Vec<PathBuf> = vec![];
+    for d in program
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .into_iter()
+        .chain(std::env::split_paths(app_path))
+    {
+        if !d.as_os_str().is_empty() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    std::env::join_paths(dirs)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| app_path.to_string())
+}
+
 /// Run a CLI's own update `command` in the background (no window), emitting `cli://update` `started`, then `done` with
 /// the version `program --version` reports afterwards (within `version_timeout`) or `failed` with the last line it
 /// printed. Returns the new version.
@@ -215,6 +236,8 @@ pub fn cli_update_run(
         c.arg("-c").arg(command);
         c
     };
+    let path = update_path(program, &seq_clis::app_path());
+    c.env("PATH", &path);
     sequence_core::process::hide_console(&mut c);
     let run = c
         .stdin(std::process::Stdio::null())
@@ -232,7 +255,7 @@ pub fn cli_update_run(
         emit(serde_json::json!({ "name": name, "state": "failed", "error": error }));
         return Err(error);
     }
-    let version = seq_clis::read_version_within(program, &[], version_timeout);
+    let version = seq_clis::read_version_within(program, &[("PATH".into(), path)], version_timeout);
     emit(serde_json::json!({ "name": name, "state": "done", "version": version }));
     Ok(version)
 }
@@ -933,6 +956,77 @@ mod tests {
         assert_eq!(
             seen[1],
             serde_json::json!({ "name": "claude", "state": "done", "version": "2.0.0" })
+        );
+    }
+
+    /// An app started from Finder or the Dock gets PATH `/usr/bin:/bin:/usr/sbin:/sbin`, so `claude update` failed
+    /// with `sh: claude: command not found` for a `claude` the app had found in `~/.local/bin`. The CLI's own command
+    /// must reach the CLI the app found, wherever its folder is: this one sits in a folder no PATH names. Its
+    /// `--version` then runs a program beside it by name, as an npm CLI's `#!/usr/bin/env node` finds node: the new
+    /// version is read on the same PATH, or the update reads as one with no version.
+    #[test]
+    fn an_update_runs_the_cli_found_outside_the_launch_path() {
+        let dir = std::env::temp_dir().join(format!("seq-cli-update-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("updated");
+        let m = marker.to_string_lossy().into_owned();
+        let name = "seq-fake-own-update-cli";
+        let script = |file: &str, unix: String, windows: String| {
+            if cfg!(windows) {
+                let p = dir.join(format!("{file}.cmd"));
+                std::fs::write(&p, format!("@echo off\r\n{windows}")).unwrap();
+                return p;
+            }
+            let p = dir.join(file);
+            std::fs::write(&p, format!("#!/bin/sh\n{unix}")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            p
+        };
+        let program = script(
+            name,
+            format!("if [ \"$1\" = update ]; then touch '{m}'; exit 0; fi\nexec {name}-node\n"),
+            format!("if \"%1\"==\"update\" (echo x> \"{m}\" & exit /b 0)\r\n{name}-node\r\n"),
+        );
+        script(
+            &format!("{name}-node"),
+            format!("if [ -e '{m}' ]; then echo 2.0.0; else echo 1.0.0; fi\n"),
+            format!("if exist \"{m}\" (echo 2.0.0) else (echo 1.0.0)\r\n"),
+        );
+        let launch_path = std::env::var_os("PATH").unwrap_or_default();
+        assert!(
+            !std::env::split_paths(&launch_path).any(|d| d == dir),
+            "the fake's folder must not be on this process's PATH"
+        );
+        let mut seen = vec![];
+        let v = cli_update_run(
+            "claude",
+            &program,
+            &format!("{name} update"),
+            PATIENT,
+            &mut |e| seen.push(e),
+        );
+        assert_eq!(v, Ok(Some(String::from("2.0.0"))), "{seen:?}");
+        assert!(marker.exists(), "the update never ran the found CLI");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An empty PATH entry is the current folder to `sh`, so an update could run a `claude` from wherever the app
+    /// started; and the CLI's own folder, already first, is not named twice.
+    #[test]
+    fn an_updates_path_leads_with_the_clis_folder_and_has_no_empty_entry() {
+        let bin = std::env::temp_dir().join("seq-update-path-bin");
+        let other = std::env::temp_dir().join("seq-update-path-other");
+        let empty = PathBuf::new();
+        let app = std::env::join_paths([&other, &empty, &bin, &empty]).unwrap();
+        let got = update_path(&bin.join("claude"), &app.to_string_lossy());
+        assert_eq!(
+            std::env::split_paths(&got).collect::<Vec<_>>(),
+            [bin.clone(), other.clone()]
         );
     }
 
