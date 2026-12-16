@@ -247,8 +247,8 @@ test("Usage is Tokens and Limits: cost rides with the tokens, the waffle stands 
   assert.doesNotMatch(html, /waffle/);
   assert.match(html, /class="dayBars/);
   assert.equal(html.match(/<div class="bar"/g)?.length, 7, "a column per day");
-  assert.equal(html.match(/<i class="paint\d" style="height:[\d.]+%"><\/i>/g)?.length, 14, "a segment per model with tokens");
-  for (const h of ["18.75", "12.5", "62.5", "31.25"]) assert.ok(html.includes('style="height:' + h + '%"'), h);
+  assert.equal(html.match(/<i class="paint\d" style="--share:[\d.]+%"><\/i>/g)?.length, 14, "a segment per model with tokens");
+  for (const h of ["18.75", "12.5", "62.5", "31.25"]) assert.ok(html.includes('style="--share:' + h + '%"'), h);
   for (const t of [">320<", ">240<", ">160<", ">80<"]) assert.ok(html.includes(t), "the scale " + t);
   for (const name of ["Processed tokens", "Cached input", "Uncached input", "Output", "Cache savings", "Breakdown"])
     assert.match(html, new RegExp(name));

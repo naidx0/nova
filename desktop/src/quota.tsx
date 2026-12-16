@@ -284,7 +284,9 @@ type Day = {
 
 // One day as a solid column, a segment per model from the bottom, each as tall as its tokens on the range's scale.
 const DaySegments = memo(function DaySegments({ values, scale }: { values: number[]; scale: number }) {
-  return values.map((n, i) => (n > 0 ? <i key={i} className={"paint" + i} style={{ height: (100 * n) / scale + "%" }} /> : null));
+  return values.map((n, i) =>
+    n > 0 ? <i key={i} className={"paint" + i} style={{ "--share": (100 * n) / scale + "%" } as React.CSSProperties} /> : null,
+  );
 });
 
 function DayTip({ day, models }: { day: Day; models: string[] }) {

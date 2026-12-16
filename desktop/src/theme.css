@@ -5285,6 +5285,7 @@ button.filehead .stats,
 }
 .bar i {
   flex: none;
+  height: var(--share);
   border-radius: 1px;
 }
 .bar:is(:hover, :focus-visible) {
