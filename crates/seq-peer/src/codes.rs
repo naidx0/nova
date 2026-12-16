@@ -77,6 +77,12 @@ pub enum Target {
     },
 }
 
+impl Target {
+    pub fn is_shared_room(&self) -> bool {
+        matches!(self, Self::Chat { chat_id, .. } if chat_id.starts_with("r:"))
+    }
+}
+
 /// What the maker asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeSpec {
@@ -216,6 +222,12 @@ pub enum Slot {
 }
 
 impl OpenCode {
+    fn expires_on_timer(&self) -> bool {
+        self.state == CodeState::Open
+            || (matches!(self.state, CodeState::Pending { .. } | CodeState::Revoked)
+                && self.target.as_ref().is_some_and(Target::is_shared_room))
+    }
+
     fn set_slot(&mut self, by: &KeyId, slot: Slot) {
         if let Some(t) = self.taken.iter_mut().find(|t| t.by == *by) {
             t.slot = slot;
@@ -444,7 +456,7 @@ impl CodeBook {
     pub fn next_deadline(&self) -> Option<i64> {
         self.codes
             .iter()
-            .filter(|c| c.state == CodeState::Open)
+            .filter(|c| c.expires_on_timer())
             .map(|c| c.expires_at)
             .chain(
                 self.requests
@@ -683,16 +695,22 @@ impl CodeBook {
         ids.len()
     }
 
-    /// Timers: codes past their time expire (a request already waiting stays until answered, up to 7 days).
+    /// Shared rooms expire even while awaiting approval. Other pending requests keep their seven-day limit.
     pub fn tick(&mut self, now: i64) {
         let mut expired = vec![];
         for c in self.codes.iter_mut() {
-            if c.state == CodeState::Open && now >= c.expires_at {
+            if c.expires_on_timer() && now >= c.expires_at {
                 c.state = CodeState::Expired;
                 expired.push(c.id.clone());
             }
         }
         for id in expired {
+            if self
+                .code(&id)
+                .is_some_and(|c| c.target.as_ref().is_some_and(Target::is_shared_room))
+            {
+                self.requests.retain(|r| r.code != id);
+            }
             self.secrets.retain(|(s, _)| *s != id);
             self.events.push(CodeEvent::Expired { code: id });
         }
@@ -997,18 +1015,21 @@ impl CodeBook {
     }
 
     /// The maker says yes (one click). The joiner learns it the next time it asks with the code.
-    pub fn approve(&mut self, request: &str, _now: i64) -> Result<Admission, CodeBookError> {
+    pub fn approve(&mut self, request: &str, now: i64) -> Result<Admission, CodeBookError> {
+        let admission = self.pending_admission(request)?;
+        self.commit_approval(request, now)?;
+        Ok(admission)
+    }
+
+    /// Record the yes only after the host has successfully applied the roster change.
+    pub fn commit_approval(&mut self, request: &str, now: i64) -> Result<(), CodeBookError> {
+        self.tick(now);
         let i = self
             .requests
             .iter()
             .position(|r| r.id == request)
             .ok_or(CodeBookError::NoSuchRequest)?;
         let r = self.requests.remove(i);
-        let team_secret = self
-            .secrets
-            .iter()
-            .find(|(id, _)| *id == r.code)
-            .map(|(_, c)| c.team_secret());
         self.secrets.retain(|(s, _)| *s != r.code);
         if let Some(c) = self.codes.iter_mut().find(|c| c.id == r.code) {
             if c.uses > 1 {
@@ -1017,6 +1038,21 @@ impl CodeBook {
                 c.state = CodeState::Used { by: r.key };
             }
         }
+        Ok(())
+    }
+
+    pub fn pending_admission(&self, request: &str) -> Result<Admission, CodeBookError> {
+        let r = self
+            .requests
+            .iter()
+            .find(|r| r.id == request)
+            .ok_or(CodeBookError::NoSuchRequest)?
+            .clone();
+        let team_secret = self
+            .secrets
+            .iter()
+            .find(|(id, _)| *id == r.code)
+            .map(|(_, c)| c.team_secret());
         let card = Card::open(&r.card);
         Ok(Admission {
             code: r.code,

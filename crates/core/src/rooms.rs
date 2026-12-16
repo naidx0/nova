@@ -448,9 +448,85 @@ fn chat_room(store: &Store, chat_id: &str) -> Result<Option<RoomRecord>> {
     get_by_room_uid_conn(&store.conn, &peer_chat_room_uid(chat_id))
 }
 
+/// Protocol ids fit 64 characters. The host key authenticates the room namespace,
+/// including legacy rooms whose uid was derived from a local thread number and timestamp.
+pub fn shared_session(host: &str, uid: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let tag = format!("{:x}", Sha256::digest(format!("nova-room/{host}/{uid}")));
+    format!("r:{}:{uid}", &tag[..25])
+}
+
+pub fn shared_by(chat: &str, host: &str) -> bool {
+    chat.rsplit_once(':')
+        .is_some_and(|(_, uid)| is_valid_uuid_v7(uid) && shared_session(host, uid) == chat)
+}
+
+impl Store {
+    pub fn shared_thread(&self, chat: &str) -> Result<Option<i64>> {
+        if !chat.starts_with("r:") {
+            return Ok(None);
+        }
+        let Some(uid) = self.kv(&format!("room:local:{chat}"))? else {
+            return Ok(None);
+        };
+        Ok(self.room_by_uid(&uid)?.and_then(|r| r.thread_id))
+    }
+
+    pub fn shared_session_for(&self, thread: i64) -> Result<Option<String>> {
+        let Some(room) = self.room_by_thread_id(thread)? else {
+            return Ok(None);
+        };
+        self.kv(&format!("room:session:{}", room.room_uid))
+    }
+
+    /// A guest allocates a new local channel, even if the host's room uid already exists here.
+    pub fn bind_shared_room(
+        &self,
+        chat: &str,
+        host: &str,
+        local: Option<i64>,
+        title: &str,
+    ) -> Result<i64> {
+        let invalid = || rusqlite::Error::InvalidParameterName("Invalid room binding".into());
+        if !shared_by(chat, host) {
+            return Err(invalid());
+        }
+        if let Some(t) = self.shared_thread(chat)? {
+            return if local.is_none_or(|id| id == t) {
+                Ok(t)
+            } else {
+                Err(invalid())
+            };
+        }
+        let tx = crate::store::Savepoint::new(&self.conn, "bind_shared_room")?;
+        let thread = match local {
+            Some(t) => {
+                let id = self.ensure_thread_chat(t).map_err(|_| invalid())?;
+                if !self.chat_members(&id)?.iter().any(|m| m.id == "me") {
+                    self.add_chat_member(&id, &crate::group::ChatMember::person("me", "You"))?;
+                }
+                t
+            }
+            None => self.create_channel(title, "You").map_err(|_| invalid())?[1..]
+                .parse()
+                .map_err(|_| invalid())?,
+        };
+        let uid = room_for_chat(self, &crate::groupchat::chat_id_of(thread))?.room_uid;
+        if (local.is_some() && shared_session(host, &uid) != chat)
+            || self.shared_session_for(thread)?.is_some()
+        {
+            return Err(invalid());
+        }
+        self.set_kv(&format!("room:local:{chat}"), &uid)?;
+        self.set_kv(&format!("room:session:{uid}"), chat)?;
+        tx.release()?;
+        Ok(thread)
+    }
+}
+
 /// The thread's room when `chat_id` is `n<id>` and that thread exists. Otherwise the peer-chat room.
 pub fn room_for_chat(store: &Store, chat_id: &str) -> Result<RoomRecord> {
-    if let Some(tid) = thread_chat_id(chat_id) {
+    if let Some(tid) = thread_chat_id(chat_id).or(store.shared_thread(chat_id)?) {
         if let Some(thread) = store.thread(tid)? {
             let kind = RoomKind::from_thread_kind(&thread.kind);
             return resolve_or_create_room(store, tid, None, kind, None, None);
@@ -1566,8 +1642,12 @@ impl Store {
     /// One room for `chat_id`, plus its members. The room is new only the first time.
     pub fn import_peer_chat(&self, chat_id: &str, members: &[ImportedMember]) -> Result<bool> {
         let chat_id = trimmed(chat_id, "peer chat needs an id")?;
-        let fresh = get_by_room_uid_conn(&self.conn, &peer_chat_room_uid(chat_id))?.is_none();
-        let room = ensure_peer_room(self, chat_id)?;
+        let (fresh, room) = if self.shared_thread(chat_id)?.is_some() {
+            (false, room_for_chat(self, chat_id)?)
+        } else {
+            let fresh = get_by_room_uid_conn(&self.conn, &peer_chat_room_uid(chat_id))?.is_none();
+            (fresh, ensure_peer_room(self, chat_id)?)
+        };
         for member in members {
             let kind = member.member_kind.trim();
             let id = member.member_id.trim();

@@ -888,6 +888,7 @@ impl Net for MemNet {
         match (maker, step) {
             (Some(m), Some(step)) if w.nodes.get(&m).is_some_and(|n| n.online) => {
                 let reply_tx = tx.clone();
+                let wake = w.wake(&self.key);
                 let call = RedeemCall {
                     rendezvous,
                     from: self.key,
@@ -898,10 +899,14 @@ impl Net for MemNet {
                             .filter(|b| b.len() <= MAX_REDEEM_FRAME)
                             .and_then(|b| crate::json_from_slice(&b).ok());
                         let _ = reply_tx.send(ok.ok_or_else(|| "a reply too large".to_string()));
+                        if let Some(w) = &wake {
+                            w.notify();
+                        }
                     }),
                 };
                 if let Some(n) = w.nodes.get_mut(&m) {
                     n.redeems.push_back(call);
+                    n.wake.notify();
                 }
             }
             _ => {
