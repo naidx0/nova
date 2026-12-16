@@ -12,12 +12,13 @@ use sequence_core::{
     approval::{Decision, Mode},
     ids::new_id,
     proof::redact_secrets,
+    sync::Mutex,
 };
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::Path,
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
 
@@ -77,7 +78,7 @@ impl Room {
                 .map_err(e)?
                 .remove_session_prompt(p.tid, &p.id)
                 .map_err(e)?;
-            let p = self.queue.remove(i).unwrap();
+            let p = self.queue.remove(i).ok_or(CLOSED)?;
             self.receipt(&p, "cancelled");
         }
         Ok(())
@@ -156,9 +157,8 @@ pub fn send_if_shared(
         return Ok(false);
     }
     peers.with(|m| {
-        if !m
-            .hosted(&chat)
-            .is_some_and(|h| h.state() == &seq_peer::HostState::Active)
+        if m.hosted(&chat)
+            .is_none_or(|h| h.state() != &seq_peer::HostState::Active)
         {
             return Ok(false);
         }
@@ -266,7 +266,10 @@ pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Va
                 return Err(why);
             }
         };
-        let page = result["page"].take();
+        let page = result
+            .as_object_mut()
+            .and_then(|v| v.remove("page"))
+            .ok_or(INVALID)?;
         match guest.apply(&page) {
             Ok(Some(messages)) => {
                 result["messages"] = messages;
@@ -579,7 +582,7 @@ fn handle(
         ))
     })?;
     let live = api.live.get().ok_or(CLOSED)?;
-    let private = result["access"] != "view";
+    let can_send = matches!(result["access"].as_str(), Some("control" | "send"));
     let (tid, t, latest, connectors) = {
         let s = api.store.lock().map_err(e)?;
         let tid = s.shared_thread(chat).map_err(e)?.ok_or(CLOSED)?;
@@ -595,7 +598,7 @@ fn handle(
                 .last()
                 .map_or(0, |m| m.id)
         };
-        let connectors = if private {
+        let connectors = if can_send {
             s.connectors()
                 .map_err(e)?
                 .into_iter()
@@ -619,7 +622,7 @@ fn handle(
         .unwrap_or("No folder");
     let host = result["host"].as_str().ok_or(CLOSED)?.to_owned();
     let mut execution = json!({"folder":redact_secrets(label),"provider":t.agent,"billing":host});
-    if private {
+    if can_send {
         let mut cache = git.lock().map_err(e)?;
         let path = folder.unwrap_or(Path::new("")).to_string_lossy();
         if cache.as_ref().is_none_or(|(at, _)| *at != path) {
@@ -740,7 +743,7 @@ async fn consume(weak: std::sync::Weak<Api>, chat: String, tid: i64) {
             let s = api.store.lock().map_err(e)?;
             let rows = s.queue_list(tid).map_err(|e| e.message)?;
             if !rows.iter().any(|r| r.who.as_ref() == Some(&p.id)) {
-                let gone = room.queue.pop_front().unwrap();
+                let gone = room.queue.pop_front().ok_or(CLOSED)?;
                 room.receipt(&gone, "cancelled");
                 return Ok(Some(None));
             }
@@ -862,6 +865,14 @@ async fn start(api: &Arc<Api>, chat: &str, tid: i64, prompt: &Prompt) -> R<()> {
         crate::turn::start_turn_by(api, turn, &who, emit, Some(end)).await?;
     } else {
         crate::turn::start_turn(api, turn, emit, Some(end)).await?;
+    }
+    if guest {
+        api.peers()?.with_quiet(|m| {
+            if let Some(room) = m.sessions.rooms.get_mut(chat) {
+                room.receipt(prompt, "sent");
+            }
+            Ok(())
+        })?;
     }
     let _ = done.await;
     Ok(())

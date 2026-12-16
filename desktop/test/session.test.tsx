@@ -42,3 +42,13 @@ test("guest retry keeps its id and the host can cancel a waiting prompt", () => 
   assert.ok(src.includes("m.host"));
   assert.ok(src.includes("receipts"));
 });
+
+test("only an acknowledged prompt missing from a later poll reports a drop", async () => {
+  const { checkReceipts } = await import("../src/session");
+  const ids = ["waiting", "sent", "fresh"];
+  const receipts = { waiting: "queued", sent: "sent" };
+  assert.deepEqual(checkReceipts(ids, ids.slice(0, 2), receipts), { waiting: ["waiting", "fresh"], dropped: false });
+  assert.deepEqual(checkReceipts(ids, ids, receipts), { waiting: ["waiting"], dropped: true });
+  assert.deepEqual(checkReceipts(ids, ids, {}), { waiting: [], dropped: true });
+  assert.deepEqual(checkReceipts(["a"], ["a"], { a: "cancelled" }), { waiting: [], dropped: true });
+});

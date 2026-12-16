@@ -114,7 +114,7 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
         ) : (
           <label>Invitation link or code
             <input autoFocus required value={code} maxLength={256} disabled={busy}
-              placeholder="sequence://join/â€¦" onChange={e => setCode(e.target.value)} />
+              placeholder="sequence://join/…" onChange={e => setCode(e.target.value)} />
           </label>
         ) : link ? (
           <>
@@ -144,7 +144,7 @@ export default function RoomInvite({ action, initial, channels, thread, close, o
         {!link && (!choosing || channel) && <div className="dialogFoot">
           {offer && !waiting && <button type="button" className="sq" disabled={busy} onClick={() => preview(undefined)}>Back</button>}
           <button className="sq solid" disabled={!state.data || busy || (joining ? !code.trim() || (waiting && !room) : shared?.role === "member" || (choosing && !channel))}>
-            {busy ? "Connectingâ€¦" : room ? "Open room" : waiting ? "Waiting for approval" : offer ? "Request to join" :
+            {busy ? "Connecting…" : room ? "Open room" : waiting ? "Waiting for approval" : offer ? "Request to join" :
               label}
           </button>
         </div>}

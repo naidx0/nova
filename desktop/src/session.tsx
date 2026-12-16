@@ -38,6 +38,17 @@ export function Manage({ thread, close, revision }: { thread: string; close: () 
   </section>;
 }
 
+// A poll started before a send was acknowledged cannot report that prompt missing.
+export function checkReceipts(ids: string[], before: string[], receipts: Record<string, string>) {
+  let dropped = false;
+  const waiting = ids.filter(id => {
+    if (!before.includes(id) || receipts[id] === "queued") return true;
+    if (receipts[id] !== "sent") dropped = true;
+    return false;
+  });
+  return { waiting, dropped };
+}
+
 export default function Session({ thread, guest, typing }: { thread: string; guest: boolean; typing: number }) {
   const [s, show] = useState<Data>();
   const [text, type] = useState("");
@@ -46,11 +57,11 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
   const writing = useRef(false);
   const retry = useRef("");
   const pendingKey = "session-pending-" + thread;
-  const pending = useRef<string[]>(JSON.parse(sessionStorage.getItem(pendingKey) || "[]"));
+  const pending = useRef<string[]>(JSON.parse(localStorage.getItem(pendingKey) || "[]"));
   const [notice, tell] = useState("");
   function remember(ids: string[]) {
     pending.current = ids;
-    sessionStorage.setItem(pendingKey, JSON.stringify(ids));
+    localStorage.setItem(pendingKey, JSON.stringify(ids));
   }
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -66,15 +77,13 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
     let live = true, timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
+        const sentBeforeRead = pending.current;
         const next = await rpc("session.presence", { thread, state: writing.current ? "typing" : "viewing" });
         if (live) {
           show(next);
           if (guest && pending.current.length) {
-            const waiting = pending.current.filter(id => {
-              const state = next.receipts[id];
-              if (!state || state === "cancelled") tell("A queued prompt was cancelled or the host restarted. Check the thread before sending it again.");
-              return state === "queued";
-            });
+            const { waiting, dropped } = checkReceipts(pending.current, sentBeforeRead, next.receipts);
+            if (dropped) tell("A queued prompt was cancelled or the host restarted. Check the thread before sending it again.");
             if (waiting.length !== pending.current.length) remember(waiting);
           }
         }
