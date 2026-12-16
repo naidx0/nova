@@ -12,6 +12,12 @@ import json, os, sys
 if os.environ.get("FAKE_ARG_CAPTURE"):  # whole file or none, as the probe below
     with open(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", "w") as f: f.write("\n".join(sys.argv[1:]))
     os.replace(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", os.environ["FAKE_ARG_CAPTURE"])
+# FAKE_ACP_SUBCOMMAND: a subcommand that takes no options, as Grok Build's `stdio` (`grok agent stdio`): an argument
+# after it exits 2 the way the real parser does.
+_sub = os.environ.get("FAKE_ACP_SUBCOMMAND")
+if _sub and _sub in sys.argv[1:] and sys.argv[1:].index(_sub) < len(sys.argv) - 2:
+    sys.stderr.write("error: unexpected argument '%s' found\n" % sys.argv[sys.argv.index(_sub) + 1])
+    sys.exit(2)
 if "--login" in sys.argv[1:]:
     url = os.environ.get("FAKE_ACP_LOGIN_URL", "https://accounts.google.com/o/oauth2/auth?state=fake-acp")
     sys.stdout.write(f"Open this link in a browser to log in with Google:\n\n  {url}\n\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\n")

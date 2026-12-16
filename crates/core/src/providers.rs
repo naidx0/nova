@@ -569,7 +569,13 @@ impl Provider {
             if !safe_model_id(model) {
                 return vec![];
             }
-            let mut out = fill(&self.model_args, "{model}", model);
+            // `default` is the CLI's own default model (an adopted account's, the picker's "Default"): a CLI that
+            // lists none of that name gets no model flag, or it starts on a model it does not have (`-m default`).
+            let mut out = if model == "default" {
+                vec![]
+            } else {
+                fill(&self.model_args, "{model}", model)
+            };
             if let Some(e) = effort.filter(|e| {
                 !e.is_empty() && e.len() <= 16 && e.chars().all(|c| c.is_ascii_lowercase())
             }) {
@@ -1241,6 +1247,35 @@ mod tests {
             ]
         );
     }
+    /// `default` is the CLI's own default model: an adopted account's (`accounts::use_default`) and the picker's
+    /// "Default". A handoff to "Grok default medium" started `grok agent stdio -m default`, a model Grok Build does not
+    /// have, and it exited before it started. A CLI that lists no `default` of its own is started with no model flag,
+    /// and keeps its effort ask.
+    #[test]
+    fn the_default_model_starts_a_cli_on_its_own_default() {
+        let r = registry();
+        let grok = r.provider("grok").unwrap();
+        assert_eq!(
+            grok.args("default", Some("medium")),
+            ["seq-acp:effort=medium"]
+        );
+        assert_eq!(grok.args("default", None), Vec::<String>::new());
+        assert_eq!(
+            r.provider("codex").unwrap().args("default", Some("high")),
+            ["-c", "model_reasoning_effort=high"]
+        );
+        assert_eq!(
+            r.provider("devin").unwrap().args("default", None),
+            Vec::<String>::new()
+        );
+        // Controls: a listed model keeps its flag, and so does a CLI that lists a `default` of its own.
+        assert_eq!(grok.args("grok-4", None), ["-m", "grok-4"]);
+        assert_eq!(
+            r.provider("claude").unwrap().args("default", None),
+            ["--model", "default"]
+        );
+    }
+
     /// Wave 6: asked for Claude Haiku 5.5, the delegated thread ran Sonnet (the CLI's default), because `delegate`
     /// had no model or effort to pass. A lead writes models the way people do; each spelling resolves to one id.
     #[test]

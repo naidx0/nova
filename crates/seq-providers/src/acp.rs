@@ -204,6 +204,22 @@ fn elicited_content(fields: &[Asked], message: Option<&str>) -> Option<serde_jso
 /// wire as `session/set_config_option` and never reaches the child's argv.
 const ACP_MARK: &str = "seq-acp:";
 
+/// Grok Build starts its ACP agent as `grok agent stdio`, and the run's flags (its model, the account's, the person's own
+/// launch arguments) are options of `grok agent`: `stdio` takes none, and `grok agent stdio -m grok-4` exits 2
+/// ("unexpected argument '-m' found") before it starts. `stdio` goes after them.
+fn flags_before_stdio(spec: &mut SessionSpec) {
+    let launch = spec.args.iter().take(2).map(String::as_str);
+    if spec.account.provider != "grok" || !launch.eq(["agent", "stdio"]) {
+        return;
+    }
+    spec.args.remove(1);
+    // A friend's run starts without the person's launch arguments (`proc::spawn_with`).
+    if !spec.asks {
+        spec.args.append(&mut spec.launch_args);
+    }
+    spec.args.push("stdio".into());
+}
+
 /// The (kind, value) asks in the spec args: `model` and `effort` for now.
 fn wanted_options(args: &[String]) -> Vec<(String, String)> {
     args.iter()
@@ -1629,6 +1645,7 @@ impl AcpSession {
         // `session/set_config_option` once its session/new answer names its options.
         let wanted = wanted_options(&spec.args);
         spec.args.retain(|a| !a.starts_with(ACP_MARK));
+        flags_before_stdio(&mut spec);
         // The person's pick of the agent's own modes (`modes::apply`), set by `session/set_mode` once its answer lists it.
         let want_mode = spec.permission_mode.clone().filter(|_| !spec.asks);
         let mode_provider = spec.account.provider.clone();
