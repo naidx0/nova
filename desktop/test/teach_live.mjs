@@ -66,6 +66,8 @@ export async function verifyTeach({ app, page, project, home, snap }) {
       return await answer;
     }
     const evaluate = async (expression) => (await command("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+    assert.deepEqual(await evaluate("[typeof window.nova, typeof window.require, typeof window.process]"),
+      ["undefined", "undefined", "undefined"], "the recorder exposes no privileged page API");
     const type = async (selector, text) => {
       await evaluate("document.querySelector(" + JSON.stringify(selector) + ").focus()");
       await command("Input.insertText", { text });

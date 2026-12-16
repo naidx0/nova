@@ -74,7 +74,7 @@ const logs = ring();
 const teach = teachCapture(ipcMain, (event) => {
   if (win && !win.isDestroyed()) win.webContents.send("event", event);
 });
-let paneTeachView, paneTarget;
+let paneTeachView, paneTarget, teachPreload;
 const pending = new Map();
 function stop() {
   if (closing) return;
@@ -175,8 +175,9 @@ function dispose() {
   win.contentView.removeChildView(pane);
   teach.detach(pane.webContents);
   pane.webContents.close();
+  if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);
   pane = source = undefined;
-  paneTeachView = paneTarget = undefined;
+  paneTeachView = paneTarget = teachPreload = undefined;
   tell();
 }
 const origin = (url) => {
@@ -278,9 +279,12 @@ async function preview(spec) {
         /^(blob|data):/.test(d.url);
       next({ cancel: !safe });
     });
+    if (teachView) teachPreload = sandbox.registerPreloadScript({
+      type: "frame",
+      filePath: join(__dirname, "dist", "teach_preload.cjs"),
+    });
     pane = new WebContentsView({
-      webPreferences: { ...isolated, session: sandbox,
-        ...(teachView ? { preload: join(__dirname, "dist", "teach_preload.cjs") } : {}) },
+      webPreferences: { ...isolated, session: sandbox },
     });
     paneTeachView = teachView;
     paneTarget = target;

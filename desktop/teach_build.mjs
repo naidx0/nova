@@ -4,7 +4,7 @@ import { build } from "vite";
 await build({
   configFile: false,
   build: {
-    lib: { entry: "src/teach_preload.ts", formats: ["cjs"], fileName: () => "teach_preload.cjs" },
+    lib: { entry: "teach_preload.ts", formats: ["cjs"], fileName: () => "teach_preload.cjs" },
     emptyOutDir: false,
     rollupOptions: { external: ["electron"] },
   },

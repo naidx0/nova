@@ -1,5 +1,5 @@
 import { ipcRenderer } from "electron";
-import { REDACTED, redactText, safeTeachUrl, sensitiveField, type TeachStep } from "./teach_trace";
+import { REDACTED, redactText, safeTeachUrl, sensitiveField, type TeachStep } from "./src/teach_trace";
 
 type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLElement;
 const textInput = /^(?:text|search|email|tel|url|number|password|date|datetime-local|time|month|week|color|range)$/;
@@ -30,7 +30,7 @@ function isSensitive(element: Field): boolean {
   return sensitiveField.test(hint) || (element instanceof HTMLInputElement && element.type === "password");
 }
 
-if (window === window.top) {
+if (window === window.top && /^(?:http|https):$/.test(location.protocol)) {
   const dirty = new Map<Field, { target: string; sensitive: boolean }>();
   let id: string | undefined;
 
