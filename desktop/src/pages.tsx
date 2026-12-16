@@ -2374,7 +2374,7 @@ function PilotFolder({ pilot, draft, change, refresh, rev }: {
         {path ? "Change folder" : "Choose project folder"}
       </button>
       {path && <button type="button" disabled={saving} onClick={() => pick(true)}>Clear</button>}
-      <small className="muted">{path || "Automatic (active project or Nova Workspace)"}</small>
+      <small className="muted">{path || "Nova Workspace"}</small>
       {(error || dm.error) && <small role="alert">{error || dm.error}</small>}
     </div>
   );

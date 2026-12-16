@@ -95,7 +95,7 @@ import {
   type TurnArtifact,
   type DesktopRpc,
 } from "./api";
-import { Bot, ChannelTile, PilotModel, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
+import { Bot, ChannelTile, PilotModel, pilotPlaceholder, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
 // The pages and Settings are not drawn at launch: they load after the first paint, before anyone opens one.
 const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
@@ -1316,6 +1316,7 @@ function App() {
   const newThread = page === "New thread";
   const starter = newThread || !!thread;
   const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
+  const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }, rev).data?.project as string | undefined;
   const pilotProvider = pilot && providers.find((p) => p.id === pilot.agent);
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
@@ -1718,7 +1719,8 @@ function App() {
       if (!task && (channel || detail.data?.pilot)) {
         await call(channel ? "post" : "message", {
           thread,
-          project: channel ? scope.project : project || undefined,
+          // A Pilot's DM works in its own folder (pilotPlaceholder), never in whichever project was picked last.
+          project: channel ? scope.project : undefined,
           text: prompt,
           pilot: detail.data?.pilot,
         });
@@ -2532,8 +2534,8 @@ function App() {
                     agents={children}
                     stopAgents={() => void Promise.all(children.filter((a) => a.running)
                       .map((a) => call("stopChild", { thread, id: a.id }))).then(refresh, (e) => report(reason(e)))}
-                    root={home.projects.find((p) =>
-                      p.path === current?.workspace || p.name === projectName(current?.workspace || ""))?.path || scope.project}
+                    root={current?.folder || home.projects.find((p) => p.name === projectName(current?.workspace || ""))?.path
+                      || scope.project}
                   />
                 </>
               )}
@@ -2732,7 +2734,7 @@ function App() {
                         : task
                           ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "…"
                           : pilot
-                            ? "Message " + pilot.name
+                            ? pilotPlaceholder(pilot.name, pilotFolder)
                             : channel
                               ? "Message #" + channel.title
                               : "Send a follow-up…"

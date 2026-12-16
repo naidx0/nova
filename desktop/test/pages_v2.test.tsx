@@ -963,3 +963,14 @@ test("a CLI whose version could not be read is never called up to date", () => {
   assert.match(known, />Update now</, "it can still be updated");
   assert.match(render({}), /Checked for a new version at launch and every 6 hours\./);
 });
+
+test("a Pilot's direct message says the one folder it works in, Nova Workspace when none is chosen", () => {
+  assert.equal(roster.pilotPlaceholder("Atlas"), "Message Atlas in Nova Workspace");
+  assert.equal(roster.pilotPlaceholder("Atlas", null), "Message Atlas in Nova Workspace");
+  assert.equal(roster.pilotPlaceholder("Atlas", "/Users/max/dev/nova/"), "Message Atlas in nova");
+  assert.equal(roster.pilotPlaceholder("Atlas", "C:\\dev\\nova"), "Message Atlas in nova");
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(main, /project: channel \? scope\.project : project/, "a DM never sends the project picked last");
+  const pages = readFileSync(new URL("../src/pages.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(pages, /Automatic \(active project/, "the Pilot's page names no folder it will not use");
+});

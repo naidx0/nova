@@ -35,8 +35,8 @@ pub fn teammate_of(s: &Store, thread: i64) -> Option<String> {
     s.dm_teammate(thread).ok().flatten()
 }
 
-/// The teammate's DM thread, made the first time it is opened (in `project`, so its turns have a folder to read from). One
-/// made before a folder was known takes the first folder it is opened with.
+/// The teammate's DM thread, made the first time it is opened (in `project`, so its turns have a folder to read from). A
+/// folder it is opened with is its folder from then on, so a folder sent to a Pilot is never used once and dropped.
 pub fn open(s: &Store, mate: &Teammate, project: Option<&str>) -> Result<i64, String> {
     let known = s
         .kv(&dm_key(&mate.id))
@@ -60,7 +60,7 @@ pub fn open(s: &Store, mate: &Teammate, project: Option<&str>) -> Result<i64, St
         .and_then(|v| v.parse::<i64>().ok());
     if let Some(id) = known {
         if let Some(t) = s.thread(id).map_err(e)? {
-            if t.project.is_none() && project.is_some() {
+            if project.is_some() && t.project.as_deref() != project {
                 s.set_thread_project(id, project).map_err(e)?;
             }
             return Ok(id);
@@ -198,6 +198,9 @@ impl Api {
             Some(self.prepare_picks(request, picks).await?)
         };
         let mate = owner()?;
+        if let Some(folder) = project.as_deref().filter(|p| !p.trim().is_empty()) {
+            keep_folder(&*self.store.lock().map_err(e)?, thread_id, folder)?;
+        }
         self.run_agent_as(
             thread_id,
             request.into(),
@@ -235,6 +238,15 @@ impl Api {
         let project = s.thread(id).map_err(e)?.and_then(|thread| thread.project);
         Ok(json!({ "thread_id": id, "project": project, "teammate": crate::teammates::view(&t) }))
     }
+}
+
+/// A folder sent with a message in DM `thread` is the DM's folder from then on: this turn and every later one work in it,
+/// and the Pilot's page shows it. One a run may not use (missing, or a protected place) is refused and nothing is kept.
+fn keep_folder(s: &Store, thread: i64, folder: &str) -> R<()> {
+    let path = crate::control::project_dir(&Some(folder.to_string()))?;
+    sequence_core::runfolder::check(&path)?;
+    s.set_thread_project(thread, Some(folder)).map_err(e)?;
+    Ok(())
 }
 
 /// What a DM run reads from: whose DM it is and its folder (files are searched there).
@@ -1117,6 +1129,44 @@ mod tests {
             .map(|t| t.id)
             .collect();
         assert_eq!(listed, vec![chat]);
+    }
+
+    /// A folder sent to a Pilot was used for one turn and dropped: a DM that had a folder kept the old one, and one
+    /// with none went back to Nova Workspace on its next turn. The folder the person sends is now the DM's folder from
+    /// then on; opening it with none keeps it.
+    #[test]
+    fn a_folder_sent_to_a_pilot_becomes_its_dms_folder() {
+        let s = Store::memory_db().unwrap();
+        let j = mate("juniper", "Juniper");
+        let folder = |dm| s.thread(dm).unwrap().unwrap().project;
+        let dm = open(&s, &j, Some("C:/work/app")).unwrap();
+        assert_eq!(open(&s, &j, Some("C:/other")).unwrap(), dm);
+        assert_eq!(
+            folder(dm).as_deref(),
+            Some("C:/other"),
+            "the folder sent last is the one it works in"
+        );
+        assert_eq!(open(&s, &j, None).unwrap(), dm);
+        assert_eq!(
+            folder(dm).as_deref(),
+            Some("C:/other"),
+            "none sent keeps it"
+        );
+
+        // A message's folder (`run_pilot_context`) is kept the same way, once it is a folder a run may use.
+        let dir = std::env::temp_dir().join(format!("seq-dm-sent-{}", rand_tag()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sent = dir.to_string_lossy().into_owned();
+        let missing = dir.join("gone").to_string_lossy().into_owned();
+        assert!(keep_folder(&s, dm, &missing).is_err());
+        assert_eq!(
+            folder(dm).as_deref(),
+            Some("C:/other"),
+            "a missing folder is not kept"
+        );
+        keep_folder(&s, dm, &sent).unwrap();
+        assert_eq!(folder(dm), Some(sent));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The tool covers the four things a DM is asked about, and each answer is what the store says.
