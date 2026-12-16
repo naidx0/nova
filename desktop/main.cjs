@@ -478,18 +478,25 @@ function handle(name, fn) {
     return fn(...args);
   });
 }
-const links = require("./room_links.cjs").inbox(process.argv, () => {
+const roomLinks = require("./room_links.cjs");
+const wake = (topic) => () => {
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
-  win.webContents.send("event", { topic: "room-link" });
-});
+  win.webContents.send("event", { topic });
+};
+const links = roomLinks.inbox(process.argv, wake("room-link"));
+const connectLinks = roomLinks.connectInbox(process.argv, wake("connect-link"));
+const openLink = (url) => {
+  links.open(url);
+  connectLinks.open(url);
+};
 app.on("open-url", (urlEvent, url) => {
   urlEvent.preventDefault();
-  links.open(url);
+  openLink(url);
 });
-app.on("second-instance", (_, argv) => argv.forEach(links.open));
+app.on("second-instance", (_, argv) => argv.forEach(openLink));
 app.on("before-quit", stop);
 app.on("before-quit", () => poller?.stop());
 // Quit waits for the engine, at most until stop()'s kill. An engine left running holds the instance lock on
@@ -549,6 +556,8 @@ else app
     });
     handle("rpc", request);
     handle("roomLink", links.take);
+    handle("connectLink", connectLinks.take);
+    handle("connectCheck", (host) => roomLinks.checkConnect(host, fetch));
     handle("saveImage", saveImage);
     handle("clipboardImage", () => {
       const image = clipboard.readImage();

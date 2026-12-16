@@ -805,9 +805,12 @@ main,
   height: 14px;
   width: 14px;
 }
+/* The agent's mark closes a thread row's bottom line, pinned right under the time; the computer keeps the left. */
 .rowMeta .glyph {
   height: 13px;
   width: 13px;
+  margin-left: auto;
+  flex: none;
 }
 .shelf[aria-expanded="false"] svg {
   transform: rotate(-90deg);

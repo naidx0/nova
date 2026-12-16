@@ -15,9 +15,11 @@ const GITHUB_ID = "Iv1.test-client";
 const GOOGLE_ID = "test-client.apps.googleusercontent.com";
 
 // One registry: a fresh database, a settable clock, and a scripted network that records what it was asked.
-function registry({ github = GITHUB_ID, google = GOOGLE_ID } = {}) {
+// `open` is OPEN_SIGNUP: a registry for a team, where more than one person may sign in.
+function registry({ github = GITHUB_ID, google = GOOGLE_ID, open = false } = {}) {
   const db = new FakeD1();
   const env = { DB: db, GITHUB_CLIENT_ID: github, GOOGLE_CLIENT_ID: google };
+  if (open) env.OPEN_SIGNUP = "1";
   const net = { calls: [], routes: {} };
   const io = {
     now: () => reg.clock,
@@ -162,6 +164,43 @@ test("GitHub device flow: start answers what the app checks, poll waits, then si
   // A second sign-in is the same person.
   const again = await githubSignIn(reg, "rae@example.com");
   assert.equal(again.person.id, done.body.person.id);
+});
+
+test("the first person to sign in owns the Worker; anyone else is refused", async () => {
+  const reg = registry();
+  const owner = await githubSignIn(reg, "rae@example.com");
+  const again = await githubSignIn(reg, "Rae@Example.com");
+  assert.equal(again.person.id, owner.person.id, "the owner signs in again");
+  scriptGitHub(reg, "bo@example.com");
+  const other = await reg.call("POST", "/v1/signin/github/poll", { body: { device_code: "dev-123" } });
+  assert.deepEqual(other, { status: 403, body: { error: "This Nova Connect belongs to someone else" } });
+  const token = scriptGoogle(reg);
+  const google = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { email: "bo@gmail.com" })) } });
+  assert.deepEqual(google, { status: 403, body: { error: "This Nova Connect belongs to someone else" } });
+  assert.deepEqual(reg.db.rows("SELECT email FROM persons").map((r) => r.email), ["rae@example.com"]);
+  assert.equal(reg.db.rows("SELECT * FROM identities").length, 0, "a refused Google account is not linked");
+});
+
+test("OPEN_SIGNUP=1 lets more than one person sign in", async () => {
+  const reg = registry({ open: true });
+  const rae = await githubSignIn(reg, "rae@example.com");
+  const bo = await githubSignIn(reg, "bo@example.com");
+  assert.notEqual(bo.person.id, rae.person.id);
+  reg.env.OPEN_SIGNUP = "yes";
+  scriptGitHub(reg, "cy@example.com");
+  const closed = await reg.call("POST", "/v1/signin/github/poll", { body: { device_code: "dev-123" } });
+  assert.equal(closed.status, 403, "only \"1\" opens sign-up");
+});
+
+test("two first sign-ins at once make one owner", async () => {
+  const reg = registry();
+  reg.db.before(/INSERT INTO persons/, (db) =>
+    db.prepare("INSERT INTO persons (id, email, created_at) VALUES ('p-0000000000000001', 'bo@example.com', 0)").run(),
+  );
+  scriptGitHub(reg, "rae@example.com");
+  const late = await reg.call("POST", "/v1/signin/github/poll", { body: { device_code: "dev-123" } });
+  assert.deepEqual(late, { status: 403, body: { error: "This Nova Connect belongs to someone else" } });
+  assert.deepEqual(reg.db.rows("SELECT email FROM persons").map((r) => r.email), ["bo@example.com"]);
 });
 
 test("session tokens are stored only as their hash and open GET /v1/session", async () => {
@@ -580,7 +619,7 @@ function googleClaims(reg, over = {}) {
 }
 
 test("a verified Google email on a domain Google does not own never joins the account with that email", async () => {
-  const reg = registry();
+  const reg = registry({ open: true });
   const token = scriptGoogle(reg);
   const owner = await githubSignIn(reg, "rae@example.com");
   const r = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg)) } });
@@ -592,7 +631,7 @@ test("a verified Google email on a domain Google does not own never joins the ac
 });
 
 test("Gmail and a Workspace domain Google vouches for (hd) link by email, then by subject even after the email changes", async () => {
-  const reg = registry();
+  const reg = registry({ open: true });
   const token = scriptGoogle(reg);
   const gmail = await githubSignIn(reg, "rae@gmail.com");
   const g = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { email: "Rae@Gmail.com" })) } });
@@ -620,7 +659,7 @@ test("a second Google account cannot take over an address already linked to anot
 // ---- review regressions: Google's key cache ----
 
 test("concurrent sign-ins on a cold key cache share one download and all succeed", async () => {
-  const reg = registry();
+  const reg = registry({ open: true });
   const token = scriptGoogle(reg);
   const results = await Promise.all(
     [1, 2, 3].map((n) => reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { sub: String(n), email: `u${n}@gmail.com` })) } })),

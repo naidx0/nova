@@ -588,39 +588,145 @@ const peer = {
   fingerprint: "F2A 19B",
 } satisfies import("../src/api").ConnectMachine;
 
-test("Connect offers three sign-ins, the headless command and a copyable device challenge", () => {
+/** The first element under `node` whose props pass `match`. */
+function find(node: any, match: (props: any) => boolean): any {
+  if (!node || typeof node !== "object") return undefined;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = find(child, match);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if (node.props && match(node.props)) return node;
+  return find(node.props?.children, match);
+}
+
+test("Connect offers three sign-ins, the headless command and a device challenge copied and opened in one click", async () => {
   const html = renderToStaticMarkup(<pages.SignIn />);
   for (const name of ["Sign in with GitHub", "Google", "Email"])
     assert.ok(html.includes(name));
-  const code = renderToStaticMarkup(<pages.DeviceCode challenge={{
-    provider: "github", verification_uri: "https://github.com/login/device",
+  const challenge = {
+    provider: "github" as const, verification_uri: "https://github.com/login/device",
     user_code: "ABCD-EFGH", interval: 5, expires_in: 60,
-  }} />);
-  assert.match(code, /https:\/\/github.com\/login\/device/);
-  assert.match(code, /ABCD-EFGH/);
-  assert.match(code, /Copy code/);
+  };
+  const code = renderToStaticMarkup(<pages.DeviceCode challenge={challenge} />);
+  assert.match(code, /<code class="connectCode">ABCD-EFGH<\/code>/);
+  const buttons = code.match(/<button/g) || [];
+  assert.equal(buttons.length, 1, "one control: copy the code and open GitHub");
+  assert.match(code, /Copy code and open GitHub<\/button>/);
+  const done: string[] = [];
+  const clip = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText: async (text: string) => { done.push("copy " + text); } },
+  });
+  g.nova.openExternal = async (url: string) => { done.push("open " + url); };
+  try {
+    const click = find(pages.DeviceCode({ challenge }), (p) => typeof p.onClick === "function").props.onClick;
+    await click();
+    assert.deepEqual(done, ["copy ABCD-EFGH", "open https://github.com/login/device"]);
+    // A clipboard the system refuses still opens GitHub, where the code shown can be typed.
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: { writeText: async () => { throw new Error("denied"); } },
+    });
+    await click();
+    assert.deepEqual(done.at(-1), "open https://github.com/login/device");
+  } finally {
+    if (clip) Object.defineProperty(navigator, "clipboard", clip);
+    else delete (navigator as any).clipboard;
+    delete g.nova.openExternal;
+  }
   assert.match(renderToStaticMarkup(<pages.Headless />), /seq-bridge connect/);
 });
 
-test("with no account server, Sign in opens its setup with one plain line, never the raw setting error", () => {
+test("with no account server, Connect offers one button that deploys it and tucks the address away", async () => {
   assert.equal(pages.needsServer(undefined), false, "not read yet: nothing to ask");
   assert.equal(pages.needsServer({ url: null, from: null }), true);
   assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "setting" }), false);
   assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "env" }), false);
-  const asked = renderToStaticMarkup(<pages.ServerSetup server={{ url: null, from: null }} open needed
-    toggle={() => {}} saved={async () => {}} fail={() => {}} />);
-  assert.match(asked, /<details class="connectServer" open="">/);
-  assert.match(asked, /role="status"[^>]*>[^<]*Connect signs in through your account server\. Add its address to continue\.</);
+  const props = { toggle() {}, saved: async () => {}, fail() {} };
+  const fresh = pages.ServerSetup({ server: { url: null, from: null }, open: false, ...props });
+  const asked = renderToStaticMarkup(fresh);
+  assert.match(asked, /<button class="primary">Set up \w+ Connect<\/button>/);
+  assert.match(asked, /When Cloudflare finishes, open your Worker and click Open in \w+\./);
+  assert.match(asked, /<details><summary>Enter an address<\/summary>/);
   assert.match(asked, /<input[^>]*type="url"[^>]*required=""[^>]*name="server"/);
-  assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first/);
-  const quiet = renderToStaticMarkup(<pages.ServerSetup server={{ url: "https://id.internal:8443", from: "setting" }}
-    open={false} needed={false} toggle={() => {}} saved={async () => {}} fail={() => {}} />);
-  assert.match(quiet, /<details class="connectServer"><summary>Account server \/ https:\/\/id\.internal:8443<\/summary>/);
-  assert.doesNotMatch(quiet, /role="status"/);
+  assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first|Account server/);
+  const opened: string[] = [];
+  g.nova.openExternal = async (url: string) => { opened.push(url); };
+  try {
+    await find(fresh, (p) => p.className === "primary").props.onClick();
+  } finally {
+    delete g.nova.openExternal;
+  }
+  assert.deepEqual(opened, [pages.DEPLOY_CONNECT]);
+  assert.match(pages.DEPLOY_CONNECT, /^https:\/\/deploy\.workers\.cloudflare\.com\/\?url=https:\/\/github\.com\/[^/]+\/[^/]+\/tree\/main\/deploy\/[a-z]+-connect$/);
+  const quiet = renderToStaticMarkup(pages.ServerSetup({ server: { url: "https://id.internal:8443", from: "setting" }, open: false, ...props }));
+  assert.match(quiet, /<details><summary>Address \/ https:\/\/id\.internal:8443<\/summary>/);
+  assert.doesNotMatch(quiet, /Set up/, "a saved address needs no deploy");
   // From the environment it is shown, never edited here.
-  const env = renderToStaticMarkup(<pages.ServerSetup server={{ url: "https://id.internal:8443", from: "env" }}
-    open needed={false} toggle={() => {}} saved={async () => {}} fail={() => {}} />);
+  const env = renderToStaticMarkup(pages.ServerSetup({ server: { url: "https://id.internal:8443", from: "env" }, open: true, ...props }));
+  assert.match(env, /Address \/ https:\/\/id\.internal:8443/);
   assert.doesNotMatch(env, /<form/);
+});
+
+test("a connect link asks before it is used, and says what it replaces", () => {
+  const calls: string[] = [];
+  const card = <pages.ConnectOffer host="connect.example.test" current="https://old.example.test" busy={false}
+    use={() => calls.push("use")} dismiss={() => calls.push("dismiss")} />;
+  const html = renderToStaticMarkup(card);
+  assert.match(html, /Use \w+ Connect at <b>connect\.example\.test<\/b>\?/);
+  assert.match(html, /It replaces https:\/\/old\.example\.test\./);
+  assert.match(html, /<button class="primary">Use it<\/button><button class="pill">Not now<\/button>/);
+  const tree = pages.ConnectOffer(card.props);
+  find(tree, (p) => p.children === "Use it").props.onClick();
+  find(tree, (p) => p.children === "Not now").props.onClick();
+  assert.deepEqual(calls, ["use", "dismiss"]);
+  assert.doesNotMatch(renderToStaticMarkup(<pages.ConnectOffer {...card.props} current={null} />), /replaces/);
+  assert.match(renderToStaticMarkup(<pages.ConnectOffer {...card.props} busy />), /disabled=""[^>]*>Use it/);
+});
+
+test("a connect link is asked about only once the address in effect is known and is this app's to change", () => {
+  const link = { offered: { host: "connect.example.test" }, offer() {} } as any;
+  const render = (props: Parameters<typeof pages.SignIn>[0]) => renderToStaticMarkup(
+    <fleet.ConnectContext.Provider value={link}><pages.SignIn {...props} /></fleet.ConnectContext.Provider>);
+  const saved = { url: "https://old.example.test", from: "setting" };
+  const notUsed = /, so <b>connect\.example\.test<\/b> was not used\.<\/p><button class="pill">OK<\/button>/;
+  // Known and saved here: asked, and the offer stands alone, with no sign-in or Cancel left over beneath it.
+  const asked = render({ server: saved });
+  assert.match(asked, /Use \w+ Connect at <b>connect\.example\.test<\/b>\?/);
+  assert.match(asked, /It replaces https:\/\/old\.example\.test\./);
+  assert.doesNotMatch(asked, /Cancel|Sign in with GitHub|Email|Enter an address|Address \//);
+  // The address is not read yet: nothing to answer, and nothing to sign in with underneath.
+  const unread = render({});
+  assert.doesNotMatch(unread, /Use it|Sign in with GitHub/);
+  // Sign-in status could not be read, so this computer may be signed in: never offered, whatever the address says.
+  for (const server of [undefined, saved, { url: null, from: "none" }]) {
+    const failed = render({ failed: true, server });
+    assert.doesNotMatch(failed, /Use it|replaces/, JSON.stringify(server));
+    assert.match(failed, /could not check whether this computer is signed in/);
+    assert.match(failed, notUsed);
+  }
+  // SEQUENCE_ID_URL wins over any saved address: never promised, and the sign-in it names is still there.
+  const env = render({ server: { url: "https://id.internal.test", from: "env" } });
+  assert.doesNotMatch(env, /Use it|replaces/);
+  assert.match(env, /SEQUENCE_ID_URL/);
+  assert.match(env, notUsed);
+  assert.match(env, /Sign in with GitHub/);
+  // The Machines page: a status read that failed, or a computer already signed in, never offers it either.
+  const page = (state: object) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={{ ...link, rows: [], ...state }}>
+    <pages.Station {...{ home, providers, machines: [], page: "Machines" } as any} />
+  </fleet.ConnectContext.Provider>);
+  for (const state of [{ error: "the account server answered 404" }, { status: { signed_in: true, bound: true } }]) {
+    const html = page(state);
+    assert.doesNotMatch(html, /Use it/, JSON.stringify(state));
+    assert.match(html, notUsed, JSON.stringify(state));
+  }
+  // OK lets the link go.
+  const gone: string[] = [];
+  find(pages.NotUsed({ host: "connect.example.test", why: "Set elsewhere", dismiss: () => gone.push("ok") }),
+    (p) => p.children === "OK").props.onClick();
+  assert.deepEqual(gone, ["ok"]);
 });
 
 // Admit takes the code typed from the new computer's screen, never the row's: test/connect_ui.test.tsx.

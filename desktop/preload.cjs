@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld("nova", {
   },
   saveImage: (bytes) => ipcRenderer.invoke("saveImage", bytes),
   roomLink: () => ipcRenderer.invoke("roomLink"),
+  connectLink: () => ipcRenderer.invoke("connectLink"),
+  connectCheck: (host) => ipcRenderer.invoke("connectCheck", host),
   platform: process.platform,
   call: (method, params = {}) => ipcRenderer.invoke("rpc", method, params),
   folder: (project) => ipcRenderer.invoke("folder", project),

@@ -1532,19 +1532,16 @@ test("a model picked inside a thread stays with that thread and only New thread 
   assert.match(source, /if \(effort && lands === "default"\)\s*call\("default"/);
 });
 
-test("a send that moves a thread to another agent warns first, and a thread on another computer keeps its agent", () => {
-  assert.equal(app.switchNote({ next: "handoff" }, "claude", "claude"), undefined);
-  assert.equal(app.switchNote({ next: "same" }, "claude", "codex"), undefined);
-  assert.deepEqual(app.switchNote({ next: "handoff", from: [{ agent: "claude" }], to: { agent: "codex" } }, "claude", "codex"), {
-    text: "Sending moves this thread to Codex. Claude's turns go with it as context.",
-  });
-  assert.deepEqual(app.switchNote(undefined, "codex", "claude", "Studio"), {
-    block: true,
-    text: "Studio runs this thread on Codex. Pick Codex to send.",
-  });
-  // The preview is asked before the send, and only for a pick that changes the thread's agent.
-  assert.match(source, /lands === "thread" && coding && seat\?\.agent && seat\.agent !== provider\.id && handing\?\.key !== hand/);
-  assert.match(source, /await rpc\("handoff_preview", \{/);
+test("a send that moves a thread to another agent hands it over at once, and a thread on another computer keeps its agent", () => {
+  // Picking the model in the composer was the answer: the send itself carries the handoff, with no second ask.
+  assert.equal(app.switchNote("claude", "codex"), undefined);
+  assert.equal(app.switchNote("claude", "claude", "Studio"), undefined);
+  assert.equal(app.switchNote("codex", "claude", "Studio"), "Studio runs this thread on Codex. Pick Codex to send.");
+  const send = source.match(/\n  async function send\(\) \{[^]*?\n  \}\n/)?.[0];
+  assert.ok(send, "the composer's send");
+  assert.doesNotMatch(send, /handoff_preview|warn\(\{/);
+  assert.match(send, /const blocked = away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return report\(blocked\);/);
+  assert.doesNotMatch(source, /Sending moves this thread|\bwarning=\{/);
 });
 
 test("a turn waiting on its side threads keeps Stop on the composer", () => {
@@ -1581,7 +1578,16 @@ test("sidebar threads keep their agent's mark and the composer model button show
   await app.loadLogo();
   assert.match(renderToStaticMarkup(<app.Glyph id="codex@ab12cd34" />), /data-logo="codex"/);
   assert.equal(renderToStaticMarkup(<app.Glyph />), "");
-  assert.match(source, /<span className="rowMeta">\s*<Glyph id=\{t\.agent\} \/>/);
+  // The agent's mark closes the row's bottom line, pinned right under the time, so the left of that line is the
+  // computer alone. It never shrinks while a long computer name truncates beside it.
+  const bottom = source.match(/<span className="truncate rowTitle">\{t\.title\}<\/span>\s*<span className="rowMeta">([^]*?)<\/span>\s*<\/button>/)?.[1];
+  assert.ok(bottom, "the row's bottom line");
+  assert.match(bottom, /^\s*<Monitor \/>/);
+  assert.match(bottom, /<Glyph id=\{t\.agent\} \/>\s*$/);
+  assert.equal(bottom.match(/<Glyph/g)?.length, 1);
+  const mark = rule(".rowMeta .glyph");
+  assert.match(mark, /\n\s*margin-left: auto;/);
+  assert.match(mark, /\n\s*flex: none;/);
   const model = source.match(/<button\s+className="model"[^]*?<\/button>/)?.[0];
   assert.ok(model);
   assert.match(model, /\{modelName\}/);
@@ -1634,25 +1640,15 @@ test("a pick made in a thread goes once it is sent and when the person leaves th
   // One pick for one thread: reopening a thread after a failover finished reads what it runs on now.
   assert.doesNotMatch(source, /useState<Record<string, Data>>\(\{\}\)/);
   const go = source.slice(source.indexOf("function go(page: string"), source.indexOf("function go(page: string") + 300);
-  assert.match(go, /pin\(undefined\);\s*warn\(undefined\);/);
-  assert.match(source, /warn\(undefined\);\s*pin\(undefined\);\s*if \(!thread \|\| task\)/);
+  assert.match(go, /pin\(undefined\);/);
+  assert.match(source, /pin\(undefined\);\s*if \(!thread \|\| task\)/);
 });
 
-test("a confirmed switch stands for one thread, its agent and model, the pick and the thread's last move", () => {
-  const key = app.handKey("7", { agent: "claude", model: "opus" }, "codex", "gpt-6", 100);
-  for (const other of [
-    app.handKey("8", { agent: "claude", model: "opus" }, "codex", "gpt-6", 100),
-    app.handKey("7", { agent: "gemini", model: "opus" }, "codex", "gpt-6", 100),
-    app.handKey("7", { agent: "claude", model: "sonnet" }, "codex", "gpt-6", 100),
-    app.handKey("7", { agent: "claude", model: "opus" }, "gemini", "gpt-6", 100),
-    app.handKey("7", { agent: "claude", model: "opus" }, "codex", "gpt-6-sol", 100),
-    app.handKey("7", { agent: "claude", model: "opus" }, "codex", "gpt-6", 101),
-  ])
-    assert.notEqual(other, key);
-  assert.match(source, /const hand = handKey\(thread, seat, provider\?\.id, model\?\.id, current\?\.last_at_ms\);/);
-  // A preview that answers after the person moved on (including A -> B -> A) sends nothing.
-  assert.match(source, /const was = place\.current\.visit;/);
-  assert.match(source, /if \(was !== place\.current\.visit\) return;/);
+// A switch used to be confirmed above the composer, keyed by thread, agent, model and last move, after a preview that
+// could answer late. The pick is the answer now, so neither the key nor the late preview has anything to guard.
+test("a switch is never confirmed, so no confirmation key or late preview remains", () => {
+  assert.ok(!("handKey" in app));
+  assert.doesNotMatch(source, /\bhandKey\b|\bhanding\b|\bwarn\(|const was = place\.current\.visit;/);
 });
 
 test("New thread on a computer that runs none of the picked agents says so and does not send", () => {

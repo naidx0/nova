@@ -144,7 +144,7 @@ test("a mistyped account server is cleared with Clear: the bridge is told \"\" a
     const errors: string[] = [];
     const saved: string[] = [];
     const setup = (server: { url: string | null; from: string }) => pages.ServerSetup({
-      server, open: true, needed: false, toggle() {},
+      server, open: true, toggle() {},
       saved: async (u: string) => { saved.push(u); }, fail: (why: string) => { errors.push(why); },
     });
     const before = setup({ url, from: "setting" });
@@ -160,7 +160,7 @@ test("a mistyped account server is cleared with Clear: the bridge is told \"\" a
     assert.equal(url, null);
     assert.ok(!find(after, named("Clear")));
     assert.equal(find(after, (p) => p.name === "server").props.defaultValue, "");
-    assert.match(renderToStaticMarkup(after), /<summary>Account server<\/summary>/);
+    assert.match(renderToStaticMarkup(after), /<summary>Enter an address<\/summary>/);
     // From the environment there is no field and no Clear: the setting cannot remove it.
     assert.ok(!find(setup({ url: "https://id.example.test", from: "env" }), named("Clear")));
     // A refused clear says why, and nothing counts as saved.
@@ -168,6 +168,29 @@ test("a mistyped account server is cleared with Clear: the bridge is told \"\" a
     await find(setup({ url: "https://id.example.test", from: "setting" }), named("Clear")).props.onClick();
     assert.deepEqual(saved, [""]);
     assert.deepEqual(errors, ["The account server could not be changed"]);
+  } finally {
+    bridge = was;
+  }
+});
+
+test("yes to a connect link saves the address only after its /health check passes", async () => {
+  const asked: Array<{ method: string; params: any }> = [];
+  const was = bridge;
+  bridge = async (method: string, params: any) => { asked.push({ method, params }); return null; };
+  try {
+    const checked: string[] = [];
+    const url = await fleet.adoptConnect("connect.example.test", async (host: string) => {
+      checked.push(host);
+      return "https://" + host;
+    });
+    assert.equal(url, "https://connect.example.test");
+    assert.deepEqual(checked, ["connect.example.test"]);
+    assert.deepEqual(asked, [{ method: "account_set_url", params: { url: "https://connect.example.test" } }]);
+    // The check refuses: nothing is saved, and the reason is what the person sees.
+    await assert.rejects(fleet.adoptConnect("bad.example.test", async () => { throw new Error("bad.example.test is not a Connect"); }),
+      /bad\.example\.test is not a Connect/);
+    await assert.rejects(fleet.adoptConnect("bad.example.test", undefined), /cannot check/);
+    assert.equal(asked.length, 1);
   } finally {
     bridge = was;
   }
