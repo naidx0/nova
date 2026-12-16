@@ -28,7 +28,7 @@ pub fn view(t: &Teammate) -> Value {
 /// profile (with the project's skills it names), the other Pilots it may hand work to, the connectors its run gets and
 /// those it still needs. No memory: [`brief_with_memory`] adds it.
 pub fn brief(t: &Teammate, roster: &[Teammate], project: Option<&str>) -> String {
-    assemble(None, t, roster, project, &[], false)
+    assemble(None, t, roster, project, &[], false, None)
 }
 
 /// A teammate's turn's `<sequence>` lines with its own memory (wave 43): [`brief`] with the entries it is given (its
@@ -41,13 +41,45 @@ pub fn brief_with_memory(
     project: Option<&str>,
     peer: bool,
 ) -> String {
+    with_memory(s, t, roster, project, peer, false)
+}
+
+/// [`brief_with_memory`] for a run on this computer that is (`dm`) or is not the Pilot's direct message.
+fn with_memory(
+    s: &Store,
+    t: &Teammate,
+    roster: &[Teammate],
+    project: Option<&str>,
+    peer: bool,
+    dm: bool,
+) -> String {
     let given = match peer {
         true => vec![],
         false => s
             .mate_recall_in(&t.id, project, mm::PROMPT_TOKENS)
             .unwrap_or_default(),
     };
-    assemble(Some(s), t, roster, project, &given, peer)
+    assemble(
+        Some(s),
+        t,
+        roster,
+        project,
+        &given,
+        peer,
+        Some(this_computer(dm)),
+    )
+}
+
+/// The computer a Pilot's run here is on, for section 4: its name and system, and whether a browser and the screen are
+/// within the tools' reach (`computer` drives a screen on macOS and Windows only).
+fn this_computer(dm: bool) -> sequence_core::pilot_prompt::PromptHost {
+    sequence_core::pilot_prompt::PromptHost {
+        machine: crate::peers::devices::default_device_name(),
+        os: std::env::consts::OS.to_string(),
+        browser: crate::browser::chrome::ChromeDriver::available(),
+        screen: cfg!(any(windows, target_os = "macos")),
+        dm,
+    }
 }
 
 /// [`brief`] and [`brief_with_memory`]: with a store, the connectors this Pilot's run gets (`connectors::for_run`)
@@ -60,6 +92,7 @@ fn assemble(
     project: Option<&str>,
     memories: &[MateMemory],
     guest: bool,
+    host: Option<sequence_core::pilot_prompt::PromptHost>,
 ) -> String {
     use sequence_core::connectors as cx;
     let skills = match t.pilot.skills.is_empty() {
@@ -107,6 +140,7 @@ fn assemble(
         missing,
         project.map(String::from),
         guest,
+        host,
     )
 }
 
@@ -406,12 +440,13 @@ pub fn turn_brief(
     peer: bool,
 ) -> Option<String> {
     match turn_mate(s, mate, thread_id) {
-        Some(t) => Some(brief_with_memory(
+        Some(t) => Some(with_memory(
             s,
             &t,
             &s.teammates().unwrap_or_default(),
             project,
             peer,
+            crate::dm::teammate_of(s, thread_id).is_some(),
         )),
         None => lead_brief(s, role_brief),
     }
@@ -1182,6 +1217,46 @@ mod tests {
         assert!(direct_turn(&s, "homer")
             .unwrap_err()
             .contains("another computer"));
+    }
+
+    /// A Pilot on a Mac said it could not see or use anything on the desktop: its turn never said which computer it ran
+    /// on. A Pilot's turn here names this computer and its system, in a chat with the tools that reach it and in its
+    /// direct message (which reads the workspace only) by a thread it delegates; a peer's prompt (a guest) gets neither.
+    #[test]
+    fn a_pilots_turn_names_this_computer_and_how_it_reaches_it() {
+        let s = Store::memory_db().unwrap();
+        let j = mate("Juniper", "Review", None);
+        s.put_teammate(&j).unwrap();
+        let chat = s.create_thread("Chat", "claude", None).unwrap();
+        let dm = crate::dm::open(&s, &j, None).unwrap();
+        let here = format!(
+            "This computer: {} (",
+            crate::peers::devices::default_device_name()
+        );
+        let os = match std::env::consts::OS {
+            "macos" => "macOS",
+            "windows" => "Windows",
+            other => other,
+        };
+        let in_chat = turn_brief(&s, Some(&j), chat, None, None, false).unwrap();
+        assert!(in_chat.contains(&here) && in_chat.contains(os), "{in_chat}");
+        assert!(in_chat.contains("You run on it: its files and shell through your own tools"));
+        assert!(in_chat.contains("Never tell the person you cannot see or use this computer."));
+        assert_eq!(
+            in_chat.contains("its screen and apps through the computer tool"),
+            cfg!(any(windows, target_os = "macos"))
+        );
+        let in_dm = turn_brief(&s, Some(&j), dm, None, None, false).unwrap();
+        assert!(
+            in_dm.contains("a thread you delegate runs on this computer with its files and shell"),
+            "{in_dm}"
+        );
+        assert!(
+            !in_dm.contains("request_tools"),
+            "a DM lists no request_tools"
+        );
+        let guest = turn_brief(&s, Some(&j), chat, None, None, true).unwrap();
+        assert!(!guest.contains("This computer:"), "{guest}");
     }
 
     /// Persona once (lane A): a Pilot's full block is sent on a fresh vendor session and on a native

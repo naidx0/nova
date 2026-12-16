@@ -173,6 +173,7 @@ pub fn plan(req: &RunRequest, settings: Option<(String, MemberModel)>) -> Result
                     model: e.model.clone(),
                     effort: e.effort.clone(),
                 }),
+                host: None,
                 ask_before: vec![],
                 permission: None,
                 guest_from: (!req.prompt.own).then(|| req.prompt.from_name.clone()),
