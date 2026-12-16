@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 Object.assign(globalThis, { matchMedia: () => ({ matches: false }), window: { nova: {} } });
-const { Execution } = await import("../src/session");
+const { Execution, Earlier } = await import("../src/session");
 
 test("sharing keeps the coding sidebar, worktree and composer on the host", () => {
   const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
@@ -51,4 +51,12 @@ test("only an acknowledged prompt missing from a later poll reports a drop", asy
   assert.deepEqual(checkReceipts(ids, ids, receipts), { waiting: ["waiting"], dropped: true });
   assert.deepEqual(checkReceipts(ids, ids, {}), { waiting: [], dropped: true });
   assert.deepEqual(checkReceipts(["a"], ["a"], { a: "cancelled" }), { waiting: [], dropped: true });
+});
+
+test("a long shared thread opens on its newest messages with a quiet note", () => {
+  assert.equal(renderToStaticMarkup(<Earlier omitted={undefined} />), "");
+  const html = renderToStaticMarkup(<Earlier omitted={12} />);
+  assert.ok(html.includes("Showing the latest messages"));
+  assert.ok(html.includes('class="muted'));
+  assert.ok(!html.includes("style="));
 });

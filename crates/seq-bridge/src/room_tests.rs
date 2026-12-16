@@ -368,6 +368,51 @@ fn coding_snapshot_survives_a_slow_host_and_a_lost_read_during_reconnect() {
 }
 
 #[test]
+fn coding_snapshot_merges_later_reads_into_the_same_messages_the_host_sees() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("host"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("guest"), &net, Arc::default(), "Birch");
+    let tid = a
+        .api
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Review", "codex", None)
+        .unwrap();
+    let append = |role: &str, body: &str| {
+        a.api
+            .store
+            .lock()
+            .unwrap()
+            .add_message(tid, role, "text", body)
+            .unwrap()
+    };
+    append("user", "First prompt");
+    append("agent", "First reply");
+    let thread = tid.to_string();
+    let guest = join_session(&a, &b, &thread);
+    let same = || {
+        let mine = call(&b, "session.snapshot", json!({"thread":guest})).unwrap();
+        let host = call(&a, "session.snapshot", json!({"thread":thread})).unwrap();
+        assert_eq!(mine["messages"], host["messages"]);
+        assert!(mine.get("omitted").is_none());
+        mine["messages"].as_array().unwrap().len()
+    };
+    assert_eq!(same(), 2);
+    append("user", "Second prompt");
+    append("agent", "Working");
+    assert_eq!(same(), 4);
+    // The reply grows in place and a third prompt follows it.
+    append("agent", " and done");
+    append("user", "Third prompt");
+    assert_eq!(same(), 5);
+    assert_eq!(same(), 5);
+    stop(b);
+    stop(a);
+}
+
+#[test]
 fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();

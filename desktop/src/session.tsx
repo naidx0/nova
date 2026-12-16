@@ -18,6 +18,11 @@ export function Execution({ session: s }: { session: Data }) {
   </div>;
 }
 
+// The host left out the oldest messages so the thread fits one read.
+export function Earlier({ omitted }: { omitted?: number }) {
+  return omitted ? <p className="muted text-sm py-2" role="status">Showing the latest messages</p> : null;
+}
+
 export function Manage({ thread, close, revision }: { thread: string; close: () => void; revision: number }) {
   const [s, set] = useState<Data>();
   const [error, fail] = useState("");
@@ -134,6 +139,7 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
         follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64;
       }}>
         <div className="measure">
+          <Earlier omitted={s.omitted} />
           {s.messages.map((m: Data) => <section key={m.id} className="py-3">
             <b className={m.role === "agent" ? "capitalize" : ""}>{m.author}</b>{m.host && <small className="muted ml-2">Host</small>}<p className="whitespace-pre-wrap break-words">{m.body}</p>
           </section>)}

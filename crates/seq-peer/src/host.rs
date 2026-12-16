@@ -98,7 +98,6 @@ pub(crate) fn ahead(at: i64, clock: i64) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostEvent {
     SessionRequest {
-        deadline: i64,
         key: KeyId,
         request: String,
     },
@@ -3176,7 +3175,6 @@ impl HostSession {
                     && self.fresh(key, "session", sent_at, now) =>
             {
                 self.events.push(HostEvent::SessionRequest {
-                    deadline: sent_at.saturating_add(SESSION_TIMEOUT_MS as i64),
                     key,
                     request: request.clone(),
                 });

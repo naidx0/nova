@@ -3175,7 +3175,7 @@ impl Machine {
         let title = h.s.roster().title.clone();
         for ev in evs {
             match ev {
-                HostEvent::SessionRequest{key,request,deadline}=>self.sessions.inbox.push((chat.into(),key,request,deadline)),
+                HostEvent::SessionRequest{key,request}=>self.sessions.inbox.push((chat.into(),key,request,std::time::Instant::now())),
                 HostEvent::JoinRequest {
                     key,
                     name,
