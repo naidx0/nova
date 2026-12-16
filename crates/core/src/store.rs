@@ -2624,9 +2624,14 @@ impl Store {
         self.conn.execute(
             "INSERT OR REPLACE INTO run_checkpoints(thread_id,run,prompt,last,agent,model,effort,project,work)
              VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8)",
-            params![thread,run,prompt,side.agent,crate::proof::redact_secrets(&side.model),
+            params![
+                thread, run, prompt, side.agent,
+                crate::proof::redact_secrets(&side.model),
                 side.effort.as_deref().map(crate::proof::redact_secrets),
-                crate::proof::redact_secrets(project),crate::proof::redact_secrets(work)])?;
+                crate::proof::redact_secrets(project),
+                crate::proof::redact_secrets(work)
+            ],
+        )?;
         Ok(())
     }
 
@@ -2634,11 +2639,21 @@ impl Store {
         self.conn.query_row(
             "SELECT run,prompt,last,completed,agent,model,effort,project,work FROM run_checkpoints
              WHERE thread_id=?1 AND prompt=?2",
-            params![thread,self.handoff_mark(thread)?], |r| Ok(RunCheckpoint {
-                run:r.get(0)?,prompt:r.get(1)?,last:r.get(2)?,completed:r.get(3)?,
-                side: crate::context_handoff::Side {agent:r.get(4)?, model:r.get(5)?,effort:r.get(6)?},
-                project:r.get(7)?,work:r.get(8)?,
-            })).optional()
+            params![thread, self.handoff_mark(thread)?],
+            |r| Ok(RunCheckpoint {
+                run: r.get(0)?,
+                prompt: r.get(1)?,
+                last: r.get(2)?,
+                completed: r.get(3)?,
+                side: crate::context_handoff::Side {
+                    agent: r.get(4)?,
+                    model: r.get(5)?,
+                    effort: r.get(6)?,
+                },
+                project: r.get(7)?,
+                work: r.get(8)?,
+            }),
+        ).optional()
     }
 
     /// A harness server for a run whose steps show in its thread: thread tools write no activity row there.
@@ -5368,7 +5383,10 @@ impl Store {
                     )?;
                 }
                 if let AgentEvent::ProviderSwitch { to, .. } = ev {
-                    tx.execute("UPDATE run_checkpoints SET agent=?3,model='',effort=NULL WHERE thread_id=?1 AND run=?2",params![thread_id,run_id,to])?;
+                    tx.execute(
+                        "UPDATE run_checkpoints SET agent=?3,model='',effort=NULL WHERE thread_id=?1 AND run=?2",
+                        params![thread_id, run_id, to],
+                    )?;
                 }
                 if matches!(ev, AgentEvent::Paused { .. }) {
                     checkpoint_progress(&tx, thread_id)?;

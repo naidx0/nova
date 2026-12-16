@@ -688,8 +688,11 @@ impl Api {
     /// Only the selection and an optimistic concurrency check leave the engine.
     pub fn continuation_pick(&self, id: i64) -> R<Option<serde_json::Value>> {
         let s = self.store.lock().map_err(e)?;
-        Ok(local_checkpoint(&s, id)?.map(|(c,_)| {
-            serde_json::json!({"prompt":c.prompt, "agent":c.side.agent,"model":c.side.model,"effort":c.side.effort})
+        Ok(local_checkpoint(&s, id)?.map(|(c, _)| {
+            serde_json::json!({
+                "prompt": c.prompt, "agent": c.side.agent,
+                "model": c.side.model, "effort": c.side.effort
+            })
         }))
     }
 
@@ -731,18 +734,26 @@ impl Api {
                 .map_or_else(|| project.clone(), |v| v.0);
             (project, work)
         };
-        if std::fs::canonicalize(project).map_err(e)? != PathBuf::from(&c.project)
-            || std::fs::canonicalize(work).map_err(e)? != PathBuf::from(&c.work)
+        if std::fs::canonicalize(project).map_err(e)? != std::path::Path::new(&c.project)
+            || std::fs::canonicalize(work).map_err(e)? != std::path::Path::new(&c.work)
         {
             return Err("The original workspace is no longer available.".into());
         }
         let account = live.continuation_account(id, &to.agent)?;
         self.handoff_preview(id, &to.agent, Some(&to.model), to.effort.as_deref())?;
         if running {
-            let drain = self
-                .runs
-                .stop_and_drain(&c.run)
-                .ok_or("This run is already stopping.")?;
+            let drain = {
+                // Account probes may take time. Recheck the pin and queue before signalling the run.
+                let s = self.store.lock().map_err(e)?;
+                if !local_checkpoint(&s, id)?
+                    .is_some_and(|(saved, busy)| busy && saved.run == c.run)
+                {
+                    return Err("The run changed before it could stop.".into());
+                }
+                self.runs
+                    .stop_and_drain(&c.run)
+                    .ok_or("This run is already stopping.")?
+            };
             live.stop_delegated(id, false)?;
             tokio::time::timeout(std::time::Duration::from_secs(30), drain)
                 .await
