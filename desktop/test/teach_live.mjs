@@ -31,6 +31,9 @@ export async function verifyTeach({ app, page, project, home, snap }) {
     const panel = page.getByRole("region", { name: "Teach browser flow" });
     const button = (name) => panel.getByRole("button", { name, exact: true });
     await button("Start recording").click();
+    const share = page.getByTitle("Agents cannot inspect this preview", { exact: true });
+    await share.waitFor();
+    assert.equal(await share.getAttribute("aria-pressed"), "false", "Teach leaves agent access off");
     const address = page.getByRole("textbox", { name: "Address" });
     await address.fill(url);
     await address.press("Enter");

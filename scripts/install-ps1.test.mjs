@@ -33,6 +33,8 @@ function serve(dir, { sum } = {}) {
   writeFileSync(path.join(build, "seq-bridge.exe"), "bridge");
   mkdirSync(path.join(build,"resources/app"),{recursive:true});
   writeFileSync(path.join(build,"resources/app/main.cjs"), "glass");
+  mkdirSync(path.join(build, "resources/app/icons"), { recursive: true });
+  writeFileSync(path.join(build, "resources/app/icons/nova.ico"), "ico");
   const www = path.join(dir, "www");
   mkdirSync(www, { recursive: true });
   const zip = path.join(www, asset);
@@ -59,6 +61,19 @@ test("install.ps1 parses", { skip }, () => {
   assert.equal(spawnSync("powershell.exe", ["-NoProfile", "-Command", parser], { windowsHide: true }).status, 0);
 });
 
+/** The shortcut at `lnk` wears Nova's .ico and carries the AppUserModelID main.cjs gives Nova's windows. */
+function shortcutIsNovas(lnk, prefix) {
+  // The path travels in the environment, so a quote in it cannot end the PowerShell string.
+  const read = (expr) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", expr],
+    { encoding: "utf8", windowsHide: true, env: { ...process.env, NOVA_TEST_LNK: lnk } });
+  // Nova's .ico, never the exe's cached icon, which an update over an older build would keep showing.
+  const icon = read("(New-Object -ComObject WScript.Shell).CreateShortcut($env:NOVA_TEST_LNK).IconLocation");
+  assert.equal(icon.stdout.trim(), `${path.join(prefix, "resources", "app", "icons", "nova.ico")},0`, icon.stderr);
+  // A pinned shortcut and the running window are one taskbar button only when their ids match.
+  const id = read("$f = Get-Item -LiteralPath $env:NOVA_TEST_LNK; (New-Object -ComObject Shell.Application).Namespace($f.DirectoryName).ParseName($f.Name).ExtendedProperty('System.AppUserModel.ID')");
+  assert.equal(id.stdout.trim(), "app.sequence.next", id.stderr);
+}
+
 test("install.ps1 installs both exes per user and adds a Start menu shortcut", { skip }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), "install-ps1-"));
   try {
@@ -69,8 +84,11 @@ test("install.ps1 installs both exes per user and adds a Start menu shortcut", {
     assert.equal(readFileSync(path.join(prefix, "seqd.exe"), "utf8"), "seqd");
     assert.equal(readFileSync(path.join(prefix, "seq-bridge.exe"), "utf8"), "bridge");
     assert.equal(readFileSync(path.join(prefix,"resources/app/main.cjs"),"utf8"),"glass");
-    assert.ok(existsSync(path.join(dir, "StartMenu", "Nova.lnk")), "the Start menu shortcut");
+    const lnk = path.join(dir, "StartMenu", "Nova.lnk");
+    assert.ok(existsSync(lnk), "the Start menu shortcut");
+    shortcutIsNovas(lnk, prefix);
     assert.equal(run(dir, serve(dir), profile(dir)).status, 0, "a second run replaces its own install");
+    shortcutIsNovas(lnk, prefix);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

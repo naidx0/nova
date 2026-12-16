@@ -661,6 +661,10 @@ impl BrowserDriver for ChromeDriver {
         let (b, t) = self.tab(run, false).await?;
         page::reload(&b.cdp, &t.sid).await
     }
+    async fn previous(&self, run: &str) -> Result<Option<String>, String> {
+        let (b, t) = self.tab(run, false).await?;
+        page::previous(&b.cdp, &t.sid).await
+    }
     async fn page(&self, run: &str) -> Result<Page, String> {
         let (b, t) = self.tab(run, false).await?;
         page::info(&b.cdp, &t.sid).await

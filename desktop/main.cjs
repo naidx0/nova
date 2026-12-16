@@ -22,7 +22,7 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
-const { fit, ring, level, snapshot, artifact, SURFACES, permits, writePage } = require("./preview.cjs");
+const { fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages } = require("./preview.cjs");
 const { teachCapture } = require("./teach_capture.cjs");
 const updater = require("./updater.cjs");
 let google;
@@ -57,6 +57,8 @@ const entry = pathToFileURL(join(__dirname, "dist", "index.html")).href;
 // Nova's own icon (icon.mjs), never Electron's: Windows draws the window's in the taskbar, and a source run's Dock shows
 // Electron's own until it is set.
 const appIcon = join(__dirname, "icons", process.platform === "win32" ? "nova.ico" : "nova.png");
+// Windows groups taskbar buttons and Alt+Tab by this id; left unset, Nova shares Electron's default identity.
+if (process.platform === "win32") app.setAppUserModelId("app.sequence.next");
 let win,
   child,
   socket,
@@ -71,6 +73,7 @@ let win,
   logged,
   noted;
 const logs = ring();
+const page = pages();
 const teach = teachCapture(ipcMain, (event) => {
   if (win && !win.isDestroyed()) win.webContents.send("event", event);
 });
@@ -178,7 +181,7 @@ function dispose() {
   if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);
   pane = source = undefined;
   paneTeachView = paneTarget = teachPreload = undefined;
-  tell();
+  tell(true);
 }
 const origin = (url) => {
   try {
@@ -188,14 +191,20 @@ const origin = (url) => {
   }
 };
 // The engine keeps what an agent may inspect: the page, its width, and whether it is still on the site the person
-// opened. An artifact's page is none of these.
-function tell() {
+// opened. An artifact's page is none of these. Each new page, address and close moves the page on (`moved`); a look is
+// answered only once the engine recorded the page it is about.
+function tell(moved) {
+  const gen = moved ? page.move() : page.now;
   const url = pane && /^https?:\/\//.test(source) ? source : null;
   request("preview.state", {
+    gen,
     url,
     viewport,
     opened: !!url && origin(url) === origin(opened),
-  }).catch(() => {});
+  }).then(
+    () => page.told(gen, true),
+    () => page.told(gen, false),
+  );
 }
 // The page's console counts reach the Browser's Console pill at most every 150 ms, however fast the page logs.
 function note() {
@@ -222,6 +231,11 @@ function watch(contents) {
     if (code === -3) return;
     logs.push("error", (mainFrame ? "The page failed to load: " : "A load failed: ") + description, url);
     note();
+    // The page itself did not load: its blank pane steps aside and the Browser shows why, with a Retry.
+    const failed = failure(code, description, url, mainFrame);
+    if (!failed || pane?.webContents !== contents) return;
+    pane?.setVisible(false);
+    if (win && !win.isDestroyed()) win.webContents.send("event", { topic: "preview.failed", ...failed });
   });
   contents.on("render-process-gone", (_, details) => {
     logs.push("error", "The page stopped: " + details.reason);
@@ -231,9 +245,10 @@ function watch(contents) {
 // An agent's look at the preview, asked by the engine once it has checked the page may be shared. The snapshot runs in
 // a world of its own, so the page's scripts cannot see or change it.
 const PEEK = 1001;
-async function inspect({ id, what } = {}) {
+async function inspect({ id, what, gen } = {}) {
   let result, error;
   try {
+    page.check(gen);
     if (!pane || !/^https?:\/\//.test(source)) throw Error("No build preview is open");
     const contents = pane.webContents;
     if (what === "screenshot") {
@@ -246,10 +261,13 @@ async function inspect({ id, what } = {}) {
       ]);
     else if (what === "console") result = { entries: logs.list() };
     else result = { url: source, title: contents.getTitle(), viewport, ...logs.counts() };
+    // Re-check after async capture so navigation during capture never returns new-page data under the old gen.
+    page.check(gen);
   } catch (err) {
+    result = undefined;
     error = String(err?.message || err);
   }
-  request("preview.answer", { id, result, error }).catch(() => {});
+  request("preview.answer", { id, gen, result, error }).catch(() => {});
 }
 async function preview(spec) {
   if (!spec) return dispose();
@@ -303,21 +321,22 @@ async function preview(spec) {
     });
     const contents = pane.webContents;
     const reportUrl = (_, nextUrl) => {
-      if (pane?.webContents === contents && win && !win.isDestroyed() && /^https?:\/\//.test(nextUrl)) {
-        source = nextUrl;
+      if (pane?.webContents !== contents) return;
+      source = nextUrl;
+      tell(true);
+      if (win && !win.isDestroyed() && /^https?:\/\//.test(nextUrl))
         win.webContents.send("event", { topic: "preview.url", url: nextUrl });
-        tell();
-      }
     };
     pane.webContents.on("did-navigate", reportUrl);
     pane.webContents.on("did-navigate-in-page", (event, nextUrl, mainFrame) => {
       if (mainFrame) reportUrl(event, nextUrl);
+      else if (pane?.webContents === contents) tell(true);
     });
     win.contentView.addChildView(pane);
     source = target;
     opened = html == null ? target : undefined;
     viewport = width;
-    tell();
+    tell(true);
     pane.webContents.loadURL(target).catch(() => {});
   } else {
     pane.setBackgroundColor(bg);

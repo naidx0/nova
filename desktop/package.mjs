@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import executable from "electron";
+import { brandExe } from "./exe-icon.mjs";
 
 const [out, bridge, daemon] = process.argv.slice(2);
 if (!out || !bridge || !daemon)
@@ -45,6 +46,10 @@ renameSync(
   join(bin, mac ? "Electron" : "electron" + suffix),
   join(bin, "sequence" + suffix),
 );
+if (win) {
+  const exe = join(bin, "sequence" + suffix);
+  writeFileSync(exe, brandExe(readFileSync(exe), readFileSync(join(src, "icons", "nova.ico"))));
+}
 copy(bridge, join(bin, "seq-bridge" + suffix));
 copy(daemon, join(bin, "seqd" + suffix));
 mkdirSync(resources, { recursive: true });

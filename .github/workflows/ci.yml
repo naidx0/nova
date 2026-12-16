@@ -482,6 +482,11 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: npm ci --prefix desktop --no-audit --no-fund
+      # Electron 43 downloads its binary on first use; the component tests stamp the real electron.exe.
+      - name: Electron's binary
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node desktop/node_modules/electron/install.js
       - name: desktop typecheck
         if: ${{ !cancelled() }}
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}/desktop

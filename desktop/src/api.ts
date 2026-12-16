@@ -703,10 +703,10 @@ export interface DesktopRpc {
   ];
   "preview.run": [ProjectScope, { script: string | null; url: string | null }];
   "preview.stop": [NoArgs, null];
-  "preview.state": [{ url: string | null; viewport?: string; opened?: boolean }, null];
+  "preview.state": [{ gen: number; url: string | null; viewport?: string; opened?: boolean }, null];
   "preview.share": [{ on: boolean }, PreviewLink];
   "preview.inspect": [{ what: "state" | "console" | "screenshot" | "dom" }, Data];
-  "preview.answer": [{ id: number; result?: Data; error?: string }, null];
+  "preview.answer": [{ id: number; gen: number; result?: Data; error?: string }, null];
   thread: [{ thread: string }, { row: Data | null }];
   workspace: [{ id?: string; name: string }, Data];
   home: [NoArgs, Home];

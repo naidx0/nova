@@ -271,6 +271,11 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // Windows: the renderer installed, typechecked, tested and built within its launch budget; no cargo test runs there.
   const winRun = run("electron-windows");
   for (const cmd of [/npm ci --prefix desktop/, /npx tsc --noEmit/, /npm test --prefix desktop/, /npm run build --prefix desktop/]) assert.match(winRun, cmd, `electron-windows: ${cmd}`);
+  // Electron 43 downloads its binary on first use; the stamping test needs the real electron.exe before it runs.
+  const winSteps = job("electron-windows").steps;
+  const electron = winSteps.findIndex((s) => /^node desktop\/node_modules\/electron\/install\.js$/.test((s.run ?? "").trim()));
+  assert.ok(electron > winSteps.findIndex((s) => /npm ci --prefix desktop/.test(s.run ?? "")), "electron-windows: Electron's binary after the install");
+  assert.ok(electron < winSteps.findIndex((s) => /npm test --prefix desktop/.test(s.run ?? "")), "electron-windows: and before the tests");
   for (const line of winRun.split("\n")) assert.ok(!(/cargo nextest run/.test(line) && !/--no-run/.test(line)) && !/cargo test/.test(line), `electron-windows runs no cargo test: ${line}`);
   // The launch budget is the production build's own: vite.config.ts fails a build whose launch chunk passes it.
   const vite = fs.readFileSync(path.join(ROOT, "desktop", "vite.config.ts"), "utf8");
