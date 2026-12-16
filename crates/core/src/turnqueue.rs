@@ -190,9 +190,21 @@ impl Store {
 
     /// [`Self::set_thread_permission_mode`]'s `(provider, mode)` for `thread_id`; `None` until one is picked.
     pub fn thread_permission_mode(&self, thread_id: i64) -> Option<(String, String)> {
-        let v = self.kv(&perm_mode_key(thread_id)).ok().flatten()?;
-        let (p, m) = v.split_once('\n')?;
-        Some((p.to_string(), m.to_string()))
+        self.checked_thread_permission_mode(thread_id)
+            .ok()
+            .flatten()
+    }
+
+    pub fn checked_thread_permission_mode(
+        &self,
+        thread_id: i64,
+    ) -> rusqlite::Result<Option<(String, String)>> {
+        self.kv(&perm_mode_key(thread_id))?
+            .map(|v| {
+                let (p, m) = v.split_once('\n').ok_or(rusqlite::Error::InvalidQuery)?;
+                Ok((p.to_string(), m.to_string()))
+            })
+            .transpose()
     }
 
     /// The mode the queued turn taken last for `thread_id` runs in ([`Self::queue_add_in`]), once: the turn that starts
@@ -514,34 +526,38 @@ impl Store {
     /// Every timed resume due at `now_ms` whose thread is not running, as the retry to send; each is taken (its time
     /// cleared). A shell calls it on its minute tick.
     pub fn turns_due(&self, now_ms: i64) -> Result<Vec<Retry>, ApiError> {
-        let due: Vec<i64> = self
+        self.due_threads(now_ms)?
+            .into_iter()
+            .filter_map(|id| self.claim_due_turn(id, now_ms).transpose())
+            .collect()
+    }
+
+    /// List candidates without consuming timers. The shell reserves one launch at a time.
+    pub fn due_threads(&self, now_ms: i64) -> Result<Vec<i64>, ApiError> {
+        Ok(self
             .conn
             .prepare(
                 "SELECT thread_id FROM turn_next WHERE resume_at<=?1 ORDER BY resume_at, thread_id",
             )?
             .query_map([now_ms], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut out = vec![];
-        for thread_id in due {
-            // A thread the person deleted, stopped or archived is never resumed: its timer just lapses (its row may
-            // outlive the thread; a missing one fails this pass for nobody).
-            let ok = self
-                .thread(thread_id)?
-                .is_some_and(|t| !t.archived && !ThreadStatus::Stopped.is(&t.status));
-            if !ok {
-                let _ = self.conn.execute(
-                    "UPDATE turn_next SET resume_at=NULL WHERE thread_id=?1",
-                    [thread_id],
-                );
-                continue;
-            }
-            if working(&self.thread_or_refuse(thread_id)?) {
-                continue;
-            }
-            self.turn_resume_at(thread_id, None)?;
-            out.extend(self.turn_retry(thread_id).ok());
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Recheck the deadline at claim time. Working threads keep their timer, stopped or gone ones lapse.
+    pub fn claim_due_turn(&self, thread_id: i64, now_ms: i64) -> Result<Option<Retry>, ApiError> {
+        let thread = self.thread(thread_id)?;
+        let eligible = thread.filter(|t| !t.archived && !ThreadStatus::Stopped.is(&t.status));
+        if eligible.as_ref().is_some_and(working) {
+            return Ok(None);
         }
-        Ok(out)
+        let taken = self.conn.execute(
+            "UPDATE turn_next SET resume_at=NULL, updated_at=?3 WHERE thread_id=?1 AND resume_at<=?2",
+            params![thread_id,now_ms,now()],
+        )?;
+        if taken == 0 || eligible.is_none() {
+            return Ok(None);
+        }
+        Ok(self.turn_retry(thread_id).ok())
     }
 
     /// Earliest scheduled `resume_at` in Unix milliseconds the shell's resume loop can act on (`None` when none is

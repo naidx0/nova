@@ -513,6 +513,33 @@ its last chat turn (after failover, the agent that finished it), else its last t
 agent. The thread's agent in `limits` is this `seat.agent`, and so is a workbench row's `agent` (its provider mark). The composer of an open thread shows `seat` until the person
 picks another model there; a pick in a thread never changes the app's default.
 
+### Continue a local coding run
+
+Desktop `detail` returns `checkpoint: null` or `{prompt, agent, model, effort}` beside `detail`. The numeric
+`prompt` is the current owner message ID. A newer request invalidates it. On this computer the store keeps one
+checkpoint per thread, with the run, selection, project and working folder. A pause, stop, failure or startup
+recovery records the last progress row and last completed tool row. These references point to the saved request,
+plan, replies and tool results. The checkpoint copies no prompt, output or account data.
+
+`thread_hotswap {thread_id, prompt, provider, model, effort} -> null` continues that run in the same thread.
+Use the displayed numeric IDs and an offered provider and model. An empty effort means the default.
+A live swap checks the target and handoff budget before stopping the run, waits for its event pump, then
+checks the final transcript again. Stop cancels the pending replacement. A simultaneous send or swap
+cannot start another turn. A stopped or failed run can continue after restart. The engine commits the
+new request, ownership marker, checkpoint and running status together.
+
+Remote pins, changed runs, queued messages, unresolved questions or approvals, unsupported picks and
+missing workspaces refuse the request. The target must launch on the exact account checked for this run.
+To leave a restrictive provider mode, explicitly select a permission mode for the target first.
+A continuation stays on the selected provider even when project failover is enabled. Timed retries
+reserve the thread before consuming a timer. Messages sent to an active turn can still steer it.
+
+A continuation sends the bounded, redacted context handoff through the checkpoint even when the provider
+stays the same. It refuses a handoff that would carry only the latest question. The new turn asks the agent to
+verify unfinished work and skip completed steps. Completed tool actions carry redacted labels and row IDs.
+The boundary is the saved transcript and existing files.
+There is no rollback or replay of tool calls, and an interrupted external operation can have an unknown outcome.
+
 ### The limit card (`seq_shell::v2_bridge::limits`)
 
 `v2_thread_detail.limit` is `{provider, resets_at_ms, armed, waiting, switch_to?}` while a plan limit holds the thread,

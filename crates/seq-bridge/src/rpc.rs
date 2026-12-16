@@ -64,43 +64,21 @@ fn steer(api: &Arc<Api>, tid: i64, row: i64, req: seq_shell::v2_bridge::V2Prompt
         .map_err(|e| e.message)?;
     let api = api.clone();
     seq_shell::rt::spawn(async move {
-        // A thread that cannot be read counts as working: its message stays queued, never sent over a live turn.
-        let busy = |api: &Api| {
-            api.store.lock().map_or(true, |db| {
-                db.thread(tid).map_or(true, |t| {
-                    t.is_some_and(|t| {
-                        sequence_core::store::ThreadStatus::parse(&t.status)
-                            .is_some_and(sequence_core::store::ThreadStatus::is_working)
-                    })
-                })
-            })
-        };
-        // A stopped turn ends within moments; one that never does keeps the message queued, never lost.
+        // Competing steers wait for their own launch without removing or re-queuing each other's rows.
         for _ in 0..600 {
-            if !busy(&api) {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        // Claim the row itself: sent already by whatever ended the turn, or still running, it is left alone.
-        if busy(&api) || !api.queue_remove(row).unwrap_or(false) {
-            return;
-        }
-        match send(&api, req.clone()) {
-            // Another turn started in between: this send queued behind it, so steer that row.
-            Ok((_, Some(next))) => {
-                let _ = steer(&api, tid, next, req);
-            }
-            Ok(_) => {}
-            Err(why) => {
-                if let Ok(db) = api.store.lock() {
-                    let _ = db.add_message(tid, "user", "text", &req.text);
-                    let _ = db.add_message(tid, "agent", "error", &why);
+            match api.v2_try_send_queued(req.clone(), row) {
+                Ok(true) => return,
+                Ok(false) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+                Err(why) => {
+                    if let Ok(db) = api.store.lock() {
+                        let _ = db.add_message(tid, "agent", "error", &why);
+                    }
+                    api.events.emit(
+                        "thread://event",
+                        json!({"thread_id":tid,"event":{"type":"error","message":why}}),
+                    );
+                    return;
                 }
-                api.events.emit(
-                    "thread://event",
-                    json!({"thread_id":tid,"event":{"type":"error","message":why}}),
-                );
             }
         }
     });
@@ -252,7 +230,7 @@ pub fn dispatch(
                         .collect())
                 })?,
             };
-            json!({"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":api.thread_messages(tid,None,None)?,"artifacts":artifacts,"host":files::host_state(api,&p)})
+            json!({"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":api.thread_messages(tid,None,None)?,"artifacts":artifacts,"host":files::host_state(api,&p)})
         }
         "artifact" => {
             let id = p["id"].as_i64().ok_or("Missing artifact")?;
@@ -262,6 +240,17 @@ pub fn dispatch(
                 )?),
                 None => json!(seq_shell::rt::block_on(api.artifact_content(id))?),
             }
+        }
+        "thread_hotswap" => {
+            let tid = p["thread_id"].as_i64().ok_or("Missing thread_id")?;
+            let prompt = p["prompt"].as_i64().ok_or("Missing prompt")?;
+            let target = sequence_core::context_handoff::Side {
+                agent: s("provider")?,
+                model: s("model")?,
+                effort: Some(s("effort")?).filter(|v| !v.is_empty()),
+            };
+            seq_shell::rt::block_on(api.thread_hotswap(tid, prompt, target))?;
+            Value::Null
         }
         "send" => {
             let req: seq_shell::v2_bridge::V2PromptRequest = from_value(p).map_err(e)?;

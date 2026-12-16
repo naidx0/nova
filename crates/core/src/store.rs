@@ -691,6 +691,18 @@ impl ArchiveSource {
     }
 }
 
+/// A local continuation points into the original transcript. No prompt, output or account is copied.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RunCheckpoint {
+    pub run: String,
+    pub prompt: i64,
+    pub last: i64,
+    pub completed: Option<i64>,
+    pub side: crate::context_handoff::Side,
+    pub project: String,
+    pub work: String,
+}
+
 pub struct Store {
     pub(crate) conn: Connection,
     /// Per-thread JSONL run log beside the database (`{parent}/runlogs`). `None` for an in-memory store.
@@ -774,6 +786,11 @@ CREATE INDEX IF NOT EXISTS run_messages_msg ON run_messages(msg_id, run_id);
 CREATE TRIGGER IF NOT EXISTS run_messages_thread_guard BEFORE INSERT ON run_messages
 WHEN NOT EXISTS(SELECT 1 FROM messages WHERE id=NEW.msg_id AND thread_id=NEW.thread_id)
 BEGIN SELECT RAISE(ABORT, 'run message thread mismatch'); END;
+CREATE TABLE IF NOT EXISTS run_checkpoints(
+  thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+  run TEXT NOT NULL, prompt INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  last INTEGER NOT NULL, completed INTEGER, agent TEXT NOT NULL, model TEXT NOT NULL,
+  effort TEXT, project TEXT NOT NULL, work TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS remote_tasks(
   task_id TEXT PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   parent_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE, agent TEXT NOT NULL, title TEXT NOT NULL,
@@ -2544,10 +2561,28 @@ fn write_thread_status(tx: &Transaction<'_>, id: i64, to: &str, at: i64) -> Resu
             );
         }
     }
+    if matches!(to, "waiting" | "failed" | "stopped") {
+        checkpoint_progress(tx, id)?;
+    }
     tx.execute(
         "UPDATE threads SET status=?2,updated_at=?3 WHERE id=?1",
         params![id, to, at],
     )
+}
+
+fn checkpoint_progress(tx: &Transaction<'_>, thread: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE run_checkpoints AS c SET (last,completed)=(
+           SELECT COALESCE(MAX(m.id),c.prompt),
+             MAX(CASE WHEN m.kind='step' AND json_valid(m.body)
+                      THEN CASE WHEN json_extract(m.body,'$.status')='done' THEN m.id END END)
+           FROM run_messages r JOIN messages m ON m.id=r.msg_id
+           WHERE r.thread_id=c.thread_id AND r.run_id=c.run AND m.id>=c.prompt
+             AND m.kind IN ('text','step','plan','done','error'))
+         WHERE c.thread_id=?1",
+        [thread],
+    )?;
+    Ok(())
 }
 
 /// [`Store::reply_uid_of`]'s query: the row's own uid once logged; else the uid bound to the newest bound row at or
@@ -2583,6 +2618,50 @@ fn exit_status(
 }
 
 impl Store {
+    pub fn begin_checkpoint(
+        &self,
+        thread: i64,
+        run: &str,
+        prompt: i64,
+        side: &crate::context_handoff::Side,
+        project: &str,
+        work: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO run_checkpoints(thread_id,run,prompt,last,agent,model,effort,project,work)
+             VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8)",
+            params![
+                thread, run, prompt, side.agent,
+                crate::proof::redact_secrets(&side.model),
+                side.effort.as_deref().map(crate::proof::redact_secrets),
+                crate::proof::redact_secrets(project),
+                crate::proof::redact_secrets(work)
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn run_checkpoint(&self, thread: i64) -> Result<Option<RunCheckpoint>> {
+        self.conn.query_row(
+            "SELECT run,prompt,last,completed,agent,model,effort,project,work FROM run_checkpoints
+             WHERE thread_id=?1 AND prompt=?2",
+            params![thread, self.handoff_mark(thread)?],
+            |r| Ok(RunCheckpoint {
+                run: r.get(0)?,
+                prompt: r.get(1)?,
+                last: r.get(2)?,
+                completed: r.get(3)?,
+                side: crate::context_handoff::Side {
+                    agent: r.get(4)?,
+                    model: r.get(5)?,
+                    effort: r.get(6)?,
+                },
+                project: r.get(7)?,
+                work: r.get(8)?,
+            }),
+        ).optional()
+    }
+
     /// A harness server for a run whose steps show in its thread: thread tools write no activity row there.
     pub fn set_steps_shown_here(&mut self, on: bool) {
         self.steps_here = on;
@@ -3833,30 +3912,7 @@ impl Store {
         kind: &str,
         body: &str,
     ) -> Result<i64> {
-        let tx = self.conn.unchecked_transaction()?;
-        let at = now();
-        tx.execute(
-            "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,?2,?3,?4,?5)",
-            params![thread_id, role, kind, body, at],
-        )?;
-        let msg_id = tx.last_insert_rowid();
-        tx.execute(
-            "UPDATE threads SET updated_at=?2 WHERE id=?1",
-            params![thread_id, at],
-        )?;
-        tx.execute(
-            "INSERT INTO run_messages(run_id,thread_id,msg_id) VALUES(?1,?2,?3)",
-            params![run_id, thread_id, msg_id],
-        )?;
-        if !streamed_piece(role, kind, body) {
-            crate::memlayers::oplog::msg_pending(&tx)?;
-        }
-        tx.commit()?;
-        if role == "user" && kind == "text" {
-            self.runlog_sink_user(thread_id, body, None);
-        }
-        self.message_written(thread_id, !streamed_piece(role, kind, body));
-        Ok(msg_id)
+        self.add_run_message_by(run_id, thread_id, role, kind, body, None)
     }
 
     /// The assignment that opened a child session, independent of the visible page.
@@ -3909,6 +3965,24 @@ impl Store {
         author: Option<&str>,
     ) -> Result<i64> {
         let tx = self.conn.unchecked_transaction()?;
+        let (msg_id, _) =
+            Self::insert_run_message(&tx, run_id, thread_id, role, kind, body, author)?;
+        tx.commit()?;
+        if role == "user" && kind == "text" {
+            self.runlog_sink_user(thread_id, body, author);
+        }
+        self.message_written(thread_id, !streamed_piece(role, kind, body));
+        Ok(msg_id)
+    }
+    fn insert_run_message(
+        tx: &Transaction<'_>,
+        run_id: &str,
+        thread_id: i64,
+        role: &str,
+        kind: &str,
+        body: &str,
+        author: Option<&str>,
+    ) -> Result<(i64, i64)> {
         let at = now();
         tx.execute(
             "INSERT INTO messages(thread_id,role,kind,body,author,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
@@ -3924,14 +3998,50 @@ impl Store {
             params![run_id, thread_id, msg_id],
         )?;
         if !streamed_piece(role, kind, body) {
-            crate::memlayers::oplog::msg_pending(&tx)?;
+            crate::memlayers::oplog::msg_pending(tx)?;
         }
+        Ok((msg_id, at))
+    }
+
+    /// Keep the previous checkpoint resumable until the entire new turn is durable.
+    pub fn start_checkpoint_turn(
+        &self,
+        thread: i64,
+        run: &str,
+        prompt: &str,
+        side: &crate::context_handoff::Side,
+        folders: (&str, &str),
+        handoff: Option<&crate::context_handoff::Plan>,
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        if self.imported_key(thread)?.is_some() {
+            return Err(read_only());
+        }
+        if let Some(plan) = handoff {
+            self.record_context_handoff(thread, plan, run, None)?;
+        }
+        let (id, at) = Self::insert_run_message(&tx, run, thread, "user", "text", prompt, None)?;
+        self.set_kv(
+            &crate::turnqueue::own_prompt_key(thread),
+            &format!("{id}:{at}"),
+        )?;
+        tx.execute(
+            "UPDATE turn_next SET resume_at=NULL, updated_at=?2 WHERE thread_id=?1",
+            params![thread, at],
+        )?;
+        if self.thread(thread)?.is_some_and(|t| t.agent != side.agent) {
+            let who = serde_json::json!({"type":"who","agent":side.agent}).to_string();
+            self.add_message(thread, "agent", "who", &who)?;
+        }
+        self.begin_checkpoint(thread, run, id, side, folders.0, folders.1)?;
+        write_thread_status(&tx, thread, "running", at)?;
         tx.commit()?;
-        if role == "user" && kind == "text" {
-            self.runlog_sink_user(thread_id, body, author);
+        if handoff.is_some() {
+            let _ = self.prepare_continue(thread, &side.agent, &side.model);
         }
-        self.message_written(thread_id, !streamed_piece(role, kind, body));
-        Ok(msg_id)
+        self.runlog_sink_user(thread, prompt, None);
+        self.message_written(thread, true);
+        Ok(())
     }
     /// 1057: a reply that has ended is stored as one row. Each reply among the thread's trailing streamed text rows (after
     /// its last other row) is folded into the newest of its rows, which keeps its id (and so stays unread and in its run).
@@ -5309,6 +5419,15 @@ impl Store {
                         at,
                     )?;
                 }
+                if let AgentEvent::ProviderSwitch { to, .. } = ev {
+                    tx.execute(
+                        "UPDATE run_checkpoints SET agent=?3,model='',effort=NULL WHERE thread_id=?1 AND run=?2",
+                        params![thread_id, run_id, to],
+                    )?;
+                }
+                if matches!(ev, AgentEvent::Paused { .. }) {
+                    checkpoint_progress(&tx, thread_id)?;
+                }
                 // Offer the folded reply with its ending event, even if the link stays idle.
                 if ends_reply(ev) {
                     crate::memlayers::oplog::msg_pending(&tx)?;
@@ -6375,6 +6494,53 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoint_tracks_paused_stopped_and_interrupted_turns_without_copying_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runs.db");
+        let s = Store::open(&path).unwrap();
+        let t = s.create_thread("test", "claude", None).unwrap();
+        let ask = s
+            .add_run_message("one", t, "user", "text", "private intent")
+            .unwrap();
+        let side = crate::context_handoff::Side {
+            agent: "claude".into(),
+            model: "opus".into(),
+            effort: Some("high".into()),
+        };
+        s.begin_checkpoint(t, "one", ask, &side, "project", "tree")
+            .unwrap();
+        s.set_status(t, "running").unwrap();
+        let step = s
+            .add_run_message(
+                "one",
+                t,
+                "agent",
+                "step",
+                r#"{"status":"done","target":"private output"}"#,
+            )
+            .unwrap();
+        s.add_run_message("one", t, "agent", "step", r#"{"status":"running"}"#)
+            .unwrap();
+        s.set_status(t, "waiting").unwrap();
+        assert_eq!(s.run_checkpoint(t).unwrap().unwrap().completed, Some(step));
+        s.set_status(t, "stopped").unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let c = s.run_checkpoint(t).unwrap().unwrap();
+        assert_eq!((c.prompt, c.completed, c.side), (ask, Some(step), side));
+        assert_eq!((c.project.as_str(), c.work.as_str()), ("project", "tree"));
+        assert!(!format!("{:?}", s.run_checkpoint(t).unwrap()).contains("private"));
+        s.set_status(t, "running").unwrap();
+        let reply = s
+            .add_run_message("one", t, "agent", "text", "partial")
+            .unwrap();
+        assert_eq!(s.settle_orphans("interrupted").unwrap(), 1);
+        assert_eq!(s.run_checkpoint(t).unwrap().unwrap().last, reply);
+        s.add_message(t, "user", "text", "new request").unwrap();
+        assert!(s.run_checkpoint(t).unwrap().is_none());
+    }
 
     #[test]
     fn artifact_turns_keep_the_original_run_and_fall_back_only_for_legacy_versions() {

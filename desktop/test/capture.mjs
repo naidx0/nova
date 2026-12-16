@@ -1149,6 +1149,7 @@ try {
   await click("Send");
   const hold = page.locator(".limitHold");
   await hold.waitFor();
+  assert.equal(await page.locator(".limitHold").count(), 1, "one recovery card for a usage limit");
   assert.match(await hold.innerText(), /Claude reached its usage limit[\s\S]*Resets [\s\S]*Auto-resume armed/);
   await snap("limit");
   await hold.getByRole("button", { name: "Auto-resume on reset" }).click();

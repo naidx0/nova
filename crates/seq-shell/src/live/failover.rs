@@ -185,6 +185,29 @@ impl Live {
         current: &str,
         thread_id: i64,
     ) -> Vec<(Candidate, String)> {
+        self.checked_providers(current, thread_id, None)
+    }
+
+    /// An explicit switch checks just the selected CLI, including a new model on the same account.
+    pub(crate) fn continuation_account(&self, thread: i64, agent: &str) -> crate::R<String> {
+        self.checked_providers("", thread, Some(agent))
+            .into_iter()
+            .next()
+            .map(|(_, id)| id)
+            .ok_or_else(|| {
+                format!(
+                    "{} cannot take this turn now.",
+                    sequence_core::failover::agent_label(agent)
+                )
+            })
+    }
+
+    fn checked_providers(
+        &self,
+        current: &str,
+        thread_id: i64,
+        target: Option<&str>,
+    ) -> Vec<(Candidate, String)> {
         let lineage = self.lineage(thread_id);
         let usage = self.usage_db();
         let now = seq_accounts::now_ms();
@@ -200,7 +223,11 @@ impl Live {
         };
         let scopes = self.default_scopes(&lineage);
         // The project's order wins; else the chain set for this agent on Settings > Agents (T70).
-        let order = {
+        let mut detected = (self.detect)();
+        let order = if let Some(agent) = target {
+            detected.retain(|d| d.kind == agent);
+            Some(vec![agent.to_string()])
+        } else {
             let s = self.store.guard();
             s.thread(thread_id)
                 .ok()
@@ -218,7 +245,7 @@ impl Live {
                 checked_candidates(
                     accounts,
                     &spent,
-                    &(self.detect)(),
+                    &detected,
                     current,
                     &lineage,
                     &scopes,
