@@ -45,8 +45,9 @@ path = "tests/two_computers.rs"
 
 [features]
 default = []
-# Peer chats over the internet (seq-peer's iroh transport + LAN mDNS); the app's `peers` feature turns it on.
-peers = ["seq-peer/iroh", "seq-peer/iroh-mdns"]
+# Peer chats over the internet (seq-peer's iroh transport + LAN mDNS, and the `wss://` client for the device circle's
+# seq-relay, a Nova Connect server's own); the app's `peers` feature turns it on.
+peers = ["seq-peer/iroh", "seq-peer/iroh-mdns", "seq-peer/tls"]
 # `seq-node` for Linux as one static binary (libdbus compiled in): `--features peers,static-node`.
 static-node = ["seq-vault/vendored-dbus"]
 # Test helpers other crates' tests use (`Machine::redeem_blocking`, 841; `StoreActor::count_steps`); never on in
@@ -147,6 +148,8 @@ tokio = { workspace = true, features = ["test-util"] }
 rmcp = { version = "3.9", default-features = false, features = ["server", "transport-io"] }
 # The account tests drive a real `seq-idd` over loopback (crates/seq-shell/src/account.rs).
 seq-idd = { path = "../seq-idd" }
+# ...and a real `seq-relay` beside it, the Nova Connect server's WebSocket relay (peers/ws_net.rs).
+seq-relay = { path = "../seq-relay" }
 # The integration tests (tests/) use the test helpers.
 seq-shell = { path = ".", features = ["testing"] }
 # tests/two_computers.rs may skip relay certificate checks against a local dev relay.

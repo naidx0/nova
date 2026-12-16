@@ -33,6 +33,7 @@ pub mod vault;
 pub mod views;
 pub mod watch;
 pub mod ws_invites;
+pub mod ws_net;
 
 #[cfg(feature = "peers")]
 pub mod iroh_net;

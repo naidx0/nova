@@ -168,9 +168,10 @@ pub fn start_in(dir: &std::path::Path, name: &str, home: Option<std::path::PathB
     #[cfg(feature = "peers")]
     {
         let outbox = dir.join("outbox");
+        // iroh with the person's settings, and the circle's seq-relay WebSocket beside it once one is set.
         let factory: super::machine::NetFactory = Box::new(move |id, s| {
-            Ok(Box::new(super::iroh_net::IrohNet::start(id, s, &outbox)?)
-                as Box<dyn super::net::Net>)
+            let iroh = super::iroh_net::IrohNet::start(id, s, &outbox)?;
+            Ok(Box::new(super::ws_net::WsNet::new(Box::new(iroh), id)) as Box<dyn super::net::Net>)
         });
         let app = start_with(dir, &super::vault::OsVault, factory, name, home);
         // The person's own mailbox and their friends' (deploy/mailbox): reached only once an address is set.

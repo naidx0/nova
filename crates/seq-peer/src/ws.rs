@@ -30,6 +30,10 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
+/// Bytes a caller may put in front of a sealed frame to route it on the far side (a channel's tag), on top of
+/// [`MAX_SEALED_BYTES`]. The relay's [`MAX_FRAME`] leaves room for it.
+pub const ROUTE_HEAD: usize = 64;
+
 const ONLINE: u8 = 0;
 const CONNECTING: u8 = 1;
 const OFFLINE: u8 = 2;
@@ -43,6 +47,8 @@ pub struct WsOptions {
     pub backoff_min: Duration,
     pub backoff_max: Duration,
     pub keepalive: Duration,
+    /// Notified when a frame or a link change arrives, so a pump that waits on it reads at once.
+    pub wake: Option<crate::transport::Wake>,
     /// `wss://`: trust the roots in this computer's certificate store. On by default; off pins the relay to
     /// [`WsOptions::extra_roots_der`].
     pub system_roots: bool,
@@ -60,6 +66,7 @@ impl Default for WsOptions {
             backoff_min: Duration::from_millis(200),
             backoff_max: Duration::from_secs(15),
             keepalive: Duration::from_secs(30),
+            wake: None,
             system_roots: true,
             extra_roots_der: vec![],
             allow_plain_remote: false,
@@ -254,6 +261,12 @@ struct Link {
 }
 
 impl Link {
+    fn wake(&self) {
+        if let Some(w) = &self.opts.wake {
+            w.notify();
+        }
+    }
+
     fn failed(&self, why: String) -> End {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
         End::Lost { ready: false }
@@ -284,6 +297,7 @@ async fn run(
                 link.status.store(OFFLINE, Ordering::SeqCst);
                 if ready {
                     let _ = inbox.try_send(Received::Link(LinkEvent::Down));
+                    link.wake();
                     backoff = link.opts.backoff_min;
                 }
             }
@@ -359,7 +373,12 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
         Some(Ok(Message::Text(t))) => crate::json_from_str::<FromRelay>(t.as_str()).ok(),
         _ => None,
     };
-    let Some(FromRelay::Challenge { nonce, .. }) = next(stream.next().await) else {
+    // A relay that accepts the socket and then says nothing must not hold the link (and its retries) forever.
+    let first = tokio::time::timeout(STEP, stream.next())
+        .await
+        .ok()
+        .flatten();
+    let Some(FromRelay::Challenge { nonce, .. }) = next(first) else {
         return link.failed("the relay sent no challenge".into());
     };
     let hello = ToRelay::Hello {
@@ -370,7 +389,11 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
     if sink.send(text(&hello)).await.is_err() {
         return End::Lost { ready: false };
     }
-    let peers = match next(stream.next().await) {
+    let answer = tokio::time::timeout(STEP, stream.next())
+        .await
+        .ok()
+        .flatten();
+    let peers = match next(answer) {
         Some(FromRelay::Ready { peers }) => peers,
         Some(FromRelay::Error { code }) => {
             return link.failed(format!("the relay refused: {code}"))
@@ -383,6 +406,7 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
     for p in peers.iter().filter_map(|p| KeyId::from_hex(p)) {
         let _ = inbox.try_send(Received::Link(LinkEvent::PeerUp(p)));
     }
+    link.wake();
     let mut keepalive = tokio::time::interval(link.opts.keepalive);
     keepalive.tick().await;
     loop {
@@ -392,12 +416,14 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
                     Ok(FromRelay::Recv { from, data }) => {
                         if let Some(from) = KeyId::from_hex(&from) {
                             let _ = inbox.try_send(Received::Frame { from, bytes: data.into_bytes() });
+                            link.wake();
                         }
                     }
                     Ok(FromRelay::Peer { key, up }) => {
                         if let Some(k) = KeyId::from_hex(&key) {
                             let ev = if up { LinkEvent::PeerUp(k) } else { LinkEvent::PeerDown(k) };
                             let _ = inbox.try_send(Received::Link(ev));
+                            link.wake();
                         }
                     }
                     _ => {}
@@ -434,7 +460,7 @@ impl Transport for WsTransport {
         if self.status.load(Ordering::SeqCst) != ONLINE {
             return Err(TransportError::Offline);
         }
-        if bytes.len() > MAX_SEALED_BYTES {
+        if bytes.len() > MAX_SEALED_BYTES + ROUTE_HEAD {
             return Err(TransportError::TooLarge);
         }
         let data = String::from_utf8(bytes).map_err(|_| TransportError::TooLarge)?;

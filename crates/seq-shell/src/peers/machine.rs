@@ -498,6 +498,10 @@ pub struct Machine {
     pub(super) jobs: super::jobs::Jobs,
     /// Saves of chats moving here from another of this person's computers, part by part (`host_move.rs`).
     pub(crate) taking: super::host_move::Taking,
+    /// The `seq-relay` WebSocket the person set (`relay_set_url` with `wss://`); it wins over the account's.
+    ws_set: Option<String>,
+    /// The account's relay (its Nova Connect server) and the computers it holds active, while bound.
+    ws_account: Option<(String, Vec<KeyId>)>,
 }
 
 /// What the store keeps of an open code, so the list can say it closed when the app restarted: its id (48 bits of a
@@ -799,6 +803,8 @@ impl Machine {
             mail: Default::default(),
             jobs: Default::default(),
             taking: Default::default(),
+            ws_set: None,
+            ws_account: None,
         };
         if let Some(store) = &m.blob_store {
             m.social.set_blob_store(store.clone());
@@ -3845,6 +3851,49 @@ impl Machine {
         self.allowed = allow;
         self.allowed_for_wait = for_wait;
         self.kept = keep;
+        self.sync_ws_relay();
+    }
+
+    /// The person set a `seq-relay` WebSocket for their computers (none: the account's, if any).
+    pub fn set_ws_relay(&mut self, url: Option<String>) {
+        self.ws_set = url.filter(|u| !u.is_empty());
+        self.sync_ws_relay();
+    }
+
+    /// The account's word: its relay and the computers it holds active (none: signed out, unbound or another
+    /// registry, and the account's relay closes).
+    pub(crate) fn set_account_relay(&mut self, account: Option<(String, Vec<KeyId>)>) {
+        self.ws_account = account;
+        self.sync_ws_relay();
+    }
+
+    /// The circle's room on the relay in effect, with the members both the circle and (when signed in) the account
+    /// hold: a computer revoked by either is heard no more. No circle, relays off or no relay: none.
+    fn sync_ws_relay(&self) {
+        let me = self.key();
+        let url = self
+            .ws_set
+            .clone()
+            .or_else(|| self.ws_account.as_ref().map(|(u, _)| u.clone()));
+        let active = self.ws_account.as_ref().map(|(_, keys)| keys);
+        let relay = match (url, self.social.circle()) {
+            (Some(url), Some(c))
+                if c.is_member(&me)
+                    && self.settings.relays != RelaysSetting::Off
+                    && active.is_none_or(|a| a.contains(&me)) =>
+            {
+                let members: Vec<KeyId> = (c.members().map(|m| m.key))
+                    .filter(|k| *k != me && active.is_none_or(|a| a.contains(k)))
+                    .collect();
+                Some(super::net::WsRelay {
+                    url,
+                    room: super::ws_net::room_for(c.id()),
+                    members,
+                })
+            }
+            _ => None,
+        };
+        self.net.ws_relay(relay);
     }
 
     // ------------------------------------------------------------------------------------------------------------

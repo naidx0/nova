@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// How a link's traffic travels, nearest first: the same network, straight over the internet, a relay this
-/// machine's person listed, any other relay (n0's public ones unless a friend's machine names another).
+/// machine's person listed, any other relay (n0's public ones unless a friend's machine names another), or a
+/// `seq-relay` WebSocket (the account's Nova Connect server, or one the person set) when no QUIC path is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rung {
@@ -18,6 +19,7 @@ pub enum Rung {
     Direct,
     OwnRelay,
     Relay,
+    Websocket,
 }
 
 impl Rung {

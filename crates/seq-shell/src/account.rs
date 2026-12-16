@@ -324,12 +324,17 @@ fn generation<T>(p: &Peers, f: impl FnOnce(&mut u64) -> T) -> T {
     f(&mut all[at].1)
 }
 
-/// End this computer's Connect session: nobody stays admitted, and no status read already started may admit anyone.
+/// End this computer's Connect session: nobody stays admitted, no status read already started may admit anyone, and
+/// the account's relay closes.
 pub fn invalidate(peers: Option<&Peers>) {
     if let Some(p) = peers {
         generation(p, |g| {
             *g += 1;
             p.connect.update(&[]);
+            let _ = p.with_quiet(|m| {
+                m.set_account_relay(None);
+                Ok(())
+            });
         });
     }
 }
@@ -417,11 +422,19 @@ pub fn status(
         // Only for the session and registry it read: a sign-out, a registry change or a lost session since it
         // started means this answer grants nothing, and the account is read again.
         let same_registry = id_url(store).is_some_and(|u| u.trim_end_matches('/') == b);
+        // The account server is the circle's relay too (one Nova Connect address), for the computers it holds active.
+        let relay = (crate::peers::ws_net::from_account(&b))
+            .filter(|_| bound)
+            .map(|url| (url, allowed.clone()));
         let current = same_registry
             && generation(p, |g| {
                 let current = started == Some(*g);
                 if current {
                     p.connect.update(&allowed);
+                    let _ = p.with_quiet(|m| {
+                        m.set_account_relay(relay);
+                        Ok(())
+                    });
                 }
                 current
             });
@@ -445,7 +458,10 @@ pub fn status(
         }
         if let (true, Some(me), Some(mine)) = (bound, me.as_ref(), mine.as_ref()) {
             let hint = p.with_quiet(|m| {
-                let relays = m.net.relay_list();
+                // The hint counts the iroh relays only, never the circle's WebSocket one.
+                let relays: Vec<_> = (m.net.relay_list().into_iter())
+                    .filter(|r| !crate::peers::ws_net::is_ws(&r.url))
+                    .collect();
                 let members = m.answering_keys();
                 for row in &machines {
                     if row.state != MachineState::Active
@@ -1080,6 +1096,10 @@ pub fn refresh(api: &Api) -> R<AccountStatus> {
     if !matches!(&result,Ok(s) if s.bound) {
         if let Some(p) = api.account_peers() {
             p.connect.update(&[]);
+            let _ = p.with_quiet(|m| {
+                m.set_account_relay(None);
+                Ok(())
+            });
         }
     }
     result
@@ -1439,6 +1459,208 @@ mod tests {
                 .unwrap()
                 .signed_in
         );
+    }
+
+    /// A real `seq-relay` on loopback whose port stays bound across restarts (a drop, then the relay back on the same
+    /// address). Dropping the runtime closes every socket it holds.
+    #[cfg(feature = "peers")]
+    struct LoopRelay(std::net::TcpListener);
+
+    #[cfg(feature = "peers")]
+    impl LoopRelay {
+        fn new() -> LoopRelay {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.set_nonblocking(true).unwrap();
+            LoopRelay(l)
+        }
+        fn addr(&self) -> std::net::SocketAddr {
+            self.0.local_addr().unwrap()
+        }
+        fn up(&self) -> RelayUp {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap();
+            let l = self.0.try_clone().unwrap();
+            // A clone does not keep non-blocking mode on every platform (Windows): a blocking accept would hold the
+            // runtime's one worker, and the relay would never answer a handshake.
+            l.set_nonblocking(true).unwrap();
+            rt.spawn(async move {
+                let l = tokio::net::TcpListener::from_std(l).unwrap();
+                seq_relay::serve(l, seq_relay::Config::default())
+                    .await
+                    .unwrap();
+            });
+            RelayUp(Some(rt))
+        }
+    }
+
+    /// The relay while it runs; dropped, every socket it holds closes, without waiting on its threads.
+    #[cfg(feature = "peers")]
+    struct RelayUp(Option<tokio::runtime::Runtime>);
+
+    #[cfg(feature = "peers")]
+    impl Drop for RelayUp {
+        fn drop(&mut self) {
+            if let Some(rt) = self.0.take() {
+                rt.shutdown_background();
+            }
+        }
+    }
+
+    /// A consented peers machine on the app's network stack, iroh with no relay, no discovery and no address of
+    /// anyone (so no QUIC path to any other computer), with the circle's WebSocket relay beside it.
+    #[cfg(feature = "peers")]
+    fn isolated_machine(kv: &crate::peers::testing::MemVault, name: &str) -> Peers {
+        use crate::peers::machine::{Machine as PeerMachine, NetFactory};
+        use crate::peers::{iroh_net::IrohNet, net::Net, store::PeerDb, ws_net::WsNet};
+        use seq_peer::iroh::{IrohOptions, Relays};
+        let f: NetFactory = Box::new(|id, _| {
+            let iroh = IrohNet::with_options(
+                id,
+                IrohOptions {
+                    relays: Relays::Off,
+                    bind: Some("127.0.0.1:0".parse().unwrap()),
+                    lan_discovery: false,
+                    dns_discovery: false,
+                    ..IrohOptions::default()
+                },
+            )?;
+            Ok(Box::new(WsNet::new(Box::new(iroh), id)) as Box<dyn Net>)
+        });
+        let mut m = PeerMachine::with_db(PeerDb::memory().unwrap(), kv, name, f, now_ms()).unwrap();
+        m.acknowledge(now_ms()).unwrap();
+        Arc::new(crate::peers::commands::PeersApp::on(m))
+    }
+
+    /// Two computers of one account on different networks: no LAN, no hole punch, no iroh relay, no address of each
+    /// other. The one Nova Connect address they signed in to is the registry and, for WebSocket upgrades, the relay
+    /// (here a real seq-relay where the address points; the registry calls reach seq-idd). Over it the circle's
+    /// computers find each other and a sealed request gets its answer; a dropped relay heals; a revoked computer is
+    /// heard no more; signing out closes the account's relay.
+    #[cfg(feature = "peers")]
+    #[test]
+    fn computers_on_different_networks_meet_on_the_connect_servers_relay() {
+        use std::time::{Duration, Instant};
+        let relay = LoopRelay::new();
+        let server = relay.up();
+        let ws = format!("ws://{}", relay.addr());
+        let (port, mail) = boot();
+        let http = TcpId(port);
+        let store = Store::memory_db().unwrap();
+        let ev = NoEvents;
+        set_url(&store, &format!("http://{}", relay.addr())).unwrap();
+        let enroll = |name: &str| {
+            let (sec, kv) = (
+                seq_vault::MemStore::default(),
+                crate::peers::testing::MemVault::default(),
+            );
+            let p = isolated_machine(&kv, name);
+            signin_start(&store, &http, "rae@example.com").unwrap();
+            let s = signin_finish(
+                &store,
+                &sec,
+                &kv,
+                &http,
+                &ev,
+                Some(&p),
+                "rae@example.com",
+                &code(&mail),
+            )
+            .unwrap();
+            (p, s.machine.unwrap().key, sec, kv)
+        };
+        let (a, ka, sa, va) = enroll("Air");
+        let (b, kb, sb, vb) = enroll("Studio");
+        admit(
+            &store,
+            &sa,
+            &va,
+            &http,
+            &ev,
+            Some(&a),
+            &kb.to_hex(),
+            &kb.fingerprint(),
+        )
+        .unwrap();
+        assert!(status(&store, &sb, &vb, &http, Some(&b)).unwrap().bound);
+        assert!(status(&store, &sa, &va, &http, Some(&a)).unwrap().bound);
+        for p in [&a, &b] {
+            crate::peers::env::spawn(
+                Arc::new(Mutex::new(Store::memory_db().unwrap())),
+                p.clone(),
+                Box::new(sequence_core::envapi::Roots::here),
+            )
+            .unwrap();
+        }
+        let view = |p: &Peers| p.with_quiet(|m| Ok(m.peers_status())).unwrap();
+        // `other` is reached over the relay alone (`true`), or not at all (`false`).
+        let relayed = |p: &Peers, other: KeyId, want: bool| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                let s = view(p);
+                let link = (s["peers"].as_array().unwrap().iter())
+                    .find(|l| l["key"] == serde_json::json!(other))
+                    .cloned();
+                let on = link.as_ref().is_some_and(|l| l["rung"] == "websocket");
+                if on == want {
+                    if want {
+                        assert_eq!(link.unwrap()["direct"], false, "{s}");
+                        let r = (s["relay_list"].as_array().unwrap().iter())
+                            .find(|r| r["url"] == ws.as_str())
+                            .cloned()
+                            .unwrap_or_else(|| panic!("no relay {ws} in {s}"));
+                        assert_eq!(r["state"], "connected", "{s}");
+                    }
+                    return;
+                }
+                assert!(Instant::now() < end, "never {want}: {s}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let ask = |wait: u64| {
+            b.env().unwrap().call(
+                ka,
+                "connect.info",
+                serde_json::json!({}),
+                Duration::from_secs(wait),
+            )
+        };
+        relayed(&a, kb, true);
+        relayed(&b, ka, true);
+        // A real sealed request and its answer, carried by the relay.
+        assert_eq!(ask(10).unwrap()["version"], env!("CARGO_PKG_VERSION"));
+
+        // The relay drops: both see the link go, and it comes back on its own once the relay does.
+        drop(server);
+        relayed(&a, kb, false);
+        let _server = relay.up();
+        relayed(&a, kb, true);
+        relayed(&b, ka, true);
+        assert_eq!(ask(10).unwrap()["version"], env!("CARGO_PKG_VERSION"));
+
+        // Revoked: computer 1 hears computer 2 no more, though 2 is still in the room with its old circle.
+        revoke(&store, &sa, &va, &http, &ev, Some(&a), &kb.to_hex()).unwrap();
+        relayed(&a, kb, false);
+        assert!(ask(3).is_err(), "the revoked computer was still answered");
+        assert_eq!(
+            (view(&a)["relay_list"].as_array().unwrap().iter())
+                .filter(|r| r["url"] == ws.as_str())
+                .count(),
+            1,
+            "computer 1 keeps its relay for the computers still active"
+        );
+
+        // Signed out of the registry: the account's relay closes.
+        switch_registry(&store, "", Some(&b)).unwrap();
+        assert!(
+            !(view(&b)["relay_list"].as_array().unwrap().iter()).any(|r| r["url"] == ws.as_str()),
+            "{}",
+            view(&b)
+        );
+        a.shutdown();
+        b.shutdown();
     }
 
     /// Computer 2 as computer 1 admitted it: bound, with the circle taken, so computer 1 may use Connect on it. Its
