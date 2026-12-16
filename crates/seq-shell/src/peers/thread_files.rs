@@ -43,10 +43,12 @@ fn peers_of(api: &Api) -> R<Peers> {
     api.peers().map_err(|_| HOST_OFFLINE.into())
 }
 
-/// Whether the host is linked to this computer now (a read may still find it gone).
+/// Whether the host is linked to this computer now and admitted by it (a read may still find it gone, or find this
+/// computer not admitted there).
 pub fn online(api: &Api, h: &Host) -> bool {
-    api.peers()
-        .is_ok_and(|p| super::env::links(&p).contains_key(&h.key))
+    api.peers().is_ok_and(|p| {
+        p.connect.check(&p, h.key).is_ok() && super::env::links(&p).contains_key(&h.key)
+    })
 }
 
 /// Ask the host over Connect. A host with no link now, or no answer in time, is [`HOST_OFFLINE`].
@@ -78,15 +80,16 @@ struct Wire {
     data: String,
 }
 
-/// A whole file or artifact, read page by page from the host: each page must start where the last ended and keep its
-/// type and length, and the whole stays within `max`.
-fn whole(peers: &Peers, key: KeyId, method: &str, args: Value, max: u64) -> R<(Wire, Vec<u8>)> {
+/// Bytes every page but the last carries at least: a file of [`FILE_MAX`] takes at most 128 asks.
+const MIN_PAGE: usize = PAGE / 4;
+
+/// A whole file or artifact, read page by page from the host (`ask`, given the offset): each page must start where the
+/// last ended, keep its type and length and, but for the last, carry [`MIN_PAGE`], and the whole stays within `max`.
+fn whole(mut ask: impl FnMut(u64) -> R<Value>, max: u64) -> R<(Wire, Vec<u8>)> {
     let mut bytes = Vec::new();
     let mut first: Option<Wire> = None;
     loop {
-        let mut ask_args = args.clone();
-        ask_args["offset"] = json!(bytes.len());
-        let page: Wire = serde_json::from_value(ask(peers, key, method, ask_args)?).map_err(e)?;
+        let page: Wire = serde_json::from_value(ask(bytes.len() as u64)?).map_err(e)?;
         let part = STANDARD.decode(&page.data).map_err(e)?;
         let same = first
             .as_ref()
@@ -96,7 +99,7 @@ fn whole(peers: &Peers, key: KeyId, method: &str, args: Value, max: u64) -> R<(W
             || page.total > max
             || part.len() > PAGE
             || bytes.len() as u64 + part.len() as u64 > page.total
-            || (part.is_empty() && (bytes.len() as u64) < page.total)
+            || (part.len() < MIN_PAGE && bytes.len() as u64 + (part.len() as u64) < page.total)
         {
             return Err("The file changed while it was read. Try again.".into());
         }
@@ -112,12 +115,12 @@ fn whole(peers: &Peers, key: KeyId, method: &str, args: Value, max: u64) -> R<(W
 /// A file of the thread on its host, whole: its MIME type and bytes. Only what the host's checks pass comes
 /// ([`host::thread_file`]), at most [`FILE_MAX`] bytes, and this end checks its type against its bytes again.
 pub fn thread_file(api: &Api, h: &Host, path: &str) -> R<(String, Vec<u8>)> {
-    let args = json!({"thread": h.uid, "path": path});
+    let peers = peers_of(api)?;
     let (page, bytes) = whole(
-        &peers_of(api)?,
-        h.key,
-        "connect.thread_file",
-        args,
+        |offset| {
+            let args = json!({"thread": h.uid, "path": path, "offset": offset});
+            ask(&peers, h.key, "connect.thread_file", args)
+        },
         FILE_MAX,
     )?;
     let head = &bytes[..bytes.len().min(8192)];
@@ -186,9 +189,15 @@ fn artifacts_within(api: &Api, h: &Host, wait: Duration) -> R<Vec<Value>> {
 
 /// The content of artifact `id` of the thread on its host.
 pub fn thread_artifact(api: &Api, h: &Host, id: i64) -> R<String> {
-    let args = json!({"thread": h.uid, "id": id});
+    let peers = peers_of(api)?;
     let max = sequence_core::artifacts::MAX_BYTES as u64;
-    let (_, bytes) = whole(&peers_of(api)?, h.key, "connect.artifact", args, max)?;
+    let (_, bytes) = whole(
+        |offset| {
+            let args = json!({"thread": h.uid, "id": id, "offset": offset});
+            ask(&peers, h.key, "connect.artifact", args)
+        },
+        max,
+    )?;
     String::from_utf8(bytes).map_err(e)
 }
 
@@ -254,4 +263,38 @@ pub fn local_file(folder: &Path, path: &str) -> R<(String, Vec<u8>)> {
 /// A file as the window takes it: its MIME type and its bytes as base64.
 pub fn encoded(mime: &str, bytes: &[u8]) -> Value {
     json!({"mime": mime, "data": STANDARD.encode(bytes)})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host that sends `total` bytes `size` at a time, counting the pages asked of it.
+    fn host(total: usize, size: usize, asked: &mut usize) -> impl FnMut(u64) -> R<Value> + '_ {
+        move |offset| {
+            *asked += 1;
+            let at = offset as usize;
+            let part = vec![b'a'; size.min(total - at)];
+            Ok(
+                json!({"path": "a.txt", "mime": "text/plain", "offset": offset, "total": total,
+                      "data": STANDARD.encode(part)}),
+            )
+        }
+    }
+
+    /// A file comes whole in full pages; a host that sends it in slivers is refused at its first short page instead
+    /// of being asked thousands of times.
+    #[test]
+    fn a_file_comes_in_full_pages_and_a_host_cannot_make_this_end_ask_without_end() {
+        let mut asked = 0;
+        let (_, bytes) = whole(host(PAGE + 10, PAGE, &mut asked), FILE_MAX).unwrap();
+        assert_eq!((bytes.len(), asked), (PAGE + 10, 2));
+
+        let mut asked = 0;
+        let no = whole(host(FILE_MAX as usize, 1, &mut asked), FILE_MAX)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(no, "The file changed while it was read. Try again.");
+        assert_eq!(asked, 1, "refused at the first short page");
+    }
 }

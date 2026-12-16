@@ -1515,7 +1515,15 @@ fn a_thread_from_another_computer_shows_its_pictures_pages_and_artifacts_from_th
 
     let refused = files::thread_file(&api, &host, "shots/home.png").unwrap_err();
     assert!(refused.contains("admitted"), "{refused}");
+    // Linked but not admitted here: the thread's view shows its host offline, not empty results.
+    let linked = std::time::Instant::now();
+    while !crate::peers::env::links(&laptop.peers).contains_key(&studio.key) {
+        assert!(linked.elapsed() < WAIT, "the studio links");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!files::online(&api, &host), "linked, not admitted");
     laptop.peers.connect.update(&[studio.key]);
+    assert!(files::online(&api, &host), "linked and admitted");
     let refused = files::thread_file(&api, &host, "shots/home.png").unwrap_err();
     assert!(
         refused.contains("admitted"),
