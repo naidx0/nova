@@ -54,7 +54,7 @@ test("the waiting line shows its glyph, Waiting, the command, a tabular clock, D
   assert.match(line, /<span class="what truncate cmd" title="npm test --prefix desktop -- --test-name-pattern=&quot;waiting line&quot;">/);
   assert.match(line, /<span class="clock">14m 55s<\/span><button type="button" aria-haspopup="dialog">Details<\/button><button type="button">Stop<\/button><\/div>$/);
   assert.equal(renderToStaticMarkup(<WaitingLine work={[work]} now={T0 + 12_400} details={() => {}} stop={() => {}} />).match(/class="clock">([^<]*)</)?.[1], "12s");
-  assert.doesNotMatch(line, /·/);
+  assert.doesNotMatch(line, /\u00b7/);
 
   // A side thread's line keeps the working ring and its count, and its clock runs from when the first one started.
   const agents = [{ id: "7", title: "Fix the flaky test", model: "Sonnet", running: true, started_at_ms: Date.now() - 12_000 }];
@@ -62,7 +62,7 @@ test("the waiting line shows its glyph, Waiting, the command, a tabular clock, D
   assert.match(threads, /^<div class="waitingOn" role="status"><span class="spin spn-ring"/);
   assert.match(threads, /<span class="verb shimmer">Waiting on 1 subagent<\/span><span class="model">Sonnet<\/span>/);
   assert.match(threads, /<span class="clock">1[23]s<\/span>/);
-  assert.doesNotMatch(threads, /·/);
+  assert.doesNotMatch(threads, /\u00b7/);
 
   // The line stands where the step happening now would, in place of the command's own live row.
   const steps = renderToStaticMarkup(<Steps rows={["Read  a.ts", "Ran  " + COMMAND]} seconds={3} active
@@ -93,7 +93,7 @@ test("Details opens Background work with the whole command and its output, and S
   assert.match(html, /<pre class="bgDetail">npm test --prefix desktop -- --test-name-pattern=&quot;waiting line&quot;\n\nok 1 - the waiting line<\/pre>/,
     "the whole command, then what it printed");
   assert.doesNotMatch(html, />Open</, "only a side thread can be opened");
-  assert.doesNotMatch(html, /·/);
+  assert.doesNotMatch(html, /\u00b7/);
 
   find(dialog, named("Stop")).props.onClick();
   assert.deepEqual(stopped, ["command:c1"]);
