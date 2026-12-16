@@ -1,0 +1,257 @@
+//! A thread open here that runs on another of the person's computers shows its pictures, pages, files and artifacts
+//! from that computer, never from this one's disk. Each read is a Connect call (`connect.thread_file`,
+//! `connect.artifacts`, `connect.artifact`), so both ends need the device circle and a current admission. The computer
+//! that runs the thread reads only inside the thread's own folder (`sequence_core::envapi::thread`); this end checks
+//! every page and the whole file again before the window gets it.
+use super::commands::Peers;
+use crate::{e, Api, R};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use seq_peer::id::KeyId;
+use sequence_core::envapi::thread::{self as host, FILE_MAX, PAGE};
+use sequence_core::{sync::Mutex, Store};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// What the window shows when the computer that runs a thread cannot be reached now.
+pub const HOST_OFFLINE: &str = "Host computer offline";
+
+/// The computer that runs a thread this one holds a copy of, and the thread's portable id there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Host {
+    pub key: KeyId,
+    pub uid: String,
+}
+
+/// The host of thread `id` when it is a copy of another computer's thread; `None` for a thread this computer runs. A
+/// copy whose computer or portable id is not known yet is offline: nothing is read from this disk in its place.
+pub fn host_of(api: &Api, id: i64) -> R<Option<Host>> {
+    let s = api.store.lock().map_err(e)?;
+    let Some(owner) = s.thread_owner(id)? else {
+        return Ok(None);
+    };
+    let key = (owner.key.as_deref())
+        .and_then(KeyId::from_hex)
+        .ok_or(HOST_OFFLINE)?;
+    let uid = s.thread_uid(id)?.ok_or(HOST_OFFLINE)?;
+    Ok(Some(Host { key, uid }))
+}
+
+/// This computer's peer node: not started yet reads as the host being offline.
+fn peers_of(api: &Api) -> R<Peers> {
+    api.peers().map_err(|_| HOST_OFFLINE.into())
+}
+
+/// Whether the host is linked to this computer now (a read may still find it gone).
+pub fn online(api: &Api, h: &Host) -> bool {
+    api.peers()
+        .is_ok_and(|p| super::env::links(&p).contains_key(&h.key))
+}
+
+/// Ask the host over Connect. A host with no link now, or no answer in time, is [`HOST_OFFLINE`].
+fn ask(peers: &Peers, key: KeyId, method: &str, args: Value) -> R<Value> {
+    ask_within(peers, key, method, args, seq_peer::env::TIMEOUT)
+}
+
+/// [`ask`], waiting at most `wait` for the answer.
+fn ask_within(peers: &Peers, key: KeyId, method: &str, args: Value, wait: Duration) -> R<Value> {
+    peers.connect.check(peers, key)?;
+    let env = peers.env().ok_or(HOST_OFFLINE)?;
+    if !super::env::links(peers).contains_key(&key) {
+        return Err(HOST_OFFLINE.into());
+    }
+    env.call(key, method, args, wait)
+        .map_err(|r| match r.code.as_str() {
+            "offline" => HOST_OFFLINE.into(),
+            _ => r.message,
+        })
+}
+
+/// One page as the host sends it ([`page`]).
+#[derive(Deserialize)]
+struct Wire {
+    path: String,
+    mime: String,
+    offset: u64,
+    total: u64,
+    data: String,
+}
+
+/// A whole file or artifact, read page by page from the host: each page must start where the last ended and keep its
+/// type and length, and the whole stays within `max`.
+fn whole(peers: &Peers, key: KeyId, method: &str, args: Value, max: u64) -> R<(Wire, Vec<u8>)> {
+    let mut bytes = Vec::new();
+    let mut first: Option<Wire> = None;
+    loop {
+        let mut ask_args = args.clone();
+        ask_args["offset"] = json!(bytes.len());
+        let page: Wire = serde_json::from_value(ask(peers, key, method, ask_args)?).map_err(e)?;
+        let part = STANDARD.decode(&page.data).map_err(e)?;
+        let same = first
+            .as_ref()
+            .is_none_or(|f| f.mime == page.mime && f.total == page.total && f.path == page.path);
+        if !same
+            || page.offset != bytes.len() as u64
+            || page.total > max
+            || part.len() > PAGE
+            || bytes.len() as u64 + part.len() as u64 > page.total
+            || (part.is_empty() && (bytes.len() as u64) < page.total)
+        {
+            return Err("The file changed while it was read. Try again.".into());
+        }
+        bytes.extend(part);
+        let done = bytes.len() as u64 == page.total;
+        first.get_or_insert(page);
+        if done {
+            return Ok((first.ok_or("No page")?, bytes));
+        }
+    }
+}
+
+/// A file of the thread on its host, whole: its MIME type and bytes. Only what the host's checks pass comes
+/// ([`host::thread_file`]), at most [`FILE_MAX`] bytes, and this end checks its type against its bytes again.
+pub fn thread_file(api: &Api, h: &Host, path: &str) -> R<(String, Vec<u8>)> {
+    let args = json!({"thread": h.uid, "path": path});
+    let (page, bytes) = whole(
+        &peers_of(api)?,
+        h.key,
+        "connect.thread_file",
+        args,
+        FILE_MAX,
+    )?;
+    let head = &bytes[..bytes.len().min(8192)];
+    let mime = host::shown_as(Path::new(&page.path), head).map_err(|e| e.message)?;
+    if mime != page.mime {
+        return Err(host::NOT_SHOWN.into());
+    }
+    Ok((page.mime, bytes))
+}
+
+/// The thread's artifacts on its host, oldest first, each with `turn_id`: the id here of the prompt whose turn made
+/// it, when this computer holds that message.
+pub fn thread_artifacts(api: &Api, h: &Host) -> R<Vec<Value>> {
+    artifacts_within(api, h, seq_peer::env::TIMEOUT)
+}
+
+/// How long a thread's view keeps its host's artifact list, and waits for a new one at most.
+const ARTIFACTS_KEPT: Duration = Duration::from_secs(5);
+
+/// [`thread_artifacts`] as a thread's view shows them: asked again at most every [`ARTIFACTS_KEPT`] (the view asks on
+/// every change, the list changes once a turn), and the last list while the host cannot answer (none at first).
+pub fn thread_artifacts_kept(api: &Api, h: &Host) -> Vec<Value> {
+    type Kept = Vec<(String, Instant, Vec<Value>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
+    let lock = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let last = (lock().iter())
+        .find(|(uid, ..)| *uid == h.uid)
+        .map(|(_, at, rows)| (*at, rows.clone()));
+    if let Some((at, rows)) = &last {
+        if at.elapsed() < ARTIFACTS_KEPT {
+            return rows.clone();
+        }
+    }
+    let rows = artifacts_within(api, h, ARTIFACTS_KEPT)
+        .unwrap_or_else(|_| last.map(|(_, rows)| rows).unwrap_or_default());
+    let mut kept = lock();
+    kept.retain(|(uid, ..)| *uid != h.uid);
+    if kept.len() >= 8 {
+        kept.remove(0);
+    }
+    kept.push((h.uid.clone(), Instant::now(), rows.clone()));
+    rows
+}
+
+fn artifacts_within(api: &Api, h: &Host, wait: Duration) -> R<Vec<Value>> {
+    let v = ask_within(
+        &peers_of(api)?,
+        h.key,
+        "connect.artifacts",
+        json!({"thread": h.uid}),
+        wait,
+    )?;
+    let Value::Array(mut rows) = v else {
+        return Err("Invalid artifact list".into());
+    };
+    let s = api.store.lock().map_err(e)?;
+    for row in &mut rows {
+        let turn = match row["turn"].as_str() {
+            Some(uid) => s.message_with_uid(uid).map_err(e)?,
+            None => None,
+        };
+        row["turn_id"] = json!(turn);
+    }
+    Ok(rows)
+}
+
+/// The content of artifact `id` of the thread on its host.
+pub fn thread_artifact(api: &Api, h: &Host, id: i64) -> R<String> {
+    let args = json!({"thread": h.uid, "id": id});
+    let max = sequence_core::artifacts::MAX_BYTES as u64;
+    let (_, bytes) = whole(&peers_of(api)?, h.key, "connect.artifact", args, max)?;
+    String::from_utf8(bytes).map_err(e)
+}
+
+/// A page as it goes to the computer that asked: its bytes as base64.
+fn page(p: host::Page) -> Value {
+    json!({"path": p.path, "mime": p.mime, "offset": p.offset, "total": p.total, "data": STANDARD.encode(p.bytes)})
+}
+
+/// This computer answering a thread read from an admitted computer of the circle (Connect checked both before this),
+/// or `None` for another method.
+pub(crate) fn answer(store: &Mutex<Store>, method: &str, args: &Value) -> Option<R<Value>> {
+    if !matches!(
+        method,
+        "connect.thread_file" | "connect.artifacts" | "connect.artifact"
+    ) {
+        return None;
+    }
+    let api = |e: sequence_core::chatapi::ApiError| e.message;
+    let run = || -> R<Value> {
+        let uid = args["thread"].as_str().ok_or("Missing thread")?;
+        let offset = || args["offset"].as_u64().ok_or("Missing offset");
+        match method {
+            "connect.thread_file" => {
+                let folder = host::thread_folder(&*store.lock().map_err(e)?, uid).map_err(api)?;
+                // Sequence's own folders stay out even when the thread's folder holds one.
+                let (_, own) = sequence_core::runfolder::own_folders()?;
+                let path = args["path"].as_str().ok_or("Missing path")?;
+                Ok(page(
+                    host::thread_file(&folder, path, offset()?, &own).map_err(api)?,
+                ))
+            }
+            "connect.artifacts" => Ok(json!(host::thread_artifacts(
+                &*store.lock().map_err(e)?,
+                uid
+            )
+            .map_err(api)?)),
+            _ => {
+                let id = args["id"].as_i64().ok_or("Missing artifact")?;
+                let s = store.lock().map_err(e)?;
+                Ok(page(
+                    host::artifact_page(&s, uid, id, offset()?).map_err(api)?,
+                ))
+            }
+        }
+    };
+    Some(run())
+}
+
+/// A file of a thread this computer runs, whole, by the same rules a host answers another computer with.
+pub fn local_file(folder: &Path, path: &str) -> R<(String, Vec<u8>)> {
+    let (_, own) = sequence_core::runfolder::own_folders()?;
+    let mut bytes = Vec::new();
+    loop {
+        let p = host::thread_file(folder, path, bytes.len() as u64, &own).map_err(|e| e.message)?;
+        let done = p.bytes.is_empty() || bytes.len() as u64 + p.bytes.len() as u64 >= p.total;
+        bytes.extend(p.bytes);
+        if done {
+            return Ok((p.mime.to_string(), bytes));
+        }
+    }
+}
+
+/// A file as the window takes it: its MIME type and its bytes as base64.
+pub fn encoded(mime: &str, bytes: &[u8]) -> Value {
+    json!({"mime": mime, "data": STANDARD.encode(bytes)})
+}

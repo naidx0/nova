@@ -156,7 +156,7 @@ impl Connect {
         Ok(ports)
     }
 
-    fn check(&self, peers: &Peers, key: KeyId) -> R<()> {
+    pub(crate) fn check(&self, peers: &Peers, key: KeyId) -> R<()> {
         if !self.state.lock().map_err(e)?.active.contains(&key)
             || !peers.with_quiet(|m| Ok(m.answering_keys().contains(&key)))?
         {
@@ -174,6 +174,9 @@ impl Connect {
         args: &Value,
     ) -> R<Value> {
         self.check(peers, from)?;
+        if let Some(read) = super::thread_files::answer(store, method, args) {
+            return read;
+        }
         if method == "connect.info" {
             let providers = peers
                 .with_quiet(|m| Ok(m.dev.agents.iter().map(|a| a.2.clone()).collect::<Vec<_>>()))?;

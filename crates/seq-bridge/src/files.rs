@@ -399,6 +399,49 @@ pub fn read(root: &Path, name: &str) -> R<Value> {
     Ok(json!({"before":before,"after":after}))
 }
 
+use seq_shell::peers::thread_files::{self as remote, Host};
+
+/// The computer that runs thread `p.thread` when it is another one's: what the window shows of it comes from there,
+/// never from a folder on this computer.
+pub fn host(api: &Api, p: &Value) -> R<Option<Host>> {
+    match p["thread"].as_str() {
+        Some(t) => remote::host_of(api, t.parse().map_err(e)?),
+        None => Ok(None),
+    }
+}
+
+/// A thread's picture, page or text file (`p.path`, in its folder): from the computer that runs it.
+pub fn thread_file(api: &Api, p: &Value) -> R<Value> {
+    let path = p["path"].as_str().ok_or("Missing path")?;
+    let (mime, bytes) = match host(api, p)? {
+        Some(h) => remote::thread_file(api, &h, path)?,
+        None => remote::local_file(&folder(api, p)?, path)?,
+    };
+    Ok(remote::encoded(&mime, &bytes))
+}
+
+/// [`read`] for a thread another computer runs: its file as it is there. That computer's git is not asked, so there
+/// is no `before` to compare with.
+pub fn read_remote(api: &Api, h: &Host, name: &str) -> R<Value> {
+    let (mime, bytes) = remote::thread_file(api, h, name)?;
+    if mime.starts_with("image/") {
+        return Err("That file is a picture, not text".into());
+    }
+    let after = String::from_utf8(bytes).map_err(|_| "That file is not text")?;
+    Ok(json!({"before":null,"after":after}))
+}
+
+/// Where a thread runs, for the window: null for this computer, else the thread and whether that computer is linked
+/// now.
+pub fn host_state(api: &Api, p: &Value) -> Value {
+    let online = match host(api, p) {
+        Ok(None) => return Value::Null,
+        Ok(Some(h)) => remote::online(api, &h),
+        Err(_) => false,
+    };
+    json!({"thread": p["thread"], "online": online})
+}
+
 pub fn branch(root: &Path) -> Value {
     json!(git(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .ok()
@@ -617,6 +660,90 @@ mod tests {
         assert_eq!(list(&dir).unwrap(), json!(["b.txt", "src/a.rs"]));
         assert_eq!(changes(&dir).unwrap(), json!([]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    fn api_in(dir: &Path) -> Api {
+        let (hub, _) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
+        Api {
+            store: Arc::new(sequence_core::sync::Mutex::new(
+                sequence_core::store::Store::open(dir.join("sequence.db")).unwrap(),
+            )),
+            trace_db_path: None,
+            hub,
+            socket: Default::default(),
+            runs: Default::default(),
+            events: Arc::new(seq_shell::NoEvents),
+            live: Default::default(),
+        }
+    }
+
+    /// A thread this computer runs shows its own picture through the same reader another computer is answered with;
+    /// a copy of another computer's thread never reads this computer's disk, even where the same file sits here, and
+    /// with no link to its computer it reads as that computer being offline.
+    #[test]
+    fn a_copied_thread_never_reads_this_computers_disk() {
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        std::fs::create_dir_all(app.join("shots")).unwrap();
+        std::fs::write(app.join("shots").join("home.png"), PNG).unwrap();
+        std::fs::write(dir.path().join("beside.png"), PNG).unwrap();
+        let here = api_in(dir.path());
+        let app_path = app.to_string_lossy().into_owned();
+        let (own, copy) = {
+            let mut s = here.store.lock().unwrap();
+            s.set_auto_thread_backfill(true);
+            let own = s
+                .create_thread_as("Mine", "claude", None, "chat", Some(&app_path))
+                .unwrap();
+            // The other computer's thread, with its folder at the very same path as this computer's.
+            let there_dir = tempfile::tempdir().unwrap();
+            let mut there =
+                sequence_core::store::Store::open(there_dir.path().join("sequence.db")).unwrap();
+            there.set_auto_thread_backfill(true);
+            let t = there
+                .create_thread_as("Theirs", "claude", None, "chat", Some(&app_path))
+                .unwrap();
+            there.add_message(t, "user", "text", "Take a shot").unwrap();
+            let device = there.mem_device().unwrap();
+            s.mem_apply(&there.mem_ops_since(&device, 0).unwrap())
+                .unwrap();
+            // A valid computer key (the Ed25519 base point), so the copy names its computer.
+            let key = format!("58{}", "66".repeat(31));
+            s.key_thread_owners(|d| (d == device).then(|| key.clone()))
+                .unwrap();
+            let copy = (s.threads().unwrap().into_iter())
+                .find(|t| t.title == "Theirs")
+                .unwrap()
+                .id;
+            (own, copy)
+        };
+        let ask = |thread: i64, path: &str| json!({"thread": thread.to_string(), "path": path});
+        let shot = thread_file(&here, &ask(own, "shots/home.png")).unwrap();
+        assert_eq!(shot["mime"], "image/png");
+        let out = thread_file(&here, &ask(own, "../beside.png")).unwrap_err();
+        assert_eq!(out, sequence_core::envapi::thread::NOT_IN_THREAD);
+        assert_eq!(
+            host_state(&here, &json!({"thread": own.to_string()})),
+            Value::Null
+        );
+
+        let offline = seq_shell::peers::thread_files::HOST_OFFLINE;
+        assert_eq!(
+            thread_file(&here, &ask(copy, "shots/home.png")).unwrap_err(),
+            offline
+        );
+        let h = host(&here, &json!({"thread": copy.to_string()}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            read_remote(&here, &h, "shots/home.png").unwrap_err(),
+            offline
+        );
+        assert_eq!(
+            host_state(&here, &json!({"thread": copy.to_string()})),
+            json!({"thread": copy.to_string(), "online": false})
+        );
     }
     #[test]
     fn edits_stay_on_their_turn_and_repeated_tool_updates_count_once() {

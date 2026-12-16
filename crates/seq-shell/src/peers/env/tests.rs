@@ -1442,3 +1442,136 @@ fn a_computer_revoked_while_its_ping_waits_gets_no_diagnostics() {
         "{p:?}"
     );
 }
+
+/// A thread the studio runs, with a picture, a page, a secret and an HTML artifact, copied to the laptop by the device
+/// sync: the laptop's id of the copy.
+fn studio_thread_copied(laptop: &Pc, studio: &Pc) -> i64 {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    std::fs::create_dir_all(studio.app.join("shots")).unwrap();
+    std::fs::write(studio.app.join("shots").join("home.png"), PNG).unwrap();
+    std::fs::write(studio.app.join("index.html"), "<h1>Hello</h1>").unwrap();
+    std::fs::write(studio.app.join("fake.png"), "<script>alert(1)</script>").unwrap();
+    std::fs::write(studio.elsewhere.join("plans.png"), PNG).unwrap();
+    let device = {
+        let mut st = studio.store.lock().unwrap();
+        st.set_auto_thread_backfill(true);
+        let t =
+            (st.create_thread_as("Site", "claude", None, "chat", Some(&s(&studio.app)))).unwrap();
+        st.add_message(t, "user", "text", "Make a page").unwrap();
+        st.add_artifact(
+            t,
+            "index.html",
+            "Index",
+            "index.html",
+            "html",
+            "html",
+            "<h1>Artifact</h1>",
+        )
+        .unwrap();
+        st.mem_device().unwrap()
+    };
+    let ops = studio
+        .store
+        .lock()
+        .unwrap()
+        .mem_ops_since(&device, 0)
+        .unwrap();
+    let lt = laptop.store.lock().unwrap();
+    assert!(lt.mem_apply(&ops).unwrap() > 0);
+    let key = studio.key.to_hex();
+    lt.key_thread_owners(|d| (d == device).then(|| key.clone()))
+        .unwrap();
+    (lt.threads().unwrap().into_iter())
+        .find(|t| t.title == "Site")
+        .expect("the studio's thread is copied here")
+        .id
+}
+
+/// A thread that runs on the studio, open on the laptop: its picture, page and artifact come from the studio over
+/// Connect, never from the laptop's own disk. Only a file inside the thread's folder that is what its name says comes;
+/// each end refuses a computer it has not admitted; a studio that is off reads as the host being offline.
+#[test]
+fn a_thread_from_another_computer_shows_its_pictures_pages_and_artifacts_from_there() {
+    use crate::peers::thread_files::{self as files, HOST_OFFLINE};
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let copy = studio_thread_copied(&laptop, &studio);
+    let _there = start(&studio);
+    let _here = start(&laptop);
+    let api = api_of(&laptop);
+    let host = files::host_of(&api, copy)
+        .unwrap()
+        .expect("the copy's host");
+    assert_eq!(host.key, studio.key);
+    // A thread the laptop runs itself has no host to ask.
+    let own = laptop
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Mine", "claude", None)
+        .unwrap();
+    assert!(files::host_of(&api, own).unwrap().is_none());
+
+    let refused = files::thread_file(&api, &host, "shots/home.png").unwrap_err();
+    assert!(refused.contains("admitted"), "{refused}");
+    laptop.peers.connect.update(&[studio.key]);
+    let refused = files::thread_file(&api, &host, "shots/home.png").unwrap_err();
+    assert!(
+        refused.contains("admitted"),
+        "the studio has not admitted the laptop: {refused}"
+    );
+    studio.peers.connect.update(&[laptop.key]);
+
+    let (mime, bytes) = files::thread_file(&api, &host, "shots/home.png").unwrap();
+    assert_eq!((mime.as_str(), bytes.len()), ("image/png", 16));
+    let (mime, bytes) =
+        files::thread_file(&api, &host, &s(&studio.app.join("index.html"))).unwrap();
+    assert_eq!(
+        (mime.as_str(), bytes.as_slice()),
+        ("text/html", &b"<h1>Hello</h1>"[..])
+    );
+    use sequence_core::envapi::thread::{NOT_A_PICTURE, NOT_IN_THREAD};
+    for path in [
+        "../../../elsewhere/plans.png".to_string(),
+        s(&studio.elsewhere.join("plans.png")),
+    ] {
+        let no = files::thread_file(&api, &host, &path).unwrap_err();
+        assert_eq!(no, NOT_IN_THREAD, "{path}");
+    }
+    assert_eq!(
+        files::thread_file(&api, &host, "fake.png").unwrap_err(),
+        NOT_A_PICTURE
+    );
+    assert!(files::thread_file(&api, &host, "../../.ssh/id_ed25519").is_err());
+
+    let artifacts = files::thread_artifacts(&api, &host).unwrap();
+    assert_eq!(artifacts.len(), 1, "{artifacts:?}");
+    let prompt = laptop.store.lock().unwrap().messages(copy, 0, 1).unwrap()[0].id;
+    assert_eq!(
+        artifacts[0]["turn_id"], prompt,
+        "the prompt's id on the laptop"
+    );
+    let id = artifacts[0]["id"].as_i64().unwrap();
+    assert_eq!(
+        files::thread_artifact(&api, &host, id).unwrap(),
+        "<h1>Artifact</h1>"
+    );
+
+    // The studio takes back its admission: it answers nothing more.
+    studio.peers.connect.update(&[]);
+    let no = files::thread_file(&api, &host, "shots/home.png").unwrap_err();
+    assert!(no.contains("admitted"), "{no}");
+    studio.peers.connect.update(&[laptop.key]);
+    net.cut(laptop.key, studio.key);
+    let asked = std::time::Instant::now();
+    assert_eq!(
+        files::thread_file(&api, &host, "shots/home.png").unwrap_err(),
+        HOST_OFFLINE
+    );
+    assert_eq!(
+        files::thread_artifacts(&api, &host).unwrap_err(),
+        HOST_OFFLINE
+    );
+    assert!(asked.elapsed() < WAIT, "an unlinked host is told at once");
+}

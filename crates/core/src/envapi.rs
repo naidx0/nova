@@ -669,5 +669,7 @@ pub fn call(
     }
 }
 
+pub mod thread;
+
 #[cfg(test)]
 mod tests;

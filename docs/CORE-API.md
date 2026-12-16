@@ -5420,6 +5420,39 @@ computer this one has not admitted, a channel that is not running yet, a refusal
 time and a computer with no agent CLI each have their own problem and hint. The Machines card offers the test only for
 an active computer, and a card whose computer changes or loses admission drops any answer still on its way.
 
+### A thread from another computer: its pictures, pages, files and artifacts (`seq_shell::peers::thread_files`)
+
+A thread open here that runs on another of the person's computers (a copy the device sync keeps, `Store::thread_owner`)
+shows what its turns made from that computer, never from this one's disk, even where the same path exists here. The
+desktop RPCs route by the thread: one this computer runs reads its own folder by the same rules.
+
+| Desktop RPC | Params | Result |
+|---|---|---|
+| `thread_file` | `{thread,path}`, `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
+| `artifact` | `{id,thread?}`; with the thread of a copy (the row's own `thread`), `id` is the host's artifact id | the content as a string |
+| `read` | as before; for a copy | `{before:null,after}`: the file as it is on the host; its git is not asked |
+| `detail` | as before | adds `host`: null for a thread this computer runs, else `{thread,online}`, `online` whether its computer is linked now. A copy's `artifacts` are the host's rows (no content), each with `turn` (the prompt's message uid), `turn_id` (that message's id here, null when it is not here) and `thread` (this copy's id, to ask for the content with); the list is asked again at most every 5 s (`thread_files::thread_artifacts_kept`), waits 5 s at most, and is the last one while the host cannot answer, none at first |
+
+Only a regular file inside the thread's folder (its worktree, else its project) once links are followed is read, checked
+again by the handle once it is open; never a secret (`secret_paths`) nor inside one of Sequence's own folders below
+that folder; a `..` part is refused before anything is resolved (`envapi::thread::NOT_IN_THREAD`). A file is a picture
+(PNG, JPEG, GIF, WebP) only when its bytes start with that format's header (`NOT_A_PICTURE`), a page (`.html`, `.htm`)
+or text only with no zero byte in its first 8 KiB (`NOT_SHOWN`), and at most 8 MiB (`FILE_MAX`, `TOO_LARGE`). Each
+answer carries at most 256 KiB (`PAGE`); this computer asks page by page and refuses pages that do not follow on, change
+type or length, or pass the cap, then checks the whole file's type against its bytes again. A copy whose computer has no
+link now, does not answer, or is not yet named reads `thread_files::HOST_OFFLINE` ("Host computer offline"); nothing is
+read here in its place.
+
+| Peer method (over the sealed `env` channel) | Args | Answer |
+|---|---|---|
+| `connect.thread_file` | `{thread,path,offset}`, `thread` the portable uid | `{path,mime,offset,total,data}` |
+| `connect.artifacts` | `{thread}` | artifact rows with `turn`, newest kept within 256 KiB of JSON |
+| `connect.artifact` | `{thread,id,offset}` | a page as `connect.thread_file`'s; only an artifact of that thread |
+
+Each is a Connect method: the asking computer checks its own admission of the host and the host checks the asker's
+(and the device circle on both ends) before any runs, and the host answers only for a thread it runs itself
+(`envapi::NOT_OWNED` for a copy it holds).
+
 Both preview and handoff require current admission and circle membership on each end. A preview stream asks the
 serving computer for bytes every 10 ms while either side sends, and five times less often each quiet round down to
 once a second; the browser's next bytes wake it at once. Handoff copies a
