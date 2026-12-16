@@ -559,6 +559,9 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
         json!({"thread":guest,"run_id":snapshot()["run_id"]}),
     )
     .unwrap();
+    // Stop acknowledges the interrupt before the previous turn writes its final status.
+    // Let it finish before reserving the thread for the queued-turn check below.
+    wait(|| snapshot()["run_id"].is_null());
     assert_eq!(snapshot()["access"], "control");
     assert!(control("session.stop").is_err());
     assert!(control("session.answer").is_err());
