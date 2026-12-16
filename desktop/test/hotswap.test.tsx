@@ -7,29 +7,31 @@ Object.assign(globalThis, { matchMedia: () => ({ matches: false }), window: { no
 const visit = { place: { current: { visit: 1 } }, clear() {} };
 const { RunAction } = await import("../src/limit_card");
 
-test("checkpoint continues on the selected model and swaps only on a changed live pick", () => {
+// A pick in the composer is the person's answer: their next send hands the thread over with its context, so a changed
+// pick never asks again above the box ("Claude will receive this thread's context", "Continue on Opus").
+test("an interrupted run offers Continue only on the pick it ran on, and a changed pick asks nothing", () => {
   const props = {
     ...visit, thread: "9", checkpoint: { prompt: 11, agent: "a", model: "first", effort: "low" },
     provider: "a", model: "first", effort: "low", name: "First", refresh() {}, report() {},
   };
-  const render = (live: boolean, model = "first", effort = "low") =>
-    renderToStaticMarkup(<RunAction {...props} live={live} model={model} effort={effort} />);
-  assert.match(render(false), /Continue on First/);
-  const swap = renderToStaticMarkup(<RunAction {...props} live provider="codex" />);
-  assert.match(swap, /Codex will receive this thread/);
-  assert.match(swap, /Swap &amp; continue/);
-  assert.equal(render(true), "");
-  assert.match(render(true, "second"), /Swap &amp; continue/);
-  assert.match(render(true, "first", "high"), /Swap &amp; continue/);
+  const same = renderToStaticMarkup(<RunAction {...props} />);
+  assert.match(same, /Run interrupted/);
+  assert.match(same, /Continue on First/);
+  for (const changed of [{ provider: "codex", name: "Codex" }, { model: "second", name: "Second" }, { effort: "high" }]) {
+    const html = renderToStaticMarkup(<RunAction {...props} {...changed} />);
+    assert.equal(html, "", JSON.stringify(changed));
+    assert.doesNotMatch(html, /will receive this thread|Continue on|Swap/);
+  }
+  // A checkpoint that names no model or effort (a failover cleared them) matches whatever the composer resolves.
+  const open = { ...props, checkpoint: { prompt: 11, agent: "a", model: "" } };
+  assert.match(renderToStaticMarkup(<RunAction {...open} model="second" effort="high" name="Second" />), /Continue on Second/);
 });
 
 test("the usage limit owns recovery while its card is visible", () => {
   const props = { ...visit, thread: "9", checkpoint: { prompt: 11, agent: "a", model: "first" },
-    provider: "b", model: "second", name: "Second", effort: "", refresh() {}, report() {} };
-  for (const live of [false, true]) {
-    assert.equal(renderToStaticMarkup(<RunAction {...props} live={live} limited />), "");
-    assert.match(renderToStaticMarkup(<RunAction {...props} live={live} />), /limitHoldActions/);
-  }
+    provider: "a", model: "first", name: "First", effort: "", refresh() {}, report() {} };
+  assert.equal(renderToStaticMarkup(<RunAction {...props} limited />), "");
+  assert.match(renderToStaticMarkup(<RunAction {...props} />), /limitHoldActions/);
 });
 
 test("a swap clears only its submitted pick and reports failures only on its own visit", async () => {
@@ -49,13 +51,20 @@ test("a swap clears only its submitted pick and reports failures only on its own
 
 test("the composer shows one recovery action when a checkpoint also has a usage hold", async () => {
   const { ThreadActions } = await import("../src/limit_card");
-  const run = { ...visit, checkpoint: { prompt: 11, agent: "a", model: "first" }, live: false,
+  const run = { ...visit, checkpoint: { prompt: 11, agent: "a", model: "first" },
     provider: "a", model: "first", name: "First", effort: "" };
-  const props = { thread: "9", run, refresh() {}, report() {}, keep() {} };
+  const props = { thread: "9", run, refresh() {}, report() {} };
   const hold = { provider: "claude", resets_at_ms: Date.now() + 60000, armed: true, waiting: false };
   const limited = renderToStaticMarkup(<ThreadActions {...props} hold={hold} />);
   assert.equal(limited.match(/class="limitHold"/g)?.length, 1);
   assert.match(limited, /Claude reached its usage limit/);
   assert.doesNotMatch(limited, /Run interrupted/);
   assert.match(renderToStaticMarkup(<ThreadActions {...props} />), /Continue on First/);
+});
+
+test("a pick that moves the thread to another agent draws nothing above the composer", async () => {
+  const { ThreadActions } = await import("../src/limit_card");
+  const run = { ...visit, checkpoint: { prompt: 11, agent: "grok", model: "grok-4" },
+    provider: "claude", model: "opus", name: "Opus", effort: "" };
+  assert.equal(renderToStaticMarkup(<ThreadActions thread="9" run={run} refresh={() => {}} report={() => {}} />), "");
 });

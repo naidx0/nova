@@ -174,13 +174,14 @@ export async function finishSwap(work: Promise<unknown>, place: Visit, clear: ()
   }
 }
 
-export function RunAction({ thread, checkpoint, live, limited, provider, model, name, effort, place, clear, refresh, report }: {
+/** An interrupted run's Continue, offered while the composer still points at what the run ran on. Another pick is the
+ * person's answer already: their next send hands the thread over with its context, so it asks nothing here. */
+export function RunAction({ thread, checkpoint, limited, provider, model, name, effort, place, clear, refresh, report }: {
   limited?: boolean;
   place: Visit;
   clear: () => void;
   thread: string;
   checkpoint: { prompt: number; agent: string; model: string; effort?: string };
-  live: boolean;
   provider: string;
   model: string;
   name: string;
@@ -189,9 +190,9 @@ export function RunAction({ thread, checkpoint, live, limited, provider, model, 
   report: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const changed = checkpoint.agent !== provider;
-  if (limited) return null;
-  if (live && !changed && checkpoint.model === model && (checkpoint.effort || "") === effort) return null;
+  const picked = checkpoint.agent !== provider || (!!checkpoint.model && checkpoint.model !== model)
+    || (!!checkpoint.effort && checkpoint.effort !== effort);
+  if (limited || picked) return null;
   async function resume() {
     setBusy(true);
     try {
@@ -206,12 +207,10 @@ export function RunAction({ thread, checkpoint, live, limited, provider, model, 
   }
   return (
     <section className="limitHold">
-      <span className="limitHoldText">
-        {changed ? label(provider) + " will receive this thread’s context." : live ? "Switch to " + name : "Run interrupted"}
-      </span>
+      <span className="limitHoldText">Run interrupted</span>
       <div className="limitHoldActions">
         <button type="button" className="primary" disabled={busy} onClick={resume}>
-          {busy ? "Continuing…" : live ? "Swap & continue" : "Continue on " + name}
+          {busy ? "Continuing…" : "Continue on " + name}
         </button>
       </div>
     </section>
@@ -219,13 +218,9 @@ export function RunAction({ thread, checkpoint, live, limited, provider, model, 
 }
 
 /** Keep the composer notices together so a limit owns recovery while it is active. */
-export function ThreadActions({ thread, hold, refresh, report, unavailable, warning, from, keep, send, run }:
+export function ThreadActions({ thread, hold, refresh, report, unavailable, run }:
   Parameters<typeof ThreadLimit>[0] & {
     unavailable?: string;
-    warning?: string;
-    from?: string;
-    keep: () => void;
-    send?: () => void;
     run?: Omit<Parameters<typeof RunAction>[0], "thread" | "refresh" | "report" | "limited">;
   }) {
   return (
@@ -233,15 +228,6 @@ export function ThreadActions({ thread, hold, refresh, report, unavailable, warn
       {unavailable && (
         <section className="limitHold" role="status">
           <span className="limitHoldText">{unavailable}</span>
-        </section>
-      )}
-      {warning && (
-        <section className="limitHold" role="status">
-          <span className="limitHoldText">{warning}</span>
-          <div className="limitHoldActions">
-            <button type="button" onClick={keep}>Keep {label(from || "")}</button>
-            <button type="button" className="primary" disabled={!send} onClick={send}>Send</button>
-          </div>
         </section>
       )}
       {run && !unavailable && <RunAction {...run} thread={thread} limited={!!hold} refresh={refresh} report={report} />}
