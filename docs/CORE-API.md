@@ -3010,8 +3010,27 @@ Service with the same attributes); the profile keeps their names.
 | `connector_set` | `{ id, who, on? }`: `who` `agents` (every agent), an agent id, `teammate:<id>` (`on` null clears it) or `subagents` | `Connector` |
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
+| `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
+| `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
 | `connectors_import_scan` | `{}` | `[{ source: "claude" \| "codex" \| "cursor", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env", var? }], scope, skip? }] }]` |
 | `connectors_import` | `{ source, names, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents`, its tools counted after |
+
+**Inspect and run** (Builders Toolkit, `crates/seq-shell/src/mcp_inspect.rs`, desktop bridge methods): only a configured
+connector `id` is reached, never a command or address the caller names; an unknown id fails with `That connector is
+gone.` and starts nothing. A stdio server runs through `seqd connector-run` in a probe run of its own, released however
+the line ends; an HTTP server through the app's bridge with the headers kept for that row at that address
+(`bridge_headers`: a row removed and added again elsewhere under the same id fails, never sends). Starting the server
+waits 10 seconds in all (`The server did not start within 10 seconds.`), then each answer 10 seconds.
+`mcp_inspect_tools` lists the server's tools (an entry without a name is left out, a missing schema reads
+`{ "type": "object" }`, a tool off the connector's allowlist is not shown) and fails with the server's error.
+`mcp_test_tool` is the person's own call: arguments that are not an object fail the request; a tool the connector's
+grant does not cover is refused before the server is reached, and the stored row is read again right before the call
+(a scope turned off meanwhile is refused; a row removed or changed is `The connector was removed or changed meanwhile;
+nothing was sent.`), each `ok: false` with `error`; a server that does not start or answer, or a result marked
+`isError`, is `ok: false` with `error` (400 characters at most). `output` is the whole `tools/call` result as pretty
+JSON, cut at 64 KiB; `truncated` says it was cut there, or that a stdio server's result already arrived cut by the
+wrapper (32 KiB of body, its `[truncated N ...]` marker line). Every kept secret is scrubbed from the tools, their
+descriptions and schemas, the output and every error, a failed HTTP hello included.
 
 **Import** (ui-wave2 slices 2 and 13, `crates/seq-shell/src/mcp_import.rs`): the servers in Claude Code's `~/.claude.json`
 (`mcpServers`, then each project's), Codex's `$CODEX_HOME/config.toml` or `~/.codex/config.toml` (`[mcp_servers.<name>]`)
