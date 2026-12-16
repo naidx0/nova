@@ -120,24 +120,7 @@ pub fn thread_file(
     };
     let real = roots.allows(&shown(&joined)).map_err(outside)?;
     let unreadable = |e: std::io::Error| ApiError::invalid(format!("Could not read {path}: {e}"));
-    let mut f = match open_unlinked(&real) {
-        Ok(f) => f,
-        Err(_) if is_link(&real) => return Err(ApiError::refused(NOT_IN_THREAD)),
-        Err(_) if std::fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir()) => {
-            return Err(ApiError::invalid(format!("{path} is not a file.")))
-        }
-        Err(_) => return Err(ApiError::not_found(format!("{path} is not there."))),
-    };
-    // What was opened, not the name again: a link swapped in after the check is not followed.
-    let meta = f.metadata().map_err(unreadable)?;
-    if meta.file_type().is_symlink() {
-        return Err(ApiError::refused(NOT_IN_THREAD));
-    }
-    if !meta.is_file() {
-        return Err(ApiError::invalid(format!("{path} is not a file.")));
-    }
-    let opened = opened_path(&f).ok_or_else(|| ApiError::refused(NOT_IN_THREAD))?;
-    roots.shows(&opened).map_err(outside)?;
+    let (mut f, meta) = open_allowed(&roots, &real, path).map_err(outside)?;
     let total = meta.len();
     if total > FILE_MAX {
         return Err(ApiError::refused(TOO_LARGE));

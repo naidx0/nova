@@ -493,27 +493,26 @@ pub fn file_read(roots: &Roots, path: &str, offset: usize) -> Result<EnvFile, Ap
     read_allowed(roots, &roots.allows(path)?, path, offset)
 }
 
-/// [`file_read`] of `real`, the file `path` names, once [`Roots::allows`] passed it.
-fn read_allowed(
+/// The regular file `real` (which `path` names) opened, once [`Roots::allows`] passed it, and its metadata: never a
+/// link, and still inside `roots` by the handle, so a link swapped in after the check is not followed. A file outside
+/// is refused as [`OUTSIDE`].
+pub(crate) fn open_allowed(
     roots: &Roots,
     real: &Path,
     path: &str,
-    offset: usize,
-) -> Result<EnvFile, ApiError> {
-    use std::io::{Read, Seek, SeekFrom};
-    let real = real.to_path_buf();
-    let unreadable = |e: std::io::Error| ApiError::invalid(format!("Could not read {path}: {e}"));
-    let mut f = match open_unlinked(&real) {
+) -> Result<(std::fs::File, std::fs::Metadata), ApiError> {
+    let f = match open_unlinked(real) {
         Ok(f) => f,
-        Err(_) if is_link(&real) => return Err(ApiError::refused(OUTSIDE)),
+        Err(_) if is_link(real) => return Err(ApiError::refused(OUTSIDE)),
         // Windows does not open a folder as a file, so a folder is told here, not taken for a missing file.
-        Err(_) if std::fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir()) => {
+        Err(_) if std::fs::symlink_metadata(real).is_ok_and(|m| m.is_dir()) => {
             return Err(ApiError::invalid(format!("{path} is not a file.")))
         }
         Err(_) => return Err(ApiError::not_found(format!("{path} is not there."))),
     };
     // What was opened, not the name again: a link swapped in after the check is not followed.
-    let meta = f.metadata().map_err(unreadable)?;
+    let meta =
+        (f.metadata()).map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
     if meta.file_type().is_symlink() {
         return Err(ApiError::refused(OUTSIDE));
     }
@@ -522,6 +521,19 @@ fn read_allowed(
     }
     // And where it really is, by the handle: a folder above swapped for a link after the check is caught here.
     roots.shows(&opened_path(&f).ok_or_else(|| ApiError::refused(OUTSIDE))?)?;
+    Ok((f, meta))
+}
+
+/// [`file_read`] of `real`, the file `path` names, once [`Roots::allows`] passed it.
+fn read_allowed(
+    roots: &Roots,
+    real: &Path,
+    path: &str,
+    offset: usize,
+) -> Result<EnvFile, ApiError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let unreadable = |e: std::io::Error| ApiError::invalid(format!("Could not read {path}: {e}"));
+    let (mut f, meta) = open_allowed(roots, real, path)?;
     let total = meta.len();
     // Text or not is the file's first 8 KiB, whatever page is asked for.
     let mut head = Vec::new();
