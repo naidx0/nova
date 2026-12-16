@@ -1583,3 +1583,100 @@ fn a_thread_from_another_computer_shows_its_pictures_pages_and_artifacts_from_th
     );
     assert!(asked.elapsed() < WAIT, "an unlinked host is told at once");
 }
+
+/// A picture the person pasted into a thread the studio runs, open on the laptop: it comes from the studio's
+/// attachments folder over Connect, only when a prompt of that very thread pasted it and its bytes are a picture; a
+/// computer either end has not admitted gets nothing, and a studio that is off reads as the host being offline.
+#[test]
+fn a_picture_pasted_into_another_computers_thread_comes_from_there() {
+    use crate::peers::thread_files::{self as files, HOST_OFFLINE};
+    use sequence_core::envapi::thread::{NOT_A_PICTURE, NOT_PASTED};
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let pasted_dir = studio._dir.path().join("Nova").join("attachments");
+    std::fs::create_dir_all(&pasted_dir).unwrap();
+    let name = |n: u8| format!("17343000000{n:02}-0123456789abcdef01234567.png");
+    let path = |n: u8| s(&pasted_dir.join(name(n)));
+    std::fs::write(pasted_dir.join(name(1)), PNG).unwrap();
+    std::fs::write(pasted_dir.join(name(2)), PNG).unwrap();
+    std::fs::write(pasted_dir.join(name(3)), "<script>alert(1)</script>").unwrap();
+    // The same picture sits on the laptop at the very same path: it is never read in the studio's place.
+    let device = {
+        let mut st = studio.store.lock().unwrap();
+        st.set_auto_thread_backfill(true);
+        let t = st
+            .create_thread_as("Bug", "claude", None, "chat", None)
+            .unwrap();
+        let body = format!("Why?\n@{}\n@{}", json!(path(1)), json!(path(3)));
+        st.add_message(t, "user", "text", &body).unwrap();
+        let other = st
+            .create_thread_as("Other", "claude", None, "chat", None)
+            .unwrap();
+        let body = format!("@{}", json!(path(2)));
+        st.add_message(other, "user", "text", &body).unwrap();
+        st.mem_device().unwrap()
+    };
+    let ops = (studio.store.lock().unwrap().mem_ops_since(&device, 0)).unwrap();
+    let copy = {
+        let lt = laptop.store.lock().unwrap();
+        assert!(lt.mem_apply(&ops).unwrap() > 0);
+        let key = studio.key.to_hex();
+        lt.key_thread_owners(|d| (d == device).then(|| key.clone()))
+            .unwrap();
+        (lt.threads().unwrap().into_iter())
+            .find(|t| t.title == "Bug")
+            .unwrap()
+            .id
+    };
+    studio
+        .peers
+        .connect
+        .set_attachments(Some(pasted_dir.clone()));
+    let _there = start(&studio);
+    let _here = start(&laptop);
+    let api = api_of(&laptop);
+    let host = files::host_of(&api, copy).unwrap().unwrap();
+    let linked = std::time::Instant::now();
+    while !crate::peers::env::links(&laptop.peers).contains_key(&studio.key) {
+        assert!(linked.elapsed() < WAIT, "the studio links");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Neither end has admitted the other yet; then only the laptop has.
+    let no = files::pasted_picture(&api, &host, &path(1)).unwrap_err();
+    assert!(no.contains("admitted"), "{no}");
+    laptop.peers.connect.update(&[studio.key]);
+    let no = files::pasted_picture(&api, &host, &path(1)).unwrap_err();
+    assert!(no.contains("admitted"), "{no}");
+    studio.peers.connect.update(&[laptop.key]);
+
+    let (mime, bytes) = files::pasted_picture(&api, &host, &path(1)).unwrap();
+    assert_eq!((mime.as_str(), bytes.as_slice()), ("image/png", PNG));
+    // Pasted into the studio's other thread, not this one.
+    assert_eq!(
+        files::pasted_picture(&api, &host, &path(2)).unwrap_err(),
+        NOT_PASTED
+    );
+    assert_eq!(
+        files::pasted_picture(&api, &host, &path(3)).unwrap_err(),
+        NOT_A_PICTURE
+    );
+    for out in [
+        format!("{}/../../../home/.ssh/id_ed25519", s(&pasted_dir)),
+        s(&studio.home.join(".ssh").join("id_ed25519")),
+    ] {
+        assert_eq!(
+            files::pasted_picture(&api, &host, &out).unwrap_err(),
+            NOT_PASTED,
+            "{out}"
+        );
+    }
+
+    net.cut(laptop.key, studio.key);
+    assert_eq!(
+        files::pasted_picture(&api, &host, &path(1)).unwrap_err(),
+        HOST_OFFLINE
+    );
+}

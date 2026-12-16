@@ -745,6 +745,11 @@ pub fn dispatch(
             None => files::read(&folder()?, &s("name")?)?,
         },
         "thread_file" => files::thread_file(api, &p)?,
+        "pasted_picture" => files::pasted_picture(
+            api,
+            &p,
+            seq_shell::peers::thread_files::attachments_dir().as_deref(),
+        )?,
         "processes" => json!(api.v2_live_processes(s("thread")?)?),
         _ => {
             let result = crate::engine::dispatch(api, method, &p)?;

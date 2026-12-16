@@ -225,3 +225,215 @@ fn only_a_thread_this_computer_runs_names_its_folder_and_artifacts() {
     assert!(artifact_page(&s, &uid, other.id, 0).is_err());
     assert!(artifact_page(&s, &copy_uid, a.id, 0).is_err());
 }
+
+/// A folder of pasted pictures (one with a space in its path, as the app's own folder has), a folder beside it, and a
+/// store with thread "Pasted" whose prompt pasted `shot` and thread "Other" that pasted nothing.
+struct Pastes {
+    _dir: tempfile::TempDir,
+    dir: PathBuf,
+    beside: PathBuf,
+    store: Store,
+    pasted: i64,
+    other: i64,
+}
+
+const SHOT: &str = "1734300000000-0123456789abcdef01234567.png";
+
+fn at(dir: &Path, name: &str) -> String {
+    shown(&dir.join(name))
+}
+
+/// `body`'s prompt in thread "Pasted", with `shot` at `dir/SHOT` as the app saves one.
+fn pastes(body: impl Fn(&str) -> String) -> Pastes {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Application Support").join("attachments");
+    let beside = tmp.path().join("beside");
+    for d in [&dir, &beside] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let dir = real(&dir).unwrap();
+    std::fs::write(dir.join(SHOT), PNG).unwrap();
+    let store = Store::memory_db().unwrap();
+    let pasted = store.create_thread("Pasted", "claude", None).unwrap();
+    let other = store.create_thread("Other", "claude", None).unwrap();
+    store
+        .add_message(pasted, "user", "text", &body(&at(&dir, SHOT)))
+        .unwrap();
+    store
+        .add_message(other, "user", "text", "Nothing pasted here")
+        .unwrap();
+    Pastes {
+        _dir: tmp,
+        dir,
+        beside,
+        store,
+        pasted,
+        other,
+    }
+}
+
+/// The app's own way of writing a pasted path into a prompt: as it is, or quoted when it has a space.
+fn pasted_as(path: &str) -> String {
+    let token = if path.contains(' ') {
+        serde_json::to_string(path).unwrap()
+    } else {
+        path.to_string()
+    };
+    format!("What is wrong here?\n@{token}")
+}
+
+#[test]
+fn a_picture_pasted_into_a_thread_is_read_from_the_attachments_folder() {
+    let p = pastes(pasted_as);
+    let path = at(&p.dir, SHOT);
+    let page = pasted(&p.store, p.pasted, Some(&p.dir), &path, 0).unwrap();
+    assert_eq!(
+        (page.mime, page.total, page.bytes.as_slice()),
+        ("image/png", PNG.len() as u64, PNG)
+    );
+    // The portable id answers another computer the same way.
+    let uid = p.store.sync_uid("thread", &p.pasted.to_string()).unwrap();
+    let page = pasted_page(&p.store, &uid, Some(&p.dir), &path, 0).unwrap();
+    assert_eq!(page.bytes, PNG);
+    // A bare path (no space) is pasted without quotes.
+    let tmp = tempfile::tempdir().unwrap();
+    let bare = real(tmp.path()).unwrap();
+    std::fs::write(bare.join(SHOT), PNG).unwrap();
+    let t = p.store.create_thread("Bare", "claude", None).unwrap();
+    let path = at(&bare, SHOT);
+    assert!(!path.contains(' '));
+    p.store
+        .add_message(t, "user", "text", &pasted_as(&path))
+        .unwrap();
+    assert!(pasted(&p.store, t, Some(&bare), &path, 0).is_ok());
+}
+
+#[test]
+fn a_picture_another_thread_pasted_or_no_prompt_pasted_is_refused() {
+    let p = pastes(pasted_as);
+    let path = at(&p.dir, SHOT);
+    let no = ("refused", NOT_PASTED.to_string());
+    assert_eq!(
+        refused(pasted(&p.store, p.other, Some(&p.dir), &path, 0)),
+        no
+    );
+    // Named without its @, or as the start of a longer path, it was not pasted.
+    for body in [
+        format!("see {path}"),
+        format!("@{path}.png"),
+        format!("x@{path}"),
+    ] {
+        let p = pastes(|_| body.clone());
+        assert_eq!(
+            refused(pasted(&p.store, p.pasted, Some(&p.dir), &path, 0)),
+            no,
+            "{body}"
+        );
+    }
+    // A reply that names it does not paste it.
+    let p = pastes(|_| "hi".into());
+    (p.store)
+        .add_message(p.pasted, "agent", "text", &pasted_as(&path))
+        .unwrap();
+    assert_eq!(
+        refused(pasted(&p.store, p.pasted, Some(&p.dir), &path, 0)),
+        no
+    );
+    // With no attachments folder known nothing is read.
+    let p = pastes(pasted_as);
+    assert_eq!(refused(pasted(&p.store, p.pasted, None, &path, 0)), no);
+}
+
+#[test]
+fn a_pasted_path_out_of_the_attachments_folder_is_refused() {
+    let p = pastes(|_| String::new());
+    let name = "1734300000001-0123456789abcdef01234567.png";
+    std::fs::write(p.beside.join(name), PNG).unwrap();
+    std::fs::write(p.dir.join("notes.png"), PNG).unwrap();
+    std::fs::create_dir_all(p.dir.join("sub")).unwrap();
+    std::fs::write(p.dir.join("sub").join(name), PNG).unwrap();
+    let paths = [
+        at(&p.beside, name),
+        format!("{}/../beside/{name}", shown(&p.dir)),
+        at(&p.dir, "notes.png"),
+        at(&p.dir.join("sub"), name),
+        name.to_string(),
+    ];
+    for path in paths {
+        // Pasted by the thread's own prompt, and still refused.
+        (p.store)
+            .add_message(p.pasted, "user", "text", &pasted_as(&path))
+            .unwrap();
+        assert_eq!(
+            refused(pasted(&p.store, p.pasted, Some(&p.dir), &path, 0)),
+            ("refused", NOT_PASTED.into()),
+            "{path}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pasted_link_out_of_the_attachments_folder_is_refused() {
+    let p = pastes(|_| String::new());
+    let name = "1734300000002-0123456789abcdef01234567.png";
+    std::fs::write(p.beside.join("plans.png"), PNG).unwrap();
+    std::os::unix::fs::symlink(p.beside.join("plans.png"), p.dir.join(name)).unwrap();
+    let path = at(&p.dir, name);
+    (p.store)
+        .add_message(p.pasted, "user", "text", &pasted_as(&path))
+        .unwrap();
+    let (code, _) = refused(pasted(&p.store, p.pasted, Some(&p.dir), &path, 0));
+    assert_eq!(code, "refused");
+    // Nor is a folder of pictures that is itself a link to somewhere else.
+    let linked = p.beside.join("linked");
+    std::os::unix::fs::symlink(&p.dir, &linked).unwrap();
+    let path = at(&linked, SHOT);
+    (p.store)
+        .add_message(p.pasted, "user", "text", &pasted_as(&path))
+        .unwrap();
+    assert_eq!(
+        refused(pasted(&p.store, p.pasted, Some(&p.dir), &path, 0)),
+        ("refused", NOT_PASTED.into())
+    );
+}
+
+#[test]
+fn a_pasted_file_that_is_no_picture_or_too_large_is_refused() {
+    let p = pastes(|_| String::new());
+    let fake = "1734300000003-0123456789abcdef01234567.png";
+    let huge = "1734300000004-0123456789abcdef01234567.gif";
+    std::fs::write(p.dir.join(fake), "<script>alert(1)</script>").unwrap();
+    let f = std::fs::File::create(p.dir.join(huge)).unwrap();
+    f.set_len(FILE_MAX + 1).unwrap();
+    for name in [fake, huge] {
+        (p.store)
+            .add_message(p.pasted, "user", "text", &pasted_as(&at(&p.dir, name)))
+            .unwrap();
+    }
+    let read = |name| {
+        refused(pasted(
+            &p.store,
+            p.pasted,
+            Some(&p.dir),
+            &at(&p.dir, name),
+            0,
+        ))
+    };
+    assert_eq!(read(fake), ("refused", NOT_A_PICTURE.into()));
+    assert_eq!(read(huge), ("refused", TOO_LARGE.into()));
+}
+
+#[test]
+fn only_a_thread_this_computer_runs_answers_for_its_pasted_pictures() {
+    let p = pastes(pasted_as);
+    let uid = p.store.sync_uid("thread", &p.pasted.to_string()).unwrap();
+    (p.store.conn)
+        .execute(
+            "INSERT INTO sync_thread_owner(id,device) VALUES(?1,'other-device')",
+            [p.pasted],
+        )
+        .unwrap();
+    let e = pasted_page(&p.store, &uid, Some(&p.dir), &at(&p.dir, SHOT), 0).unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("refused", NOT_OWNED));
+}

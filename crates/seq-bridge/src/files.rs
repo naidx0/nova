@@ -438,6 +438,20 @@ pub fn thread_file(api: &Api, p: &Value) -> R<Value> {
     Ok(remote::encoded(&mime, &bytes))
 }
 
+/// A picture pasted into thread `p.thread` (`p.path`, as its prompt names it): from the computer that runs it, read
+/// from its attachments folder (`dir` here).
+pub fn pasted_picture(api: &Api, p: &Value, dir: Option<&Path>) -> R<Value> {
+    let path = p["path"].as_str().ok_or("Missing path")?;
+    let (mime, bytes) = match host(api, p)? {
+        Some(h) => remote::pasted_picture(api, &h, path)?,
+        None => {
+            let id = p["thread"].as_str().ok_or("Missing thread")?;
+            remote::local_pasted(api, id.parse().map_err(e)?, dir, path)?
+        }
+    };
+    Ok(remote::encoded(&mime, &bytes))
+}
+
 /// [`read`] for a thread another computer runs: its file as it is there. That computer's git is not asked, so there
 /// is no `before` to compare with.
 pub fn read_remote(api: &Api, h: &Host, name: &str) -> R<Value> {
@@ -765,6 +779,40 @@ mod tests {
         assert_eq!(
             host_state(&here, &json!({"thread": copy.to_string()})),
             json!({"thread": copy.to_string(), "online": false})
+        );
+    }
+    /// A picture pasted into a thread this computer runs is read from this computer's attachments folder, only for the
+    /// thread whose prompt pasted it; a copy of another computer's thread never reads it here, even where the same
+    /// file sits at the same path, and with no link to its computer it reads as that computer being offline.
+    #[test]
+    fn a_pasted_picture_of_a_copied_thread_never_reads_this_computers_disk() {
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let dir = tempfile::tempdir().unwrap();
+        let pasted = dir.path().join("attachments");
+        std::fs::create_dir_all(&pasted).unwrap();
+        let shot = pasted.join("1734300000000-0123456789abcdef01234567.png");
+        std::fs::write(&shot, PNG).unwrap();
+        let shot = shot.to_string_lossy().into_owned();
+        let here = api_in(dir.path());
+        let (own, copy) = mine_and_theirs(&here, &dir.path().join("app").to_string_lossy());
+        let other = {
+            let s = here.store.lock().unwrap();
+            for t in [own, copy] {
+                s.add_message(t, "user", "text", &format!("Look\n@{shot}"))
+                    .unwrap();
+            }
+            s.create_thread("Other", "claude", None).unwrap()
+        };
+        let ask = |thread: i64| json!({"thread": thread.to_string(), "path": shot});
+        let got = pasted_picture(&here, &ask(own), Some(&pasted)).unwrap();
+        assert_eq!(got["mime"], "image/png");
+        assert_eq!(
+            pasted_picture(&here, &ask(other), Some(&pasted)).unwrap_err(),
+            sequence_core::envapi::thread::NOT_PASTED
+        );
+        assert_eq!(
+            pasted_picture(&here, &ask(copy), Some(&pasted)).unwrap_err(),
+            seq_shell::peers::thread_files::HOST_OFFLINE
         );
     }
     /// A copy of another computer's thread lists, compares and saves nothing of this computer's folder at the same
