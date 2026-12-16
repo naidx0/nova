@@ -42,12 +42,6 @@ pub async fn eval(cdp: &Cdp, sid: &str, js: &str) -> Result<Value, String> {
     })
 }
 
-async fn eval_json(cdp: &Cdp, sid: &str, js: &str) -> Result<Value, String> {
-    let v = eval(cdp, sid, js).await?;
-    crate::json_from_str(v.as_str().unwrap_or("null"))
-        .map_err(|e| format!("unreadable page answer: {e}"))
-}
-
 /// A new blank page in its own tab: the target id and the session to drive it with. Frames from another site are
 /// attached as they come, so the snapshot can reach into them.
 pub async fn open_tab(cdp: &Cdp) -> Result<(String, String), String> {
