@@ -1057,11 +1057,20 @@ try {
         await continuity.evaluate((el) => { for (let p = el.parentElement; p; p = p.parentElement) p.scrollTop = 0; });
         await page.waitForTimeout(200);
       }
-      if (name === "Providers")
+      if (name === "Providers") {
+        // The grid first, every card closed; then the first card's detail open across both columns under its row.
+        const card = page.locator(".sheet .providerCard").first();
+        assert.equal(await card.getAttribute("aria-expanded"), "false");
+        await page.screenshot({ path: join(evidence, "shots", "providers-grid-" + theme + ".png") });
+        await card.click();
+        await page.locator(".sheet .providerPanel").waitFor();
+        assert.equal(await card.getAttribute("aria-expanded"), "true");
         assert.match(
-          await page.locator(".sheet").innerText(),
+          await page.locator(".sheet .providerPanel").innerText(),
           /Version [\s\S]*Update automatically/,
         );
+        await page.waitForTimeout(300);
+      }
       await page.screenshot({
         path: join(
           evidence,
