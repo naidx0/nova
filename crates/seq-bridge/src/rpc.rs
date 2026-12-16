@@ -606,6 +606,12 @@ pub fn dispatch(
             from_value(p.clone()).map_err(e)?,
             from_value(p["secrets"].clone()).map_err(e)?
         ))?),
+        "mcp_inspect_tools" => json!(seq_shell::rt::block_on(api.mcp_inspect_tools(s("id")?))?),
+        "mcp_test_tool" => json!(seq_shell::rt::block_on(api.mcp_test_tool(
+            s("id")?,
+            s("tool")?,
+            p["arguments"].clone()
+        ))?),
         "switch" => {
             json!(api.connector_set(s("id")?, s("provider")?, Some(p["enabled"] == true))?)
         }

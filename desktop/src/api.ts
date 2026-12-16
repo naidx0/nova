@@ -442,6 +442,10 @@ export type Connector = {
   teammates: Record<string, boolean>;
 };
 export type Plugin = Connector & { plugin: { id: string; version?: string } };
+/** One tool as its MCP server lists it (`mcp_inspect_tools`). */
+export type McpTool = { name: string; description: string; inputSchema: Data };
+/** One run of a tool by hand (`mcp_test_tool`): the whole result as JSON text, or why it failed. */
+export type McpToolRun = { ok: boolean; output: string; truncated: boolean; error?: string | null; ms: number };
 export type Routine = {
   enabled: boolean;
   prompt: string;
@@ -933,6 +937,8 @@ export interface DesktopRpc {
   computer_state: [NoArgs, unknown];
   connector_sign_in_cancel: [{ id: string }, boolean];
   connector_test: [{ id: string }, Data];
+  mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
+  mcp_test_tool: [{ id: string; tool: string; arguments?: Data }, McpToolRun];
   connectors_import: [
     { source: string; names: Array<string>; agents: Array<string> },
     Data,

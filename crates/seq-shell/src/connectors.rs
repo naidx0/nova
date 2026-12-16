@@ -1557,12 +1557,17 @@ where
         })
         .collect();
     // The wrapper scrubs only the headers it started with, not a renewed, signed-in or pasted token.
+    let secrets = bridge_secrets(&bridge);
+    Ok(got.into_iter().map(|v| scrubbed(v, &secrets)).collect())
+}
+
+/// Every header value `bridge` sends, and each one's token without its scheme (`Bearer`).
+pub(crate) fn bridge_secrets(bridge: &seq_http_bridge::Bridge) -> Vec<String> {
     let all = bridge.secrets();
     let bare = all
         .iter()
         .filter_map(|v| v.split_once(' ').map(|(_, t)| t.trim().to_string()));
-    let secrets: Vec<String> = bare.chain(all.iter().cloned()).collect();
-    Ok(got.into_iter().map(|v| scrubbed(v, &secrets)).collect())
+    bare.chain(all.iter().cloned()).collect()
 }
 
 /// #1051 slice 2b: the one Denied card for a call to `tool` that `c`'s grant refused, posted on run `run_id`, from either
@@ -1707,7 +1712,7 @@ static CONNECT_SHOWN: LazyLock<Mutex<std::collections::HashSet<String>>> =
 const CONNECT_SHOWN_CAP: usize = 4096;
 
 /// `v` with every one of `secrets` scrubbed from each string and object key in it.
-fn scrubbed(v: serde_json::Value, secrets: &[String]) -> serde_json::Value {
+pub(crate) fn scrubbed(v: serde_json::Value, secrets: &[String]) -> serde_json::Value {
     use serde_json::Value as V;
     match v {
         V::String(t) => V::String(cx::scrub(&t, secrets)),
