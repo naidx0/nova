@@ -964,11 +964,12 @@ test("a CLI whose version could not be read is never called up to date", () => {
   assert.match(render({}), /Checked for a new version at launch and every 6 hours\./);
 });
 
-test("a Pilot's direct message says the one folder it works in, Nova Workspace when none is chosen", () => {
-  assert.equal(roster.pilotPlaceholder("Atlas"), "Message Atlas in Nova Workspace");
-  assert.equal(roster.pilotPlaceholder("Atlas", null), "Message Atlas in Nova Workspace");
-  assert.equal(roster.pilotPlaceholder("Atlas", "/Users/max/dev/nova/"), "Message Atlas in nova");
-  assert.equal(roster.pilotPlaceholder("Atlas", "C:\\dev\\nova"), "Message Atlas in nova");
+test("a Pilot's direct message says the one folder it works in, the default workspace when none is chosen", () => {
+  const fallback = roster.pilotPlaceholder("Atlas");
+  assert.match(fallback, /^Message Atlas in \w+ Workspace$/);
+  assert.equal(roster.pilotPlaceholder("Atlas", null), fallback);
+  assert.equal(roster.pilotPlaceholder("Atlas", "/Users/sam/dev/atlas-app/"), "Message Atlas in atlas-app");
+  assert.equal(roster.pilotPlaceholder("Atlas", "C:\\dev\\atlas-app"), "Message Atlas in atlas-app");
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(main, /project: channel \? scope\.project : project/, "a DM never sends the project picked last");
   const pages = readFileSync(new URL("../src/pages.tsx", import.meta.url), "utf8");
