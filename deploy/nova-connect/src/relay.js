@@ -24,6 +24,9 @@ export const LIMITS = {
   maxPeersPerRoom: 64,
   maxConnections: 4096,
   framesPerSec: 200,
+  // Bytes a connection may send per second, with a burst of twice that (at least a full frame). seq-relay has no byte
+  // rate; here it keeps what one sender can make the isolate copy out far below its 128 MB.
+  bytesPerSec: 4 * 1024 * 1024,
   helloTimeoutMs: 10_000,
   idleTimeoutMs: 120_000,
   mailboxPerKey: 64,
@@ -34,8 +37,11 @@ export const LIMITS = {
   mailboxBytesPerRoom: 64 * 1024 * 1024,
   mailTtlMs: 7 * 24 * 3600 * 1000,
 };
-// Envelopes read from the mailbox at once while paying out.
+// One payout batch: at most this many envelopes and bytes (always at least one envelope), then the rest a short
+// alarm later, so a join never hands workerd a whole box in one turn.
 const PAYOUT_PAGE = 16;
+const PAYOUT_BYTES = 1024 * 1024;
+const PAYOUT_GAP_MS = 100;
 
 export function validRoom(room) {
   return typeof room === "string" && room.length >= 32 && room.length <= 64 && room.length % 2 === 0 && /^[0-9a-f]*$/.test(room);
@@ -122,7 +128,7 @@ export class RelayRoom {
     const at = this.now();
     ws.serializeAttachment({ ...a, last: at });
     if (typeof msg !== "string") return;
-    if (!this.take(ws, at)) return; // over the rate: dropped (the sender's session resends what matters)
+    if (!this.take(ws, at, size)) return; // over the rate: dropped (the sender's session resends what matters)
     let m;
     try {
       m = JSON.parse(msg);
@@ -155,23 +161,31 @@ export class RelayRoom {
     // A newer connection for the same key replaces the older one, which closes without a "down".
     const old = members.get(m.key);
     members.set(m.key, ws);
-    ws.serializeAttachment({ ...a, room: m.room, key: m.key, last: this.now() });
     if (old && old !== ws) close(old, 1000, "replaced");
     send(ws, frame({ t: "ready", peers }));
-    // The mailbox pays out first, in the order it was filled, a page at a time.
-    this.payOut(ws, m.room, m.key);
+    // The mailbox pays out first, in the order it was filled: one batch now, the rest on short alarms.
+    const owed = this.payOut(ws, m.room, m.key);
+    ws.serializeAttachment({ ...a, room: m.room, key: m.key, last: this.now(), owed });
+    if (owed) await this.arm(this.now() + PAYOUT_GAP_MS);
   }
 
+  // Send one batch of what `key` is owed; true while more is left.
   payOut(ws, room, key) {
     const cutoff = this.now() - LIMITS.mailTtlMs;
-    for (;;) {
-      const page = this.sql
-        .exec("SELECT id, sender, data, at FROM mail WHERE room = ? AND key = ? ORDER BY id LIMIT ?", room, key, PAYOUT_PAGE)
-        .toArray();
-      if (page.length === 0) return;
-      for (const r of page) if (r.at >= cutoff) send(ws, frame({ t: "recv", from: r.sender, data: r.data }));
-      this.sql.exec("DELETE FROM mail WHERE room = ? AND key = ? AND id <= ?", room, key, page.at(-1).id);
+    const page = this.sql
+      .exec("SELECT id, sender, data, bytes, at FROM mail WHERE room = ? AND key = ? ORDER BY id LIMIT ?", room, key, PAYOUT_PAGE)
+      .toArray();
+    let sent = 0;
+    let last = null;
+    for (const r of page) {
+      if (last !== null && sent + r.bytes > PAYOUT_BYTES) break;
+      if (r.at >= cutoff) send(ws, frame({ t: "recv", from: r.sender, data: r.data }));
+      sent += r.bytes;
+      last = r.id;
     }
+    if (last === null) return false;
+    this.sql.exec("DELETE FROM mail WHERE room = ? AND key = ? AND id <= ?", room, key, last);
+    return this.sql.exec("SELECT COUNT(*) AS n FROM mail WHERE room = ? AND key = ?", room, key).one().n > 0;
   }
 
   forward(room, from, to, data) {
@@ -213,15 +227,20 @@ export class RelayRoom {
     );
   }
 
-  // The frame budget: framesPerSec a second with a burst of twice that.
-  take(ws, at) {
-    const rate = LIMITS.framesPerSec;
+  // The sender's budget: framesPerSec frames and bytesPerSec bytes a second, each with a burst of twice that.
+  take(ws, at, bytes) {
+    const frames = LIMITS.framesPerSec;
+    const rate = LIMITS.bytesPerSec;
+    const burst = Math.max(rate * 2, MAX_FRAME);
     let b = this.buckets.get(ws);
-    if (!b) this.buckets.set(ws, (b = { tokens: rate * 2, at }));
-    b.tokens = Math.min(rate * 2, b.tokens + ((at - b.at) / 1000) * rate);
+    if (!b) this.buckets.set(ws, (b = { frames: frames * 2, bytes: burst, at }));
+    const dt = (at - b.at) / 1000;
+    b.frames = Math.min(frames * 2, b.frames + dt * frames);
+    b.bytes = Math.min(burst, b.bytes + dt * rate);
     b.at = at;
-    if (b.tokens < 1) return false;
-    b.tokens -= 1;
+    if (b.frames < 1 || b.bytes < bytes) return false;
+    b.frames -= 1;
+    b.bytes -= bytes;
     return true;
   }
 
@@ -258,23 +277,33 @@ export class RelayRoom {
     this.leave(ws);
   }
 
-  // Close sockets past their hello or idle time, expire mail, and wake again at the next deadline only, so an
-  // object whose sockets all ping in time sleeps between pings.
+  // Pay out the next batch to sockets still owed mail, close sockets past their hello or idle time, expire mail, and
+  // wake again at the next deadline only, so an object whose sockets all ping in time sleeps between pings.
   async alarm() {
     const at = this.now();
     let next = Infinity;
+    let soon = false;
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
       if (!a) continue;
       const deadline = a.key ? a.last + LIMITS.idleTimeoutMs : a.since + LIMITS.helloTimeoutMs;
-      if (at <= deadline) next = Math.min(next, deadline);
-      else if (a.key) this.drop(ws, 1000, "idle");
-      else this.refuse(ws, "hello");
+      if (at > deadline) {
+        if (a.key) this.drop(ws, 1000, "idle");
+        else this.refuse(ws, "hello");
+        continue;
+      }
+      next = Math.min(next, deadline);
+      if (a.owed) {
+        const owed = this.rooms.get(a.room)?.get(a.key) === ws && this.payOut(ws, a.room, a.key);
+        ws.serializeAttachment({ ...a, owed });
+        soon ||= owed;
+      }
     }
     this.sql.exec("DELETE FROM mail WHERE at < ?", at - LIMITS.mailTtlMs);
     const oldest = this.sql.exec("SELECT MIN(at) AS at FROM mail").one().at;
     if (oldest !== null) next = Math.min(next, oldest + LIMITS.mailTtlMs);
-    if (next !== Infinity) await this.ctx.storage.setAlarm(next + 1000);
+    if (soon) await this.ctx.storage.setAlarm(Math.min(next + 1000, at + PAYOUT_GAP_MS));
+    else if (next !== Infinity) await this.ctx.storage.setAlarm(next + 1000);
   }
 
   async arm(when) {

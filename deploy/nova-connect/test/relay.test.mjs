@@ -298,7 +298,10 @@ test("the mailbox is capped in bytes per key and per room, not only in envelopes
   assert.deepEqual(b.ready.slice(1).map((f) => f.data.length), [600]);
 });
 
-test("the mailbox pays out in bounded pages, never reading a key's whole box at once", async () => {
+// The payout is paced: one batch (16 envelopes, 1 MiB) in the join's own turn, then one batch per short alarm, so a
+// join never hands workerd a key's whole box at once. (This replaces a test that took the whole box in the join's
+// turn: that payout is what the review bounded.)
+test("the mailbox pays out one bounded batch per turn: on join, then on short alarms, in order", async () => {
   const state = new FakeState();
   const exec = state.storage.sql.exec;
   let widest = 0;
@@ -309,8 +312,34 @@ test("the mailbox pays out in bounded pages, never reading a key's whole box at 
   };
   const r = relay(state);
   const a = await join(r, A);
-  for (let i = 0; i < LIMITS.mailboxPerKey; i++) await send(r, a.ws, { t: "send", to: B.pub, data: String(i) });
+  const big = (i) => String(i).padEnd(100 * 1024, ".");
+  for (let i = 0; i < 64; i++) await send(r, a.ws, { t: "send", to: B.pub, data: big(i) });
   const b = await join(r, B);
-  assert.deepEqual(b.ready.slice(1).map((f) => f.data), Array.from({ length: LIMITS.mailboxPerKey }, (_, i) => String(i)));
-  assert.ok(widest > 0 && widest <= 16, `read ${widest} rows at once`);
+  const turns = [b.ready.slice(1)];
+  assert.ok(state.alarm <= r.now() + 100, "more is owed, so the alarm comes back soon");
+  while (turns.at(-1).length > 0) {
+    r.tick(100);
+    await r.alarm();
+    turns.push(b.ws.take());
+  }
+  const sizes = turns.map((t) => t.reduce((n, f) => n + f.data.length, 0));
+  assert.ok(sizes.every((n) => n <= 1024 * 1024), `a turn sent ${Math.max(...sizes)} bytes`);
+  assert.ok(turns[0].length > 0 && turns.length > 3, "paid out over several turns");
+  assert.deepEqual(turns.flat().map((f) => f.data), Array.from({ length: 64 }, (_, i) => big(i)));
+  assert.ok(widest <= 16, `read ${widest} rows at once`);
+  assert.equal(b.ws.deserializeAttachment().owed, false);
+});
+
+test("a sender over its byte budget loses the excess, though under the frame rate", async () => {
+  const r = relay();
+  const a = await join(r, A);
+  const b = await join(r, B);
+  a.ws.take();
+  const data = "x".repeat(1400 * 1024);
+  for (let i = 0; i < 6; i++) await send(r, b.ws, { t: "send", data });
+  assert.equal(a.ws.take().length, 5, "a burst of 8 MiB, then dropped");
+  r.tick(1000);
+  await send(r, b.ws, { t: "send", data });
+  assert.equal(a.ws.take().length, 1, "4 MiB a second refills");
+  assert.equal(b.ws.closed, null, "dropped, not closed, as seq-relay drops over-rate frames");
 });

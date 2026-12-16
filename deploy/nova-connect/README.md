@@ -56,10 +56,12 @@ peer-chat relay setting takes iroh relays, a different protocol, so do not enter
 ## Limits
 
 These match the Rust servers except where noted. The relay allows 1024 rooms, 64 peers in a room and 4096 connections. A frame
-can be up to 1.5 MiB, and each connection can send 200 frames a second (bursts of 400). A connection must say hello
+can be up to 1.5 MiB, and each connection can send 200 frames and 4 MiB a second (bursts of twice that). Frames over
+that budget are dropped, not answered. A connection must say hello
 within 10 s and is closed after 120 s with no frames. The mailbox holds 64 envelopes and 8 MiB for each key, and 2048
-envelopes and 64 MiB for each room, for up to 7 days. It pays out 16 envelopes at a time. The byte caps are this
-Worker's own: `seq-relay` keeps its mailbox in memory and caps only the count. Each client can start 20 provider
+envelopes and 64 MiB for each room, for up to 7 days. On join it pays out at most 16 envelopes or 1 MiB, then sends
+the next batch 100 ms later. The byte caps, the byte rate and the paced payout are this Worker's own. `seq-relay`
+keeps its mailbox in memory and caps only counts. Each client can start 20 provider
 sign-ins a minute, and ask for 20 nonces a minute without signing in.
 
 ## Develop
