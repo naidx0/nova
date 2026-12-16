@@ -550,7 +550,7 @@ fn read_allowed(
         .map_err(unreadable)?;
     if head.contains(&0) {
         return Ok(EnvFile {
-            path: shown(&real),
+            path: shown(real),
             offset: start as usize,
             text: String::new(),
             total,
@@ -568,7 +568,7 @@ fn read_allowed(
         end -= 1;
     }
     Ok(EnvFile {
-        path: shown(&real),
+        path: shown(real),
         offset: start as usize + skip,
         text: String::from_utf8_lossy(&buf[skip..end]).into_owned(),
         total,
