@@ -5875,7 +5875,7 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `history.list({seen?: string[]})` discovers up to 200 more readable sessions per provider, newest transcript
   writes first. It returns `{items: {key, file, path, at}[], more: boolean}`. The key is provider and vendor session
   id, file is the transcript stem, path the existing project folder, and at the last write in epoch milliseconds.
-  Pass the keys already shown as seen. Discovery never returns message content.
+  Pass the keys already shown as seen. Discovery omits previous imports and never returns message content.
 - `history.import({items})` accepts selected rows from that list. The engine discovers files again, checks the
   session and folder, and writes each thread once. It emits `history://progress {done, total}` and returns
   `{added, skipped, failed, thread: string | null}` with the newest new thread. An imported thread's `detail`

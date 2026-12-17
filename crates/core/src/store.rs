@@ -3001,6 +3001,13 @@ impl Store {
         tx.commit()?;
         Ok(Some(id))
     }
+    /// Snapshot the keys once for discovery, including discarded threads.
+    pub fn imported_keys(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT key FROM imported_keys")?;
+        let keys = stmt.query_map([], |row| row.get(0))?;
+        keys.collect()
+    }
+
     /// The key of the past session a thread was imported from (`claude:<session id>`); `None` for a thread made here.
     pub fn imported_key(&self, thread_id: i64) -> Result<Option<String>> {
         let key = "SELECT imported FROM threads WHERE id=?1";

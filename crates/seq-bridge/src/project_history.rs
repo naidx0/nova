@@ -96,11 +96,19 @@ pub fn list(api: &Api, p: Value) -> R<Value> {
         Some(keys) => serde_json::from_value(keys.clone()).map_err(e)?,
         None => HashSet::new(),
     };
+    seen.extend(api.reads(|db| db.imported_keys().map_err(e))?);
     let mut items = Vec::new();
     let mut more = false;
     for (source, logs) in roots(api)? {
         let mut count = 0;
         for path in logs.transcripts() {
+            if path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|file| seen.contains(&format!("{}:{file}", logs.provider)))
+            {
+                continue;
+            }
             let Some((item, _, _)) = read(source, &logs, &path, true) else {
                 continue;
             };

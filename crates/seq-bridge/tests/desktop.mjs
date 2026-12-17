@@ -937,6 +937,10 @@ test("project history pages by vendor, seals selected messages and ignores stale
   await assert.rejects(call("send", {thread_id:row.id,text:"no", model:"", effort:""}), /read-only/);
   assert.equal((await call("history.import", { items: [picked] })).added, 0);
   assert.equal((await call("history.import", { items: rest.items })).added, 1);
+  const fresh = await call("history.list");
+  assert.equal(fresh.items.length, 200);
+  assert.equal(fresh.more, false);
+  assert.ok(fresh.items.every(i => i.key !== picked.key && i.key !== rest.items[0].key));
   const again = await call("home");
   assert.equal(again.workbench.threads.length, 2);
   assert.equal(again.projects.filter(p => p.path === project).length, 1);

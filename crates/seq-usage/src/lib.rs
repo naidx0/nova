@@ -1632,18 +1632,27 @@ impl LogRoot {
     }
     /// Active logs, newest write first. Only discovery: the transcript reader validates the layout and opens the file.
     pub fn transcripts(&self) -> Vec<PathBuf> {
-        let mut paths = Vec::new();
-        if !self.dir.is_symlink() {
-            jsonl_files(&self.dir, &mut paths);
-        }
-        paths.sort_by_cached_key(|p| {
-            std::cmp::Reverse((
-                p.symlink_metadata().and_then(|m| m.modified()).ok(),
-                p.clone(),
-            ))
-        });
-        paths
+        Self::newest(std::iter::once(&self.dir).filter(|dir| !dir.is_symlink()))
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect()
     }
+
+    fn newest<'a>(
+        dirs: impl Iterator<Item = &'a PathBuf>,
+    ) -> Vec<(Option<std::time::SystemTime>, PathBuf)> {
+        let mut files = vec![];
+        for dir in dirs {
+            jsonl_files(dir, &mut files);
+        }
+        let mut files: Vec<_> = files
+            .into_iter()
+            .map(|p| (p.symlink_metadata().and_then(|m| m.modified()).ok(), p))
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        files
+    }
+
     /// The folders its logs sit in: for Codex also the flat `archived_sessions` beside `sessions`, where the app moves
     /// a thread it archives (else 90 days of Codex read as none).
     pub fn dirs(&self) -> Vec<PathBuf> {
@@ -2451,13 +2460,7 @@ impl Usage {
 
     /// Like [`Usage::scan_budget`], also returning `true` once every file under `root` has been visited.
     pub fn scan_slice(&self, root: &LogRoot, budget: Option<Duration>) -> Result<(usize, bool)> {
-        let mut files = vec![];
-        for dir in root.dirs() {
-            jsonl_files(&dir, &mut files);
-        }
-        let mtime = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        let mut files: Vec<_> = files.into_iter().map(|p| (mtime(&p), p)).collect();
-        files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let files = LogRoot::newest(root.dirs().iter());
         let start = std::time::Instant::now();
         let mut n = 0;
         for (i, (_, f)) in files.iter().enumerate() {
