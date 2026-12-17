@@ -44,6 +44,14 @@ you see its steps as they happen, and they fold into one line when it's done.
 server prints it; **Stop** ends it and everything it started. Switch the page between **Desktop**, **Tablet** and
 **Phone** widths, and open **Console** to see the page's errors and failed loads; the pill counts them.
 
+**Actions** in a coding thread's header lists the commands the project is worked with: its install, dev server,
+tests, build and lint, found in `package.json` (through the package manager its lockfile names), `Cargo.toml`, a
+Makefile or justfile, `pyproject.toml`, `go.mod`, Gradle or Maven. Click one and it runs in the **Terminal**, in a tab
+beside the shell, with its output, whether it is running, succeeded or failed, and **Stop**. **Ctrl+Shift+B**
+(**Cmd+Shift+B** on a Mac) runs the last one again. A project can list its own in a committed `.nova/actions.json`;
+Nova shows such a command in full and asks before it first runs. One marked `runOnWorktreeCreate` sets up each new
+worktree, and Pilots can list and run the same actions.
+
 ![A coding thread: the request, the Pilot's steps, and the diff of three changed files](images/thread.png#gh-light-mode-only)
 ![A coding thread: the request, the Pilot's steps, and the diff of three changed files](images/thread-dark.png#gh-dark-mode-only)
 
