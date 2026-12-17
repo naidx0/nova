@@ -353,10 +353,10 @@ export const Transcript = memo(function Transcript({
     overscan: 2,
   });
   const height = rows.getTotalSize();
-  // Reopening preserves the reading position. A new prompt resumes following, even during
-  // restoration. In a room another member can start a turn, so only use our own send.
+  // Only our send interrupts restoration. Rooms track it by time. In shared coding
+  // threads the store stamps guest prompts with an author and leaves ours unset.
   const first = groups.at(-1)?.[0];
-  const prompt = room ? sent : first?.role === "user" ? first.id : undefined;
+  const prompt = room ? sent : first?.role === "user" && first.author == null ? first.id : undefined;
   const previous = useRef(prompt);
   useLayoutEffect(() => {
     if (prompt != null && prompt !== previous.current) {

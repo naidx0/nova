@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// Standalone DOM checks: vitest run desktop/test/transcript.spec.jsx (Vitest 4 with jsdom).
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -140,6 +139,20 @@ test.each([false, true])("a cached thread stays put until a new prompt is sent (
   expect(pane.scrollTop).toBe(120);
   await render([prompt(1), prompt(2), prompt(3)], "");
   await new Promise(requestAnimationFrame);
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+});
+
+test("a shared coding thread stays put for a guest prompt and follows the next local send", async () => {
+  const props = { working: true, changes: [], artifacts: [], open: vi.fn(), live: "" };
+  const prompt = (id, author) => ({ id, role: "user", body: "Prompt " + id, created_at: id, author });
+  const render = (...messages) => act(async () => root.render(<Transcript {...props} messages={messages} />));
+  await render(prompt(1));
+  const pane = host.querySelector(".transcript");
+  pane.scrollTop = 100;
+  pane.dispatchEvent(new Event("scroll"));
+  await render(prompt(1), prompt(2, "Guest"));
+  expect(pane.scrollTop).toBe(100);
+  await render(prompt(1), prompt(2, "Guest"), prompt(3));
   expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
 });
 
