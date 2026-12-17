@@ -1210,17 +1210,10 @@ fn env_var(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
-/// The person's home and `$CODEX_HOME`: where Claude Code, Codex and Cursor keep their own config files.
-fn import_homes() -> (std::path::PathBuf, Option<std::path::PathBuf>) {
-    (
-        crate::live::user_home(),
-        std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from),
-    )
-}
-
 impl Api {
-    /// Import (ui-wave2 slices 2 and 13): the MCP servers listed in Claude Code's, Codex's and Cursor's own config files,
-    /// read-only, with secret names and how each would be kept; never a value.
+    /// Import (ui-wave2 slices 2 and 13): the MCP servers listed in Claude Code's, Claude Desktop's, Codex's, Cursor's
+    /// and VS Code's own config files, read-only, with secret names and how each would be kept; never a value. A server
+    /// an earlier file already lists is marked ([`mcp_import::mark_across`]).
     pub async fn connectors_import_scan(&self) -> R<Vec<mcp_import::Scan>> {
         let store = self.store.clone();
         crate::blocking(move || {
@@ -1229,32 +1222,33 @@ impl Api {
                 .unwrap_or_else(|p| p.into_inner())
                 .connectors()
                 .map_err(e)?;
-            let (home, codex) = import_homes();
-            Ok(mcp_import::SOURCES
+            let homes = mcp_import::Homes::here(crate::live::user_home());
+            let mut scans: Vec<_> = mcp_import::SOURCES
                 .iter()
-                .map(|s| {
-                    mcp_import::scan(*s, &s.path(&home, codex.as_deref()), &env_var, &existing)
-                })
-                .collect())
+                .map(|s| mcp_import::scan(*s, &s.path(&homes), &env_var, &existing))
+                .collect();
+            mcp_import::mark_across(&mut scans);
+            Ok(scans)
         })
         .await
     }
 
-    /// Add the servers `names` from `source`'s file (read again now; secret values go straight to the credential store),
-    /// switched on for `agents`. Their tools are counted after this returns.
+    /// Add the servers `names` from `source`'s file (read again now; secret values go straight to the credential store,
+    /// with what the person entered in `values` for those the file's value was not copied from), switched on for
+    /// `agents`. Their tools are counted after this returns.
     pub async fn connectors_import(
         self: &Arc<Self>,
         source: String,
         names: Vec<String>,
+        values: mcp_import::Typed,
         agents: Vec<String>,
     ) -> R<mcp_import::Imported> {
         let src = mcp_import::Source::from_id(&source).ok_or("Unknown source.")?;
         let store = self.store.clone();
         let got = crate::blocking(move || {
-            let (home, codex) = import_homes();
             let s = store.lock().unwrap_or_else(|p| p.into_inner());
-            let path = src.path(&home, codex.as_deref());
-            mcp_import::import(&s, &Vault, src, &path, &env_var, &names, &agents)
+            let path = src.path(&mcp_import::Homes::here(crate::live::user_home()));
+            mcp_import::import(&s, &Vault, src, &path, &env_var, &names, &values, &agents)
         })
         .await?;
         {

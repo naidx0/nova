@@ -1125,7 +1125,12 @@ export interface DesktopRpc {
   mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
   mcp_test_tool: [{ id: string; tool: string; arguments?: Data }, McpToolRun];
   connectors_import: [
-    { source: string; names: Array<string>; agents: Array<string> },
+    {
+      source: string;
+      names: Array<string>;
+      values?: Record<string, Record<string, string>>;
+      agents: Array<string>;
+    },
     Data,
   ];
   connectors_import_scan: [NoArgs, Array<Data>];

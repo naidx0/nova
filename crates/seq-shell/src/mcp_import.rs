@@ -1,11 +1,13 @@
-// Import the person's MCP servers from the agent CLIs' own config files (docs/ui-wave2-plan.md slices 2 and 13): Claude
-// Code `~/.claude.json` (`mcpServers`, then each project's), Codex `$CODEX_HOME/config.toml` (`[mcp_servers.<name>]`) and
-// Cursor `~/.cursor/mcp.json`. Read-only: the files are never written (AGENTS.md "Vendor terms"). A scan carries names, commands,
-// URLs and the *names* of secrets; values are read again at import, straight into the credential store
-// (`connectors::add`). A value that names an environment variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars` and
-// `bearer_token_env_var`) is taken from this app's environment when it is set there; otherwise it stays where it is and
-// the server reads it from the environment when it runs.
-use std::collections::BTreeSet;
+// Import the person's MCP servers from other apps' own config files (docs/ui-wave2-plan.md slices 2 and 13): Claude
+// Code `~/.claude.json` (`mcpServers`, then each project's), Claude Desktop `claude_desktop_config.json`, Codex
+// `$CODEX_HOME/config.toml` (`[mcp_servers.<name>]`), Cursor `~/.cursor/mcp.json` and VS Code's user `mcp.json`
+// (`servers`). Read-only: the files are never written (AGENTS.md "Vendor terms"). A scan carries names, commands, URLs
+// and the *names* of secrets. A value that names an environment variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex
+// `env_vars` and `bearer_token_env_var`) is taken from this app's environment when it is set there; otherwise it stays
+// where it is and the server reads it from the environment when it runs. A value written in the file that looks like a
+// secret ([`looks_secret`]), or a VS Code `${input:...}`, is never copied (AGENTS.md rule 6): the person enters it, and
+// what they type goes straight to the credential store (`connectors::add`).
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use sequence_core::connectors::{self as cx, Connector, Draft, Kind, Place, SecretValue};
@@ -19,45 +21,105 @@ const MAX_FILE: u64 = 16 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Claude,
+    ClaudeDesktop,
     Codex,
     Cursor,
+    VsCode,
 }
 
-pub const SOURCES: [Source; 3] = [Source::Claude, Source::Codex, Source::Cursor];
+pub const SOURCES: [Source; 5] = [
+    Source::Claude,
+    Source::ClaudeDesktop,
+    Source::Codex,
+    Source::Cursor,
+    Source::VsCode,
+];
+
+/// Where the apps keep their config files: the person's home, `$CODEX_HOME` when it is set, and the folder apps keep
+/// their settings in ([`config_dir`]).
+pub struct Homes {
+    pub home: PathBuf,
+    pub codex: Option<PathBuf>,
+    pub config: PathBuf,
+}
+
+impl Homes {
+    /// This computer's, for the person whose home is `home`.
+    pub fn here(home: PathBuf) -> Self {
+        let var = |k: &str| {
+            std::env::var_os(k)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        Homes {
+            config: config_dir(
+                std::env::consts::OS,
+                &home,
+                var("APPDATA"),
+                var("XDG_CONFIG_HOME"),
+            ),
+            codex: var("CODEX_HOME"),
+            home,
+        }
+    }
+}
+
+/// The folder apps keep their settings in on `os`: `%APPDATA%` on Windows, `~/Library/Application Support` on macOS,
+/// `$XDG_CONFIG_HOME` or `~/.config` elsewhere.
+pub fn config_dir(
+    os: &str,
+    home: &Path,
+    appdata: Option<PathBuf>,
+    xdg: Option<PathBuf>,
+) -> PathBuf {
+    match os {
+        "windows" => appdata.unwrap_or_else(|| home.join("AppData").join("Roaming")),
+        "macos" => home.join("Library").join("Application Support"),
+        _ => xdg.unwrap_or_else(|| home.join(".config")),
+    }
+}
 
 impl Source {
     pub fn id(self) -> &'static str {
         match self {
             Source::Claude => "claude",
+            Source::ClaudeDesktop => "claude_desktop",
             Source::Codex => "codex",
             Source::Cursor => "cursor",
+            Source::VsCode => "vscode",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             Source::Claude => "Claude Code",
+            Source::ClaudeDesktop => "Claude Desktop",
             Source::Codex => "Codex",
             Source::Cursor => "Cursor",
+            Source::VsCode => "VS Code",
         }
     }
     pub fn from_id(id: &str) -> Option<Self> {
         SOURCES.into_iter().find(|s| s.id() == id)
     }
-    /// The CLI's own config file under `home` (`codex_home` is `$CODEX_HOME` when it is set).
-    pub fn path(self, home: &Path, codex_home: Option<&Path>) -> PathBuf {
+    /// The app's own config file.
+    pub fn path(self, h: &Homes) -> PathBuf {
         match self {
-            Source::Claude => home.join(".claude.json"),
-            Source::Codex => codex_home
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| home.join(".codex"))
+            Source::Claude => h.home.join(".claude.json"),
+            Source::ClaudeDesktop => h.config.join("Claude").join("claude_desktop_config.json"),
+            Source::Codex => h
+                .codex
+                .clone()
+                .unwrap_or_else(|| h.home.join(".codex"))
                 .join("config.toml"),
-            Source::Cursor => home.join(".cursor").join("mcp.json"),
+            Source::Cursor => h.home.join(".cursor").join("mcp.json"),
+            Source::VsCode => h.config.join("Code").join("User").join("mcp.json"),
         }
     }
 }
 
 /// How one secret of a server is kept: `store` (its value goes to the credential store; `var` names the environment
-/// variable it was read from, if any) or `env` (the variable is not set here: it stays in the environment).
+/// variable it was read from, if any), `env` (the variable is not set here: it stays in the environment) or `enter` (the
+/// file holds the secret itself, or VS Code asks for it: it is not copied, the person enters it at import).
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct SecretPlan {
     pub key: String,
@@ -115,6 +177,95 @@ pub struct Skipped {
 /// Environment lookup: this app's environment in the app, a map in tests.
 pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
+/// What the person entered at import for the secrets planned `enter`: server name, then secret name, then the value.
+pub type Typed = BTreeMap<String, BTreeMap<String, String>>;
+
+/// Header names that carry a credential whatever they hold.
+const SECRET_HEADERS: [&str; 3] = ["AUTHORIZATION", "PROXY-AUTHORIZATION", "COOKIE"];
+
+/// Words in a variable or header name that say it holds a credential.
+const SECRET_WORDS: [&str; 14] = [
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "PASS",
+    "KEY",
+    "APIKEY",
+    "AUTH",
+    "CREDENTIAL",
+    "CREDENTIALS",
+    "COOKIE",
+    "SESSION",
+    "BEARER",
+    "PAT",
+];
+
+/// How known tokens start.
+const SECRET_PREFIXES: [&str; 16] = [
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "sk-",
+    "sk_",
+    "xox",
+    "AKIA",
+    "AIza",
+    "eyJ",
+    "Bearer ",
+    "Basic ",
+    "lin_api_",
+];
+
+/// Whether a value written in another app's config file under `key` looks like a credential: by the name's words
+/// ([`SECRET_WORDS`], split at `_`, `-` and a lower-to-upper case change), a credential header, a known token's start, a
+/// URL with a password in it, or a long run of letters and digits with no space or path in it. A doubt counts as a
+/// secret: the person then enters it.
+pub fn looks_secret(key: &str, value: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    if SECRET_HEADERS.contains(&upper.as_str()) {
+        return true;
+    }
+    let mut words = vec![String::new()];
+    let mut prev_lower = false;
+    for c in key.chars() {
+        if !c.is_ascii_alphanumeric() {
+            words.push(String::new());
+            prev_lower = false;
+            continue;
+        }
+        if c.is_ascii_uppercase() && prev_lower {
+            words.push(String::new());
+        }
+        prev_lower = c.is_ascii_lowercase();
+        words.last_mut().unwrap().push(c.to_ascii_uppercase());
+    }
+    if words.iter().any(|w| SECRET_WORDS.contains(&w.as_str())) {
+        return true;
+    }
+    let v = value.trim();
+    if SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) {
+        return true;
+    }
+    if let Some((_, rest)) = v.split_once("://") {
+        let auth = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        if auth
+            .rsplit_once('@')
+            .is_some_and(|(user, _)| user.contains(':'))
+        {
+            return true;
+        }
+    }
+    v.len() >= 24
+        && !v.contains(['/', '\\', ' ', '.', ':'])
+        && v.chars().any(|c| c.is_ascii_digit())
+        && v.chars().any(|c| c.is_ascii_alphabetic())
+}
+
 fn is_var(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(|c: char| c.is_ascii_digit())
@@ -164,6 +315,17 @@ struct Secrets {
 impl Secrets {
     fn add(&mut self, key: &str, place: Place, raw: &str, env: Env) {
         let (value, var) = resolve(raw, env);
+        // Written in the file itself (no variable named), or asked by VS Code when it starts the server: never copied.
+        let typed_in_file = var.is_none() && value.as_deref().is_some_and(|v| looks_secret(key, v));
+        if typed_in_file || raw.contains("${input:") {
+            self.plans.push(SecretPlan {
+                key: key.into(),
+                place,
+                keep: "enter",
+                var: None,
+            });
+            return;
+        }
         match value {
             Some(v) if v.is_empty() => {}
             Some(v) => {
@@ -295,10 +457,16 @@ pub fn parse_claude(text: &str, env: Env) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
-/// Cursor's `~/.cursor/mcp.json`.
+/// Cursor's `~/.cursor/mcp.json`, and Claude Desktop's `claude_desktop_config.json`: `mcpServers`.
 pub fn parse_cursor(text: &str, env: Env) -> Result<Vec<Entry>, String> {
     let v: Value = crate::json_from_str(text).map_err(|_| "It is not valid JSON.".to_string())?;
     Ok(json_servers(v.get("mcpServers"), "user", env))
+}
+
+/// VS Code's user `mcp.json`: `servers`, each with `type` ("stdio", "http", "sse").
+pub fn parse_vscode(text: &str, env: Env) -> Result<Vec<Entry>, String> {
+    let v: Value = crate::json_from_str(text).map_err(|_| "It is not valid JSON.".to_string())?;
+    Ok(json_servers(v.get("servers"), "user", env))
 }
 
 /// Codex's `config.toml`: `[mcp_servers.<name>]` with `command`, `args`, `env`, `env_vars`, or `url`, `http_headers`,
@@ -388,13 +556,25 @@ pub fn parse_codex(text: &str, env: Env) -> Result<Vec<Entry>, String> {
 pub fn parse(source: Source, text: &str, env: Env) -> Result<Vec<Entry>, String> {
     match source {
         Source::Claude => parse_claude(text, env),
+        Source::ClaudeDesktop | Source::Cursor => parse_cursor(text, env),
         Source::Codex => parse_codex(text, env),
-        Source::Cursor => parse_cursor(text, env),
+        Source::VsCode => parse_vscode(text, env),
     }
 }
 
-/// Marks what cannot be imported: a name that is taken (by a connector, or earlier in the same file) or what the
-/// connector checks refuse (`connectors::validate`, run with placeholder values so no value is needed to know).
+/// Whether `f` starts the same server as a connector of `kind`, `command`, `args` and `url`: the same command line, or
+/// the same address (a trailing `/` aside).
+fn same_server(f: &Found, kind: Kind, command: &str, args: &[String], url: &str) -> bool {
+    f.kind == kind
+        && match kind {
+            Kind::Stdio => f.command == command && f.args == args,
+            Kind::Http => f.url.trim_end_matches('/') == url.trim_end_matches('/'),
+        }
+}
+
+/// Marks what cannot be imported: a name that is taken (by a connector, or earlier in the same file), a server already
+/// added under another name, or what the connector checks refuse (`connectors::validate`, run with placeholder values
+/// so no value is needed to know).
 fn mark(entries: &mut [Entry], existing: &[Connector]) {
     let mut seen = BTreeSet::new();
     for e in entries.iter_mut() {
@@ -402,17 +582,23 @@ fn mark(entries: &mut [Entry], existing: &[Connector]) {
         if f.skip.is_some() {
             continue;
         }
+        let twin = existing
+            .iter()
+            .find(|c| same_server(f, c.kind, &c.command, &c.args, &c.url));
         if existing
             .iter()
             .any(|c| c.name.eq_ignore_ascii_case(&f.name))
         {
             f.skip = Some("Already in your connectors.".into());
+        } else if let Some(c) = twin {
+            f.skip = Some(format!("Already in your connectors as {}.", c.name));
         } else if !seen.insert(f.name.to_ascii_lowercase()) {
             f.skip = Some("Listed twice; the first one is used.".into());
         } else {
-            let probe: Vec<SecretValue> = e
-                .values
+            let probe: Vec<SecretValue> = f
+                .secrets
                 .iter()
+                .filter(|s| s.keep != "env")
                 .map(|s| SecretValue {
                     key: s.key.clone(),
                     place: s.place,
@@ -421,6 +607,25 @@ fn mark(entries: &mut [Entry], existing: &[Connector]) {
                 .collect();
             if let Err(why) = cx::validate(&draft(f), &probe, existing) {
                 f.skip = Some(why);
+            }
+        }
+    }
+}
+
+/// Marks, across the files of one scan, each server a file before it already lists (the same command line or address)
+/// and that one can import: only the first is offered.
+pub fn mark_across(scans: &mut [Scan]) {
+    for i in 1..scans.len() {
+        let (before, rest) = scans.split_at_mut(i);
+        for f in rest[0].servers.iter_mut().filter(|f| f.skip.is_none()) {
+            let first = before.iter().find_map(|s| {
+                let g = s.servers.iter().find(|g| {
+                    g.skip.is_none() && same_server(f, g.kind, &g.command, &g.args, &g.url)
+                })?;
+                Some((g.name.clone(), s.label))
+            });
+            if let Some((name, label)) = first {
+                f.skip = Some(format!("Same server as {name} in {label}."));
             }
         }
     }
@@ -474,8 +679,9 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
     out
 }
 
-/// Adds the servers named in `names` from `source`'s file (read again now): each secret value into the credential store,
-/// then the connector switched on for each of `agents`. A server that cannot be imported is skipped with why.
+/// Adds the servers named in `names` from `source`'s file (read again now): each secret value into the credential store
+/// (what the person entered in `typed` for one the file's value was not copied from), then the connector switched on
+/// for each of `agents`. A server that cannot be imported, or that still needs a value entered, is skipped with why.
 #[allow(clippy::too_many_arguments)]
 pub fn import(
     store: &Store,
@@ -484,6 +690,7 @@ pub fn import(
     path: &Path,
     env: Env,
     names: &[String],
+    typed: &Typed,
     agents: &[String],
 ) -> Result<Imported, String> {
     let text = read(path)?.ok_or_else(|| format!("{} is not there any more.", path.display()))?;
@@ -507,6 +714,31 @@ pub fn import(
             out.skipped.push(Skipped {
                 name: name.clone(),
                 reason,
+            });
+            continue;
+        }
+        let entered = typed.get(name);
+        let mut missing = None;
+        for p in e.found.secrets.iter().filter(|p| p.keep == "enter") {
+            match entered
+                .and_then(|t| t.get(&p.key))
+                .filter(|v| !v.is_empty())
+            {
+                Some(v) => e.values.push(SecretValue {
+                    key: p.key.clone(),
+                    place: p.place,
+                    value: v.clone(),
+                }),
+                None => {
+                    missing = Some(p.key.clone());
+                    break;
+                }
+            }
+        }
+        if let Some(key) = missing {
+            out.skipped.push(Skipped {
+                name: name.clone(),
+                reason: format!("Enter {key} to import it."),
             });
             continue;
         }

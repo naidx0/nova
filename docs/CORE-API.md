@@ -3118,8 +3118,8 @@ Service with the same attributes); the profile keeps their names.
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
 | `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
 | `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
-| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "codex" \| "cursor", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env", var? }], scope, skip? }] }]` |
-| `connectors_import` | `{ source, names, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents`, its tools counted after |
+| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip? }] }]` |
+| `connectors_import` | `{ source, names, values?: { <server>: { <key>: value } }, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents` (`"agents"` is every agent), its tools counted after |
 
 **Inspect and run** (Builders Toolkit, `crates/seq-shell/src/mcp_inspect.rs`, desktop bridge methods): only a configured
 connector `id` is reached, never a command or address the caller names; an unknown id fails with `That connector is
@@ -3138,13 +3138,23 @@ JSON, cut at 64 KiB; `truncated` says it was cut there, or that a stdio server's
 wrapper (32 KiB of body, its `[truncated N ...]` marker line). Every kept secret is scrubbed from the tools, their
 descriptions and schemas, the output and every error, a failed HTTP hello included.
 
-**Import** (ui-wave2 slices 2 and 13, `crates/seq-shell/src/mcp_import.rs`): the servers in Claude Code's `~/.claude.json`
-(`mcpServers`, then each project's), Codex's `$CODEX_HOME/config.toml` or `~/.codex/config.toml` (`[mcp_servers.<name>]`)
-and Cursor's `~/.cursor/mcp.json`, read-only (the files are never written). A scan carries secret names only; at import the
-file is read again and each value goes straight to the credential store. A value naming a variable (`${VAR}`,
-`${env:VAR}`, `$VAR`, Codex `env_vars`, `bearer_token_env_var`, `env_http_headers`) is filled from the app's environment
-when set (`keep: "store"`, `var` names it), else left in the environment (`keep: "env"`). `skip` says why a server is not
-imported: already a connector, listed twice, an SSE server, or what `validate` refuses. A parse error never quotes the file.
+**Import** (ui-wave2 slices 2 and 13, `crates/seq-shell/src/mcp_import.rs`; Customize > Connectors > Import): the servers
+in Claude Code's `~/.claude.json` (`mcpServers`, then each project's), Claude Desktop's `claude_desktop_config.json`
+(`mcpServers`, in `%APPDATA%\Claude`, `~/Library/Application Support/Claude` or `~/.config/Claude`), Codex's
+`$CODEX_HOME/config.toml` or `~/.codex/config.toml` (`[mcp_servers.<name>]`), Cursor's `~/.cursor/mcp.json` and VS Code's
+user `mcp.json` (`servers`, in the same settings folder under `Code/User`), read-only (the files are never written). A scan
+carries secret names only. A value naming a variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`,
+`bearer_token_env_var`, `env_http_headers`) is filled from the app's environment when set (`keep: "store"`, `var` names
+it), else left in the environment (`keep: "env"`). A value written in the file that looks like a secret
+(`mcp_import::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
+`Cookie` header, a known token's start, a URL with a password, a long run of letters and digits), and a VS Code
+`${input:...}`, is never copied out of another app's file (AGENTS.md rule 6): it reads `keep: "enter"`, the person types it
+on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still missing
+one is skipped (`Enter <key> to import it.`). A value that is no secret (`SLACK_TEAM_ID`) is read again at import and kept
+in the credential store as every connector value is. `skip` says why a server is not imported: already a connector (by
+name, or the same command line or address under another name: `Already in your connectors as <name>.`), listed twice, the
+same server an earlier file lists (`Same server as <name> in <label>.`, only the first is offered), an SSE server, or what
+`validate` refuses. A parse error never quotes the file.
 
 Event `connectors://changed` after every change. Checks (core `validate`, mirrored in `connectorsapi.ts` `checkDraft`): a name of
 1 to 40 characters, unique; a stdio command; an `https://` URL (or `http://localhost`, `127.0.0.1`, `[::1]`); at most 16 secrets,
