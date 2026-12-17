@@ -187,6 +187,11 @@ test("once the reply streams in, the Pilot's mark sits on its bubble alone, not 
   assert.match(writing, /<div class="working"><span class="spin spn-ring"[\s\S]*?<span class="shimmer">Writing…<\/span>/);
   const live = renderToStaticMarkup(<PilotLive face={<Bot id="scout" />} turn={turn} writing />);
   assert.doesNotMatch(live, /<svg class="bot color\d+"/);
+  // Reopened mid-turn: the reply so far is stored and nothing streams yet, so the byline alone carries the mark.
+  const reopened = dm([...turn, said("Looking now.", sent + 2_000), step("Read", "notes.md", sent + 3_000, "read")], true, sent);
+  assert.equal(count(reopened, /<svg class="bot color\d+"/g), 1);
+  assert.match(reopened, /<div class="working"><span class="spin spn-ring"/);
+  assert.doesNotMatch(reopened, /class="shimmer">Writing…/, "it names the step it is on, not Writing");
 });
 
 test("a Pilot's bubbles in a row stack under one byline; another sender starts a new one", () => {
@@ -239,6 +244,17 @@ test("a long command a Pilot runs in its DM is the waiting line: the whole comma
   assert.match(html, /<span class="clock">\d+s<\/span><button type="button" aria-haspopup="dialog">Details<\/button><button type="button">Stop<\/button>/);
   assert.doesNotMatch(html, /class="shimmer">Running /, "the command never rides on the shimmering line, cut off at its edge");
   assert.match(html, /class="step" data-kind="search"/, "the steps before it stay listed under it");
+  // Words said earlier in the turn are streaming: the command is still the waiting line alone, never also a step row.
+  const said_ = said("Building it now.", sent + 1_500);
+  const streamed = dm([turn[0], turn[1], said_, turn[2]], true, sent, "Building it now.", () => {});
+  assert.equal(count(streamed, /class="waitingOn"/g), 1);
+  assert.doesNotMatch(streamed, /class="step" data-kind="run"/, "the running command is not listed as done");
+  assert.equal(count(streamed, /<svg class="bot color\d+"/g), 1, "the mark is on the reply's byline only");
+  // The turn ends while the command line shows: the block folds away still showing it, and offers no Stop.
+  const folding = renderToStaticMarkup(<PilotLive face={null} turn={turn} leaving stop={() => {}} />);
+  assert.match(folding, /<div class="pilotLive" data-leaving="" aria-hidden="true"><div class="waitingOn" role="status">/);
+  assert.doesNotMatch(folding, />Stop<\/button>/);
+  assert.match(renderToStaticMarkup(<PilotLive face={null} turn={turn} stop={() => {}} />), />Stop<\/button>/);
   // The command finished: the line goes back to the Pilot's own.
   const done = dm([...turn, term("done", sent + 9_000)], true, sent, "", () => {});
   assert.doesNotMatch(done, /waitingOn/);

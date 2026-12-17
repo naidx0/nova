@@ -1070,8 +1070,8 @@ export function Transcript({
   const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
   const now = ours ? last ?? [] : [];
   const verb = pilotVerb(now, !!live);
-  // A Pilot's command still running is the waiting line, as in a coding thread: the whole command, its clock, Stop.
-  const pilotCommand = working && conversation?.pilot ? runningCommand(now) : undefined;
+  // This turn's reply has begun (streamed or stored): its byline carries the Pilot's mark, so the live line does not.
+  const replied = ours && writing;
   return (
     <div
       className="scroll transcript"
@@ -1166,13 +1166,11 @@ export function Transcript({
         {(working || leaving) && conversation?.pilot ? (
           <PilotLive
             turn={now}
-            writing={!!live || (leaving && writing)}
+            writing={!!live || (leaving && replied)}
             since={now[0]?.created_at ?? sent}
             leaving={leaving}
-            waiting={pilotCommand && (
-              <WaitingOn command={pilotCommand} details={(id) => open({ tool: "Side thread", name: id })} stop={stopTurn} />
-            )}
-            face={<Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
+            stop={stopTurn}
+            face={replied || live ? undefined : <Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
           />
         ) : working && (writing || conversation || !groups.length) && (
           <Working since={groups.at(-1)?.[0]?.created_at} verb={conversation ? "Working" : liveVerb(groups.at(-1) ?? [])} />
