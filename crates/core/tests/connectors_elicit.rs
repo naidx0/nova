@@ -1,10 +1,12 @@
 //! A stdio server's question in the middle of a tool call (`elicitation/create`) is answered through the wrapper's
 //! `elicit`, never the agent: the wrapper declares the capability, the agent never sees the question, and the answer
 //! goes back to the server, whose tool then finishes. With nobody to ask, nothing is declared.
+use sequence_core::asks::{elicit_answer, vendor_answer};
 use sequence_core::connectors::{relay_renewing, spawn_server, Ask, NoElicit, Renew};
 use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -160,4 +162,43 @@ async fn a_servers_question_reaches_the_card_without_the_secrets_it_quotes() {
         all.contains("Which project? key [secret removed]"),
         "the question did quote it: {all}"
     );
+}
+
+/// What a server is answered when the person answers the card with `answers` (the desktop's, by field: `q0`, `q1`),
+/// through the hub's own `vendor_answer`. `asked` counts the cards put.
+async fn answered(params: &Value, answers: Value, asked: &AtomicUsize) -> Value {
+    elicit_answer("Tracker", params, |input| {
+        asked.fetch_add(1, Ordering::SeqCst);
+        let said = vendor_answer("elicitation", &input, &answers).map(|v| v.to_string());
+        async move { said }
+    })
+    .await
+}
+
+/// Two fields with the same words, and choices whose words hold ", ", each come back as the person answered them: an
+/// answer goes by its field, never by the words on the card. Two choices of one field with the same words cannot be
+/// told apart: that form is declined without a card.
+#[tokio::test]
+async fn each_field_keeps_its_own_answer_whatever_its_words() {
+    let form = json!({"message": "Ship to", "requestedSchema": {"type": "object", "properties": {
+        "first": {"type": "string", "title": "Name"},
+        "last": {"type": "string", "title": "Name"},
+        "cities": {"type": "array", "title": "Cities", "items": {"anyOf": [
+            {"const": "fr", "title": "Paris, France"}, {"const": "tx", "title": "Paris, Texas"}]}}},
+        "required": ["first", "last", "cities"]}});
+    let asked = AtomicUsize::new(0);
+    let said = json!({"q0": "Ada", "q1": "Lovelace", "q2": ["Paris, France"]});
+    assert_eq!(
+        answered(&form, said, &asked).await,
+        json!({"action": "accept", "content": {"first": "Ada", "last": "Lovelace", "cities": ["fr"]}})
+    );
+    let twins = json!({"message": "Plan", "requestedSchema": {"type": "object", "properties": {
+        "plan": {"type": "string", "title": "Plan", "oneOf": [{"const": "a", "title": "Team"}, {"const": "b", "title": "Team"}]}},
+        "required": ["plan"]}});
+    let asked = AtomicUsize::new(0);
+    assert_eq!(
+        answered(&twins, json!({"q0": "Team"}), &asked).await,
+        json!({"action": "decline"})
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "no card for twin choices");
 }
