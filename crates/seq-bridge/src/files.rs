@@ -458,6 +458,24 @@ pub fn thread_file(api: &Api, p: &Value) -> R<Value> {
     Ok(remote::encoded(&mime, &bytes))
 }
 
+/// A file of thread `p.thread`, one this computer runs (or of the chosen project), for the system to open or show in
+/// its folder: its real path here, size and last change, whatever its bytes, and whether the system's own app may open
+/// it. Never for a copy of another computer's thread ([`here`]): its file is there.
+pub fn locate(api: &Api, p: &Value) -> R<Value> {
+    use sequence_core::envapi::thread as at;
+    let path = p["path"].as_str().ok_or("Missing path")?;
+    let (_, own) = sequence_core::runfolder::own_folders()?;
+    let (real, meta, probe) =
+        at::thread_path(&folder(api, p)?, path, &own).map_err(|e| e.message)?;
+    let opens = probe.is_some();
+    let modified = (meta.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+    Ok(
+        json!({"path": real.to_string_lossy(), "size": meta.len(), "opens": opens, "modified": modified, "probe": probe}),
+    )
+}
+
 /// A picture pasted into thread `p.thread` (`p.path`, as its prompt names it): from the computer that runs it, read
 /// from its attachments folder (`dir` here).
 pub fn pasted_picture(api: &Api, p: &Value, dir: Option<&Path>) -> R<Value> {
@@ -799,6 +817,53 @@ mod tests {
         assert_eq!(
             host_state(&here, &json!({"thread": copy.to_string()})),
             json!({"thread": copy.to_string(), "online": false})
+        );
+    }
+    /// A file of a thread this computer runs is found for the system to open or show, whatever its bytes, by the rules
+    /// its reads keep: never outside the thread's folder, never a secret, and a program only ever shown in its folder.
+    /// A copy of another computer's thread finds nothing here, even where the same file sits at the same path.
+    #[test]
+    fn only_a_file_of_a_thread_this_computer_runs_is_found_for_the_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("bundle.zip"), b"PK\x03\x04\0\0").unwrap();
+        std::fs::write(app.join("setup.exe"), b"MZ\0\0").unwrap();
+        std::fs::write(app.join(".env"), "TOKEN=planted-not-real\n").unwrap();
+        std::fs::write(dir.path().join("beside.zip"), b"PK\x03\x04").unwrap();
+        let here = api_in(dir.path());
+        let (own, copy) = mine_and_theirs(&here, &app.to_string_lossy());
+        let ask = |thread: i64, path: &str| json!({"thread": thread.to_string(), "path": path});
+        let zip = locate(&here, &ask(own, "bundle.zip")).unwrap();
+        assert_eq!((&zip["size"], &zip["opens"]), (&json!(6), &json!(true)));
+        // When it last changed, in milliseconds: a preview reads the file again only after it changes.
+        let changed = std::fs::metadata(app.join("bundle.zip"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        let ms = changed
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        assert_eq!(zip["modified"], json!(ms));
+        let found = std::path::PathBuf::from(zip["path"].as_str().unwrap());
+        assert_eq!(
+            found.canonicalize().unwrap(),
+            app.join("bundle.zip").canonicalize().unwrap()
+        );
+        assert_eq!(
+            locate(&here, &ask(own, "setup.exe")).unwrap()["opens"],
+            false
+        );
+        use sequence_core::envapi::{thread::NOT_IN_THREAD, SECRET};
+        assert_eq!(
+            locate(&here, &ask(own, "../beside.zip")).unwrap_err(),
+            NOT_IN_THREAD
+        );
+        assert_eq!(locate(&here, &ask(own, ".env")).unwrap_err(), SECRET);
+        assert_eq!(
+            locate(&here, &ask(copy, "bundle.zip")).unwrap_err(),
+            NOT_LOCAL
         );
     }
     /// A picture pasted into a thread this computer runs is read from this computer's attachments folder, only for the

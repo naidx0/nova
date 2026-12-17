@@ -141,10 +141,13 @@ test("the frame runs one reviewed script by hash and may load nothing", async ()
   assert.doesNotMatch(csp, /unsafe-eval|'self'|https?:/);
   const page = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const policy = /content="(default-src[^"]*)"/.exec(page)![1];
+  // Changed contract (file previews): the page also plays films and sounds from its own blob: URLs. A frame keeps
+  // its own media-src 'none'.
   assert.equal(
     pageCsp(policy, "abc="),
-    "default-src 'none'; script-src 'self' 'sha256-abc='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'",
+    "default-src 'none'; script-src 'self' 'sha256-abc='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; media-src blob:; base-uri 'none'; form-action 'none'",
   );
+  assert.ok(csp.includes("media-src 'none'"));
   // The page's hash (vite.config.ts, node crypto) and the frame's (genui.tsx, Web Crypto) are of the same bytes.
   const source = frameScript(readFileSync(new URL("../src/genui-frame.js", import.meta.url), "utf8"));
   const hash = await genui.frameHash();

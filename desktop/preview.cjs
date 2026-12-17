@@ -1,4 +1,6 @@
 // The Browser tool's build preview, as rules main.cjs applies and tests read without Electron.
+const { createHash } = require("node:crypto");
+const { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } = require("node:fs");
 const { mkdtemp, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -166,6 +168,65 @@ function permits(permission, details, app) {
   return permission === "clipboard-sanitized-write" || permission === "fullscreen";
 }
 
+// The plugin-enabled view admits only this document and Chromium's PDF viewer resources.
+// Ordinary web and artifact previews have no plugins.
+const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
+function admits(url, target, pdf) {
+  if (url === target) return true;
+  if (pdf) return url.startsWith(PDF_VIEWER) || url.startsWith("chrome://resources/");
+  return /^https?:/.test(url) || /^(blob|data):/.test(url);
+}
+
+// A PDF for the preview view, which Chromium's viewer reads only from a file: a new folder only this user can read
+// holding a file made new (as writePage), at most 8 MiB (what the engine reads whole) and a PDF by its first bytes. The
+// file keeps its name, so the viewer's bar says which document it is.
+const DOCUMENT_MAX = 8 * 1024 * 1024;
+async function writeDocument(bytes, root = tmpdir(), name = "") {
+  const head = bytes instanceof Uint8Array ? Buffer.from(bytes.subarray(0, 5)).toString("latin1") : "";
+  if (head !== "%PDF-" || bytes.length > DOCUMENT_MAX) throw Error("Not a PDF");
+  const file = join(await mkdtemp(join(root, "doc-")), /^[\w .()-]{1,80}\.pdf$/i.test(name) ? name : "document.pdf");
+  await writeFile(file, bytes, { flag: "wx", mode: 0o600 });
+  return file;
+}
+
+// A file of a thread opened by the system's own app, or shown in its folder (`reveal`). Only the engine names the
+// file (`file_locate`: inside the thread's folder or the chosen project, never a secret, never a copy of another
+// computer's thread) and says whether its app may open it: a program, a script or a shortcut is only shown.
+async function systemOpen(spec, reveal, request, shell) {
+  const path = spec?.path;
+  if (typeof path !== "string" || !path) throw Error("Missing path");
+  const found = await request("file_locate", { thread: spec.thread, project: spec.project, path });
+  if (reveal) return shell.showItemInFolder(found.path);
+  if (found.opens !== true) throw Error("Nova never opens a program or a script: it shows it in its folder instead");
+  // shell.openPath takes a name, not a descriptor. Recheck synchronously up to dispatch, keeping
+  // the handle open through the call. The OS still controls how the receiving app resolves the name.
+  const changed = Error("The file changed. Show it in its folder instead.");
+  let fd;
+  try {
+    if (realpathSync.native(found.path) !== found.path) throw changed;
+    fd = openSync(found.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || Number(stat.size) !== found.size || (process.platform !== "win32" && (stat.mode & 0o111n)))
+      throw changed;
+    if (found.modified !== null && Number(stat.mtimeMs) !== found.modified) throw changed;
+    const head = Buffer.alloc(Math.min(found.size, 8192));
+    if (readSync(fd, head, 0, head.length, 0) !== head.length || createHash("sha256").update(head).digest("hex") !== found.probe)
+      throw changed;
+    const current = lstatSync(found.path, { bigint: true });
+    if (current.dev !== stat.dev || current.ino !== stat.ino || current.ctimeNs !== stat.ctimeNs ||
+        current.mode !== stat.mode || realpathSync.native(found.path) !== found.path) throw changed;
+  } catch {
+    if (fd !== undefined) closeSync(fd);
+    throw changed;
+  }
+  try {
+    const failed = await shell.openPath(found.path);
+    if (failed) throw Error(failed);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // An artifact's page for the system browser: a new folder only this user can read (mkdtemp makes it 0700) holding a
 // file made new (`wx` never opens one already there, a link included), so no other process can plant or read it.
 const PAGE_MAX = 32 * 1024 * 1024;
@@ -176,4 +237,7 @@ async function writePage(html, root = tmpdir()) {
   return file;
 }
 
-module.exports = { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl };
+module.exports = {
+  VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl,
+  admits, writeDocument, systemOpen,
+};

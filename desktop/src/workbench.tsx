@@ -59,7 +59,13 @@ import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
 import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, errorTime, type Span } from "./message";
 import { osNotice } from "./notice";
+import { fileKind } from "./file_kind";
 const DiffEditor = lazy(() => import("./editor"));
+// A file with a view of its own (a picture, a PDF, a table, a notebook...) and the card for one with none: they and
+// their stylesheet load the first time one opens.
+const filePreview = () => Promise.all([import("./file_preview"), import("./file_preview.css")]).then(([m]) => m);
+const FilePreview = lazy(filePreview);
+const FileCard = lazy(() => filePreview().then((m) => ({ default: m.FileCard })));
 const TeachPanel = lazy(async () => (await Promise.all([import("./teach_panel"), import("./teach.css")]))[0]);
 // The artifact pane's actions load with the first artifact, not at launch (the inline visuals' chunk shares them).
 const ArtifactActions = lazy(() => import("./artifact_actions").then((m) => ({ default: m.ArtifactActions })));
@@ -85,7 +91,8 @@ export function Stats({ add, del }: Pick<Change, "add" | "del">) {
     </span>
   );
 }
-// A page among the changes opens in the sandboxed preview; any other file opens its diff.
+// A page among the changes opens in the sandboxed preview, a file with a view of its own (a picture, a PDF, a table,
+// a notebook...) opens by its type, and any other file opens its diff.
 const PAGE = /\.html?$/i;
 export function Changed({
   changes,
@@ -121,7 +128,12 @@ export function Changed({
         <button
           className="wide"
           key={c.name}
-          onClick={() => (thread && PAGE.test(c.name) ? void openPage(thread, c.name, open, () => shown.current === thread) : open({ tool: "Changes", name: c.name }))}
+          onClick={() =>
+            thread && PAGE.test(c.name)
+              ? void openPage(thread, c.name, open, () => shown.current === thread)
+              : open(fileKind(c.name)
+                ? { tool: "Preview", name: c.name.split("/").at(-1), path: c.name, file: c.name }
+                : { tool: "Changes", name: c.name })}
         >
           <FileCode2 />
           <span className="truncate">{c.name.split("/").at(-1)}</span>
@@ -394,20 +406,25 @@ function ConsoleDrawer({ counts, close }: { counts: Counts; close: () => void })
 // The address bar keeps its own history: Back and Forward step through the pages opened here, Reload loads the page
 // again. The page itself draws edge to edge under the bar, with no frame of its own; at a Tablet or Phone width it sits
 // centred in the pane.
-function Browser({
+export function Browser({
   html,
+  doc,
   start = "",
   hidden,
   scope,
   teachProject,
 }: {
   html?: string;
+  // A PDF's private file (window.nova.previewDocument), shown by Chromium's own viewer.
+  doc?: string;
   start?: string;
   hidden: boolean;
   scope?: Data;
   teachProject?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  // A page of its own (an artifact or a PDF) has no address, console or Teach.
+  const page = html != null || doc != null;
   const teachView = useId();
   hidden = useOverlay() || hidden;
   const [trail, move] = useState({ pages: [] as string[], at: -1, load: 0 });
@@ -432,19 +449,22 @@ function Browser({
   // Every load starts clear; the host says again if it fails.
   useEffect(() => fail(undefined), [html, url, trail.load]);
   useEffect(() => {
-    if (hidden || (!url && html == null)) return;
+    if (hidden || (!url && !page)) return;
     const sync = () => {
-      const bounds = host.current!.getBoundingClientRect();
+      // A resize or a theme flip can arrive after the pane has gone and before this effect is cleaned up.
+      if (!host.current) return;
+      const bounds = host.current.getBoundingClientRect();
       const { x, y, width: across } = bounds;
       const height = Math.floor(bounds.height);
       const dark = document.documentElement.dataset.theme === "dark";
       (window.nova.preview as (spec: unknown) => Promise<void>)({
         html,
+        doc,
         url,
         thread: scope?.thread,
         dark,
         teachView,
-        viewport: html == null ? width.current : "desktop",
+        viewport: page ? "desktop" : width.current,
         rect: {
           x: Math.round(x),
           y: Math.round(y),
@@ -467,14 +487,14 @@ function Browser({
       window.removeEventListener("resize", sync);
       window.nova.preview(null);
     };
-  }, [html, url, hidden, trail.load, scope?.thread]);
+  }, [html, doc, url, hidden, trail.load, scope?.thread]);
   // A new width moves the page without loading it again.
   useEffect(() => resync.current?.(), [viewport]);
   // The address follows the page only while this tab shows it; the console counts are this page's whether or not.
   const shown = useRef(!hidden);
   shown.current = !hidden;
   useEffect(() => {
-    if (html != null) return;
+    if (page) return;
     return window.nova.listen((ev) => {
       if (ev.topic === "preview.url" && shown.current && typeof (ev as { url?: unknown }).url === "string") {
         write((ev as { url: string }).url);
@@ -486,11 +506,11 @@ function Browser({
         fail({ url: String(at), description: String(description) });
       }
     });
-  }, [html]);
+  }, [page]);
   const step = (by: number) => move((t) => ({ ...t, at: t.at + by }));
   return (
     <>
-      {html == null && (
+      {!page && (
         <form
           className="addressBar"
           onSubmit={(e) => {
@@ -525,7 +545,7 @@ function Browser({
           </button>
         </form>
       )}
-      {html == null && (
+      {!page && (
         <PreviewBar scope={scope} go={go} viewport={viewport} choose={choose} counts={counts} drawer={drawer}
           toggle={() => { showDrawer(!drawer); if (!drawer && teaching) showTeach(false); }}
           teach={<TeachToggle open={!!teaching} toggle={() => {
@@ -533,14 +553,14 @@ function Browser({
             showTeach(!teaching);
           }} />} />
       )}
-      <div className="viewport" ref={host} data-device={html == null && viewport !== "desktop" ? viewport : undefined}>
-        {!url && html == null && <p className="muted">Open a page: type an address, run the preview, or click a link in the chat</p>}
+      <div className="viewport" ref={host} data-device={!page && viewport !== "desktop" ? viewport : undefined}>
+        {!url && !page && <p className="muted">Open a page: type an address, run the preview, or click a link in the chat</p>}
         {failed && html == null && (
           <LoadFailed failure={failed} retry={() => go(failed.url || url)} />
         )}
       </div>
-      {html == null && drawer && <ConsoleDrawer counts={counts} close={() => showDrawer(false)} />}
-      {html == null && teaching !== undefined && (
+      {!page && drawer && <ConsoleDrawer counts={counts} close={() => showDrawer(false)} />}
+      {!page && teaching !== undefined && (
         <Suspense fallback={teaching ? <small>Opening Teach…</small> : null}>
           <TeachPanel key={scope?.thread ?? teachProject} view={teachView} active={teaching && !hidden} project={teachProject} thread={scope?.thread} />
         </Suspense>
@@ -564,9 +584,11 @@ function fileTree(paths: string[]) {
   }
   return root;
 }
-function Files({ scope, prefs, rev, name, line, changes, select }: {
+function Files({ scope, prefs, rev, name, line, changes, select, hidden }: {
   scope: Data; prefs: Prefs; rev: number; name?: string; line?: number;
   changes: Change[]; select: (path?: string) => void;
+  // The tab is out of sight: a PDF's view, drawn over the window, steps aside.
+  hidden: boolean;
 }) {
   const { data, error } = useQuery<string[]>(via("files", scope), scope, rev);
   const [filter, search] = useState("");
@@ -608,6 +630,19 @@ function Files({ scope, prefs, rev, name, line, changes, select }: {
     }
   }
   visit(tree, "", 0);
+  const head = (selected: string) => (
+    <>
+      <button className="@lg:hidden!" title="Back to files" onClick={() => select()}><ArrowLeft /></button>
+      <span className="truncate mono" title={selected}>{selected}</span>
+    </>
+  );
+  // A file as text; one the editor cannot open (binary, or too large) says what it is and offers the system's app.
+  const edit = (selected: string, bar: React.ReactNode, draft?: React.Ref<() => string | undefined>) => (
+    <Editor key={selected} name={selected} line={selected === name ? line : undefined} {...{ scope, prefs, rev, draft }} diff={false} editable={!scope.session}
+      fallback={(error) => <Suspense fallback={<p>{error}</p>}><FileCard scope={scope} path={selected} error={error} /></Suspense>}>
+      {bar}
+    </Editor>
+  );
   return (
     <div className="@container flex-1 min-h-0">
       <div className="flex h-full">
@@ -627,10 +662,12 @@ function Files({ scope, prefs, rev, name, line, changes, select }: {
         </div>
         {selected && (
           <div className={"min-w-0 flex-1 flex-col @lg:flex @lg:pl-2 " + (name ? "flex" : "hidden")}>
-            <Editor key={selected} name={selected} line={selected === name ? line : undefined} {...{ scope, prefs, rev }} diff={false} editable={!scope.session}>
-              <button className="@lg:hidden!" title="Back to files" onClick={() => select()}><ArrowLeft /></button>
-              <span className="truncate mono" title={selected}>{selected}</span>
-            </Editor>
+            {fileKind(selected) ? (
+              <Suspense fallback={<small>Opening file...</small>}>
+                <FilePreview key={selected} path={selected} scope={scope} rev={rev} hidden={hidden} head={head(selected)}
+                  source={(bar, draft) => edit(selected, bar, draft)} start={selected === name && line != null ? "source" : "preview"} />
+              </Suspense>
+            ) : edit(selected, head(selected))}
           </div>
         )}
       </div>
@@ -868,7 +905,7 @@ export function Workbench({
           </>
         );
       case "Files":
-        return <Files {...{ scope, prefs, rev, changes }} name={p.name} line={p.line} select={(n) => open({ tool: "Files", name: n })} />;
+        return <Files {...{ scope, prefs, rev, changes }} name={p.name} line={p.line} select={(n) => open({ tool: "Files", name: n })} hidden={hidden || !front} />;
       case "Terminal":
         return (
           <Suspense fallback={<small>Opening terminal...</small>}>
@@ -916,7 +953,7 @@ export function Workbench({
         {artifact && (
           <Suspense>
             <ArtifactActions label="Artifact actions" target={pane}
-              copy={panel.source ?? panel.markdown ?? panel.html ?? ""}
+              copy={panel.source ?? panel.markdown ?? panel.html ?? panel.path ?? ""}
               source={panel.file ? () => open({ tool: "Changes", name: panel.file }) : undefined}
               external={panel.html == null ? undefined : () => void window.nova.openHtml(panel.html!).catch((e) =>
                 notify((toast) => toast.error("Could not open the page", {
@@ -962,7 +999,13 @@ export function Workbench({
         </div>
       ))}
       {artifact && tool === "Browser" && <Browser html={panel.html} hidden={hidden} />}
-      {tool === "Preview" && (() => {
+      {tool === "Preview" && panel.path != null && (
+        <Suspense fallback={<small>Opening file...</small>}>
+          <FilePreview key={panel.path} path={panel.path} scope={panel.thread ? { thread: panel.thread } : scope} rev={rev}
+            hidden={hidden} text={panel.source} />
+        </Suspense>
+      )}
+      {tool === "Preview" && panel.path == null && (() => {
         const page = blockPage(panel.markdown);
         return (
           <div className="scroll artifactPage">

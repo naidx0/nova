@@ -1,0 +1,392 @@
+/* A file drawn by its type (file_preview.tsx), loaded with it: its bar, then its view filling the rest of the pane. */
+.filePreview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.bench > .filePreview {
+  padding-inline: 12px;
+}
+.fileBar .fileMode button,
+.pictureBar .seg button {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--f12);
+}
+/* Beside the file tree the bar is narrow: the file's name gives way first, the toggle keeps its words. */
+.fileBar .fileMode {
+  flex: none;
+}
+.fileBar .fileMode button {
+  white-space: nowrap;
+}
+.fileActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-left: auto;
+}
+.fileCard .fileActions button {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--pill);
+  background: var(--s1);
+  font-size: var(--f12);
+  white-space: nowrap;
+}
+.fileActionError {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--del-text);
+  font-size: var(--f12);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fileNote {
+  padding: 4px 0;
+  color: var(--t3);
+  font-size: var(--f12);
+}
+.fileSource {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: var(--r-card);
+  background: var(--bg2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  white-space: pre;
+  font: var(--f12) / 1.6 var(--mono);
+}
+/* No preview: what the file is, how large, and the system's ways to open it. */
+.fileCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 360px;
+  margin: auto;
+  padding: 24px;
+  color: var(--t3);
+  font-size: var(--f12);
+  text-align: center;
+}
+.fileCard b {
+  color: var(--t1);
+  font-size: var(--f13);
+  font-weight: 600;
+}
+.fileCard .fileActions {
+  margin: 6px 0 0;
+}
+/* A picture over a checkerboard, so transparency shows: fitted to the pane, or at its own size. */
+.picturePane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.pictureBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--f12);
+}
+.pictureStage {
+  display: flex;
+  flex: 1;
+  align-items: safe center;
+  justify-content: safe center;
+  min-height: 0;
+  overflow: auto;
+  border-radius: var(--r-card);
+  background: repeating-conic-gradient(var(--s2) 0 25%, var(--bg) 0 50%) 0 0 / 16px 16px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.pictureStage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.pictureStage[data-actual] img {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+/* A film or a sound with the system's own controls. */
+.mediaStage {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 12px;
+  border-radius: var(--r-card);
+  background: var(--bg2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mediaStage video {
+  width: 100%;
+  max-height: 100%;
+  border-radius: var(--r-sm);
+}
+.mediaStage audio {
+  width: min(100%, 420px);
+}
+/* A PDF: Chromium's viewer drawn over the pane, edge to edge in the artifact pane. */
+.pdfStage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.pdfStage .viewport {
+  margin: 0;
+  border-top: 0;
+}
+.bench > .filePreview .pdfStage .viewport {
+  margin: 0 -24px -14px;
+  border-top: 1px solid var(--line);
+}
+/* A table: the header stays, every row is a grid on the same columns, only the rows in view are drawn. */
+.tablePane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+.tableScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-radius: var(--r-card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.tableGrid {
+  width: max-content;
+  min-width: 100%;
+  font-size: var(--f12);
+}
+.tableHead,
+.tableRow {
+  display: grid;
+  grid-template-columns: var(--cols);
+}
+.tableHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg2);
+  box-shadow: inset 0 -1px 0 var(--line2);
+  color: var(--t1);
+  font-weight: 600;
+}
+.tableBody {
+  position: relative;
+  height: var(--total);
+}
+.tableRow {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 28px;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.tableRow:hover {
+  background: var(--hov);
+}
+.tableGrid :is(.th, .td, .rowNo) {
+  padding: 0 8px;
+  overflow: hidden;
+  line-height: 28px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tableGrid .td[data-num] {
+  text-align: right;
+}
+.rowNo {
+  color: var(--t3);
+  font: var(--f11) / 28px var(--mono);
+  text-align: right;
+}
+.tableFoot {
+  font-size: var(--f12);
+}
+/* JSON: a tree that folds, keys quiet, values coloured by kind. */
+.jsonTree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 4px;
+  font: var(--f12) / 1.6 var(--mono);
+}
+.jsonLine {
+  display: flex;
+  align-items: baseline;
+  min-height: 22px;
+  white-space: pre;
+}
+div.jsonLine {
+  padding-left: 14px;
+}
+button.jsonToggle {
+  max-width: 100%;
+  min-height: 22px;
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  color: var(--t1);
+  font: inherit;
+  text-align: left;
+}
+.jsonToggle .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jsonCaret::before {
+  content: "";
+  display: inline-block;
+  margin-right: 6px;
+  border-block: 3.5px solid transparent;
+  border-left: 4px solid var(--t3);
+  transition: transform var(--t-fold) var(--ease);
+}
+.jsonToggle[aria-expanded="true"] .jsonCaret::before {
+  transform: rotate(90deg);
+}
+.jsonKids {
+  margin-left: 8px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+.jsonKey {
+  color: var(--t2);
+}
+.jsonValue[data-kind="string"] {
+  color: var(--add-text);
+}
+.jsonValue[data-kind="number"] {
+  color: var(--u0);
+}
+.jsonValue:is([data-kind="boolean"], [data-kind="null"]) {
+  color: var(--u2);
+}
+.jsonMore {
+  min-height: 22px;
+  font-size: var(--f12);
+}
+.jsonlBody {
+  position: relative;
+  height: var(--total);
+}
+.jsonlRow {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.jsonlRow > .jsonBranch {
+  flex: 1;
+  min-width: 0;
+}
+.jsonlRow .rowNo {
+  flex: none;
+  width: 5ch;
+  line-height: 22px;
+}
+.jsonError {
+  color: var(--del-text);
+  line-height: 22px;
+}
+/* A notebook: each cell's code on a quiet card with its run count, its outputs under it. */
+.notebook {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0 24px;
+}
+.nbCell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nbIn {
+  display: grid;
+  grid-template-columns: 5ch minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+}
+.nbCount {
+  color: var(--t3);
+  font: var(--f11) / 34px var(--mono);
+  text-align: right;
+}
+.nbCode {
+  margin: 0;
+  padding: 8px 12px;
+  overflow: auto;
+  border-radius: var(--r-ctl);
+  background: var(--bg2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  white-space: pre;
+  font: var(--f12) / 1.6 var(--mono);
+}
+.nbCell > :is(.nbOut, .nbPicture, .nbFrame, .nbMarkdown),
+.nbCell.nbMarkdown {
+  margin-left: calc(5ch + 6px);
+}
+.nbOut {
+  margin: 0;
+  padding: 2px 12px;
+  color: var(--t1);
+  white-space: pre-wrap;
+  font: var(--f12) / 1.6 var(--mono);
+}
+.nbOut[data-stderr] {
+  color: var(--t2);
+}
+.nbOut[data-error] {
+  padding: 8px 12px;
+  border-radius: var(--r-ctl);
+  background: var(--badw);
+  color: var(--del-text);
+}
+.nbPicture {
+  align-self: flex-start;
+  max-width: calc(100% - 5ch - 6px);
+}
+.nbFrame {
+  width: calc(100% - 5ch - 6px);
+  border: 0;
+  background: transparent;
+}
+.tok-keyword {
+  color: var(--u2);
+}
+.tok-string {
+  color: var(--add-text);
+}
+.tok-comment {
+  color: var(--t3);
+  font-style: italic;
+}
+.tok-number {
+  color: var(--u0);
+}
