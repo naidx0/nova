@@ -330,7 +330,7 @@ fn fake_gh_view(
     std::fs::write(
         &gh,
         format!(
-            "#!/bin/sh\n{mark}[ \"$1\" = auth ] && exit 0\n[ \"$1 $2\" = 'pr view' ] && printf '%s' '{json}'\nexit 0\n"
+            "#!/bin/sh\n{mark}[ \"$1\" = auth ] && exit 0\n[ \"$1 $2\" = 'pr view' ] && printf '%s' '{json}'\n[ \"$1 $2\" = 'api graphql' ] && printf '%s' '{{\"data\":{{\"repository\":{{\"pullRequest\":{{\"reviewThreads\":{{\"nodes\":[]}},\"reviews\":{{\"nodes\":[]}},\"participants\":{{\"nodes\":[]}}}}}}}}}}'\nexit 0\n"
         ),
     )
     .unwrap();

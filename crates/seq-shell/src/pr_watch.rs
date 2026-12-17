@@ -25,6 +25,15 @@ fn key(tid: i64) -> String {
     format!("thread.pr_watch.{tid}")
 }
 
+/// Thread `.1`'s watch step is running; dropping it lets the next one run.
+struct Stepping<'a>(&'a Live, i64);
+
+impl Drop for Stepping<'_> {
+    fn drop(&mut self) {
+        self.0.pr_steps.guard().remove(&self.1);
+    }
+}
+
 /// A watch's row (`kv` `thread.pr_watch.<id>`; empty when unwatched). Rows from before `head` and the rest read with
 /// those empty.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -142,7 +151,7 @@ struct Said {
 }
 
 /// The follow-up one read asks of the agent.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Ask {
     checks: Vec<PrCheck>,
     conflict: bool,
@@ -190,14 +199,17 @@ fn candidates(w: &Watch, st: &PrStatus, detail: &PrDetail) -> Vec<Said> {
     threads.chain(reviews).collect()
 }
 
-/// One read of a watched request, decided: the note for a verdict that changed, and the follow-up for a verdict that
-/// turned red or conflicting or for review comments not sent before, while the head has follow-ups left.
-fn plan(w: &mut Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> Plan {
+/// One read of a watched request, decided: the plan (the note for a verdict that changed, and the follow-up for a
+/// verdict that turned red or conflicting or for review comments not sent before, while the head has follow-ups left)
+/// and `next`, the watch after this read. A follow-up is not in `next`: [`sent`] records it once it went, so one that
+/// could not go is decided again by the next read and uses none of the head's follow-ups.
+fn plan(w: &Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> (Plan, Watch) {
+    let mut next = w.clone();
     let v = verdict(st);
     let changed = w.verdict.as_deref() != Some(v);
     if w.head != st.head_sha {
-        w.head = st.head_sha.clone();
-        w.tries = 0;
+        next.head = st.head_sha.clone();
+        next.tries = 0;
     }
     let mut out = Plan {
         changed,
@@ -205,16 +217,16 @@ fn plan(w: &mut Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> Pl
         landed: matches!(v, "merged" | "closed"),
         ask: None,
     };
-    w.verdict = Some(v.to_string());
+    next.verdict = Some(v.to_string());
     if let Some(n) = &out.note {
-        w.did(now, n.clone());
+        next.did(now, n.clone());
     }
     if out.landed {
-        return out;
+        return (out, next);
     }
     if st.cross_repo {
-        w.did(now, FORK.into());
-        return out;
+        next.did(now, FORK.into());
+        return (out, next);
     }
     let ask = Ask {
         checks: if changed && v == "red" {
@@ -226,24 +238,28 @@ fn plan(w: &mut Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> Pl
         said: detail.map(|d| unsent(w, st, d)).unwrap_or_default(),
     };
     if ask == Ask::default() {
-        return out;
+        return (out, next);
     }
-    if w.tries >= FIX_TURNS {
-        w.did(
+    if next.tries >= FIX_TURNS {
+        next.did(
             now,
             format!(
                 "Stopped asking: {FIX_TURNS} follow-ups on {} already. A new push starts again.",
-                short(&w.head)
+                short(&next.head)
             ),
         );
-        return out;
+        return (out, next);
     }
+    out.ask = Some(ask);
+    (out, next)
+}
+
+/// The follow-up `ask` went: it counts for the head, and its comments are not sent again.
+fn sent(w: &mut Watch, ask: &Ask, st: &PrStatus, now: i64) {
     w.tries += 1;
     w.fixes += 1;
     w.sent.extend(ask.said.iter().map(|s| s.comment.id.clone()));
-    w.did(now, what(&ask, st));
-    out.ask = Some(ask);
-    out
+    w.did(now, what(ask, st));
 }
 
 fn short(sha: &str) -> &str {
@@ -450,10 +466,12 @@ impl Live {
         self.save_watch(&s, tid, Some(&w));
     }
 
-    /// One good read of a watched thread's request, `st`, from `dir` (called by every good `gh pr view` read): its
-    /// review threads are read too, then [`plan`] decides under the store's lock, so two reads at once never send the
-    /// same follow-up twice. A verdict that changed is told in the chat once and emitted as `thread://pr_watch`; a
-    /// follow-up is sent while the head has some left; landed ends the watch. An unwatched thread is left alone.
+    /// One good read of a watched thread's request, `st`, from `dir` (called by every good `gh pr view` read). Everything
+    /// the follow-up needs is read first, its review threads, who can push and the failing check's log: when any of them
+    /// cannot be read nothing is sent and nothing is recorded, so the next read decides again with all its follow-ups
+    /// left. [`plan`] decides under the store's lock, and one step per thread runs at a time, so two reads never send
+    /// the same follow-up twice. A verdict that changed is told in the chat once and emitted as `thread://pr_watch`; a
+    /// follow-up is recorded once it went; landed ends the watch. An unwatched thread is left alone.
     pub(crate) async fn pr_watch_step(
         &self,
         tid: i64,
@@ -461,21 +479,26 @@ impl Live {
         dir: &std::path::Path,
         path: &std::ffi::OsStr,
     ) {
-        if self.watch_row(tid).is_none() {
+        if self.watch_row(tid).is_none() || !self.pr_steps.guard().insert(tid) {
             return;
         }
+        let _stepping = Stepping(self, tid);
         let open = matches!(st.state.as_str(), "open" | "draft");
         let detail = if open {
-            let (dir, url, path, off) = (
-                dir.to_path_buf(),
-                st.url.clone(),
-                path.to_owned(),
-                self.gh_off(),
-            );
-            crate::rt::spawn_blocking(move || worktree::pr_detail(&dir, &url, &path, &off))
+            let url = st.url.clone();
+            match self
+                .gh_read(dir, path, move |d, p, o| worktree::pr_detail(d, &url, p, o))
                 .await
-                .ok()
-                .and_then(Result::ok)
+            {
+                Ok(d) => Some(d),
+                Err(_) => {
+                    self.pr_watch_note(
+                        tid,
+                        "Could not read the review comments from GitHub. Nothing sent.",
+                    );
+                    return;
+                }
+            }
         } else {
             None
         };
@@ -493,20 +516,15 @@ impl Live {
             logins.dedup();
             let mut answers = vec![];
             for login in logins {
-                let (dir, url, path, off, who) = (
-                    dir.to_path_buf(),
-                    st.url.clone(),
-                    path.to_owned(),
-                    self.gh_off(),
-                    login.clone(),
-                );
-                let read = crate::rt::spawn_blocking(move || {
-                    worktree::pr_can_push(&dir, &url, &who, &path, &off)
-                })
-                .await;
+                let (url, who) = (st.url.clone(), login.clone());
+                let read = self
+                    .gh_read(dir, path, move |d, p, o| {
+                        worktree::pr_can_push(d, &url, &who, p, o)
+                    })
+                    .await;
                 match read {
-                    Ok(Ok(can)) => answers.push((login, can)),
-                    _ => {
+                    Ok(can) => answers.push((login, can)),
+                    Err(_) => {
                         self.pr_watch_note(
                             tid,
                             "Could not check who can push to the repository. Nothing sent.",
@@ -520,9 +538,9 @@ impl Live {
             }
         }
         let now = seq_accounts::now_ms();
-        let (plan, fixes, tries) = {
+        let (decided, ask) = {
             let s = self.store.guard();
-            let Some(mut w) = s
+            let Some(w) = s
                 .kv(&key(tid))
                 .ok()
                 .flatten()
@@ -530,52 +548,108 @@ impl Live {
             else {
                 return;
             };
-            let plan = plan(&mut w, st, detail.as_ref(), now);
-            if open && detail.is_none() {
-                w.did(now, "Could not read the review comments. None sent.".into());
+            let (decided, next) = plan(&w, st, detail.as_ref(), now);
+            match decided.ask.clone() {
+                Some(ask) => (decided, ask),
+                // Nothing to send: this read is recorded now.
+                None => {
+                    if let Some(n) = &decided.note {
+                        let _ = s.add_message(tid, "system", "system", n);
+                    }
+                    self.save_watch(&s, tid, (!decided.landed).then_some(&next));
+                    drop(s);
+                    if decided.changed {
+                        self.emit_watch(tid, st, &decided, None, next.fixes, next.tries);
+                    }
+                    return;
+                }
             }
-            if let Some(n) = &plan.note {
-                let _ = s.add_message(tid, "system", "system", n);
-            }
-            self.save_watch(&s, tid, (!plan.landed).then_some(&w));
-            (plan, w.fixes, w.tries)
         };
-        let mut sent = None;
-        if let Some(ask) = &plan.ask {
-            let first = ask
-                .checks
-                .iter()
-                .find(|c| worktree::check_job(&c.url).is_some());
-            let log = match first {
-                Some(c) => {
-                    let (dir, url, path, off) = (
-                        dir.to_path_buf(),
-                        c.url.clone(),
-                        path.to_owned(),
-                        self.gh_off(),
-                    );
-                    crate::rt::spawn_blocking(move || {
-                        worktree::pr_check_log(&dir, &url, &path, &off)
+        // The failing check's log, read before anything is recorded: a log that cannot be read sends nothing.
+        let log = match ask
+            .checks
+            .iter()
+            .find(|c| worktree::check_job(&c.url).is_some())
+        {
+            Some(c) => {
+                let url = c.url.clone();
+                match self
+                    .gh_read(dir, path, move |d, p, o| {
+                        worktree::pr_check_log(d, &url, p, o)
                     })
                     .await
-                    .ok()
-                    .and_then(Result::ok)
+                {
                     // Cleaned whole, then cut: a key that straddles the cut is still found.
-                    .map(|log| (c.name.clone(), tail(&clean(&log)).to_string()))
+                    Ok(log) => Some((c.name.clone(), tail(&clean(&log)).to_string())),
+                    Err(_) => {
+                        self.pr_watch_note(
+                            tid,
+                            "Could not read the failing check's log from GitHub. Nothing sent.",
+                        );
+                        return;
+                    }
                 }
-                None => None,
+            }
+            None => None,
+        };
+        let text = prompt(
+            &ask,
+            st,
+            log.as_ref().map(|(n, l)| (n.as_str(), l.as_str())),
+        );
+        let how = self.send_fix_turn(tid, text, WHO);
+        // It went: now it counts, and its comments are not sent again.
+        let (fixes, tries) = {
+            let s = self.store.guard();
+            let Some(w) = s
+                .kv(&key(tid))
+                .ok()
+                .flatten()
+                .and_then(|r| crate::json_from_str::<Watch>(&r).ok())
+            else {
+                return;
             };
-            let text = prompt(ask, st, log.as_ref().map(|(n, l)| (n.as_str(), l.as_str())));
-            sent = Some(self.send_fix_turn(tid, text, WHO));
-        }
-        if !plan.changed && sent.is_none() {
-            return;
-        }
+            let (_, mut next) = plan(&w, st, detail.as_ref(), now);
+            sent(&mut next, &ask, st, now);
+            if let Some(n) = &decided.note {
+                let _ = s.add_message(tid, "system", "system", n);
+            }
+            self.save_watch(&s, tid, Some(&next));
+            (next.fixes, next.tries)
+        };
+        self.emit_watch(tid, st, &decided, Some(how), fixes, tries);
+    }
+
+    /// Tell the panel what a watched read did: `thread://pr_watch`.
+    fn emit_watch(
+        &self,
+        tid: i64,
+        st: &PrStatus,
+        plan: &Plan,
+        fix: Option<&str>,
+        fixes: u32,
+        tries: u32,
+    ) {
         let _ = self.events.send(
             "thread://pr_watch",
             json!({ "thread_id": tid, "verdict": verdict(st), "number": st.number, "url": st.url, "note": plan.note,
-                    "fix": sent, "fixes": fixes, "tries": tries, "watching": !plan.landed }),
+                    "fix": fix, "fixes": fixes, "tries": tries, "watching": !plan.landed }),
         );
+    }
+
+    /// `f(dir, path, gh_off)`, a blocking gh read in `dir`, on the blocking pool.
+    async fn gh_read<T: Send + 'static>(
+        &self,
+        dir: &std::path::Path,
+        path: &std::ffi::OsStr,
+        f: impl FnOnce(&std::path::Path, &std::ffi::OsStr, &[String]) -> Result<T, String>
+            + Send
+            + 'static,
+    ) -> Result<T, String> {
+        let (dir, path, off) = (dir.to_path_buf(), path.to_owned(), self.gh_off());
+        crate::rt::spawn_blocking(move || f(&dir, &path, &off))
+            .await
+            .map_err(crate::e)?
     }
 
     /// Send a fix turn from `who` (the PR watch, or the team checks of `check_fix`): behind a working thread it waits
@@ -662,6 +736,17 @@ impl Live {
 mod tests {
     use super::*;
     use sequence_core::worktree::{PrStatus, PrThread};
+
+    /// One read decided, its follow-up sent and recorded: what [`Live::pr_watch_step`] does when every read and the
+    /// send succeed.
+    fn step(w: &mut Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> Plan {
+        let (p, mut next) = plan(w, st, detail, now);
+        if let Some(ask) = &p.ask {
+            sent(&mut next, ask, st, now);
+        }
+        *w = next;
+        p
+    }
 
     fn pr(head: &str, mergeable: &str, checks: &[(&str, &str)]) -> PrStatus {
         let rows: Vec<PrCheck> = checks
@@ -755,7 +840,7 @@ mod tests {
             ),
             (None, true, vec![said(4, "rui", "MEMBER", "Stale.")]),
         ]);
-        let p = plan(&mut w, &st, Some(&first), 1);
+        let p = step(&mut w, &st, Some(&first), 1);
         let ask = p.ask.expect("the new comment is sent");
         assert_eq!(ask.said.len(), 1);
         assert_eq!(
@@ -772,7 +857,7 @@ mod tests {
             "{text}"
         );
         // The same comments again: nothing.
-        assert_eq!(plan(&mut w, &st, Some(&first), 2).ask, None);
+        assert_eq!(step(&mut w, &st, Some(&first), 2).ask, None);
         // A reply in the thread is new: only it is sent.
         let more = detail(vec![(
             Some(12),
@@ -782,7 +867,7 @@ mod tests {
                 said(5, "rui", "MEMBER", "Still off."),
             ],
         )]);
-        let ask = plan(&mut w, &st, Some(&more), 3).ask.expect("the reply");
+        let ask = step(&mut w, &st, Some(&more), 3).ask.expect("the reply");
         assert_eq!(
             ask.said
                 .iter()
@@ -801,13 +886,13 @@ mod tests {
         let green = pr("a1", "MERGEABLE", &[("build", "pass")]);
         let mut asked = 0;
         for i in 0..5 {
-            let p = plan(&mut w, if i % 2 == 0 { &red } else { &green }, None, i);
+            let p = step(&mut w, if i % 2 == 0 { &red } else { &green }, None, i);
             asked += usize::from(p.ask.is_some());
         }
         // red, green, red, green, red: three reds, three follow-ups.
         assert_eq!((asked, w.tries), (3, 3));
-        assert_eq!(plan(&mut w, &green, None, 6).ask, None);
-        let p = plan(&mut w, &red, None, 7);
+        assert_eq!(step(&mut w, &green, None, 6).ask, None);
+        let p = step(&mut w, &red, None, 7);
         assert_eq!(p.ask, None, "a fourth red on the same head is only noted");
         assert_eq!(p.note.as_deref(), Some("PR #9: checks failed: build."));
         assert!(w
@@ -818,9 +903,9 @@ mod tests {
             .starts_with("Stopped asking: 3 follow-ups on a1"));
         // A push: a new head, a new count.
         let pushed = pr("b2", "MERGEABLE", &[("build", "pending")]);
-        assert_eq!(plan(&mut w, &pushed, None, 8).ask, None);
+        assert_eq!(step(&mut w, &pushed, None, 8).ask, None);
         let red_again = pr("b2", "MERGEABLE", &[("build", "fail")]);
-        let ask = plan(&mut w, &red_again, None, 9)
+        let ask = step(&mut w, &red_again, None, 9)
             .ask
             .expect("the new head has follow-ups");
         assert_eq!(
@@ -833,7 +918,7 @@ mod tests {
         assert_eq!((w.tries, w.fixes), (1, 4));
         let mut merged = pr("b2", "UNKNOWN", &[]);
         merged.state = "merged".into();
-        let p = plan(&mut w, &merged, None, 10);
+        let p = step(&mut w, &merged, None, 10);
         assert!(p.landed && p.ask.is_none());
     }
 
@@ -848,7 +933,7 @@ mod tests {
             false,
             vec![said(9, "rui", "COLLABORATOR", "Name it.")],
         )]);
-        let ask = plan(&mut w, &st, Some(&d), 1).ask.unwrap();
+        let ask = step(&mut w, &st, Some(&d), 1).ask.unwrap();
         assert_eq!((ask.checks.len(), ask.said.len(), w.tries), (1, 1, 1));
         let text = prompt(&ask, &st, Some(("build", "error: expected 2, got 3")));
         assert!(

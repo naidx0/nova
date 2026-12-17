@@ -1752,7 +1752,11 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   What arrives together goes in one turn. Every follow-up says to push a new commit, never
   to force-push and never to merge; the watch itself never merges. At most `limit` (three) follow-ups go out per head
   commit (`head`, `tries`); a new push starts the count again. Turning the watch off stops it; `merged` and `closed`
-  end it. A read that fails sends nothing (fail closed) and the log says GitHub could not be read. `log` keeps the
+  end it. A read that fails sends nothing (fail closed) and the log says GitHub could not be read. Everything a
+  follow-up needs is read before it is sent, the review threads, who can push and the failing check's log: when any of
+  them cannot be read, that read sends nothing, records nothing and uses none of the head's follow-ups, and the log says
+  which could not be read. A follow-up counts, and its comments are marked sent, only once it was sent; one watch step
+  runs per thread at a time. `log` keeps the
   last ten things the watch did, newest last (`at` in ms). Watch rows live in `kv` (`thread.pr_watch.<id>`).
 
 ## Browser for every agent
