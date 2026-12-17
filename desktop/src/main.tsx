@@ -921,16 +921,16 @@ function App() {
   }, [drawer]);
   const access = useQuery<Modes | null>(
     coding && model ? "access" : "",
-    { thread, model: model?.id || "" },
+    { thread, model: model?.id || "", provider: provider?.id },
     rev,
   );
-  const mode = currentMode(access.data, prefs.modes, thread);
+  const mode = currentMode(access.data, prefs.modes, thread, provider?.id);
   // A pick is kept for the provider, so every new thread on it starts in that mode; in a thread it is also that
   // thread's mode from its next run.
   async function setMode(id: string) {
     if (access.data) save({ modes: { ...prefs.modes, [access.data.provider]: id } });
     if (thread) {
-      await call("mode", { thread, model: model.id, mode: id });
+      await call("mode", { thread, model: model.id, provider: provider.id, mode: id });
       refresh();
     }
   }
@@ -2696,6 +2696,7 @@ function App() {
               save,
               thread,
               model: model?.id || "",
+              provider: provider?.id,
               providers,
               accounts,
               defaults: models.data?.defaults,
