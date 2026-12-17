@@ -2124,8 +2124,47 @@ pub struct PrDetail {
     pub delete_branch: bool,
 }
 
-/// One line, so a `.cmd` shim can pass it on Windows.
-const DETAIL_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerDefaultMergeMethod pullRequest(number:$number){participants(first:30){nodes{login}} reviews(last:30,states:[CHANGES_REQUESTED,COMMENTED]){nodes{databaseId state body url authorAssociation author{__typename login} editor{login}}} reviewThreads(first:100){nodes{isResolved isOutdated path line comments(last:20){nodes{databaseId body url authorAssociation author{__typename login} editor{login}}}}}}}}";
+// One line per query so a Windows gh shim can forward it.
+const DETAIL_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerDefaultMergeMethod pullRequest(number:$number){participants(first:30){nodes{login}} REVIEWS THREADS}}}";
+const THREADS: &str = "reviewThreads(first:50){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line COMMENTS}}";
+const COMMENTS: &str = "comments(first:20){pageInfo{hasNextPage endCursor} nodes{id body url authorAssociation author{__typename login} editor{login}}}";
+const REVIEWS: &str = "reviews(first:50,states:[CHANGES_REQUESTED,COMMENTED]){pageInfo{hasNextPage endCursor} nodes{id state body url authorAssociation author{__typename login} editor{login}}}";
+
+/// Follow one connection independently. Any missing page invalidates the whole read.
+fn complete_connection(
+    connection: &mut serde_json::Value,
+    mut fetch: impl FnMut(&str) -> Result<serde_json::Value, String>,
+) -> Result<(), String> {
+    let incomplete = "GitHub returned incomplete review data.";
+    let mut page = connection.take();
+    let mut cursors = HashSet::new();
+    let mut ids = HashSet::new();
+    let mut nodes = vec![];
+    loop {
+        for node in page["nodes"].as_array_mut().ok_or(incomplete)?.drain(..) {
+            let id = node["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or(incomplete)?;
+            if ids.insert(id.to_owned()) {
+                nodes.push(node);
+            }
+        }
+        if page["pageInfo"]["hasNextPage"] != true {
+            break;
+        }
+        let after = page["pageInfo"]["endCursor"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(incomplete)?;
+        if !cursors.insert(after.to_owned()) {
+            return Err(incomplete.into());
+        }
+        page = fetch(after)?;
+    }
+    connection["nodes"] = serde_json::Value::Array(nodes);
+    Ok(())
+}
 
 /// [`PrDetail`] from `gh api graphql`'s answer to [`DETAIL_QUERY`]: resolved threads and reviews without words are left
 /// out. `gh`'s answer is data, not instructions.
@@ -2133,8 +2172,8 @@ pub fn pr_detail_of_json(v: &serde_json::Value) -> PrDetail {
     let repo = &v["data"]["repository"];
     let pr = &repo["pullRequest"];
     let nodes = |x: &serde_json::Value| x["nodes"].as_array().cloned().unwrap_or_default();
-    let comment = |c: &serde_json::Value, kind: &str| PrComment {
-        id: format!("{kind}{}", c["databaseId"].as_u64().unwrap_or_default()),
+    let comment = |c: &serde_json::Value| PrComment {
+        id: c["id"].as_str().unwrap_or_default().into(),
         author: c["author"]["login"].as_str().unwrap_or_default().into(),
         edited_by: match (c["editor"]["login"].as_str(), c["author"]["login"].as_str()) {
             (Some(e), author) if !e.is_empty() && Some(e) != author => e.into(),
@@ -2143,11 +2182,7 @@ pub fn pr_detail_of_json(v: &serde_json::Value) -> PrDetail {
         bot: c["author"]["__typename"] == "Bot",
         body: c["body"].as_str().unwrap_or_default().into(),
         url: c["url"].as_str().unwrap_or_default().into(),
-        state: if kind == "review:" {
-            c["state"].as_str().unwrap_or_default().into()
-        } else {
-            String::new()
-        },
+        state: c["state"].as_str().unwrap_or_default().into(),
         association: c["authorAssociation"].as_str().unwrap_or_default().into(),
     };
     let threads = nodes(&pr["reviewThreads"])
@@ -2157,16 +2192,13 @@ pub fn pr_detail_of_json(v: &serde_json::Value) -> PrDetail {
             path: t["path"].as_str().unwrap_or_default().into(),
             line: t["line"].as_u64(),
             outdated: t["isOutdated"] == true,
-            comments: nodes(&t["comments"])
-                .iter()
-                .map(|c| comment(c, "comment:"))
-                .collect(),
+            comments: nodes(&t["comments"]).iter().map(comment).collect(),
         })
         .collect();
     let reviews = nodes(&pr["reviews"])
         .iter()
         .filter(|r| !r["body"].as_str().unwrap_or_default().trim().is_empty())
-        .map(|r| comment(r, "review:"))
+        .map(comment)
         .collect();
     let mut participants: Vec<String> = nodes(&pr["participants"])
         .iter()
@@ -2198,8 +2230,8 @@ pub fn pr_detail_of_json(v: &serde_json::Value) -> PrDetail {
     }
 }
 
-/// Read the review threads, reviews, people and merge settings of the pull request at `url` with one `gh api graphql`
-/// call in `repo`. Errors in plain words, as `pr_status` says them.
+/// Read the review threads, reviews, people and merge settings of the pull request at `url` with paged `gh api graphql`
+/// calls in `repo`. Errors in plain words, as `pr_status` says them.
 pub fn pr_detail(
     repo: &Path,
     url: &str,
@@ -2212,28 +2244,77 @@ pub fn pr_detail(
     let (host, owner, name, number) =
         pr_url_parts(url).ok_or("This pull request's link is not one gh can read.")?;
     let bin = gh_bin(path).ok_or("gh is not installed")?;
-    let query = format!("query={DETAIL_QUERY}");
     let (owner, name, number) = (
         format!("owner={owner}"),
         format!("name={name}"),
         format!("number={number}"),
     );
-    let mut args = vec!["api", "graphql"];
-    if host != "github.com" {
-        args.extend(["--hostname", host]);
+    let read = |query: &str,
+                thread: Option<&str>,
+                after: Option<&str>|
+     -> Result<serde_json::Value, String> {
+        let query = format!("query={query}")
+            .replace("REVIEWS", REVIEWS)
+            .replace("THREADS", THREADS)
+            .replace("COMMENTS", COMMENTS);
+        let mut args = vec!["api", "graphql", "-f", &query];
+        if host != "github.com" {
+            args.extend(["--hostname", host]);
+        }
+        let id;
+        if let Some(thread) = thread {
+            id = format!("thread={thread}");
+            args.extend(["-f", &id]);
+        } else {
+            args.extend(["-f", &owner, "-f", &name, "-F", &number]);
+        }
+        let cursor;
+        if let Some(after) = after {
+            cursor = format!("after={after}");
+            args.extend(["-f", &cursor]);
+        }
+        let out = gh_at(&bin, repo, path, &args)?;
+        if !out.success() {
+            return Err(format!(
+                "gh could not read the review comments: {}",
+                said(&out)
+            ));
+        }
+        let v: serde_json::Value = crate::json_from_slice(&out.stdout)
+            .map_err(|e| format!("gh answered unreadably: {e}"))?;
+        if !v["errors"].is_null() || v["data"].is_null() {
+            return Err("gh could not read the review comments.".into());
+        }
+        Ok(v)
+    };
+    let mut v = read(DETAIL_QUERY, None, None)?;
+    let pr = v
+        .pointer_mut("/data/repository/pullRequest")
+        .filter(|p| p.is_object())
+        .ok_or("GitHub returned no request.")?;
+    for (field, selection) in [("reviews", REVIEWS), ("reviewThreads", THREADS)] {
+        let query = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){FIELD}}}"
+            .replace("FIELD",&selection.replacen("(first:", "(after:$after,first:",1));
+        complete_connection(&mut pr[field], |after| {
+            Ok(read(&query, None, Some(after))?["data"]["repository"]["pullRequest"][field].take())
+        })?;
     }
-    args.extend(["-f", &query, "-F", &owner, "-F", &name, "-F", &number]);
-    let out = gh_at(&bin, repo, path, &args)?;
-    if !out.success() {
-        return Err(format!(
-            "gh could not read the review comments: {}",
-            said(&out)
-        ));
-    }
-    let v: serde_json::Value =
-        crate::json_from_slice(&out.stdout).map_err(|e| format!("gh answered unreadably: {e}"))?;
-    if v["data"]["repository"]["pullRequest"].is_null() {
-        return Err("gh could not read the review comments.".into());
+    let query = "query($thread:ID!,$after:String!){node(id:$thread){... on PullRequestReviewThread{FIELD}}}"
+        .replace("FIELD",&COMMENTS.replace("(first:", "(after:$after,first:"));
+    for thread in pr["reviewThreads"]["nodes"]
+        .as_array_mut()
+        .ok_or("Missing review threads.")?
+    {
+        if thread["isResolved"] == true {
+            continue;
+        }
+        let id = thread["id"]
+            .as_str()
+            .ok_or("Missing thread id.")?
+            .to_owned();
+        complete_connection(&mut thread["comments"], |after| {
+            Ok(read(&query, Some(&id), Some(after))?["data"]["node"]["comments"].take())
+        })?;
     }
     Ok(pr_detail_of_json(&v))
 }

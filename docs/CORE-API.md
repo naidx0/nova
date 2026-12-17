@@ -1705,11 +1705,11 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
 - **The PR panel** (desktop `Pull request` tool, `desktop/src/pr_panel.tsx`, its own chunk): `thread_pr_panel
   {thread_id}` -> `{status, detail, watch}`: `status` is the `thread_pr_status` answer; `watch` the
   `thread_pr_watch_state` answer; `detail` is `null` unless `status` names a request (fail closed: nothing is read past
-  a failed status), else `{error}` when gh cannot answer, else one `gh api graphql` read `{threads: [{path, line,
+  a failed status), else `{error}` when gh cannot answer, else a paged `gh api graphql` read `{threads: [{path, line,
   outdated, comments: [{id, author, body, url}]}] (the unresolved review threads, `line` null on an outdated one),
   reviews: [{id, author, state, body, url}] (reviews that asked for changes or commented with words), participants:
   [login], methods: ["merge"|"squash"|"rebase"] (what the repository allows), default_method, delete_branch (the
-  repository deletes merged branches)}`; each comment also carries `association`, the author's tie to the repository as
+  repository deletes merged branches)}`; threads, comments and reviews are paged independently and deduplicated by GraphQL node `id`. Each comment also carries `association`, the author's tie to the repository as
   GitHub states it (shown, never trusted), `edited_by` when someone other than its author last edited it, and `bot`
   when an app wrote it. The panel re-reads on a backoff: 15 s after a read that changed something,
   doubling to 2 min while nothing changes, never while the window or the panel is hidden, and not at all once the
