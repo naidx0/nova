@@ -58,6 +58,7 @@ struct Watch {
     head: String,
     #[serde(default)]
     tries: u32,
+    previous: std::collections::BTreeMap<String, u32>,
     /// The ids of the review comments and reviews already sent.
     #[serde(default)]
     sent: Vec<String>,
@@ -217,10 +218,14 @@ fn candidates(w: &Watch, st: &PrStatus, detail: &PrDetail) -> Vec<Said> {
 fn plan(w: &Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> (Plan, Watch) {
     let mut next = w.clone();
     let v = verdict(st);
-    let changed = w.verdict.as_deref() != Some(v);
-    if w.head != st.head_sha {
+    let pushed = w.head != st.head_sha;
+    let changed = w.verdict.as_deref() != Some(v) || (pushed && v == "red");
+    if pushed {
+        if w.tries > 0 {
+            next.previous.insert(w.head.clone(), w.tries);
+        }
         next.head = st.head_sha.clone();
-        next.tries = 0;
+        next.tries = next.previous.remove(&next.head).unwrap_or_default();
     }
     let mut out = Plan {
         changed,
@@ -840,6 +845,21 @@ mod tests {
             default_method: Default::default(),
             delete_branch: false,
         }
+    }
+
+    #[test]
+    fn red_to_red_counts_each_sha_even_when_an_old_head_returns() {
+        let mut w = Watch::default();
+        let red = |head| pr(head, "MERGEABLE", &[("build", "fail")]);
+        for i in 1..=FIX_TURNS {
+            for head in ["a", "b"] {
+                assert!(step(&mut w, &red(head), None, 1).ask.is_some(), "{head}");
+                assert_eq!(w.tries, i);
+                assert!(step(&mut w, &red(head), None, 2).ask.is_none());
+            }
+        }
+        assert!(step(&mut w, &red("a"), None, 3).ask.is_none());
+        assert_eq!(w.tries, FIX_TURNS);
     }
 
     /// Each comment is handed on once, by its id; the author's own replies, someone GitHub says cannot push and an

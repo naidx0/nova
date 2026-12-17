@@ -1751,7 +1751,7 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   in a log or a comment is neither sent nor stored with the turn, the watch's log or the chat's notes.
   What arrives together goes in one turn. Every follow-up says to push a new commit, never
   to force-push and never to merge; the watch itself never merges. At most `limit` (three) follow-ups go out per head
-  commit (`head`, `tries`); a new push starts the count again. Turning the watch off retracts its queued follow-ups; `merged` and `closed`
+  commit (`head`, `tries`); a new failing SHA triggers a fix even without an intervening pending read. Returning to a SHA restores its count. Turning the watch off retracts its queued follow-ups; `merged` and `closed`
   end it. A read that fails sends nothing (fail closed) and the log says GitHub could not be read. Everything a
   follow-up needs is read before it is sent, the review threads, who can push and the failing check's log: when any of
   them cannot be read, that read sends nothing, records nothing and uses none of the head's follow-ups, and the log says
