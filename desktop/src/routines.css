@@ -65,13 +65,20 @@
 }
 :root .routineState {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   min-width: 112px;
   padding: 0;
   font-size: var(--f12);
   background: transparent;
   white-space: nowrap;
+}
+.routineNext small {
+  color: var(--t3);
+  font-size: inherit;
+}
+.routineState svg {
+  align-self: center;
 }
 .routineState b {
   font-weight: 500;

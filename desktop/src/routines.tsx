@@ -72,18 +72,35 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const clock = (d: Date) => pad(d.getHours()) + ":" + pad(d.getMinutes());
 const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
-/** When a routine runs next, on this computer's clock: "Now", "In 12 min", "Today 15:00", "Tomorrow 09:00", "Mon 09:00". */
-export function nextWords(at: number | null | undefined, now = Date.now()): string {
+/** A moment on a zone's wall clock (this computer's when none): its day count, "HH:MM", weekday and "Mon D". */
+function wall(at: number, tz?: string) {
+  const zone = { timeZone: tz || undefined };
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { ...zone, year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short" })
+      .formatToParts(at)
+      .map((x) => [x.type, x.value]),
+  );
+  return {
+    day: Date.UTC(+p.year, +p.month - 1, +p.day) / 86400000,
+    clock: p.hour + ":" + p.minute,
+    weekday: p.weekday,
+    date: new Intl.DateTimeFormat("en-US", { ...zone, month: "short", day: "numeric" }).format(at),
+  };
+}
+
+/** When a routine runs next, on its zone's clock (this computer's when it has none): "Now", "In 12 min", "Today 15:00",
+ * "Tomorrow 09:00", "Mon 09:00". */
+export function nextWords(at: number | null | undefined, now = Date.now(), tz?: string): string {
   if (at == null) return "";
   const minutes = Math.ceil((at - now) / 60000);
   if (minutes <= 0) return "Now";
   if (minutes < 60) return "In " + minutes + " min";
-  const d = new Date(at);
-  const days = Math.round((dayOf(d) - dayOf(new Date(now))) / 86400000);
-  if (days === 0) return "Today " + clock(d);
-  if (days === 1) return "Tomorrow " + clock(d);
-  if (days < 7) return SHORT[d.getDay()] + " " + clock(d);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + " " + clock(d);
+  const d = wall(at, tz);
+  const days = d.day - wall(now, tz).day;
+  if (days === 0) return "Today " + d.clock;
+  if (days === 1) return "Tomorrow " + d.clock;
+  if (days < 7) return d.weekday + " " + d.clock;
+  return d.date + " " + d.clock;
 }
 
 /** When a run started, on this computer's clock: "Today 09:00", "Yesterday 09:00", "Mon 09:00", "Dec 12 09:00". */
@@ -290,7 +307,7 @@ export function RoutineItem({
   const r = row.routine;
   const state = stateOf(row);
   const running = row.runs.find((x) => x.status !== "skipped")?.status === "running";
-  const next = r.enabled ? nextWords(row.next_at, now) : "";
+  const next = r.enabled ? nextWords(row.next_at, now, r.at?.tz) : "";
   return (
     <div className="routineItem" data-off={!r.enabled || undefined}>
       <div className="routineRow">
@@ -313,7 +330,17 @@ export function RoutineItem({
           </span>
         </button>
         <span className="routineNext" title={row.next_at ? new Date(row.next_at).toLocaleString() : undefined}>
-          {!r.enabled ? "Off" : next ? <>Next {next}</> : r.on ? "On its event" : ""}
+          {!r.enabled ? (
+            "Off"
+          ) : next ? (
+            <>
+              <small>Next</small> {next}
+            </>
+          ) : r.on ? (
+            "On its event"
+          ) : (
+            ""
+          )}
         </span>
         <StateTag state={state} go={go} />
         <span className="routineActions">
@@ -408,6 +435,7 @@ export function RoutinesPage({ home, rev, refresh, go, form, project }: PageProp
       </div>
       <p className="muted routineLead">
         Pilots run these on their own while the app is open on this computer. A question a run asks waits for you here.
+        {data && !free.length && " Each Pilot runs one routine, so another routine needs a new Pilot."}
       </p>
       {error && (
         <p role="alert" className="red">
@@ -759,8 +787,8 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
           {d.access === "read"
             ? "It reads and reports, and changes nothing."
             : "It works with " + (owner?.name || "its Pilot") + "'s own access."}{" "}
-          A question it asks waits for you and the routine shows Needs you; with no answer in {hold}{" "}
-          {hold === 1 ? "hour" : "hours"} it is declined.
+          A question it asks waits for you, and the routine shows Needs you. With no answer in {hold}{" "}
+          {hold === 1 ? "hour" : "hours"}, it is declined.
         </small>
       </fieldset>
       {!adding && (

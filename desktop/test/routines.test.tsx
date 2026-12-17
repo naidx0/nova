@@ -53,6 +53,12 @@ test("the next run reads on this computer's clock, and a run's time and length r
   assert.equal(r.nextWords(at(1, 9), now), "Tomorrow 09:00");
   assert.equal(r.nextWords(at(3, 9), now), "Mon 09:00");
   assert.equal(r.nextWords(at(10, 9), now), "Nov 9 09:00");
+  // A routine kept on another zone's time reads its next run on that zone's clock, as its schedule does.
+  const evening = Date.UTC(2026, 11, 17, 20, 0);
+  assert.equal(r.nextWords(Date.UTC(2026, 11, 18, 8, 0), evening, "Europe/Lisbon"), "Tomorrow 08:00");
+  assert.equal(r.nextWords(Date.UTC(2026, 11, 18, 8, 0), evening, "Asia/Tokyo"), "Today 17:00");
+  assert.equal(r.nextWords(Date.UTC(2026, 11, 22, 8, 0), evening, "America/New_York"), "Tue 03:00");
+  assert.equal(r.nextWords(Date.UTC(2027, 0, 5, 8, 0), evening, "Europe/Lisbon"), "Jan 5 08:00");
   assert.equal(r.ranWords(at(0, 9), now), "Today 09:00");
   assert.equal(r.ranWords(at(-1, 9), now), "Yesterday 09:00");
   assert.equal(r.agoWords(now - 30_000, now), "just now");
