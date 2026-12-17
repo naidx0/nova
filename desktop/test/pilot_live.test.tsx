@@ -180,13 +180,13 @@ test("once the reply streams in, the Pilot's mark sits on its bubble alone, not 
   const sent = Date.now() - 5_000;
   const turn = [user("Check the build", sent + 50), step("Ran", "npm test", sent + 1_000, "term")];
   const thinking = dm(turn, true, sent);
-  assert.equal(count(thinking, /<svg class="bot /g), 1, "before words, the live line carries the mark");
+  assert.equal(count(thinking, /<svg class="bot color\d+"/g), 1, "before words, the live line carries the mark");
   const writing = dm(turn, true, sent, "All gre");
-  assert.equal(count(writing, /<svg class="bot /g), 1, "one mark, on the reply's byline");
-  assert.match(writing, /<div class="author"[^>]*><svg class="bot /);
+  assert.equal(count(writing, /<svg class="bot color\d+"/g), 1, "one mark, on the reply's byline");
+  assert.match(writing, /<div class="author"[^>]*><svg class="bot color\d+"/);
   assert.match(writing, /<div class="working"><span class="spin spn-ring"[\s\S]*?<span class="shimmer">Writing…<\/span>/);
   const live = renderToStaticMarkup(<PilotLive face={<Bot id="scout" />} turn={turn} writing />);
-  assert.doesNotMatch(live, /<svg class="bot /);
+  assert.doesNotMatch(live, /<svg class="bot color\d+"/);
 });
 
 test("a long command a Pilot runs in its DM is the waiting line: the whole command on hover, its clock, Details and Stop", () => {
@@ -285,7 +285,7 @@ const folder = (draft?: string | null) =>
   renderToStaticMarkup(<pages.PilotFolder pilot={scout as any} draft={draft} change={() => {}} />);
 
 test("a Pilot's chosen folder is one compact row: its name, its whole path on hover, Change and Clear", () => {
-  const path = "C:/Users/dana/Agent Work";
+  const path = "D:/projects/Agent Work";
   const html = folder(path);
   assert.match(html, /^<div class="pilotFolder"><span>Project folder<\/span><div class="folderRow"><svg/);
   assert.ok(html.includes('<span class="folderName" title="' + path + '"><b class="truncate">Agent Work</b><small class="truncate">' + path + "</small></span>"));
