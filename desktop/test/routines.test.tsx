@@ -120,6 +120,7 @@ test("a routine row says who, when, next, how it went and what waits on you, wit
     next_at: Date.now() + 12 * 60_000,
     runs: [run({ status: "failed", thread_id: 42, note: "Build broke", ended_at: Date.now() - 60_000 })],
     needs_you: { id: 5, thread_id: 42, label: "Which runtime should the brief assume?", deadline: 0, live: true, can_allow: true },
+    looks: true, pilot_reads_only: false,
   };
   const html = renderToStaticMarkup(
     <r.RoutineItem row={row as any} now={Date.now()} open toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
@@ -140,13 +141,16 @@ test("a routine row says who, when, next, how it went and what waits on you, wit
       toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
   );
   assert.match(off, /class="routineNext"[^>]*>Off</);
-  // A routine with no access runs read only, so its row says so; one that may make changes does not.
-  const meta = (access?: string) => renderToStaticMarkup(
-    <r.RoutineItem row={{ ...row, needs_you: null, routine: { ...row.routine, access } } as any} now={Date.now()} open={false}
-      toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
+  // Changed contract: the row says what a run may really do (`looks`, the narrower of the routine's access and its
+  // Pilot's), not the routine's own access. A routine with no access only looks; one that may make changes does not,
+  // unless its Pilot is Read only.
+  const meta = (access: string | undefined, looks: boolean) => renderToStaticMarkup(
+    <r.RoutineItem row={{ ...row, needs_you: null, looks, pilot_reads_only: access === "work" && looks, routine: { ...row.routine, access } } as any}
+      now={Date.now()} open={false} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
   );
-  assert.match(meta(undefined), />Only looks</);
-  assert.doesNotMatch(meta("work"), />Only looks</);
+  assert.match(meta(undefined, true), />Only looks</);
+  assert.doesNotMatch(meta("work", false), />Only looks</);
+  assert.match(meta("work", true), />Only looks</, "a work routine of a Read only Pilot only looks");
   assert.match(off, /<button[^>]*disabled=""[^>]*title="Turn it on to run it"/);
   assert.doesNotMatch(off, /Run history/);
 });
@@ -182,6 +186,22 @@ test("a routine the store changed on its own shows its notice once, as a quiet l
   assert.match(html, /<p class="muted routineNotice">Now only looks\./);
   assert.ok(html.replaceAll("&#x27;", "'").includes(note + "</p>"));
   assert.doesNotMatch(item({}), /routineNotice/);
+});
+
+test("a Read only Pilot's routine only looks: the editor turns off Can make changes and says why", () => {
+  const scout = (permission: string) => ({
+    id: "scout", name: "Scout", role: "", agent: "claude", permission, routine: routine({ every_minutes: 60, access: "work" }),
+  });
+  const editor = (permission: string) => renderToStaticMarkup(
+    <r.RoutineEditor edit="Edit routine" home={{ projects: [], pilots: [scout(permission)] } as any} pilot={scout(permission) as any}
+      refresh={() => {}} form={() => {}} />,
+  );
+  const locked = editor("read_only");
+  assert.match(locked, /<button[^>]*disabled=""[^>]*>Can make changes</);
+  assert.ok(locked.replace(/<[^>]+>/g, "").includes("Scout is Read only, so its routine only looks."));
+  const open = editor("ask_first");
+  assert.doesNotMatch(open, /<button[^>]*disabled=""[^>]*>Can make changes</);
+  assert.doesNotMatch(open, /is Read only/);
 });
 
 test("a waiting question that asks for an answer offers Answer in its thread, not Allow", () => {
