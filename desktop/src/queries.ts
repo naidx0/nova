@@ -1,4 +1,4 @@
-import type { Data } from "./api";
+import type { ConnectStatus, Data } from "./api";
 import { endsStream, storedText } from "./message_base";
 
 type Listener = () => void;
@@ -19,7 +19,7 @@ type Entry = {
   bytes?: number;
   archived?: boolean;
 };
-type Stream = { text: string; after?: number; finished?: boolean };
+type Stream = { text: string; after?: number; finished?: boolean; author?: string };
 const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
 const threadState = ["home", "detail", "activity"];
 
@@ -31,10 +31,14 @@ function persisted(stream: Stream, messages: Data[] = []) {
     const row = messages[i];
     if (row.role === "user") break;
     if (row.kind && row.kind !== "text") continue;
-    if (!parts.length && stream.after != null && row.id <= stream.after) return false;
+    // Rooms store a whole report before emitting its text. The terminal read can already
+    // contain it. Coding deltas must still wait for their own terminal event.
+    if (!stream.finished && row.role === "assistant" && (!row.author || row.author === stream.author)
+      && row.body === stream.text) return true;
+    if (stream.after != null && row.id <= stream.after) break;
     parts.push(storedText(row));
   }
-  return parts.length > 0 && parts.reverse().join("").endsWith(stream.text);
+  return (stream.finished || stream.author != null) && parts.length > 0 && parts.reverse().join("").endsWith(stream.text);
 }
 
 // A renderer has one bridge. Handles are cheap to make during render. Only subscribing creates a read or
@@ -58,6 +62,11 @@ export class QueryStore {
 
   private get paused() {
     return this.offline || this.account === false;
+  }
+
+  observeConnectStatus(status: ConnectStatus) {
+    // Connect is optional. A local profile's initial status is not a sign-out.
+    if (status.signed_in || this.account !== undefined) this.dispatch("connect://status", status);
   }
 
   constructor(
@@ -149,10 +158,14 @@ export class QueryStore {
       result.position = previous?.position ?? {};
       const id = params.thread, detail = result.data?.detail;
       if (result.error) result.data = previous?.data;
-      const stream = this.streams.get(id);
-      if (detail?.thread_id === id && detail.turn_started_at_ms == null && stream?.finished
-        && persisted(stream, result.data.messages))
+      // A room sends done before its report text, which may still be waiting for a frame.
+      const stream = this.pending.get(id) ?? this.streams.get(id);
+      if (detail?.thread_id === id && detail.turn_started_at_ms == null && stream
+        && persisted(stream, result.data.messages)) {
+        this.pending.delete(id);
+        this.turns.delete(id);
         this.publish(id);
+      }
     }
     entry.listeners.forEach((fn) => fn());
     if (entry.trailing) this.invalidate(entry);
@@ -194,7 +207,14 @@ export class QueryStore {
       this.turns.delete(id);
       this.publish(id);
       this.authors.delete(id);
-    } else this.authors.clear();
+    } else {
+      this.authors.clear();
+      if (active) {
+        this.pending.clear();
+        this.turns.clear();
+        this.streams.forEach((_, key) => this.publish(key));
+      }
+    }
     for (const entry of this.entries.values()) {
       if (entry.method !== "detail" || (id && entry.params.thread !== id)) continue;
       if (!id && !active && entry.listeners.size) continue;
@@ -276,7 +296,7 @@ export class QueryStore {
         const prior = this.pending.get(id) ?? this.streams.get(id);
         if (prior?.finished) this.turns.delete(id);
         const after = prior && !prior.finished ? prior.after : this.lastIdleMessage(id);
-        this.pending.set(id, { after, text: (prior?.finished ? "" : prior?.text ?? "") + event.delta });
+        this.pending.set(id, { after, author: payload.author, text: (prior?.finished ? "" : prior?.text ?? "") + event.delta });
         if (schedule && !this.frame) {
           this.frame = true;
           schedule(() => this.flush());
@@ -306,9 +326,6 @@ export class QueryStore {
     if (topic === "offline" || changed) {
       if (topic === "offline") this.offline = true;
       this.account = person;
-      this.pending.clear();
-      this.turns.clear();
-      this.streams.forEach((_, key) => this.publish(key));
       // Advance every detail generation, including detached reads, on either side of sign-in.
       this.forget(undefined, true);
       if (topic === "offline") return;

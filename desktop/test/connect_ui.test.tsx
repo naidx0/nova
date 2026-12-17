@@ -24,7 +24,7 @@ g.nova = {
 
 const fleet = await import("../src/connect");
 const pages = await import("../src/pages");
-const { connect } = await import("../src/api");
+const { connect, queries } = await import("../src/api");
 
 // The 96-bit code a new computer shows on its own screen.
 const CODE = "3f2a 9c01 77de 0b4e 51aa c2f0";
@@ -211,6 +211,51 @@ const waiting = status({ signed_in: true, machine: mine("Pending") });
 const active = status({ signed_in: true, bound: true, machine: mine("Active") });
 const none = { url: null, from: "none" };
 const onHost = { url: "https://" + HOST, from: "setting" };
+
+test("a direct Connect refresh fences delayed thread reads on expiry and person changes", async (t) => {
+  let link!: ReturnType<typeof fleet.useConnect>;
+  function Probe() {
+    link = fleet.useConnect();
+    return null;
+  }
+  renderToStaticMarkup(<Probe />);
+  const previous = bridge;
+  const reads: ((value: string) => void)[] = [];
+  let current = status();
+  bridge = async (method) => {
+    if (method === "connect.status") return current;
+    assert.equal(method, "detail");
+    return new Promise((resolve) => reads.push(resolve));
+  };
+  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+  await link.refreshStatus();
+  const thread = queries.query("detail", { thread: "7" });
+  const leave = thread.subscribe(() => {});
+  t.after(() => { leave(); bridge = previous; });
+  assert.equal(reads.length, 1, "a local profile works without signing in");
+  reads[0]("local");
+  await tick();
+  assert.equal(thread.getSnapshot()?.data, "local");
+  current = status({ signed_in: true, person: { id: "a" } });
+  await link.refreshStatus();
+  assert.equal(thread.getSnapshot(), undefined);
+  current = status();
+  await link.refreshStatus();
+  reads[1]("expired");
+  await tick();
+  assert.equal(thread.getSnapshot(), undefined);
+  assert.equal(reads.length, 2);
+  current = status({ signed_in: true, person: { id: "b" } });
+  await link.refreshStatus();
+  current = status({ signed_in: true, person: { id: "c" } });
+  await link.refreshStatus();
+  reads[2]("before switch");
+  await tick();
+  assert.equal(thread.getSnapshot(), undefined);
+  reads[3]("current");
+  await tick();
+  assert.equal(thread.getSnapshot()?.data, "current");
+});
 
 test("signed out, a connect link with an invite adopts its host, then joins once this computer waits there", async () => {
   assert.equal(fleet.linkUse(offer, status(), false, none), "adopt");

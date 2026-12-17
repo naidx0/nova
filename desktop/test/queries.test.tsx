@@ -388,6 +388,118 @@ test("deleting a parent fences cached, visible and in-flight descendants before 
   for (const id of ["2", "3", "4"]) assert.deepEqual(detail(id).getSnapshot()?.data, snapshot(id, "new thread"));
 });
 
+test("recursive deletion drops child text, queued frames and outstanding Stop handles", () => {
+  const { store, event, frames } = fixture();
+  const child = store.live("2");
+  child.subscribe(listen);
+  event(2, "text", "old");
+  frames.shift()!();
+  assert.equal(child.getSnapshot()?.text, "old");
+  const stop = store.turn("2");
+  event(2, "text", " pending");
+  event(3, "text", "nested");
+  store.dispatch("thread://deleted", { thread_id: 1 });
+  assert.equal(child.getSnapshot(), undefined);
+  frames.shift()!();
+  assert.equal(child.getSnapshot(), undefined);
+  assert.equal(store.live("3").getSnapshot(), undefined);
+  event(2, "text", "new");
+  assert.equal(store.finish("2", stop), false);
+  frames.shift()!();
+  assert.equal(child.getSnapshot()?.text, "new");
+});
+
+test("a room report after done retires on its idle snapshot, even before the next frame", async () => {
+  for (const queued of [false, true]) {
+    const { store, answers, detail } = delayed();
+    const live = store.live("1");
+    live.subscribe(listen);
+    detail("1").subscribe(listen);
+    const prompt = { id: 1, role: "user", kind: "text", body: "report" };
+    const report = { id: 2, role: "assistant", kind: "text", body: "ready" };
+    const idle = { detail: { thread_id: "1", turn_started_at_ms: null }, messages: [prompt, report] };
+    answers[0].resolve({ ...idle, messages: [prompt] });
+    await tick();
+    const send = (event: Data) => store.dispatch("thread://event", { thread_id: 1, author: "Writer", event });
+    send({ type: "done" });
+    send({ type: "text", delta: "ready" });
+    if (!queued) {
+      store.flush();
+      assert.equal(live.getSnapshot()?.text, "ready");
+    }
+    answers[1].resolve(idle);
+    await tick();
+    store.flush();
+    assert.equal(live.getSnapshot(), undefined);
+  }
+});
+
+test("a later room report may follow the saved reply, but an active turn must keep streaming", async () => {
+  const { store, answers, detail } = delayed();
+  const live = store.live("1");
+  live.subscribe(listen);
+  detail("1").subscribe(listen);
+  answers[0].resolve(snapshot("1", "earlier"));
+  await tick();
+  store.dispatch("thread://event", { thread_id: 1, event: { type: "exit" } });
+  store.dispatch("thread://event", { thread_id: 1, author: "Writer", event: { type: "text", delta: "ready" } });
+  store.flush();
+  const messages = [
+    { id: 2, role: "assistant", kind: "text", body: "ready" },
+    { id: 3, role: "assistant", kind: "text", body: "reviewed" },
+  ];
+  answers[1].resolve({ detail: { thread_id: "1", turn_started_at_ms: 123 }, messages });
+  await tick();
+  assert.equal(live.getSnapshot()?.text, "ready");
+  store.refresh();
+  answers[2].resolve({ detail: { thread_id: "1", turn_started_at_ms: null }, messages });
+  await tick();
+  assert.equal(live.getSnapshot(), undefined);
+});
+
+test("the terminal read may already contain a room report before its text event", async () => {
+  const { store, answers, detail } = delayed();
+  const live = store.live("1");
+  live.subscribe(listen);
+  detail("1").subscribe(listen);
+  answers[0].resolve(snapshot("1", "before"));
+  await tick();
+  const send = (event: Data) => store.dispatch("thread://event", { thread_id: 1, author: "Writer", event });
+  send({ type: "done" });
+  const saved = {
+    detail: { thread_id: "1", turn_started_at_ms: null },
+    messages: [{ id: 2, role: "assistant", kind: "text", author: "Writer", body: "ready" }],
+  };
+  answers[1].resolve(saved);
+  await tick();
+  send({ type: "text", delta: "ready" });
+  store.flush();
+  store.refresh();
+  answers[2].resolve(saved);
+  await tick();
+  assert.equal(live.getSnapshot(), undefined);
+});
+
+test("a previous terminal read cannot clear identical opening words of a new coding turn", async () => {
+  const { store, answers, detail } = delayed();
+  const live = store.live("1");
+  live.subscribe(listen);
+  detail("1").subscribe(listen);
+  answers[0].resolve(snapshot("1", "before"));
+  await tick();
+  const send = (event: Data) => store.dispatch("thread://event", { thread_id: 1, event });
+  send({ type: "text", delta: "ready" });
+  send({ type: "done" });
+  send({ type: "text", delta: "ready" });
+  answers[1].resolve({
+    detail: { thread_id: "1", turn_started_at_ms: null },
+    messages: [{ id: 2, role: "agent", kind: "text", body: "ready" }],
+  });
+  await tick();
+  store.flush();
+  assert.equal(live.getSnapshot()?.text, "ready");
+});
+
 test("sign-out suspends detail reads until sign-in, across remount and reconnect", async () => {
   const { store, answers, detail } = delayed();
   const a = detail("1");
