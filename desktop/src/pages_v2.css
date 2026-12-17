@@ -745,6 +745,18 @@ header .chTile {
 }
 
 /* ---------- Dialogs and sheets ---------- */
+/* Connect GitHub's own token: one quiet line until asked for. */
+.tokenInstead {
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.tokenInstead summary {
+  cursor: pointer;
+}
+.tokenInstead label {
+  color: var(--t1);
+  font-size: var(--f13);
+}
 .dialogFoot {
   display: flex;
   justify-content: flex-end;

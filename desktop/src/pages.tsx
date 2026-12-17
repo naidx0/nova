@@ -43,6 +43,7 @@ import {
   type ConnectMachine,
   type ConnectStart,
   type ConnectStatus,
+  type GitHubCode,
   reason,
   uninstall_plugin,
   type Plugin,
@@ -1519,6 +1520,64 @@ export function ThroughAgent({ name, providers, loading, failed, current, pick, 
   );
 }
 
+// GitHub connects on Nova's own GitHub sign-in (GitHub's device flow), so nobody has to make or paste a token. A token
+// of one's own stays one disclosure away.
+type Code = Pick<GitHubCode, "user_code" | "verification_uri">;
+export function githubButton({ signedIn, typed }: { signedIn?: boolean; typed?: boolean }) {
+  if (typed) return "Connect";
+  return signedIn ? "Connect with GitHub" : "Sign in with GitHub";
+}
+export function GitHubSetup({ signedIn, code, credential, type }: {
+  signedIn?: boolean;
+  code?: Code;
+  credential?: React.Ref<HTMLInputElement>;
+  type?: (typed: boolean) => void;
+}) {
+  if (code) {
+    return (
+      <>
+        <p className="my-3">Paste this code on GitHub. GitHub connects as soon as you approve it.</p>
+        <div className="connectActions">
+          <code className="connectCode">{code.user_code}</code>
+          <button type="button" className="sq solid" onClick={async () => {
+            await navigator.clipboard.writeText(code.user_code).catch(() => {});
+            await window.nova.openExternal(code.verification_uri);
+          }}><Copy />Copy code and open GitHub</button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="my-3">
+        {signedIn
+          ? "Connects with your GitHub sign-in."
+          : "Sign in to GitHub in your browser. No token to create or paste."}
+      </p>
+      <details className="tokenInstead">
+        <summary>Use an access token instead</summary>
+        <label>
+          Access token
+          <input type="password" ref={credential} autoComplete="off"
+            onInput={(e) => type?.(!!e.currentTarget.value.trim())} />
+        </label>
+        <p>Nova stores access tokens in the OS credential store.</p>
+      </details>
+    </>
+  );
+}
+// A typed token connects as it is; otherwise sign in first when there is no GitHub sign-in yet, showing its code.
+export async function connectGitHub(token: string | undefined, show: (code: GitHubCode) => void, ask = rpc) {
+  if (!token) {
+    const code = await ask("github_sign_in_start");
+    if (code) {
+      show(code);
+      await ask("github_sign_in_wait");
+    }
+  }
+  return ask("connect", { id: "github", token });
+}
+
 const McpInspector = lazy(() => import("./mcp_inspector").then((m) => ({ default: m.McpInspector })));
 
 export function Connectors({
@@ -1538,10 +1597,15 @@ export function Connectors({
   const [signing, sign] = useState("");
   const [through, went] = useState<Through>();
   const [inspecting, inspect] = useState<{ id: string; name: string }>();
+  const [code, show] = useState<GitHubCode>();
+  const [typed, type] = useState(false);
+  const stopped = useRef(false);
   const credential = useRef<HTMLInputElement>(null);
   const known = row?.known;
   const via = ["gmail", "drive", "calendar", "slack"].includes(known?.id);
+  const github = known?.id === "github";
   const agents = useQuery<string[]>(via ? "tools_agents" : "");
+  const signedIn = useQuery<boolean>(github ? "github_signed_in" : "");
   const installed: Data[] = tools.installed.filter((c: Data) => !c.plugin);
   const catalog: Data[] = tools.catalog;
   const models = useQuery<{ providers: Provider[] }>(
@@ -1577,6 +1641,7 @@ export function Connectors({
     change(item?.name ? "HTTP" : "Command");
     pick("");
     went(undefined);
+    type(false);
     report("");
   }
   useEffect(() => {
@@ -1593,6 +1658,7 @@ export function Connectors({
     const data = Object.fromEntries(new FormData(e.currentTarget));
     working(true);
     report("");
+    stopped.current = false;
     try {
       if (!known) {
         let args: unknown = [];
@@ -1619,6 +1685,8 @@ export function Connectors({
         went({ agent: current, url });
         void window.nova.openExternal(url);
         return;
+      } else if (github) {
+        await connectGitHub(credential.current?.value.trim() || undefined, show);
       } else if (row?.connector && known.auth !== "token" && !credential.current?.value) {
         sign(row.connector);
         await rpc("connector_sign_in", { id: row.connector });
@@ -1635,15 +1703,18 @@ export function Connectors({
       select(undefined);
       const done = known ? known.name + " connected" : "Added " + data.name;
       notify((toast) => toast.success(done, { duration: toastTime(done) }));
-    } catch {
+    } catch (err) {
       report(
         !known
           ? "Couldn’t add this server. Check the name and server details."
           : via
             ? "Couldn’t save this provider."
-            : "Connection failed. Check your sign-in and try again.",
+            : github
+              ? stopped.current ? "" : "Couldn’t connect GitHub. " + reason(err)
+              : "Connection failed. Check your sign-in and try again.",
       );
     } finally {
+      show(undefined);
       sign("");
       if (credential.current) credential.current.value = "";
       working(false);
@@ -1879,6 +1950,8 @@ export function Connectors({
               <ThroughAgent name={known.name} providers={providers} loading={!agents.data && !agents.error}
                 failed={!!agents.error} current={current} pick={pick} through={through}
                 instead={() => setup({ name: known.name })} />
+            ) : github ? (
+              <GitHubSetup signedIn={signedIn.data} code={code} credential={credential} type={type} />
             ) : known.auth === "token" ? (
               <>
                 <label>
@@ -1888,15 +1961,10 @@ export function Connectors({
                     ref={credential}
                     autoComplete="off"
                     autoFocus
-                    required={known.id !== "github"}
+                    required
                   />
                 </label>
-                <p>
-                  {known.id === "github"
-                    ? "Leave blank to use your existing GitHub sign-in. "
-                    : ""}
-                  Nova stores access tokens in the OS credential store.
-                </p>
+                <p>Nova stores access tokens in the OS credential store.</p>
               </>
             ) : (
               <p className="my-3">
@@ -1909,16 +1977,30 @@ export function Connectors({
               </p>
             )}
             <div className="flex items-center gap-3 mt-6">
-              {(() => {
+              {!code && (() => {
                 const next = via
                   ? throughButton({ loading: !agents.data && !agents.error, current, through })
-                  : { label: known ? "Connect" : "Add server", disabled: false };
+                  : github
+                    ? { label: githubButton({ signedIn: signedIn.data, typed }), disabled: false }
+                    : { label: known ? "Connect" : "Add server", disabled: false };
                 return (
                   <button className="primary" disabled={busy || next.disabled}>
                     {busy ? "Working…" : next.label}
                   </button>
                 );
               })()}
+              {code && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopped.current = true;
+                    show(undefined);
+                    void rpc("github_sign_in_cancel");
+                  }}
+                >
+                  Cancel sign-in
+                </button>
+              )}
               {signing && (
                 <button
                   type="button"
