@@ -1464,27 +1464,45 @@ test("channels, Pilots and coding threads tell the person the same way when some
   const was = home(1, 0, "Working");
   assert.deepEqual(bench.news(was, was), [], "nothing moved");
   assert.deepEqual(bench.news(was, home(5, 1, "Working")), [
-    { title: "#general", note: "Maya: hi how are you guys", page: "Thread", thread: "7" },
+    { title: "#general", note: "Maya: hi how are you guys", page: "Thread", thread: "7", kind: "message" },
   ]);
   assert.deepEqual(bench.news(was, home(5, 1, "Working"), "7"), [], "the channel being read says nothing");
   assert.deepEqual(bench.news(was, home(5, 0, "Working")), [], "a line already seen, or the person's own, is no news");
   assert.deepEqual(bench.news(was, home(1, 0, "Working", 5)), [
-    { title: "Ada", note: "Maya: hi how are you guys", page: "Pilots", thread: "9" },
+    { title: "Ada", note: "Maya: hi how are you guys", page: "Pilots", thread: "9", kind: "message" },
   ]);
   const who = { "3": "Claude" };
   assert.deepEqual(bench.news(was, home(1, 0, "Done"), undefined, who), [
-    { title: "Claude finished", note: "Fix login", page: "Thread", thread: "3" },
+    { title: "Claude finished", note: "Fix login", page: "Thread", thread: "3", kind: "done" },
   ]);
   assert.deepEqual(bench.news(was, home(1, 0, "Failed")), [
-    { title: "Agent failed", note: "Fix login", page: "Thread", thread: "3" },
+    { title: "Agent failed", note: "Fix login", page: "Thread", thread: "3", kind: "failed" },
   ]);
   assert.deepEqual(bench.news(was, home(1, 0, "NeedsYou")), [
-    { title: "Needs you", note: "Fix login", page: "Thread", thread: "3" },
+    { title: "Needs you", note: "Fix login", page: "Thread", thread: "3", kind: "ask" },
   ]);
   assert.deepEqual(bench.news(was, home(1, 0, "Done"), "3"), [], "the open thread is being watched");
   const done = home(1, 0, "Done");
   assert.deepEqual(bench.news(done, home(1, 0, "Done", 1, 9)).length, 1, "a finished thread that ran again says so again");
   assert.deepEqual(bench.news(done, done), [], "a thread that stays finished says it once");
+});
+
+test("news goes to the toaster and, for the window to raise while it is away, as an OS notification in plain words", () => {
+  const pilot = (preview: string, timestamp: number, unread: number) => ({
+    projects: [], spaces: [], pending: [], channels: [], workbench: { threads: [] },
+    pilots: [{ id: "ada", name: "Ada", role: "Reviewer", agent: "claude",
+      last: { thread_id: 9, message_id: timestamp, sender_name: "Ada", preview, timestamp, unread } }],
+  }) as any;
+  const sent: unknown[] = [];
+  g.nova.notify = async (n: unknown) => sent.push(n);
+  try {
+    bench.tell(pilot("hi", 1, 0), pilot("**Shipped** the `fix`\n\n- tests pass", 5, 1), undefined, {}, none);
+  } finally {
+    delete g.nova.notify;
+  }
+  assert.deepEqual(sent, [{ title: "Ada", body: "Shipped the fix tests pass", page: "Pilots", thread: "9" }]);
+  // The toast reads the same plain line under the Pilot's name.
+  assert.match(readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8"), /description: said\.body,/);
 });
 
 test("a Pilot reply that streams in as several rows and then folds raises one toast", () => {
@@ -1504,7 +1522,7 @@ test("a Pilot reply that streams in as several rows and then folds raises one to
     pilot(reply(13, "The title change is in place.")),
   ];
   const toasts = reads.slice(1).flatMap((now, i) => bench.news(reads[i], now));
-  assert.deepEqual(toasts, [{ title: "Ada", note: "Ada: The title", page: "Pilots", thread: "9" }]);
+  assert.deepEqual(toasts, [{ title: "Ada", note: "Ada: The title", page: "Pilots", thread: "9", kind: "message" }]);
 });
 
 test("the open channel or Pilot is marked seen up to the row its screen showed, on every newer row", () => {
