@@ -5886,7 +5886,7 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - A project lists its own actions in a committed `.nova/actions.json`, at most 64 KiB: a JSON object with `actions`
   (at most 32 objects `{name, command, kind, icon?, runOnWorktreeCreate?}`) and an optional `detect` (default true;
   false lists only these). A name is 1 to 48 characters, unique case aside; a command is 1 to 2000 bytes; neither has
-  a control character or an invisible format character (Unicode Cf: bidi overrides and isolates, zero-width
+  a control character or an invisible format character (any Unicode Cf: bidi overrides and isolates, zero-width
   characters, the byte order mark), so the Approve dialog shows what runs. `icon` is one of `play`, `plug`, `shield`, `lightning`, `search`, `terminal`, `globe`, `code`,
   `refresh`; `runOnWorktreeCreate` only on one `setup` action. Any other shape, an unknown key included, refuses the
   whole file: `error` says why, none of its actions are listed, and the found ones still are. The project's own come
@@ -5895,8 +5895,9 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `actions.run({project | thread, name, approve?, command?})` runs the action of that name the folder offers now; a
   command never runs because the window named it. A found action runs what the project's own files run. A project's
   own command runs only once the person approved that exact command: `trusted` is false until then. The window's yes
-  is `approve: true` with the `command` it showed; when no yes was sent, or the name runs any other command now (the
-  project changed it since), nothing runs and nothing is approved, and the call answers `{approve: <action>}` (the
+  is `approve: true` with the `command` it showed; when a yes names any other command than the name runs now (the
+  project changed it since), even one trusted already, or a project's own command comes with no yes, nothing runs and
+  nothing is approved, and the call answers `{approve: <action>}` (the
   action as `actions.list` lists it) for the window to show. A yes to the command the name runs records the approval
   for that project and command (the 64 latest are kept), so a changed command asks again. Approvals go by the
   thread's project, else the repository its worktree was made from (`seq_shell::live::thread_project`), the same key

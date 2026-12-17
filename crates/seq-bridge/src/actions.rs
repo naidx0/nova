@@ -123,18 +123,27 @@ struct Entry {
 }
 
 /// A character the Approve dialog would not show as itself: a control character, or an invisible format character
-/// (Unicode Cf: bidi overrides and isolates, zero-width characters, the byte order mark, interlinear and tag marks).
+/// (every Unicode Cf character as of Unicode 15.1: bidi overrides and isolates, zero-width characters, the byte order
+/// mark, interlinear, number, format-control and tag marks).
 fn hidden(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{AD}' | '\u{600}'..='\u{605}' | '\u{61C}' | '\u{6DD}' | '\u{70F}' | '\u{180E}'
+            '\u{AD}' | '\u{600}'..='\u{605}' | '\u{61C}' | '\u{6DD}' | '\u{70F}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8E2}'
+                | '\u{180E}'
                 | '\u{200B}'..='\u{200F}'
                 | '\u{202A}'..='\u{202E}'
                 | '\u{2060}'..='\u{2064}'
                 | '\u{2066}'..='\u{206F}'
                 | '\u{FEFF}'
                 | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
                 | '\u{E0001}'
                 | '\u{E0020}'..='\u{E007F}'
         )
@@ -838,12 +847,13 @@ pub fn run_named(
         .into_iter()
         .find(|a| a.name == name)
         .ok_or_else(|| format!("This project has no action named {name}"))?;
-    if !trusted(&action, &approved(store, project)) {
-        // The yes is to the command the person saw. Anything else the name runs now (the project changed it since)
-        // runs nothing and is what the window asks about instead.
-        if shown != Some(action.command.as_str()) {
-            return Ok(json!({ "approve": action.json(false) }));
-        }
+    let trusted = trusted(&action, &approved(store, project));
+    // A yes is to the command the person saw: when the name runs any other now (the project changed it since), trusted
+    // or not, nothing runs and that command is what the window asks about. A project's own command needs a yes.
+    if shown.is_some_and(|c| c != action.command) || (!trusted && shown.is_none()) {
+        return Ok(json!({ "approve": action.json(trusted) }));
+    }
+    if !trusted {
         approve(store, project, &action.command)?;
     }
     start(folder, &action, events)
@@ -1594,10 +1604,19 @@ mod tests {
             .and_then(|r| r.process.as_ref().map(|p| p.child.id()))
             .expect("pid");
         assert!(stop(id_of(&view), &*heard));
-        std::thread::sleep(Duration::from_millis(500));
+        // Half a second for the kill to land, then three ticks' worth of watching: the file never grows again.
+        let watch = |until: Instant, mut each: Box<dyn FnMut() + '_>| {
+            while Instant::now() < until {
+                each();
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
+        watch(Instant::now() + Duration::from_millis(500), Box::new(|| {}));
         let after = size();
-        std::thread::sleep(Duration::from_millis(2500));
-        assert_eq!(size(), after, "a grandchild still writes after Stop");
+        watch(
+            Instant::now() + Duration::from_millis(2500),
+            Box::new(|| assert_eq!(size(), after, "a grandchild still writes after Stop")),
+        );
         // Reaped: a zombie would still answer signal 0.
         #[cfg(unix)]
         assert_ne!(unsafe { libc::kill(pid as i32, 0) }, 0, "left a zombie");
@@ -1626,6 +1645,95 @@ mod tests {
         assert_eq!(ran["name"], "Seed", "{ran}");
         assert_eq!(approved(&store, "/p"), ["echo changed"]);
         settle(id_of(&ran), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_yes_to_one_command_never_runs_another_the_name_runs_now_even_a_trusted_one() {
+        let config = |command: &str| {
+            format!(
+                r#"{{"actions":[{{"name":"npm run seed","command":"{command}","kind":"other"}}]}}"#
+            )
+        };
+        let dir = project(&[(".nova/actions.json", config("echo seeded").as_str())]);
+        let (store, heard) = (store(), Arc::new(Heard::default()));
+        let yes = |shown: &str| {
+            run_named(
+                &store,
+                heard.clone(),
+                &dir,
+                "/p",
+                "npm run seed",
+                Some(shown),
+            )
+        };
+        // The name now runs a command approved before: the yes was to another one, so it asks again.
+        approve(&store, "/p", "echo approved before").expect("approved");
+        std::fs::write(dir.join(CONFIG), config("echo approved before")).expect("changed");
+        let asked = yes("echo seeded").expect("asked");
+        assert_eq!(
+            asked["approve"]["command"], "echo approved before",
+            "{asked}"
+        );
+        // Its own list is gone and the name is one its files run: still not the command the person saw.
+        std::fs::remove_file(dir.join(CONFIG)).expect("removed");
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"scripts":{"seed":"node seed.js"}}"#,
+        )
+        .expect("found");
+        let asked = yes("echo seeded").expect("asked");
+        assert_eq!(asked["approve"]["command"], "npm run seed", "{asked}");
+        assert!(runs_in(&dir).is_empty(), "nothing ran");
+    }
+
+    #[test]
+    fn every_invisible_format_character_is_hidden_and_visible_text_is_not() {
+        // Unicode's format characters (general category Cf), as of Unicode 15.1.
+        let cf: [(u32, u32); 21] = [
+            (0xAD, 0xAD),
+            (0x600, 0x605),
+            (0x61C, 0x61C),
+            (0x6DD, 0x6DD),
+            (0x70F, 0x70F),
+            (0x890, 0x891),
+            (0x8E2, 0x8E2),
+            (0x180E, 0x180E),
+            (0x200B, 0x200F),
+            (0x202A, 0x202E),
+            (0x2060, 0x2064),
+            (0x2066, 0x206F),
+            (0xFEFF, 0xFEFF),
+            (0xFFF9, 0xFFFB),
+            (0x110BD, 0x110BD),
+            (0x110CD, 0x110CD),
+            (0x13430, 0x1343F),
+            (0x1BCA0, 0x1BCA3),
+            (0x1D173, 0x1D17A),
+            (0xE0001, 0xE0001),
+            (0xE0020, 0xE007F),
+        ];
+        for (from, to) in cf {
+            for cp in from..=to {
+                assert!(hidden(char::from_u32(cp).expect("a char")), "U+{cp:04X}");
+            }
+        }
+        // Visible text in any script stays, the spacing just before the zero-width ones included.
+        for c in [
+            'a',
+            'Z',
+            ' ',
+            '-',
+            '\u{E9}',
+            '\u{DF}',
+            '\u{4E2D}',
+            '\u{436}',
+            '\u{2192}',
+            '\u{1F600}',
+            '\u{200A}',
+            '\u{2010}',
+        ] {
+            assert!(!hidden(c), "{c:?}");
+        }
     }
 
     #[test]
