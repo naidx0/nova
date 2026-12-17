@@ -167,16 +167,16 @@ test("a chip opens its file's own view: a written picture by its path, a publish
 });
 
 test("a CSV keeps quoted commas, quotes and line breaks; a TSV never reads a quote as one", () => {
-  const rows = parse.parseDelimited(text("cities.csv"), ",");
+  const rows = parse.parseDelimited(text("cities.csv"), ",").rows;
   assert.equal(rows.length, 6);
   assert.deepEqual(rows[0], ["city", "country", "population", "note"]);
   assert.equal(rows[3][3], 'has a "quoted" word');
   assert.equal(rows[4][3], "port, with a comma");
   assert.equal(rows[5][0], "Krak\u00f3w");
   assert.equal(rows[5][3], "line one\nline two");
-  assert.deepEqual(parse.parseDelimited("\ufeffa,b\r\n1,\r\n", ","), [["a", "b"], ["1", ""]]);
-  assert.deepEqual(parse.parseDelimited('a\t"b\n1\t"2"\n', "\t"), [["a", '"b'], ["1", '"2"']]);
-  const tsv = parse.parseDelimited(text("cities.tsv"), "\t");
+  assert.deepEqual(parse.parseDelimited("\ufeffa,b\r\n1,\r\n", ",").rows, [["a", "b"], ["1", ""]]);
+  assert.deepEqual(parse.parseDelimited('a\t"b\n1\t"2"\n', "\t").rows, [["a", '"b'], ["1", '"2"']]);
+  const tsv = parse.parseDelimited(text("cities.tsv"), "\t").rows;
   assert.equal(tsv.length, 6);
   assert.deepEqual(parse.numericColumns(rows), [false, false, true, false]);
   const widths = parse.columnWidths(rows);
@@ -187,9 +187,9 @@ test("a CSV keeps quoted commas, quotes and line breaks; a TSV never reads a quo
 });
 
 test("JSON Lines keep each line's number, and a line that does not parse says why", () => {
-  const lines = parse.parseJsonl(text("events.jsonl"));
+  const lines = parse.parseJsonl(text("events.jsonl")).lines;
   assert.deepEqual(lines.map((l) => (l.value as { kind: string }).kind), ["start", "step", "step", "done"]);
-  const mixed = parse.parseJsonl('{"a":1}\n\n{oops\n[1,2]\n');
+  const mixed = parse.parseJsonl('{"a":1}\n\n{oops\n[1,2]\n').lines;
   assert.deepEqual(mixed.map((l) => l.line), [1, 3, 4]);
   assert.ok(mixed[1].error && mixed[1].value === undefined);
   assert.equal(parse.summary([1, 2]), "[2 items]");
@@ -203,7 +203,7 @@ test("a folded JSON value shows its first keys and values in its line, so a log 
   assert.equal(parse.preview(["a", 2, {}]), '["a", 2, {}]');
   assert.equal(parse.preview({ note: "x".repeat(40) }), '{note: "' + "x".repeat(23) + '\u2026"}');
   assert.equal(parse.preview({ a: 1, b: 2, c: 3 }, 14), "{a: 1, b: 2, \u2026}");
-  const first = parse.parseJsonl(text("events.jsonl"))[0].value;
+  const first = parse.parseJsonl(text("events.jsonl")).lines[0].value;
   assert.equal(parse.preview(first), '{at: "2026-12-01T09:00:00Z", kind: "start", thread: 12}');
   // In a narrow pane a folded line ends in an ellipsis inside the pane, never cut at its edge.
   const css = source("src/file_preview.css");
@@ -358,4 +358,43 @@ test("films and sounds play only from the window's own blob: URLs; pictures stay
   assert.match(csp, /(?:^|; )media-src blob:(?:;|$)/);
   assert.match(csp, /(?:^|; )img-src 'self' data:(?:;|$)/);
   assert.doesNotMatch(csp, /frame-src|object-src|connect-src|https?:/);
+});
+
+test("a render without a mounted media element allocates no object URL", (t) => {
+  const create = t.mock.method(URL, "createObjectURL", () => "blob:test");
+  const FilePreview = view.default;
+  const markup = renderToStaticMarkup(<FilePreview path="clip.mp4" scope={{}} hidden={false} text="clip" />);
+  assert.match(markup, /<video/);
+  assert.equal(create.mock.callCount(), 0);
+});
+
+test("a wide table bounds parsed, sampled and rendered columns and reports truncation", () => {
+  const wide = ",".repeat(100_000) + "\n" + "x\n".repeat(500);
+  const start = performance.now();
+  const rows = parse.parseDelimited(wide, ",").rows;
+  assert.ok(rows[0].length <= 100, "parsed columns: " + rows[0].length);
+  assert.equal(rows.length, 501);
+  assert.ok(parse.columnWidths(rows).length <= 100);
+  assert.ok(parse.numericColumns(rows).length <= 100);
+  const markup = renderToStaticMarkup(<view.Table text={wide} sep="," />);
+  assert.equal((markup.match(/class="th"/g) ?? []).length, 100);
+  assert.match(markup, /truncated/i);
+  assert.ok(performance.now() - start < 2000);
+});
+
+test("dense TSV and tall single-column tables stop allocating rows and cells", () => {
+  const dense = parse.parseDelimited(("a\t".repeat(99) + "b\n").repeat(5000), "\t").rows;
+  assert.ok(dense.reduce((n, row) => n + row.length, 0) <= 250_000);
+  assert.ok(parse.parseDelimited("\n".repeat(200_000), ",").rows.length <= 100_001);
+});
+
+test("a large JSON Lines preview bounds parsing before rendering", (t) => {
+  const input = '{"ok":true}\n'.repeat(100_000);
+  const start = performance.now();
+  const decode = t.mock.method(JSON, "parse");
+  const FilePreview = view.default;
+  const markup = renderToStaticMarkup(<FilePreview path="events.jsonl" scope={{}} hidden={false} text={input} />);
+  assert.ok(decode.mock.callCount() <= 2000, "decoded lines: " + decode.mock.callCount());
+  assert.match(markup, /truncated/i);
+  assert.ok(performance.now() - start < 2000);
 });

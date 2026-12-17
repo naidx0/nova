@@ -173,8 +173,12 @@ export function Picture({ src, name }: { src: string; name: string }) {
 
 // A film or a sound from its bytes, with the system's own controls.
 function Media({ bytes, mime, kind }: { bytes: Uint8Array<ArrayBuffer>; mime: string; kind: "video" | "audio" }) {
-  const src = useMemo(() => URL.createObjectURL(new Blob([bytes], { type: mime })), [bytes, mime]);
-  useEffect(() => () => URL.revokeObjectURL(src), [src]);
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [bytes, mime]);
   return (
     <div className="mediaStage">
       {kind === "video" ? <video src={src} controls preload="metadata" /> : <audio src={src} controls preload="metadata" />}
@@ -201,12 +205,13 @@ const ROW = 28;
 // A CSV or TSV: the first row as a header that stays, each column as wide as its cells (up to 40 characters), numbers
 // right-aligned, and only the rows in view drawn, so a table of a hundred thousand rows scrolls as lightly as ten.
 export function Table({ text, sep }: { text: string; sep: "," | "\t" }) {
-  const rows = useMemo(() => parseDelimited(text, sep), [text, sep]);
+  const { rows, truncated } = useMemo(() => parseDelimited(text, sep), [text, sep]);
   const widths = useMemo(() => columnWidths(rows), [rows]);
   const numeric = useMemo(() => numericColumns(rows), [rows]);
   const scroller = useRef<HTMLDivElement>(null);
-  const [header, ...body] = rows;
-  const lines = useVirtualizer({ count: body.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 16 });
+  const header = rows[0];
+  const count = Math.max(0, rows.length - 1);
+  const lines = useVirtualizer({ count, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 16 });
   if (!header) return <p className="fileNote">Empty table</p>;
   // Every row is its own grid on the same columns, so the header and the rows in view line up.
   const columns = { "--cols": "5ch " + widths.map((w) => w + 2 + "ch").join(" ") } as React.CSSProperties;
@@ -229,14 +234,14 @@ export function Table({ text, sep }: { text: string; sep: "," | "\t" }) {
             {lines.getVirtualItems().map((v) => (
               <div key={v.key} className="tableRow" role="row" style={{ transform: "translateY(" + v.start + "px)" }}>
                 <span className="rowNo">{v.index + 1}</span>
-                {cells(body[v.index], false)}
+                {cells(rows[v.index + 1], false)}
               </div>
             ))}
           </div>
         </div>
       </div>
       <p className="tableFoot muted">
-        {body.length === 1 ? "1 row" : body.length.toLocaleString("en-US") + " rows"}, {widths.length === 1 ? "1 column" : widths.length + " columns"}
+        {truncated && "Preview truncated. Showing "}{count === 1 ? "1 row" : count.toLocaleString("en-US") + " rows"}, {widths.length === 1 ? "1 column" : widths.length + " columns"}
       </p>
     </div>
   );
@@ -284,23 +289,26 @@ function Json({ text }: { text: string }) {
 }
 // JSON Lines: each line folded to a row, only the rows in view drawn; a line that does not parse says why.
 function JsonLines({ text }: { text: string }) {
-  const lines = useMemo(() => parseJsonl(text), [text]);
+  const { lines, truncated } = useMemo(() => parseJsonl(text), [text]);
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useVirtualizer({ count: lines.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 12 });
   return (
-    <div className="jsonTree scroll" ref={scroller}>
-      <div className="jsonlBody" style={{ "--total": rows.getTotalSize() + "px" } as React.CSSProperties}>
-        {rows.getVirtualItems().map((v) => {
-          const l = lines[v.index];
-          return (
-            <div key={v.key} ref={rows.measureElement} data-index={v.index} className="jsonlRow" style={{ transform: "translateY(" + v.start + "px)" }}>
-              <span className="rowNo">{l.line}</span>
-              {l.error ? <span className="jsonError" title={l.text}>{l.error}</span> : <Node value={l.value} depth={1} />}
-            </div>
-          );
-        })}
+    <>
+      {truncated && <p className="tableFoot muted">Preview truncated. Showing {lines.length.toLocaleString("en-US")} records.</p>}
+      <div className="jsonTree scroll" ref={scroller}>
+        <div className="jsonlBody" style={{ "--total": rows.getTotalSize() + "px" } as React.CSSProperties}>
+          {rows.getVirtualItems().map((v) => {
+            const l = lines[v.index];
+            return (
+              <div key={v.key} ref={rows.measureElement} data-index={v.index} className="jsonlRow" style={{ transform: "translateY(" + v.start + "px)" }}>
+                <span className="rowNo">{l.line}</span>
+                {l.error ? <span className="jsonError" title={l.text}>{l.error}</span> : <Node value={l.value} depth={1} />}
+              </div>
+            );
+          })}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 

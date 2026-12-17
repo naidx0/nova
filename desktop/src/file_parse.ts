@@ -17,47 +17,66 @@ export function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+// The byte cap alone still admits millions of empty cells or rows.
+const TABLE_COLUMNS = 100;
+const TABLE_ROWS = 100_001; // including the header
+const TABLE_CELLS = 250_000;
+const CELL_LENGTH = 4096;
+
 // A CSV (RFC 4180: quoted cells, doubled quotes, line breaks inside quotes, CRLF) or TSV (no quoting: a tab and a line
-// break always end a cell). A byte order mark is dropped, and a last line break makes no empty row.
-export function parseDelimited(text: string, sep: "," | "\t"): string[][] {
+// break always end a cell). Keep scanning quotes in skipped columns so the next row still starts in the right place.
+export function parseDelimited(text: string, sep: "," | "\t") {
   const rows: string[][] = [];
-  const quotes = sep === ",";
   let row: string[] = [];
-  let cell = "";
+  let cells = 0;
+  let truncated = false;
   let quoted = false;
   let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  let start = i;
+  const finishCell = () => {
+    if (row.length === TABLE_COLUMNS) {
+      truncated = true;
+      return;
+    }
+    const escaped = sep === "," && text[start] === '"';
+    const from = start + Number(escaped);
+    const end = i - Number(escaped && !quoted && text[i - 1] === '"');
+    const value = text.slice(from, Math.min(end, from + CELL_LENGTH));
+    if (end - from > CELL_LENGTH) truncated = true;
+    row.push(escaped ? value.replaceAll('""', '"') : value);
+    cells++;
+  };
   for (; i < text.length; i++) {
     const c = text[i];
-    if (quoted) {
-      if (c !== '"') cell += c;
-      else if (text[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else quoted = false;
-    } else if (c === '"' && quotes && cell === "") quoted = true;
-    else if (c === sep) {
-      row.push(cell);
-      cell = "";
-    } else if (c === "\n" || c === "\r") {
-      if (c === "\r" && text[i + 1] === "\n") i++;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = "";
-    } else cell += c;
+    if (c === '"' && sep === "," && (quoted || i === start)) {
+      if (quoted && text[i + 1] === '"') i++;
+      else quoted = !quoted;
+    } else if (!quoted && (c === sep || c === "\n" || c === "\r")) {
+      finishCell();
+      if (c !== sep) {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        rows.push(row);
+        row = [];
+      }
+      start = i + 1;
+      if (rows.length === TABLE_ROWS || cells === TABLE_CELLS) {
+        if (row.length) rows.push(row);
+        return { rows, truncated: truncated || start < text.length || c === sep };
+      }
+    }
   }
-  if (cell !== "" || row.length) {
-    row.push(cell);
+  if (i > start || row.length) {
+    finishCell();
     rows.push(row);
   }
-  return rows;
+  return { rows, truncated };
 }
 
 // Each column's width in characters, from the header and the first `sample` rows: the longest first line of a cell,
 // between 3 and 40.
 export function columnWidths(rows: string[][], sample = 500): number[] {
   const seen = rows.slice(0, sample + 1);
-  const count = seen.reduce((n, r) => Math.max(n, r.length), 0);
+  const count = Math.min(TABLE_COLUMNS, rows.reduce((n, r) => Math.max(n, r.length), 0));
   return Array.from({ length: count }, (_, c) =>
     Math.min(40, Math.max(3, ...seen.map((r) => (r[c] ?? "").split(/\r?\n/, 1)[0].length))),
   );
@@ -66,7 +85,7 @@ export function columnWidths(rows: string[][], sample = 500): number[] {
 // Columns whose every sampled cell below the header is a number (or empty): they read right-aligned.
 export function numericColumns(rows: string[][], sample = 500): boolean[] {
   const body = rows.slice(1, sample + 1);
-  const count = rows.slice(0, sample + 1).reduce((n, r) => Math.max(n, r.length), 0);
+  const count = Math.min(TABLE_COLUMNS, body.reduce((n, r) => Math.max(n, r.length), rows[0]?.length ?? 0));
   const number = /^[-+]?(?:\d[\d,_]*)?(?:\.\d+)?(?:e[-+]?\d+)?%?$/i;
   return Array.from({ length: count }, (_, c) => {
     const cells = body.map((r) => (r[c] ?? "").trim()).filter(Boolean);
@@ -74,19 +93,26 @@ export function numericColumns(rows: string[][], sample = 500): boolean[] {
   });
 }
 
-// JSON Lines: one value a line, blank lines skipped, a line that does not parse kept with why.
+// Bound both record count and total input to JSON.parse. Never split the unbounded tail into strings.
 export type JsonLine = { line: number; text: string; value?: unknown; error?: string };
-export function parseJsonl(text: string): JsonLine[] {
-  const out: JsonLine[] = [];
-  text.split(/\r?\n/).forEach((raw, i) => {
-    if (!raw.trim()) return;
+export function parseJsonl(text: string) {
+  const lines: JsonLine[] = [];
+  let start = 0;
+  for (let line = 1; start < text.length; line++) {
+    const newline = text.indexOf("\n", start);
+    const end = newline < 0 ? text.length : newline;
+    if (end > 512 * 1024) return { lines, truncated: true };
+    const raw = text.slice(start, end).replace(/\r$/, "");
+    start = end + 1;
+    if (!raw.trim()) continue;
+    if (lines.length === 2000) return { lines, truncated: true };
     try {
-      out.push({ line: i + 1, text: raw, value: JSON.parse(raw) });
+      lines.push({ line, text: raw, value: JSON.parse(raw) });
     } catch (e) {
-      out.push({ line: i + 1, text: raw, error: e instanceof Error ? e.message : String(e) });
+      lines.push({ line, text: raw, error: e instanceof Error ? e.message : String(e) });
     }
-  });
-  return out;
+  }
+  return { lines, truncated: false };
 }
 
 // A JSON value's one-line summary, as a collapsed tree row shows it.

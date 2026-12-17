@@ -48,7 +48,10 @@ server prints it; **Stop** ends it and everything it started. Switch the page be
 GIF, WebP, AVIF, BMP, ICO) fitted or at **100%** over a checkerboard, SVG drawings, PDFs with their pages, zoom and
 search, films and sounds (MP4, WebM, MOV, MP3, WAV, Ogg, M4A) with their own controls, CSV and TSV tables, JSON as a
 tree and JSON Lines a record a row, Markdown, and Jupyter notebooks with their outputs. **Preview** and **Source**
-switch a drawing, table, JSON, Markdown or notebook to its text. Previews open files up to 8 MB; a larger one, or one
+switch a drawing, table, JSON, Markdown or notebook to its text. In Files, Preview shows your unsaved edits. Switch
+back to Source to keep editing or save. Tables show up to 100 columns, 100,000 data rows, 250,000 cells and 4,096
+characters per cell. JSON Lines shows up to 2,000 records within the first 524,288 characters. A notice tells you
+when the preview is truncated. Previews open files up to 8 MB. A larger file, or one
 with no preview, says its size and offers **Open with system app** and **Show in folder**. Nothing a file holds runs:
 a drawing is shown as a picture, a notebook's HTML in a frame that runs no script, and a PDF in a locked view. A
 thread another computer runs shows its files from that computer.
