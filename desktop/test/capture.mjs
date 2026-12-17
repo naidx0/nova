@@ -961,15 +961,27 @@ try {
   await page.getByTestId("center").getByText(/I also checked the empty state/).waitFor();
   await page.locator(".working").waitFor({ state: "detached" });
   await snap("pilots");
+  await page.locator(".modelEffort").click();
+  await page.locator(".picker .effortTrack").waitFor();
+  await page.locator(".pickModel").click();
+  const codex = providers.find(p => p.id === "codex");
+  await page.locator(".pickProvider").filter({ hasText: codex.name }).locator(".modelRow button").first().click();
+  await page.waitForFunction(async () =>
+    (await window.nova.call("home")).pilots.find(p => p.name === "Pico").agent === "codex");
+  await page.keyboard.press("Escape");
   await page.locator(".composer .model").click();
+  await page.locator(".picker .effortTrack").waitFor();
+  await page.locator(".pickModel").click();
   const alternate = claude.models.find((m) => m.id !== model);
-  await page.locator(".pilotModels").getByRole("button", {
+  await page.locator(".pickProvider").filter({ hasText: claude.name }).getByRole("button", {
     name: alternate.label || alternate.name, exact: true,
   }).click();
   await page.waitForFunction(async (id) =>
     (await window.nova.call("home")).pilots.find((p) => p.name === "Pico").model === id,
     alternate.id,
   );
+  assert.equal((await call("home")).pilots.find(p => p.name === "Pico").agent, "claude");
+  await page.keyboard.press("Escape");
   assert.equal(
     await page.locator(".transcript .changed").count(),
     0,

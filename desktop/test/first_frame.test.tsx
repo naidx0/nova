@@ -45,6 +45,7 @@ before(async () => {
       if (op === "dm") return { thread_id: "9" };
       if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
       if (op === "cli_updates") return [];
+      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }] };
       if (op === "models" && global.catalog) return global.catalog;
       if (op === "models") return { providers: [{ id: "claude", name: "Test", models: [
         { id: "one", name: "One", efforts: [] },
@@ -217,7 +218,7 @@ async function hideDefault(t: TestContext) {
   return { page, model, settings };
 }
 
-test("a hidden provider cannot open Model and effort from an existing Pilot's Details", async t => {
+test("Pilot Details, DM and editor offer only visible alternatives to a hidden provider", async t => {
   const { page, settings } = await hideDefault(t);
   await page.getByTitle("Workspace", { exact: true }).click();
   await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
@@ -227,13 +228,33 @@ test("a hidden provider cannot open Model and effort from an existing Pilot's De
   await details.click();
   await page.locator(".profile").waitFor();
   const effort = page.getByRole("button", { name: "Model and effort" });
-  assert.equal(await effort.count(), 0);
+  const picker = page.locator(".menu.picker");
+  async function checkAlternatives() {
+    await picker.waitFor();
+    assert.deepEqual(await picker.locator(".pickProvider h4").allTextContents(), ["Claude"]);
+    assert.deepEqual(await picker.locator(".modelRow button").allTextContents(), ["One"]);
+    assert.equal(await picker.locator(".effortTrack").count(), 0);
+    await page.keyboard.press("Escape");
+    await picker.waitFor({ state: "hidden" });
+  }
+  await effort.click();
+  await checkAlternatives();
+  await page.locator(".composeBar .model").click();
+  await checkAlternatives();
+  await page.locator(".profile").getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator(".pilotSheet .modelEffort").click();
+  await checkAlternatives();
+  await page.keyboard.press("Escape");
+  await page.locator(".pilotSheet").waitFor({ state: "hidden" });
   await settings();
   await page.getByText("Add provider", { exact: true }).click();
   await page.getByRole("button", { name: "Restore Codex" }).click();
   await page.getByTitle("Close settings").click();
   await effort.click();
-  await page.locator(".modelEffortMenu").waitFor();
+  await picker.locator(".effortTrack").waitFor();
+  await picker.locator(".pickModel").click();
+  assert.deepEqual(await picker.locator(".pickProvider h4").allTextContents(), ["Claude", "Codex"]);
+  assert.equal(await picker.locator("[data-current]").innerText(), "Two");
 });
 
 test("new chats skip a hidden default and guide restoration when every provider is hidden", async t => {

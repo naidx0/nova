@@ -22,6 +22,7 @@ const bridge = {
 Object.assign(g, bridge);
 
 const pages = await import("../src/pages");
+const roster = await import("../src/roster");
 const api = await import("../src/api");
 const logos = await import("../src/connectors_logos");
 
@@ -237,7 +238,7 @@ test("Remove from list survives a reload in Settings and both model pickers, the
   const check = (ids: string[]) => {
     assert.deepEqual(grid(host.innerHTML), ids);
     assert.deepEqual(api.visibleProviders(withEfforts, load(), "kiro").map(p => p.id), ids);
-    assert.deepEqual(pages.pilotProviders(withEfforts, machines, load()).map(p => p.id), ids);
+    assert.deepEqual(roster.pilotProviders(withEfforts, machines, load()).map(p => p.id), ids);
   };
   const click = async (label: string) => {
     const button = [...host.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === label || b.textContent === label);
