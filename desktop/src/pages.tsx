@@ -5661,7 +5661,7 @@ export function connectAddress(typed: string): ConnectLink {
   const host = bare && labels.length === 1 ? `nova-connect.${name}.workers.dev`
     : bare && labels.length === 3 && name.endsWith(".workers.dev") ? "nova-connect." + name
     : url.host;
-  const hasInvite = url.pathname === "/add" || (deep && text.includes("#"));
+  const hasInvite = url.pathname === "/add" || (deep && /#/.test(text));
   if (!hasInvite) return { host };
   const invite = url.hash.slice(1);
   if (!INVITE.test(invite)) throw Error("This link is incomplete. Copy it again from Add a device.");

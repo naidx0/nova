@@ -341,6 +341,8 @@ test("only bare subdomains expand to a Worker, never a host from a link or addre
   assert.deepEqual(read("http://intranet/"), { host: "intranet" });
   assert.deepEqual(read("office/"), { host: "office" });
   assert.deepEqual(read("office:443"), { host: "office" });
+  assert.deepEqual(read("sequence://connect/office"), { host: "office" });
+  assert.throws(() => read("sequence://connect/office#"), /link is incomplete.*copy.*again/i);
   assert.deepEqual(read(`sequence://connect/office#${INVITE}`), { host: "office", fragment: INVITE });
   assert.deepEqual(read("https://myteam.workers.dev/"), { host: "myteam.workers.dev" });
 });
