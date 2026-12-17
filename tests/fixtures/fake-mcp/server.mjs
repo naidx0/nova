@@ -14,7 +14,7 @@
 //   --ask-first  tools/list first asks the client that question (outside any tool call), then lists a tool named
 //                elicited_<the action it was answered with>
 import { spawn } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const argv = process.argv.slice(2);
@@ -105,7 +105,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       requestedSchema: { type: "object", properties, required: ["project"] } };
     if (argv.includes("--oversized")) params.message = "x".repeat(16 << 20);
     if (argv.includes("--surrogate")) params.message += "\ud800";
-    send({ jsonrpc: "2.0", id, method: "elicitation/create", params });
+    const signal = opt("--capture", "");
+    const ask = () => send({ jsonrpc: "2.0", id, method: "elicitation/create", params });
+    if (signal) {
+      // The capture controls both transitions while the same run stays open.
+      const retry = existsSync(signal);
+      if (!retry) ask();
+      const wait = setInterval(() => {
+        if (!existsSync(retry ? signal + ".retry" : signal)) return;
+        clearInterval(wait);
+        if (retry) return ask();
+        asking.delete(id);
+        send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "Project no longer needed" }] } });
+      }, 50);
+    } else ask();
     if (overlapping !== undefined) {
       send({ jsonrpc: "2.0", id: overlapping, result: { content: [] } });
       overlapping = undefined;

@@ -863,12 +863,14 @@ pub async fn serve_listener(
             let out = match crate::json_from_str::<Value>(&line) {
                 // A cancelled tool closes its connection. Release the run lease and
                 // subscription on EOF or listener shutdown even if nobody answers.
-                Ok(v) if v["op"] == "wait_card" => tokio::select! {
-                    biased;
-                    _ = shutdown.changed() => return,
-                    _ = tokio::io::AsyncReadExt::read_u8(&mut reader) => return,
-                    out = dispatch(h.as_ref(), v) => out,
-                },
+                Ok(v) if v["op"] == "wait_card" || v["op"] == "connector_elicit" => {
+                    tokio::select! {
+                        biased;
+                        _ = shutdown.changed() => return,
+                        _ = tokio::io::AsyncReadExt::read_u8(&mut reader) => return,
+                        out = dispatch(h.as_ref(), v) => out,
+                    }
+                }
                 Ok(v) => dispatch(h.as_ref(), v).await,
                 Err(e) => json!({"error": HarnessError::Failed(e.to_string())}),
             };

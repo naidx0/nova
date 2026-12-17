@@ -207,11 +207,7 @@ impl Answer {
 
 impl Drop for AskCleanup<'_> {
     fn drop(&mut self) {
-        self.hub
-            .questions
-            .lock()
-            .unwrap()
-            .remove(&self.id[2..].parse::<u64>().unwrap());
+        self.hub.withdraw(&self.id);
     }
 }
 
@@ -1614,6 +1610,42 @@ impl ApprovalHub {
                 .await;
         }
         answer
+    }
+
+    /// Dropping a form future (including socket EOF) must retire the id before waking the desktop.
+    /// An answer or expiry that already claimed it owns the resolution instead.
+    fn withdraw(&self, id: &str) {
+        let removed = self
+            .questions
+            .lock()
+            .unwrap()
+            .remove(&id[2..].parse::<u64>().unwrap());
+        let Some(q) = removed else { return };
+        if q.request.tool != "elicitation" || !matches!(q.phase, QuestionPhase::Waiting(_)) {
+            return;
+        }
+        if q.deadline.is_some() {
+            self.held_event(HeldEvent::Resolved {
+                id: id.into(),
+                decision: Decision::Deny,
+                timed_out: false,
+            });
+        }
+        let run = &q.request.run_id;
+        for sink in self.sink(run).into_iter().chain(self.ancestor_sinks(run)) {
+            let event = AgentEvent::ApprovalResolved {
+                id: id.into(),
+                decision: Decision::Deny,
+            };
+            if let Err(mpsc::error::TrySendError::Full(event)) = sink.try_send(event) {
+                // Drop cannot await a busy chat.
+                if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                    rt.spawn(async move {
+                        let _ = sink.send(event).await;
+                    });
+                }
+            }
+        }
     }
 
     /// Resolve the expiry boundary under the same lock as `respond`: an answer claimed before
@@ -3394,6 +3426,29 @@ mod tests {
         assert_eq!(req.label, "Agent: Tracker: Choose");
         assert!(hub.respond(&req.id, Decision::Deny));
         assert_eq!(task.await.unwrap(), Decision::Deny);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_form_withdraws_even_when_chat_delivery_is_blocked() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+        hub.set_run_held("r", 60_000);
+        let log = held_log(&hub);
+        let (tx, mut rx) = mpsc::channel(1);
+        hub.attach("r", tx);
+        let h = hub.clone();
+        let task = tokio::spawn(async move { h.request("r", "elicitation", json!({})).await });
+        let id = asks.recv().await.unwrap().id;
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(hub.pending_ids().is_empty());
+        assert!(matches!(rx.recv().await, Some(AgentEvent::Approval { .. })));
+        assert!(
+            matches!(tokio::time::timeout(std::time::Duration::from_secs(2),rx.recv()).await,
+            Ok(Some(AgentEvent::ApprovalResolved{id:gone,decision:Decision::Deny})) if gone == id)
+        );
+        assert!(
+            matches!(log.lock().unwrap().last(),Some(HeldEvent::Resolved{id:gone,decision:Decision::Deny,..}) if *gone == id)
+        );
     }
 
     fn held_log(hub: &ApprovalHub) -> Arc<Mutex<Vec<HeldEvent>>> {

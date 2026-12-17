@@ -699,9 +699,24 @@ async fn a_servers_question_is_one_card_and_its_answer_goes_back() {
     }
     let form = json!({"message": "Which project?", "requestedSchema": {"type": "object",
         "properties": {"project": {"type": "string", "title": "Project"}}, "required": ["project"]}});
+    // Dropping the wrapper socket while the card is visible withdraws it from the registry and the chat.
+    let abandoned = ask(form.clone());
+    let (old, _, _) = card(&mut rx).await;
+    assert_eq!(live.hub.pending_ids(), [old.clone()]);
+    abandoned.abort();
+    assert!(abandoned.await.unwrap_err().is_cancelled());
+    let resolved = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
+    assert!(
+        matches!(resolved, Ok(Some(AgentEvent::ApprovalResolved { ref id, decision: Decision::Deny })) if *id == old),
+        "{resolved:?}"
+    );
+    assert!(live.hub.pending_ids().is_empty());
     // Answered: the server gets the person's words as its field.
     let asked = ask(form.clone());
     let (id, tool, input) = card(&mut rx).await;
+    assert_ne!(old, id);
+    assert_eq!(live.hub.pending_ids(), [id.clone()]);
+    assert!(!live.hub.answer_vendor(thread, &old, &json!({"q0":"stale"})));
     assert_eq!(tool, "elicitation");
     assert_eq!(input["message"], "Tracker: Which project?", "{input}");
     assert_eq!(input["questions"][0]["question"], "Project", "{input}");

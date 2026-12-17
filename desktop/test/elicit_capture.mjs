@@ -10,7 +10,7 @@ import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,7 @@ import executablePath from "electron";
 import { makeWorld } from "../../.claude/skills/verify-nova/verify-nova.mjs";
 // product-copy: end
 
-const world = mkdtempSync(join(tmpdir(), "elicit-")),
+const world = realpathSync(mkdtempSync(join(tmpdir(), "elicit-"))),
   evidence = resolve("../target/proof/desktop/elicit");
 mkdirSync(join(evidence, "shots"), { recursive: true });
 const env = makeWorld({ world, evidence }, { env: [] }, fileURLToPath(import.meta.url));
@@ -67,18 +67,32 @@ try {
   const model = providers.find((p) => p.id === "claude").models[0].id;
   await call("project", { path: project, name: "Studio" });
   // The person's server, on for Claude, its tools allowed to write (the fake's `ask` has no read-only hint).
-  const row = await call("mcp", { name: "Tracker", kind: "stdio", command: "node", args: [fake] });
+  const signal = join(world, "finish");
+  const row = await call("mcp", { name: "Tracker", kind: "stdio", command: "node", args: [fake, "--capture", signal] });
   await call("switch", { id: row.id, provider: "claude", enabled: true });
   await call("connector_set_scope", { id: row.id, scope: "write", on: true });
   await call("send", {
     project, machine: "local", worktree: false, provider: "claude", model, effort: "medium",
-    text: "File the bug in the tracker\nMCPS " + row.server + " ask {}",
+    text: "File the bug in the tracker\nMCPS " + row.server + " ask {}\nMCPS " + row.server + " ask {}",
   });
   await page.locator(".threadRow .threadLink").first().click();
   const card = page.locator(".approval");
   await card.getByText("Tracker: Which project?").waitFor({ timeout: 30000 });
   assert.equal(await card.locator("legend").innerText(), "Project");
+  const pending = async () => (await call("home", {})).pending.map((q) => q.item.id);
+  const [old] = await pending();
+  assert.ok(old);
   await both("elicit-card");
+  writeFileSync(signal, "");
+  await card.waitFor({ state: "detached" });
+  await page.getByText("Project no longer needed", { exact: false }).first().waitFor();
+  assert.deepEqual(await pending(), []);
+  await both("elicit-withdrawn");
+  writeFileSync(signal + ".retry", "");
+  await card.getByText("Tracker: Which project?").waitFor();
+  const next = await pending();
+  assert.equal(next.length, 1);
+  assert.notEqual(next[0], old);
   await card.getByRole("textbox").fill("Atlas");
   await both("elicit-filled");
   await card.getByRole("button", { name: "Send answers" }).click();
