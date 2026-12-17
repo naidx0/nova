@@ -619,7 +619,7 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
 | Pi | none | | |
 
 ```jsonc
-// V2PermissionModes: v2_permission_modes(thread_id: string | null, model: string) -> V2PermissionModes | null
+// V2PermissionModes: v2_permission_modes(thread_id: string | null, model: string, provider: string | null) -> V2PermissionModes | null
 { "provider": "claude",
   "modes": [{ "id": "plan", "label": "Plan", "detail": "Reads and plans, changes nothing",
               "kind": "ask" | "edits" | "plan" | "auto" | "read_only" | "full" | "other" }],
@@ -627,9 +627,12 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
   "selected": "plan" }                 // the thread's pick when it is this agent's, else `default`
 ```
 
-- `v2_permission_modes(thread_id, model)`: the agent is the one `model` names (a provider id or one of its models), else
-  the thread's own; `null` when it offers none. Read off the UI thread. An unknown thread is `thread {id} not found`.
-- `v2_set_permission_mode(thread_id, model, mode) -> ()`: keeps `mode` for the thread with its agent
+- `v2_permission_modes(thread_id, model, provider)`: the agent is `provider` when it names one, else the one `model`
+  names (a provider id or one of its models), else the thread's own; `null` when it offers none. A model id can name
+  another agent's model (Grok's and Cursor's `auto`), so the composer passes its provider, as `V2PromptRequest` does
+  (the desktop bridge's `access` and `mode` take an optional `provider`; a blank one is none). Read off the UI thread.
+  An unknown thread is `thread {id} not found`.
+- `v2_set_permission_mode(thread_id, model, mode, provider) -> ()`: keeps `mode` for the thread with that agent
   (`Store::set_thread_permission_mode`, the `thread.permission_mode.<id>` key); its next run starts in it. A mode the
   agent does not offer is `<agent> has no permission mode called <mode>.` and changes nothing.
 - `Api::start_pilot_task(pilot, folder, draft, picks, accepted) -> thread_id` starts a local coding turn from a Pilot DM.

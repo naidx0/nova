@@ -5278,6 +5278,7 @@ export function Settings({
   close,
   thread,
   model,
+  provider,
   providers,
   accounts,
   defaults,
@@ -5291,6 +5292,7 @@ export function Settings({
   close: () => void;
   thread?: string;
   model: string;
+  provider?: string;
   providers: Provider[];
   accounts: Data[];
   defaults?: Defaults;
@@ -5305,9 +5307,10 @@ export function Settings({
   const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
     thread,
     model,
+    provider,
   });
   const [selected, choose] = useState("");
-  const current = modes.data?.modes.find((m) => m.id === selected) || currentMode(modes.data, prefs.modes, thread);
+  const current = modes.data?.modes.find((m) => m.id === selected) || currentMode(modes.data, prefs.modes, thread, provider);
   const [pair, show] = useState<Data>();
   const [saving, busy] = useState(false);
   const motion = !!prefs.lowPower;
@@ -5469,7 +5472,7 @@ export function Settings({
                       busy(true);
                       try {
                         if (modes.data) save({ modes: { ...prefs.modes, [modes.data.provider]: mode } });
-                        if (thread) await call("mode", { thread, model, mode });
+                        if (thread) await call("mode", { thread, model, provider, mode });
                         choose(mode);
                       } finally {
                         busy(false);

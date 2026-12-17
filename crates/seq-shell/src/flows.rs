@@ -511,18 +511,6 @@ impl ReadCache {
             .unwrap()
             .retain(|k, _| !prefixes.iter().any(|p| k.starts_with(p)));
     }
-    /// Forward `seqd watch` lines (see [`forward`]), dropping the reads each event makes stale before it is emitted, so
-    /// a page that reloads on the event reads fresh data.
-    pub fn forward_watch<R: BufRead>(
-        &self,
-        r: R,
-        emit: &mut impl FnMut(&'static str, Value),
-    ) -> Option<Value> {
-        forward(r, &mut |e, p| {
-            self.forget(invalidated_by(e));
-            emit(e, p)
-        })
-    }
 }
 
 /// `accounts_add_endpoint`: the person's own proxy (opt-in). The key, if any, goes to seqd on stdin only: never in the
@@ -546,11 +534,6 @@ pub static READS: std::sync::LazyLock<ReadCache> = std::sync::LazyLock::new(Read
 /// Unit tests that use [`READS`] take this, one at a time (here and in the app crate): a write drops every `clis_` and
 /// `accounts_` key.
 pub static READS_SERIAL: sequence_core::sync::Mutex<()> = sequence_core::sync::Mutex::new(());
-
-/// `seqd <args>` for a flows command, through [`READS`].
-pub fn cached_json(seqd: &str, cmd: &str, args: &[String], fresh: bool) -> Result<Value, String> {
-    READS.read_json(seqd, cmd, args, fresh)
-}
 
 /// Runs a streaming `seqd` command (`clis update`, `watch`), forwarding lines live.
 pub fn run_stream(

@@ -93,16 +93,6 @@ pub use seq_providers::{
     run_access, AccessLevel, ACCEPT_EDITS, AUTO, FULL_ACCESS, PLAN, READ_ONLY,
 };
 
-/// A mode's name as the API spells it.
-pub fn mode_name(m: Mode) -> &'static str {
-    match m {
-        Mode::Skip => "skip",
-        Mode::Auto => "auto",
-        Mode::Edits => "edits",
-        Mode::Ask => "ask",
-    }
-}
-
 /// Every level any agent has ([`seq_providers::access_levels`]).
 const LEVELS: [AccessLevel; 5] = [FULL_ACCESS, AUTO, ACCEPT_EDITS, PLAN, READ_ONLY];
 

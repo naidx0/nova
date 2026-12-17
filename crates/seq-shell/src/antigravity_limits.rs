@@ -65,12 +65,6 @@ pub struct AgyDirs {
 }
 
 impl AgyDirs {
-    pub fn of_home(home: &Path) -> AgyDirs {
-        AgyDirs {
-            gemini: home.join(".gemini"),
-        }
-    }
-
     /// The sign-in method the CLI was set to (`security.auth.selectedType`): `oauth-personal`, `oauth-business`,
     /// or an API key or Vertex method.
     pub fn auth_method(&self) -> Option<String> {

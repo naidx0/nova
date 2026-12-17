@@ -314,15 +314,6 @@ pub struct AutomationRun {
     pub ended_at: Option<i64>,
 }
 
-/// A due item copied from the control plane, including its update timestamp so a schedule edited during dispatch cannot
-/// be claimed using stale policy.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DueAutomation {
-    pub project: String,
-    pub item: ControlItem,
-    pub occurrence: Occurrence,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClaimOutcome {
     Started(AutomationRun),
