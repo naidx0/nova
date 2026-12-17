@@ -24,17 +24,23 @@ const metadata = ["changes", "session.changes", "turnChanges", "read", "session.
 const threadState = ["home", "detail", "activity"];
 
 // Status and messages are read separately. An idle thread can still have the preceding reply,
-// even one with identical text. Only compare agent text after the most recent prompt.
+// even one with identical text. Only combine coding deltas after the most recent prompt.
 function persisted(stream: Stream, messages: Data[] = []) {
   const parts: string[] = [];
+  let reportsOnly = false;
   for (let i = messages.length - 1; i >= 0; --i) {
     const row = messages[i];
-    if (row.role === "user") break;
+    if (row.role === "user") {
+      if (stream.finished || stream.author == null) break;
+      // A peer can post after a Pilot's report. Look past them only for the exact report.
+      reportsOnly = true;
+    }
     if (row.kind && row.kind !== "text") continue;
     // Rooms store a whole report before emitting its text. The terminal read can already
     // contain it. Coding deltas must still wait for their own terminal event.
     if (!stream.finished && row.role === "assistant" && (!row.author || row.author === stream.author)
       && row.body === stream.text) return true;
+    if (reportsOnly) continue;
     if (stream.after != null && row.id <= stream.after) break;
     parts.push(storedText(row));
   }

@@ -434,6 +434,42 @@ test("a room report after done retires on its idle snapshot, even before the nex
   }
 });
 
+test("a peer posting after a background room report cannot leave Stop stuck on reopen", async () => {
+  for (const author of ["Writer", "Reviewer"]) {
+    const { store, answers, detail } = delayed();
+    const send = (event: Data) => store.dispatch("thread://event", { thread_id: 2, author: "Writer", event });
+    send({ type: "done" });
+    send({ type: "text", delta: "ready" });
+    store.flush();
+    store.dispatch("thread://messages", { thread_id: 2 });
+    assert.equal(answers.length, 0);
+    const live = store.live("2");
+    live.subscribe(listen);
+    detail("2").subscribe(listen);
+    assert.equal(live.getSnapshot()?.text, "ready");
+    const report = { id: 2, role: "assistant", kind: "text", author, body: "ready" };
+    const peer = { id: 3, role: "user", kind: "text", author: "Peer", body: "thanks" };
+    answers[0].resolve({ detail: { thread_id: "2", turn_started_at_ms: null }, messages: [report, peer] });
+    await tick();
+    if (author === "Writer") assert.equal(live.getSnapshot(), undefined);
+    else assert.equal(live.getSnapshot()?.text, "ready", "another Pilot's identical reply is not this report");
+  }
+});
+
+test("a coding reply cannot match the previous turn across a newer prompt on first read", async () => {
+  const { store, answers, detail } = delayed();
+  const live = store.live("1");
+  live.subscribe(listen);
+  store.dispatch("thread://event", { thread_id: 1, event: { type: "text", delta: "ready" } });
+  store.finish("1");
+  detail("1").subscribe(listen);
+  const previous = { id: 2, role: "agent", kind: "text", body: "ready" };
+  const prompt = { id: 3, role: "user", kind: "text", body: "again" };
+  answers[0].resolve({ detail: { thread_id: "1", turn_started_at_ms: null }, messages: [previous, prompt] });
+  await tick();
+  assert.equal(live.getSnapshot()?.text, "ready");
+});
+
 test("a later room report may follow the saved reply, but an active turn must keep streaming", async () => {
   const { store, answers, detail } = delayed();
   const live = store.live("1");
