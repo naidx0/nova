@@ -71,7 +71,8 @@ pub struct Routine {
     /// What the Routines list calls it; absent reads as the start of the prompt ([`routine_title`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// What a run may do with nobody watching ([`Access`]); absent is the Pilot's own access, as before.
+    /// What a run may do with nobody watching ([`Access`]); absent reads as [`Access::Read`] ([`only_looks`]). A routine
+    /// stored before this field ran with its Pilot's own access, and schema 58 wrote that down as [`Access::Work`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<Access>,
     /// What a slot missed while this computer slept or the app was closed owes ([`Missed`]); absent is one run on wake.
@@ -97,6 +98,11 @@ impl<'de> Deserialize<'de> for Access {
             _ => Access::Read,
         })
     }
+}
+
+/// Whether a run of `r` only looks: everything but an explicit [`Access::Work`] (fail closed).
+pub fn only_looks(r: &Routine) -> bool {
+    r.access != Some(Access::Work)
 }
 
 /// What a slot owes when it passed while this computer slept or the app was closed ([`owed_late`]).
@@ -564,7 +570,7 @@ pub fn check_routine_at(
         on,
         prompt,
         name,
-        access: r.access,
+        access: Some(r.access.unwrap_or(Access::Read)),
         missed: r.missed,
         enabled: r.enabled,
         project: r

@@ -1133,7 +1133,9 @@ const HISTORY_COLS: &str =
 ///    with every row kept (`rooms::stage_tabs_v56`).
 /// 57: `thread_unsettle` becomes `thread_unsettle_after`: only a message from the person written after the settle
 ///    reopens a thread, so one the device sync brings in from before it leaves the thread settled.
-pub(crate) const SCHEMA_VERSION: i64 = 57;
+/// 58: a routine stored before `access` existed ran with its Pilot's own access, and now says so (`access: "work"`): a
+///    routine with no access only looks.
+pub(crate) const SCHEMA_VERSION: i64 = 58;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -2309,6 +2311,14 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         // Version 56: `room_stage_tabs` names the artifact a tab shows and checks its kind.
         if v < 56 {
             crate::rooms::stage_tabs_v56(conn)?;
+        }
+        // Version 58: a routine with no access now only looks; one stored before the field keeps the access it ran with.
+        if v < 58 {
+            conn.execute_batch(
+                "UPDATE teammates SET profile=json_set(profile,'$.routine.access','work')
+                 WHERE CASE WHEN json_valid(profile) THEN json_type(profile,'$.routine')='object'
+                   AND json_type(profile,'$.routine.access') IS NULL ELSE 0 END",
+            )?;
         }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
