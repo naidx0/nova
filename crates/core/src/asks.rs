@@ -598,7 +598,7 @@ pub fn elicited(params: &Value) -> Option<Vec<Asked>> {
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
-            fields.sort_by_key(|f| {
+            crate::sort::by_key(&mut fields, |f| {
                 required
                     .iter()
                     .position(|r| *r == f.key)
