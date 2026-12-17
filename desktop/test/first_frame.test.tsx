@@ -37,8 +37,10 @@ before(async () => {
     app.setPath("userData", join(__dirname, theme));
     const engine = new Promise(resolve => global.startEngine = resolve);
     const sends = global.sends = [];
+    const answered = global.answered = [];
     ipcMain.handle("rpc", async (_, op, args) => {
       const threads = await engine;
+      answered.push(op);
       if (op === "home") return { projects: [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
@@ -217,12 +219,22 @@ async function hideDefault(t: TestContext) {
   await settings();
   await page.getByRole("button", { name: "Hide Codex from list" }).click();
   await page.getByTitle("Close settings").click();
-  return { page, model, settings };
+  return { app, page, model, settings };
 }
 
 test("Pilot Details, DM and editor offer only visible alternatives to a hidden provider", async t => {
-  const { page, settings } = await hideDefault(t);
+  const { app, page, settings } = await hideDefault(t);
   await page.getByTitle("Workspace", { exact: true }).click();
+  // The Workspace page's Starter Team asks for its packs. Let that answer land before moving on, as it does on a slower
+  // computer: an answer that was no list crashed the page there.
+  await app.evaluate(() => new Promise<void>((done) => {
+    const timer = setInterval(() => {
+      if (!(globalThis as any).answered.includes("team_packs")) return;
+      clearInterval(timer);
+      done();
+    }, 10);
+  }));
+  await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(done), 100)));
   await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
   await page.locator(".profile").waitFor();
   const details = page.getByRole("button", { name: "Details", exact: true });
