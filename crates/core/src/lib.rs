@@ -83,6 +83,7 @@ pub mod recall;
 pub mod receipt;
 pub mod refusal;
 pub mod resume;
+pub mod review;
 pub mod rooms;
 pub mod router;
 pub mod runfolder;

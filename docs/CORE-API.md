@@ -3788,6 +3788,68 @@ card's Build it is the only control; replying in the chat changes the plan first
 `leave_this_runs_the_message_in_its_own_copy_...`, `stop_ends_a_leave_this_run_...`, `plan_first_waits_for_the_persons_yes_...`,
 `leave_this_is_refused_...`; UI `tests/flows/t53leave.unit.test.mjs`, `t53leave.e2e.test.mjs`.
 
+## Code review (`sequence_core::review`, `crates/seq-shell/src/review.rs`)
+A second pair of eyes on a coding thread's changes before they are merged. A review runs on the agent and model the
+person picks (by default another agent than the one that wrote the code, else another of its models) in a side thread
+of its own, "Code review", that only reads: `app_kv` `review.run.<side thread>` marks it, and every run there is held
+read only (`ApprovalHub::set_run_pilot`: the CLI starts without its shell and edit tools, and the hub refuses each ask
+that is not a read), whoever sends it a message and across a restart. An agent that cannot run read only (Pi) is
+refused. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
+uncommitted and new files; a thread without a worktree, its folder's changes against `HEAD`, new files named to read),
+cut at 48 KB with every changed file named to read, and the files the diff touches.
+
+The reviewer is told to answer with one fenced json block of this shape (`sequence_core::review::Reply`):
+
+```json
+{"findings":[{"severity":"P1","title":"Total ignores the discount","why":"total() adds the full price, so every discounted order is overcharged","file":"src/lib.rs","start":12,"end":18,"fix":"Subtract the discount before summing"}],"resolved":["f2"]}
+```
+
+`parse_reply` reads it strictly: one fenced json block (or a reply that is one JSON object), no unknown field, severity
+`P1` (a bug, a security hole or data loss: must fix), `P2` (should fix) or `P3` (a nit or a test gap), a non-empty title
+of at most 120 characters and why of one line, a path from the repository root (not absolute, no `..`),
+`1 <= start <= end`, at most 50 findings, and `resolved` naming only earlier findings, each once. Anything else fails
+the review whole with `BAD_REPLY` and the reason in the review's `error`: none of its findings is kept, and earlier
+findings stand.
+
+A thread's review is kept in `app_kv` `thread.review.<id>` (`sequence_core::review::Review`):
+
+```json
+{"state":"done","reviewer":{"provider":"codex","model":"gpt-5.5"},"run_thread":42,"scope":"1 file changed, +3 -1 against main","round":1,"next":1,"findings":[{"id":"f1","severity":"P1","title":"Total ignores the discount","why":"total() adds the full price, so every discounted order is overcharged","file":"src/lib.rs","start":12,"end":18,"fix":"Subtract the discount before summing","status":"open","round":1}],"at_ms":1766000000000}
+```
+
+`state` is `idle` (never reviewed), `running`, `done` or `failed` (with `error`). A finding's `status` is `open`,
+`fixing` (sent to the thread's agent with Fix selected), `fixed` (a later review resolved it) or `dismissed`; its `id`
+(`f<n>`) stays across reviews. A review again is told every `open` and `fixing` finding by id: each it resolves turns
+`fixed`, a `fixing` one it does not resolve is `open` again, and its new findings join, numbered on from `next`. A
+review still `running` when the app started again reads as `failed`: "The review stopped before it finished."
+
+Desktop RPCs (`crates/seq-bridge/src/rpc.rs`). Each answers the thread's review as above, plus `suggested`, the
+reviewer a new review starts on unless one is picked (`{provider, model}`, null when no agent here can review):
+
+| Method | Params | Does |
+|---|---|---|
+| `code_review` | `{thread}` | reads it |
+| `code_review.start` | `{thread, provider?, model?}` | starts a review. Refused while one runs, when the thread has no changes or no git folder, and when the agent is not here or cannot run read only |
+| `code_review.fix` | `{thread, ids}` | sends the chosen findings as one message to the thread's own agent, under the thread's own permission mode (queued behind a running turn), then marks them `fixing` |
+| `code_review.dismiss` | `{thread, ids}` | marks them `dismissed` |
+
+The message Fix selected sends (`fix_prompt`), P1 first:
+
+```
+Fix these findings from a code review of this thread's changes. Fix each one, or say why it should stay as it is. Keep each fix small, and add or update a test where one applies.
+
+1. [P1] Total ignores the discount
+   src/lib.rs:12-18
+   Why: total() adds the full price, so every discounted order is overcharged
+   Suggested fix: Subtract the discount before summing
+```
+
+Each change emits `review://changed` `{thread}`. An agent asks for one with the `seq` harness tool
+`code_review {action: "start" | "read", provider?, model?}` (a lead's, in a thread with a worktree): `start` is
+`code_review.start` on the caller's thread, `read` answers the review as above. A read only run is refused `start`.
+The desktop draws it as the thread's Review tool (`desktop/src/review_panel.tsx`, its own chunk), opened from Review on
+the Changes tool.
+
 ## Personal brain (ticket 85, `sequence_core::brain`; docs/plans/PLAN-personal-brain.md)
 
 The person's own words from their Claude Code history, searched on demand. A separate SQLite file, `<data dir>/brain.db`
