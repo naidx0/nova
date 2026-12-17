@@ -20,7 +20,8 @@ test("Terminal Find and xterm search ship in the lazy terminal chunk", async () 
   const chunks = result.output.filter((file) => file.type === "chunk");
   const entry = chunks.find((chunk) => chunk.isEntry);
   assert.ok(entry);
-  assert.ok(Buffer.byteLength(entry.code) <= 344_193, "launch chunk exceeds its pre-Find size");
+  // Production launch size on the updated main base, 357a3f19.
+  assert.ok(Buffer.byteLength(entry.code) <= 344_216, "launch chunk exceeds its pre-Find size");
   assert.ok(Buffer.byteLength(entry.code) < 380_000);
   const terminal = chunks.find((chunk) => chunk.facadeModuleId?.endsWith("/src/terminal.tsx"));
   assert.ok(terminal?.isDynamicEntry);
@@ -53,7 +54,7 @@ test("Terminal Find scopes its shortcuts and highlights wrapped scrollback", { t
       app.setPath("userData", process.env.SEQUENCE_DEBUG_PROFILE);
       app.whenReady().then(() => {
         const win = new BrowserWindow({ width: 760, height: 380, show: false,
-          webPreferences: { backgroundThrottling: false } });
+          webPreferences: { backgroundThrottling: false, offscreen: true } });
         win.loadFile(${JSON.stringify(join(outDir, "index.html"))});
       });
     `);
@@ -126,14 +127,17 @@ test("Terminal Find scopes its shortcuts and highlights wrapped scrollback", { t
       const p95 = await find.evaluate(async (input: HTMLInputElement) => {
         const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
         const status = document.querySelector(".terminalFind [role=status]")!;
+        const highlight = '.xterm-find-result-decoration[style*="outline:"]:not([style*="display: none"])';
         const times: number[] = [];
         for (let i = 0; i < 20; i++) {
           for (const [query, count] of [[`Build log ${4_000 + i} complete`, "1 / 1"], [" complete", "1000+ matches"]]) {
+            const previous = document.querySelector(highlight);
             const start = performance.now();
             setValue.call(input, query);
             input.dispatchEvent(new Event("input", { bubbles: true }));
-            while (status.textContent !== count ||
-              !document.querySelector('.xterm-find-result-decoration[style*="outline:"]:not([style*="display: none"])')) {
+            while (true) {
+              const current = document.querySelector(highlight);
+              if (status.textContent === count && current && current !== previous) break;
               await new Promise(requestAnimationFrame);
               if (performance.now() - start > 500) throw Error(`Missing search highlight for ${query}`);
             }

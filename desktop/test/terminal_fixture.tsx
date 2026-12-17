@@ -42,7 +42,10 @@ export function theme(value: string) {
     </main>,
   );
 }
-void import("../src/terminal").then((module) => {
+void import("../src/terminal").then(async (module) => {
+  // Fit the fixture with its final cell width before placing the wrapped match.
+  const css = getComputedStyle(document.documentElement);
+  await document.fonts.load(css.getPropertyValue("--term-size") + " " + css.getPropertyValue("--mono"));
   Console = module.default;
   theme("light");
 });
