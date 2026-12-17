@@ -888,3 +888,24 @@ async fn a_merge_queue_keeps_the_thread_and_worktree_open() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_watched_panel_shares_one_review_read() {
+    let (dir, app, tid, gh) = pr_thread("pr-share");
+    gh.set(world(view(HEAD_A, "MERGEABLE", &[]), graphql(&[])));
+    app.live
+        .pr_watch_set(tid, true, gh.path.clone())
+        .await
+        .unwrap();
+    let before = gh.calls().len();
+    let panel = app.live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert!(panel["detail"]["threads"].is_array());
+    assert_eq!(
+        gh.calls()[before..]
+            .iter()
+            .filter(|c| c.starts_with("api graphql"))
+            .count(),
+        1
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

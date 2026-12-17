@@ -363,6 +363,15 @@ impl Live {
     /// good read lands in `threads.pr_state` (and back-fills `pr` when gh names a URL we had not stored) so the
     /// session row stays truthful between reads.
     pub async fn thread_pr_status(&self, tid: i64, path: std::ffi::OsString) -> Value {
+        self.read_pr(tid, path, None).await
+    }
+
+    async fn read_pr(
+        &self,
+        tid: i64,
+        path: std::ffi::OsString,
+        panel: Option<&mut Value>,
+    ) -> Value {
         let (dir, url) = {
             let s = self.store.guard();
             let Some(t) = s.thread(tid).ok().flatten() else {
@@ -426,7 +435,22 @@ impl Live {
                         self.emit_worktree(tid, "ship", &view, json!({ "pr_state": st.state }));
                     }
                 }
-                self.pr_watch_step(tid, &st, &at, &gh_path).await;
+                let detail = if let Some(panel) = panel.filter(|_| !st.url.is_empty()) {
+                    let url = st.url.clone();
+                    let read = self
+                        .gh_read(&at, &gh_path, move |d, p, o| {
+                            worktree::pr_detail(d, &url, p, o)
+                        })
+                        .await;
+                    *panel = match &read {
+                        Ok(d) => json!(d),
+                        Err(e) => json!({"error": e}),
+                    };
+                    Some(read)
+                } else {
+                    None
+                };
+                self.pr_watch_step(tid, &st, &at, &gh_path, detail).await;
                 // Item 11: checks that went from none failing to some wake the routines on `ci_failed`.
                 crate::routines::note_checks(tid, st.checks.1);
                 if matches!(st.state.as_str(), "merged" | "closed") {
@@ -452,23 +476,8 @@ impl Live {
     /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
     /// status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
     pub async fn thread_pr_panel(&self, tid: i64, path: std::ffi::OsString) -> Value {
-        let status = self.thread_pr_status(tid, path.clone()).await;
-        let url = status["url"].as_str().unwrap_or_default().to_string();
-        let detail = match (status["number"].is_u64(), self.thread_folder(tid)) {
-            (true, Ok(dir)) if !url.is_empty() => {
-                let off = self.gh_off();
-                match crate::rt::spawn_blocking(move || {
-                    worktree::pr_detail(&dir, &url, &path, &off)
-                })
-                .await
-                {
-                    Ok(Ok(d)) => json!(d),
-                    Ok(Err(e)) => json!({ "error": e }),
-                    Err(e) => json!({ "error": e.to_string() }),
-                }
-            }
-            _ => Value::Null,
-        };
+        let mut detail = Value::Null;
+        let status = self.read_pr(tid, path, Some(&mut detail)).await;
         json!({ "status": status, "detail": detail, "watch": self.pr_watch_state(tid) })
     }
 

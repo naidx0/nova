@@ -500,6 +500,7 @@ impl Live {
         st: &PrStatus,
         dir: &std::path::Path,
         path: &std::ffi::OsStr,
+        panel: Option<crate::R<PrDetail>>,
     ) {
         if self.watch_row(tid).is_none() || !self.pr_steps.guard().insert(tid) {
             return;
@@ -507,11 +508,15 @@ impl Live {
         let _stepping = Stepping(self, tid);
         let open = matches!(st.state.as_str(), "open" | "draft");
         let detail = if open {
-            let url = st.url.clone();
-            match self
-                .gh_read(dir, path, move |d, p, o| worktree::pr_detail(d, &url, p, o))
-                .await
-            {
+            let read = match panel {
+                Some(read) => read,
+                None => {
+                    let url = st.url.clone();
+                    self.gh_read(dir, path, move |d, p, o| worktree::pr_detail(d, &url, p, o))
+                        .await
+                }
+            };
+            match read {
                 Ok(d) => Some(d),
                 Err(_) => {
                     self.pr_watch_note(
@@ -670,7 +675,7 @@ impl Live {
     }
 
     /// `f(dir, path, gh_off)`, a blocking gh read in `dir`, on the blocking pool.
-    async fn gh_read<T: Send + 'static>(
+    pub(crate) async fn gh_read<T: Send + 'static>(
         &self,
         dir: &std::path::Path,
         path: &std::ffi::OsStr,
