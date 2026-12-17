@@ -1255,9 +1255,9 @@ try {
   await sweepLink.waitFor();
   await page.locator(".working").waitFor({ state: "detached" });
   await sweepLink.click();
-  const opened = page.locator(".benchPane[data-tool=Files]");
-  await opened.getByTitle("results/sweep.md", { exact: true }).first().waitFor();
-  await opened.getByText("Best learning rate").waitFor();
+  const filesPane = page.locator(".benchPane[data-tool=Files]");
+  await filesPane.getByTitle("results/sweep.md", { exact: true }).first().waitFor();
+  await filesPane.getByText("Best learning rate").waitFor();
   await snap("chat-file-link");
   await click("Close tools");
   // Drive show through the fake CLI, the real harness and the thread's own project.
