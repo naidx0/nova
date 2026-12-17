@@ -565,10 +565,6 @@ function App() {
   // The sidebar's width: it follows the pointer 1:1 while its edge is dragged, and on release settles on the nearest
   // of 232, 304 and 440px on a spring (theme.css, .split[data-snapping]); let go under 58px and it folds away.
   const [hosts] = useState(() => ({ side: host(), main: host(), center: host() }));
-  const [, viewIn] = useState(!!view);
-  useEffect(() => {
-    if (!view) void loadThread().then(() => viewIn(true));
-  }, []);
   const [, arrive] = useState(!!panes);
   useEffect(() => void Promise.all([loadPanes(), loadLogo().catch(() => {})]).then(() => arrive(true)), []);
   const P = panes;
@@ -711,6 +707,11 @@ function App() {
     [rev, bump] = useState(0),
     [config, settings] = useState(0),
     [error, report] = useState("");
+  // The transcript's module loads as the window opens. One that cannot load says so, not an empty thread forever.
+  const [, viewIn] = useState(!!view);
+  useEffect(() => {
+    if (!view) void loadThread().then(() => viewIn(true), () => report("Conversations did not load. Restart Nova."));
+  }, []);
   const revision = useRef(0);
   type Stream = { text: string; finished?: number };
   const [streams, stream] = useState<Record<string, Stream>>({}),
@@ -2726,7 +2727,7 @@ if (typeof document !== "undefined") {
   cell();
   addEventListener("resize", cell);
   createRoot(document.getElementById("root")!).render(<App />);
-  requestIdleCallback(() => void Promise.all([
+  requestIdleCallback(() => void Promise.allSettled([
     loadPages(), import("./message").then((m) => m.loadMarkdown()), loadBench(), loadToasts(), loadPalette(), loadScore(), loadPicker(),
   ]), { timeout: 1500 });
 }

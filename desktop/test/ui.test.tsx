@@ -37,9 +37,34 @@ const rule = (selector: string) => {
   return css.slice(at, css.indexOf("\n}", at));
 };
 const px = (block: string, prop: string) => Number(block.match(new RegExp("\\n\\s*" + prop + ":\\s*(\\d+)px"))?.[1]);
+// The block of a rule anywhere in the sheet, nested in an at-rule or not: from its selector line to its closing brace.
+const block = (selector: string) => {
+  const at = css.search(new RegExp("\\n\\s*" + selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{\\n"));
+  assert.ok(at >= 0, selector);
+  return css.slice(at, css.indexOf("}", at));
+};
 
 // The app loads the Markdown renderer after its first paint; these render replies once it has.
 await loadMarkdown();
+
+// The window's own parts render here without a window: its stylesheet and logo are empty modules, and the bridge
+// answers nothing.
+register(
+  "data:text/javascript," +
+    encodeURIComponent(
+      'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; return next(url, context); }',
+    ),
+);
+const g = globalThis as any;
+g.window = g;
+g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+const app = await import("../src/main");
+const thread = await import("../src/thread");
+const picker = await import("../src/picker");
+const bench = await import("../src/workbench");
+const { said } = await import("../src/api");
+
 test("a stopped turn's exit ends its live reply, as done and error do", () => {
   // A Stop ends the turn with `exit` alone (no `done`): a live reply left open kept the thread Working and its Stop
   // button on screen after the turn had ended.
@@ -347,23 +372,6 @@ test("a web link in a reply keeps its address for the Browser tool", () => {
   assert.match(html, /<a href="http:\/\/localhost:4321" title="http:\/\/localhost:4321">http:\/\/localhost:4321<\/a>/);
 });
 
-// The window's own parts render here without a window: its stylesheet and logo are empty modules, and the bridge
-// answers nothing.
-register(
-  "data:text/javascript," +
-    encodeURIComponent(
-      'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; return next(url, context); }',
-    ),
-);
-const g = globalThis as any;
-g.window = g;
-g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
-const app = await import("../src/main");
-const thread = await import("../src/thread");
-const picker = await import("../src/picker");
-const bench = await import("../src/workbench");
-const { said } = await import("../src/api");
 const none = () => {};
 const access = {
   provider: "claude",
@@ -810,13 +818,6 @@ test("sixteen distinct project marks and ten tones, each a token with its own li
   assert.equal(toneName("--mark-azure"), "Azure");
   assert.match(renderToStaticMarkup(<ProjectMark pattern="bracket" tone="--mark-jade" />), /style="--mark:var\(--mark-jade\)"/);
 });
-
-// The block of a rule anywhere in the sheet, nested in an at-rule or not: from its selector line to its closing brace.
-const block = (selector: string) => {
-  const at = css.search(new RegExp("\\n\\s*" + selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{\\n"));
-  assert.ok(at >= 0, selector);
-  return css.slice(at, css.indexOf("}", at));
-};
 
 test("the live glyphs are dot-matrix reels: whole-pixel dots, distinct frames, at most 12.5 frames a second", () => {
   for (const [name, reel] of Object.entries(reels)) {
@@ -1775,4 +1776,13 @@ test("a command a side thread runs can be stopped from its panel: every transcri
   const transcripts = source.split("<Transcript\n").slice(1).map((s) => s.slice(0, s.indexOf("/>")));
   assert.ok(transcripts.length >= 2, "the thread's and the side thread's");
   for (const t of transcripts) assert.match(t, /\n\s*stopTurn=\{/, t.split("\n").slice(0, 3).join(" "));
+});
+
+test("a module loaded after the first paint never fails the window; the transcript's says when it cannot load", () => {
+  // The idle preloads are a head start, not a need: one that fails is loaded again where it is drawn, so none of them
+  // may reject unhandled or stop the others.
+  const idle = source.slice(source.indexOf("requestIdleCallback("), source.indexOf("{ timeout: 1500 }"));
+  assert.match(idle, /^requestIdleCallback\(\(\) => void Promise\.allSettled\(\[/);
+  // The transcript draws its empty column until its module is in: one that fails says so, not an empty thread forever.
+  assert.match(source, /loadThread\(\)\.then\(\(\) => viewIn\(true\), \(\) => report\("[^"]+ Restart Nova\."\)\)/);
 });
