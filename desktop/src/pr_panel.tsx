@@ -191,11 +191,8 @@ function Merge({ status, detail, thread, done }: {
   const [asking, ask] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const shown = useRef(status.head_sha);
-  useEffect(() => {
-    if (shown.current !== status.head_sha) ask(false);
-    shown.current = status.head_sha;
-  }, [status.head_sha]);
+  // What the question was asked about is gone once the head or its readiness changes: it is asked again.
+  useEffect(() => ask(false), [status.head_sha, status.mergeability]);
   useEffect(() => {
     if (detail) pick((m) => (detail.methods.includes(m) ? m : detail.default_method));
   }, [detail?.methods.join()]);
@@ -242,7 +239,7 @@ function Merge({ status, detail, thread, done }: {
             <span className="mono">{short(status.head_sha)}</span>?
           </p>
           <div className="prButtons">
-            <button type="button" className="sq row solid" disabled={busy} onClick={() => void merge()}>
+            <button type="button" className="sq row solid" disabled={busy || !ready} onClick={() => void merge()}>
               {busy ? "Merging..." : "Merge"}
             </button>
             <button type="button" className="sq row" disabled={busy} onClick={() => ask(false)}>Cancel</button>
