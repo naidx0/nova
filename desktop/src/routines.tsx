@@ -179,13 +179,14 @@ export type Draft = {
 };
 
 /** The editor's fields for `r` (a new routine when absent): it only looks unless it says it may make changes, as the
- * store reads it, and a missed slot runs once on wake. */
-export function draftOf(r: Routine | undefined, pilot: string, project: string): Draft {
+ * store reads it, and a missed slot runs once on wake. Only a new routine (a template too) starts in `project`; a
+ * `saved` one with no folder keeps its Pilot's own. */
+export function draftOf(r: Routine | undefined, pilot: string, project: string, saved = false): Draft {
   return {
     name: r?.name || "",
     pilot,
     prompt: r?.prompt || "",
-    project: r?.project ?? project,
+    project: r?.project ?? (saved ? "" : project),
     when: r?.at ? "at" : r?.on && !r.every_minutes ? "on" : r?.every_minutes ? "every" : "at",
     time: r?.at?.time || "09:00",
     days: r?.at ? (r.at.weekdays?.length ? r.at.weekdays : [0, 1, 2, 3, 4, 5, 6]) : [1, 2, 3, 4, 5],
@@ -556,7 +557,7 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
   const existing = adding ? undefined : (pilot?.routine as Routine | undefined);
   const [picked, pick] = useState(template?.id || "");
   const [d, setDraft] = useState<Draft>(() =>
-    draftOf(existing || template?.routine, pilot?.id || available[0]?.id || "", project || ""),
+    draftOf(existing || template?.routine, pilot?.id || available[0]?.id || "", project || "", !!existing),
   );
   const hold = data?.state?.hold_hours || 4;
   const [removing, setRemoving] = useState(edit === "Remove routine");
