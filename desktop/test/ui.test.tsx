@@ -229,7 +229,7 @@ test("only live replies and unfinished steps carry motion", () => {
 });
 
 test("a streaming reply re-parses only its last block, and its blocks draw what the whole reply draws", async () => {
-  const { blocks, default: Reply } = await import("../src/markdown");
+  const { blocks, createBlockParser, default: Reply } = await import("../src/markdown");
   const Markdown = (await import("react-markdown")).default;
   const gfm = (await import("remark-gfm")).default;
   const whole = (text: string) =>
@@ -244,7 +244,12 @@ test("a streaming reply re-parses only its last block, and its blocks draw what 
     "See [the docs][d] here.\n\nMore text.\n\n[d]: https://example.com",
     "- item\n\n  continued in the item\n\nNext paragraph\n* * *\nEnd",
   ];
+  const parse = createBlockParser();
   for (const text of samples) {
+    for (let n = 0; n <= text.length; n++) {
+      const partial = text.slice(0, n);
+      assert.deepEqual(parse(partial), blocks(partial));
+    }
     // The copy button aside, the only difference is the newline text between two top-level blocks, which draws nothing.
     const strip = (h: string) => h.replace(/<button[^>]*>.*?<\/button>/g, "").replace(/>\n</g, "><");
     assert.equal(strip(renderToStaticMarkup(<Reply text={text} />)), strip(whole(text)), text);
