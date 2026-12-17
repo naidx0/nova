@@ -2147,9 +2147,8 @@ fn create_link(app: &Api, p: P<'_>, thread: i64, coding: bool) -> R<Value> {
         }
         Ok(chat)
     })?;
-    let start = std::time::Instant::now();
-    loop {
-        let result = p.with(|m| {
+    wait_for_relay(|| {
+        p.with(|m| {
             m.create_invite(
                 "invitation",
                 Some(json!({"into":"chat","chat_id":chat})),
@@ -2157,14 +2156,8 @@ fn create_link(app: &Api, p: P<'_>, thread: i64, coding: bool) -> R<Value> {
                 Some(600_000),
                 now_ms(),
             )
-        });
-        if !matches!(&result, Err(e) if e == super::RELAY_WAIT)
-            || start.elapsed() >= Duration::from_secs(8)
-        {
-            return result;
-        }
-        std::thread::sleep(Duration::from_millis(150));
-    }
+        })
+    })
 }
 
 fn chat_title(title: &str) -> String {
@@ -2185,12 +2178,31 @@ fn bind_accepted_room(p: P<'_>, store: &Mutex<sequence_core::Store>, reply: &Val
     Ok(())
 }
 
-pub async fn use_room_link(app: &Api, p: P<'_>, raw: String, join: bool) -> R<Value> {
+/// `raw` as a code or link, refused plainly before anything is done or recorded for it.
+pub fn parse_code(raw: &str) -> R<seq_peer::code::Code> {
     if raw.len() > 256 {
         return Err("Check the invitation link or code.".into());
     }
-    let code =
-        seq_peer::code::Code::parse(&raw).map_err(|_| "Check the invitation link or code.")?;
+    seq_peer::code::Code::parse(raw).map_err(|_| "Check the invitation link or code.".into())
+}
+
+/// `make` again while this computer is still reaching its relay, for up to 8 seconds: a code made before then would
+/// carry no relay to meet at.
+pub fn wait_for_relay<T>(mut make: impl FnMut() -> R<T>) -> R<T> {
+    let start = std::time::Instant::now();
+    loop {
+        let result = make();
+        if !matches!(&result, Err(e) if e == super::RELAY_WAIT)
+            || start.elapsed() >= Duration::from_secs(8)
+        {
+            return result;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
+pub async fn use_room_link(app: &Api, p: P<'_>, raw: String, join: bool) -> R<Value> {
+    let code = parse_code(&raw)?;
     let step = p.with(|m| {
         if join {
             m.check_room_offer(&code)?;

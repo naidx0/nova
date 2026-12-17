@@ -14,11 +14,12 @@ fn display_name(db: &Store) -> Option<String> {
 
 /// The peer node takes the saved display name: when it starts, and when Settings saves one while it runs. A cleared
 /// name keeps the one the node has.
-pub fn name_peers(store: &Mutex<Store>, peers: &Peers) {
-    let Some(name) = store.lock().ok().and_then(|db| display_name(&db)) else {
-        return;
-    };
-    let _ = peers.with(|m| m.set_name(&name, now_ms()));
+pub fn name_peers(store: &Mutex<Store>, peers: &Peers) -> R<()> {
+    let name = display_name(&*store.lock().map_err(e)?);
+    match name.filter(|n| !n.trim().is_empty()) {
+        Some(name) => peers.with(|m| m.set_name(&name, now_ms())),
+        None => Ok(()),
+    }
 }
 
 pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
@@ -56,7 +57,7 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
         drop(db);
         if patch.contains_key("profile") {
             if let Some(peers) = api.live.get().and_then(|l| l.peers.get()) {
-                name_peers(&api.store, peers);
+                name_peers(&api.store, peers)?;
             }
         }
         api.events

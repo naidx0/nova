@@ -565,13 +565,26 @@ fn health_names_the_sign_ins_set_up() {
         );
         v["auth"].clone()
     };
+    // A verifier with a client id: the app's Google button asks `/v1/signin/google/client` for it.
+    struct Google;
+    impl Claims for Google {
+        fn client_id(&self) -> Option<&str> {
+            Some("test")
+        }
+        fn email_of(&self, _: &str) -> Result<String, String> {
+            Err("no".into())
+        }
+    }
     assert_eq!(health(boot().0), serde_json::json!(["email"]));
-    let github = seq_idd::github::GitHubClaims::new("test", Box::new(Nobody));
-    let (port, _) = boot_providers(Some(Box::new(Nobody)), Some(github));
+    let github = || seq_idd::github::GitHubClaims::new("test", Box::new(Nobody));
+    let (port, _) = boot_providers(Some(Box::new(Google)), Some(github()));
     assert_eq!(
         health(port),
         serde_json::json!(["github", "google", "email"])
     );
+    // A verifier with no client id cannot start a Google sign-in, so Google is not offered.
+    let (port, _) = boot_providers(Some(Box::new(Nobody)), Some(github()));
+    assert_eq!(health(port), serde_json::json!(["github", "email"]));
 }
 
 #[test]

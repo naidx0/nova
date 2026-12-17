@@ -1414,6 +1414,15 @@ impl Machine {
         &self.me
     }
 
+    /// The name `key` goes by now, where this computer knows it: this person's own, or the latest profile that key
+    /// sent. A roster keeps the name a person joined with.
+    pub(crate) fn current_name(&self, key: &KeyId) -> Option<String> {
+        if *key == self.key() {
+            return Some(self.me.name.clone());
+        }
+        self.social.profile_of(key).map(|p| p.name.clone())
+    }
+
     pub fn consented(&self) -> bool {
         self.consent.is_some()
     }

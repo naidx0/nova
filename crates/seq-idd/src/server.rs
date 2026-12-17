@@ -284,7 +284,8 @@ impl Shared {
             ("GET", "/health") => {
                 let auth = [
                     self.github.as_ref().map(|_| "github"),
-                    self.claims.as_ref().map(|_| "google"),
+                    // Google only with a client id: the app's button starts from `/v1/signin/google/client`.
+                    (self.claims.as_ref()).and_then(|c| locked(c).client_id().map(|_| "google")),
                     Some("email"),
                 ];
                 json(

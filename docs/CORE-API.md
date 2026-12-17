@@ -2553,7 +2553,7 @@ not grant consent. The listener resumes on launch for saved shared rooms. No roo
 | Method | Parameters | Result |
 |---|---|---|
 | `session.share` | `thread: string, consent?: boolean` | Same single-use link as room.invite.create, for a coding thread hosted here. Admission includes prior prompt and reply text. |
-| `session.snapshot` | `thread: string` | Current sanitized text messages (id, author, host flag, role, body), shared, host, me, members, presence, access, execution (folder, provider, billing, plus machine, git and connectors only with send or control), run_id and approvals (id and label), and `omitted` (how many of the oldest messages were left out to fit 8 MiB; the app shows `Showing the latest messages`) when any were. The host sees queue (id, author and text). Each guest sees their own receipts keyed by client_id (queued, sent or cancelled). |
+| `session.snapshot` | `thread: string` | Current sanitized text messages (id, author, host flag, role, body), shared, host, me, members, presence, access, execution (folder, provider, billing, plus machine, git and connectors only with send or control), run_id and approvals (id and label), and `omitted` (how many of the oldest messages were left out to fit 8 MiB; the app shows `Showing the latest messages`) when any were. `host` and each member's `name` are the names people go by now where the host knows them (its own person's, a friend's latest profile), else the name they joined with. The host sees queue (id, author and text). Each guest sees their own receipts keyed by client_id (queued, sent or cancelled). |
 | `session.presence` | `thread, state` | Update viewing, typing or away and return the snapshot (host heartbeat omits message bodies). Expires after six seconds. A guest reads a frozen window of up to 10,000 text rows anchored to its latest row ID. After its first read it sends `after`, the ID of its last prompt line, and the host sends only that line and the lines after it, which the guest puts in place of its own from that line on; a host that no longer has that line (a reset thread) sends the whole window again. A whole window over 8 MiB drops its oldest lines and says how many in `omitted`, and the guest trims its own copy the same way. Snapshot and presence reads retry after four seconds with the same request ID. The whole call is bounded to 32 pages or twelve seconds and the next heartbeat resumes a partial download. Mutating controls carry `ttl_ms` (3,000 by default, at most 4,000), which the host counts on its own clock from the moment the request arrives, so a clock difference between the two computers never moves it; a request that waited past it behind the host's lock is refused. |
 | `session.send` | `thread, text, client_id` | True when the host queues the prompt. Reuse the client ID on retry. The host keeps 64 recent receipts per member, including all waiting prompts. Restart discards pending prompts with their grants. Requires an explicit send or control grant, which delegates use of the host agent including its current permission mode, connected tools, rules and billing account. |
 | `session.cancel` | `thread, id` | Host cancels a waiting prompt by queue ID. |
@@ -5382,8 +5382,12 @@ settings is not the host refuses each code with its own host line (`refused`).
 **Peer chats start on demand for the person's own computers.** Through the bridge (`rpc.rs`), `devices_pair`,
 `devices_link` and `devices_link_over_ssh` start peer chats when they are not running and record the person's yes to the
 peer notice (`peer_acknowledge`), as a room link's `consent: true` does: asking for a code or using one is that yes, so
-the next launch starts peer chats too. `devices_answer`, `devices_confirm` and `devices_link_again` start them without
-it. None of them answers "not connected yet: peer chats are not started".
+the next launch starts peer chats too. The input is checked first: a `devices_link` code that does not parse (or is over
+256 bytes) is refused "Check the invitation link or code.", and an unsafe `devices_link_over_ssh` host as that row says,
+before anything starts or is recorded. `devices_answer`, `devices_confirm` and `devices_link_again` start them without
+it. None of them answers "not connected yet: peer chats are not started". `devices_pair` and `devices_link_over_ssh`
+made while this computer is still reaching its relay try again for up to 8 seconds, as `room.invite.create` does,
+before answering "Still reaching the relay. Try again in a moment."
 
 **On the computer the person is at.** `devices_pair`, `devices_link_over_ssh`, `peer_device_code` and `create_invite`
 (a friend code, or an invitation into `device`) make the code on the host while this computer is not the host, and show
@@ -5851,7 +5855,8 @@ use a string `thread` while shell operations take numeric `thread_id`.
   `profile` is `{name?, photo?}`, the person's own face on this computer (Settings > General > Profile; shown in the
   rail and the profile menu). `name` is also the name friends, rooms and the person's other computers see: saved
   while peer chats run, it is the peer profile's name at once (`Machine::set_name`, which keeps the status, activity
-  and picture); saved before, it is the name each start of peer chats takes. A cleared name keeps the one peer chats
+  and picture); saved before, it is the name each start of peer chats takes. A signed card (a code's, or a joiner's)
+  carries at most 80 bytes of it, cut on a character boundary. A cleared name keeps the one peer chats
   have, before Nova Connect is set up and after. `name` is one already trimmed line of 1 to 64 characters with no control, zero-width,
   direction-override, line separator or paragraph separator character (it is stored as sent), and `photo` is a
   `data:image/png`, `image/jpeg` or `image/webp` URL of whole base64 quanta, at most 32 KB (the app crops and shrinks a
