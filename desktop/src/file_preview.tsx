@@ -1,0 +1,434 @@
+// A file drawn by its type, from the Files tab, a turn's changed files or an artifact chip: pictures, drawings, PDFs,
+// films, sounds, tables, JSON, Markdown and Jupyter notebooks. Loaded the first time one opens, with its stylesheet
+// (workbench.tsx). Every read goes through the engine, which keeps a thread's files inside its folder and checks
+// their bytes against their names; a thread another computer runs is read from there, never from this disk.
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { call, reason, type Data } from "./api";
+import { Host, Message } from "./message";
+import { Browser } from "./workbench";
+import { binaryKind, fileKind, fileType, type FileKind } from "./file_kind";
+import {
+  columnWidths,
+  decodeBase64,
+  formatBytes,
+  frameDocument,
+  highlight,
+  JSON_CHILDREN,
+  numericColumns,
+  parseDelimited,
+  parseJsonl,
+  parseNotebook,
+  PREVIEW_MAX,
+  summary,
+  svgSource,
+  type Cell,
+  type CellOutput,
+  type Notebook,
+} from "./file_parse";
+
+export type Located = { path: string; size: number; opens: boolean };
+export type Loaded =
+  | { state: "ready"; bytes: Uint8Array<ArrayBuffer>; local?: Located }
+  | { state: "large"; local: Located }
+  | { state: "failed"; error: string; local?: Located };
+type Ask = (method: string, params: Data) => Promise<any>;
+const NOT_ITS_TYPE = "That file is not the type its name says.";
+const GUEST_TEXT = "Pictures, PDFs, films and sounds open on the computer that hosts this thread.";
+const where = (scope: Data) => ({ thread: scope.thread, project: scope.project });
+
+// A file's bytes for its preview. On this computer the engine finds it first (inside the folder, never a secret, its
+// size), so a file past the cap is never read; another computer's thread is read from there; a guest of a shared
+// thread reads text only, through the host. Bytes the engine calls another type than the name's are not drawn.
+export async function loadFile(scope: Data, path: string, elsewhere: boolean, ask: Ask = call): Promise<Loaded> {
+  const kind = fileKind(path);
+  let local: Located | undefined;
+  try {
+    if (scope.session) {
+      if (kind && binaryKind(kind)) return { state: "failed", error: GUEST_TEXT };
+      const read = await ask("session.files.read", { ...scope, name: path });
+      return { state: "ready", bytes: new TextEncoder().encode(String(read.after)) };
+    }
+    if (!elsewhere) local = await ask("file_locate", { ...where(scope), path });
+    if (local && local.size > PREVIEW_MAX) return { state: "large", local };
+    const file = await ask("thread_file", { ...where(scope), path });
+    if (file.mime !== fileType(path)) return { state: "failed", error: NOT_ITS_TYPE, local };
+    return { state: "ready", bytes: decodeBase64(file.data), local };
+  } catch (e) {
+    return { state: "failed", error: reason(e), local };
+  }
+}
+
+const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+const dataUrl = (mime: string, bytes: Uint8Array) => {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return "data:" + mime + ";base64," + btoa(text);
+};
+const extensionOf = (path: string) => (/\.([^./\\]+)$/.exec(path)?.[1] ?? "").toUpperCase();
+const nameOf = (path: string) => path.split(/[\\/]/).at(-1) || path;
+// Whether the window is dark now, following a theme flip.
+function useDark() {
+  const read = () => typeof document !== "undefined" && document.documentElement.dataset.theme === "dark";
+  const [dark, set] = useState(read);
+  useEffect(() => {
+    const watch = new MutationObserver(() => set(read()));
+    watch.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    return () => watch.disconnect();
+  }, []);
+  return dark;
+}
+
+// Open with the system's own app, and Show in folder: a file on this computer only, and Open only for what the engine
+// says may open (never a program or a script).
+function SystemActions({ scope, path, local }: { scope: Data; path: string; local?: Located }) {
+  const [error, fail] = useState("");
+  if (!local) return null;
+  const run = (how: "openFile" | "showFile") =>
+    void window.nova[how]({ ...where(scope), path }).then(() => fail(""), (e) => fail(reason(e)));
+  return (
+    <span className="fileActions">
+      {error && <span className="fileActionError" role="status">{error}</span>}
+      {local.opens && <button type="button" onClick={() => run("openFile")}>Open with system app</button>}
+      <button type="button" onClick={() => run("showFile")}>Show in folder</button>
+    </span>
+  );
+}
+
+// A file there is no preview for, or one past the cap: what it is, how large, and the system's ways to open it.
+function Card({ scope, path, local, title, detail }: { scope: Data; path: string; local?: Located; title: string; detail: string }) {
+  return (
+    <div className="fileCard" role="status">
+      <b>{title}</b>
+      <p>{detail}</p>
+      <SystemActions scope={scope} path={path} local={local} />
+    </div>
+  );
+}
+
+// The editor could not open a file as text: a binary file, or text past the editor's 1 MB. On this computer the card
+// says which, with its size, and offers the system's own app; elsewhere it says why as the engine did.
+const EDITOR_MAX = 1024 * 1024;
+export function FileCard({ scope, path, error }: { scope: Data; path: string; error: string }) {
+  const elsewhere = !!useContext(Host) || !!scope.session;
+  const [local, find] = useState<Located>();
+  useEffect(() => {
+    if (elsewhere) return;
+    let live = true;
+    void call("file_locate", { ...where(scope), path }).then((f: Located) => live && find(f), () => {});
+    return () => {
+      live = false;
+    };
+  }, [path, scope.thread, scope.project, elsewhere]);
+  if (!local) return <div className="fileCard" role="status"><p>{error}</p></div>;
+  const ext = extensionOf(path);
+  return local.size > EDITOR_MAX ? (
+    <Card scope={scope} path={path} local={local} title="Too large to open as text"
+      detail={formatBytes(local.size) + ": the editor opens text files up to 1 MB."} />
+  ) : (
+    <Card scope={scope} path={path} local={local} title={"No preview for " + (ext ? ext + " files" : "this file")}
+      detail={(ext ? ext + " file, " : "") + formatBytes(local.size)} />
+  );
+}
+
+// A picture, fitted to the pane or at its own size (a click toggles), over a checkerboard so transparency shows.
+export function Picture({ src, name }: { src: string; name: string }) {
+  const [actual, zoom] = useState(false);
+  const [size, measure] = useState<[number, number]>();
+  return (
+    <div className="picturePane">
+      <div className="pictureBar">
+        <span className="muted">{size ? size[0] + " × " + size[1] : ""}</span>
+        <span className="seg" role="group" aria-label="Zoom">
+          <button type="button" aria-pressed={!actual} onClick={() => zoom(false)}>Fit</button>
+          <button type="button" aria-pressed={actual} onClick={() => zoom(true)}>100%</button>
+        </span>
+      </div>
+      <div className="pictureStage scroll" data-actual={actual || undefined}>
+        <img src={src} alt={name} decoding="async" onClick={() => zoom(!actual)}
+          onLoad={(e) => measure([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} />
+      </div>
+    </div>
+  );
+}
+
+// A film or a sound from its bytes, with the system's own controls.
+function Media({ bytes, mime, kind }: { bytes: Uint8Array<ArrayBuffer>; mime: string; kind: "video" | "audio" }) {
+  const src = useMemo(() => URL.createObjectURL(new Blob([bytes], { type: mime })), [bytes, mime]);
+  useEffect(() => () => URL.revokeObjectURL(src), [src]);
+  return (
+    <div className="mediaStage">
+      {kind === "video" ? <video src={src} controls preload="metadata" /> : <audio src={src} controls preload="metadata" />}
+    </div>
+  );
+}
+
+// A PDF in Chromium's own viewer, drawn over the pane from a private file the host writes (pages, zoom, search).
+function Pdf({ bytes, name, hidden }: { bytes: Uint8Array<ArrayBuffer>; name: string; hidden: boolean }) {
+  const [doc, open] = useState<string>();
+  const [error, fail] = useState("");
+  useEffect(() => {
+    let live = true;
+    void window.nova.previewDocument(bytes, name).then((url) => live && open(url), (e) => live && fail(reason(e)));
+    return () => {
+      live = false;
+    };
+  }, [bytes, name]);
+  if (error) return <p className="fileNote">{error}</p>;
+  return doc ? <div className="pdfStage"><Browser doc={doc} hidden={hidden} /></div> : <small>Opening PDF...</small>;
+}
+
+const ROW = 28;
+// A CSV or TSV: the first row as a header that stays, each column as wide as its cells (up to 40 characters), numbers
+// right-aligned, and only the rows in view drawn, so a table of a hundred thousand rows scrolls as lightly as ten.
+export function Table({ text, sep }: { text: string; sep: "," | "\t" }) {
+  const rows = useMemo(() => parseDelimited(text, sep), [text, sep]);
+  const widths = useMemo(() => columnWidths(rows), [rows]);
+  const numeric = useMemo(() => numericColumns(rows), [rows]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [header, ...body] = rows;
+  const lines = useVirtualizer({ count: body.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 16 });
+  if (!header) return <p className="fileNote">Empty table</p>;
+  // Every row is its own grid on the same columns, so the header and the rows in view line up.
+  const columns = { "--cols": "5ch " + widths.map((w) => w + 2 + "ch").join(" ") } as React.CSSProperties;
+  const cells = (row: string[], head: boolean) =>
+    widths.map((_, c) => {
+      const value = row[c] ?? "";
+      const first = value.split(/\r?\n/, 1)[0];
+      return (
+        <span key={c} className={head ? "th" : "td"} data-num={(!head && numeric[c]) || undefined} title={value.length > first.length || first.length > widths[c] ? value : undefined}>
+          {first + (first.length < value.length ? " …" : "")}
+        </span>
+      );
+    });
+  return (
+    <div className="tablePane">
+      <div className="tableScroll scroll" ref={scroller}>
+        <div className="tableGrid" style={columns}>
+          <div className="tableHead" role="row"><span className="rowNo" />{cells(header, true)}</div>
+          <div className="tableBody" style={{ height: lines.getTotalSize() }}>
+            {lines.getVirtualItems().map((v) => (
+              <div key={v.key} className="tableRow" role="row" style={{ transform: "translateY(" + v.start + "px)" }}>
+                <span className="rowNo">{v.index + 1}</span>
+                {cells(body[v.index], false)}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <p className="tableFoot muted">
+        {body.length === 1 ? "1 row" : body.length.toLocaleString("en-US") + " rows"}, {widths.length === 1 ? "1 column" : widths.length + " columns"}
+      </p>
+    </div>
+  );
+}
+
+// One value of a JSON tree: an object or array folds, showing its first children and the rest a click away.
+function Node({ label, value, depth }: { label?: string; value: unknown; depth: number }) {
+  const branch = !!value && typeof value === "object";
+  const [open, set] = useState(depth < 1);
+  const [limit, more] = useState(JSON_CHILDREN);
+  const key = label === undefined ? null : <span className="jsonKey">{label}: </span>;
+  if (!branch) {
+    const kind = value === null ? "null" : typeof value;
+    return <div className="jsonLine">{key}<span className="jsonValue" data-kind={kind}>{JSON.stringify(value)}</span></div>;
+  }
+  const entries = Array.isArray(value) ? value.map((v, i) => [String(i), v] as const) : Object.entries(value as object);
+  return (
+    <div className="jsonBranch">
+      <button type="button" className="jsonLine jsonToggle" aria-expanded={open} onClick={() => set(!open)}>
+        <span className="jsonCaret" aria-hidden />{key}<span className="muted">{summary(value)}</span>
+      </button>
+      {open && (
+        <div className="jsonKids">
+          {entries.slice(0, limit).map(([k, v]) => <Node key={k} label={k} value={v} depth={depth + 1} />)}
+          {entries.length > limit && (
+            <button type="button" className="jsonMore" onClick={() => more(limit + JSON_CHILDREN)}>
+              Show {Math.min(JSON_CHILDREN, entries.length - limit)} more of {entries.length - limit}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+function Json({ text }: { text: string }) {
+  const parsed = useMemo(() => {
+    try {
+      return { value: JSON.parse(text) as unknown };
+    } catch (e) {
+      return { error: reason(e) };
+    }
+  }, [text]);
+  if ("error" in parsed) return <p className="fileNote">Not valid JSON: {parsed.error}. Source shows it as it is.</p>;
+  return <div className="jsonTree scroll"><Node value={parsed.value} depth={0} /></div>;
+}
+// JSON Lines: each line folded to a row, only the rows in view drawn; a line that does not parse says why.
+function JsonLines({ text }: { text: string }) {
+  const lines = useMemo(() => parseJsonl(text), [text]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const rows = useVirtualizer({ count: lines.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 12 });
+  return (
+    <div className="jsonTree scroll" ref={scroller}>
+      <div className="jsonlBody" style={{ height: rows.getTotalSize() }}>
+        {rows.getVirtualItems().map((v) => {
+          const l = lines[v.index];
+          return (
+            <div key={v.key} ref={rows.measureElement} data-index={v.index} className="jsonlRow" style={{ transform: "translateY(" + v.start + "px)" }}>
+              <span className="rowNo">{l.line}</span>
+              {l.error ? <span className="jsonError" title={l.text}>{l.error}</span> : <Node value={l.value} depth={1} />}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// A notebook's HTML output, in a frame that runs nothing: no allow-scripts, and its own policy loads only inline
+// styles and data: pictures. allow-same-origin only lets the window measure its height; with no script in the frame
+// nothing in it can reach the window.
+function HtmlFrame({ html }: { html: string }) {
+  const dark = useDark();
+  const [height, size] = useState(120);
+  const doc = useMemo(() => {
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : undefined;
+    const ink = style?.getPropertyValue("--t1").trim() || "currentColor";
+    return frameDocument(html, ink, "system-ui, sans-serif", dark);
+  }, [html, dark]);
+  return (
+    <iframe className="nbFrame" title="Output" sandbox="allow-same-origin" srcDoc={doc} style={{ height }}
+      onLoad={(e) => size(Math.min(600, Math.max(24, e.currentTarget.contentDocument?.documentElement.scrollHeight ?? 120)))} />
+  );
+}
+function Code({ text, language }: { text: string; language: string }) {
+  const tokens = useMemo(() => highlight(text, language), [text, language]);
+  return <pre className="nbCode">{tokens.map((t, i) => (t.kind ? <span key={i} className={"tok-" + t.kind}>{t.text}</span> : t.text))}</pre>;
+}
+function Output({ out }: { out: CellOutput }) {
+  switch (out.kind) {
+    case "text":
+      return <pre className="nbOut" data-stderr={out.stderr || undefined}>{out.text}</pre>;
+    case "error":
+      return <pre className="nbOut" data-error>{out.text}</pre>;
+    case "image":
+      return <img className="nbPicture" src={out.src} alt="Output" decoding="async" />;
+    case "html":
+      return <HtmlFrame html={out.html} />;
+    case "markdown":
+      return <div className="nbMarkdown"><Message user={false} text={out.text} /></div>;
+  }
+}
+function NotebookCell({ cell, language }: { cell: Cell; language: string }) {
+  if (cell.kind === "markdown") return <div className="nbCell nbMarkdown"><Message user={false} text={cell.source} /></div>;
+  if (cell.kind === "raw") return <div className="nbCell"><pre className="nbOut">{cell.source}</pre></div>;
+  return (
+    <div className="nbCell">
+      <div className="nbIn">
+        <span className="nbCount">[{cell.count ?? " "}]</span>
+        <Code text={cell.source} language={language} />
+      </div>
+      {cell.outputs.map((o, i) => <Output key={i} out={o} />)}
+    </div>
+  );
+}
+export function NotebookView({ notebook }: { notebook: Notebook }) {
+  return (
+    <div className="notebook scroll">
+      {notebook.cells.map((c, i) => <NotebookCell key={i} cell={c} language={notebook.language} />)}
+    </div>
+  );
+}
+function NotebookText({ text }: { text: string }) {
+  const parsed = useMemo(() => {
+    try {
+      return { notebook: parseNotebook(text) };
+    } catch (e) {
+      return { error: reason(e) };
+    }
+  }, [text]);
+  return "error" in parsed ? <p className="fileNote">{parsed.error}. Source shows it as it is.</p> : <NotebookView notebook={parsed.notebook} />;
+}
+
+function View({ kind, path, bytes, hidden }: { kind: FileKind; path: string; bytes: Uint8Array<ArrayBuffer>; hidden: boolean }) {
+  const text = useMemo(() => (binaryKind(kind) ? "" : decode(bytes)), [bytes, kind]);
+  const mime = fileType(path)!;
+  switch (kind) {
+    case "image":
+      return <Picture src={dataUrl(mime, bytes)} name={nameOf(path)} />;
+    case "svg":
+      return <Picture src={svgSource(text)} name={nameOf(path)} />;
+    case "pdf":
+      return <Pdf bytes={bytes} name={nameOf(path)} hidden={hidden} />;
+    case "video":
+    case "audio":
+      return <Media bytes={bytes} mime={mime} kind={kind} />;
+    case "csv":
+    case "tsv":
+      return <Table text={text} sep={kind === "csv" ? "," : "\t"} />;
+    case "json":
+      return <Json text={text} />;
+    case "jsonl":
+      return <JsonLines text={text} />;
+    case "markdown":
+      return <div className="scroll artifactPage"><Message user={false} text={text} /></div>;
+    case "notebook":
+      return <NotebookText text={text} />;
+  }
+}
+
+// A file by its type. Text kinds (a drawing, a table, JSON, Markdown, a notebook) have Preview and Source: Source is
+// the editor when the caller gives one (`source`), else the text as it is. `text` is an artifact's own text, drawn in
+// place of the file. `head` is what the bar shows first.
+export default function FilePreview({ path, scope, rev = 0, hidden, text, head, source, start = "preview" }: {
+  path: string;
+  scope: Data;
+  rev?: number;
+  hidden: boolean;
+  text?: string;
+  head?: React.ReactNode;
+  source?: (bar: React.ReactNode) => React.ReactNode;
+  start?: "preview" | "source";
+}) {
+  const kind = fileKind(path)!;
+  const elsewhere = !!useContext(Host) || !!scope.session;
+  const [mode, choose] = useState(start);
+  const [loaded, load] = useState<Loaded>();
+  const given = useMemo(() => (text === undefined ? undefined : new TextEncoder().encode(text)), [text]);
+  useEffect(() => {
+    if (given) return;
+    let live = true;
+    void loadFile(scope, path, elsewhere).then((r) => live && load(r));
+    return () => {
+      live = false;
+    };
+  }, [given, path, scope.thread, scope.project, scope.session, elsewhere, rev]);
+  const now: Loaded | undefined = given ? { state: "ready", bytes: given } : loaded;
+  const toggle = !binaryKind(kind) && (
+    <span className="seg fileMode" role="group" aria-label="View">
+      <button type="button" aria-pressed={mode === "preview"} onClick={() => choose("preview")}>Preview</button>
+      <button type="button" aria-pressed={mode === "source"} onClick={() => choose("source")}>Source</button>
+    </span>
+  );
+  const lead = <>{head}{toggle}</>;
+  if (mode === "source" && source) return <>{source(lead)}</>;
+  const bar = (head || toggle || now?.local) && (
+    <div className="fileBar">
+      {lead}
+      {now?.state === "ready" && <SystemActions scope={scope} path={path} local={now.local} />}
+    </div>
+  );
+  let body: React.ReactNode;
+  if (!now) body = <small className="fileNote">Opening {nameOf(path)}...</small>;
+  else if (now.state === "large")
+    body = <Card scope={scope} path={path} local={now.local} title="Too large to preview" detail={formatBytes(now.local.size) + ": Nova previews files up to " + formatBytes(PREVIEW_MAX) + "."} />;
+  else if (now.state === "failed") body = <p className="fileNote">{now.error}</p>;
+  else if (mode === "source") body = <pre className="fileSource scroll">{decode(now.bytes)}</pre>;
+  else body = <View kind={kind} path={path} bytes={now.bytes} hidden={hidden} />;
+  return (
+    <div className="filePreview" data-kind={kind}>
+      {bar}
+      {body}
+    </div>
+  );
+}

@@ -44,6 +44,15 @@ you see its steps as they happen, and they fold into one line when it's done.
 server prints it; **Stop** ends it and everything it started. Switch the page between **Desktop**, **Tablet** and
 **Phone** widths, and open **Console** to see the page's errors and failed loads; the pill counts them.
 
+**Files** opens a file by its type, and so do a turn's changed files and its artifact chips: pictures (PNG, JPEG,
+GIF, WebP, AVIF, BMP, ICO) fitted or at **100%** over a checkerboard, SVG drawings, PDFs with their pages, zoom and
+search, films and sounds (MP4, WebM, MOV, MP3, WAV, Ogg, M4A) with their own controls, CSV and TSV tables, JSON as a
+tree and JSON Lines a record a row, Markdown, and Jupyter notebooks with their outputs. **Preview** and **Source**
+switch a drawing, table, JSON, Markdown or notebook to its text. Previews open files up to 8 MB; a larger one, or one
+with no preview, says its size and offers **Open with system app** and **Show in folder**. Nothing a file holds runs:
+a drawing is shown as a picture, a notebook's HTML in a frame that runs no script, and a PDF in a locked view. A
+thread another computer runs shows its files from that computer.
+
 ![A coding thread: the request, the Pilot's steps, and the diff of three changed files](images/thread.png#gh-light-mode-only)
 ![A coding thread: the request, the Pilot's steps, and the diff of three changed files](images/thread-dark.png#gh-dark-mode-only)
 

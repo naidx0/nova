@@ -4,6 +4,7 @@ import { useContext, useEffect, useState } from "react";
 import type { Panel, TurnArtifact } from "./api";
 import { artifactGlyph, Host, type ThreadHost } from "./message";
 import { ImageGlyph } from "./icons";
+import { binaryKind, fileKind } from "./file_kind";
 
 export const HOST_OFFLINE = "Host computer offline";
 // This module comes with the Markdown renderer, which loads with no app state: it reaches the bridge when asked, and
@@ -71,17 +72,34 @@ export default function HostPicture({ host, path }: { host: ThreadHost; path: st
   if (error === HOST_OFFLINE) return <p className="stepMissing" role="status">{HOST_OFFLINE}</p>;
   return src ? <img className="stepPicture" src={src} alt="" decoding="async" /> : null;
 }
-// A turn's artifact in the pane, once its content (`content`, read by the caller) is in: a page or drawing in the
-// sandboxed Browser, anything else as a document. When it cannot be read the pane says why (Host computer offline).
+const namesBlocks = (text?: string) => {
+  try {
+    return Array.isArray(JSON.parse(text ?? "").blocks);
+  } catch {
+    return false;
+  }
+};
+// A turn's artifact in the pane, once its content (`content`, read by the caller) is in: a file with a view of its
+// own by its type (a picture, a PDF, a film or a sound read from where the thread runs, a drawing, table or notebook
+// from the artifact's own text), a page or other drawing in the sandboxed Browser, anything else as a document. When
+// it cannot be read the pane says why (Host computer offline).
 export async function openArtifact(a: TurnArtifact, content: Promise<string | null>, open: (p: Panel) => void) {
   const name = a.title || a.path;
   const from = a.thread ? { thread: a.thread } : {};
+  const kind = a.path ? fileKind(a.path) : null;
+  if (kind && binaryKind(kind)) {
+    content.catch(() => {});
+    return open({ tool: "Preview", name, path: a.path, ...from });
+  }
   let page;
   try {
     page = (await content) ?? undefined;
   } catch (e) {
     return open({ tool: "Preview", name, markdown: reason(e) });
   }
+  // Markdown and a page of blocks (JSON naming its blocks, drawn by blocks.tsx) stay documents.
+  if (kind && kind !== "markdown" && !(kind === "json" && namesBlocks(page)))
+    return open({ tool: "Preview", name, path: a.path, source: page, ...from });
   open(
     a.kind === "html" || a.language === "html" || artifactGlyph(a) === ImageGlyph || a.path.endsWith(".html")
       ? { tool: "Browser", name, html: page, source: page, ...from }

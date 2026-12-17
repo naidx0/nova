@@ -166,6 +166,40 @@ function permits(permission, details, app) {
   return permission === "clipboard-sanitized-write" || permission === "fullscreen";
 }
 
+// What the preview session lets a page load: the page itself, the web, and blob: or data: URLs of its own. A PDF also
+// gets Chromium's built-in viewer and that viewer's resources, and nothing else of the browser's own: no other file,
+// extension or browser page.
+const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
+function admits(url, target, pdf) {
+  if (url === target || /^https?:/.test(url) || /^(blob|data):/.test(url)) return true;
+  return !!pdf && (url.startsWith(PDF_VIEWER) || url.startsWith("chrome://resources/"));
+}
+
+// A PDF for the preview view, which Chromium's viewer reads only from a file: a new folder only this user can read
+// holding a file made new (as writePage), at most 8 MiB (what the engine reads whole) and a PDF by its first bytes. The
+// file keeps its name, so the viewer's bar says which document it is.
+const DOCUMENT_MAX = 8 * 1024 * 1024;
+async function writeDocument(bytes, root = tmpdir(), name = "") {
+  const head = bytes instanceof Uint8Array ? Buffer.from(bytes.subarray(0, 5)).toString("latin1") : "";
+  if (head !== "%PDF-" || bytes.length > DOCUMENT_MAX) throw Error("Not a PDF");
+  const file = join(await mkdtemp(join(root, "doc-")), /^[\w .()-]{1,80}\.pdf$/i.test(name) ? name : "document.pdf");
+  await writeFile(file, bytes, { flag: "wx", mode: 0o600 });
+  return file;
+}
+
+// A file of a thread opened by the system's own app, or shown in its folder (`reveal`). Only the engine names the
+// file (`file_locate`: inside the thread's folder or the chosen project, never a secret, never a copy of another
+// computer's thread) and says whether its app may open it: a program, a script or a shortcut is only shown.
+async function systemOpen(spec, reveal, request, shell) {
+  const path = spec?.path;
+  if (typeof path !== "string" || !path) throw Error("Missing path");
+  const found = await request("file_locate", { thread: spec.thread, project: spec.project, path });
+  if (reveal) return shell.showItemInFolder(found.path);
+  if (found.opens !== true) throw Error("Nova never opens a program or a script: it shows it in its folder instead");
+  const failed = await shell.openPath(found.path);
+  if (failed) throw Error(failed);
+}
+
 // An artifact's page for the system browser: a new folder only this user can read (mkdtemp makes it 0700) holding a
 // file made new (`wx` never opens one already there, a link included), so no other process can plant or read it.
 const PAGE_MAX = 32 * 1024 * 1024;
@@ -176,4 +210,7 @@ async function writePage(html, root = tmpdir()) {
   return file;
 }
 
-module.exports = { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl };
+module.exports = {
+  VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl,
+  admits, writeDocument, systemOpen,
+};

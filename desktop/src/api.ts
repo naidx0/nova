@@ -147,6 +147,9 @@ export type Panel = {
   thread?: string;
   // The changed file a page was opened from: its source opens read-only in the diff.
   file?: string;
+  // A file drawn by its type (a picture, a PDF, a film, a sound, a table, JSON, a notebook): read from where the thread
+  // runs, or drawn from `source` when it is an artifact's own text (file_preview.tsx).
+  path?: string;
 };
 export const initial = {
   theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
@@ -185,6 +188,11 @@ declare global {
       folder: (project: boolean) => Promise<string | undefined>;
       openExternal: (url: string) => Promise<void>;
       openHtml: (html: string) => Promise<void>;
+      // A PDF's bytes to a private file the preview view may show; its file: URL (main.cjs).
+      previewDocument: (bytes: Uint8Array, name: string) => Promise<string>;
+      // A thread's file opened by the system's own app, or shown in its folder; the engine names it (file_locate).
+      openFile: (file: { thread?: string; project?: string; path: string }) => Promise<void>;
+      showFile: (file: { thread?: string; project?: string; path: string }) => Promise<void>;
       update?: UpdateBridge;
       googleSignin: (client: string) => Promise<ConnectResult>;
       cancelGoogle: () => Promise<void>;
@@ -878,6 +886,7 @@ export interface DesktopRpc {
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
+  file_locate: [ProjectScope & { path: string }, { path: string; size: number; opens: boolean }];
   pasted_picture: [{ thread: string; path: string }, { mime: string; data: string }];
   turnChanges: [{ thread: string }, TurnChanges[]];
   search: [ProjectScope & { query: string; commands?: string[] }, SearchResult];

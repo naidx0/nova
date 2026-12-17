@@ -1,0 +1,204 @@
+// What the file previews read out of a file's text: a table's rows and column widths, JSON Lines, a Jupyter
+// notebook's cells and outputs, a code cell's tokens. Pure, so the tests read them without a window.
+
+// Bytes a preview opens at most: what the engine reads whole (envapi::thread::FILE_MAX).
+export const PREVIEW_MAX = 8 * 1024 * 1024;
+// Children of one JSON object or array drawn before a "Show more".
+export const JSON_CHILDREN = 200;
+
+export const formatBytes = (n: number) =>
+  n < 1024 ? n + " B" : n < 1024 * 1024 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB" : (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
+
+export function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
+  const text = atob(data);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return bytes;
+}
+
+// A CSV (RFC 4180: quoted cells, doubled quotes, line breaks inside quotes, CRLF) or TSV (no quoting: a tab and a line
+// break always end a cell). A byte order mark is dropped, and a last line break makes no empty row.
+export function parseDelimited(text: string, sep: "," | "\t"): string[][] {
+  const rows: string[][] = [];
+  const quotes = sep === ",";
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else quoted = false;
+    } else if (c === '"' && quotes && cell === "") quoted = true;
+    else if (c === sep) {
+      row.push(cell);
+      cell = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else cell += c;
+  }
+  if (cell !== "" || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+// Each column's width in characters, from the header and the first `sample` rows: the longest first line of a cell,
+// between 3 and 40.
+export function columnWidths(rows: string[][], sample = 500): number[] {
+  const seen = rows.slice(0, sample + 1);
+  const count = seen.reduce((n, r) => Math.max(n, r.length), 0);
+  return Array.from({ length: count }, (_, c) =>
+    Math.min(40, Math.max(3, ...seen.map((r) => (r[c] ?? "").split(/\r?\n/, 1)[0].length))),
+  );
+}
+
+// Columns whose every sampled cell below the header is a number (or empty): they read right-aligned.
+export function numericColumns(rows: string[][], sample = 500): boolean[] {
+  const body = rows.slice(1, sample + 1);
+  const count = rows.slice(0, sample + 1).reduce((n, r) => Math.max(n, r.length), 0);
+  const number = /^[-+]?(?:\d[\d,_]*)?(?:\.\d+)?(?:e[-+]?\d+)?%?$/i;
+  return Array.from({ length: count }, (_, c) => {
+    const cells = body.map((r) => (r[c] ?? "").trim()).filter(Boolean);
+    return cells.length > 0 && cells.every((v) => number.test(v) && /\d/.test(v));
+  });
+}
+
+// JSON Lines: one value a line, blank lines skipped, a line that does not parse kept with why.
+export type JsonLine = { line: number; text: string; value?: unknown; error?: string };
+export function parseJsonl(text: string): JsonLine[] {
+  const out: JsonLine[] = [];
+  text.split(/\r?\n/).forEach((raw, i) => {
+    if (!raw.trim()) return;
+    try {
+      out.push({ line: i + 1, text: raw, value: JSON.parse(raw) });
+    } catch (e) {
+      out.push({ line: i + 1, text: raw, error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+  return out;
+}
+
+// A JSON value's one-line summary, as a collapsed tree row shows it.
+export function summary(value: unknown): string {
+  if (Array.isArray(value)) return value.length === 1 ? "[1 item]" : "[" + value.length + " items]";
+  if (value && typeof value === "object") {
+    const n = Object.keys(value).length;
+    return n === 1 ? "{1 key}" : "{" + n + " keys}";
+  }
+  return JSON.stringify(value) ?? String(value);
+}
+
+// The escape sequences a terminal colours text with (a traceback is full of them): never drawn.
+const ANSI = new RegExp(String.fromCharCode(27) + "\\[[0-9;?]*[A-Za-z]", "g");
+export const stripAnsi = (text: string) => text.replace(ANSI, "");
+
+// A notebook's output, as the preview draws it. A picture is a data: URL of a PNG, JPEG or GIF (or an SVG drawn as
+// a picture, so its scripts never run); HTML is drawn in a frame that runs nothing (`frameDocument`).
+export type CellOutput =
+  | { kind: "text"; text: string; stderr?: boolean }
+  | { kind: "image"; src: string }
+  | { kind: "html"; html: string }
+  | { kind: "markdown"; text: string }
+  | { kind: "error"; text: string };
+export type Cell = { kind: "markdown" | "code" | "raw"; source: string; count: number | null; outputs: CellOutput[] };
+export type Notebook = { language: string; cells: Cell[] };
+type Json = Record<string, unknown>;
+const joined = (s: unknown) => (Array.isArray(s) ? s.filter((x) => typeof x === "string").join("") : typeof s === "string" ? s : "");
+const BASE64 = /^[A-Za-z0-9+/=\s]+$/;
+export const svgSource = (svg: string) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+
+function output(o: Json): CellOutput | null {
+  if (o.output_type === "stream") return { kind: "text", text: stripAnsi(joined(o.text)), stderr: o.name === "stderr" || undefined };
+  if (o.output_type === "error") {
+    const trace = Array.isArray(o.traceback) ? joined((o.traceback as unknown[]).map((l) => String(l) + "\n")) : "";
+    return { kind: "error", text: stripAnsi(trace || String(o.ename ?? "Error") + ": " + String(o.evalue ?? "")) };
+  }
+  if (o.output_type !== "execute_result" && o.output_type !== "display_data") return null;
+  const data = (o.data && typeof o.data === "object" ? o.data : {}) as Json;
+  for (const mime of ["image/png", "image/jpeg", "image/gif"]) {
+    const raw = joined(data[mime]);
+    if (raw && BASE64.test(raw)) return { kind: "image", src: "data:" + mime + ";base64," + raw.replace(/\s/g, "") };
+  }
+  if (data["image/svg+xml"]) return { kind: "image", src: svgSource(joined(data["image/svg+xml"])) };
+  if (data["text/html"]) return { kind: "html", html: joined(data["text/html"]) };
+  if (data["text/markdown"]) return { kind: "markdown", text: joined(data["text/markdown"]) };
+  if (data["text/plain"]) return { kind: "text", text: stripAnsi(joined(data["text/plain"])) };
+  return null;
+}
+
+// A Jupyter notebook (nbformat 4). Anything else is refused with why.
+export function parseNotebook(text: string): Notebook {
+  const nb = JSON.parse(text) as Json;
+  if (!nb || typeof nb !== "object" || !Array.isArray(nb.cells)) throw new Error("Not a Jupyter notebook (format 4)");
+  const meta = (nb.metadata ?? {}) as Json;
+  const info = (meta.language_info ?? {}) as Json;
+  const spec = (meta.kernelspec ?? {}) as Json;
+  const language = String(info.name ?? spec.language ?? "python").toLowerCase();
+  const cells = (nb.cells as Json[]).filter((c) => c && typeof c === "object").map((c): Cell => {
+    const kind = c.cell_type === "markdown" || c.cell_type === "raw" ? c.cell_type : "code";
+    const outputs = kind === "code" && Array.isArray(c.outputs) ? (c.outputs as Json[]).map(output).filter((o) => o !== null) : [];
+    return { kind, source: joined(c.source), count: typeof c.execution_count === "number" ? c.execution_count : null, outputs };
+  });
+  return { language, cells };
+}
+
+// The document a notebook's HTML output is drawn as, inside a frame with `sandbox` and no allow-scripts: its own policy
+// loads nothing but inline styles and data: pictures, so no script runs and nothing is fetched. `ink` is the theme's
+// text colour and `font` its family, read from the app's tokens by the caller.
+export const FRAME_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+export const frameDocument = (html: string, ink: string, font: string, dark: boolean) =>
+  '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
+  FRAME_POLICY +
+  '"><style>:root{color-scheme:' + (dark ? "dark" : "light") + "}body{margin:0;color:" + ink + ";font:13px/1.5 " + font +
+  "}table{border-collapse:collapse}th,td{padding:2px 8px;text-align:right}</style></head><body>" +
+  html +
+  "</body></html>";
+
+// A code cell's text as tokens to colour: keywords, strings, comments and numbers, by the notebook's language. Any
+// language gets strings, numbers and its comments; Python, R, Julia and JavaScript also get their keywords.
+export type Token = { text: string; kind?: "keyword" | "string" | "comment" | "number" };
+const KEYWORDS: Record<string, string[]> = {
+  python: ("False None True and as assert async await break class continue def del elif else except finally for from " +
+    "global if import in is lambda nonlocal not or pass raise return try while with yield").split(" "),
+  r: "if else repeat while function for in next break TRUE FALSE NULL Inf NaN NA library return".split(" "),
+  julia: "begin while if for try return break continue function macro quote let local global const do struct module using import export end else elseif catch finally true false nothing".split(" "),
+  javascript: "async await break case catch class const continue default delete do else export extends false finally for function if import in instanceof let new null return switch this throw true try typeof var void while yield".split(" "),
+};
+export function highlight(code: string, language: string): Token[] {
+  const words = new Set(KEYWORDS[language] ?? KEYWORDS[language === "typescript" ? "javascript" : ""] ?? []);
+  const comment = language === "javascript" || language === "typescript" ? "//[^\\n]*" : "#[^\\n]*";
+  const lexer = new RegExp(
+    "(" + comment + ")|(\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')|" +
+      "(\\b\\d[\\d_]*(?:\\.\\d+)?(?:e[-+]?\\d+)?\\b)|([A-Za-z_][A-Za-z0-9_]*)",
+    "g",
+  );
+  const out: Token[] = [];
+  let at = 0;
+  const plain = (text: string) => {
+    if (!text) return;
+    const last = out.at(-1);
+    if (last && !last.kind) last.text += text;
+    else out.push({ text });
+  };
+  for (const m of code.matchAll(lexer)) {
+    plain(code.slice(at, m.index));
+    at = m.index + m[0].length;
+    if (m[1]) out.push({ text: m[0], kind: "comment" });
+    else if (m[2]) out.push({ text: m[0], kind: "string" });
+    else if (m[3]) out.push({ text: m[0], kind: "number" });
+    else if (words.has(m[0])) out.push({ text: m[0], kind: "keyword" });
+    else plain(m[0]);
+  }
+  plain(code.slice(at));
+  return out;
+}

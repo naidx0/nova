@@ -26,6 +26,7 @@ export default function Editor({
   rev,
   editable: asked = false,
   children,
+  fallback,
 }: {
   name: string;
   line?: number;
@@ -36,6 +37,8 @@ export default function Editor({
   editable?: boolean;
   // The file's bar: what the caller shows beside its save state.
   children?: React.ReactNode;
+  // What shows in place of a file the editor cannot open as text (binary, or too large), given why.
+  fallback?: (error: string) => React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -168,7 +171,7 @@ export default function Editor({
       {state.kind === "failed" && <p className="saveNote">{state.note}</p>}
       <div className={"scroll" + (prefs.compact ? " compact" : "")}>
         <div ref={ref} />
-        {error}
+        {error && fallback ? fallback(error) : error}
       </div>
     </>
   );
