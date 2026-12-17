@@ -615,7 +615,11 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
     #[cfg(target_os = "macos")]
     if path.to_ascii_lowercase().ends_with(".app") {
         let named = root.join(&path);
-        let (_, own) = sequence_core::runfolder::own_folders()?;
+        let (_, mut own) = sequence_core::runfolder::own_folders()?;
+        own.retain(|dir| {
+            !dir.canonicalize()
+                .is_ok_and(|parent| root.starts_with(parent))
+        });
         let roots = sequence_core::envapi::Roots::new(None, std::slice::from_ref(&root), &own);
         let real = roots
             .allows(named.to_str().ok_or(missing)?)
@@ -658,15 +662,6 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
         .canonicalize()
         .map_err(e)?;
     let digest = sequence_core::proof::sha256_hex(a.content.as_bytes());
-    let root = store.join(format!("output-{}-{}", a.id, digest));
-    match fs::create_dir(&root) {
-        Ok(()) => (),
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
-        Err(err) => return Err(e(err)),
-    }
-    if root.canonicalize().map_err(e)? != root {
-        return Err(changed.into());
-    }
     let ext = match a.language.as_str() {
         "markdown" | "md" => "md",
         "html" | "svg" | "json" | "csv" | "tsv" => &a.language,
@@ -683,23 +678,52 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
         .trim_end_matches(&format!(".{ext}"))
         .trim_matches('.');
     let name = format!("{}.{ext}", if stem.is_empty() { "Document" } else { stem });
-    let path = root.join(&name);
-    let mut options = fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    match options.open(&path) {
-        Ok(mut file) => file.write_all(a.content.as_bytes()).map_err(e)?,
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
-        Err(err) => return Err(e(err)),
-    }
-    if path.canonicalize().map_err(e)? != path
-        || !path.is_file()
-        || fs::metadata(&path).map_err(e)?.len() != a.content.len() as u64
-        || fs::read(&path).map_err(e)? != a.content.as_bytes()
-    {
-        return Err(changed.into());
-    }
+    let base = format!("output-{}-{}", a.id, digest);
+    let mut index = 0u64;
+    let root = loop {
+        let root = store.join(if index == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{index}")
+        });
+        match fs::create_dir(&root) {
+            Ok(()) => (),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(err) => return Err(e(err)),
+        }
+        if root.canonicalize().map_err(e)? != root {
+            return Err(changed.into());
+        }
+        let path = root.join(&name);
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o400);
+        match options.open(&path) {
+            Ok(mut file) => {
+                file.write_all(a.content.as_bytes()).map_err(e)?;
+                #[cfg(windows)]
+                {
+                    let mut permissions = file.metadata().map_err(e)?.permissions();
+                    permissions.set_readonly(true);
+                    file.set_permissions(permissions).map_err(e)?;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(err) => return Err(e(err)),
+        }
+        if path.canonicalize().map_err(e)? != path || !path.is_file() {
+            return Err(changed.into());
+        }
+        let meta = fs::metadata(&path).map_err(e)?;
+        if meta.permissions().readonly()
+            && meta.len() == a.content.len() as u64
+            && fs::read(&path).map_err(e)? == a.content.as_bytes()
+        {
+            break root;
+        }
+        index += 1;
+    };
     let mut found = located_output(&root, &name)?;
     found["stored"] = json!(true);
     Ok(found)

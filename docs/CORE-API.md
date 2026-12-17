@@ -5562,7 +5562,7 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 | Desktop RPC | Params | Result |
 |---|---|---|
 | `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
-| `output_file` | exactly `{thread,artifact_id}` or `{thread,message_id}` with a string thread id and a numeric row id | `file_locate` result plus canonical `root`. Only that local thread's artifact or non-user file widget, never a supplied path. Complete pathless documents get a private copy beside the store and `stored: true`. |
+| `output_file` | exactly `{thread,artifact_id}` or `{thread,message_id}` with a string thread id and a numeric row id | `file_locate` result plus canonical `root`. Only that local thread's artifact or non-user file widget, never a supplied path. Complete pathless documents get a private read-only copy beside the store and `stored: true`. If the copy changes, a new folder keeps the original without overwriting edits. |
 | `file_locate` | `{thread?,project?,path}`, for a thread this computer runs or the chosen project | `{path,size,opens,modified,probe}` gives the canonical path, byte length, system-open eligibility, last change (milliseconds since 1970 or null), and SHA-256 of the first 8 KiB (or the whole file if shorter) as lowercase hex when eligible, otherwise null |
 | `pasted_picture` | `{thread,path}`, `path` a picture the thread's own prompt pasted (`@path` or `@"path"`), as written there | `{mime,data}`, the whole picture as base64 |
 | `artifact` | `{id,thread?}`; when supplied, `thread` must own that version. For a copy, `id` is the host's artifact id | the content as a string |

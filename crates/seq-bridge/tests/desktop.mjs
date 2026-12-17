@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -930,6 +930,11 @@ test("output_file resolves only this local thread's stored artifact or file widg
     const app = await lookup({ artifact_id: artifact("Editor.app") });
     assert.equal(app.path, bundle);
     assert.equal(app.opens, false);
+    const owned = join(env.SEQUENCE_DATA, "worktree");
+    mkdirSync(join(owned, "Preview.app"), { recursive: true });
+    db.prepare("UPDATE threads SET worktree=? WHERE id=?").run(owned, thread);
+    assert.equal((await lookup({ artifact_id: artifact("Preview.app") })).path, join(owned, "Preview.app"));
+    db.prepare("UPDATE threads SET worktree=NULL WHERE id=?").run(thread);
     symlinkSync(project, join(project, "Alias.app"));
     await assert.rejects(lookup({ artifact_id: artifact("Alias.app") }));
   }
@@ -939,8 +944,16 @@ test("output_file resolves only this local thread's stored artifact or file widg
   assert.equal(saved.opens, true);
   assert.equal(saved.stored, true);
   assert.equal((await lookup({ artifact_id: stored })).path, saved.path);
+  if (process.platform !== "win32") assert.equal(statSync(saved.path).mode & 0o777, 0o400);
+  else assert.equal(statSync(saved.path).mode & 0o222, 0);
+  // An editor may replace even a read-only export. Keep those edits and materialize the original again.
+  chmodSync(saved.path, 0o600);
   writeFileSync(saved.path, "Other");
-  await assert.rejects(lookup({ artifact_id: stored }));
+  chmodSync(saved.path, 0o400);
+  const fresh = await lookup({ artifact_id: stored });
+  assert.notEqual(fresh.root, saved.root);
+  assert.equal(readFileSync(fresh.path, "utf8"), "Draft");
+  assert.equal((await lookup({ artifact_id: stored })).path, fresh.path);
   assert.equal(readFileSync(saved.path, "utf8"), "Other");
   const tree = join(project, "..", "writing");
   mkdirSync(tree);
