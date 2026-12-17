@@ -139,8 +139,17 @@ const Approval = (props: React.ComponentProps<typeof import("./thread").Approval
 let panes: Pick<typeof import("react-resizable-panels"), "Group" | "Panel" | "Separator"> | undefined;
 const loadPanes = () =>
   import("react-resizable-panels").then(({ Group, Panel, Separator }) => (panes = { Group, Panel, Separator }));
-const host = () => Object.assign(document.createElement("div"), { className: "slot" });
-function Slot({ host }: { host: HTMLElement }) {
+// During the static render there is no portal target. Slot draws its contents in place.
+const host = () => typeof document === "undefined" ? [] as React.ReactNode[] :
+  Object.assign(document.createElement("div"), { className: "slot" });
+type PaneHost = ReturnType<typeof host>;
+function portal(content: React.ReactNode, target: PaneHost) {
+  if (!Array.isArray(target)) return createPortal(content, target);
+  target.push(content);
+  return null;
+}
+function Slot({ host }: { host: PaneHost }) {
+  if (Array.isArray(host)) return <div className="slot">{host}</div>;
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => ref.current!.append(host), [host]);
   return <div ref={ref} className="slot" />;
@@ -156,8 +165,6 @@ const ActionsButton = lazy(() => import("./actions").then((m) => ({ default: m.A
 const UpdateHost = lazy(() => loadBench().then((m) => ({ default: m.UpdateHost })));
 const Popups = lazy(() => loadBench().then((m) => ({ default: m.Popups })));
 import { windowsOf } from "./quota_windows";
-const Quota = lazy(() => import("./quota").then(m => ({ default: m.Quota })));
-const Footer = lazy(() => import("./quota").then(m => ({ default: m.Footer })));
 const PlanBreakdown = lazy(() => import("./quota").then(m => ({ default: m.PlanBreakdown })));
 const Session = lazy(() => import("./session"));
 // The model picker draws only once it is opened: it loads after the first paint.
@@ -181,7 +188,7 @@ export function ranked<T>(items: T[], query: string, words: (item: T) => string[
     ? items.filter((item) => words(item).some((w) => w.toLowerCase().includes(q.toLowerCase())))
     : out;
 }
-import "./theme.css";
+import type { Launch } from "./boot";
 
 const empty: Home = {
   projects: [],
@@ -554,7 +561,14 @@ function Thumbnail({ file }: { file: File }) {
   }, [file]);
   return <img ref={img} alt={file.name} />;
 }
-function App() {
+function stored(value: string | null) {
+  try {
+    return JSON.parse(value || "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; meters: typeof import("./quota") }) {
   const [edit, setEdit] = useState("");
   const [roomLink, setRoomLink] = useState("");
   const roomDialog = ["Join room", "Share room", "Share", "Invite person"].includes(edit);
@@ -572,12 +586,12 @@ function App() {
   // The sidebar's width: it follows the pointer 1:1 while its edge is dragged, and on release settles on the nearest
   // of 232, 304 and 440px on a spring (theme.css, .split[data-snapping]); let go under 58px and it folds away.
   const [hosts] = useState(() => ({ side: host(), main: host(), center: host() }));
-  const [, arrive] = useState(!!panes);
-  useEffect(() => void Promise.all([loadPanes(), loadLogo().catch(() => {})]).then(() => arrive(true)), []);
+  const [, arrive] = useState(false);
+  useEffect(() => { void loadLogo().then(() => arrive(true), () => {}); }, []);
   const P = panes;
   const sidePanel = useRef<PanelImperativeHandle>(null);
   const split = useRef<HTMLDivElement>(null);
-  const sideWidth = useRef(Math.min(440, Math.max(232, Number(localStorage.getItem("sidebarWidth")) || 304)));
+  const sideWidth = useRef(launch?.width ?? 304);
   // The spring runs only for a drag's release, a key or the toggle: never while the edge follows the pointer, and
   // never while the window itself resizes. A release switches it on before the panes apply their snap.
   const settling = useRef(0);
@@ -611,7 +625,7 @@ function App() {
   // When the person last saw each thread: a watermark, never a state flag. Opening a thread moves it to now, and so
   // does any change to the open thread while the window is in front.
   const [visits, visit] = useState<Record<string, number>>(() =>
-    JSON.parse(localStorage.getItem("visits") || localStorage.getItem("seenDone") || "{}"),
+    stored(localStorage.getItem("visits") || localStorage.getItem("seenDone")),
   );
   const look = (t?: Data) =>
     t && visit((last) => {
@@ -622,7 +636,7 @@ function App() {
       return next;
     });
   const [marks, setMarks] = useState<Record<string, Mark>>(() =>
-    JSON.parse(localStorage.getItem("projectMarks") || "{}"),
+    stored(localStorage.getItem("projectMarks")),
   );
   const markOf = (path: string) => marks[projectName(path)] || autoMark(projectName(path));
   function setMark(path: string, mark: Mark) {
@@ -664,7 +678,7 @@ function App() {
   useEffect(() => setTrail((t) => places.visit(t, { page, thread })), [page, thread]);
   const [panel, open] = useState<Panel>(),
     [popup, menu] = useState(""),
-    [text, type] = useState(""),
+    [text, setText] = useState(() => launch?.box.value || ""),
     [query, search] = useState("");
   // Settings opens on Appearance, or on the tab asked for (Edit profile asks for General).
   const [settingsAt, settingsTab] = useState("Appearance");
@@ -672,9 +686,21 @@ function App() {
     settingsTab(tab);
     menu("Settings");
   }
+  // Enter confirms one revision, including any clipboard reads already started.
+  const draftVersion = useRef(0);
+  const queued = useRef<number | undefined>(undefined);
+  function editDraft() {
+    draftVersion.current++;
+    queued.current = undefined;
+  }
+  function type(next: React.SetStateAction<string>) {
+    editDraft();
+    setText(next);
+  }
+  const [configured, configure] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(() => ({
     ...initial,
-    ...JSON.parse(localStorage.getItem("appearance") || "{}"),
+    ...stored(localStorage.getItem("appearance")),
   }));
   function save(patch: Partial<Prefs>) {
     const next = { ...prefs, ...patch };
@@ -686,9 +712,15 @@ function App() {
     let current = true;
     call<Partial<Prefs>>("settings").then(
       (p) => {
-        if (current) setPrefs((last) => ({ ...last, ...p }));
+        if (current) {
+          setPrefs((last) => ({ ...last, ...p }));
+          configure(true);
+        }
       },
-      () => {},
+      () => {
+        queued.current = undefined;
+        if (current) configure(true);
+      },
     );
     return () => {
       current = false;
@@ -736,7 +768,9 @@ function App() {
     bump((n) => n + 1);
     queries.refresh(["home", "detail", "activity", "usage", "machines", "remote_jobs"], thread);
   }, [thread]);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLTextAreaElement | null>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  const [pendingPastes, countPastes] = useState(launch?.pastes.length ? 1 : 0);
   const archived = useQuery<Pick<Thread, "id" | "title">[]>(
     popup === "Archive" ? "archived_threads" : "",
   );
@@ -847,7 +881,15 @@ function App() {
     scope,
     0, identity,
   );
-  const [caret, setCaret] = useState<number>();
+  const [caret, setCaret] = useState(() => launch?.box.selectionStart);
+  useLayoutEffect(() => {
+    const box = launch?.box;
+    if (!box) return;
+    // Focus can predate React, so listen on the live textarea itself.
+    const moved = () => setCaret(box.selectionStart);
+    box.addEventListener("selectionchange", moved);
+    return () => box.removeEventListener("selectionchange", moved);
+  }, [launch]);
   const before = text.slice(0, caret ?? text.length);
   const after = text.slice(caret ?? text.length);
   const mention = before.match(/(?:^|\s)([@/])([^\s]*)$/);
@@ -1047,6 +1089,7 @@ function App() {
   function attach(files: File[]) {
     if (!files.length) return;
     if (files.some((file) => file.size > 25 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type))) {
+      queued.current = undefined;
       report("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.");
       return;
     }
@@ -1060,6 +1103,7 @@ function App() {
     go(places.here(next).page, places.here(next).thread);
   }
   function go(page: string, id?: string) {
+    queued.current = undefined;
     // A pick made in one thread never follows the person to another, or back.
     pin(undefined);
     look(home.workbench.threads.find((t) => t.id === id));
@@ -1097,11 +1141,18 @@ function App() {
     const takeConnect = () => window.nova.connectLink?.().then((offer) => {
       if (offer) link.offer(offer);
     });
-    queueMicrotask(takeLink);
-    queueMicrotask(takeConnect);
+    // Restoring the page closes dialogs. Consume pending links only once that navigation is over.
+    const restored = Promise.resolve(window.nova.update?.("resume")).then((s) => {
+      if (s?.thread) now.current.go("Thread", s.thread);
+      else if (s?.page) now.current.go(s.page);
+    }, () => {});
+    void restored.then(() => {
+      void takeLink();
+      void takeConnect();
+    });
     const unlisten = window.nova.listen(({ topic, payload }) => {
-      if (topic === "room-link") return void takeLink();
-      if (topic === "connect-link") return void takeConnect();
+      if (topic === "room-link") return void restored.then(takeLink);
+      if (topic === "connect-link") return void restored.then(takeConnect);
       if (topic === "peers://join_request" && !reviewingRoom.current && payload?.target?.into === "chat") {
         notify((toast) => toast.info("Someone wants to join " + payload.target.title, {
           action: { label: "Review", onClick: () => form("Join room") },
@@ -1116,7 +1167,10 @@ function App() {
       if (topic.startsWith("terminal://") || topic.startsWith("actions.")) return;
       // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
       if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
-      if (topic === "offline") report("Engine disconnected. Restart Nova.");
+      if (topic === "offline") {
+        queued.current = undefined;
+        report("Engine disconnected. Restart Nova.");
+      }
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
     });
@@ -1137,6 +1191,7 @@ function App() {
         search("");
       }
       if (e.key === "Escape") {
+        queued.current = undefined;
         menu("");
         form("");
         slide("");
@@ -1227,6 +1282,7 @@ function App() {
   function localSlash(t: string) {
     if (!slashes.some(([c]) => c === t)) return false;
     if (t === "/model") {
+      if (!provider || !model) return false;
       showModes(false);
       menu("Models");
     }
@@ -1257,14 +1313,30 @@ function App() {
   }
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = offerNote(providers, provider?.id, chosen?.providers, chosen?.name);
+  const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
   const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
+  useEffect(() => {
+    if (snapshots.error || models.error) queued.current = undefined;
+    if (!ready) return;
+    if (!performance.getEntriesByName("nova:ready").length) performance.mark("nova:ready");
+    if (newThread && queued.current === draftVersion.current && canSend) void send();
+    queued.current = undefined;
+  }, [ready, snapshots.error, models.error]);
   async function send() {
+    if (!ready && newThread) {
+      if (snapshots.error || models.error) return;
+      if (text.trim() || pictures.length || pendingPastes) queued.current = draftVersion.current;
+      return;
+    }
     if (!canSend || !model) return;
+    queued.current = undefined;
     if (!pictures.length && localSlash(text.trim())) {
       type("");
       setCaret(undefined);
       return;
     }
+    const version = draftVersion.current;
+    const visit = place.current.visit;
     working(true);
     try {
       let path: string | undefined = scope.project;
@@ -1319,6 +1391,11 @@ function App() {
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
       }
+      // Clear at dispatch. Navigation can save a replacement under this key before the reply.
+      if (draftVersion.current === version) {
+        drafts.delete(draftKey);
+        setText("");
+      }
       const tid = await call<string>("send", {
         ...promptLocation(task ? undefined : thread, path, task ? "local" : machine, !task && worktree),
         provider: provider.id,
@@ -1326,8 +1403,13 @@ function App() {
         effort,
         text: prompt,
         permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
+      }).catch(err => {
+        if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
+        else if (draftVersion.current === version) setText(text);
+        throw err;
       });
       updatePictures(() => []);
+      if (place.current.visit !== visit) return refreshThread(tid);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
       pin(undefined);
       if (!thread || task) {
@@ -1337,11 +1419,11 @@ function App() {
         multiplayer(false);
         setPage("Thread");
       }
-      drafts.delete(thread || "new");
-      type("");
       refreshThread(tid);
+    } catch (err) {
+      report(reason(err));
     } finally {
-      setCaret(undefined);
+      if (draftVersion.current === version) setCaret(undefined);
       working(false);
     }
   }
@@ -1670,6 +1752,61 @@ function App() {
             </Workbench>
             </Suspense>
   );
+  const placeholder = newThread
+    ? "Describe a task or ask a question…"
+    : task
+      ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "…"
+      : pilot
+        ? pilotPlaceholder(pilot.name, pilotFolder)
+        : channel
+          ? "Message #" + channel.title
+          : "Send a follow-up…";
+  // Keep the browser's live editing session (including composition and undo) as the panes take over.
+  useLayoutEffect(() => {
+    if (!launch || !slot.current) {
+      input.current = null;
+      return;
+    }
+    const box = launch.box;
+    input.current = box;
+    if (box.parentNode !== slot.current) {
+      if (box.isConnected) slot.current.moveBefore(box, null);
+      else slot.current.append(box);
+    }
+    if (box.placeholder !== placeholder) box.placeholder = placeholder;
+    if (suggesting) {
+      box.setAttribute("aria-controls", "suggestions");
+      box.setAttribute("aria-activedescendant", "suggestion-" + pickAt);
+    } else {
+      box.removeAttribute("aria-controls");
+      box.removeAttribute("aria-activedescendant");
+    }
+    if (!launch.events.signal.aborted) {
+      launch.events.abort();
+      type(box.value);
+      if (launch.send) queued.current = draftVersion.current;
+      setCaret(box.selectionStart);
+      if (launch.pastes.length) {
+        countPastes(1);
+        void Promise.all(launch.pastes.splice(0)).then(results => {
+          for (const result of results) {
+            if (result.status === "fulfilled") attach(result.value);
+            else {
+              queued.current = undefined;
+              report(reason(result.reason));
+            }
+          }
+          countPastes(n => n - 1);
+        });
+      }
+      document.getElementById("first")!.remove();
+      performance.mark("nova:commit");
+      if (launch.search) menu("Search");
+      if (launch.click) Array.from(document.getElementById("root")!.querySelectorAll("button")).find(
+        b => (b.title || b.textContent) === launch.click,
+      )?.click();
+    } else if (box.value !== text) box.value = text;
+  }, [starter, shared, placeholder, suggesting, pickAt, text]);
   const fail =
     error ||
     snapshots.error ||
@@ -1770,7 +1907,7 @@ function App() {
         </button>
         <div className="grow" />
         <Suspense fallback={null}>
-          <UpdateHost thread={thread} page={page} go={go} />
+          {launch && <UpdateHost thread={thread} page={page} />}
         </Suspense>
         <div className="usageDock" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
           <Suspense fallback={null}><Quota limits={limits} open={() => menu(popup === "Usage" ? "" : "Usage")} /></Suspense>
@@ -1893,7 +2030,7 @@ function App() {
           <div className="pane grow"><Slot host={hosts.main} /></div>
         </div>
       )}
-      {sidebar && createPortal(
+      {sidebar && portal(
         <aside className="sidebar">
           {work ? (
             <>
@@ -2014,7 +2151,7 @@ function App() {
         </aside>,
         hosts.side,
       )}
-      {createPortal(
+      {portal(
       <main>
         <header>
           {(work || coding) && (
@@ -2135,7 +2272,7 @@ function App() {
       </main>,
         hosts.main,
       )}
-      {createPortal(
+      {portal(
         <>
           {starter ? (
             <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}
@@ -2265,7 +2402,7 @@ function App() {
                       ))}
                   </Menu>
                 )}
-                {popup === "Models" && (
+                {popup === "Models" && provider && model && (
                   <ModelPicker
                     provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id, model?.id), chosen?.providers)} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
@@ -2333,6 +2470,7 @@ function App() {
                     {pictures.map((file, i) => (
                       <button key={i} disabled={busy} aria-label={"Remove " + file.name}
                         onClick={() => {
+                          editDraft();
                           updatePictures((files) => files.filter((_, index) => index !== i));
                           input.current?.focus();
                         }}>
@@ -2359,44 +2497,36 @@ function App() {
                   onDrop={(e) => {
                     if (!e.dataTransfer.types.includes("Files")) return;
                     e.preventDefault();
-                    if (!busy) attach(imageFiles(e.dataTransfer));
+                    if (!busy) {
+                      editDraft();
+                      attach(imageFiles(e.dataTransfer));
+                    }
                     input.current?.focus();
                   }}
                 >
-                  <textarea
+                  <div className="slot" ref={slot}
                     onPaste={(e) => {
                       if (busy) {
                         if (e.clipboardData.types.includes("Files")) e.preventDefault();
                         return;
                       }
+                      editDraft();
                       const result = pasteImages(e.clipboardData, window.nova.clipboardImage);
                       if (Array.isArray(result) || !e.clipboardData.getData("text/plain")) e.preventDefault();
                       if (Array.isArray(result)) attach(result);
-                      else void result.then(attach).catch((err) => report(reason(err)));
+                      else {
+                        countPastes(n => n + 1);
+                        void result.then(attach).catch(err => {
+                          queued.current = undefined;
+                          report(reason(err));
+                        }).finally(() => countPastes(n => n - 1));
+                      }
                     }}
-                    ref={input}
-                    rows={1}
-                    aria-label="Message"
-                    aria-controls={suggesting ? "suggestions" : undefined}
-                    aria-activedescendant={suggesting ? "suggestion-" + pickAt : undefined}
-                    value={text}
-                    placeholder={
-                      newThread
-                        ? "Describe a task or ask a question…"
-                        : task
-                          ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "…"
-                          : pilot
-                            ? pilotPlaceholder(pilot.name, pilotFolder)
-                            : channel
-                              ? "Message #" + channel.title
-                              : "Send a follow-up…"
-                    }
                     onFocus={() => hush("")}
-                    onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-                    onChange={(e) => {
-                      setCaret(e.currentTarget.selectionStart);
+                    onInput={() => {
+                      setCaret(input.current!.selectionStart);
                       hush("");
-                      type(e.target.value);
+                      type(input.current!.value);
                     }}
                     onKeyDown={(e) => {
                       const enter =
@@ -2422,7 +2552,7 @@ function App() {
                         }
                       }
                       // Shift+Tab opens the permission modes in the effort picker; there it steps through them.
-                      if (e.key === "Tab" && e.shiftKey && coding && mode) {
+                      if (e.key === "Tab" && e.shiftKey && coding && mode && provider && model) {
                         e.preventDefault();
                         showModes(true);
                         menu("Models");
@@ -2433,7 +2563,9 @@ function App() {
                         send();
                       }
                     }}
-                  />
+                  >
+                    {!launch && <textarea aria-label="Message" rows={1} placeholder={placeholder} />}
+                  </div>
                   <div className="composeBar">
                     <button
                       className="add"
@@ -2500,6 +2632,7 @@ function App() {
                     {(coding || (channel && task)) && (
                       <button
                         className="model"
+                        disabled={!provider || !model}
                         data-trigger
                         aria-expanded={popup === "Models"}
                         onClick={() => {
@@ -2523,7 +2656,7 @@ function App() {
                     ) : (
                       <button
                         className="primary send"
-                        disabled={!canSend}
+                        disabled={!canSend && !(newThread && !ready && text.trim())}
                         title={task ? "Start task" : "Send"}
                         onClick={send}
                       >
@@ -2638,7 +2771,7 @@ function App() {
           </Menu>
         );
       })()}
-      {createPortal(<Toasts theme={theme === "dark" ? "dark" : "light"} />, hosts.center)}
+      {portal(<Toasts theme={theme === "dark" ? "dark" : "light"} />, hosts.center)}
       {pending && !sending && page !== "Machines" && popup !== "Settings" && (
         <section className="connectToast" role="status">
           <div className="flex items-center gap-2"><Monitor /><b>{pending.name} wants to connect</b></div>
@@ -2688,14 +2821,15 @@ function App() {
 export const ditherCell = (dpr: number) => +(Math.max(1, Math.round(dpr)) / dpr).toFixed(4) + "px";
 // The platform the window draws its chrome for (theme.css :root[data-platform]): macOS keeps a strip for its lights.
 export const platformName = (p: string) => (p === "darwin" ? "macos" : p === "win32" ? "windows" : p);
-// The window mounts the app; a test that renders one of its parts has no document.
-if (typeof document !== "undefined") {
-  document.documentElement.dataset.platform = platformName(window.nova.platform);
+export async function mount(launch: Launch) {
+  const [meters] = await Promise.all([import("./quota"), loadPanes()]);
   const cell = () => document.documentElement.style.setProperty("--cell", ditherCell(devicePixelRatio));
   cell();
   addEventListener("resize", cell);
-  createRoot(document.getElementById("root")!).render(<App />);
-  requestIdleCallback(() => void Promise.allSettled([
-    loadPages(), import("./message").then((m) => m.loadMarkdown()), loadBench(), loadToasts(), loadPalette(), loadScore(), loadPicker(),
-  ]), { timeout: 1500 });
+  createRoot(document.getElementById("root")!).render(<App launch={launch} meters={meters} />);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    requestIdleCallback(() => void Promise.allSettled([
+      loadPages(), import("./message").then((m) => m.loadMarkdown()), loadBench(), loadToasts(), loadPalette(), loadScore(), loadPicker(),
+    ]), { timeout: 1500 });
+  }));
 }

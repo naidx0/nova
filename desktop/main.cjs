@@ -62,7 +62,7 @@ function engineEnv() {
     ...feed,
   };
 }
-// Startup is bounded: an engine that never gives its port or never accepts the socket fails the launch.
+// An engine that never gives its port or accepts the socket leaves the window offline.
 const startup = () => ({ signal: AbortSignal.timeout(15000) });
 const entry = pathToFileURL(join(__dirname, "dist", "index.html")).href;
 // Nova's own icon (icon.mjs), never Electron's: Windows draws the window's in the taskbar, and a source run's Dock shows
@@ -141,8 +141,12 @@ const running = () =>
 function lost() {
   if (closing) return;
   stop();
-  if (win && !win.isDestroyed()) win.webContents.send("offline");
-  else if (running()) child.once("exit", () => app.exit(1));
+  if (win && !win.isDestroyed()) {
+    const contents = win.webContents;
+    const offline = () => contents.send("offline");
+    if (contents.isLoadingMainFrame()) contents.once("did-finish-load", offline);
+    else offline();
+  } else if (running()) child.once("exit", () => app.exit(1));
   else app.exit(1);
 }
 async function engine() {
@@ -163,7 +167,7 @@ async function engine() {
   const lines = createInterface({ input: child.stdout });
   child.stdin.write(credential + "\n");
   const [port] = await once(lines, "line", startup());
-  if (!/^\d+$/.test(port)) throw Error("Invalid bridge endpoint");
+  if (closing || !/^\d+$/.test(port)) throw Error("Invalid bridge endpoint");
   socket = new WebSocket("ws://127.0.0.1:" + port, {
     headers: { Authorization: "Bearer " + credential },
     perMessageDeflate: false,
@@ -190,7 +194,10 @@ async function engine() {
   });
   await once(socket, "open", startup());
 }
-function request(method, params) {
+let connected;
+async function request(method, params) {
+  await connected;
+  if (closing) throw Error("Engine disconnected");
   return new Promise((resolve, reject) => {
     if (socket.readyState !== WebSocket.OPEN) throw Error("Engine unavailable");
     const id = ++serial;
@@ -558,7 +565,8 @@ else app
   .whenReady()
   .then(async () => {
     if (app.isPackaged && !profile) app.setAsDefaultProtocolClient("sequence");
-    await engine();
+    // The window and the engine start together. Only RPCs wait for authentication.
+    connected = engine().catch(lost);
     lock(session.defaultSession, entry);
     const mac = process.platform === "darwin";
     if (!mac) Menu.setApplicationMenu(null);
@@ -682,7 +690,10 @@ else app
       return path;
     });
     await win.loadURL(entry);
+    if (win.isDestroyed()) return;
     win.show();
+    await connected;
+    if (closing) return;
     // At launch and every four hours; Check now in the sheet shares a check already out.
     poller = updater.poll(() => (lastCheck = checkUpdates()));
   })

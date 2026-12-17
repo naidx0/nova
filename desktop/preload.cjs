@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
 // Only a real paste in the composer grants a single native image read.
 let paste;
+// A disconnection is terminal. A renderer still starting up must hear it too.
+let disconnected = false;
+ipcRenderer.once("offline", () => { disconnected = true; });
 window.addEventListener("paste", (event) => {
   if (event.isTrusted && event.target?.matches?.(".composer textarea")) paste = event;
 }, true);
@@ -59,6 +62,7 @@ contextBridge.exposeInMainWorld("nova", {
     const event = (_, data) => fn(data);
     const offline = () => fn({ topic: "offline" });
     ipcRenderer.on("event", event).on("offline", offline);
+    if (disconnected) offline();
     return () => {
       ipcRenderer.off("event", event).off("offline", offline);
     };
