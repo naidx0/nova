@@ -26,8 +26,9 @@ installed, and the main button follows:
 **Try a demo** opens a sample thread where nothing runs. **Skip** goes straight to the app. Without a provider, the
 chat box offers **Connect a provider**.
 
-Add more providers later in **Settings > Providers**: **Accounts** for sign-ins, **Model menu** for the models you see,
-and **Coding apps** to add an ACP agent from the list or your own program.
+In **Settings > Providers**, choose **Hide** on a card to take it out of Settings and the model pickers.
+Your accounts, CLI and model preferences stay in place. Choose **Add provider** and then **Restore** to bring
+it back. To keep the card and hide only its models, open the card and turn off **In the model picker**.
 
 ## Threads and channels
 

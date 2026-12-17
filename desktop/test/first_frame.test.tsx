@@ -40,7 +40,13 @@ before(async () => {
     ipcMain.handle("rpc", async (_, op, args) => {
       const threads = await engine;
       if (op === "home") return { projects: [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
-        pilots: [], spaces: [], channels: [], pending: [] };
+        pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
+      if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
+      if (op === "dm") return { thread_id: "9" };
+      if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
+      if (op === "cli_updates") return [];
+      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }] };
+      if (op === "models" && global.catalog) return global.catalog;
       if (op === "models") return { providers: [{ id: "claude", name: "Test", models: [
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
@@ -181,6 +187,91 @@ test("an early Model click cannot open the picker until models arrive", async t 
   await app.evaluate(() => (globalThis as any).startEngine());
   await model.click();
   await page.locator(".picker").waitFor();
+});
+
+async function hideDefault(t: TestContext) {
+  const { app, page, commit } = await open(t, "light");
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.pilot = { id: "scout", name: "Scout", role: "Reviews changes", agent: "codex", model: "two" };
+    engine.catalog = {
+      providers: [
+        { id: "claude", name: "Claude", models: [{ id: "one", name: "One", efforts: [] }] },
+        { id: "codex", name: "Codex", models: [{ id: "two", name: "Two", efforts: ["low", "high"] }] },
+      ],
+      defaults: { default: { provider: "codex", model: "two", effort: "high" }, efforts: {} },
+    };
+    engine.startEngine();
+  });
+  const model = page.locator(".composeBar .model");
+  await model.filter({ hasText: "Two" }).waitFor();
+  const settings = async () => {
+    await page.getByTitle("Settings", { exact: true }).click();
+    await page.locator(".sheet nav").getByText("Providers", { exact: true }).click();
+  };
+  await settings();
+  await page.getByRole("button", { name: "Hide Codex from list" }).click();
+  await page.getByTitle("Close settings").click();
+  return { page, model, settings };
+}
+
+test("Pilot Details, DM and editor offer only visible alternatives to a hidden provider", async t => {
+  const { page, settings } = await hideDefault(t);
+  await page.getByTitle("Workspace", { exact: true }).click();
+  await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
+  await page.locator(".profile").waitFor();
+  const details = page.getByRole("button", { name: "Details", exact: true });
+  await details.click();
+  await details.click();
+  await page.locator(".profile").waitFor();
+  const effort = page.getByRole("button", { name: "Model and effort" });
+  const picker = page.locator(".menu.picker");
+  async function checkAlternatives() {
+    await picker.waitFor();
+    assert.deepEqual(await picker.locator(".pickProvider h4").allTextContents(), ["Claude"]);
+    assert.deepEqual(await picker.locator(".modelRow button").allTextContents(), ["One"]);
+    assert.equal(await picker.locator(".effortTrack").count(), 0);
+    await page.keyboard.press("Escape");
+    await picker.waitFor({ state: "hidden" });
+  }
+  await effort.click();
+  await checkAlternatives();
+  await page.locator(".composeBar .model").click();
+  await checkAlternatives();
+  await page.locator(".profile").getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator(".pilotSheet .modelEffort").click();
+  await checkAlternatives();
+  await page.keyboard.press("Escape");
+  await page.locator(".pilotSheet").waitFor({ state: "hidden" });
+  await settings();
+  await page.getByText("Add provider", { exact: true }).click();
+  await page.getByRole("button", { name: "Restore Codex" }).click();
+  await page.getByTitle("Close settings").click();
+  await effort.click();
+  await picker.locator(".effortTrack").waitFor();
+  await picker.locator(".pickModel").click();
+  assert.deepEqual(await picker.locator(".pickProvider h4").allTextContents(), ["Claude", "Codex"]);
+  assert.equal(await picker.locator("[data-current]").innerText(), "Two");
+});
+
+test("new chats skip a hidden default and guide restoration when every provider is hidden", async t => {
+  const { page, model, settings } = await hideDefault(t);
+  assert.equal(await model.innerText(), "One");
+  await settings();
+  await page.getByRole("button", { name: "Hide Claude from list" }).click();
+  await page.getByTitle("Close settings").click();
+  await page.locator(".composer textarea").fill("Keep this draft");
+  assert.ok(await page.getByTitle("Send", { exact: true }).isDisabled());
+  assert.match(await page.locator(".welcome").innerText(), /Settings.*Providers.*Add provider.*Restore/);
+  await page.getByRole("button", { name: "Manage providers" }).click();
+  await page.getByText("Add provider", { exact: true }).click();
+  await page.getByRole("button", { name: "Restore Codex" }).click();
+  await page.getByTitle("Close settings").click();
+  assert.match(await model.innerText(), /Two/);
+  assert.ok(await page.getByTitle("Send", { exact: true }).isEnabled());
+  assert.equal(await page.locator(".composer textarea").inputValue(), "Keep this draft");
 });
 
 test("moving the caret into an earlier mention after handoff completes it in place", async t => {

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Hash, ChevronDown } from "./icons";
-import { label, rpc, visibleProviders, type Data, type Model, type Pilot, type Provider } from "./api";
+import { label, removedProvider, rpc, visibleProviders, type Data, type Model, type Pilot, type Provider } from "./api";
 import { loop } from "./motion";
 import bots from "./bots.json";
 // What the app shell draws before any page opens: page names, faces and a Pilot's model menu.
@@ -370,6 +370,11 @@ export function pilotPlaceholder(name: string, folder?: string | null) {
 }
 export const pilotFolderName = (folder?: string | null) => folder?.split(/[\\/]/).filter(Boolean).at(-1) || "Nova Workspace";
 
+// A removed assignment opens the list of alternatives, never its effort controls.
+export function assignedProvider(providers: Provider[], agent: string, hidden?: string[]) {
+  return hidden?.includes(removedProvider(agent)) ? undefined : providers.find(p => p.id === agent);
+}
+
 export function pilotProviders(providers: Provider[], machines: Data[], hidden?: string[]) {
   const local = machines.find(m => m.this)?.providers || [];
   return visibleProviders(providers, hidden).filter(p => p.models.length && local.some((cli: Data) => cli.id === p.id));
@@ -434,7 +439,7 @@ export function PilotModel({ pilot, provider, providers, refresh, open, show }: 
         data-trigger
         onClick={() => show(!open)}
       >
-        <b className="truncate">{modelLabel(current) || pilot.model || provider?.name || pilot.agent}</b>
+        <b className="truncate">{pick.provider ? modelLabel(current) || pilot.model || pick.provider.name : "Select model"}</b>
         {level && <span className="meLevel">{effortName(levels, level)}</span>}
         <ChevronDown />
       </button>
