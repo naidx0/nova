@@ -1889,9 +1889,9 @@ and role at the top of its prompt.
   "routing": null,                 // when a lead should hand it work; not in the form; the lead's prompt uses it, else the role
   "routine": { "every_minutes": 60, "on": "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email" | null, "prompt": "Check CI", "enabled": true, "project": "C:/src/app",
                "at": { "time": "09:00", "weekdays": [1,2,3,4,5], "since": 1792854916987, "tz": "America/New_York" },
-               "name": "Morning triage", "access": "read" | "work", "missed": "run" | "skip", "rev": 1792854916987,
+               "name": "Morning triage", "access": "read" | "work", "missed": "run" | "skip",
                "notice": "Now only looks. Choose Can make changes to give it its Pilot's access again." },
-                                   // `name` (at most 60 characters, trimmed; blank is none), `missed`, `rev` and `at.tz` are
+                                   // `name` (at most 60 characters, trimmed; blank is none), `missed` and `at.tz` are
                                    // optional and written only when set, so an older row reads and writes as it did. A save
                                    // always writes `access`.
                                    // `name`: what the Routines list calls it; absent, the list shows the prompt's first line cut
@@ -1904,10 +1904,6 @@ and role at the top of its prompt.
                                    // `notice` (`teammates::ACCESS_NOTICE`) on it.
                                    // `notice`: a note the store left when it changed the routine on its own; the row shows it
                                    // until the next save, which drops it (a value sent is ignored). Written only when set.
-                                   // `rev`: when what a run does last changed (its prompt, access or folder), stamped by the store
-                                   // on save; a value sent is ignored. An answer to a question an earlier run asked starts the
-                                   // routine again only while it is on and `rev` is no later than that run's start
-                                   // (`teammates::may_resume`); an approved relaunch carries the `rev` it was given for.
                                    // `missed`: what a slot owes when it passed 10 minutes or more before the run could start
                                    // (`teammates::MISSED_AFTER_MS`: this computer slept or the app was closed through it). "run"
                                    // and absent: one run when the app is back, however many slots passed, recorded with trigger
@@ -1947,6 +1943,11 @@ and role at the top of its prompt.
 // one over 32 characters, a first word an agent or the viewer answers to (claude, codex, gemini, opencode, cursor, grok, me,
 // auto, everyone, sequence) or another teammate already has, a colour that is not #RRGGBB, an agent Sequence cannot run, a
 // model or effort `providers::delegate_args` refuses.
+// A start stores `routine_runs.rev` locally (schema 58). No version comes from the routine JSON. The version is the
+// first 16 bytes of SHA-256 in hex over a JSON array of Pilot id, agent, device, approval, tools, permission, ask_before,
+// sandbox, prompt, access (default read), project, every_minutes, on and [time, weekdays, tz] or null. Names of the Pilot
+// and routine, enabled, missed, since and notice are excluded. An earlier session's Allow and its saved relaunch both
+// require an enabled routine with the same hash as the run that asked. A missing hash refuses either (`teammates::may_resume`).
 // RoutineRun (store table `routine_runs`): { id, teammate, trigger: "every" | "late" | "manual" | "resume" | "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email",
 //   status: "running" | "done" | "failed" | "skipped" | "missed", thread_id, note, started_at, ended_at }
 // "every" is an interval or time-of-day run on time, "late" one for a slot missed while this computer slept or the app was

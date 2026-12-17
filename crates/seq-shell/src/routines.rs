@@ -1111,26 +1111,21 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
                 .map_err(|error| error.to_string())?
                 .filter(|t| t.routine.is_some() && t.device.is_none())
                 .ok_or("That teammate's local routine is gone or remote, so nothing ran.")?;
-            let r = t
-                .routine
-                .as_ref()
-                .filter(|r| r.enabled)
-                .ok_or(OFF_OR_GONE)?;
+            if !t.routine.as_ref().is_some_and(|r| r.enabled) {
+                return Err(OFF_OR_GONE.into());
+            }
+            // The version of the run that asked: the routine must still be exactly that.
             let asked = h
                 .thread_id
-                .and_then(|thread| s.routine_run_started_of_thread(thread))
-                .ok_or(CHANGED_SINCE_ASKED)?;
-            if !tm::may_resume(r, asked) {
+                .and_then(|thread| s.routine_run_rev_of_thread(thread));
+            if !tm::may_resume(&t, asked.as_deref()) {
                 return Err(CHANGED_SINCE_ASKED.into());
             }
-            Some(t)
+            Some((t, asked))
         } else {
             None
         };
-        let rev = mate
-            .as_ref()
-            .and_then(|t| t.routine.as_ref())
-            .and_then(|r| r.rev);
+        let rev = mate.as_ref().and_then(|(_, rev)| rev.as_deref());
         let answer = s.answer_held_with(id, if allow { tm::HeldState::Allowed } else { tm::HeldState::Denied }, now, |tx, h| {
             if let Some(t) = h.thread_id {
                 let thread_exists = tx.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1)", [t], |r| r.get::<_, bool>(0))?;
@@ -1158,7 +1153,7 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
     emit_routine_approval_list_changed(live);
     refresh_waiting(live);
     if allow {
-        let t = mate.expect("validated above");
+        let (t, _) = mate.expect("validated above");
         run_with(
             live,
             &t,
@@ -1584,6 +1579,7 @@ fn claim(
     if s.routine_running(id) {
         return Err("That routine is already running.".into());
     }
+    let rev = tm::routine_rev(&t);
     let run = match ask {
         Ask::Resume(key) => {
             let Some(saved) = s
@@ -1594,11 +1590,11 @@ fn claim(
             else {
                 return Ok(None);
             };
-            if saved.rev != r.rev {
+            if !tm::may_resume(&t, saved.rev.as_deref()) {
                 return Err(CHANGED_SINCE_ASKED.into());
             }
             match s
-                .begin_routine_run_for_intent(key, id, why)
+                .begin_routine_run_for_intent(key, id, why, rev.as_deref())
                 .map_err(|e| e.to_string())?
             {
                 Some(run) => run,
@@ -1606,7 +1602,7 @@ fn claim(
             }
         }
         Ask::Now | Ask::Planned => s
-            .begin_routine_run(id, why, "running", "")
+            .start_routine_run(id, why, rev.as_deref())
             .map_err(|e| e.to_string())?,
     };
     Ok(Some((run_mate(&t), r, run)))
@@ -2936,7 +2932,9 @@ mod tests {
         let ask = |t: &Teammate| {
             let s = store.lock().unwrap();
             s.put_teammate(t).unwrap();
-            let run = s.begin_routine_run(&t.id, "every", "running", "").unwrap();
+            let run = s
+                .start_routine_run(&t.id, "every", tm::routine_rev(t).as_deref())
+                .unwrap();
             let thread = s.create_thread("Routine", "claude", None).unwrap();
             s.set_routine_thread(run, thread).unwrap();
             let id = s
@@ -2982,7 +2980,7 @@ mod tests {
             .unwrap()
             .set_kv(
                 &key,
-                &serde_json::json!({ "teammate": t.id, "rev": 1 }).to_string(),
+                &serde_json::json!({ "teammate": t.id, "rev": "an earlier version" }).to_string(),
             )
             .unwrap();
         let e = run_with(&live, &edited, "resume", Ask::Resume(&key)).unwrap_err();
@@ -3023,6 +3021,59 @@ mod tests {
             store.lock().unwrap().held(id).unwrap().unwrap().state,
             "pending"
         );
+    }
+
+    /// A routine edited on another computer before its run started, and synced in after the run asked, has changed all
+    /// the same: an answer to that question starts nothing. Unchanged, the answer starts it again.
+    #[test]
+    fn an_edit_synced_in_after_a_question_stops_its_answer_whenever_it_was_made() {
+        let (live, store, _dir, _asks) = live_on();
+        retry_startup_orphaning(&live);
+        let ask = |t: &Teammate| {
+            let s = store.lock().unwrap();
+            s.put_teammate(t).unwrap();
+            let (_, _, run) = claim(&s, &t.id, "every", Ask::Now).unwrap().unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            let id = s
+                .put_held(
+                    &format!("a{run}"),
+                    "r",
+                    Some(thread),
+                    &t.id,
+                    "Bash",
+                    "npm test",
+                    &serde_json::Value::Null,
+                    i64::MAX,
+                )
+                .unwrap();
+            s.orphan_held().unwrap();
+            id
+        };
+        let mut t = hourly(tm::Access::Work);
+        t.routine = Some(tm::check_routine_at(None, t.routine.as_ref().unwrap(), 0).unwrap());
+        let asked = ask(&t);
+        let mut synced = t.clone();
+        synced.routine = Some(
+            tm::check_routine_at(
+                t.routine.as_ref(),
+                &Routine {
+                    prompt: "Check CI and deploy".into(),
+                    ..t.routine.clone().unwrap()
+                },
+                1,
+            )
+            .unwrap(),
+        );
+        store.lock().unwrap().put_teammate(&synced).unwrap();
+        let e = answer(&live, asked, true).unwrap_err();
+        assert!(e.contains("changed after it asked"), "{e}");
+        let again = ask(&synced);
+        if let Err(e) = answer(&live, again, true) {
+            assert!(!e.contains("changed after it asked"), "unchanged: {e}");
+        }
+        let runs = store.lock().unwrap().routine_runs(Some(&t.id), 10).unwrap();
+        assert!(runs.iter().any(|r| r.trigger == "resume"), "{runs:?}");
     }
 
     #[test]

@@ -82,10 +82,6 @@ pub struct Routine {
     /// What a slot missed while this computer slept or the app was closed owes ([`Missed`]); absent is one run on wake.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missed: Option<Missed>,
-    /// Epoch ms what a run does last changed (its prompt, access or folder), stamped by [`check_routine_at`]; a value sent
-    /// by a caller is ignored. A question a run asked is answered only while this is unchanged ([`may_resume`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rev: Option<i64>,
 }
 
 /// What a routine's run may do with nobody watching.
@@ -108,11 +104,38 @@ impl<'de> Deserialize<'de> for Access {
     }
 }
 
-/// Whether an answer to a question asked by a run of `r` that started at `run_started` may start `r` again: it is on, and
-/// what a run does has not changed since that run started. A routine from before [`Routine::rev`] has no version to
-/// compare and counts as unchanged.
-pub fn may_resume(r: &Routine, run_started: i64) -> bool {
-    r.enabled && r.rev.is_none_or(|rev| rev <= run_started)
+/// Fingerprint the work, trigger and Pilot restrictions at launch. A synced edit can predate the run that asked
+/// for approval, so a timestamp cannot tell whether an answer still applies.
+pub fn routine_rev(t: &Teammate) -> Option<String> {
+    let r = t.routine.as_ref()?;
+    let what = serde_json::json!([
+        t.id,
+        t.agent,
+        t.device,
+        t.approval,
+        t.tools,
+        t.pilot.permission,
+        t.pilot.ask_before,
+        t.pilot.sandbox,
+        r.prompt,
+        r.access.unwrap_or(Access::Read),
+        r.project,
+        r.every_minutes,
+        r.on,
+        r.at.as_ref().map(|a| (&a.time, &a.weekdays, &a.tz)),
+    ]);
+    let mut rev = crate::proof::sha256_hex(what.to_string().as_bytes());
+    rev.truncate(32);
+    Some(rev)
+}
+
+/// Whether an answer to a question a run of `t`'s routine asked may start the routine again: it is on, and what a run
+/// does is what it was when that run started (`asked`, the [`routine_rev`] the run recorded). A run with no recorded
+/// version (one an older build started) never may.
+pub fn may_resume(t: &Teammate, asked: Option<&str>) -> bool {
+    t.routine.as_ref().is_some_and(|r| r.enabled)
+        && asked.is_some()
+        && routine_rev(t).as_deref() == asked
 }
 
 /// What the row of a routine stored before [`Routine::access`] existed says once schema 58 made it only look.
@@ -596,10 +619,6 @@ pub fn check_routine_at(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
-    let rev = match prev {
-        Some(p) if p.prompt == prompt && p.access == access && p.project == project => p.rev,
-        _ => Some(now_ms),
-    };
     Ok(Routine {
         at,
         since,
@@ -611,7 +630,6 @@ pub fn check_routine_at(
         missed: r.missed,
         enabled: r.enabled,
         project,
-        rev,
         notice: None,
     })
 }
@@ -1433,6 +1451,20 @@ impl Store {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Record a run of `teammate`'s routine starting, with the [`routine_rev`] it starts at.
+    pub fn start_routine_run(
+        &self,
+        teammate: &str,
+        trigger: &str,
+        rev: Option<&str>,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO routine_runs(teammate, trigger, status, note, started_at, ended_at, rev) VALUES(?1, ?2, 'running', '', ?3, NULL, ?4)",
+            params![teammate, trigger, now(), rev],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
     /// Every approved relaunch not started yet (an app that stopped between saving a prior-session Allow and starting the
     /// teammate's replacement run), oldest first.
     pub fn resume_intents(&self) -> Result<Vec<ResumeIntent>> {
@@ -1450,7 +1482,7 @@ impl Store {
                 key,
                 // An intent an older build saved also names a one-time `grant`; full auto needs none, so it is not read.
                 teammate: v["teammate"].as_str().unwrap_or_default().to_string(),
-                rev: v["rev"].as_i64(),
+                rev: v["rev"].as_str().map(String::from),
             });
         }
         Ok(out)
@@ -1463,16 +1495,13 @@ impl Store {
         key: &str,
         teammate: &str,
         trigger: &str,
+        rev: Option<&str>,
     ) -> Result<Option<i64>> {
         let tx = self.conn.unchecked_transaction()?;
         if tx.execute("DELETE FROM app_kv WHERE key=?1", [key])? == 0 {
             return Ok(None);
         }
-        tx.execute(
-            "INSERT INTO routine_runs(teammate, trigger, status, note, started_at, ended_at) VALUES(?1, ?2, 'running', '', ?3, NULL)",
-            params![teammate, trigger, now()],
-        )?;
-        let id = tx.last_insert_rowid();
+        let id = self.start_routine_run(teammate, trigger, rev)?;
         tx.commit()?;
         Ok(Some(id))
     }
@@ -1528,16 +1557,17 @@ impl Store {
             .is_some()
     }
 
-    /// When the routine run that thread `thread_id` belongs to started, if it is one.
-    pub fn routine_run_started_of_thread(&self, thread_id: i64) -> Option<i64> {
+    /// The [`routine_rev`] the routine run that thread `thread_id` belongs to started at, if it is one and recorded it.
+    pub fn routine_run_rev_of_thread(&self, thread_id: i64) -> Option<String> {
         self.conn
             .query_row(
-                "SELECT started_at FROM routine_runs WHERE thread_id=?1 ORDER BY id DESC LIMIT 1",
+                "SELECT rev FROM routine_runs WHERE thread_id=?1 ORDER BY id DESC LIMIT 1",
                 [thread_id],
                 |r| r.get(0),
             )
             .optional()
             .ok()
+            .flatten()
             .flatten()
     }
 
@@ -1866,13 +1896,13 @@ pub const RESUME_INTENT_PREFIX: &str = "routine_resume:";
 pub struct ResumeIntent {
     pub key: String,
     pub teammate: String,
-    /// The routine's [`Routine::rev`] the Allow was given for; a relaunch of a changed routine is refused.
-    pub rev: Option<i64>,
+    /// The [`routine_rev`] of the run whose question was allowed; a relaunch of a changed routine is refused.
+    pub rev: Option<String>,
 }
 
 /// Record, inside the transaction that saves the Allow, that `h`'s teammate must be started again. Startup replays what a
 /// stopped app left behind ([`Store::resume_intents`]).
-pub fn record_resume_intent(tx: &Transaction<'_>, h: &HeldAsk, rev: Option<i64>) -> Result<()> {
+pub fn record_resume_intent(tx: &Transaction<'_>, h: &HeldAsk, rev: Option<&str>) -> Result<()> {
     let value = serde_json::json!({ "teammate": h.teammate, "rev": rev }).to_string();
     tx.execute(
         "INSERT INTO app_kv(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -3512,7 +3542,7 @@ mod tests {
             s.orphan_held().unwrap();
             let answered = s
                 .answer_held_with(id, HeldState::Allowed, 5, |tx, h| {
-                    record_resume_intent(tx, h, None)
+                    record_resume_intent(tx, h, Some("version"))
                 })
                 .unwrap();
             assert!(answered.is_some());
@@ -3522,8 +3552,14 @@ mod tests {
         let intents = s.resume_intents().unwrap();
         assert_eq!(intents.len(), 1, "{intents:?}");
         assert_eq!(intents[0].teammate, "juniper");
+        assert_eq!(intents[0].rev.as_deref(), Some("version"));
         let run = s
-            .begin_routine_run_for_intent(&intents[0].key, "juniper", "resume")
+            .begin_routine_run_for_intent(
+                &intents[0].key,
+                "juniper",
+                "resume",
+                intents[0].rev.as_deref(),
+            )
             .unwrap();
         assert!(
             run.is_some(),
@@ -3531,8 +3567,13 @@ mod tests {
         );
         assert!(s.resume_intents().unwrap().is_empty());
         assert_eq!(
-            s.begin_routine_run_for_intent(&intents[0].key, "juniper", "resume")
-                .unwrap(),
+            s.begin_routine_run_for_intent(
+                &intents[0].key,
+                "juniper",
+                "resume",
+                intents[0].rev.as_deref()
+            )
+            .unwrap(),
             None,
             "a second launch of the same approval does nothing"
         );
@@ -3926,6 +3967,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_store_from_before_run_versions_keeps_its_history_without_granting_a_version() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("sequence.db");
+        let conn = Store::open(&db).unwrap().conn;
+        conn.execute_batch(
+            "PRAGMA user_version=57;
+             DROP TABLE routine_runs;
+             CREATE TABLE routine_runs(id INTEGER PRIMARY KEY, teammate TEXT NOT NULL, trigger TEXT NOT NULL,
+                 status TEXT NOT NULL, thread_id INTEGER, note TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL,
+                 ended_at INTEGER);
+             INSERT INTO routine_runs VALUES(1,'juniper','every','done',3,'',1,2);",
+        ).unwrap();
+        drop(conn);
+        let s = Store::open(&db).unwrap();
+        let old: Option<String> = s
+            .conn
+            .query_row("SELECT rev FROM routine_runs WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(old, None);
+    }
+
     // Changed contract: schema 58 no longer grants such a routine its Pilot's access (no one chose it). It only looks
     // from now on, and its row says so until the person saves it.
     #[test]
@@ -4114,50 +4177,96 @@ mod tests {
         assert_eq!(ended, ROUTINE_RUNS_KEPT);
     }
 
+    // Changed contract: a routine's version is a hash of what a run does, not the time it last changed, so an edit made
+    // earlier on another computer and synced in later still moves it; a run with no recorded version never resumes.
     #[test]
     fn a_routines_version_moves_when_what_a_run_does_changes() {
-        let first = check_routine_at(None, &timed(at("08:00", &[])), 100).unwrap();
-        assert_eq!(first.rev, Some(100));
-        let same = check_routine_at(Some(&first), &first, 200).unwrap();
-        assert_eq!(same.rev, Some(100), "an unchanged save keeps it");
-        let off = Routine {
-            enabled: false,
-            ..first.clone()
-        };
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        t.routine = Some(check_routine_at(None, &timed(at("08:00", &[])), 100).unwrap());
+        let first = routine_rev(&t).unwrap();
+        assert_eq!(first.len(), 32);
+        assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
+        let saved = check_routine_at(t.routine.as_ref(), t.routine.as_ref().unwrap(), 200).unwrap();
         assert_eq!(
-            check_routine_at(Some(&first), &off, 200).unwrap().rev,
-            Some(100)
+            routine_rev(&Teammate {
+                routine: Some(saved),
+                ..t.clone()
+            })
+            .unwrap(),
+            first
         );
-        for changed in [
-            Routine {
-                prompt: "Evening brief".into(),
-                ..first.clone()
-            },
-            Routine {
-                access: Some(Access::Work),
-                ..first.clone()
-            },
-            Routine {
-                project: Some("C:/src/other".into()),
-                ..first.clone()
-            },
-        ] {
-            assert_eq!(
-                check_routine_at(Some(&first), &changed, 300).unwrap().rev,
-                Some(300)
-            );
-        }
-        assert!(may_resume(&first, 100));
-        assert!(
-            !may_resume(&first, 99),
-            "changed after the run that asked started"
-        );
-        assert!(!may_resume(&off, 100), "switched off");
-        let legacy = Routine {
-            rev: None,
-            ..first.clone()
+        let with = |change: &dyn Fn(&mut Teammate)| {
+            let mut u = t.clone();
+            change(&mut u);
+            routine_rev(&u).unwrap()
         };
-        assert!(may_resume(&legacy, 0));
+        fn r(u: &mut Teammate) -> &mut Routine {
+            u.routine.as_mut().unwrap()
+        }
+        assert_eq!(with(&|_| {}), first, "the same content, the same version");
+        for same in [
+            with(&|u| r(u).enabled = false),
+            with(&|u| r(u).name = Some("Brief".into())),
+            with(&|u| r(u).missed = Some(Missed::Skip)),
+            with(&|u| r(u).since = Some(999)),
+            with(&|u| r(u).at.as_mut().unwrap().since = Some(999)),
+            with(&|u| r(u).notice = Some(ACCESS_NOTICE.into())),
+            with(&|u| u.name = "Juniper Two".into()),
+        ] {
+            assert_eq!(same, first);
+        }
+        for changed in [
+            with(&|u| r(u).prompt = "Evening brief".into()),
+            with(&|u| r(u).access = Some(Access::Work)),
+            with(&|u| r(u).project = Some("C:/src/other".into())),
+            with(&|u| r(u).at.as_mut().unwrap().time = "09:00".into()),
+            with(&|u| r(u).at.as_mut().unwrap().tz = Some("Asia/Tokyo".into())),
+            with(&|u| {
+                r(u).at = None;
+                r(u).on = Some("app_start".into());
+            }),
+            with(&|u| u.pilot.permission = Some(crate::pilots::Permission::ReadOnly)),
+            with(&|u| u.agent = "codex".into()),
+            with(&|u| u.id = "another".into()),
+            with(&|u| {
+                u.device = Some(Device {
+                    key: "a".repeat(64),
+                    name: "Desk".into(),
+                })
+            }),
+            with(&|u| u.approval = Some(Mode::Ask)),
+            with(&|u| u.tools = Some(vec!["Read".into()])),
+            with(&|u| u.pilot.ask_before.push("publish".into())),
+            with(&|u| u.pilot.sandbox = Some("local".into())),
+            with(&|u| r(u).at.as_mut().unwrap().weekdays = vec![1]),
+            with(&|u| r(u).every_minutes = Some(60)),
+            with(&|u| r(u).on = Some("ci_failed".into())),
+        ] {
+            assert_ne!(changed, first);
+        }
+        assert!(may_resume(&t, Some(&first)));
+        assert!(!may_resume(&t, Some("an earlier version")), "changed");
+        assert!(!may_resume(&t, None), "no version recorded");
+        let mut off = t.clone();
+        r(&mut off).enabled = false;
+        assert!(!may_resume(&off, Some(&first)), "switched off");
+        assert_eq!(
+            routine_rev(&Teammate {
+                routine: None,
+                ..t.clone()
+            }),
+            None
+        );
+        let s = Store::memory_db().unwrap();
+        let run = s
+            .start_routine_run("juniper", "every", Some(&first))
+            .unwrap();
+        let thread = s.create_thread("Routine", "claude", None).unwrap();
+        s.set_routine_thread(run, thread).unwrap();
+        assert_eq!(
+            s.routine_run_rev_of_thread(thread).as_deref(),
+            Some(first.as_str())
+        );
     }
 
     #[test]

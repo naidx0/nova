@@ -118,8 +118,9 @@ own access. A routine saved before this choice existed now only looks, and its r
 that works on another computer takes only one that can make changes. A question a run asks waits for you. The routine shows **Needs you** with the question and
 **Decline**. A yes-or-no question also offers **Allow** and **Open**; one that asks you to pick or type an answer offers
 **Answer**, which opens its thread. With no answer in four hours the question is declined and the run carries on.
-Changing what a routine does, or turning it off, means an answer to a question one of its earlier runs asked starts
-nothing.
+After you reopen Nova, an answer can restart a routine only if it is on and the instructions, folder, schedule,
+access and Pilot settings that govern the run still match. This includes edits synced from elsewhere, even ones made
+offline before the run started. Renaming the routine or changing how it handles missed runs keeps the answer valid.
 
 ## Approvals
 

@@ -849,7 +849,6 @@ fn file_routine(r: &Routine) -> Option<FileRoutine> {
         name: _,
         access: _,
         missed: _,
-        rev: _,
         notice: _,
     } = r;
     let on = match on.as_deref() {
@@ -962,7 +961,6 @@ impl Plan {
             t.pilot_uid = None;
             if let Some(r) = &mut t.routine {
                 r.since = None;
-                r.rev = None;
                 if let Some(a) = &mut r.at {
                     a.since = None;
                 }
