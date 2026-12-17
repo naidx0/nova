@@ -2924,4 +2924,21 @@ mod tests {
             "pending"
         );
     }
+
+    #[test]
+    fn a_slot_skipped_after_sleep_is_recorded_as_late_and_missed() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Work);
+        let r = t.routine.as_mut().unwrap();
+        r.since = Some(0);
+        r.missed = Some(tm::Missed::Skip);
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        tick(&live, None);
+        let runs = store.lock().unwrap().routine_runs(Some(&t.id), 5).unwrap();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(
+            (runs[0].trigger.as_str(), runs[0].status.as_str()),
+            ("late", "missed")
+        );
+    }
 }
