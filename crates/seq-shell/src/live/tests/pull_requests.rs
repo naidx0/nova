@@ -1,0 +1,440 @@
+//! The PR panel, its merge and its watch, against a fake gh (tests/fixtures/fake-bins/fake-gh-pr) on every platform.
+use super::*;
+use sequence_core::worktree;
+
+const URL: &str = "https://github.com/acme/shop/pull/9";
+const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// A `gh` alone on a PATH entry of its own: the fake reading `world`, which a test rewrites between reads.
+struct FakeGh {
+    world: PathBuf,
+    path: std::ffi::OsString,
+}
+
+impl FakeGh {
+    fn new(dir: &std::path::Path) -> Self {
+        let bin = dir.join("ghbin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let world = dir.join("gh-world.json");
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/fake-bins/fake-gh-pr");
+        if cfg!(windows) {
+            let shim = format!(
+                "@echo off\r\npython \"{}\" \"{}\" %*\r\n",
+                script.display(),
+                world.display()
+            );
+            std::fs::write(bin.join("gh.cmd"), shim).unwrap();
+        } else {
+            let shim = format!(
+                "#!/bin/sh\nexec python3 \"{}\" \"{}\" \"$@\"\n",
+                script.display(),
+                world.display()
+            );
+            let gh = bin.join("gh");
+            std::fs::write(&gh, shim).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let rest = std::env::var_os("PATH").unwrap_or_default();
+        let path =
+            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&rest))).unwrap();
+        Self { world, path }
+    }
+
+    fn set(&self, world: Value) {
+        std::fs::write(&self.world, world.to_string()).unwrap();
+    }
+
+    /// Every call so far, one line each.
+    fn calls(&self) -> Vec<String> {
+        let mut log = self.world.clone().into_os_string();
+        log.push(".log");
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+}
+
+/// `gh pr view`'s answer: open on `head`, `mergeable`, with checks as (name, conclusion or status).
+fn view(head: &str, mergeable: &str, checks: &[(&str, &str)]) -> Value {
+    let rollup: Vec<Value> = checks
+        .iter()
+        .enumerate()
+        .map(|(i, (name, how))| {
+            let url = format!("https://github.com/acme/shop/actions/runs/7/job/{}", 100 + i);
+            match *how {
+                "PENDING" => json!({ "name": name, "status": "IN_PROGRESS", "conclusion": "", "detailsUrl": url }),
+                c => json!({ "name": name, "status": "COMPLETED", "conclusion": c, "detailsUrl": url }),
+            }
+        })
+        .collect();
+    json!({
+        "number": 9, "title": "Add the order form", "url": URL, "state": "OPEN", "isDraft": false,
+        "mergeable": mergeable, "mergeStateStatus": "CLEAN", "additions": 40, "deletions": 3,
+        "createdAt": "2026-12-01T10:00:00Z", "author": { "login": "ana" }, "headRefName": "seq/4",
+        "headRefOid": head, "baseRefName": "main", "reviewDecision": "", "latestReviews": [], "body": "",
+        "statusCheckRollup": rollup,
+    })
+}
+
+/// `gh api graphql`'s answer with one unresolved thread per `(id, line, author, words)`, all from members.
+fn graphql(comments: &[(u64, u64, &str, &str)]) -> Value {
+    let threads: Vec<Value> = comments
+        .iter()
+        .map(|(id, line, who, body)| {
+            json!({ "isResolved": false, "isOutdated": false, "path": "src/form.ts", "line": line,
+                    "comments": { "nodes": [{ "databaseId": id, "body": body, "url": "", "authorAssociation": "MEMBER",
+                                             "author": { "login": who } }] } })
+        })
+        .collect();
+    json!({ "data": { "repository": {
+        "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
+        "deleteBranchOnMerge": false, "viewerDefaultMergeMethod": "SQUASH",
+        "pullRequest": { "participants": { "nodes": [{ "login": "ana" }, { "login": "rui" }] },
+                         "reviews": { "nodes": [] }, "reviewThreads": { "nodes": threads } } } } })
+}
+
+fn world(view: Value, graphql: Value) -> Value {
+    json!({ "auth": true, "view": view, "graphql": graphql,
+            "logs": { "100": "== build\nerror: total expected 2, got 3" }, "merge": null })
+}
+
+/// A live app and a thread in a git project whose stored request is [`URL`].
+fn pr_thread(tag: &str) -> (PathBuf, TestApp, i64, FakeGh) {
+    let dir = scratch(tag);
+    let project = wt_project(&dir);
+    let gh = FakeGh::new(&dir);
+    let app = live_app(&dir, vec![]);
+    let folder = project.to_string_lossy().into_owned();
+    let tid = {
+        let s = app.live.store.lock().unwrap();
+        let tid = s
+            .create_thread_as("Order form", "codex", None, "chat", Some(&folder))
+            .unwrap();
+        s.set_session_pr(tid, URL).unwrap();
+        tid
+    };
+    (dir, app, tid, gh)
+}
+
+/// The panel says whether a request can merge in one word, reads its review threads, people and merge methods, and
+/// reads nothing past a status GitHub could not give.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panel_reads_each_state_and_reads_nothing_past_an_unreachable_github() {
+    let (dir, app, tid, gh) = pr_thread("pr-panel");
+    let live = app.live.clone();
+    for (checks, mergeable, want) in [
+        (vec![("build", "SUCCESS")], "MERGEABLE", "ready"),
+        (
+            vec![("build", "FAILURE"), ("lint", "SUCCESS")],
+            "MERGEABLE",
+            "checks_failing",
+        ),
+        (vec![("build", "PENDING")], "MERGEABLE", "waiting"),
+        (vec![("build", "SUCCESS")], "CONFLICTING", "conflicts"),
+    ] {
+        gh.set(world(
+            view(HEAD_A, mergeable, &checks),
+            graphql(&[(11, 12, "rui", "Off by one here.")]),
+        ));
+        let v = live.thread_pr_panel(tid, gh.path.clone()).await;
+        assert_eq!(v["status"]["mergeability"], want, "{v}");
+        assert_eq!(v["status"]["head_sha"], HEAD_A);
+        assert_eq!(v["status"]["author"], "ana");
+        assert_eq!(v["detail"]["threads"][0]["path"], "src/form.ts");
+        assert_eq!(v["detail"]["threads"][0]["line"], 12);
+        assert_eq!(v["detail"]["participants"], json!(["ana", "rui"]));
+        assert_eq!(v["detail"]["methods"], json!(["merge", "squash"]));
+        assert_eq!(v["detail"]["default_method"], "squash");
+        assert_eq!(v["watch"]["watching"], false);
+    }
+    // The comments cannot be read: the status stands, the detail says why.
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        Value::Null,
+    ));
+    let v = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(v["status"]["mergeability"], "ready");
+    assert!(
+        v["detail"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("review comments"),
+        "{v}"
+    );
+    // GitHub cannot be reached: unknown, and no second read.
+    let mut w = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    );
+    w["auth"] = json!(false);
+    gh.set(w);
+    let before = gh.calls().len();
+    let v = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(v["status"]["state"], "unknown", "{v}");
+    assert_eq!(v["detail"], Value::Null);
+    assert_eq!(gh.calls()[before..], ["auth status".to_string()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Merge refuses a head that moved since the panel showed it and asks GitHub for nothing; the shown head merges by the
+/// chosen method, deletes the branch on GitHub only, settles the thread and wraps its clean, merged worktree up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merge_refuses_a_head_that_moved_and_deletes_only_the_hosted_branch() {
+    let (dir, app, tid, gh) = pr_thread("pr-merge");
+    let live = app.live.clone();
+    let project = dir.join("project");
+    let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
+    live.store
+        .lock()
+        .unwrap()
+        .set_thread_worktree(
+            tid,
+            Some((&wt.path.to_string_lossy(), &project.to_string_lossy())),
+        )
+        .unwrap();
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    ));
+    let shown = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(shown["status"]["mergeability"], "ready");
+    // Someone pushes after the panel drew it.
+    gh.set(world(
+        view(HEAD_B, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    ));
+    let refused = live
+        .pr_merge(
+            tid,
+            URL.into(),
+            HEAD_A.into(),
+            "main".into(),
+            worktree::MergeMethod::Squash,
+            true,
+            gh.path.clone(),
+        )
+        .await;
+    assert!(refused.unwrap_err().contains("changed"));
+    assert!(
+        !gh.calls().iter().any(|c| c.starts_with("pr merge")),
+        "{:?}",
+        gh.calls()
+    );
+    let merged = live
+        .pr_merge(
+            tid,
+            URL.into(),
+            HEAD_B.into(),
+            "main".into(),
+            worktree::MergeMethod::Squash,
+            true,
+            gh.path.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(merged["state"], "merged", "{merged}");
+    assert_eq!(merged["mergeability"], "merged");
+    let merges: Vec<String> = gh
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("pr merge"))
+        .collect();
+    assert_eq!(
+        merges,
+        [format!("pr merge {URL} --squash --match-head-commit {HEAD_B} --delete-branch --repo github.com/acme/shop")]
+    );
+    assert_eq!(
+        live.store
+            .lock()
+            .unwrap()
+            .session_pr_state(tid)
+            .unwrap()
+            .as_deref(),
+        Some("merged")
+    );
+    assert_eq!(
+        merged["worktree"],
+        json!({ "removed": true }),
+        "a clean worktree with nothing unmerged goes"
+    );
+    assert!(!wt.path.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A watched request's failing check and review comments go to the agent once each, with the log's end and where each
+/// comment points; three follow-ups per head, a push starts again; an unreachable GitHub sends nothing; off is off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_sends_each_comment_once_and_stops_at_the_cap_for_a_head() {
+    let (dir, app, tid, gh) = pr_thread("pr-watch-fix");
+    let live = app.live.clone();
+    live.store
+        .lock()
+        .unwrap()
+        .set_status(tid, "running")
+        .unwrap();
+    let queued = || live.store.lock().unwrap().queue_list(tid).unwrap();
+    let red = |head: &str| {
+        view(
+            head,
+            "MERGEABLE",
+            &[("build", "FAILURE"), ("lint", "SUCCESS")],
+        )
+    };
+
+    gh.set(world(
+        red(HEAD_A),
+        graphql(&[(11, 12, "rui", "Off by one here.")]),
+    ));
+    let w = live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    assert_eq!(
+        (
+            w["watching"].clone(),
+            w["tries"].clone(),
+            w["limit"].clone()
+        ),
+        (json!(true), json!(1), json!(3))
+    );
+    let q = queued();
+    assert_eq!(
+        q.len(),
+        1,
+        "one follow-up for the red check and the comment together"
+    );
+    for part in [
+        "error: total expected 2, got 3",
+        "src/form.ts:12",
+        "Off by one here.",
+        "Do not force-push.",
+        "Do not merge.",
+    ] {
+        assert!(q[0].text.contains(part), "{part}: {}", q[0].text);
+    }
+    // The same answer again: nothing new.
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(queued().len(), 1);
+    // A second comment: only it goes.
+    gh.set(world(
+        red(HEAD_A),
+        graphql(&[
+            (11, 12, "rui", "Off by one here."),
+            (12, 30, "rui", "Name the total."),
+        ]),
+    ));
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    let q = queued();
+    assert_eq!(q.len(), 2);
+    assert!(
+        q[1].text.contains("src/form.ts:30") && !q[1].text.contains("Off by one"),
+        "{}",
+        q[1].text
+    );
+    // A third: the head's last follow-up. A fourth waits for a push.
+    gh.set(world(
+        red(HEAD_A),
+        graphql(&[
+            (11, 12, "rui", "a"),
+            (12, 30, "rui", "b"),
+            (13, 31, "rui", "c"),
+        ]),
+    ));
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    gh.set(world(
+        red(HEAD_A),
+        graphql(&[
+            (11, 12, "rui", "a"),
+            (12, 30, "rui", "b"),
+            (13, 31, "rui", "c"),
+            (14, 32, "rui", "d"),
+        ]),
+    ));
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(queued().len(), 3, "three follow-ups for one head");
+    let state = live.pr_watch_state(tid);
+    assert!(state["log"].as_array().unwrap().last().unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("Stopped asking"));
+    // A push: the waiting comment goes.
+    gh.set(world(
+        red(HEAD_B),
+        graphql(&[
+            (11, 12, "rui", "a"),
+            (12, 30, "rui", "b"),
+            (13, 31, "rui", "c"),
+            (14, 32, "rui", "d"),
+        ]),
+    ));
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    let q = queued();
+    assert_eq!(q.len(), 4);
+    assert!(q[3].text.contains("src/form.ts:32"), "{}", q[3].text);
+    // GitHub unreachable: nothing sent, and the watch says so.
+    let mut down = world(red(HEAD_B), graphql(&[(15, 40, "rui", "e")]));
+    down["auth"] = json!(false);
+    gh.set(down);
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(queued().len(), 4);
+    let log = live.pr_watch_state(tid)["log"].clone();
+    assert_eq!(
+        log.as_array().unwrap().last().unwrap()["text"],
+        "Could not read the pull request from GitHub. Nothing sent."
+    );
+    // Off: a new comment goes nowhere.
+    live.pr_watch_set(tid, false, gh.path.clone())
+        .await
+        .unwrap();
+    gh.set(world(red(HEAD_B), graphql(&[(15, 40, "rui", "e")])));
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(queued().len(), 4);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A request the agent opened itself and named in its reply lands on its thread; a reply naming none asks gh nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_the_agent_opened_lands_on_its_thread() {
+    let (dir, app, tid, gh) = pr_thread("pr-found");
+    let live = app.live.clone();
+    let bare = {
+        let s = live.store.lock().unwrap();
+        let folder = dir.join("project").to_string_lossy().into_owned();
+        s.create_thread_as("Found", "codex", None, "chat", Some(&folder))
+            .unwrap()
+    };
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    ));
+    live.find_pr_after_turn(bare, "Done, the tests pass.", gh.path.clone())
+        .await;
+    assert!(gh.calls().is_empty());
+    live.find_pr_after_turn(
+        bare,
+        "Opened https://github.com/acme/shop/pull/9 for review.",
+        gh.path.clone(),
+    )
+    .await;
+    assert_eq!(
+        live.store
+            .lock()
+            .unwrap()
+            .session_pr(bare)
+            .unwrap()
+            .as_deref(),
+        Some(URL)
+    );
+    assert!(
+        gh.calls().iter().any(|c| c.starts_with("pr view --json")),
+        "{:?}",
+        gh.calls()
+    );
+    let _ = tid;
+    let _ = std::fs::remove_dir_all(&dir);
+}

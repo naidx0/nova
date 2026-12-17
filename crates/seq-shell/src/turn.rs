@@ -2155,6 +2155,14 @@ async fn start_checked_turn(
                 // `thread://settlement`, with the reply's App line as `app_url` when it has one.
                 lv2.settle_turn(thread_id, &id, settlement_project, &final_outcome, &reply)
                     .await;
+                // A request the agent opened itself and named in its reply lands on the thread (the PR panel).
+                if finished && !peer && reply.contains("/pull/") {
+                    let (lv3, reply) = (lv2.clone(), reply.clone());
+                    crate::rt::spawn(async move {
+                        let path = std::env::var_os("PATH").unwrap_or_default();
+                        lv3.find_pr_after_turn(thread_id, &reply, path).await;
+                    });
+                }
                 if finished && !peer {
                     crate::dream::compact_after_turn(&lv2.store, thread_id);
                 }

@@ -384,6 +384,7 @@ impl Live {
             )
         };
         let off = self.gh_off();
+        let (at, gh_path) = (dir.clone(), path.clone());
         let read = crate::rt::spawn_blocking(move || {
             worktree::pr_status(&dir, url.as_deref(), &path, &off)
         })
@@ -420,18 +421,60 @@ impl Live {
                         self.emit_worktree(tid, "ship", &view, json!({ "pr_state": st.state }));
                     }
                 }
-                self.pr_watch_step(tid, &st);
+                self.pr_watch_step(tid, &st, &at, &gh_path).await;
                 // Item 11: checks that went from none failing to some wake the routines on `ci_failed`.
                 crate::routines::note_checks(tid, st.checks.1);
                 if matches!(st.state.as_str(), "merged" | "closed") {
                     self.pr_settle(tid, &st.state);
                 }
-                serde_json::to_value(&st).unwrap_or_else(|_| json!({ "state": "unknown" }))
+                let mut v =
+                    serde_json::to_value(&st).unwrap_or_else(|_| json!({ "state": "unknown" }));
+                v["mergeability"] = json!(st.mergeability());
+                v
             }
             Ok(Err(e)) if e == "no pull request" => json!({ "state": "none" }),
-            Ok(Err(e)) => json!({ "state": "unknown", "why": e }),
-            Err(e) => json!({ "state": "unknown", "why": e.to_string() }),
+            Ok(Err(e)) => {
+                self.pr_watch_unread(tid);
+                json!({ "state": "unknown", "why": e })
+            }
+            Err(e) => {
+                self.pr_watch_unread(tid);
+                json!({ "state": "unknown", "why": e.to_string() })
+            }
         }
+    }
+
+    /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
+    /// status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
+    pub async fn thread_pr_panel(&self, tid: i64, path: std::ffi::OsString) -> Value {
+        let status = self.thread_pr_status(tid, path.clone()).await;
+        let url = status["url"].as_str().unwrap_or_default().to_string();
+        let detail = match (status["number"].is_u64(), self.thread_folder(tid)) {
+            (true, Ok(dir)) if !url.is_empty() => {
+                let off = self.gh_off();
+                match crate::rt::spawn_blocking(move || {
+                    worktree::pr_detail(&dir, &url, &path, &off)
+                })
+                .await
+                {
+                    Ok(Ok(d)) => json!(d),
+                    Ok(Err(e)) => json!({ "error": e }),
+                    Err(e) => json!({ "error": e.to_string() }),
+                }
+            }
+            _ => Value::Null,
+        };
+        json!({ "status": status, "detail": detail, "watch": self.pr_watch_state(tid) })
+    }
+
+    /// A turn ended with a reply naming a `/pull/` link in thread `tid`, which has no stored request: its folder's
+    /// branch is read once, so a request the agent opened itself lands on the thread like one Ship opened.
+    pub async fn find_pr_after_turn(&self, tid: i64, reply: &str, path: std::ffi::OsString) {
+        if !reply.contains("/pull/") || self.store.guard().session_pr(tid).ok().flatten().is_some()
+        {
+            return;
+        }
+        self.thread_pr_status(tid, path).await;
     }
 
     pub(super) fn pr_target(&self, tid: i64) -> crate::R<(std::path::PathBuf, String)> {
@@ -459,12 +502,18 @@ impl Live {
         Ok((dir, url))
     }
 
+    /// Merge thread `tid`'s hosted request at the head the person was shown, by `method`, deleting its branch on
+    /// GitHub with `delete_branch`; then read it back (the merged read settles the thread) and, when the thread has a
+    /// worktree and is not working, wrap the worktree up as a finished writer's is: `worktree: {removed, left?}`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn pr_merge(
-        &self,
+        self: &Arc<Self>,
         tid: i64,
         url: String,
         head: String,
         base: String,
+        method: worktree::MergeMethod,
+        delete_branch: bool,
         path: std::ffi::OsString,
     ) -> crate::R<Value> {
         let (dir, stored) = self.pr_target(tid)?;
@@ -473,10 +522,28 @@ impl Live {
         }
         let off = self.gh_off();
         let p = path.clone();
-        crate::rt::spawn_blocking(move || worktree::pr_merge(&dir, &url, &head, &base, &p, &off))
-            .await
-            .map_err(crate::e)??;
-        Ok(self.thread_pr_status(tid, path).await)
+        crate::rt::spawn_blocking(move || {
+            worktree::pr_merge(&dir, &url, &head, &base, method, delete_branch, &p, &off)
+        })
+        .await
+        .map_err(crate::e)??;
+        let mut v = self.thread_pr_status(tid, path).await;
+        let working = self
+            .store
+            .guard()
+            .thread(tid)
+            .ok()
+            .flatten()
+            .and_then(|t| ThreadStatus::parse(&t.status))
+            .is_some_and(ThreadStatus::is_working);
+        if !working && self.worktree_of(tid).is_ok() {
+            let left = self.worktree_wrap_up(tid).await.map(|view| view.left);
+            v["worktree"] = match left {
+                None => json!({ "removed": true }),
+                Some(left) => json!({ "removed": false, "left": left }),
+            };
+        }
+        Ok(v)
     }
 
     /// Mark thread `tid`'s draft pull request ready for review (`gh pr ready`), then read it back: the fresh
@@ -539,7 +606,7 @@ impl Live {
 
     /// The hosts switched off in Settings, Source control (Main's `source_control_hosts` entries set to false): Nova
     /// runs no gh for a repo whose `origin` is on one of them.
-    pub(super) fn gh_off(&self) -> Vec<String> {
+    pub(crate) fn gh_off(&self) -> Vec<String> {
         let s = self.store.guard();
         sequence_core::settings::hosts_off(&s)
     }
