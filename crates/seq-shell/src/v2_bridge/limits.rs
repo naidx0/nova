@@ -25,7 +25,7 @@ pub struct V2LimitHold {
     pub switch_to: Option<String>,
     /// The id of the row that holds the turn (its limit error or its pause): which limit this is, so a switch acts on
     /// the one the person saw and never on a newer turn that hit the same provider's limit since.
-    #[serde(skip)]
+    #[serde(rename = "id")]
     pub row: i64,
 }
 
@@ -456,23 +456,27 @@ mod tests {
     #[test]
     fn the_cards_toggle_sets_the_app_setting_and_this_turns_resume() {
         let api = super::super::tests::test_api();
-        let t = {
+        let (t, id) = {
             let s = api.store.lock().unwrap();
             let t = s.create_thread("t", "claude", None).unwrap();
             s.add_message(t, "user", "text", "fix the build").unwrap();
             let e = sequence_core::AgentEvent::Error {
                 message: LIMIT.into(),
             };
-            s.add_message(t, "agent", "error", &crate::json_to_string(&e).unwrap())
+            let id = s
+                .add_message(t, "agent", "error", &crate::json_to_string(&e).unwrap())
                 .unwrap();
             s.set_status(t, "failed").unwrap();
-            t
+            (t, id)
         };
         let off = api.thread_auto_resume(t, false).unwrap().unwrap();
         assert!(!off.armed);
         assert!(!api.store.lock().unwrap().auto_resume().unwrap());
         let on = api.thread_auto_resume(t, true).unwrap().unwrap();
         assert!(on.armed);
+        let detail = api.v2_thread_detail(t.to_string()).unwrap();
+        assert_eq!(serde_json::to_value(detail).unwrap()["limit"]["id"], id);
+        assert_eq!(serde_json::to_value(on).unwrap()["id"], id);
         assert_eq!(
             api.turn_next_get(t).unwrap().resume_at,
             Some(1_893_456_000_000)

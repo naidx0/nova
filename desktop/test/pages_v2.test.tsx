@@ -1196,7 +1196,7 @@ test("the limit card counts down to the reset in hours and minutes", () => {
 });
 
 test("the limit card says whether the turn resumes by itself and offers only another provider", () => {
-  const hold = { provider: "claude", resets_at_ms: 74 * MIN, armed: true, waiting: false };
+  const hold = { id: 30, provider: "claude", resets_at_ms: 74 * MIN, armed: true, waiting: false };
   const render = (h: typeof hold, targets: string[]) => renderToStaticMarkup(
     <limitCard.LimitCard hold={h} targets={targets} now={0} onAuto={() => {}} onSwitch={() => {}} onDismiss={() => {}} />,
   );
@@ -1216,7 +1216,7 @@ test("the limit card says whether the turn resumes by itself and offers only ano
 });
 
 test("a limit whose reset has passed says so, and the card wakes for each minute up to it, then no more", () => {
-  const hold = { provider: "claude", resets_at_ms: 1_000, armed: false, waiting: false };
+  const hold = { id: 30, provider: "claude", resets_at_ms: 1_000, armed: false, waiting: false };
   const html = renderToStaticMarkup(
     <limitCard.LimitCard hold={hold} targets={[]} now={2_000} onAuto={() => {}} onSwitch={() => {}} onDismiss={() => {}} />,
   );
@@ -1292,7 +1292,7 @@ test("Control counts a thread waiting on its side threads as running", () => {
 
 test("a dismissed limit card keeps an armed resume in sight with its countdown and Cancel", async () => {
   const { LimitCard } = await import("../src/limit_card");
-  const hold = { provider: "claude", resets_at_ms: HOUR + 14 * 60_000, armed: true, waiting: false };
+  const hold = { id: 30, provider: "claude", resets_at_ms: HOUR + 14 * 60_000, armed: true, waiting: false };
   const props = { targets: [], now: 0, onAuto() {}, onSwitch() {}, onDismiss() {} };
   const chip = renderToStaticMarkup(<LimitCard hold={hold} {...props} dismissed />);
   assert.match(chip, /class="limitHold limitChip" role="status" aria-label="Claude auto-resume"/);
