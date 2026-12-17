@@ -154,9 +154,10 @@ test("an HTML file from the Changes list opens in the sandboxed preview, with it
   assert.deepEqual(opened.splice(0), [{ tool: "Changes", name: "site/gone.html" }]);
 
   const bench = source("src/workbench.tsx");
-  // A page row of the Changes list opens the page, only while its thread is still the one shown; every other row
-  // opens its diff.
-  assert.match(bench, /onClick=\{\(\) => \(thread && PAGE\.test\(c\.name\) \? void openPage\(thread, c\.name, open, \(\) => shown\.current === thread\) : open\(\{ tool: "Changes", name: c\.name \}\)\)\}/);
+  // A page row of the Changes list opens the page, only while its thread is still the one shown. Changed contract
+  // (file previews): a row whose file has a view of its own (a picture, a PDF, a table, a notebook) opens it by its
+  // type, its diff a click away; every other row opens its diff.
+  assert.match(bench, /onClick=\{\(\) =>\n\s*thread && PAGE\.test\(c\.name\)\n\s*\? void openPage\(thread, c\.name, open, \(\) => shown\.current === thread\)\n\s*: open\(fileKind\(c\.name\)\n\s*\? \{ tool: "Preview", name: c\.name\.split\("\/"\)\.at\(-1\), path: c\.name, file: c\.name \}\n\s*: \{ tool: "Changes", name: c\.name \}\)\}/);
   assert.match(bench, /useEffect\(\(\) => \{\n    shown\.current = thread;\n    return \(\) => \{\n      shown\.current = undefined;\n    \};\n  \}, \[thread\]\);/);
   // The page's pane offers its source, read-only in the diff.
   assert.match(bench, /source=\{panel\.file \? \(\) => open\(\{ tool: "Changes", name: panel\.file \}\) : undefined\}/);
