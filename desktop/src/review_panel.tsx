@@ -27,6 +27,10 @@ const ORDER: Severity[] = ["P1", "P2", "P3"];
 const STATUS = { fixing: "Fix sent", fixed: "Fixed", dismissed: "Dismissed" } as const;
 // What a finding's place reads as: the file and its line, or its lines.
 export const place = (f: ReviewFinding) => f.file + ":" + f.start + (f.end > f.start ? "-" + f.end : "");
+// A finding's file is from the repository's top; Files opens from the thread's folder, `within` it. Undefined: the
+// file is outside that folder.
+export const inFolder = (within: string, file: string) =>
+  !within ? file : file.startsWith(within + "/") ? file.slice(within.length + 1) : undefined;
 const active = (f: ReviewFinding) => f.status === "open" || f.status === "fixing";
 const bySeverity = (a: ReviewFinding, b: ReviewFinding) =>
   ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity) || a.file.localeCompare(b.file) || a.start - b.start;
@@ -193,11 +197,11 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
       )}
       <ul className="findings scroll" aria-label="Findings">
         {left.map((f) => (
-          <Row key={f.id} f={f} chosen={chosen.has(f.id)} toggle={toggle} open={open} />
+          <Row key={f.id} f={f} chosen={chosen.has(f.id)} toggle={toggle} open={open} within={data.within} />
         ))}
         {settled.length > 0 && <li className="findingsDone">Fixed and dismissed</li>}
         {settled.map((f) => (
-          <Row key={f.id} f={f} chosen={chosen.has(f.id)} toggle={toggle} open={open} />
+          <Row key={f.id} f={f} chosen={chosen.has(f.id)} toggle={toggle} open={open} within={data.within} />
         ))}
       </ul>
       {findings.length > 0 && (
@@ -223,13 +227,15 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
   );
 }
 
-export function Row({ f, chosen, toggle, open }: {
+export function Row({ f, chosen, toggle, open, within = "" }: {
   f: ReviewFinding;
   chosen: boolean;
   toggle: (id: string) => void;
   open: (p: Panel) => void;
+  within?: string;
 }) {
   const fixed = f.status === "fixed";
+  const name = inFolder(within, f.file);
   return (
     <li className="finding" data-status={f.status}>
       <input
@@ -245,13 +251,17 @@ export function Row({ f, chosen, toggle, open }: {
       <div className="findingText">
         <b>{f.title}</b>
         <p>{f.why}</p>
-        <button
-          className="findingPlace"
-          title={"Open " + f.file + " at line " + f.start}
-          onClick={() => open({ tool: "Files", name: f.file, line: f.start })}
-        >
-          {place(f)}
-        </button>
+        {name === undefined ? (
+          <span className="findingPlace">{place(f)}</span>
+        ) : (
+          <button
+            className="findingPlace"
+            title={"Open " + f.file + " at line " + f.start}
+            onClick={() => open({ tool: "Files", name, line: f.start })}
+          >
+            {place(f)}
+          </button>
+        )}
         {f.fix && (
           <p className="findingFix">
             <b>Fix</b>

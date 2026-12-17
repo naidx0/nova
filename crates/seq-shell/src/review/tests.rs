@@ -758,3 +758,43 @@ async fn another_computers_thread_is_not_reviewed_from_this_disk() {
     assert_eq!(v.review.state, State::Idle);
     assert!(v.review.run_thread.is_none(), "no side thread was made");
 }
+
+/// A thread working in a folder inside its repository: the reviewer runs at the repository's top, where the diff's
+/// paths resolve, and the review keeps the folder's place in it (`within`), so the app opens each finding from the
+/// thread's own folder.
+#[tokio::test]
+async fn a_nested_projects_review_reads_from_the_top_and_keeps_its_folders_place() {
+    let a = boot("nested", None, None);
+    let pkg = a.folder.join("pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("app.rs"), OLD).unwrap();
+    git(&a.folder, &["add", "."]);
+    git(&a.folder, &["commit", "-q", "-m", "pkg"]);
+    std::fs::write(pkg.join("app.rs"), NEW).unwrap();
+    let t = {
+        let s = a.store.lock().unwrap();
+        s.create_thread_as(
+            "Make app 2",
+            "claude",
+            None,
+            "chat",
+            Some(&pkg.to_string_lossy()),
+        )
+        .unwrap()
+    };
+    let started = a.api.code_review_start(t, unnamed()).await.unwrap();
+    assert_eq!(started.review.within, "pkg");
+    let v = a.reviewed(t).await;
+    assert_eq!(v.review.state, State::Done, "{:?}", v.review.error);
+    assert_eq!(
+        v.review.findings[0].file, "pkg/app.rs",
+        "from the repository root"
+    );
+    let run = v.review.run_thread.unwrap();
+    let side = a.store.lock().unwrap().thread(run).unwrap().unwrap();
+    assert_eq!(
+        side.project.map(PathBuf::from),
+        Some(a.folder.clone()),
+        "the reviewer reads from the repository's top"
+    );
+}

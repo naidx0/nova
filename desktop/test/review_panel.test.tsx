@@ -91,3 +91,24 @@ test("a finding's place opens its file at its first line in Files", () => {
   nodes.find((n) => n.type === "input").props.onChange();
   assert.deepEqual(chose, ["f1"]);
 });
+
+// Finding paths are from the repository root; Files opens names from the thread's own folder. A thread working in
+// packages/app opens packages/app/src/a.ts as src/a.ts, and a file outside its folder is not offered at all.
+test("in a nested project a finding opens from the thread's own folder", () => {
+  const opened: Panel[] = [];
+  const row = (file: string) =>
+    review.Row({
+      f: finding("f1", { file, start: 3, end: 3 }),
+      chosen: false,
+      toggle: () => {},
+      open: (p) => opened.push(p),
+      within: "packages/app",
+    });
+  const place = (el: any) => [...walk(el)].find((n) => n.props?.className === "findingPlace");
+  place(row("packages/app/src/a.ts")).props.onClick();
+  assert.deepEqual(opened, [{ tool: "Files", name: "src/a.ts", line: 3 }]);
+  const outside = place(row("packages/lib/b.ts"));
+  assert.equal(outside.type, "span", "a file outside the folder is shown, not opened");
+  assert.equal(outside.props.children, "packages/lib/b.ts:3");
+  assert.equal(review.inFolder("", "src/a.ts"), "src/a.ts", "a top-level project opens paths as they are");
+});

@@ -37,9 +37,11 @@ pub struct View {
     pub suggested: Option<Reviewer>,
 }
 
-/// What a review reads: where, a summary, the patch and every changed file.
+/// What a review reads: where (the repository's top, where the diff's paths resolve), the thread folder's place in the
+/// repository, a summary, the patch and every changed file.
 struct Change {
     folder: String,
+    within: String,
     summary: String,
     patch: String,
     cut: bool,
@@ -141,7 +143,9 @@ impl Live {
             Some(_) => {
                 let wt = self.worktree_of(thread)?;
                 let d = worktree::diff(&wt, PATCH_MAX)?;
-                (d, wt.path.to_string_lossy().into_owned(), true)
+                let at = (local.filter(|p| !p.trim().is_empty()))
+                    .unwrap_or_else(|| wt.path.to_string_lossy().into_owned());
+                (d, at, true)
             }
             None => {
                 let folder = local.filter(|p| !p.trim().is_empty()).ok_or(NO_GIT)?;
@@ -163,8 +167,17 @@ impl Live {
         } else {
             format!("{} on {}", d.stat, d.branch)
         };
+        // The diff's paths are from the repository's top; the thread's folder may sit inside it.
+        let within = worktree::subdir(Path::new(&folder))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let mut top = std::path::PathBuf::from(&folder);
+        for _ in Path::new(&within).components() {
+            top.pop();
+        }
         Ok(Change {
-            folder,
+            folder: top.to_string_lossy().into_owned(),
+            within,
             summary,
             patch: d.patch,
             cut: d.patch_truncated,
@@ -241,6 +254,7 @@ impl Live {
                 )
                 .map_err(|e| e.to_string())?;
             review::mark_run(&s, run, thread)?;
+            r.within = change.within.clone();
             r.begin(
                 reviewer.clone(),
                 run,

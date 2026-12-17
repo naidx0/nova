@@ -87,6 +87,10 @@ pub struct Review {
     pub run_thread: Option<i64>,
     /// What the newest review read: "2 files changed, +12 -3 against main".
     pub scope: Option<String>,
+    /// Where the thread's folder sits in its repository ("packages/app"), empty at its top: a finding's `file` is from
+    /// the repository's top, and the app opens it from the thread's folder.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub within: String,
     /// Reviews that gave findings.
     pub round: u32,
     /// The number the next finding's id takes.
@@ -329,7 +333,8 @@ pub fn fix_prompt(chosen: &[&Finding]) -> String {
     });
     let mut p = String::from(
         "Fix these findings from a code review of this thread's changes. Fix each one, or say why it should stay as \
-it is. Keep each fix small, and add or update a test where one applies.\n",
+it is. Keep each fix small, and add or update a test where one applies. Each place is a path from the repository's \
+top.\n",
     );
     for (i, f) in sorted.iter().enumerate() {
         p.push_str(&format!(

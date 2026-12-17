@@ -3803,6 +3803,10 @@ never opens in or under a review's side thread. It reads the thread's diff again
 uncommitted and new files; a thread without a worktree, its folder's changes against `HEAD`, new files named to read),
 cut at 48 KB with every changed file named to read, and the files the diff touches. A copy of another computer's thread
 is refused before any diff (`thread_files::local_folder`): its folder is there, even when this disk has the same path.
+The reviewer runs at the repository's top, where the diff's paths are, also for a thread whose folder sits inside its
+repository; the review keeps that folder's place as `within` (`"packages/app"`, absent at the top), and the app opens a
+finding's file from the thread's folder by taking `within/` off its path (a file outside that folder is shown, not
+opened).
 
 The reviewer is told to answer with one fenced json block of this shape (`sequence_core::review::Reply`):
 
@@ -3843,7 +3847,7 @@ reviewer a new review starts on unless one is picked (`{provider, model, effort?
 The message Fix selected sends (`fix_prompt`), P1 first:
 
 ```
-Fix these findings from a code review of this thread's changes. Fix each one, or say why it should stay as it is. Keep each fix small, and add or update a test where one applies.
+Fix these findings from a code review of this thread's changes. Fix each one, or say why it should stay as it is. Keep each fix small, and add or update a test where one applies. Each place is a path from the repository's top.
 
 1. [P1] Total ignores the discount
    src/lib.rs:12-18

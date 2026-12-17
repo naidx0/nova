@@ -213,7 +213,8 @@ fn fix_selected_sends_each_finding_with_its_place_why_and_fix_p1_first() {
     assert_eq!(
         text,
         "Fix these findings from a code review of this thread's changes. Fix each one, or say why it should stay as \
-it is. Keep each fix small, and add or update a test where one applies.\n\
+it is. Keep each fix small, and add or update a test where one applies. Each place is a path from the repository's \
+top.\n\
 \n1. [P1] Title f1\n   src/lib.rs:12-18\n   Why: Why f1\n   Suggested fix: Subtract the discount\n\
 \n2. [P3] Title f3\n   tests/a.rs:3\n   Why: Why f3\n"
     );
