@@ -3120,8 +3120,8 @@ Service with the same attributes); the profile keeps their names.
 | `connector_try` | `{ draft: { name, kind, command, args, url }, secrets: [{ key, place, value }] }` | `{ tools, error?, sign_in }`: the add sheet's Test connection, nothing saved |
 | `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
 | `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
-| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip? }] }]` |
-| `connectors_import` | `{ source, names, values?: { <server>: { <key>: value } }, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents` (`"agents"` is every agent), its tools counted after |
+| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip?, digest }] }]` |
+| `connectors_import` | `{ source, names, digests: { <server>: digest }, values?: { <server>: { <key>: value } }, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents` (`"agents"` is every agent), its tools counted after |
 
 **Inspect and run** (Builders Toolkit, `crates/seq-shell/src/mcp_inspect.rs`, desktop bridge methods): only a configured
 connector `id` is reached, never a command or address the caller names; an unknown id fails with `That connector is
@@ -3156,7 +3156,11 @@ one is skipped (`Enter <key> to import it.`). A value that is no secret (`SLACK_
 in the credential store as every connector value is. `skip` says why a server is not imported: already a connector (by
 name, or the same command line or address under another name: `Already in your connectors as <name>.`), listed twice, the
 same server an earlier file lists (`Same server as <name> in <label>.`, only the first is offered), an SSE server, or what
-`validate` refuses. A parse error never quotes the file.
+`validate` refuses. A parse error never quotes the file. Each server's `digest` binds an import to what the person looked
+at: an HMAC-SHA-256, under a key the app makes when it starts, of the entry as read (name, command line, address, secret
+plan and values). `connectors_import` reads the file again and imports a server only when its entry's digest is the one in
+`digests`; any other (the entry changed, or no digest came) is skipped with `It changed since you looked. Look again
+before you import it.`, and nothing of it is kept or started.
 
 **A credential on a command line or in an address** (`connectors::credentials`) is refused by `validate`, so by
 `connector_add`, `connector_try` and an import alike: a flag named like a credential (`connectors::named_secret`) with a

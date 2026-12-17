@@ -1137,6 +1137,7 @@ export interface DesktopRpc {
     {
       source: string;
       names: Array<string>;
+      digests: Record<string, string>;
       values?: Record<string, Record<string, string>>;
       agents: Array<string>;
     },

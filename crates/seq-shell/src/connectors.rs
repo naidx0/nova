@@ -1271,11 +1271,13 @@ impl Api {
 
     /// Add the servers `names` from `source`'s file (read again now; secret values go straight to the credential store,
     /// with what the person entered in `values` for those the file's value was not copied from), switched on for
-    /// `agents`. Their tools are counted after this returns.
+    /// `agents`, each only when its entry is still the one the person looked at (`digests`, from the scan). Their tools
+    /// are counted after this returns.
     pub async fn connectors_import(
         self: &Arc<Self>,
         source: String,
         names: Vec<String>,
+        digests: std::collections::BTreeMap<String, String>,
         values: mcp_import::Typed,
         agents: Vec<String>,
     ) -> R<mcp_import::Imported> {
@@ -1284,7 +1286,10 @@ impl Api {
         let got = crate::blocking(move || {
             let s = store.lock().unwrap_or_else(|p| p.into_inner());
             let path = src.path(&mcp_import::Homes::here(crate::live::user_home()));
-            mcp_import::import(&s, &Vault, src, &path, &env_var, &names, &values, &agents)
+            let (vault, env) = (&Vault, &env_var);
+            mcp_import::import(
+                &s, vault, src, &path, env, &names, &digests, &values, &agents,
+            )
         })
         .await?;
         {

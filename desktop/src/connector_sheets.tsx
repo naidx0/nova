@@ -254,7 +254,7 @@ function Result({ tried, testing }: { tried?: Tried; testing: boolean }) {
 }
 
 export type Plan = { key: string; place: string; keep: "store" | "env" | "enter"; var?: string };
-export type Found = { name: string; kind?: string; command?: string; args?: string[]; url?: string; secrets: Plan[]; skip?: string | null };
+export type Found = { name: string; kind?: string; command?: string; args?: string[]; url?: string; secrets: Plan[]; skip?: string | null; digest?: string };
 export type Scan = { source: string; label: string; path?: string; found: boolean; error?: string | null; servers: Found[] };
 type Values = Record<string, Record<string, Record<string, string>>>;
 const pick = (source: string, name: string) => source + "/" + name;
@@ -318,9 +318,12 @@ export function ImportServers({ close, imported }: { close: () => void; imported
       left: string[] = [];
     try {
       for (const s of scans || []) {
-        const names = s.servers.filter((f) => picked.has(pick(s.source, f.name))).map((f) => f.name);
-        if (!names.length) continue;
-        const got = await rpc("connectors_import", { source: s.source, names, values: values[s.source] || {}, agents: everyone ? ["agents"] : [] });
+        const chosen = s.servers.filter((f) => picked.has(pick(s.source, f.name)));
+        if (!chosen.length) continue;
+        // Each goes with the digest of the entry shown here: one changed since is left out, to be looked at again.
+        const names = chosen.map((f) => f.name);
+        const digests = Object.fromEntries(chosen.map((f) => [f.name, f.digest || ""]));
+        const got = await rpc("connectors_import", { source: s.source, names, digests, values: values[s.source] || {}, agents: everyone ? ["agents"] : [] });
         added.push(...(got.added || []).map((c: Data) => c.name));
         left.push(...(got.skipped || []).map((x: Data) => x.name + ": " + x.reason));
       }

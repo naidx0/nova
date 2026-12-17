@@ -250,6 +250,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "connectors_import" => json!(block_on(api.connectors_import(
             get(p, "source")?,
             get(p, "names")?,
+            get::<Option<_>>(p, "digests")?.unwrap_or_default(),
             get::<Option<_>>(p, "values")?.unwrap_or_default(),
             get(p, "agents")?
         ))?),

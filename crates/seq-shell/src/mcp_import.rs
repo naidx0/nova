@@ -144,6 +144,8 @@ pub struct Found {
     pub scope: String,
     /// Why it cannot be imported; `None` when it can.
     pub skip: Option<String>,
+    /// What the person looked at ([`digest`]): an import goes ahead only with this.
+    pub digest: String,
 }
 
 /// One config file: whether it is there, why it could not be read, and its servers.
@@ -290,6 +292,7 @@ fn entry(
             secrets: s.plans,
             scope: scope.into(),
             skip: None,
+            digest: String::new(),
         },
         values: s.values,
     }
@@ -547,6 +550,39 @@ pub fn mark_across(scans: &mut [Scan]) {
     }
 }
 
+/// A server's entry as read, bound to this run of the app: a keyed hash (HMAC-SHA-256 under a key made at start) of
+/// its name, command line, address, secret plan and values. The page holds it and sends it back with an import, which
+/// then goes ahead only for the entry the person looked at. The key keeps a value from being guessed from it.
+fn digest(e: &Entry) -> String {
+    use hmac::{Hmac, Mac};
+    static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        let mut k = [0u8; 32];
+        let _ = getrandom::fill(&mut k);
+        k
+    });
+    let Ok(mut m) = Hmac::<sha2::Sha256>::new_from_slice(key) else {
+        return String::new();
+    };
+    let f = &e.found;
+    let read = (
+        &f.name, f.kind, &f.command, &f.args, &f.url, &f.secrets, &f.scope,
+    );
+    m.update(crate::json_to_string(&read).unwrap_or_default().as_bytes());
+    for v in &e.values {
+        let place = crate::json_to_string(&v.place).unwrap_or_default();
+        for part in [v.key.as_str(), place.as_str(), v.value.as_str()] {
+            m.update(&(part.len() as u64).to_le_bytes());
+            m.update(part.as_bytes());
+        }
+    }
+    m.finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 fn draft(f: &Found) -> Draft {
     Draft {
         name: f.name.clone(),
@@ -585,6 +621,9 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
             out.found = true;
             match parse(source, &text, env) {
                 Ok(mut entries) => {
+                    for e in &mut entries {
+                        e.found.digest = digest(e);
+                    }
                     mark(&mut entries, existing);
                     // A credential on a command line or in an address never leaves the scan (`mark` says why).
                     for e in &mut entries {
@@ -602,7 +641,8 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
 
 /// Adds the servers named in `names` from `source`'s file (read again now): each secret value into the credential store
 /// (what the person entered in `typed` for one the file's value was not copied from), then the connector switched on
-/// for each of `agents`. A server that cannot be imported, or that still needs a value entered, is skipped with why.
+/// for each of `agents`. A server that cannot be imported, that still needs a value entered, or whose entry is not the
+/// one the person looked at (its scan's `digest` in `digests`) is skipped with why.
 #[allow(clippy::too_many_arguments)]
 pub fn import(
     store: &Store,
@@ -611,6 +651,7 @@ pub fn import(
     path: &Path,
     env: Env,
     names: &[String],
+    digests: &BTreeMap<String, String>,
     typed: &Typed,
     agents: &[String],
 ) -> Result<Imported, String> {
@@ -629,6 +670,14 @@ pub fn import(
             continue;
         };
         let mut e = entries.remove(i);
+        let seen = digests.get(name).filter(|d| !d.is_empty());
+        if seen != Some(&digest(&e)) {
+            out.skipped.push(Skipped {
+                name: name.clone(),
+                reason: "It changed since you looked. Look again before you import it.".into(),
+            });
+            continue;
+        }
         let existing = store.connectors().map_err(|x| x.to_string())?;
         mark(std::slice::from_mut(&mut e), &existing);
         if let Some(reason) = e.found.skip.take() {
@@ -699,6 +748,14 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         move |k| m.get(k).cloned()
+    }
+    /// What the person looked at in `source`'s file: each server's digest, by name (the first of a name).
+    fn looked(source: Source, path: &Path, env: Env) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for f in scan(source, path, env, &[]).servers {
+            out.entry(f.name).or_insert(f.digest);
+        }
+        out
     }
     fn names(s: &Scan) -> Vec<(&str, Option<&str>)> {
         s.servers
@@ -821,6 +878,7 @@ mod tests {
             &path,
             &env,
             &["evil".into()],
+            &looked(Source::Cursor, &path, &env),
             &Typed::new(),
             &[],
         );
@@ -889,6 +947,7 @@ mod tests {
             &fixture("claude.json"),
             &env,
             &["github".into()],
+            &looked(Source::Claude, &fixture("claude.json"), &env),
             &Typed::new(),
             &[],
         )
@@ -913,6 +972,7 @@ mod tests {
             &fixture("claude.json"),
             &env,
             &["github".into()],
+            &looked(Source::Claude, &fixture("claude.json"), &env),
             &typed,
             &[],
         )
@@ -949,6 +1009,7 @@ mod tests {
             &path,
             &env,
             &names,
+            &looked(Source::Claude, &path, &env),
             &typed,
             &["claude".into(), "codex".into()],
         )
@@ -996,6 +1057,7 @@ mod tests {
             &path,
             &env,
             &["github".into()],
+            &looked(Source::Claude, &path, &env),
             &typed,
             &[],
         )
@@ -1080,6 +1142,7 @@ mod tests {
             &path,
             &env,
             &names,
+            &looked(Source::Claude, &path, &env),
             &Typed::new(),
             &[],
         )
