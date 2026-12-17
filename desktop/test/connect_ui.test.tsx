@@ -2,6 +2,7 @@ import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ConnectMachine } from "../src/api";
 
@@ -431,7 +432,8 @@ for (const choice of ["manual save", "new Connect attempt"]) {
         start({ host: "new.example.test" });
       }
       await new Promise((done) => setImmediate(done));
-      const expected = choice === "manual save" ? [newer] : [newer, "connect.signin_start"];
+      // A sign-in asks which sign-ins the new server set up (`connect.auth`) before it starts one.
+      const expected = choice === "manual save" ? [newer] : [newer, "connect.auth", "connect.signin_start"];
       assert.deepEqual(calls, expected);
       resolve("https://" + HOST);
       await new Promise((done) => setImmediate(done));
@@ -514,9 +516,10 @@ test("with no server, Connect asks whether it is set up on another computer and 
 });
 
 test("signed out with no server and nothing found, SignIn shows ConnectFirst in place of a lone deploy button", () => {
+  // `auth` null: a server from before /health named its sign-ins, so every one is offered.
   const link = { status: status(), offer() {}, hold() {}, ask() {}, refreshStatus: async () => {} };
   const draw = (server: any) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
-    <pages.SignIn server={server} />
+    <pages.SignIn server={server} auth={null} />
   </fleet.ConnectContext.Provider>);
   const unset = draw(none);
   assert.match(unset, /Already set up \w+ Connect on another computer\?/);
@@ -530,4 +533,76 @@ test("signed out with no server and nothing found, SignIn shows ConnectFirst in 
   assert.match(set, /Sign in with GitHub/);
   // A Connect found on a linked computer is offered instead, until Not now.
   assert.doesNotMatch(draw({ ...none, found: HOST }), /First computer\?/);
+});
+
+// A fresh Worker has no sign-in set up until GITHUB_CLIENT_ID is added: Connect offers only what the account server's
+// /health names (`connect.auth`), says the one step when it names none, and offers every sign-in when it does not say.
+test("signed out on a saved server, SignIn offers only the sign-ins the server set up", () => {
+  const link = { status: status(), offer() {}, hold() {}, ask() {}, refreshStatus: async () => {} };
+  const draw = (auth?: string[] | null) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
+    <pages.SignIn server={onHost} auth={auth} />
+  </fleet.ConnectContext.Provider>);
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<svg.*?<\/svg>/g, ""));
+  const none = draw([]);
+  assert.match(none, /One step left/);
+  assert.match(none, /<code>GITHUB_CLIENT_ID<\/code>/);
+  assert.match(none, /Settings, then Variables and Secrets/);
+  assert.match(none, /no client secret/);
+  assert.match(none, /Enable Device Flow/);
+  assert.ok(buttons(none).includes("Check again"));
+  assert.doesNotMatch(none, /Sign in with|>Google<|>Email</, "no sign-in that would only be refused");
+  assert.doesNotMatch(none, /class="red"/);
+  const github = draw(["github"]);
+  assert.ok(buttons(github).includes("Sign in with GitHub"));
+  assert.doesNotMatch(github, /Google|Email|One step left/);
+  const others = draw(["google", "email"]);
+  assert.doesNotMatch(others, /GitHub/);
+  assert.match(others, /<button class="primary">Sign in with Google<\/button>/, "the first offered one leads");
+  assert.ok(buttons(others).includes("Email"));
+  // An account server from before /health named its sign-ins: every one, as before.
+  for (const label of ["Sign in with GitHub", "Google", "Email"]) assert.ok(buttons(draw(null)).includes(label), label);
+  // Not read yet: nothing to press that might be refused.
+  assert.match(draw(undefined), /Checking sign-in/);
+  assert.doesNotMatch(draw(undefined), /Sign in with/);
+});
+
+for (const [auth, starts] of [[[], false], [["google"], false], [["github"], true], [null, true]] as const) {
+  test(`a GitHub sign-in started for the person asks the server first (${JSON.stringify(auth)})`, async (t) => {
+    const calls: string[] = [];
+    const was = bridge;
+    bridge = async (method, params) => {
+      calls.push(method === "account_set_url" ? params.url : method);
+      if (method === "connect.auth") return { auth };
+      if (method === "connect.signin_start") return { provider: "github", verification_uri: "https://github.com/login/device",
+        user_code: "ABCD-1234", interval: 5, expires_in: 900 };
+    };
+    g.nova.connectCheck = t.mock.fn(async (host: string) => "https://" + host);
+    try {
+      let panel: React.ReactNode;
+      function Capture() {
+        panel = pages.SignIn({ server: none });
+        return panel;
+      }
+      renderToStaticMarkup(<Capture />);
+      find(panel, (p) => p.connect).props.connect({ host: HOST });
+      for (let i = 0; i < 5; i++) await new Promise((done) => setImmediate(done));
+      const started = calls.includes("connect.signin_start");
+      assert.equal(started, starts, calls.join(" "));
+      assert.ok(calls.indexOf("connect.auth") < (started ? calls.indexOf("connect.signin_start") : Infinity));
+    } finally {
+      delete g.nova.connectCheck;
+      bridge = was;
+    }
+  });
+}
+
+test("the profile menu signs in with GitHub only where the server offers it, else opens Connect", () => {
+  assert.deepEqual(fleet.offeredSignIns(undefined), ["github", "google", "email"], "not read yet");
+  assert.deepEqual(fleet.offeredSignIns(null), ["github", "google", "email"], "a server from before /health named them");
+  assert.deepEqual(fleet.offeredSignIns([]), []);
+  assert.deepEqual(fleet.offeredSignIns(["google"]), ["google"]);
+  const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  const menu = app.slice(app.indexOf('<Menu label="Account"'), app.indexOf("</Menu>", app.indexOf('<Menu label="Account"')));
+  assert.match(menu, /offeredSignIns\(signIns\.data\?\.auth\)\.includes\("github"\)/);
+  assert.match(menu, /"Finish \w+ Connect setup"/, "no sign-in set up: the item opens the setup step");
 });

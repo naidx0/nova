@@ -21,7 +21,7 @@ message in the clear or a provider credential.
 2. **Open your Worker's page.** When Cloudflare finishes, click **Visit** (top right) on the Worker's page in the
    dashboard. It opens `https://nova-connect.<your-subdomain>.workers.dev`.
 3. **Click Open in Nova.** Nova asks whether to use this Nova Connect, checks it, and starts GitHub sign-in. Nothing is
-   copied or typed.
+   copied or typed. Until `GITHUB_CLIENT_ID` is set (below), Nova shows that one step and **Check again** instead.
 
 **Your other computers join this same Worker. Never deploy a second one for them.** On a computer already signed in,
 open Settings > Computers & Mesh > Add a device and click Copy link. On the new computer, open Nova Connect and paste
@@ -40,7 +40,9 @@ Secrets. Add `GITHUB_CLIENT_ID` with that value. The client ID is not a secret, 
 secret.
 
 To enter the address by hand instead, type it (or only the subdomain) in Nova Connect's field; Nova checks it first. To check the Worker, open
-`https://nova-connect.<your-subdomain>.workers.dev/health`. The answer is `{"ok":true,"service":"nova-connect"}`.
+`https://nova-connect.<your-subdomain>.workers.dev/health`. The answer is `{"ok":true,"service":"nova-connect","auth":[...]}`,
+where `auth` names the sign-ins set up: `"github"` once `GITHUB_CLIENT_ID` is set, `"google"` once `GOOGLE_CLIENT_ID` is.
+Nova offers only those.
 
 ## Settings
 

@@ -1,9 +1,27 @@
 use crate::files;
+use seq_shell::peers::commands::{now_ms, Peers};
 use seq_shell::{accounts::AccountLimits, e, Api, R};
+use sequence_core::{sync::Mutex, Store};
 use serde_json::{json, Value};
 
+const KEY: &str = "desktop.preferences";
+
+/// The display name Settings saved (`profile.name`): the person's name to friends, rooms and their other computers.
+fn display_name(db: &Store) -> Option<String> {
+    let prefs: Value = serde_json::from_str(&db.kv(KEY).ok()??).ok()?;
+    prefs["profile"]["name"].as_str().map(str::to_owned)
+}
+
+/// The peer node takes the saved display name: when it starts, and when Settings saves one while it runs. A cleared
+/// name keeps the one the node has.
+pub fn name_peers(store: &Mutex<Store>, peers: &Peers) {
+    let Some(name) = store.lock().ok().and_then(|db| display_name(&db)) else {
+        return;
+    };
+    let _ = peers.with(|m| m.set_name(&name, now_ms()));
+}
+
 pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
-    const KEY: &str = "desktop.preferences";
     let db = api.store.lock().map_err(e)?;
     let mut prefs: serde_json::Map<String, Value> = db
         .kv(KEY)
@@ -36,6 +54,11 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
         db.set_kv(KEY, &serde_json::to_string(&prefs).map_err(e)?)
             .map_err(e)?;
         drop(db);
+        if patch.contains_key("profile") {
+            if let Some(peers) = api.live.get().and_then(|l| l.peers.get()) {
+                name_peers(&api.store, peers);
+            }
+        }
         api.events
             .emit("settings://changed", json!({"desktop":true}));
         return settings(api, None);

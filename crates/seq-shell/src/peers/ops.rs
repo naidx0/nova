@@ -1002,6 +1002,19 @@ impl Machine {
         Ok(profile)
     }
 
+    /// The person's name alone (Settings, Profile): status, activity and picture stay as they are.
+    pub fn set_name(&mut self, name: &str, now: i64) -> R<()> {
+        if self.me.name == name.trim() {
+            return Ok(());
+        }
+        let p = self.social.profile().clone();
+        let status = json!(p.status);
+        let status = status.as_str().ok_or("not a status")?;
+        let picture = self.picture.clone();
+        self.set_profile(name, status, p.activity.as_deref(), picture, now)
+            .map(drop)
+    }
+
     pub fn set_status(&mut self, status: &str, activity: Option<&str>, now: i64) -> R<Value> {
         self.social
             .set_presence(

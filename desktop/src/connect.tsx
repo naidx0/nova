@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useRef, useState } from "react";
-import { connect, queries, reason, rpc, subscribe, type ConnectLink, type ConnectMachine, type ConnectStatus, type Data } from "./api";
+import { connect, queries, reason, rpc, subscribe, type ConnectLink, type ConnectMachine, type ConnectStatus, type Data, type SignInMethod } from "./api";
 import { Monitor } from "./icons";
 import { Item } from "./menu";
 
@@ -91,6 +91,9 @@ export function inviteFate(status?: ConnectStatus): "keep" | "join" | "drop" {
   if (!status?.signed_in || !status.machine) return "keep";
   return !status.bound && status.machine.state === "Pending" ? "join" : "drop";
 }
+
+/** The sign-ins to offer: those the account server named (`connect.auth`), or every one while it has not said. */
+export const offeredSignIns = (auth?: SignInMethod[] | null): SignInMethod[] => auth ?? ["github", "google", "email"];
 
 /** The account server in effect (`account_url`); `found` is the Nova Connect a linked computer of the person's uses. */
 export type ConnectServer = { url?: string | null; from?: string | null; found?: string };

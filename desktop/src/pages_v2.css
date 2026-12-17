@@ -1161,7 +1161,7 @@ button.connectCopy {
 .connectServer input {
   flex: 1;
 }
-.connectOffer {
+.connectOffer, .connectStep {
   display: grid;
   gap: 12px;
 }
@@ -1174,7 +1174,7 @@ button.connectCopy {
   margin-top: 12px;
 }
 /* The two ways in read as the card's two questions. */
-.connectPanel .connectFirst .connectAsk {
+.connectPanel .connectFirst .connectAsk, .connectStep .connectAsk {
   font-size: var(--f13);
   font-weight: 550;
 }

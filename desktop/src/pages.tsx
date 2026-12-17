@@ -1,4 +1,4 @@
-import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, type ConnectServer } from "./connect";
+import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, offeredSignIns, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
@@ -41,12 +41,14 @@ import { isPhoto, type Profile } from "./profile";
 import {
   call,
   connect,
+  type ConnectAuth,
   type ConnectChallenge,
   type ConnectLink,
   type ConnectMachine,
   type ConnectStart,
   type ConnectStatus,
   type GitHubCode,
+  type SignInMethod,
   reason,
   uninstall_plugin,
   type Plugin,
@@ -4293,7 +4295,7 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
           )}
         </span>
       </Row>
-      <Row title="Display name" note="Shown in the rail and the profile menu">
+      <Row title="Display name" note="Shown in the rail, and to friends, rooms and your other computers">
         <input
           className="profileName"
           aria-label="Display name"
@@ -5782,10 +5784,35 @@ export function NotUsed({ host, why, dismiss }: { host: string; why: string; dis
   </div>;
 }
 
+// The sign-in buttons, the first offered one leading.
+const SIGN_IN: Record<SignInMethod, [string, string]> = {
+  github: ["Sign in with GitHub", "GitHub"],
+  google: ["Sign in with Google", "Google"],
+  email: ["Sign in with email", "Email"],
+};
+
+// A fresh Worker offers no sign-in until its GitHub client id is set: the one step, where the buttons would be.
+export function SetupStep({ check }: { check: () => Promise<unknown> }) {
+  const [checking, wait] = useState(false);
+  return <div className="connectStep" role="status">
+    <p className="connectAsk">One step left: turn on GitHub sign-in</p>
+    <p>On GitHub, open Settings, Developer settings, OAuth Apps, and make an app with <b>Enable Device Flow</b> on.
+      In Cloudflare, open this Worker&rsquo;s Settings, then Variables and Secrets, and add <code>GITHUB_CLIENT_ID</code> with
+      that app&rsquo;s Client ID. The device flow needs no client secret.</p>
+    <div className="connectActions">
+      <button className="pill" disabled={checking} onClick={async () => {
+        wait(true);
+        try { await check(); } finally { wait(false); }
+      }}><RefreshCw />{checking ? "Checking…" : "Check again"}</button>
+    </div>
+  </div>;
+}
+
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
 // `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
-export function SignIn({ failed = false, server, reload = () => {} }: {
-  failed?: boolean; server?: ConnectServer; reload?: () => void;
+// `auth`: the sign-ins that server set up (`connect.auth`), undefined until read, null when it does not say.
+export function SignIn({ failed = false, server, auth, reload = () => {} }: {
+  failed?: boolean; server?: ConnectServer; auth?: SignInMethod[] | null; reload?: () => void;
 }) {
   const link = useContext(ConnectContext);
   const [setup, showSetup] = useState(failed);
@@ -5863,6 +5890,11 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
     fail("");
     try {
       if (start) {
+        // Started for the person (the profile menu, a connect link, a held one): only a sign-in the server set up,
+        // never one it would refuse. Otherwise the panel reads the server again and says the step left.
+        const named = await connect.auth().then((r) => r?.auth ?? null, () => null);
+        if (id !== generation.current) return;
+        if (!offeredSignIns(named).includes(start.provider)) return reload();
         const next = await connect.signin_start(start);
         if (id === generation.current) set(next);
       } else {
@@ -5938,14 +5970,18 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
         use={() => void useOffered({ host: found })} dismiss={() => pass(found)} />
       : unset ? <ConnectFirst busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
+      : auth === undefined ? <p>Checking sign-in…</p>
+      : auth && !auth.length ? <SetupStep check={async () => {
+        await connect.auth().catch(() => null);
+        reload();
+      }} />
       : <>
         <p>Sign in on each computer to share threads and open remote previews.</p>
         <div className="connectActions">
-          <button className="primary" disabled={busy} onClick={() => submit({ provider: "github" })}>
-            <GitHub />Sign in with GitHub
-          </button>
-          <button className="pill" disabled={busy} onClick={() => submit({ provider: "google" })}>Google</button>
-          <button className="pill" disabled={busy} onClick={() => enter(true)}>Email</button>
+          {offeredSignIns(auth).map((method, i) => <button key={method} className={i ? "pill" : "primary"} disabled={busy}
+            onClick={() => method === "email" ? enter(true) : submit({ provider: method })}>
+            {method === "github" && <GitHub />}{SIGN_IN[method][i ? 1 : 0]}
+          </button>)}
         </div>
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
@@ -5995,6 +6031,8 @@ function ConnectPanel({ machines, active }: {
   const link = useContext(ConnectContext)!;
   const [saved, savedServer] = useState(0);
   const server = useQuery<ConnectServer>("account_url", {}, saved);
+  // Which sign-ins the saved server set up, read while there is one to sign in to.
+  const signIns = useQuery<ConnectAuth>(server.data?.url && !link.status?.signed_in ? "connect.auth" : "", {}, saved);
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
   const [adding, add] = useState(false);
@@ -6018,7 +6056,8 @@ function ConnectPanel({ machines, active }: {
         ? "Access revoked" : "Waiting for admission"}</span>}
       {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
     </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data}
-      reload={() => savedServer((n) => n + 1)} /> : <p>Checking computers…</p>}
+      auth={signIns.error ? null : signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
+      : <p>Checking computers…</p>}
     {offer && use === "join" && <JoinOffer host={offer.host} dismiss={() => link.offer(undefined)} join={() => {
       link.hold(offer);
       link.offer(undefined);

@@ -117,7 +117,35 @@ pub fn dispatch(
         }
         Ok::<_, String>(peers)
     };
+    // Linking the person's own computers starts the node on demand. Asking for a code or using one is the yes to the
+    // peer notice, as a room link's `consent` is; answering a link only needs the node up.
+    let device_peers = |consent: bool| {
+        let live = api.live.get().ok_or("No peer runtime")?;
+        if live.peers.get().is_none() {
+            crate::boot::start_peers(live, peer_start.clone().ok_or("No peer runtime")?, false)?;
+        }
+        let peers = live.peers.get().ok_or("No peer runtime")?;
+        if consent && !peers.with(|m| Ok(m.consented()))? {
+            rooms::peer_acknowledge(peers)?;
+        }
+        Ok::<_, String>(peers)
+    };
     Ok(match method {
+        "devices_pair" | "devices_link_over_ssh" => {
+            device_peers(true)?;
+            crate::engine::dispatch(api, method, &p)?
+        }
+        "devices_answer" | "devices_confirm" | "devices_link_again" => {
+            device_peers(false)?;
+            crate::engine::dispatch(api, method, &p)?
+        }
+        "devices_link" => seq_shell::rt::block_on(rooms::redeem_invite(
+            device_peers(true)?,
+            s("code")?,
+            Some(true),
+            None,
+            None,
+        ))?,
         "session.share" => rooms::share_session(api, room_peers(true)?, id()?)?,
         "session.snapshot" | "session.presence" | "session.send" | "session.cancel" => {
             seq_shell::peers::session::dispatch(api, id()?, method, p)?
@@ -163,7 +191,7 @@ pub fn dispatch(
             s("request")?,
             p["yes"].as_bool().ok_or("Missing yes")?,
         )?,
-        "connect.status" | "connect.machines" => {
+        "connect.auth" | "connect.status" | "connect.machines" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
         "connect.signin_start" | "connect.signin_poll" => {
@@ -480,20 +508,6 @@ pub fn dispatch(
             .pilot_export(&s("id")?, &folder()?)
             .map_err(|err| err.message)?),
         "pilot.missing" => json!(api.pilot_missing_connectors(s("id")?)?),
-        "devices_link" => {
-            let peers = api
-                .live
-                .get()
-                .and_then(|l| l.peers.get())
-                .ok_or("Devices unavailable")?;
-            seq_shell::rt::block_on(seq_shell::peers::commands::redeem_invite(
-                peers,
-                s("code")?,
-                Some(true),
-                None,
-                None,
-            ))?
-        }
         "accounts_pin" | "accounts_pinned" => {
             let tid = id()?;
             api.store
