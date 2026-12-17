@@ -313,6 +313,14 @@ async fn a_resumed_turn_is_refused_computer_use_and_runs_everything_else() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// An ended watch drops its queued fixes before the send and approval paths these tests exercise.
+fn watch_open_pr(s: &Store, t: i64) {
+    s.set_session_pr(t, "https://github.com/acme/shop/pull/9")
+        .unwrap();
+    s.set_session_pr_state(t, Some("open")).unwrap();
+    s.set_kv(&format!("thread.pr_watch.{t}"), "{}").unwrap();
+}
+
 /// A message another part of the app queued (the PR watch's fix turn, a lead's wake) is sent held when its turn comes,
 /// from a closed chat as from an open one: its calls run and computer use is refused. Control: the person's own queued
 /// message runs as theirs, computer use included. Opus re-check of #241, MUST 2 (b).
@@ -326,6 +334,9 @@ async fn a_queued_app_turn_is_refused_computer_use_and_the_persons_own_is_not() 
     let (_live, api) = boot(&dir, claude);
     for (who, computer) in [(Some("PR watch"), "deny"), (None, "allow")] {
         let t = project_thread(&api, &project);
+        if who.is_some() {
+            watch_open_pr(&api.store.lock().unwrap(), t);
+        }
         api.store
             .lock()
             .unwrap()
@@ -516,6 +527,7 @@ async fn a_refused_app_send_goes_back_with_its_own_mode() {
     let (dir, project, api, t) = app_with("seq-refused-app-mode", &[]);
     {
         let s = api.store.lock().unwrap();
+        watch_open_pr(&s, t);
         s.app_settings_set(None, &serde_json::json!({ "local_runs": false }))
             .unwrap();
         s.queue_add_in(
