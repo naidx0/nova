@@ -178,7 +178,8 @@ export type Draft = {
   enabled: boolean;
 };
 
-/** The editor's fields for `r` (a new routine when absent): a new one only looks, and a missed slot runs once on wake. */
+/** The editor's fields for `r` (a new routine when absent): it only looks unless it says it may make changes, as the
+ * store reads it, and a missed slot runs once on wake. */
 export function draftOf(r: Routine | undefined, pilot: string, project: string): Draft {
   return {
     name: r?.name || "",
@@ -192,7 +193,7 @@ export function draftOf(r: Routine | undefined, pilot: string, project: string):
     minutes: r?.every_minutes || 60,
     event: r?.on || "ci_failed",
     missed: r?.missed || "run",
-    access: r ? r.access || "work" : "read",
+    access: r?.access === "work" ? "work" : "read",
     enabled: r?.enabled ?? true,
   };
 }
