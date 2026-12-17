@@ -69,8 +69,19 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const clock = (d: Date) => pad(d.getHours()) + ":" + pad(d.getMinutes());
 const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
+// A zone this computer's Intl does not know reads on this computer's clock rather than throwing.
+function known(tz?: string) {
+  if (!tz) return undefined;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz;
+  } catch {
+    return undefined;
+  }
+}
+
 function wall(at: number, tz?: string) {
-  const zone = { timeZone: tz || undefined };
+  const zone = { timeZone: known(tz) };
   const p = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", { ...zone, year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short" })
       .formatToParts(at)
@@ -300,7 +311,7 @@ export function RoutineItem({
   const r = row.routine;
   const state = stateOf(row);
   const running = row.runs.find((x) => x.status !== "skipped")?.status === "running";
-  const next = r.enabled ? nextWords(row.next_at, now, r.at?.tz) : "";
+  const next = r.enabled ? nextWords(row.next_at, now, row.tz) : "";
   return (
     <div className="routineItem" data-off={!r.enabled || undefined}>
       <div className="routineRow">
