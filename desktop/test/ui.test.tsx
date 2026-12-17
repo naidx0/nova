@@ -1958,11 +1958,13 @@ test("a module loaded after the first paint never fails the window; the transcri
 });
 
 // A side thread's reply linked `src/app.ts` and the click opened the parent's copy: the pane read the parent thread's
-// files. A child with a worktree of its own, or one on another computer, has files the parent's list does not name.
+// files. A child with a worktree of its own, on another computer (named or not) or in another folder has files the
+// parent's list does not name. Only the engine knows which (`parent_folder`); a row that does not say opens nothing.
 test("a side thread's file links open the parent's Files only when it works in the parent's folder here", () => {
   const files = { list: ["src/app.ts"], root: "/studio", open() {} };
-  assert.equal(app.sideFiles({ worktree: "" }, files), files);
-  assert.equal(app.sideFiles({ worktree: "nova/side-check" }, files), null);
+  assert.equal(app.sideFiles({ parent_folder: true }, files), files);
+  assert.equal(app.sideFiles({ parent_folder: false }, files), null);
+  assert.equal(app.sideFiles({ worktree: "" }, files), null, "no machine name is not proof it runs here");
   assert.equal(app.sideFiles({ worktree: "", machine_name: "Studio Mac" }, files), null);
   assert.match(source, /<ProjectFiles\.Provider value=\{sideFiles\(child, projectFiles\)\}>\s*<Transcript\s+key=\{child\.id\}/);
 });

@@ -45,6 +45,8 @@ export type Subagent = {
   elapsed_secs: number;
   /** Omitted when the sub-thread runs here. */
   machine_name?: string;
+  /** It works in its lead's folder on this computer: only then do its file links open the lead's Files. */
+  parent_folder?: boolean;
 };
 export type Model = {
   id: string;

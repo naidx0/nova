@@ -39,6 +39,9 @@ pub struct SessionRow {
     pub runs_on: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine_name: Option<String>,
+    /// It works in its lead's folder on this computer ([`in_lead_folder`]): only then do its file links open the
+    /// lead's Files.
+    pub parent_folder: bool,
 }
 
 /// What `prompt` did with a session prompt.
@@ -88,7 +91,22 @@ fn row_of(s: &Store, data: Option<&Path>, t: &Thread) -> SessionRow {
             .clone()
             .unwrap_or_else(|| RUNS_LOCAL.to_string()),
         machine_name,
+        parent_folder: in_lead_folder(s, t),
     }
+}
+
+/// Whether side thread `t` works in its lead's own folder on this computer: it runs here (no destination, named or
+/// not, and no receipt of work sent away; a lookup that fails says no), has no worktree of its own, and keeps its
+/// lead's project (a delegate to another folder names its own).
+fn in_lead_folder(s: &Store, t: &Thread) -> bool {
+    let here = matches!(destination(s, t.id), Ok(None))
+        && matches!(s.remote_task(&format!("remote-{}", t.id)), Ok(None));
+    let own_tree = t.worktree.is_some() || !matches!(s.thread_worktree(t.id), Ok(None));
+    let lead = t.parent_id.and_then(|p| s.thread(p).ok().flatten());
+    here && !own_tree
+        && lead.is_some_and(|l| {
+            l.project.as_deref().is_some_and(|p| !p.trim().is_empty()) && l.project == t.project
+        })
 }
 
 /// A side thread's run in one word for the row that points at it (`queued`, `running`, `waiting`, `done`, `failed`,
@@ -530,6 +548,56 @@ mod tests {
         assert_eq!(runs_on(&s, placed).as_deref(), Some("Studio Mac"));
         set_runs_on(&s, placed, "Home PC").unwrap();
         assert_eq!(runs_on(&s, placed).as_deref(), Some("Home PC"));
+    }
+
+    /// A session works in its lead's folder here only when it runs on this computer (no destination, named or not,
+    /// and no receipt of work sent away), has no worktree of its own and keeps its lead's project: only then do its
+    /// file links open the lead's Files.
+    #[test]
+    fn a_session_shares_its_leads_folder_only_on_this_computer_without_its_own() {
+        let s = Store::memory_db().unwrap();
+        let lead = s
+            .create_thread_as("Plan", "claude", None, "chat", Some("/repo"))
+            .unwrap();
+        let kid = |title: &str, project: Option<&str>| {
+            s.create_thread_as(title, "claude", Some(lead), "chat", project)
+                .unwrap()
+        };
+        kid("Reader", Some("/repo"));
+        let writer = kid("Writer", Some("/repo"));
+        s.set_thread_worktree(writer, Some(("/wt/writer", "/repo")))
+            .unwrap();
+        kid("Elsewhere", Some("/other"));
+        kid("No folder", None);
+        let named = kid("Named", Some("/repo"));
+        set_runs_on(&s, named, "Laptop").unwrap();
+        let unnamed = kid("Unnamed", Some("/repo"));
+        s.set_kv(&runs_on_key(unnamed), "").unwrap();
+        s.create_remote_task("Sent", "claude", lead, Some("/repo"), "go", "")
+            .unwrap();
+        // An older child keeps only its receipt.
+        let (receipt, _) = s
+            .create_remote_task("Receipt", "claude", lead, Some("/repo"), "go", "")
+            .unwrap();
+        s.conn
+            .execute("DELETE FROM app_kv WHERE key=?1", [runs_on_key(receipt)])
+            .unwrap();
+        let shares: Vec<(String, bool)> = rows(&s, None, lead)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.title, r.parent_folder))
+            .collect();
+        let want = [
+            ("Reader", true),
+            ("Writer", false),
+            ("Elsewhere", false),
+            ("No folder", false),
+            ("Named", false),
+            ("Unnamed", false),
+            ("Sent", false),
+            ("Receipt", false),
+        ];
+        assert_eq!(shares, want.map(|(t, here)| (t.to_string(), here)));
     }
 
     #[test]

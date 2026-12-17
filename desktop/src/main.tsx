@@ -336,10 +336,11 @@ const LAUNCH_GRACE_MS = 15_000;
 // other composer uses it for its next send only.
 export const pickScope = (thread?: string, newThread?: boolean) =>
   thread ? "thread" : newThread ? "default" : "draft";
-// A side thread's links and file chips open the parent's Files only when it works in the parent's own folder here: a
-// child with a worktree of its own, or on another computer, has files the parent's list does not name.
-export const sideFiles = (child: Pick<Subagent, "worktree" | "machine_name">, files: ProjectFileList | null) =>
-  child.worktree || child.machine_name ? null : files;
+// A side thread's links and file chips open the parent's Files only when the engine says it works in the parent's own
+// folder here: a child with a worktree of its own, on another computer (named or not) or in another folder has files
+// the parent's list does not name.
+export const sideFiles = (child: Pick<Subagent, "parent_folder">, files: ProjectFileList | null) =>
+  child.parent_folder ? files : null;
 // What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
 // the app's default model for that agent when the seat names none. Never the app's pick for New thread.
 export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>

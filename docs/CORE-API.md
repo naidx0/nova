@@ -1463,7 +1463,10 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
   remote child locally. Delegate the next step to the linked computer.
 - For remote work, `await` includes `machine` and the rows in `v2_thread_detail.subagents[]` and `thread_sessions`
   include `machine_name`. These fields keep the computer's name after restart and are omitted for local work.
-  The session row uses the same name for `runs_on`, or `this computer` locally.
+  The session row uses the same name for `runs_on`, or `this computer` locally. Both rows also carry `parent_folder`:
+  true only for a child that runs on this computer (no destination, named or not, and no receipt of work sent away),
+  has no worktree of its own and keeps its lead's project (`sessions::in_lead_folder`). Only then does the desktop open
+  the lead's Files for a link in the child's replies; no `machine_name` alone is not proof the child runs here.
 - An explicit `profile` is temporarily refused as unsupported before dispatch or child creation. Omitting it retains existing delegation behavior; profiles are not applied yet, so the tool's schema does not list it (it still parses, so a call that sends one is refused by name).
 - `Harness::delegate(&self, caller, &DelegateArgs)` (was `agent, prompt, account_id`); `LocalHarness`'s `Spawner` takes a
   `Spawn { agent, account_id, args }` whose `args` go to the CLI; `HarnessLog::Delegated` carries `model` and `effort`.

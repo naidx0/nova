@@ -102,6 +102,10 @@ pub struct V2SubagentRow {
     pub stopped: bool,
     /// Ended because its run failed (`done` is true too).
     pub failed: bool,
+    /// It works in its lead's folder on this computer (`sessions::SessionRow::parent_folder`): only then do its file
+    /// links open the lead's Files.
+    #[serde(default)]
+    pub parent_folder: bool,
 }
 
 /// How a thread's subagents stand: every one is counted once, as running (queued and waiting too), stopped,
@@ -615,6 +619,7 @@ fn build_thread_detail(
             done,
             stopped,
             failed,
+            parent_folder: row.parent_folder,
         });
     }
     let mut subagent_counts = V2SubagentCounts {
