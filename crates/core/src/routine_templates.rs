@@ -73,7 +73,7 @@ pub fn all() -> Vec<Template> {
             Missed::Run,
             "List the pull requests in this repository that were opened, merged or reviewed yesterday (since Friday on a \
              Monday). For each, give the title, the author, its state and one line on what it changes. End with the ones \
-             waiting on my review, oldest first. Use the gh CLI and change nothing.",
+             waiting on my review, oldest first. Read them with the GitHub connector and change nothing.",
         ),
         template(
             "ci",
@@ -108,9 +108,10 @@ pub fn all() -> Vec<Template> {
             at("09:30", &WEEKDAYS),
             Access::Read,
             Missed::Skip,
-            "Write my standup notes from yesterday's work in this repository (since Friday on a Monday): what I did \
-             (commits, merged pull requests, finished threads), what I plan today (open pull requests and branches in \
-             progress), and anything blocked. Three short sections of plain bullets.",
+            "Write my standup notes from yesterday's work in this repository (since Friday on a Monday), read with the \
+             GitHub connector and from the threads finished here: what I did (commits, merged pull requests, finished \
+             threads), what I plan today (open pull requests and branches in progress), and anything blocked. Three \
+             short sections of plain bullets.",
         ),
     ]
 }
