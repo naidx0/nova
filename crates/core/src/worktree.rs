@@ -2027,6 +2027,28 @@ impl MergeMethod {
     }
 }
 
+/// The first GitHub pull request link in a reply that belongs to this checkout's origin.
+pub fn linked_pr(repo: &Path, reply: &str) -> Option<(String, u64)> {
+    let out = git(repo, &["config", "--get", "remote.origin.url"], QUICK).ok()?;
+    let raw = std::str::from_utf8(&out.stdout).ok()?.trim();
+    if !out.success() || url_host(raw).as_deref() != Some("github.com") {
+        return None;
+    }
+    let origin = crate::memlayers::git_remote_identity(raw)?;
+    reply.split_whitespace().find_map(|word| {
+        let link = word
+            .rsplit_once("](")
+            .map_or(word, |(_, url)| url)
+            .trim_matches([
+                '<', '>', '(', ')', '[', ']', '`', '*', '"', ',', '.', '!', ';',
+            ]);
+        let (host, owner, name, n) = pr_url_parts(link)?;
+        let full = format!("{host}/{owner}/{name}");
+        (n > 0 && full.eq_ignore_ascii_case(&origin))
+            .then(|| (format!("https://{full}/pull/{n}"), n))
+    })
+}
+
 /// A pull request's page, `https://<host>/<owner>/<name>/pull/<number>`, as `(host, owner, name, number)`.
 pub fn pr_url_parts(url: &str) -> Option<(&str, &str, &str, u64)> {
     let rest = url.strip_prefix("https://")?;

@@ -363,7 +363,7 @@ impl Live {
     /// good read lands in `threads.pr_state` (and back-fills `pr` when gh names a URL we had not stored) so the
     /// session row stays truthful between reads.
     pub async fn thread_pr_status(&self, tid: i64, path: std::ffi::OsString) -> Value {
-        self.read_pr(tid, path, None).await
+        self.read_pr(tid, path, None, None).await
     }
 
     async fn read_pr(
@@ -371,6 +371,7 @@ impl Live {
         tid: i64,
         path: std::ffi::OsString,
         panel: Option<&mut Value>,
+        reply: Option<String>,
     ) -> Value {
         let (dir, url) = {
             let s = self.store.guard();
@@ -394,7 +395,17 @@ impl Live {
         };
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
+        let discovering = reply.is_some();
         let read = crate::rt::spawn_blocking(move || {
+            if let Some(reply) = reply {
+                let (target, number) =
+                    worktree::linked_pr(&dir, &reply).ok_or("no pull request")?;
+                let st = worktree::pr_status(&dir, Some(&target), &path, &off)?;
+                if st.number != number || !st.url.eq_ignore_ascii_case(&target) {
+                    return Err("no pull request".into());
+                }
+                return Ok(st);
+            }
             worktree::pr_status(&dir, url.as_deref(), &path, &off)
         })
         .await;
@@ -404,6 +415,9 @@ impl Live {
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
                 let (changed, was_eligible) = {
                     let s = self.store.guard();
+                    if discovering && !matches!(s.session_pr(tid), Ok(None)) {
+                        return json!({"state":"none"});
+                    }
                     let was = s.session_pr_state(tid).ok().flatten();
                     let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
@@ -477,18 +491,15 @@ impl Live {
     /// status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
     pub async fn thread_pr_panel(&self, tid: i64, path: std::ffi::OsString) -> Value {
         let mut detail = Value::Null;
-        let status = self.read_pr(tid, path, Some(&mut detail)).await;
+        let status = self.read_pr(tid, path, Some(&mut detail), None).await;
         json!({ "status": status, "detail": detail, "watch": self.pr_watch_state(tid) })
     }
 
-    /// A turn ended with a reply naming a `/pull/` link in thread `tid`, which has no stored request: its folder's
-    /// branch is read once, so a request the agent opened itself lands on the thread like one Ship opened.
+    /// Only discover the named request, and only for this checkout's GitHub origin.
     pub async fn find_pr_after_turn(&self, tid: i64, reply: &str, path: std::ffi::OsString) {
-        if !reply.contains("/pull/") || self.store.guard().session_pr(tid).ok().flatten().is_some()
-        {
-            return;
+        if reply.contains("/pull/") && matches!(self.store.guard().session_pr(tid), Ok(None)) {
+            self.read_pr(tid, path, None, Some(reply.into())).await;
         }
-        self.thread_pr_status(tid, path).await;
     }
 
     pub(super) fn pr_target(&self, tid: i64) -> crate::R<(std::path::PathBuf, String)> {

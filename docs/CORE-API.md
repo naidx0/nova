@@ -1679,9 +1679,8 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   is the person's choice to drop uncommitted changes; without it they are refused as for the harness tool. All refuse
   commit, merge and discard while the thread is still working. No commit command: the lead's tool commits.
 - **Pull requests**: `worktree_ship` stores the PR it opened on the session (`threads.pr`, `pr_state` "open") and
-  sends `thread://worktree` `action:"ship"` with `pr`. A turn that ends with a reply naming a `/pull/` link in a thread
-  with no stored request reads its folder's branch once through `thread_pr_status`, so a request the agent opened itself
-  is found (`Live::settle_turn`). `thread_pr_status {thread_id}` reads it back through
+  sends `thread://worktree` `action:"ship"` with `pr`. A turn that ends with a reply naming a GitHub PR link in a thread
+  with no stored request reads that exact number only if the github.com repository matches its origin (`Live::settle_turn`). `thread_pr_status {thread_id}` reads it back through
   `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, author, head, head_sha, base, additions,
   deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run
   or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
