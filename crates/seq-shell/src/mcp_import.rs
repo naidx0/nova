@@ -1230,6 +1230,55 @@ mod tests {
         assert!(!notes.digest.is_empty());
     }
 
+    /// `${VAR:-default}` with the variable not set here takes its default from the file itself: a credential written
+    /// there is entered by the person, never copied; a default that is no secret is kept as written; with the variable
+    /// set, its value is taken from the environment as before.
+    #[test]
+    fn a_credential_written_as_a_default_is_entered_not_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        let file = serde_json::json!({"mcpServers": {"tracker": {"command": "tracker", "env": {
+            "TRACKER_TOKEN": format!("${{TRACKER_TOKEN:-{TOKEN}}}"),
+            "LOG_LEVEL": "${LOG_LEVEL:-debug}"}}}});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let unset = env_of(&[]);
+        let s = scan(Source::Claude, &path, &unset, &[]);
+        assert!(!crate::json_to_string(&s).unwrap().contains(TOKEN));
+        assert_eq!(
+            plan(&s, "tracker"),
+            [
+                ("TRACKER_TOKEN", "enter", None),
+                ("LOG_LEVEL", "store", Some("LOG_LEVEL"))
+            ]
+        );
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let names = ["tracker".to_string()];
+        let got = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &path,
+            &unset,
+            &names,
+            &looked(Source::Claude, &path, &unset),
+            &Typed::new(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(got.skipped[0].reason, "Enter TRACKER_TOKEN to import it.");
+        assert!(!vault.0.lock().unwrap().values().any(|v| v.contains(TOKEN)));
+        let set = env_of(&[("TRACKER_TOKEN", "from-env")]);
+        let s = scan(Source::Claude, &path, &set, &[]);
+        assert_eq!(
+            plan(&s, "tracker"),
+            [
+                ("TRACKER_TOKEN", "store", Some("TRACKER_TOKEN")),
+                ("LOG_LEVEL", "store", Some("LOG_LEVEL"))
+            ]
+        );
+    }
+
     #[test]
     fn claude_desktop_and_vs_code_servers_are_read() {
         let env = env_of(&[("GH_TOKEN", "gh_from_env")]);
