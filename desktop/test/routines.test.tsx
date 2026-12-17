@@ -142,4 +142,3 @@ test("a routine row says who, when, next, how it went and what waits on you, wit
   assert.match(off, /<button[^>]*disabled=""[^>]*title="Turn it on to run it"/);
   assert.doesNotMatch(off, /Run history/);
 });
-
