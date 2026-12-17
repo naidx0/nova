@@ -531,6 +531,24 @@ test("JSON pages bound the number of blocks and automatically loaded pictures", 
   assert.doesNotMatch(renderToStaticMarkup(<BlockView page={full} />), /first 50 blocks/);
 });
 
+test("each artifact and its own preview toggle stay together in one row", async () => {
+  const { Transcript } = await import("../src/thread");
+  const artifacts = ["Notes", "Summary"].map((title, id) => ({ id: id + 1, title, path: "", kind: "markdown", turn_id: 1 }));
+  const messages = [{ id: 1, role: "user", body: "Draft both", created_at: 0 }];
+  const html = renderToStaticMarkup(
+    <Transcript messages={messages} artifacts={artifacts} changes={[]} open={() => {}} live="" working thread="7" />,
+  );
+  const row = html.match(/<div class="artifactChipRow">((?:<div class="artifactChipGroup"[^>]*>.*?<\/div>)+)<\/div>/)?.[1];
+  assert.ok(row, html);
+  const groups = [...row.matchAll(/<div class="artifactChipGroup"[^>]*>(.*?)<\/div>/g)];
+  assert.equal(groups.length, artifacts.length);
+  groups.forEach(([, group], i) => {
+    const label = artifacts[i].title + ".md";
+    assert.ok(group.includes(label + '</button><button class="artAct"'));
+    assert.ok(group.includes('aria-label="Preview in chat: ' + label + '" aria-expanded="false"'));
+  });
+});
+
 test("a reference only replaces its chip when this transcript can show it", async () => {
   const { Transcript } = await import("../src/thread");
   const artifacts = [{ id: 4, title: "Notes", path: "", kind: "markdown", turn_id: 1 }];
@@ -544,7 +562,9 @@ test("a reference only replaces its chip when this transcript can show it", asyn
     <Transcript messages={messages} artifacts={artifacts} changes={[]} open={() => {}} live="" working thread={thread} />,
   );
   assert.match(render(), /class="artifactChip"[^>]*>.*Notes\.md/);
+  assert.doesNotMatch(render(), /class="artAct"/);
   assert.doesNotMatch(render("7"), /class="artifactChip"/);
+  assert.doesNotMatch(render("7"), /class="artifactChipRow"/);
 });
 
 test("inline preview dimensions and spacing use theme tokens", () => {

@@ -137,9 +137,9 @@ test("every blueprint row in BRAND.md is what theme.css sets", () => {
   for (const r of rows) assert.ok(r.selector && r.sets.length, `a blueprint row names one selector and what it sets: ${JSON.stringify(r)}`);
   assert.deepEqual(drift(CSS, rows), [], "BRAND.md promises what theme.css does not set");
   // Negative controls: a corner changed in the CSS, a value the CSS never sets and a selector it lacks are all caught.
-  const chip = [{ selector: ".artifactChip", sets: [["border-radius", "var(--r-xs)"]] }];
+  const chip = [{ selector: ".artifactChipGroup", sets: [["border-radius", "var(--pill)"]] }];
   assert.deepEqual(drift(CSS, chip), []);
-  const recornered = CSS.replace(/(\n\.artifactChip \{[^}]*border-radius: )var\(--r-xs\)/, "$1var(--r-card)");
+  const recornered = CSS.replace(/(\n\.artifactChipGroup \{[^}]*border-radius: )var\(--pill\)/, "$1var(--r-card)");
   assert.notEqual(recornered, CSS);
   assert.equal(drift(recornered, chip).length, 1);
   assert.equal(drift(CSS, [{ selector: ".approval", sets: [["box-shadow", "var(--shadow)"]] }]).length, 1);
