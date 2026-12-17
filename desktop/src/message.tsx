@@ -132,22 +132,22 @@ export function Unshown({ data, reason }: { data: InlineV1; reason: string }) {
     </div>
   );
 }
-class Boundary extends Component<{ data: InlineV1; children: React.ReactNode }, { failed: boolean }> {
+export class VisualBoundary extends Component<{ fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
   }
   render() {
-    return this.state.failed ? <Unshown data={this.props.data} reason={reasons.frame} /> : this.props.children;
+    return this.state.failed ? this.props.fallback : this.props.children;
   }
 }
 export function Visual({ data }: { data: InlineV1 }) {
   return (
-    <Boundary data={data}>
+    <VisualBoundary fallback={<Unshown data={data} reason={reasons.frame} />}>
       <Suspense fallback={<Pending />}>
         <GenUi data={data} />
       </Suspense>
-    </Boundary>
+    </VisualBoundary>
   );
 }
 // A Pilot or channel reply carries who wrote it; the caller supplies the face. Only an agent's own reply in the

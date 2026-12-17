@@ -8,8 +8,13 @@ import { useHostPicture } from "./turn_files";
 import { Artifact, Globe } from "./icons";
 
 export type Block = { kind: string; data: Data };
-export type BlockDoc = { title?: string; source?: string; blocks: Block[] };
+export type BlockDoc = { title?: string; source?: string; blocks: Block[]; truncated?: boolean };
+// Published JSON can name blocks without going through the harness's page validator.
+const PAGE_MAX_BLOCKS = 50;
+const AUTO_IMAGES = 8;
 const text = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+const record = (v: unknown): v is Data => !!v && typeof v === "object" && !Array.isArray(v);
+const items = (data: Data): Data[] => Array.isArray(data.items) ? data.items.filter(record) : [];
 
 export function blockPage(content?: string): BlockDoc | undefined {
   if (!content || !/^\s*\{/.test(content)) return;
@@ -19,13 +24,28 @@ export function blockPage(content?: string): BlockDoc | undefined {
   } catch {
     return;
   }
-  const blocks = doc?.blocks;
-  if (!Array.isArray(blocks) || !blocks.length || !blocks.every((b) => b && typeof b.kind === "string")) return;
+  if (!Array.isArray(doc.blocks)) return;
+  const blocks: Block[] = [];
+  for (const b of doc.blocks.slice(0, PAGE_MAX_BLOCKS)) {
+    if (record(b) && typeof b.kind === "string") blocks.push({ kind: b.kind, data: record(b.data) ? b.data : {} });
+  }
+  if (!blocks.length) return;
   return {
     title: text(doc.title) || undefined,
     source: text(doc.source) || undefined,
-    blocks: blocks.map((b: Data) => ({ kind: b.kind, data: b.data && typeof b.data === "object" ? b.data : {} })),
+    blocks,
+    truncated: doc.blocks.length > PAGE_MAX_BLOCKS,
   };
+}
+
+// Mount the picture (and start its file read) only after a click.
+function DeferredImage({ label, children }: { label: string; children: React.ReactNode }) {
+  const [load, setLoad] = useState(false);
+  return load ? children : (
+    <button type="button" className="blockLink" onClick={() => setLoad(true)}>
+      <Artifact /><span className="truncate">Load image {label}</span>
+    </button>
+  );
 }
 
 // A picture from the chat's folder comes through the engine, which reads only files inside the project; a data: picture
@@ -74,7 +94,8 @@ function Links({ items }: { items: Data[] }) {
         const href = text(item.href);
         const label = text(item.label) || href;
         const web = /^https?:\/\//i.test(href);
-        const host = web ? new URL(href).host : href;
+        const host = web ? URL.parse(href)?.host : href;
+        if (!host) return null;
         const body = (
           <>
             <Globe />
@@ -101,7 +122,7 @@ function Links({ items }: { items: Data[] }) {
 // Pairs from `items: [{k, v}]` (stats, kv) or a plain object of names to values.
 function pairs(data: Data): [string, string][] {
   if (Array.isArray(data.items))
-    return data.items.map((i: Data) => [text(i.k ?? i.key ?? i.label), text(i.v ?? i.value)] as [string, string]);
+    return items(data).map((i) => [text(i.k ?? i.key ?? i.label), text(i.v ?? i.value)]);
   return Object.entries(data).map(([k, v]) => [k, text(v)]);
 }
 
@@ -147,7 +168,7 @@ function Draw({ block: { kind, data }, project, thread }: { block: Block; projec
       return <Picture path={text(data.path ?? data.src)} caption={text(data.caption)} project={project} thread={thread} />;
     case "links":
     case "sources":
-      return Array.isArray(data.items) ? <Links items={data.items} /> : null;
+      return <Links items={items(data)} />;
     case "stats":
     case "kv":
       return (
@@ -161,7 +182,7 @@ function Draw({ block: { kind, data }, project, thread }: { block: Block; projec
     case "checklist":
       return (
         <ul className="blockChecks">
-          {(Array.isArray(data.items) ? data.items : []).map((i: Data, n: number) => (
+          {items(data).map((i, n) => (
             <li key={n} data-state={text(i.state)}>{text(i.label)}</li>
           ))}
         </ul>
@@ -186,6 +207,7 @@ function Draw({ block: { kind, data }, project, thread }: { block: Block; projec
 
 // `thread`: the thread of another computer the page came from, so its pictures come from there.
 export function BlockView({ page, project, thread }: { page: BlockDoc; project?: string; thread?: string }) {
+  let images = 0;
   return (
     <div className="blockPage">
       {(page.title || page.source) && (
@@ -194,7 +216,12 @@ export function BlockView({ page, project, thread }: { page: BlockDoc; project?:
           {page.source && <small className="truncate">{page.source}</small>}
         </div>
       )}
-      {page.blocks.map((b, i) => <Draw key={i} block={b} project={project} thread={thread} />)}
+      {page.truncated && <small role="status">Only the first {PAGE_MAX_BLOCKS} blocks are shown.</small>}
+      {page.blocks.map((b, i) => {
+        const block = <Draw key={i} block={b} project={project} thread={thread} />;
+        if (b.kind !== "image" || ++images <= AUTO_IMAGES) return block;
+        return <DeferredImage key={i} label={text(b.data.caption) || String(images)}>{block}</DeferredImage>;
+      })}
     </div>
   );
 }

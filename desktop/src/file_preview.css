@@ -396,20 +396,20 @@ button.jsonToggle {
   color: var(--t2);
 }
 .inlineFile .genuiHead button {
-  gap: 6px;
-  padding-inline: 8px;
+  gap: var(--space-6);
+  padding-inline: var(--space-8);
   font-size: var(--f12);
 }
 .inlineFile .genuiHead svg {
-  width: 16px;
-  height: 16px;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 .inlineBody {
-  padding: 12px;
-  max-height: min(45vh, 400px);
+  padding: var(--space-12);
+  max-height: var(--inline-body-height);
 }
 .inlineBody .filePreview {
-  max-height: min(40vh, 360px);
+  max-height: var(--inline-preview-height);
   overflow: hidden;
 }
 .inlineBody :is(.tablePane, .tableScroll, .jsonTree, .notebook, .artifactPage) {
@@ -419,10 +419,10 @@ button.jsonToggle {
   flex: auto;
 }
 .inlineBody .pictureStage:not([data-actual]) img {
-  max-height: min(30vh, 260px);
+  max-height: var(--inline-image-height);
 }
 .inlineBody .filePreview[data-kind="video"] {
-  height: min(36vh, 320px);
+  height: var(--inline-video-height);
 }
 .inlineBody article {
   padding: 0;

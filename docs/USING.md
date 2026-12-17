@@ -47,6 +47,8 @@ server prints it; **Stop** ends it and everything it started. Switch the page be
 Ask a Pilot to show a project file or a published document right in the chat. **Expand** opens it beside the
 conversation. PDFs open there, too. The arrow next to a document chip lets you preview it in the reply.
 A project file reflects its contents when you open the chat. A published document keeps the version the Pilot showed.
+For a document made of blocks, the preview shows the first 50 blocks and loads up to eight images automatically.
+Choose **Load image** to see any other image in the preview.
 
 **Files** opens a file by its type, and so do a turn's changed files and its artifact chips: pictures (PNG, JPEG,
 GIF, WebP, AVIF, BMP, ICO) fitted or at **100%** over a checkerboard, SVG drawings, PDFs with their pages, zoom and

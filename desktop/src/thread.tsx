@@ -19,6 +19,7 @@ import {
   runningCommand,
   Steps,
   Visual,
+  VisualBoundary,
   WaitingOn,
   waitingOn,
   workLog,
@@ -31,10 +32,13 @@ const Switches = memo(SwitchLines);
 const InlineFile = lazy(() => import("./workbench").then((m) => m.filePreview()).then((m) => ({ default: m.InlineFile })));
 const Changed = lazy(() => import("./workbench").then((m) => ({ default: m.Changed })));
 function Preview({ data, thread, open }: { data: PreviewRef; thread: string; open: TranscriptProps["open"] }) {
+  const name = data.title || ("path" in data ? data.path : "document");
   return (
-    <Suspense fallback={<small>Opening preview...</small>}>
-      <InlineFile data={data} thread={thread} open={open} />
-    </Suspense>
+    <VisualBoundary fallback={<p className="genuiReason" role="status">Couldn’t preview {name}.</p>}>
+      <Suspense fallback={<small>Opening preview...</small>}>
+        <InlineFile data={data} thread={thread} open={open} />
+      </Suspense>
+    </VisualBoundary>
   );
 }
 
@@ -264,7 +268,7 @@ const TurnSection = memo(function TurnSection({
         const label = chipLabel(a, turnChips);
         const expanded = preview === a.id;
         const data = a.path ? { path: a.path, title: label } : { artifact_id: a.id, title: label, language: a.language || a.kind };
-        if (visuals.some(({ data }) => ("artifact_id" in data && data.artifact_id === a.id) ||
+        if (thread && visuals.some(({ data }) => ("artifact_id" in data && data.artifact_id === a.id) ||
           ("path" in data && data.path === a.path))) return null;
         return (
           <Fragment key={a.id}>
