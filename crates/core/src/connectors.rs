@@ -3348,6 +3348,92 @@ mod tests {
     }
 
     #[test]
+    fn credential_classifier_covers_names_addresses_entropy_and_real_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("0123456789abcdefABCD");
+        std::fs::write(&file, []).unwrap();
+        let path = file.to_str().unwrap();
+        let cases = [
+            ("token", "0", true),
+            ("ToKeN", "false", true),
+            ("KEY", "123", true),
+            ("X-Secret", "on", true),
+            ("password", "x", true),
+            ("passwd", "x", true),
+            ("pass", "x", true),
+            ("pwd", "x", true),
+            ("auth", "oauth", true),
+            ("credential", "x", true),
+            ("Bearer", "x", true),
+            ("pat", "x", true),
+            ("session", "x", true),
+            ("cookie", "x", true),
+            ("apikey", "x", true),
+            ("api_key", "x", true),
+            ("ACCESS", "x", true),
+            ("PRIVATE", "x", true),
+            ("X-Api-Key", "x", true),
+            ("clientSecret", "x", true),
+            ("DB_PwD", "x", true),
+            ("Authorization", "x", true),
+            ("proxy-authorization", "x", true),
+            ("PATH", "short", false),
+            ("KEYBOARD_LAYOUT", "us", false),
+            ("mode", "https://example.test/path", false),
+            ("LOG_LEVEL", "debug", false),
+            ("root", path, false),
+            ("key", path, true),
+            ("root", dir.path().to_str().unwrap(), false),
+            ("mode", "0123456789abcdefABC", false),
+            ("mode", "0123456789abcdefABCD", true),
+            ("mode", "0123456789abcdef0123", true),
+            ("mode", "abcdefghijklmnopqrst", true),
+            ("mode", "aB+DeFgH/jKlmNopqRst==", true),
+            ("mode", "aB-DeFgH_jKlmNopqRst", true),
+            ("mode", "aaaaaaaaaaaaaaaaaaaaaaa", false),
+            ("mode", "abcdabcdabcdabcdabcd", false),
+            ("mode", "https://user@host/path", true),
+            ("mode", "https://user:pw@host/path", true),
+            ("mode", "https://host/path?ToKeN=0", true),
+            ("mode", "https://host/path?x=0123456789abcdefABCD", true),
+        ];
+        let mut failed = vec![];
+        for (i, (key, value, expected)) in cases.into_iter().enumerate() {
+            if looks_secret(key, value) != expected {
+                failed.push(i);
+            }
+        }
+        for (i, (args, expected)) in [
+            (vec!["-t", "sample"], true),
+            (vec!["-f", "sample"], true),
+            (vec!["API_KEY=sample"], true),
+            (vec!["--ToKeN=sample"], true),
+            (vec!["--token=aB+DeFgH/jKlmNopqRst=="], true),
+            (vec!["--token", "/a/b"], true),
+            (vec!["--token", path], true),
+            (vec!["--path", path], false),
+            (vec!["-y", "@modelcontextprotocol/server-github"], false),
+            (vec!["--port", "3000"], false),
+            (vec!["--info=abcdefghijklmnopqrst"], true),
+            (vec!["abcdefghijklmnopqrst=="], true),
+            (vec!["https://sample@host"], true),
+            (vec!["--url=https://host/?token=sample"], true),
+            (vec!["--token", "-sample"], true),
+            (vec!["-y", "serve"], false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (why, preview, _) =
+                credentials(&args.into_iter().map(String::from).collect::<Vec<_>>(), "");
+            if why.is_some() != expected || preview.join(" ").contains(HIDDEN) != expected {
+                failed.push(cases.len() + i);
+            }
+        }
+        assert!(failed.is_empty(), "failed case indices: {failed:?}");
+    }
+
+    #[test]
     fn stale_header_setup_cannot_write_to_a_changed_or_recreated_row() {
         let s = Store::memory_db().unwrap();
         let v = MemSecrets::default();
