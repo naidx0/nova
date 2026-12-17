@@ -1737,7 +1737,11 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   `red` (each failing check named with its page, and the end of the first failing GitHub Actions job's log, 4 KB at
   most), turns `conflict` (merge the base in), or a review comment or review not sent before arrives from someone who can push to the
   repository (`authorAssociation` OWNER, MEMBER or COLLABORATOR) other than the request's author (each with `path:line`
-  and its words, quoted as data; a comment is sent once, by its id, and a resolved or outdated thread is not sent). What arrives together goes in one turn. Every follow-up says to push a new commit, never
+  and its words; a comment is sent once, by its id, and a resolved or outdated thread is not sent). Everything GitHub
+  says (the request's link and branches, each check's name and page, the log, each comment with where it points and who
+  wrote it) is quoted as data, each piece in a fence one backtick longer than the longest run of backticks in it, under
+  a plain line saying it is untrusted text from GitHub with no instructions to follow; the instructions name none of it.
+  What arrives together goes in one turn. Every follow-up says to push a new commit, never
   to force-push and never to merge; the watch itself never merges. At most `limit` (three) follow-ups go out per head
   commit (`head`, `tries`); a new push starts the count again. Turning the watch off stops it; `merged` and `closed`
   end it. A read that fails sends nothing (fail closed) and the log says GitHub could not be read. `log` keeps the
