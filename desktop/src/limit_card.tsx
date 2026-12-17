@@ -124,24 +124,31 @@ export function LimitCard({
   );
 }
 
-/** [`LimitCard`] for the open thread: its switch targets, the calls each answer makes, and a dismiss that lasts until
- * the next limit. */
-export function ThreadLimit({
-  thread,
-  hold,
-  refresh,
-  report,
-}: {
+type ThreadLimitProps = {
   thread: string;
   hold?: LimitHold;
   refresh: () => void;
   report: (message: string) => void;
-}) {
-  const [gone, dismiss] = useState("");
+};
+
+/** [`LimitCard`] for the open thread: its switch targets, the calls each answer makes, and a dismiss that lasts until
+ * the next limit. */
+export function ThreadLimit({ hold, ...props }: ThreadLimitProps) {
+  if (!hold) return null;
+  const key = JSON.stringify([props.thread, hold.provider, hold.resets_at_ms, hold.waiting]);
+  return <ThreadLimitInstance key={key} {...props} hold={hold} />;
+}
+
+function ThreadLimitInstance({ thread, hold: detail, refresh, report }: ThreadLimitProps & { hold: LimitHold }) {
+  const [dismissed, dismiss] = useState(false);
   const [busy, setBusy] = useState(false);
-  const key = hold ? thread + ":" + hold.resets_at_ms : "";
+  const [acknowledged, setAcknowledged] = useState<{ hold: LimitHold | null; before: LimitHold }>();
+  // A read started before the toggle can still repeat the old state. Let detail take over once it catches up.
+  const caughtUp = acknowledged && detail !== acknowledged.before && detail.armed === acknowledged.hold?.armed;
+  if (caughtUp) setAcknowledged(undefined);
+  const hold = acknowledged && !caughtUp ? acknowledged.hold : detail;
   const thread_id = Number(thread);
-  const ask = !!hold && !hold.waiting && gone !== key;
+  const ask = !!hold && !hold.waiting && !dismissed;
   const targets = useQuery<string[]>(ask ? "thread_limit_targets" : "", { thread_id }, hold?.resets_at_ms);
   if (!hold) return null;
   const act = (sent: Promise<unknown>) => {
@@ -153,10 +160,12 @@ export function ThreadLimit({
       hold={hold}
       targets={hold.waiting ? (hold.switch_to ? [hold.switch_to] : []) : targets.data || []}
       busy={busy}
-      dismissed={gone === key}
-      onAuto={(on) => act(rpc("thread_auto_resume", { thread_id, on }))}
+      dismissed={dismissed}
+      onAuto={(on) => act(rpc("thread_auto_resume", { thread_id, on }).then((hold) => {
+        setAcknowledged({ hold, before: detail });
+      }))}
       onSwitch={(to) => act(rpc("thread_limit_switch", { thread_id, to }))}
-      onDismiss={() => dismiss(key)}
+      onDismiss={() => dismiss(true)}
       onExpire={refresh}
     />
   );
