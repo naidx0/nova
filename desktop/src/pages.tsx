@@ -34,8 +34,10 @@ import {
   Palette,
   Clock,
   Reset,
+  Avatar,
   FolderOpen,
 } from "./icons";
+import { isPhoto, type Profile } from "./profile";
 import {
   call,
   connect,
@@ -4196,6 +4198,118 @@ function Row({
     </div>
   );
 }
+export const NAME_MAX = 64;
+// What a name never keeps: control, zero-width and direction-override characters (seq-shell's peers::views::hidden).
+const HIDDEN = /[\p{Cc}\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+// One line: runs of space become one, the ends are trimmed, and it is cut at NAME_MAX characters. "" clears it.
+export const profileName = (raw: string) =>
+  Array.from(raw.replace(/\s+/g, " ").replace(HIDDEN, "").trim()).slice(0, NAME_MAX).join("").trim();
+
+const PHOTO_SIZE = 128;
+const PHOTO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+// Decoding holds the whole picture in memory, so a larger file is refused before it is read.
+const PHOTO_FILE_MAX = 16 * 1024 * 1024;
+// The chosen file, cropped to its centre square and drawn at 128 px on a canvas that is never shown, then kept at the
+// best quality that fits under the cap: WebP first, JPEG where WebP does not fit.
+export async function shrinkPhoto(file: Blob): Promise<string> {
+  if (!PHOTO_TYPES.includes(file.type)) throw new Error("Choose a PNG, JPEG or WebP picture");
+  if (file.size > PHOTO_FILE_MAX) throw new Error("Choose a picture under 16 MB");
+  const image = await createImageBitmap(file).catch(() => {
+    throw new Error("That picture could not be read");
+  });
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = PHOTO_SIZE;
+  try {
+    const pen = canvas.getContext("2d");
+    if (!pen) throw new Error("That picture could not be read");
+    const side = Math.min(image.width, image.height);
+    pen.imageSmoothingQuality = "high";
+    pen.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, PHOTO_SIZE, PHOTO_SIZE);
+  } finally {
+    image.close();
+  }
+  for (const type of ["image/webp", "image/jpeg"])
+    for (const quality of [0.86, 0.7, 0.5]) {
+      const url = canvas.toDataURL(type, quality);
+      if (isPhoto(url)) return url;
+    }
+  throw new Error("That picture is too large");
+}
+// A profile as it is saved: a field left empty is left out, so Remove photo and a cleared name both drop their key,
+// and a photo is kept only if it is one.
+export const savedProfile = ({ name, photo }: Profile): Profile => ({
+  ...(name && { name }),
+  ...(isPhoto(photo) && { photo }),
+});
+type LiveProfile = { current: { profile: Profile; save: (profile: Profile) => void } };
+// Shrinking takes a moment: the photo joins the profile as it is once the photo is ready, so a name saved meanwhile
+// stays.
+export async function choosePhoto(file: Blob, live: LiveProfile) {
+  const photo = await shrinkPhoto(file);
+  live.current.save(savedProfile({ ...live.current.profile, photo }));
+}
+// Settings > General > Profile: the photo and display name the rail and the profile menu show, on this computer only.
+export function ProfileFields({ profile = {}, save }: { profile?: Profile; save: (profile: Profile) => void }) {
+  const [name, rename] = useState(profile.name || "");
+  const [problem, warn] = useState("");
+  const pick = useRef<HTMLInputElement>(null);
+  const live = useRef({ profile, save });
+  useEffect(() => {
+    live.current = { profile, save };
+  });
+  function commit() {
+    const clean = profileName(name);
+    rename(clean);
+    if (clean !== (profile.name || "")) save(savedProfile({ ...profile, name: clean }));
+  }
+  return (
+    <>
+      <Row title="Photo" note={problem || "A PNG, JPEG or WebP picture, shown on this computer only"}>
+        <span className="profilePhoto">
+          <Avatar profile={profile} />
+          <input
+            ref={pick}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            hidden
+            onChange={async (e) => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = "";
+              if (!file) return;
+              try {
+                await choosePhoto(file, live);
+                warn("");
+              } catch (err) {
+                warn(reason(err));
+              }
+            }}
+          />
+          <button className="pill" onClick={() => pick.current?.click()}>
+            {profile.photo ? "Change photo" : "Upload photo"}
+          </button>
+          {profile.photo && (
+            <button className="pill" onClick={() => save(savedProfile({ ...profile, photo: undefined }))}>
+              Remove photo
+            </button>
+          )}
+        </span>
+      </Row>
+      <Row title="Display name" note="Shown in the rail and the profile menu">
+        <input
+          className="profileName"
+          aria-label="Display name"
+          placeholder="Your name"
+          value={name}
+          maxLength={NAME_MAX}
+          spellCheck={false}
+          onChange={(e) => rename(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        />
+      </Row>
+    </>
+  );
+}
 const sections = {
   General: Settings2,
   Appearance: Palette,
@@ -5171,6 +5285,7 @@ export function Settings({
   refresh,
   home,
   machines,
+  start = "Appearance",
 }: {
   prefs: Prefs;
   save: SetPref;
@@ -5183,8 +5298,10 @@ export function Settings({
   refresh: () => void;
   home: Home;
   machines: Data[];
+  // The tab it opens on: Edit profile in the profile menu opens General.
+  start?: string;
 }) {
-  const [tab, set] = useState("Appearance");
+  const [tab, set] = useState(start);
   const [filter, find] = useState("");
   const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
     thread,
@@ -5246,6 +5363,10 @@ export function Settings({
           <h2>{tab}</h2>
           {tab === "General" && (
             <>
+              <h3>Profile</h3>
+              <section className="group">
+                <ProfileFields profile={prefs.profile} save={(profile) => save({ profile })} />
+              </section>
               <h3>Workspace</h3>
               <section className="group">
                 <Row

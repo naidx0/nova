@@ -5789,6 +5789,12 @@ use a string `thread` while shell operations take numeric `thread_id`.
 
 - `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
   preference, key bindings and `hidden` (the provider ids the model picker leaves out). Model defaults and per-thread permissions use the engine's own validated setters.
+  `profile` is `{name?, photo?}`, the person's own face on this computer (Settings > General > Profile; shown in the
+  rail and the profile menu): `name` is one already trimmed line of 1 to 64 characters with no control, zero-width,
+  direction-override, line separator or paragraph separator character (it is stored as sent), and `photo` is a
+  `data:image/png`, `image/jpeg` or `image/webp` URL of whole base64 quanta, at most 32 KB (the app crops and shrinks a
+  chosen file of up to 16 MB to 128 px first). SVG, any other URL and any other field are refused.
+  A field left out is unset: the app sends the whole object, so Remove photo drops `photo`.
   Continuity rides the same calls but is kept by the engine, never in `desktop.preferences`: `auto_resume_on_reset`
   (`Store::auto_resume`, default true), `auto_failover` (`Store::failover_default`, default false: opt-in, another
   provider only) and `failover_order` (`Store::failover_backups`, kinds, default `[]`). A save checks every key first,
