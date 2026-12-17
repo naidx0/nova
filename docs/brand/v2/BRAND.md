@@ -421,7 +421,9 @@ Never recolour it with an accent, stretch it or add effects.
 - **macOS:** the traffic lights sit in a 48 px strip of their own (`--mac-bar`) at the window's top left, centred by
   `trafficLightPosition` (16, 18) in `desktop/main.cjs`. The rail starts under the strip, the strip drags the window,
   and the sidebar's title starts 28 px in, past the lights. The rail's border starts under the strip too: the strip
-  covers it in the colour beside it, the sidebar's or, with no sidebar, the window's. Nothing sits at the top right.
+  covers it in the colour beside it, the sidebar's or, with no sidebar, the window's. A sidebar folded to nothing reads
+  as no sidebar: the strip takes the window's colour, the header's first button starts past the lights, and the
+  panes' edge starts under the strip. Nothing sits at the top right.
 - **Windows and Linux:** the system's caption buttons draw over a transparent 40 px title bar overlay
   (`titleBarOverlay`); the 48 px header leaves 152 px on its right for them.
 - Don't: a custom close, minimise or zoom control; content or a rule under the lights; a coloured title bar.
@@ -445,6 +447,9 @@ Never recolour it with an accent, stretch it or add effects.
 | macOS: the rail under the lights | `:root[data-platform="macos"] .rail` | `padding-top: var(--mac-bar)` |
 | macOS: the strip that drags | `:root[data-platform="macos"] .rail::before` | `inset: 0 -1px auto 0`, `height: var(--mac-bar)`, `background: var(--bg2)`, `-webkit-app-region: drag` |
 | macOS: the strip with no sidebar | `:root[data-platform="macos"] .shell:not(:has(.sidebar)) .rail::before` | `background: var(--bg)` |
+| macOS: the strip beside a folded sidebar | `:root[data-platform="macos"] .shell:has(.split > .edge[aria-valuenow="0"]) .rail::before` | `background: var(--bg)` |
+| macOS: a folded sidebar's edge | `:root[data-platform="macos"] .split > .edge[aria-valuenow="0"]` | `clip-path: inset(var(--mac-bar) 0 0)` |
+| macOS: the header beside a folded sidebar | `:root[data-platform="macos"] .shell:has(.split > .edge[aria-valuenow="0"]) header` | `padding-left: 28px` |
 | macOS: the sidebar's title | `:root[data-platform="macos"] .sidebar > .line` | `padding-left: 28px` |
 | The header, room for caption buttons | `header` | `height: 48px`, `padding: 0 152px 0 12px` |
 | macOS: no caption buttons | `:root[data-platform="macos"] header` | `padding-right: 12px` |
