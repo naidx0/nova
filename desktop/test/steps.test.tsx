@@ -338,3 +338,20 @@ test("each live state has its own glyph: thinking waves, searching scans, workin
   assert.match(renderToStaticMarkup(<Steps rows={["Waited for a thread"]} seconds={1} active />), /class="spin ping"/);
   assert.match(renderToStaticMarkup(<Steps rows={["Ran  ls"]} seconds={1} active />), /class="spin spn-ring"/);
 });
+
+test("a stored event is decoded once across steps, live commands and repeated work logs", async (t) => {
+  const { workLog, runningCommand, storedText } = await import("../src/message");
+  const step = { kind: "step", body: JSON.stringify({ type: "step", kind: "term", id: "c", status: "running", target: "pwd" }) };
+  const widget = { kind: "widget", body: JSON.stringify({ type: "widget", kind: "inline", data: { v: 1, title: "A", html: "<p>A</p>" } }) };
+  const legacy = { kind: "step", body: "old step" };
+  const parse = t.mock.method(JSON, "parse");
+  for (const live of ["a", "ab"]) {
+    assert.equal(workLog([step, widget, legacy], live).visuals[0].data.title, "A");
+    assert.equal(runningCommand([step])?.title, "pwd");
+    assert.equal(storedText(legacy), "old step");
+  }
+  for (const row of [step, widget, legacy])
+    assert.equal(parse.mock.calls.filter((call) => call.arguments[0] === row.body).length, 1);
+  step.body = JSON.stringify({ type: "text", delta: "edited" });
+  assert.equal(storedText(step), "edited");
+});

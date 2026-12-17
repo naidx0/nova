@@ -59,6 +59,50 @@ export function checkReceipts(ids: string[], before: string[], receipts: Record<
   return { waiting, dropped };
 }
 
+export function watchPresence(
+  thread: string, guest: boolean, state: () => "typing" | "viewing", show: (next?: Data) => void,
+) {
+  let live = true, timer: ReturnType<typeof setTimeout>;
+  let visible = false;
+  let reading = false;
+  let catchUp = false;
+  async function read() {
+    if (!live || document.visibilityState !== "visible") return;
+    reading = true;
+    try {
+      const next = await rpc("session.presence", { thread, state: state() });
+      if (live) show(next);
+    } catch {
+      if (live) show(undefined);
+    }
+    reading = false;
+    if (!live || document.visibilityState !== "visible") return;
+    if (catchUp) {
+      catchUp = false;
+      void read();
+    } else {
+      timer = setTimeout(read, guest ? 450 : 1200);
+    }
+  }
+  function visibilityChanged() {
+    const next = document.visibilityState === "visible";
+    if (next === visible) return;
+    visible = next;
+    clearTimeout(timer);
+    // Guest reads hold a snapshot lock, so let any in-flight read finish first.
+    catchUp = visible && reading;
+    if (visible && !reading) void read();
+  }
+  document.addEventListener("visibilitychange", visibilityChanged);
+  visibilityChanged();
+  return () => {
+    live = false;
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", visibilityChanged);
+    void rpc("session.presence", { thread, state: "away" }).catch(() => {});
+  };
+}
+
 export default function Session({ thread, guest, typing }: { thread: string; guest: boolean; typing: number }) {
   const [s, show] = useState<Data>();
   const [text, type] = useState("");
@@ -84,30 +128,18 @@ export default function Session({ thread, guest, typing }: { thread: string; gue
     return () => clearTimeout(timer);
   }, [text, typing]);
   useEffect(() => {
-    let live = true, timer: ReturnType<typeof setTimeout>;
-    async function read() {
-      try {
-        const sentBeforeRead = pending.current;
-        const next = await rpc("session.presence", { thread, state: writing.current ? "typing" : "viewing" });
-        if (live) {
-          show(next);
-          if (guest && pending.current.length) {
-            const { waiting, dropped } = checkReceipts(pending.current, sentBeforeRead, next.receipts);
-            if (dropped) tell("A queued prompt was cancelled or the host restarted. Check the thread before sending it again.");
-            if (waiting.length !== pending.current.length) remember(waiting);
-          }
-        }
-      } catch {
-        if (live) show(undefined);
+    let sentBeforeRead: string[];
+    return watchPresence(thread, guest, () => {
+      sentBeforeRead = pending.current;
+      return writing.current ? "typing" : "viewing";
+    }, next => {
+      show(next);
+      if (next && guest && pending.current.length) {
+        const { waiting, dropped } = checkReceipts(pending.current, sentBeforeRead, next.receipts);
+        if (dropped) tell("A queued prompt was cancelled or the host restarted. Check the thread before sending it again.");
+        if (waiting.length !== pending.current.length) remember(waiting);
       }
-      if (live) timer = setTimeout(read, guest ? 450 : 1200);
-    }
-    void read();
-    return () => {
-      live = false;
-      clearTimeout(timer);
-      void rpc("session.presence", { thread, state: "away" }).catch(() => {});
-    };
+    });
   }, [thread, guest]);
   async function act(op: Promise<boolean>, sent = "") {
     work(true);
