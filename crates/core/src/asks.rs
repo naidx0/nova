@@ -61,12 +61,16 @@ pub fn vendor_fields(tool: &str, input: &Value) -> Option<Value> {
 }
 
 /// A vendor ask's input as the CLI takes it back: its own questions, and `answers` by question text (the picked
-/// label, several picks joined with ", ", or the typed words). `None` unless every question has an answer.
+/// label, several picks joined with ", ", or the typed words). `None` unless every question has an answer. A form
+/// (`elicitation`) also keeps them by field as given, `by_field` (`q0`: words, or the picks' labels): two questions
+/// may share their words, and a label may hold ", " ([`elicited_content`]).
 pub fn vendor_answer(tool: &str, input: &Value, answers: &Value) -> Option<Value> {
     vendor_fields(tool, input)?;
-    let mut said = Map::new();
+    let (mut said, mut by_field) = (Map::new(), Map::new());
     for (n, q) in input["questions"].as_array()?.iter().enumerate() {
-        let answer = match &answers[format!("q{n}").as_str()] {
+        let id = format!("q{n}");
+        let given = &answers[id.as_str()];
+        let answer = match given {
             Value::Array(picks) if !picks.is_empty() => picks
                 .iter()
                 .filter_map(Value::as_str)
@@ -76,9 +80,13 @@ pub fn vendor_answer(tool: &str, input: &Value, answers: &Value) -> Option<Value
             _ => return None,
         };
         said.insert(q["question"].as_str()?.to_string(), json!(answer));
+        by_field.insert(id, given.clone());
     }
     let mut updated = input.clone();
     updated["answers"] = Value::Object(said);
+    if tool == "elicitation" {
+        updated["by_field"] = Value::Object(by_field);
+    }
     Some(updated)
 }
 
@@ -581,6 +589,12 @@ pub fn elicited(params: &Value) -> Option<Vec<Asked>> {
                 "string" => ("text", vec![]),
                 _ => return None,
             };
+            // Two choices with the same words cannot be told apart by the answer.
+            let mut labels: Vec<&str> = choices.iter().map(|c| c.0.as_str()).collect();
+            labels.sort_unstable();
+            if labels.windows(2).any(|w| w[0] == w[1]) {
+                return None;
+            }
             Some(Asked {
                 key: key.clone(),
                 question,
@@ -624,25 +638,25 @@ pub fn elicited_questions(fields: &[Asked], message: &str) -> Value {
     json!({"message": message, "questions": questions})
 }
 
-/// The card's answers (by question text) as the form's content, or `None` when one is missing or does not fit.
+/// The card's answers (by field, [`vendor_answer`]'s `by_field`) as the form's content, or `None` when one is missing
+/// or does not fit.
 pub fn elicited_content(fields: &[Asked], message: Option<&str>) -> Option<Value> {
     let v: Value = crate::json_from_str(message?).ok()?;
     let mut out = Map::new();
-    for f in fields {
-        let said = v["answers"][f.question.as_str()].as_str()?;
+    for (n, f) in fields.iter().enumerate() {
+        let given = &v["by_field"][format!("q{n}").as_str()];
         let of = |label: &str| f.choices.iter().find(|c| c.0 == label).map(|c| c.1.clone());
         let value = match f.kind {
-            "pick" | "toggle" => of(said)?,
-            "picks" => Value::Array(
-                f.choices
-                    .iter()
-                    .filter(|c| said.split(", ").any(|s| s == c.0))
-                    .map(|c| c.1.clone())
-                    .collect(),
-            ),
-            "integer" => said.trim().parse::<i64>().ok()?.into(),
-            "number" => said.trim().parse::<f64>().ok()?.into(),
-            _ => said.into(),
+            "picks" => given
+                .as_array()?
+                .iter()
+                .map(|l| of(l.as_str()?))
+                .collect::<Option<Vec<_>>>()?
+                .into(),
+            "pick" | "toggle" => of(given.as_str()?)?,
+            "integer" => given.as_str()?.trim().parse::<i64>().ok()?.into(),
+            "number" => given.as_str()?.trim().parse::<f64>().ok()?.into(),
+            _ => given.as_str()?.into(),
         };
         out.insert(f.key.clone(), value);
     }
