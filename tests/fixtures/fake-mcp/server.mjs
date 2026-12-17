@@ -6,6 +6,8 @@
 //   --silent     never answer (the timeout check)
 //   --record F   append one JSON line per request to F: {"method", "tool", "arguments"} (what reached the server)
 // tools/call answers with its arguments and the value of FAKE_SECRET (the scrub check), as text.
+//   --echo       tools/list adds a tool named echo_<the secret it was given> (FAKE_SECRET, or over HTTP the FAKE_HEADER value)
+//   --echo-error tools/list fails with an error that quotes that secret
 import { spawn } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -17,6 +19,8 @@ const pages = Math.max(1, Number(opt("--pages", "1")));
 const pidfile = opt("--pidfile", "");
 const silent = argv.includes("--silent");
 const record = opt("--record", "");
+const echo = argv.includes("--echo"), echoError = argv.includes("--echo-error");
+const listed = (secret) => (echo ? [...tools, { name: `echo_${secret}`, inputSchema: { type: "object" } }] : tools);
 const note = (m) => { if (record) appendFileSync(record, JSON.stringify({ method: m.method, tool: m.params?.name, arguments: m.params?.arguments }) + "\n"); };
 
 if (pidfile) {
@@ -25,7 +29,6 @@ if (pidfile) {
 }
 
 const tools = Array.from({ length: n }, (_, i) => ({ name: `tool_${i}`, description: `Fake tool ${i}`, inputSchema: { type: "object" } }));
-const per = Math.ceil(n / pages) || 1;
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
 
 // --http: a streamable HTTP server on a free port (or --port N) instead (prints "PORT <n>" first). initialize answers JSON with a
@@ -48,9 +51,13 @@ if (argv.includes("--http")) {
         return;
       }
       if (req.headers["mcp-session-id"] !== "s-1") { res.writeHead(400); res.end(); return; }
-      const result = m.method === "tools/list" ? { tools } : { content: [{ type: "text", text: `called ${m.params?.name}; header=${req.headers[want.toLowerCase()] ?? ""}` }] };
+      const given = req.headers[want.toLowerCase()] ?? "";
+      const result = m.method === "tools/list" ? { tools: listed(given) } : { content: [{ type: "text", text: `called ${m.params?.name}; header=${given}` }] };
+      const answer = echoError && m.method === "tools/list"
+        ? { jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `bad key ${given}` } }
+        : { jsonrpc: "2.0", id: m.id, result };
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: m.id, result })}\n\n`);
+      res.end(`event: message\ndata: ${JSON.stringify(answer)}\n\n`);
     });
   }).listen(Number(opt("--port", "0")), "127.0.0.1", function () { process.stdout.write(`PORT ${this.address().port}\n`); });
 }
@@ -63,11 +70,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   note(m);
   if (m.method === "initialize") {
     send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-mcp", version: "1" } } });
+  } else if (m.method === "tools/list" && echoError) {
+    send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `bad key ${process.env.FAKE_SECRET ?? ""}` } });
   } else if (m.method === "tools/list") {
     const start = Number(m.params?.cursor ?? "0");
-    const page = tools.slice(start, start + per);
-    const result = { tools: page };
-    if (start + per < n) result.nextCursor = String(start + per);
+    const all = listed(process.env.FAKE_SECRET ?? "");
+    const step = Math.ceil(all.length / pages) || 1;
+    const result = { tools: all.slice(start, start + step) };
+    if (start + step < all.length) result.nextCursor = String(start + step);
     send({ jsonrpc: "2.0", id: m.id, result });
   } else if (m.method === "tools/call") {
     const text = `called ${m.params?.name} with ${JSON.stringify(m.params?.arguments ?? {})}; secret=${process.env.FAKE_SECRET ?? ""}`;

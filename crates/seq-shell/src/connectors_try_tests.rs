@@ -44,9 +44,14 @@ struct Http(std::process::Child, String);
 
 impl Http {
     fn start(want: &str) -> Http {
+        Http::start_with(want, &[])
+    }
+    /// [`Http::start`] with more of the fake's flags (`--echo`, `--echo-error`).
+    fn start_with(want: &str, more: &[&str]) -> Http {
         use std::io::BufRead;
         let mut cmd = std::process::Command::new("node");
         cmd.args([SERVER, "--http", "--tools", "2"])
+            .args(more)
             .env("FAKE_HEADER", want)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped());
@@ -200,4 +205,58 @@ async fn each_connector_says_what_its_server_last_said() {
     assert_eq!(said(&wants), (Answer::NeedsSignIn, None));
     let json = crate::json_to_string(&v).unwrap();
     assert!(json.contains(r#""states":{"#), "{json}");
+}
+
+const PLANTED: &str = "planted-0000-key";
+
+/// A server that echoes the value it was given in a tool's name has it scrubbed from what Test connection lists:
+/// a typed variable (a command) or a typed header (an address).
+#[tokio::test]
+async fn a_typed_value_a_server_echoes_in_a_tool_name_is_scrubbed() {
+    let app = app();
+    let d = stdio("Files", "node", &[SERVER, "--echo"]);
+    let typed = vec![secret("FAKE_SECRET", cx::Place::Env, PLANTED)];
+    let got = app.connector_try(d, Some(typed)).await.unwrap();
+    assert!(
+        got.tools.contains(&"echo_[secret removed]".to_string()),
+        "{got:?}"
+    );
+    assert!(!format!("{got:?}").contains(PLANTED), "{got:?}");
+    let http = Http::start_with("X-Api-Key", &["--echo"]);
+    let d = Draft {
+        name: "Docs".into(),
+        kind: cx::Kind::Http,
+        command: String::new(),
+        args: vec![],
+        url: http.1.clone(),
+    };
+    let typed = vec![secret("X-Api-Key", cx::Place::Header, PLANTED)];
+    let got = app.connector_try(d, Some(typed)).await.unwrap();
+    assert!(
+        got.tools.contains(&"echo_[secret removed]".to_string()),
+        "{got:?}"
+    );
+    assert!(!format!("{got:?}").contains(PLANTED), "{got:?}");
+}
+
+/// A saved HTTP server's count keeps nothing of a header value the server echoes: not in its tools' names, not in its
+/// error. What is recorded is what the person sees on the row.
+#[tokio::test]
+async fn a_kept_header_a_server_echoes_is_never_recorded() {
+    let app = app();
+    for (flag, id) in [("--echo", "c-docs"), ("--echo-error", "c-docs-2")] {
+        let http = Http::start_with("X-Api-Key", &[flag]);
+        let row: Connector = serde_json::from_value(serde_json::json!({"id": id, "name": id,
+            "server": "seqc_docs", "kind": "http", "url": http.1, "created_at": 0}))
+        .unwrap();
+        app.store.lock().unwrap().put_connector(&row).unwrap();
+        let headers = |_: &Connector| Ok(vec![("X-Api-Key".to_string(), PLANTED.to_string())]);
+        let renew = |_, _, _| async { None };
+        let got = count_in(&app, id, headers, renew).await.unwrap();
+        assert!(!format!("{got:?}").contains(PLANTED), "{flag}: {got:?}");
+        let kept = app.store.lock().unwrap().connector(id).unwrap().unwrap();
+        let kept = crate::json_to_string(&kept).unwrap();
+        assert!(kept.contains("[secret removed]"), "{flag}: {kept}");
+        assert!(!kept.contains(PLANTED), "{flag}: {kept}");
+    }
 }
