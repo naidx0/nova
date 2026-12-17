@@ -254,6 +254,9 @@
   color: var(--t1);
   cursor: pointer;
 }
+.prSwitch > button {
+  flex: none;
+}
 .prButtons {
   display: flex;
   flex-wrap: wrap;

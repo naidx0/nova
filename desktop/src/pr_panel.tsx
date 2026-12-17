@@ -359,7 +359,7 @@ export function PrView({ data, thread, refresh, note }: {
           )}
         </div>
       </div>
-      <div className="prState" data-tone={tone}>
+      <div className="prState" data-tone={queued ? "wait" : tone}>
         <b>{queued ? "Queued" : word}</b>
         <span>{queued ? "Waiting for GitHub to merge this request." : stateNote(s)}</span>
       </div>

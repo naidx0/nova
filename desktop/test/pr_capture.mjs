@@ -117,7 +117,17 @@ try {
   page.on("pageerror", (error) => console.error(error.message));
   const call = (method, params) => page.evaluate(([m, p]) => window.nova.call(m, p), [method, params]);
   const click = (t) => page.getByTitle(t, { exact: true }).first().click();
-  const shot = (name) => page.screenshot({ path: join(evidence, "shots", name + ".png") });
+  const shot = async (name) => {
+    for (const toggle of await panel.getByRole("switch").all()) {
+      const fits = await toggle.evaluate((el) => {
+        const track = el.getBoundingClientRect();
+        const thumb = el.querySelector("i").getBoundingClientRect();
+        return thumb.left > track.left && thumb.right < track.right;
+      });
+      assert.ok(fits, `Switch thumb outside its track in ${name}`);
+    }
+    await page.screenshot({ path: join(evidence, "shots", name + ".png") });
+  };
   const setTheme = async (theme) => {
     await click("Account");
     await page.locator(".profileMenu").getByRole("button", { name: theme[0].toUpperCase() + theme.slice(1), exact: true }).click();
@@ -133,7 +143,7 @@ try {
     await page.waitForTimeout(300);
   };
 
-  await page.setViewportSize({ width: 1440, height: 900 }).catch(() => {});
+  await page.setViewportSize({ width: 1440, height: 960 }).catch(() => {});
   await page.waitForSelector("textarea");
   const { providers } = await call("models");
   const model = providers.find((p) => p.id === "claude").models[0].id;
