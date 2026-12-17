@@ -693,6 +693,20 @@ impl crate::Api {
     }
 }
 
+/// What a routine's question is kept as, for its "Waits for you" line and its run's note: an agent's own question is what
+/// it asks (the hub's label for one is the tool's name); every other call keeps the hub's label.
+fn held_label(tool: &str, input: &serde_json::Value, label: &str) -> String {
+    if !sequence_core::asks::VENDOR_ASK_TOOLS.contains(&tool) {
+        return label.to_string();
+    }
+    ["/questions/0/question", "/message"]
+        .into_iter()
+        .find_map(|at| input.pointer(at).and_then(serde_json::Value::as_str))
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map_or_else(|| label.to_string(), |q| q.chars().take(200).collect())
+}
+
 /// The thread id encoded in a legacy or registry-generated run id.
 fn thread_of(run_id: &str) -> Option<i64> {
     sequence_core::runs::thread_id_from_run_id(run_id)
@@ -900,7 +914,7 @@ fn hold_questions(live: &Arc<Live>) {
                         tid,
                         &mate,
                         &request.tool,
-                        &request.label,
+                        &held_label(&request.tool, &request.input, &request.label),
                         &request.input,
                         *deadline_ms,
                     );
@@ -2645,6 +2659,39 @@ mod tests {
             ),
             Wake::Run("ci_failed")
         );
+    }
+
+    /// A routine's question is kept by what it asks: the line under its row reads "Waits for you: Which runtime?", not
+    /// the asking tool's name. Any other call keeps the hub's label.
+    #[test]
+    fn a_routines_question_is_kept_by_what_it_asks() {
+        let ask = serde_json::json!({"questions": [{"question": " Which runtime? "}, {"question": "Which folder?"}]});
+        assert_eq!(
+            held_label("AskUserQuestion", &ask, "AskUserQuestion"),
+            "Which runtime?"
+        );
+        assert_eq!(
+            held_label("request_user_input", &ask, "request_user_input"),
+            "Which runtime?"
+        );
+        assert_eq!(
+            held_label(
+                "elicitation",
+                &serde_json::json!({"message": "Pick a repository"}),
+                "elicitation"
+            ),
+            "Pick a repository"
+        );
+        let long = serde_json::json!({"questions": [{"question": "x".repeat(300)}]});
+        assert_eq!(
+            held_label("AskUserQuestion", &long, "").chars().count(),
+            200
+        );
+        assert_eq!(
+            held_label("AskUserQuestion", &serde_json::json!({}), "AskUserQuestion"),
+            "AskUserQuestion"
+        );
+        assert_eq!(held_label("Bash", &ask, "Bash: git push"), "Bash: git push");
     }
 
     /// A routine set to look only runs as a Read only Pilot does, whatever the Pilot's own access; "work" and absent run
