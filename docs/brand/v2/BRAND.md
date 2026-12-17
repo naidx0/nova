@@ -401,10 +401,11 @@ Never recolour it with an accent, stretch it or add effects.
 
 - **macOS:** the traffic lights sit in a 48 px strip of their own (`--mac-bar`) at the window's top left, centred by
   `trafficLightPosition` (16, 18) in `desktop/main.cjs`. The rail starts under the strip, the strip drags the window,
-  and the sidebar's title starts 28 px in, past the lights. Nothing sits at the top right.
+  and the sidebar's title starts 28 px in, past the lights. The rail's border starts under the strip too: the strip
+  covers it in the colour beside it, the sidebar's or, with no sidebar, the window's. Nothing sits at the top right.
 - **Windows and Linux:** the system's caption buttons draw over a transparent 40 px title bar overlay
   (`titleBarOverlay`); the 48 px header leaves 152 px on its right for them.
-- Don't: a custom close, minimise or zoom control; content under the lights; a coloured title bar.
+- Don't: a custom close, minimise or zoom control; content or a rule under the lights; a coloured title bar.
 
 | Part | Selector | `theme.css` sets |
 |---|---|---|
@@ -423,7 +424,8 @@ Never recolour it with an accent, stretch it or add effects.
 | A file chip on hover | `article .fileRef:hover > code` | `background: var(--s2)`, `box-shadow: inset 0 0 0 1px var(--plan)` |
 | The focus ring | `button:focus-visible` | `outline: 1.5px solid var(--plan)`, `outline-offset: 2px` |
 | macOS: the rail under the lights | `:root[data-platform="macos"] .rail` | `padding-top: var(--mac-bar)` |
-| macOS: the strip that drags | `:root[data-platform="macos"] .rail::before` | `height: var(--mac-bar)`, `-webkit-app-region: drag` |
+| macOS: the strip that drags | `:root[data-platform="macos"] .rail::before` | `inset: 0 -1px auto 0`, `height: var(--mac-bar)`, `background: var(--bg2)`, `-webkit-app-region: drag` |
+| macOS: the strip with no sidebar | `:root[data-platform="macos"] .shell:not(:has(.sidebar)) .rail::before` | `background: var(--bg)` |
 | macOS: the sidebar's title | `:root[data-platform="macos"] .sidebar > .line` | `padding-left: 28px` |
 | The header, room for caption buttons | `header` | `height: 48px`, `padding: 0 152px 0 12px` |
 | macOS: no caption buttons | `:root[data-platform="macos"] header` | `padding-right: 12px` |
