@@ -2791,4 +2791,21 @@ mod tests {
             2
         );
     }
+
+    #[test]
+    fn a_routine_sent_to_another_computer_is_recorded_before_it_is_sent() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Work);
+        t.device = Some(tm::Device {
+            key: "a".repeat(64),
+            name: "Desk".into(),
+        });
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let _ = run_with(&live, &t, "every", None);
+        let s = store.lock().unwrap();
+        let runs = s.routine_runs(Some(&t.id), 5).unwrap();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        let last = s.last_routine_start(&t.id);
+        assert!(!tm::due(t.routine.as_ref().unwrap(), last, now_ms()));
+    }
 }
