@@ -3921,4 +3921,21 @@ mod tests {
             "claimed, its thread not made yet"
         );
     }
+
+    #[test]
+    fn an_interval_switched_back_on_owes_its_first_run_one_interval_after() {
+        let r = Routine {
+            every_minutes: Some(30),
+            enabled: true,
+            prompt: "x".into(),
+            since: Some(100 * 60_000),
+            ..Default::default()
+        };
+        let utc = jiff::tz::TimeZone::UTC;
+        let now = 101 * 60_000;
+        assert!(!due(&r, Some(0), now));
+        assert!(!owed_late(&r, Some(0), now, &utc));
+        assert_eq!(next_run(&r, Some(0), now, &utc), Some(130 * 60_000));
+        assert!(due(&r, Some(0), 130 * 60_000));
+    }
 }
