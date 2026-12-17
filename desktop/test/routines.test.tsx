@@ -168,6 +168,22 @@ test("a zone this computer does not know reads on this computer's clock, and its
   assert.ok(render({ tz: "Asia/Tokyo", routine: routine({ at: { time: "17:00", weekdays: [] } }) }).includes("Next Tomorrow 17:00"));
 });
 
+test("a routine the store changed on its own shows its notice once, as a quiet line", () => {
+  const note = "Now only looks. Choose Can make changes to give it its Pilot's access again.";
+  const row = {
+    id: "atlas", pilot: "Atlas", agent: "claude", title: "Morning triage", tz: "UTC",
+    routine: routine({ every_minutes: 60 }), next_at: null, runs: [], needs_you: null, looks: true, pilot_reads_only: false,
+  };
+  const item = (over: Partial<Routine>) => renderToStaticMarkup(
+    <r.RoutineItem row={{ ...row, routine: { ...row.routine, ...over } } as any} now={0} open={false}
+      toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
+  );
+  const html = item({ notice: note } as Partial<Routine>);
+  assert.match(html, /<p class="muted routineNotice">Now only looks\./);
+  assert.ok(html.replaceAll("&#x27;", "'").includes(note + "</p>"));
+  assert.doesNotMatch(item({}), /routineNotice/);
+});
+
 test("a waiting question that asks for an answer offers Answer in its thread, not Allow", () => {
   const why = "It asks for an answer: give it in its thread.";
   const row = {
