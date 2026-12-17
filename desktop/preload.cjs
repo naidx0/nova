@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld("nova", {
   openExternal: (url) => ipcRenderer.invoke("openExternal", url),
   openHtml: (html) => ipcRenderer.invoke("openHtml", html),
   update: (op, arg) => ipcRenderer.invoke("update", op, arg),
+  notify: (notice) => ipcRenderer.invoke("notify", notice),
   listen: (fn) => {
     const event = (_, data) => fn(data);
     const offline = () => fn({ topic: "offline" });

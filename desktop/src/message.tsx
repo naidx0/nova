@@ -23,6 +23,7 @@ import {
   Sliders,
   SquarePen,
   Terminal,
+  X,
 } from "./icons";
 export const shortCount = (n: number) =>
   new Intl.NumberFormat("en-US", {
@@ -58,7 +59,31 @@ export function notify(show: (toast: Toast) => void) {
 // How long a notice stays: two seconds and a quarter-second a word, at most fifteen.
 export const toastTime = (...text: (string | undefined)[]) =>
   Math.min(15000, 2000 + 240 * text.join(" ").trim().split(/\s+/).filter(Boolean).length);
-// At most three notices stack, the newest in front; one under the pointer holds the whole stack.
+// An error stays twice as long, and at least eight seconds.
+export const errorTime = (...text: (string | undefined)[]) => Math.max(8000, 2 * toastTime(...text));
+// At most three notices stack in the chat's corner, above its composer, the newest in front; one under the pointer
+// holds the whole stack. Each is the update sheet's glass (theme.css .toast): an icon for its kind, the kit's ghost
+// close button and a washed action.
+export const toaster = {
+  position: "bottom-right",
+  visibleToasts: 3,
+  gap: 10,
+  // Its height above the composer is theme.css's: it rises as the composer grows.
+  offset: { right: 20 },
+  closeButton: true,
+  icons: {
+    success: <CheckCircle />, info: <AlertCircle />, warning: <AlertCircle />, error: <AlertCircle />, loading: <Ring />,
+    close: <X />,
+  },
+  toastOptions: {
+    unstyled: true,
+    closeButtonAriaLabel: "Dismiss",
+    classNames: {
+      toast: "toast", content: "toastBody", title: "toastTitle", description: "toastNote", icon: "toastIcon",
+      actionButton: "sq row toastAction", cancelButton: "sq row toastAction", closeButton: "sq ghost toastClose",
+    },
+  },
+} as const;
 export function Toasts({ theme }: { theme: "light" | "dark" }) {
   const [ready, set] = useState(!!sonner);
   useEffect(() => {
@@ -66,17 +91,7 @@ export function Toasts({ theme }: { theme: "light" | "dark" }) {
     else up();
   }, [ready]);
   if (!sonner) return null;
-  return (
-    <sonner.Toaster theme={theme} position="bottom-right" visibleToasts={3} gap={14} offset={{ right: 20, bottom: 124 }}
-      icons={{ success: <CheckCircle />, info: <AlertCircle />, warning: <AlertCircle />, error: <AlertCircle />, loading: <Ring /> }}
-      toastOptions={{
-        unstyled: true,
-        classNames: {
-          toast: "toast", content: "toastBody", title: "toastTitle", description: "toastNote",
-          actionButton: "toastAction", cancelButton: "toastAction", icon: "toastIcon",
-        },
-      }} />
-  );
+  return <sonner.Toaster theme={theme} {...toaster} />;
 }
 // A web link in a reply opens in the app's Browser tool: the window itself never navigates.
 export const Follow = createContext<(url: string) => void>(() => {});
