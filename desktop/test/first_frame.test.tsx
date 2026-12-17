@@ -38,18 +38,22 @@ before(async () => {
     const engine = new Promise(resolve => global.startEngine = resolve);
     const sends = global.sends = [];
     ipcMain.handle("rpc", async (_, op, args) => {
-      await engine;
-      if (op === "home") return { projects: [{ path: "/studio", name: "Studio" }], workbench: { threads: [] },
+      const threads = await engine;
+      if (op === "home") return { projects: [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
         pilots: [], spaces: [], channels: [], pending: [] };
       if (op === "models") return { providers: [{ id: "claude", name: "Test", models: [
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
       if (op === "send") {
         sends.push(args.text);
-        if (args.text === "first") return new Promise(resolve => global.finish = () => resolve("7"));
+        if (args.text === "first") return new Promise((resolve, reject) => {
+          global.finish = (ok = true) => ok ? resolve(args.thread_id || "7") : reject(Error("Test refusal"));
+        });
         throw Error("Test refusal");
       }
+      if (op === "detail" && threads) return { detail: { thread_id: args.thread }, messages: [] };
       if (op === "detail") return new Promise(() => {});
+      if (op === "changes") return [];
       if (op === "room.state") return { rooms: [], invites: [], notice: "Check invitation" };
       if (op === "files") return ["main.ts"];
       if (op === "remote_jobs") return [];
@@ -265,4 +269,68 @@ test("a replacement draft keeps even a shared prefix when dispatch succeeds", as
   await page.getByPlaceholder("Send a follow-up…").waitFor();
   assert.equal(await box.inputValue(), "first draft");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
+});
+
+async function pendingSend(t: TestContext, from: "1" | "new") {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => (globalThis as any).startEngine(["1", "2"].map(id => ({
+    id, title: "Thread " + id, workspace: "Studio", branch: "main", status: "Idle",
+  }))));
+  const visit = async (id: string) => {
+    const title = "Thread " + id;
+    await page.locator(".threadLink").getByText(title, { exact: true }).click();
+    await page.locator("header").getByText(title, { exact: true }).waitFor();
+  };
+  const finish = async (ok: boolean) => {
+    await app.evaluate((_, success) => (globalThis as any).finish(success), ok);
+    if (!ok) await page.getByText("Test refusal").waitFor();
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
+  };
+  if (from === "1") await visit(from);
+  await box.fill("first");
+  await page.getByTitle("Send", { exact: true }).click();
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+  return { page, box, visit, finish };
+}
+
+for (const ok of [true, false]) for (const replacement of ["next draft", ""]) {
+  const outcome = ok ? "successful" : "failed";
+  test(`switching threads during a ${outcome} send ${replacement ? "keeps the replacement" : "leaves only unsent text"}`, async t => {
+    const { page, box, visit, finish } = await pendingSend(t, "1");
+    if (replacement) await box.fill(replacement);
+    await visit("2");
+    assert.equal(await box.inputValue(), "");
+    await box.fill("second thread");
+    assert.ok(await page.locator(".composer .send").isDisabled());
+    await finish(ok);
+    await page.locator(".composer .send:enabled").waitFor();
+    assert.equal(await box.inputValue(), "second thread");
+    await visit("1");
+    assert.equal(await box.inputValue(), replacement || (ok ? "" : "first"));
+    await visit("2");
+    assert.equal(await box.inputValue(), "second thread");
+  });
+}
+
+test("switching threads and back before rejection restores the original composer", async t => {
+  const { box, visit, finish } = await pendingSend(t, "1");
+  await visit("2");
+  await visit("1");
+  assert.equal(await box.inputValue(), "");
+  await finish(false);
+  assert.equal(await box.inputValue(), "first");
+});
+
+test("switching threads while creating a thread leaves the destination open", async t => {
+  const { page, box, visit, finish } = await pendingSend(t, "new");
+  await box.fill("next draft");
+  await visit("2");
+  await box.fill("second thread");
+  await finish(true);
+  await page.locator(".composer .send:enabled").waitFor();
+  assert.deepEqual(await page.locator(".threadRow[data-current=true] .rowTitle").allTextContents(), ["Thread 2"]);
+  assert.equal(await box.inputValue(), "second thread");
+  await page.getByTitle("Compose", { exact: true }).click();
+  assert.equal(await box.inputValue(), "next draft");
 });

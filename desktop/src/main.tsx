@@ -1336,6 +1336,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       return;
     }
     const version = draftVersion.current;
+    const visit = place.current.visit;
     working(true);
     try {
       let path: string | undefined = scope.project;
@@ -1390,8 +1391,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
       }
-      // Give the next draft its own empty box. A later edit belongs entirely to the writer.
-      if (draftVersion.current === version) setText("");
+      // Clear at dispatch. Navigation can save a replacement under this key before the reply.
+      if (draftVersion.current === version) {
+        drafts.delete(draftKey);
+        setText("");
+      }
       const tid = await call<string>("send", {
         ...promptLocation(task ? undefined : thread, path, task ? "local" : machine, !task && worktree),
         provider: provider.id,
@@ -1400,10 +1404,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         text: prompt,
         permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
       }).catch(err => {
-        if (draftVersion.current === version) setText(text);
+        if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
+        else if (draftVersion.current === version) setText(text);
         throw err;
       });
       updatePictures(() => []);
+      if (place.current.visit !== visit) return refreshThread(tid);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
       pin(undefined);
       if (!thread || task) {
@@ -1413,7 +1419,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         multiplayer(false);
         setPage("Thread");
       }
-      drafts.delete(thread || "new");
       refreshThread(tid);
     } catch (err) {
       report(reason(err));
