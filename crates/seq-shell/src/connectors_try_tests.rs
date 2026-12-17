@@ -315,3 +315,31 @@ async fn a_row_takes_the_header_its_server_wants_in_place() {
     let no = cx::set_headers(&app.store.lock().unwrap(), &vault, &cmd.id, &typed).unwrap_err();
     assert!(no.starts_with("Headers are for HTTP servers"), "{no}");
 }
+
+#[tokio::test]
+async fn probes_scrub_bare_bearers_even_after_renewal() {
+    let app = app();
+    for flag in ["--echo", "--echo-error"] {
+        let http = Http::start_with("Authorization", &[flag, "--bare"]);
+        let d = Draft {
+            name: flag.into(),
+            kind: cx::Kind::Http,
+            url: http.1.clone(),
+            ..Default::default()
+        };
+        let value = format!("Bearer {PLANTED}");
+        let typed = vec![secret("Authorization", cx::Place::Header, &value)];
+        let draft = app.connector_try(d.clone(), Some(typed)).await.unwrap();
+        let c = cx::add(&lock(&app.store), &cx::MemSecrets::default(), &d, &[]).unwrap();
+        let renew = |_, _, _| async { Some(vec![("Authorization".into(), value.clone())]) };
+        let got = count_in(&app, &c.id, |_| Ok(vec![]), renew).await.unwrap();
+        assert_eq!(got.is_ok(), flag == "--echo");
+        let kept = crate::json_to_string(&lock(&app.store).connector(&c.id).unwrap()).unwrap();
+        for text in [format!("{draft:?}"), format!("{got:?}"), kept] {
+            assert!(
+                text.contains("[secret removed]") && !text.contains(PLANTED),
+                "{flag}"
+            );
+        }
+    }
+}

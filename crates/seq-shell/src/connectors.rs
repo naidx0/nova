@@ -1342,12 +1342,14 @@ impl Api {
             .iter()
             .map(|s| (s.key.clone(), s.value.clone()))
             .collect();
+        let mut values: Vec<String> = secrets.into_iter().map(|s| s.value).collect();
         let got: Result<Vec<String>, String> = if c.kind == cx::Kind::Http {
             match Bridge::new(&c.url, &pairs, cx::PROBE_TIMEOUT) {
-                Ok(b) => b
-                    .tools()
-                    .await
-                    .map(|t| t.into_iter().map(|(n, _)| n).collect()),
+                Ok(b) => {
+                    let got = b.tools().await;
+                    values = bridge_secrets(&b);
+                    got.map(|t| t.into_iter().map(|(n, _)| n).collect())
+                }
                 Err(err) => Err(err),
             }
         } else {
@@ -1355,7 +1357,6 @@ impl Api {
                 .await
                 .map(|p| p.tools.into_iter().map(|(n, _)| n).collect())
         };
-        let values: Vec<String> = secrets.into_iter().map(|s| s.value).collect();
         Ok(match got {
             Ok(tools) => TryResult {
                 tools: tools.iter().map(|t| cx::scrub(t, &values)).collect(),
@@ -2583,14 +2584,15 @@ where
     let got = if c.kind == cx::Kind::Http {
         // D5: an HTTP server is counted by the app's bridge directly (no tool is ever called).
         let h = headers(&c);
-        let sent: Vec<String> = h.iter().flatten().map(|(_, v)| v.clone()).collect();
+        let mut sent: Vec<String> = h.iter().flatten().map(|(_, v)| v.clone()).collect();
         let got = match h.and_then(|h| Bridge::new(&c.url, &h, cx::PROBE_TIMEOUT)) {
             Ok(b) => {
                 let again = |ch| renew(app.store.clone(), c.clone(), ch);
                 let got = b.tools().await;
-                once_more(&c, &b, got, again, || b.tools())
-                    .await
-                    .map(cx::Probe::unmetered)
+                let result = once_more(&c, &b, got, again, || b.tools()).await;
+                // Read after the retry so a renewed bearer and its bare token are covered too.
+                sent = bridge_secrets(&b);
+                result.map(cx::Probe::unmetered)
             }
             Err(err) => Err(err),
         };
