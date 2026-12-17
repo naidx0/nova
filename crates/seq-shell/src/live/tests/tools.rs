@@ -953,3 +953,69 @@ async fn the_browser_choice_changes_what_a_run_is_listed() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The project's actions reach an agent only where the desktop bridge runs them, for the person's own run that may
+/// write, in the folder its thread works in (its worktree before its project); a friend's run and a read only one are
+/// refused before the bridge hears of them.
+#[tokio::test]
+async fn project_actions_run_in_the_threads_folder_for_the_persons_own_run_only() {
+    let dir = scratch("caps-actions");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let thread = {
+        let s = live.store.lock().unwrap();
+        let t = s
+            .create_thread_as("Shop", "claude", None, "chat", Some("/work/shop"))
+            .unwrap();
+        s.set_thread_worktree(t, Some(("/work/wt/shop", "/work/shop")))
+            .unwrap();
+        t
+    };
+    live.hub.set_run_mode("own", Mode::Auto);
+    live.hub.set_run_peer("friend", Mode::Ask);
+    live.hub.set_run_mode("reader", Mode::Auto);
+    live.hub.set_run_pilot("reader", true, &[]);
+    for run in ["own", "friend", "reader"] {
+        live.runs.lock().unwrap().insert(run.into(), thread);
+    }
+    let h = AppHarness(live.clone());
+    let at = |run: &str| Caller {
+        run_id: run.into(),
+        depth: 0,
+    };
+    let list = json!({"action": "list"});
+    // No bridge: nothing lists them and a call is refused.
+    assert!(!h.caps(&at("own")).await.actions);
+    assert!(h.project_actions(&at("own"), &list).await.is_err());
+    let asked: Arc<Mutex<Vec<(PathBuf, String, Value)>>> = Arc::default();
+    let heard = asked.clone();
+    assert!(live
+        .actions
+        .set(Arc::new(move |folder, project, ask| {
+            heard
+                .lock()
+                .unwrap()
+                .push((folder.to_path_buf(), project.to_owned(), ask.clone()));
+            Ok(json!({"actions": []}))
+        }))
+        .is_ok());
+    assert!(h.caps(&at("own")).await.actions);
+    assert_eq!(
+        h.project_actions(&at("own"), &list).await.unwrap(),
+        json!({"actions": []})
+    );
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [(
+            PathBuf::from("/work/wt/shop"),
+            "/work/shop".to_owned(),
+            list.clone()
+        )]
+    );
+    for run in ["friend", "reader"] {
+        assert!(!h.caps(&at(run)).await.actions, "{run}");
+        assert!(h.project_actions(&at(run), &list).await.is_err(), "{run}");
+    }
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

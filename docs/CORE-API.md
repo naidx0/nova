@@ -5870,6 +5870,55 @@ use a string `thread` while shell operations take numeric `thread_id`.
   goes through the refusals above and lights the Browser's "Agent inspecting" badge; a screenshot answers an image block,
   anything else the page's content fenced as untrusted data. Socket op `{"op":"preview_inspect","caller":{...},"what":...}`
   -> `{"ok": <answer>}`; `Harness::preview_inspect` defaults to a refusal (`seqd` has no preview).
+- Project actions (`seq_bridge::actions`) are the commands a project is worked with. `actions.list` takes a stored
+  project or thread (a thread's worktree wins; a copy of another computer's thread is refused as above, and a thread
+  whose worktree is not made yet answers "Project folder unavailable") and returns `{folder, actions, primary, error,
+  runs}`. Each action is `{name, command, kind, icon, source, trusted, runOnWorktreeCreate}`; `kind` is `setup`, `dev`,
+  `test`, `build`, `lint` or `other`, the order the list is in. Found actions are named by their command: `<manager>
+  install` and `<manager> run <script>` for each plain-word `package.json` script that is not one of npm's own hooks
+  (`manager` by lockfile, as the preview's), `cargo fetch|build|test|clippy` (and `cargo run` for a package with
+  `src/main.rs`), `make <target>` for each plain target of a Makefile, `just <recipe>` for each public recipe of a
+  justfile that takes no arguments, `uv sync`/`poetry install`/`python -m pip install -e .` with `pytest` and `ruff
+  check` where `pyproject.toml` configures them, `go mod download` and `go build|test|vet ./...`, `gradlew` (or
+  `gradle`) `build|test`, and `mvn package|test`; a file lends at most 24. `primary` is the action the shortcut runs
+  before any has run: the preview's own dev script, else the first `dev` action.
+- A project lists its own actions in a committed `.nova/actions.json`, at most 64 KiB: a JSON object with `actions`
+  (at most 32 objects `{name, command, kind, icon?, runOnWorktreeCreate?}`) and an optional `detect` (default true;
+  false lists only these). A name is 1 to 48 characters, unique case aside; a command is 1 to 2000 bytes; neither has
+  a control character. `icon` is one of `play`, `plug`, `shield`, `lightning`, `search`, `terminal`, `globe`, `code`,
+  `refresh`; `runOnWorktreeCreate` only on one `setup` action. Any other shape, an unknown key included, refuses the
+  whole file: `error` says why, none of its actions are listed, and the found ones still are. The project's own come
+  first in each kind, and a found action with the name or command of one of them is left out. `.nova/preview.json`
+  still names the preview's script and address.
+- `actions.run({project | thread, name, approve?})` runs the action of that name the folder offers now; the window
+  never sends a command. A found action runs what the project's own files run. A project's own command runs only once
+  the person approved it: `trusted` is false until then, and the call is refused unless `approve` is true, which
+  records the approval for that project and that exact command (the 64 latest are kept), so a changed command asks
+  again. The command runs through the system shell (`cmd /d /s /c` on Windows, `sh -c` on Unix) in the folder, as the
+  preview's dev server does: no console window, input empty, output piped, in a kill-on-close job on Windows and its
+  own process group on Unix, with `BROWSER=none` and colours forced. Running an action that runs already in that
+  folder stops it and starts it fresh; at most 8 run at once. It returns the run `{id, folder, name, command, kind,
+  state, code, started, ended}`, `state` one of `running`, `succeeded`, `failed` (with the exit `code`, null for a
+  signal) or `stopped`. `actions.run` events carry each run's view when it starts and when it ends; `actions.output`
+  events carry `{id, at, end, data}`, its output in order, `at` and `end` byte offsets into the whole stream.
+  `actions.output({run})` returns `{run, at, end, data}`, the last 256 KiB kept, so a pane opened late draws it and
+  then only events from `end` on. `actions.stop({run})` ends a run and everything it started (a control call: it
+  has permits of its own) and returns whether it ran. The bridge keeps every running run and at most 16 runs in all:
+  a run that a later run of its action replaced goes first, then the oldest that ended. Ending the bridge ends every
+  run.
+- When a thread's new worktree is made (`Live::work_folder`), the bridge looks for a `setup` action with
+  `runOnWorktreeCreate` there: approved, it runs at once and shows in that thread's Actions; not yet approved, the
+  window gets `actions.setup {thread, folder, name, command}` and shows the command with a Run, which calls
+  `actions.run` with `approve: true`.
+- Agents run them with the `seq` harness tool `project_actions {action: list | run | status | stop, name?, run?}`,
+  deferred behind `find_tools`/`use_tool` where the host runs actions (`Caps.actions`: the desktop app, for a run that
+  is not read only, a friend's or a teammate's direct message). It works in the folder its thread works in. `list`
+  answers as `actions.list`; `run {name}` starts the action as `actions.run` does (a project's own command the person
+  has not approved is refused: they run it once first), waits for it to end (at most 30 seconds, a `dev` action 5) and
+  answers `{run, output, note}`, `output` the last 4000 characters with colour codes taken out; `status {run}` waits
+  the same way for a run of its folder; `stop {run}` stops one. A read only run may `list` and ask `status` only
+  (`sequence_core::approval::seq_call_read`). Socket op `{"op":"project_actions","caller":{...},"args":{...}}` ->
+  `{"ok": <answer>}`; `Harness::project_actions` defaults to a refusal (`seqd` runs no actions).
 
 ## Parallax and Witness
 

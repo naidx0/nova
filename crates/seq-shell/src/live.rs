@@ -309,6 +309,11 @@ pub struct Live {
     /// The same preview as a live coding thread's guests see it: only while it shows that thread
     /// (`peers::session_bench`), whatever agents may inspect.
     pub guest_preview: std::sync::OnceLock<GuestPreview>,
+    /// The project's one-click actions as agents run them (`project_actions`): the desktop bridge sets it; without it the
+    /// tool refuses.
+    pub actions: std::sync::OnceLock<ProjectActions>,
+    /// Told of every worktree made for a thread, so the desktop bridge runs the project's setup there when it opted in.
+    pub worktree_made: std::sync::OnceLock<WorktreeMade>,
     /// Side threads whose turn runs on another of the person's computers (17d), by task id.
     remote: Mutex<HashMap<String, RemoteSide>>,
     /// The agent CLIs on this computer (`seq_clis::detect`); a test names the fake ones here, so no real
@@ -367,6 +372,16 @@ pub type PreviewInspect = Arc<dyn Fn(&str) -> Result<serde_json::Value, String> 
 
 /// One look at the build preview for a guest of thread `i64`: refused unless the preview shows that thread.
 pub type GuestPreview = Arc<dyn Fn(&str, i64) -> Result<serde_json::Value, String> + Send + Sync>;
+
+/// An agent's `project_actions` call (`{action, name?, run?}`) in a folder of a project, and its answer or why not.
+pub type ProjectActions = Arc<
+    dyn Fn(&std::path::Path, &str, &serde_json::Value) -> Result<serde_json::Value, String>
+        + Send
+        + Sync,
+>;
+
+/// Thread `i64`'s new worktree is ready at this folder, made from this project.
+pub type WorktreeMade = Arc<dyn Fn(i64, &std::path::Path, &str) + Send + Sync>;
 
 /// The watchers of each thread's live run on this computer, and of every thread's ([`Taps::watch_all`]).
 #[derive(Default)]
@@ -847,6 +862,8 @@ impl Live {
             computer: Default::default(),
             preview: Default::default(),
             guest_preview: Default::default(),
+            actions: Default::default(),
+            worktree_made: Default::default(),
             remote: Mutex::default(),
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),

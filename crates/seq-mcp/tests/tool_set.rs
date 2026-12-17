@@ -169,6 +169,7 @@ fn all() -> Caps {
         corpus: true,
         research: true,
         preview: true,
+        actions: true,
         read_only: false,
     }
 }

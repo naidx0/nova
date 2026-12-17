@@ -291,6 +291,11 @@ impl Harness for SocketHarness {
             .await
     }
 
+    async fn project_actions(&self, caller: &Caller, args: &Value) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"project_actions","caller":caller,"args":args}))
+            .await
+    }
+
     async fn computer(&self, caller: &Caller, args: &Value) -> Result<ComputerOut, HarnessError> {
         let v = self
             .call(json!({"op":"computer","caller":caller,"args":args}))
@@ -660,6 +665,7 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                 },
             ),
             "preview_inspect" => wrap(h.preview_inspect(&caller, &s("what")).await),
+            "project_actions" => wrap(h.project_actions(&caller, &v["args"]).await),
             "computer" => wrap(
                 h.computer(&caller, &v["args"])
                     .await

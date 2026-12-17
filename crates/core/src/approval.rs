@@ -318,6 +318,8 @@ pub fn seq_call_read(tool: &str, input: &Value) -> bool {
         // `commands` is a file read; `affected` runs the checkout's own scripts/touched.mjs, code the
         // run's question may have changed — too much trust for a read only run.
         "repo" => action() == "commands",
+        // Listing the project's actions and asking how a run stands only read; running or stopping one does not.
+        "project_actions" => ["list", "status"].contains(&action()),
         // The thread server's reads, which the merged server also serves under `mcp__seq__`.
         other => [
             "approve",
@@ -2472,6 +2474,32 @@ mod tests {
             json!({}),
         ] {
             assert!(!seq_call_read("mcp__seq__repo", &input), "{input}");
+        }
+    }
+
+    /// A read only run may list the project's actions and ask how a run stands; running or stopping one starts or
+    /// ends a real process, so it is refused, as is an action the tool does not name.
+    #[test]
+    fn a_read_only_runs_project_actions_call_keeps_list_and_status() {
+        for input in [
+            json!({"action": "list"}),
+            json!({"action": "status", "run": 1}),
+        ] {
+            assert!(
+                seq_call_read("mcp__seq__project_actions", &input),
+                "{input}"
+            );
+        }
+        for input in [
+            json!({"action": "run", "name": "npm run test"}),
+            json!({"action": "stop", "run": 1}),
+            json!({"action": "bogus"}),
+            json!({}),
+        ] {
+            assert!(
+                !seq_call_read("mcp__seq__project_actions", &input),
+                "{input}"
+            );
         }
     }
 

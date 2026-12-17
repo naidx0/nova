@@ -67,6 +67,10 @@ impl Live {
             .guard()
             .thread_worktree(tid)
             .map_err(|e| e.to_string())?;
+        // A worktree recorded and still there is not made again: only a new one runs the project's setup.
+        let made_before = recorded
+            .as_ref()
+            .is_some_and(|(dir, _)| !dir.is_empty() && Path::new(dir).is_dir());
         let from = match (recorded, from) {
             (Some((_, repo)), _) => PathBuf::from(repo),
             (None, Some(f)) => f.to_path_buf(),
@@ -105,6 +109,15 @@ impl Live {
             .guard()
             .set_thread_worktree(tid, Some((&dir.to_string_lossy(), &from.to_string_lossy())))
             .map_err(|e| e.to_string())?;
+        if !made_before {
+            if let Some(made) = self.worktree_made.get() {
+                // Keyed as the thread's own scope is everywhere else: by the project it belongs to.
+                let project = (self.store.guard().thread(tid).ok().flatten())
+                    .and_then(|t| t.project)
+                    .unwrap_or_else(|| from.to_string_lossy().into_owned());
+                made(tid, &dir, &project);
+            }
+        }
         Ok(Some(dir))
     }
 

@@ -31,7 +31,7 @@ impl DevServer {
 const SCRIPTS: [&str; 3] = ["dev", "preview", "start"];
 
 /// A script name the shell reads as one plain word.
-fn plain(name: &str) -> bool {
+pub(crate) fn plain(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name
@@ -39,7 +39,7 @@ fn plain(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b":_.-".contains(&b))
 }
 
-fn read_json(path: &Path) -> Value {
+pub(crate) fn read_json(path: &Path) -> Value {
     match sequence_core::fsx::read_capped(path, 1 << 20) {
         sequence_core::fsx::Capped::Bytes(bytes) => {
             serde_json::from_slice(&bytes).unwrap_or(Value::Null)
@@ -81,7 +81,17 @@ pub fn detect(root: &Path) -> Option<DevServer> {
                 .any(|w| w == *word)
         })
         .map(|(_, name)| name);
-    let manager = [
+    Some(DevServer {
+        manager: manager(root),
+        script,
+        framework,
+        url,
+    })
+}
+
+/// The package manager a JavaScript project in `root` uses, by its lockfile: `pnpm`, `yarn` or `bun`, else `npm`.
+pub(crate) fn manager(root: &Path) -> &'static str {
+    [
         ("pnpm-lock.yaml", "pnpm"),
         ("yarn.lock", "yarn"),
         ("bun.lock", "bun"),
@@ -89,13 +99,7 @@ pub fn detect(root: &Path) -> Option<DevServer> {
     ]
     .into_iter()
     .find(|(lock, _)| root.join(lock).is_file())
-    .map_or("npm", |(_, manager)| manager);
-    Some(DevServer {
-        manager,
-        script,
-        framework,
-        url,
-    })
+    .map_or("npm", |(_, manager)| manager)
 }
 
 /// Whether `url` is an http(s) page on this computer's loopback address: `localhost`, `127.0.0.0/8` or `[::1]`, with no
@@ -136,11 +140,10 @@ pub fn loopback(url: &str) -> bool {
                 .is_ok_and(|a| a.is_loopback()))
 }
 
-/// The first loopback address a line of dev-server output prints, colour codes taken out. A server listening on every
-/// interface (`0.0.0.0`, `[::]`) is opened at `localhost`.
-pub fn url_in(line: &str) -> Option<String> {
-    let mut plain = String::with_capacity(line.len());
-    let mut chars = line.chars();
+/// `text` with its terminal colour and cursor codes taken out.
+pub(crate) fn uncolored(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c != '\u{1b}' {
             plain.push(c);
@@ -154,6 +157,13 @@ pub fn url_in(line: &str) -> Option<String> {
             }
         }
     }
+    plain
+}
+
+/// The first loopback address a line of dev-server output prints, colour codes taken out. A server listening on every
+/// interface (`0.0.0.0`, `[::]`) is opened at `localhost`.
+pub fn url_in(line: &str) -> Option<String> {
+    let plain = uncolored(line);
     plain
         .match_indices("http")
         .filter_map(|(at, _)| {
@@ -169,23 +179,22 @@ pub fn url_in(line: &str) -> Option<String> {
         .next()
 }
 
-/// The dev server the person started: one at a time, ended when they stop it, start another or the bridge ends.
-struct Server {
-    child: Child,
-    generation: u64,
-    script: String,
-    url: Arc<Mutex<Option<String>>>,
-    /// Closed last: whatever the script started, its own children included, ends here.
+/// A command line of the project's own, run by the system shell in its folder with no console window, its input empty
+/// and its output piped. On Windows it runs in its own kill-on-close job and on Unix it leads its own process group,
+/// so dropping it ends everything it started. The dev server and the project's actions both start this way.
+pub(crate) struct Contained {
+    pub child: Child,
+    /// Closed last: whatever the line started, its own children included, ends here.
     #[cfg(windows)]
     _job: crate::terminal::job::Job,
 }
 
-impl Drop for Server {
+impl Drop for Contained {
     fn drop(&mut self) {
-        // Unix: the script leads its own process group, so the server it started ends with it.
+        // Unix: the line leads its own process group, so whatever it started ends with it.
         #[cfg(unix)]
         if let Ok(group) = i32::try_from(self.child.id()) {
-            // SAFETY: a signal to the process group this server leads.
+            // SAFETY: a signal to the process group this command leads.
             unsafe {
                 libc::killpg(group, libc::SIGKILL);
             }
@@ -193,6 +202,63 @@ impl Drop for Server {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Start `line` in `root` through the system shell (`cmd /d /s /c` on Windows, `sh -c` on Unix) with `env` set. The
+/// line is the project's own command, passed whole: nothing a person or an agent names is spliced into it.
+pub(crate) fn contained(root: &Path, line: &str, env: &[(&str, &str)]) -> R<Contained> {
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()));
+        c.args(["/d", "/s", "/c"]);
+        // `/s` takes the line between the first and last quote as it is, its own quotes included.
+        c.raw_arg(format!("\"{line}\""));
+        c
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        use std::os::unix::process::CommandExt;
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", line]);
+        c.process_group(0);
+        c
+    };
+    cmd.current_dir(root)
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    sequence_core::process::hide_console(&mut cmd);
+    let child = cmd
+        .spawn()
+        .map_err(|err| format!("Could not start {line}: {err}"))?;
+    #[cfg(windows)]
+    let job = {
+        use std::os::windows::io::AsRawHandle;
+        match crate::terminal::job::Job::holding(child.as_raw_handle()) {
+            Ok(job) => job,
+            Err(_) => {
+                let mut child = child;
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{line} could not be contained"));
+            }
+        }
+    };
+    Ok(Contained {
+        child,
+        #[cfg(windows)]
+        _job: job,
+    })
+}
+
+/// The dev server the person started: one at a time, ended when they stop it, start another or the bridge ends.
+struct Server {
+    process: Contained,
+    generation: u64,
+    script: String,
+    url: Arc<Mutex<Option<String>>>,
 }
 
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
@@ -234,43 +300,13 @@ fn start(root: &Path, dev: &DevServer, events: Arc<dyn Events>) -> R<Value> {
         return Ok(json!({"script":null,"url":dev.url}));
     };
     stop();
-    #[cfg(windows)]
-    let mut cmd = {
-        let mut c = Command::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()));
-        c.args(["/d", "/s", "/c"]);
-        c.arg(format!("{} run {script}", dev.manager));
-        c
-    };
-    #[cfg(unix)]
-    let mut cmd = {
-        use std::os::unix::process::CommandExt;
-        let mut c = Command::new(dev.manager);
-        c.args(["run", &script]);
-        c.process_group(0);
-        c
-    };
-    cmd.current_dir(root)
-        .env("BROWSER", "none")
-        .env("FORCE_COLOR", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    sequence_core::process::hide_console(&mut cmd);
-    let mut child = cmd
-        .spawn()
-        .map_err(|err| format!("Could not start {} run {script}: {err}", dev.manager))?;
-    #[cfg(windows)]
-    let job = {
-        use std::os::windows::io::AsRawHandle;
-        match crate::terminal::job::Job::holding(child.as_raw_handle()) {
-            Ok(job) => job,
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("The preview server could not be contained".into());
-            }
-        }
-    };
+    // `script` is a plain word the project has (`detect`), so the line is the manager's own `run` of it.
+    let mut process = contained(
+        root,
+        &format!("{} run {script}", dev.manager),
+        &[("BROWSER", "none"), ("FORCE_COLOR", "0")],
+    )?;
+    let child = &mut process.child;
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let url = Arc::new(Mutex::new(None));
     let tail: Tail = Arc::default();
@@ -291,18 +327,14 @@ fn start(root: &Path, dev: &DevServer, events: Arc<dyn Events>) -> R<Value> {
             }
         };
         if let Err(err) = std::thread::Builder::new().spawn(read) {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(e(err));
         }
     }
     *SERVER.lock().map_err(e)? = Some(Server {
-        child,
+        process,
         generation,
         script: script.clone(),
         url,
-        #[cfg(windows)]
-        _job: job,
     });
     Ok(json!({"script":script,"url":dev.url}))
 }
@@ -379,7 +411,7 @@ fn ended(generation: u64, events: &dyn Events, tail: &Mutex<VecDeque<String>>) {
     let Some(s) = server.as_mut().filter(|s| s.generation == generation) else {
         return;
     };
-    let Ok(Some(status)) = s.child.try_wait() else {
+    let Ok(Some(status)) = s.process.child.try_wait() else {
         return;
     };
     server.take();

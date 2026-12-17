@@ -1,4 +1,5 @@
 //! One authenticated WebSocket for the Electron parent. Losing either pipe ends the engine.
+mod actions;
 mod boot;
 mod connect;
 mod engine;
@@ -69,6 +70,7 @@ const CONTROL: &[&str] = &[
     "device_question_answer",
     "provider_code_cancel",
     "preview.share",
+    "actions.stop",
     "connect.invite_cancel",
     "github_sign_in_cancel",
 ];
@@ -196,9 +198,12 @@ async fn run() -> R<()> {
     let admission = Admission::new();
     // The person's dev server ends with the bridge, however the loop below ends.
     let _previews = preview::Teardown;
+    // And so does every project action still running.
+    let _actions = actions::Teardown;
     // So does a GitHub sign-in the window left waiting: its wait ends at once and keeps nothing.
     let _github = seq_shell::github_app::here::closes();
     preview::serve(&app.api);
+    actions::serve(&app.api);
     loop {
         // In this order: a call's reply waits for the events it emitted, so a turn's events land before its answer.
         let out = tokio::select! {
