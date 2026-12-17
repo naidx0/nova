@@ -679,7 +679,8 @@ function find(node: any, match: (props: any) => boolean): any {
 }
 
 test("Connect offers three sign-ins, the headless command and a device challenge copied and opened in one click", async () => {
-  const html = renderToStaticMarkup(<pages.SignIn />);
+  // `auth` null: a server from before /health named its sign-ins, so all three are offered.
+  const html = renderToStaticMarkup(<pages.SignIn auth={null} />);
   for (const name of ["Sign in with GitHub", "Google", "Email"])
     assert.ok(html.includes(name));
   const challenge = {
@@ -795,7 +796,7 @@ test("a connect link is asked about only once the address in effect is known and
     assert.match(failed, notUsed);
   }
   // SEQUENCE_ID_URL wins over any saved address: never promised, and the sign-in it names is still there.
-  const env = render({ server: { url: "https://id.internal.test", from: "env" } });
+  const env = render({ server: { url: "https://id.internal.test", from: "env" }, auth: ["github"] });
   assert.doesNotMatch(env, /Use it|replaces/);
   assert.match(env, /SEQUENCE_ID_URL/);
   assert.match(env, notUsed);
