@@ -1755,23 +1755,34 @@ impl Store {
             .collect())
     }
 
-    /// The teammate's newest routine run has not ended: its record is open and its thread is running or waiting on a
-    /// question. A record left open by a crash does not count (its thread is no longer running).
+    /// Any of the teammate's routine runs has not ended, whatever was recorded after it: one claimed whose thread is not
+    /// made yet, or one whose thread is queued, running or waiting on a question. A record left open by a crash does not
+    /// count (its thread is no longer running; [`Store::fail_unstarted_routine_runs`] ends one that never got a thread).
+    /// A failed read counts as running, so nothing starts twice.
     pub fn routine_running(&self, teammate: &str) -> bool {
-        self.routine_runs(Some(teammate), 1)
-            .ok()
-            .and_then(|v| v.into_iter().next())
-            .is_some_and(|r| {
-                r.status == "running"
-                    && r.thread_id
-                        .and_then(|id| self.thread(id).ok().flatten())
-                        .is_some_and(|th| {
-                            matches!(
-                                ThreadStatus::parse(&th.status),
-                                Some(ThreadStatus::Running | ThreadStatus::Waiting)
-                            )
-                        })
-            })
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM routine_runs r LEFT JOIN threads t ON t.id=r.thread_id
+                   WHERE r.teammate=?1 AND r.ended_at IS NULL AND r.status='running'
+                     AND (r.thread_id IS NULL OR t.status IN (?2, ?3, ?4)))",
+                params![
+                    teammate,
+                    ThreadStatus::Queued.as_str(),
+                    ThreadStatus::Running.as_str(),
+                    ThreadStatus::Waiting.as_str()
+                ],
+                |r| r.get(0),
+            )
+            .unwrap_or(true)
+    }
+
+    /// End every open run that never got a thread: at startup none is being started, so each was cut short by a stop.
+    pub fn fail_unstarted_routine_runs(&self) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE routine_runs SET status='failed', note='The app stopped before this run started.', ended_at=?1
+             WHERE ended_at IS NULL AND status='running' AND thread_id IS NULL",
+            [now()],
+        )?)
     }
 
     /// Newest first; `teammate` None is every teammate's.
