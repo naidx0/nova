@@ -229,6 +229,20 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "computer_pause" => json!(api.computer_pause(get(p, "paused")?)?),
         "computer_state" => json!(api.computer_state()),
         "connector_sign_in_cancel" => json!(api.connector_sign_in_cancel(get(p, "id")?)),
+        // Connectors > GitHub: Nova's own GitHub sign-in (device flow), so GitHub connects with no token.
+        "github_signed_in" => json!(seq_shell::github_app::here::signed_in()),
+        "github_sign_in_start" => {
+            json!(seq_shell::github_app::here::open_start()?.map(|p| json!({
+                "user_code": p.user_code,
+                "verification_uri": p.verification_uri,
+                "expires_at_ms": p.expires_at_ms,
+            })))
+        }
+        "github_sign_in_wait" => {
+            seq_shell::github_app::here::open_wait()?;
+            Value::Null
+        }
+        "github_sign_in_cancel" => json!(seq_shell::github_app::here::open_cancel()),
         "connector_test" => json!(block_on(api.connector_test(get(p, "id")?))?),
         "connectors_import" => json!(block_on(api.connectors_import(
             get(p, "source")?,

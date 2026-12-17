@@ -11,8 +11,10 @@
 
 use seq_accounts::oauth::mcp::{Failed, Fetch};
 use seq_vault::{Store, VaultError};
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// The Nova GitHub App's client id (public: device flow, no client secret).
 pub const CLIENT_ID: &str = "Iv23liPb7yX6H2UXOM8P";
@@ -290,6 +292,63 @@ pub fn wait(
     }
 }
 
+/// [`Open::wait`] with no code open.
+pub const NOT_OPEN: &str = "No GitHub sign-in is open.";
+
+/// The sign-in Connectors > GitHub has open: its code and the flag its Cancel sets. One at a time.
+#[derive(Default)]
+pub struct Open(Mutex<Slot>);
+type Slot = Option<(Prompt, Arc<AtomicBool>)>;
+
+impl Open {
+    /// A code for the person to enter on GitHub, or `None` when a session is kept already (GitHub connects on it as it
+    /// is). A newer code ends the wait of the one it replaces.
+    pub fn start(
+        &self,
+        store: &dyn Store,
+        fetch: &dyn Fetch,
+        client_id: &str,
+        now: u64,
+    ) -> Result<Option<Prompt>, String> {
+        if signed_in(store) {
+            return Ok(None);
+        }
+        let p = start(fetch, client_id, now)?;
+        if let Some((_, old)) = self.slot().replace((p.clone(), Arc::default())) {
+            old.store(true, Ordering::SeqCst);
+        }
+        Ok(Some(p))
+    }
+
+    /// [`wait`] on the open code; it is closed when the wait ends, unless a newer code replaced it.
+    pub fn wait(
+        &self,
+        store: &dyn Store,
+        fetch: &dyn Fetch,
+        client_id: &str,
+        sleep: &dyn Fn(u64),
+        now: &dyn Fn() -> u64,
+    ) -> Result<(), String> {
+        let (prompt, cancel) = self.slot().clone().ok_or(NOT_OPEN)?;
+        let r = wait(fetch, store, client_id, &prompt, &cancel, sleep, now);
+        let mut slot = self.slot();
+        if slot.as_ref().is_some_and(|(_, c)| Arc::ptr_eq(c, &cancel)) {
+            *slot = None;
+        }
+        r
+    }
+
+    /// Cancel: the open code's wait ends and keeps nothing. False when none is open.
+    pub fn cancel(&self) -> bool {
+        let open = self.slot().take();
+        open.map(|(_, c)| c.store(true, Ordering::SeqCst)).is_some()
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Slot> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
 /// github.com through the system curl: what the app and `seq-node` sign in and renew with. A debug run (a test profile,
 /// `seq_vault::backend` other than the OS store) never reaches the real site: each call is refused with a clear error
 /// before curl runs, so in a test world only a fake GitHub a test passes in answers.
@@ -372,6 +431,29 @@ pub mod here {
     }
     pub fn sign_out() -> Result<(), String> {
         super::sign_out(&*seq_vault::default_store()).map_err(|e| e.to_string())
+    }
+
+    /// The app's one open connector sign-in ([`Open`]).
+    static OPEN: Open = Open(Mutex::new(None));
+    pub fn open_start() -> Result<Option<Prompt>, String> {
+        OPEN.start(
+            &*seq_vault::default_store(),
+            &Site::here(),
+            &client_id(),
+            now_ms(),
+        )
+    }
+    pub fn open_wait() -> Result<(), String> {
+        OPEN.wait(
+            &*seq_vault::default_store(),
+            &Site::here(),
+            &client_id(),
+            &|s| std::thread::sleep(std::time::Duration::from_secs(s)),
+            &now_ms,
+        )
+    }
+    pub fn open_cancel() -> bool {
+        OPEN.cancel()
     }
 }
 
@@ -809,6 +891,58 @@ mod tests {
             Some("fake_ana")
         );
         assert!(gh.sent().is_empty(), "never renewed");
+    }
+
+    /// Connectors > GitHub: signed in already, Connect needs no code and GitHub is not asked; signed out, one
+    /// code is open, and its wait keeps the session and closes it.
+    #[test]
+    fn the_connector_sign_in_opens_a_code_only_when_signed_out() {
+        let (open, store) = (Open::default(), MemStore::default());
+        let idle = |open: &Open| open.wait(&store, &Fake::new(&[]), "cid", &|_| {}, &|| 1);
+        assert_eq!(idle(&open).unwrap_err(), NOT_OPEN);
+        assert!(!open.cancel(), "nothing open to cancel");
+        let gh = Fake::new(&[CODE, TOKEN]);
+        let p = open.start(&store, &gh, "cid", 0).unwrap().expect("a code");
+        assert_eq!(p.user_code, "ABCD-1234");
+        open.wait(&store, &gh, "cid", &|_| {}, &|| 1).unwrap();
+        assert!(signed_in(&store), "kept");
+        assert_eq!(idle(&open).unwrap_err(), NOT_OPEN, "the wait closed it");
+        let none = Fake::new(&[]);
+        assert_eq!(open.start(&store, &none, "cid", 0).unwrap(), None);
+        assert!(none.sent().is_empty(), "signed in: GitHub was not asked");
+    }
+
+    /// Cancel closes the open code; a wait already polling ends at its next tick when Cancel or a newer code lands,
+    /// keeps nothing, and leaves the newer code open.
+    #[test]
+    fn cancel_and_a_newer_code_end_the_open_wait_with_nothing_kept() {
+        let (open, store) = (Open::default(), MemStore::default());
+        open.start(&store, &Fake::new(&[CODE]), "cid", 0).unwrap();
+        assert!(open.cancel());
+        let left = open.wait(&store, &Fake::new(&[]), "cid", &|_| {}, &|| 1);
+        assert_eq!(left.unwrap_err(), NOT_OPEN, "Cancel closed it");
+
+        let open = std::sync::Arc::new(Open::default());
+        open.start(&store, &Fake::new(&[CODE]), "cid", 0).unwrap();
+        let (asleep, sleeping) = std::sync::mpsc::channel();
+        let (wake, woken) = std::sync::mpsc::channel::<()>();
+        let o = open.clone();
+        let waiting = std::thread::spawn(move || {
+            let (store, gh) = (MemStore::default(), Fake::new(&[TOKEN]));
+            let tick = |_| {
+                asleep.send(()).unwrap();
+                woken.recv().unwrap();
+            };
+            let r = o.wait(&store, &gh, "cid", &tick, &|| 1);
+            (r, signed_in(&store), gh.sent().len())
+        });
+        sleeping.recv().unwrap();
+        open.start(&store, &Fake::new(&[CODE]), "cid", 0).unwrap();
+        wake.send(()).unwrap();
+        let (r, kept, asked) = waiting.join().unwrap();
+        assert_eq!(r.unwrap_err(), CANCELLED);
+        assert!(!kept && asked == 0, "the replaced code kept nothing");
+        assert!(open.cancel(), "the newer code is still open");
     }
 
     #[test]
