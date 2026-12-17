@@ -786,3 +786,44 @@ async fn a_friends_hand_off_stays_in_its_chats_folder_and_its_card_names_the_fol
     assert!(app._asks.try_recv().is_err(), "the owner's run was asked");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The `seq` server refuses a read only run's writes before they reach the socket, but a caller that reaches the
+/// socket without it (anything holding the run's secret) must not write either: the host checks the run itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_only_run_cannot_rename_settle_archive_or_stop_through_the_host() {
+    let dir = scratch("read-only-edits");
+    let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+    let live = app.live.clone();
+    let (lead, side) = {
+        let s = live.store.lock().unwrap();
+        let lead = s.create_thread("Plan the launch", "claude", None).unwrap();
+        let side = s
+            .create_thread_as("Check", "claude", Some(lead), "chat", None)
+            .unwrap();
+        (lead, side)
+    };
+    let plan = caller(&live, "plan-run", lead);
+    live.hub.set_run_plan("plan-run");
+    let h = AppHarness(live.clone());
+    let only_reads = |e: HarnessError| assert!(e.to_string().contains("only reads"), "{e}");
+    let rename = seq_mcp::ThreadEdit::Rename {
+        title: "Launch".into(),
+    };
+    only_reads(h.thread_edit(&plan, None, &rename).await.unwrap_err());
+    only_reads(
+        h.thread_edit(&plan, Some(side), &seq_mcp::ThreadEdit::Settle)
+            .await
+            .unwrap_err(),
+    );
+    only_reads(h.thread_archive(&plan, side, true).await.unwrap_err());
+    only_reads(h.thread_stop(&plan, side).await.unwrap_err());
+    let s = live.store.lock().unwrap();
+    assert_eq!(s.thread(lead).unwrap().unwrap().title, "Plan the launch");
+    assert!(!s.thread(side).unwrap().unwrap().archived);
+    drop(s);
+    assert!(!settled(&live, side));
+    // Control: the same calls from a run that may write go through.
+    let own = caller(&live, "own-run", lead);
+    assert!(h.thread_edit(&own, None, &rename).await.is_ok());
+    assert!(h.thread_archive(&own, side, true).await.is_ok());
+}
