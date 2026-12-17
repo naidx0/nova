@@ -1889,18 +1889,25 @@ and role at the top of its prompt.
   "routing": null,                 // when a lead should hand it work; not in the form; the lead's prompt uses it, else the role
   "routine": { "every_minutes": 60, "on": "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email" | null, "prompt": "Check CI", "enabled": true, "project": "C:/src/app",
                "at": { "time": "09:00", "weekdays": [1,2,3,4,5], "since": 1792854916987, "tz": "America/New_York" },
-               "name": "Morning triage", "access": "read" | "work", "missed": "run" | "skip" },
-                                   // `name` (at most 60 characters, trimmed; blank is none), `access`, `missed` and `at.tz` are
-                                   // optional and written only when set, so an older row reads and writes as it did.
+               "name": "Morning triage", "access": "read" | "work", "missed": "run" | "skip", "rev": 1792854916987 },
+                                   // `name` (at most 60 characters, trimmed; blank is none), `missed`, `rev` and `at.tz` are
+                                   // optional and written only when set, so an older row reads and writes as it did. A save
+                                   // always writes `access`.
                                    // `name`: what the Routines list calls it; absent, the list shows the prompt's first line cut
                                    // at a word near 48 characters (`teammates::routine_title`).
                                    // `access`: what a run may do with nobody watching. "read" runs it read only, as a Read only
                                    // Pilot's run is (a Pilot on another computer refuses it on save: the wire cannot carry a
-                                   // read-only seat). "work" and absent are the Pilot's own access. An unknown value reads as "read".
+                                   // read-only seat). "work" is the Pilot's own access. Absent, null and an unknown value read as
+                                   // "read" (`teammates::only_looks`, fail closed); schema 58 wrote "work" into every routine stored
+                                   // before the field, which ran with its Pilot's own access.
+                                   // `rev`: when what a run does last changed (its prompt, access or folder), stamped by the store
+                                   // on save; a value sent is ignored. An answer to a question an earlier run asked starts the
+                                   // routine again only while it is on and `rev` is no later than that run's start
+                                   // (`teammates::may_resume`); an approved relaunch carries the `rev` it was given for.
                                    // `missed`: what a slot owes when it passed 10 minutes or more before the run could start
                                    // (`teammates::MISSED_AFTER_MS`: this computer slept or the app was closed through it). "run"
                                    // and absent: one run when the app is back, however many slots passed, recorded with trigger
-                                   // "late". "skip": no run; one run record with status "missed" says so and counts as the slot's
+                                   // "late". "skip": no run; one run record with trigger "late" and status "missed" says so and counts as the slot's
                                    // run, so the next slot is owed as usual. An unknown value reads as "skip".
                                    // `at.tz`: the IANA zone the time is in; absent follows this computer's zone, as does a zone
                                    // this build does not know. A zone this computer does not know is refused on save ("Pick a
@@ -1937,8 +1944,10 @@ and role at the top of its prompt.
 // RoutineRun (store table `routine_runs`): { id, teammate, trigger: "every" | "late" | "manual" | "resume" | "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email",
 //   status: "running" | "done" | "failed" | "skipped" | "missed", thread_id, note, started_at, ended_at }
 // "every" is an interval or time-of-day run on time, "late" one for a slot missed while this computer slept or the app was
-// closed, "manual" Run now, "resume" an approved prior-session question's relaunch. A routine keeps its newest 50 ended runs
-// (`teammates::ROUTINE_RUNS_KEPT`): a new run drops the oldest ended ones, never one still open.
+// closed (with status "missed" when the routine skips such slots), "manual" Run now, "resume" an approved prior-session
+// question's relaunch. A routine keeps its newest 50 ended runs (`teammates::ROUTINE_RUNS_KEPT`): the store's
+// `routine_runs_kept` triggers drop the oldest ended ones whenever a run ends, whoever ends it, never one still open. A run
+// record with no thread is one being started; startup ends any left by a stop (`Store::fail_unstarted_routine_runs`).
 ```
 
 | App command | args | returns |
@@ -1955,8 +1964,8 @@ and role at the top of its prompt.
 | `routines_seen` | `{}` | `null`: the person looked at the app (the UI calls it on a press or key, at most once a minute) |
 | `routines_set_hold` | `{ hours }` | the `routines_state` (now with `hold_hours`): how long a routine's question waits for the person, 1 to 168 (default 4) |
 | `routine_approvals` | `{}` | `HeldAsk[]`, oldest first: `{ id, ask_id, run_id, thread_id, teammate, tool, label, input, asked_at, deadline, live, state }` |
-| `routine_approval_page` | `{ after_id?, limit? }` | `{ items, total, next_after_id }`; oldest-first keyset page, limit clamped to 1..50; item `{ id, thread_id, teammate, tool, label, asked_at, deadline, live, can_allow, allow_unavailable_reason }`. Contains no tool arguments or internal run identifiers. `can_allow` is true for live questions and prior-session rows whose current routine is local and available. Pass `next_after_id` as `after_id` for the next page. |
-| `routine_approval_answer` | `{ id, allow }` | `"allowed"` or `"denied"` when the decision and any local launch start succeed. A `live` one goes to the hub (`respond_approval` with its `ask_id` does the same); one an earlier run of the app asked ends its run on a no, and on a yes re-runs the teammate's current local routine, whose calls run as any of the person's own runs do. Expired approvals and approvals during startup recovery are refused. A launch error can follow a committed `allowed` decision; its message states whether a thread may already be running, so inspect the approval and thread status before trying again. |
+| `routine_approval_page` | `{ after_id?, limit? }` | `{ items, total, next_after_id }`; oldest-first keyset page, limit clamped to 1..50; item `{ id, thread_id, teammate, tool, label, asked_at, deadline, live, can_allow, allow_unavailable_reason }`. Contains no tool arguments or internal run identifiers. `can_allow` is false for a question that asks the person to pick or type an answer (`asks::vendor_fields`; reason `teammates::ANSWER_IN_THREAD`), which is answered with its card in its thread; otherwise true for live questions and prior-session rows whose current routine is local and available. Pass `next_after_id` as `after_id` for the next page. |
+| `routine_approval_answer` | `{ id, allow }` | `"allowed"` or `"denied"` when the decision and any local launch start succeed. A `live` one goes to the hub (`respond_approval` with its `ask_id` does the same); one an earlier run of the app asked ends its run on a no, and on a yes re-runs the teammate's current local routine, whose calls run as any of the person's own runs do. Refused: a yes to a question that asks for an answer (`teammates::ANSWER_IN_THREAD`), a yes to an earlier run's question once its routine is off ("That routine is off or gone, so nothing ran.") or changed since that run started ("That routine changed after it asked, so nothing ran."), expired approvals and approvals during startup recovery. A launch error can follow a committed `allowed` decision; its message states whether a thread may already be running, so inspect the approval and thread status before trying again. |
 
 - **A routine's question waits for the person**. A routine run is *held* (`ApprovalHub::set_run_held_with_mode`):
   its calls run as any of the person's own runs do (full auto; a delegated child inherits the seat), but a question it asks waits up to `hold_hours` for the person instead of failing the run,
@@ -1996,7 +2005,11 @@ and role at the top of its prompt.
   ("A routine cannot wake on {e}.") and a stored one a newer build wrote never fires;
   two event runs of one teammate are at least 5 minutes apart. A run is a side thread of the teammate's own chat (made on its
   first run, in the routine's folder; its id is `app_kv` `teammate.<id>.home`), held for the person as above, with a
-  run record that ends with the thread. A routine with `access: "read"` runs as a Read only Pilot's run does
+  run record that ends with the thread; a routine whose folder changed gets a new home chat in the new folder. Every start
+  (a schedule, an event, Run now, an approved relaunch, a send to another computer) reads the routine again and records
+  its run under one store lock (`routines::claim`): one that is off or gone, has any run still open (being started, or
+  its thread queued, running or waiting on a question), or changed since an approved relaunch was saved starts nothing,
+  and a send to another computer is recorded before it is sent. A routine that only looks runs as a Read only Pilot's run does
   (`routines::run_mate`), and fails closed with `routines::READ_ONLY_HERE` rather than leave this computer. A slot owed 10
   minutes or more after it passed runs with trigger `late`, or, with `missed: "skip"`, is recorded once with status
   `missed` and the note `routines::MISSED_NOTE`; the brake and a run still going win over both.
