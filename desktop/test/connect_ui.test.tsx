@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { register } from "node:module";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ConnectMachine } from "../src/api";
+import type { ConnectMachine, SignInMethod } from "../src/api";
 
 // The pages import stylesheets and images, which only the bundler reads: here each is an empty module.
 register(
@@ -539,7 +539,7 @@ test("signed out with no server and nothing found, SignIn shows ConnectFirst in 
 // /health names (`connect.auth`), says the one step when it names none, and offers every sign-in when it does not say.
 test("signed out on a saved server, SignIn offers only the sign-ins the server set up", () => {
   const link = { status: status(), offer() {}, hold() {}, ask() {}, refreshStatus: async () => {} };
-  const draw = (auth?: string[] | null) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
+  const draw = (auth?: SignInMethod[] | null) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
     <pages.SignIn server={onHost} auth={auth} />
   </fleet.ConnectContext.Provider>);
   const buttons = (html: string) => [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<svg.*?<\/svg>/g, ""));
