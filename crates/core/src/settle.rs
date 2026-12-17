@@ -283,42 +283,6 @@ fn has_nonblank_reference(reference: &str) -> bool {
     !reference.trim().is_empty()
 }
 
-pub fn claim_evidence_from_docs(docs: &[crate::proof::DocProof]) -> Vec<ClaimEvidence> {
-    let mut claims = Vec::new();
-    for doc in docs {
-        for claim in &doc.claims {
-            let verdict = match claim.verdict {
-                crate::proof::Verdict::Verified => ClaimVerdict::Verified,
-                crate::proof::Verdict::Contradicted => ClaimVerdict::Contradicted,
-                crate::proof::Verdict::Unsupported => ClaimVerdict::Unsupported,
-            };
-            let item = ClaimEvidence {
-                claim: claim.text.clone(),
-                verdict,
-                evidence_ids: claim.evidence.clone(),
-                detail: Some(claim.why.clone()),
-            };
-            if !claims.contains(&item) {
-                claims.push(item);
-            }
-        }
-    }
-    claims
-}
-
-pub fn document_evidence_from_docs(docs: &[crate::proof::DocProof]) -> Vec<DocumentEvidence> {
-    docs.iter()
-        .map(|doc| DocumentEvidence {
-            doc: doc.doc.clone(),
-            name: doc.name.clone(),
-            kind: doc.kind.to_string(),
-            versions: doc.versions,
-            bytes: doc.bytes,
-            verdict: doc.roll.verdict.to_string(),
-        })
-        .collect()
-}
-
 /// Project only rows associated with one run into a conservative settlement view. This does not
 /// invoke the heuristic proof judge: run text is informational, while artifacts identify the
 /// exact stored version that was associated with the run.

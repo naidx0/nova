@@ -503,48 +503,6 @@ pub fn group_gh_accounts(accounts: &[GhAccount]) -> Vec<HostAccounts> {
         .collect()
 }
 
-/// `gh auth status`'s accounts, read by its own status command (never its token).
-pub fn gh_accounts(
-    program: &Path,
-    env: &[(String, String)],
-) -> std::result::Result<Vec<GhAccount>, String> {
-    let argv = [
-        program.to_string_lossy().to_string(),
-        "auth".into(),
-        "status".into(),
-    ];
-    run_capture(&argv, env, Duration::from_secs(10))
-        .map(|(_, text)| parse_gh_accounts(&text))
-        .map_err(|e| e.to_string())
-}
-
-/// Makes `user` the active account on `host` (`gh auth switch`): only gh's own config changes.
-pub fn gh_switch(
-    program: &Path,
-    env: &[(String, String)],
-    host: &str,
-    user: &str,
-) -> std::result::Result<(), String> {
-    let argv = [
-        program.to_string_lossy().to_string(),
-        "auth".into(),
-        "switch".into(),
-        "--hostname".into(),
-        host.into(),
-        "--user".into(),
-        user.into(),
-    ];
-    match run_capture(&argv, env, Duration::from_secs(10)).map_err(|e| e.to_string())? {
-        (true, _) => Ok(()),
-        (false, text) => Err(text
-            .lines()
-            .find(|l| !l.trim().is_empty() && !l.to_lowercase().contains("token"))
-            .unwrap_or("gh auth switch failed")
-            .trim()
-            .to_string()),
-    }
-}
-
 /// Run `<program> auth status` for a tracked CLI that has one (`gh`). `None` for other tools.
 pub fn auth_status(tool: &str, program: &Path, env: &[(String, String)]) -> Option<CliAuthStatus> {
     if tool != "gh" {
@@ -2960,30 +2918,6 @@ pub mod agent {
 #[allow(dead_code)] // some crates only call it under a feature or a test
 pub(crate) fn json_to_string<T: serde::Serialize + ?Sized>(t: &T) -> serde_json::Result<String> {
     serde_json::to_string(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_to_vec<T: serde::Serialize + ?Sized>(t: &T) -> serde_json::Result<Vec<u8>> {
-    serde_json::to_vec(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_to_vec_pretty<T: serde::Serialize + ?Sized>(
-    t: &T,
-) -> serde_json::Result<Vec<u8>> {
-    serde_json::to_vec_pretty(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_to_string_pretty<T: serde::Serialize + ?Sized>(
-    t: &T,
-) -> serde_json::Result<String> {
-    serde_json::to_string_pretty(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_from_slice<T: serde::de::DeserializeOwned>(b: &[u8]) -> serde_json::Result<T> {
-    serde_json::from_value(serde_json::from_slice(b)?)
 }
 
 #[allow(dead_code)] // some crates only call it under a feature or a test

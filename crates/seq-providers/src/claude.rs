@@ -727,12 +727,6 @@ fn read_line(
     (partial, map_parsed(line, v, pending))
 }
 
-/// Is this stdout line a stream-json `rate_limit_event`?
-pub fn is_rate_limit_event(line: &str) -> bool {
-    line.contains("rate_limit_event")
-        && crate::json_from_str::<Value>(line.trim()).is_ok_and(|v| v["type"] == "rate_limit_event")
-}
-
 /// The MCP servers a `system/init` line says the session loaded (`mcp_servers`), name and status only
 /// (#568): the connectors the account's own CLI brings, without the servers Nova puts in the session's
 /// config (`ours`: `seq`, `sequence`, `seqc_*` and `spec.mcp_servers`). The real shape, captured in

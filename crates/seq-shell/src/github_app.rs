@@ -22,11 +22,6 @@ pub const CLIENT_ID: &str = "Iv23liPb7yX6H2UXOM8P";
 pub const CLIENT_ID_VAR: &str = "SEQUENCE_GITHUB_APP_CLIENT_ID";
 /// The one host the app signs in to.
 pub const HOST: &str = "github.com";
-/// Where the person sees and revokes the apps they authorized.
-pub const MANAGE_URL: &str = "https://github.com/settings/apps/authorizations";
-/// Where the person installs the app on an account or organization (T3 Code's install link; the app's public slug is
-/// `sequence-nova`).
-pub const INSTALL_URL: &str = "https://github.com/apps/sequence-nova/installations/new";
 /// The session's place in the credential store.
 const VAULT_ID: &str = "github-app";
 const VAULT_KEY: &str = "session";

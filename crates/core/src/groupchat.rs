@@ -502,32 +502,6 @@ impl Store {
         self.message_authors_in(thread_id, i64::MIN, i64::MAX)
     }
 
-    /// A thread's text messages before message `before`, newest first, as their words (an agent's stored event read
-    /// for its text): (id, role, text, created_at), the first `limit` that `keep` takes. A chat's search over the
-    /// rows it has not drawn yet: `keep` matches every word of the query, folded as the chat folds it.
-    pub fn thread_texts_where(
-        &self,
-        thread_id: i64,
-        before: i64,
-        limit: usize,
-        mut keep: impl FnMut(&str) -> bool,
-    ) -> rusqlite::Result<Vec<(i64, String, String, i64)>> {
-        let mut s = self.conn.prepare_cached(
-            "SELECT id,role,CASE WHEN role='agent' AND json_valid(body) THEN COALESCE(json_extract(body,'$.delta'),body) \
-             ELSE body END,created_at FROM messages WHERE thread_id=?1 AND id<?2 AND kind='text' ORDER BY id DESC",
-        )?;
-        let mut rows = s.query(params![thread_id, before])?;
-        let mut out = Vec::new();
-        while out.len() < limit {
-            let Some(r) = rows.next()? else { break };
-            let text: String = r.get(2)?;
-            if keep(&text) {
-                out.push((r.get(0)?, r.get(1)?, text, r.get(3)?));
-            }
-        }
-        Ok(out)
-    }
-
     /// [`Self::message_authors`] of the messages `from..=to` only: the page of the thread a chat draws.
     pub fn message_authors_in(
         &self,
@@ -796,17 +770,6 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()
-    }
-
-    /// Whether the person on this computer has written a `user`/`text` line in any thread, DMs included (853): an
-    /// unowned line or one authored `me`, the same test search's `from:me` uses. A Pilot's delegation or a
-    /// teammate's synced line carries another author and does not count.
-    pub fn person_spoke(&self) -> rusqlite::Result<bool> {
-        self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE role='user' AND kind='text' AND coalesce(author,'me')='me')",
-            [],
-            |r| r.get(0),
-        )
     }
 
     pub fn last_line_of(&self, thread_id: i64, who: &str) -> rusqlite::Result<Option<i64>> {

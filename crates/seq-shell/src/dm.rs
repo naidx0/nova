@@ -98,34 +98,6 @@ pub fn person_of(s: &Store, thread: i64) -> Option<String> {
     (bound == thread.to_string()).then_some(other.id)
 }
 
-/// Post to a workspace contact's two-person room. Linked friends use their peer chat instead.
-pub fn post_person(api: &Api, id: &str, name: &str, text: &str) -> R<()> {
-    if id.is_empty() || id == "me" || text.trim().is_empty() {
-        return Err("Choose a person and write a message".into());
-    }
-    let s = api.store.lock().map_err(e)?;
-    let key = person_key(id);
-    let thread = match s.kv(&key).map_err(e)? {
-        Some(value) => value.parse::<i64>().map_err(e)?,
-        None => {
-            let thread = s
-                .create_thread_as(name, "", None, "member", None)
-                .map_err(e)?;
-            s.add_thread_person(thread, "me", "You").map_err(e)?;
-            s.add_thread_person(thread, id, name).map_err(e)?;
-            s.set_kv(&key, &thread.to_string()).map_err(e)?;
-            thread
-        }
-    };
-    if person_of(&s, thread).as_deref() != Some(id) {
-        return Err("This conversation is no longer private".into());
-    }
-    // A private mention must never invite an agent as a channel turn would.
-    s.add_message_by(thread, "user", "text", text, Some("me"))
-        .map_err(e)?;
-    Ok(())
-}
-
 /// DMs are reached through a Pilot or person row, never as ordinary threads.
 pub fn without_dms(s: &Store, threads: Vec<Thread>) -> Vec<Thread> {
     threads

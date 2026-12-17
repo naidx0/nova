@@ -359,9 +359,6 @@ pub fn mask(buf: &mut [u8], width: u32, height: u32, r: Rect) {
     }
 }
 
-/// The area around the pointer that Ask mode sends beside the whole screen, in pixels.
-pub const ASK_CROP: (u32, u32) = (960, 600);
-
 /// A `cw` by `ch` cut of an RGBA picture, centred on `(cx, cy)` and moved inside the picture at its edges; answers the
 /// cut and where its top left is in the picture. `cw` and `ch` must not exceed the picture.
 pub fn crop(
@@ -408,24 +405,6 @@ pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     let w = u32::from_be_bytes(png[16..20].try_into().ok()?);
     let h = u32::from_be_bytes(png[20..24].try_into().ok()?);
     (w > 0 && h > 0).then_some((w, h))
-}
-
-/// Ask mode's two pictures and the pointer in the whole one.
-pub struct AskShots {
-    pub full: Shot,
-    pub near: Shot,
-    pub cursor: (i32, i32),
-    pub near_cursor: (i32, i32),
-}
-
-// ---------- the native side ----------
-
-/// A finished picture, waiting for the composer to take it.
-pub struct Shot {
-    pub id: u64,
-    pub png: Vec<u8>,
-    pub width: u32,
-    pub height: u32,
 }
 
 #[cfg(test)]

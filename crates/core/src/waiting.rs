@@ -3,7 +3,7 @@
 //! sidebar and the away-from-the-window toast all read this one query, so none of them can disagree.
 use crate::chatapi::ApiError;
 use crate::factory::{NeedAction, NeedKind, PERSON, STUCK_AFTER_MS};
-use crate::store::{now, Store};
+use crate::store::Store;
 use crate::tickets::{Status, Step};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -78,11 +78,6 @@ impl Store {
             ..Waiting::default()
         }
         .with_tickets(0))
-    }
-
-    /// [`Store::waiting`] at the clock.
-    pub fn waiting_now(&self) -> Result<Waiting, String> {
-        self.waiting(now())
     }
 }
 

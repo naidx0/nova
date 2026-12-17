@@ -1034,23 +1034,6 @@ impl Store {
         Ok((task, run))
     }
 
-    pub fn pilot_task_card(&self, message: i64) -> Result<Option<crate::store::Thread>> {
-        let sql = format!("SELECT id,status FROM ({PILOT_TASKS}) WHERE card=?1");
-        let link = self
-            .conn
-            .prepare_cached(&sql)?
-            .query_row([message], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
-        let Some((id, status)) = link else {
-            return Ok(None);
-        };
-        let mut task = self.thread(id)?;
-        if let Some(t) = task.as_mut() {
-            t.status = status;
-        }
-        Ok(task)
-    }
-
     /// Consume the local return and write its message together. After a crash only the
     /// settlement of this exact run is evidence of completion, never the thread's last text.
     pub fn finish_pilot_task(&self, task: i64) -> Result<Option<i64>> {
