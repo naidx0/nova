@@ -64,7 +64,7 @@ mixes two: a flat card never takes a shadow, a glass sheet never takes an opaque
 | Flat card | one thing a turn made or asks for, in the flow | 4 px, `--r-xs` | opaque `--s1`, `--s2` on hover | none | none |
 | List group | a list of rows to read and change: Settings, the Control Plane | 12 px, `--r-card` | `--card18` | 1 px `--line`, hairlines between rows | none |
 | Washed action | a standalone action: install, send, confirm | 2 px | `--t1` at 9% over a 20 px blur | none | none |
-| Glass sheet | one decision floating over everything | 4 px, `--r-xs` | `--pop` at 52% over a 40 px blur | 1 px, `--t1` at 7% | `--pop-shadow` |
+| Glass sheet | one decision, or one notice, floating over everything | 4 px, `--r-xs` | `--pop` at 52% over a 40 px blur | 1 px, `--t1` at 7% | `--pop-shadow` |
 | Floating panel | menus, tooltips, dialogs, the Settings sheet, the Overview drawer | 12 px `--r-card`, Settings 18 px | opaque `--pop` or `--bg` | 1 px `--line2` | `--pop-shadow` or `--shadow` |
 | Pill | the composer, the effort track, toggles, round sends | half its height | `--bg` (composer), `--s2` (track) | 1 px inset hairline | none |
 
@@ -117,8 +117,8 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 - The veil behind a glass sheet is light, `--bg2` at 24%, so the page reads through the glass.
 - No nested boxes. Rows sit loose on the glass, 16 px apart in groups; the actions are washed actions, whose wash
   reads on glass.
-- Glass holds one decision at a time (an update, a confirmation). A page of settings, a list or a form is a floating
-  panel or a list group, not glass.
+- Glass holds one decision at a time (an update, a confirmation), or one notice at a notice's size (Notices, below).
+  A page of settings, a list or a form is a floating panel or a list group, not glass.
 
 ### Pill composers
 
@@ -449,6 +449,34 @@ Never recolour it with an accent, stretch it or add effects.
 | The header, room for caption buttons | `header` | `height: 48px`, `padding: 0 152px 0 12px` |
 | macOS: no caption buttons | `:root[data-platform="macos"] header` | `padding-right: 12px` |
 
+### Notices
+
+- A notice is the update sheet's glass at a notice's size (`.toast`): the same thin fill, blur, hairline edge, 4 px
+  corners and Geist 500 at -0.02em, 360 px wide, in the chat's bottom-right corner 20 px above the composer, rising as
+  the composer grows.
+- It reads as the sheet's head: an icon for its kind (green done, red error, `--warn` for a limit, violet when a person
+  is needed), then, with a note, its title as the mono eyebrow over the note in `--t1`; the kit's ghost close button
+  at the top right, and an action as a washed row action in its foot.
+- At most three stack, the newest in front; one under the pointer holds the stack. A notice stays two seconds and a
+  quarter-second a word, at most fifteen; an error stays twice as long, at least eight seconds, and is read whole.
+- It rises 8 px and fades in at `--t-sheet`, eased out, and leaves at `--t-menu`.
+- An error the window raises is an error notice under the eyebrow Error. An inline error (`role="alert"`) stays where
+  it is written, in `--del-text`; nothing floats it.
+- While the window is away (unfocused, hidden or minimised) the same news is also an OS notification, in plain words:
+  no Markdown, no line breaks, no sender its title already names. One per thread, withdrawn when the window comes back;
+  a click brings the window forward on that thread.
+
+| Part | Selector | `theme.css` sets |
+|---|---|---|
+| A notice | `.toast` | `padding: 14px 10px 14px 14px`, `border-radius: var(--r-xs)`, `border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent)`, `background: color-mix(in srgb, var(--pop) 52%, transparent)`, `backdrop-filter: blur(40px) saturate(1.8)`, `box-shadow: var(--pop-shadow)`, `font-weight: 500`, `letter-spacing: -0.02em` |
+| Its eyebrow, over a note | `.toastBody:has(.toastNote) .toastTitle` | `font: 450 var(--f11)/1.5 var(--mono)`, `letter-spacing: 0.06em`, `text-transform: uppercase`, `color: var(--t3)` |
+| Its note, the headline | `.toastNote` | `color: var(--t1)`, `-webkit-line-clamp: 4` |
+| A person needed | `.toast.needsYou .toastIcon` | `color: var(--plan)` |
+| Coming in | `[data-sonner-toast].toast` | `transition: transform var(--t-sheet) var(--easeout), opacity var(--t-sheet) var(--easeout)` |
+| Going | `[data-sonner-toast].toast[data-removed="true"]` | `transition-duration: var(--t-menu)` |
+| Above the composer | `.pane.center [data-sonner-toaster]` | `bottom: calc(anchor(--composer top, 104px) + 20px)` |
+| An inline error | `[role="alert"]` | `color: var(--del-text)` |
+
 ### Anti-patterns
 
 | Don't | Do |
@@ -462,6 +490,7 @@ Never recolour it with an accent, stretch it or add effects.
 | Animating width, height, top or left; a transition during a drag | `transform` and `opacity`; transitions off while dragging |
 | A JavaScript timer driving a shimmer or a spinner | A CSS animation, or a reel stepped by transform |
 | A middle dot between two words | A gap, or `/` in a path |
+| An error floated out of its place as a bare pill | The toaster's error notice, or the error in place |
 | Ease-in, or a tween over 300 ms for something done often | `--easeout` at the token for how often it happens |
 
 ## Copy

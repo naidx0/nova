@@ -506,7 +506,8 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem("sidebarWidth")), "440");
   await dragEdge(-130);
   assert.equal(await sideWidth(), 304, "310px settles on 304");
-  // Settle slides the row out and says so in the one toaster, dressed as the kit's popover; Undo puts it back.
+  // Settle slides the row out and says so in the one toaster, dressed as the update sheet's glass above the composer;
+  // Undo puts it back.
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     const mine = page.locator(".threadRow[data-current=true]");
@@ -518,13 +519,29 @@ try {
     await toast.hover();
     // The Settled shelf starts shut, so the row leaves the list.
     await mine.waitFor({ state: "detached" });
-    assert.ok(await toast.evaluate((el) => {
+    const look = await toast.evaluate((el) => {
       const probe = document.body.appendChild(document.createElement("i"));
-      probe.style.background = "var(--pop)";
-      const pop = getComputedStyle(probe).backgroundColor;
+      probe.style.background = "color-mix(in srgb, var(--pop) 52%, transparent)";
+      const glass = getComputedStyle(probe).backgroundColor;
       probe.remove();
-      return getComputedStyle(el).backgroundColor === pop;
-    }), "the toast wears --pop");
+      const card = getComputedStyle(el);
+      const title = el.querySelector(".toastTitle");
+      const composer = document.querySelector(".composerArea")?.getBoundingClientRect();
+      return {
+        glass: card.backgroundColor === glass && card.backdropFilter.includes("blur(40px)"),
+        eyebrow: !!title && getComputedStyle(title).textTransform === "uppercase",
+        icon: !!el.querySelector(".toastIcon svg"),
+        // The close button is the kit's ghost action: no fill at rest, in either theme.
+        close: getComputedStyle(el.querySelector(".toastClose")).backgroundColor,
+        above: composer ? composer.top - el.getBoundingClientRect().bottom : null,
+      };
+    });
+    assert.ok(look.glass, "the toast wears the update sheet's glass");
+    assert.ok(look.eyebrow, "its title is the sheet's eyebrow over the thread's title");
+    assert.ok(look.icon, "its icon says what kind of notice it is");
+    assert.equal(look.close, "rgba(0, 0, 0, 0)", "its close button has no fill at rest in " + theme);
+    assert.ok(look.above !== null && look.above >= 12, "it stands clear above the composer: " + look.above);
+    assert.ok(await toast.getByRole("button", { name: "Dismiss", exact: true }).isVisible(), "it has a close button");
     await page.waitForTimeout(450);
     await page.screenshot({ path: join(evidence, "shots", "toast-" + theme + ".png") });
     await toast.getByRole("button", { name: "Undo", exact: true }).click();

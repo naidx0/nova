@@ -1230,6 +1230,8 @@ header .tb[aria-pressed="true"] {
 }
 .composerArea {
   position: relative;
+  /* Notices rise above it (.pane.center [data-sonner-toaster]). */
+  anchor-name: --composer;
   /* How far the composer's buttons sit in from its edge; the strip under it keeps the same inset. */
   --cz-in: 7px;
 }
@@ -2850,8 +2852,7 @@ button.artifactCard:not(:disabled):hover,
   margin: 0;
 }
 .dialog,
-.sheet,
-[role="alert"] {
+.sheet {
   background: var(--bg);
   border: 1px solid var(--line2);
   box-shadow: var(--shadow);
@@ -5496,17 +5497,9 @@ button.filehead .stats,
 .paint3 {
   background: color-mix(in srgb, var(--u1) 45%, transparent) !important;
 }
+/* An inline error stays where it is written, in red; the window's own errors are the toaster's error notice. */
 [role="alert"] {
-  position: fixed;
-  bottom: 20px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 80;
   color: var(--del-text);
-  padding: 10px 16px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .enter {
   animation: enter var(--t-menu) var(--easeout);
@@ -5563,34 +5556,58 @@ button.filehead .stats,
   }
 }
 
-/* Toasts: sonner keeps the stack, the timers and the swipe; the card is the kit's popover. */
-[data-sonner-toaster] {
-  --width: 360px;
-  font-family: inherit;
-}
+/* Notices (message.tsx toaster): sonner keeps the stack, the timers, the hold under the pointer and the swipe. The card
+   is the update sheet's glass at a notice's size: the same thin fill over a 40 px blur, hairline edge, 4 px corners and
+   Geist 500 at -0.02em. With a note it reads as the sheet's head, the title its mono eyebrow over the note; the kit's
+   ghost close button sits where the sheet's does, and an action is a washed action in the foot. */
 .toast {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px 10px;
   width: var(--width);
-  padding: 12px 12px 12px 14px;
-  border-radius: var(--r-card);
-  background: var(--pop);
-  border: 1px solid var(--line2);
+  padding: 14px 10px 14px 14px;
+  border-radius: var(--r-xs);
+  border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent);
+  background: color-mix(in srgb, var(--pop) 52%, transparent);
+  backdrop-filter: blur(40px) saturate(1.8);
   box-shadow: var(--pop-shadow);
-  font-size: var(--f13);
   color: var(--t1);
+  font-family: var(--sans);
+  font-size: var(--f13);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+/* It rises 8 px into place and fades, eased out; it leaves the same way, quicker. Sonner's own slide is a whole card
+   over 400 ms. */
+[data-sonner-toast].toast {
+  transition: transform var(--t-sheet) var(--easeout), opacity var(--t-sheet) var(--easeout);
+}
+[data-sonner-toast].toast[data-y-position="bottom"]:not([data-mounted="true"]),
+[data-sonner-toast].toast[data-removed="true"][data-front="true"][data-swipe-out="false"] {
+  --y: translateY(8px);
+}
+[data-sonner-toast].toast[data-removed="true"] {
+  transition-duration: var(--t-menu);
+}
+[data-sonner-toast].toast > * {
+  transition: opacity var(--t-menu) var(--easeout);
+}
+/* Behind the front notice a folded stack shows only its edges. */
+[data-sonner-toast].toast[data-expanded="false"][data-front="false"] > * {
+  opacity: 0;
 }
 .toastIcon {
   display: flex;
-  flex: none;
+  grid-column: 1;
+  grid-row: 1;
   align-items: center;
   height: 19px;
   color: var(--t2);
 }
 .toastIcon svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 .toast[data-type="success"] .toastIcon {
   color: var(--ok);
@@ -5601,36 +5618,61 @@ button.filehead .stats,
 .toast[data-type="error"] .toastIcon {
   color: var(--bad);
 }
+.toast.needsYou .toastIcon {
+  color: var(--plan);
+}
 .toastBody {
   display: grid;
-  flex: 1;
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
   gap: 2px;
 }
 .toastTitle {
-  font-weight: 500;
   line-height: 19px;
-}
-.toastNote {
-  color: var(--t2);
-  font-size: var(--f12);
-  line-height: 17px;
   overflow-wrap: anywhere;
 }
-.toastAction {
-  flex: none;
-  align-self: center;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: var(--r-row);
-  font-size: var(--f12);
-  font-weight: 500;
-  color: var(--t1);
-  background: var(--hov);
-  transition: background-color var(--t-hover) var(--easeout);
+.toastBody:has(.toastNote) .toastTitle {
+  font: 450 var(--f11)/1.5 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--t3);
 }
-.toastAction:hover {
-  background: var(--sel);
+.toastNote {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  color: var(--t1);
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+/* An error is read whole. */
+.toast[data-type="error"] .toastNote {
+  -webkit-line-clamp: none;
+}
+.toastClose {
+  grid-column: 3;
+  grid-row: 1;
+  margin: -7px 0 -6px;
+}
+/* Sonner's stylesheet lands after this one and dresses an unstyled toast in dark too: its description a fixed grey,
+   its close button black. Here the note stays the headline and the close button the kit's ghost action. */
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast] .toastNote {
+  color: var(--t1);
+}
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast] button.toastClose {
+  background: transparent;
+  color: var(--t3);
+}
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast] button.toastClose:hover {
+  background: var(--line2);
+  color: var(--t1);
+}
+.toastAction {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  justify-self: start;
 }
 
 .connectToast {
@@ -5723,6 +5765,7 @@ button.filehead .stats,
    over Tools (whose page is a native view drawn above the window). */
 .pane.center [data-sonner-toaster] {
   position: absolute;
+  bottom: calc(anchor(--composer top, 104px) + 20px);
 }
 
 /* Beside the chat, Overview is part of the workspace: no seam to the chat, and its sections ruled apart. */

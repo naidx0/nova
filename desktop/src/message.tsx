@@ -3,10 +3,8 @@ import { createPortal } from "react-dom";
 import type { Data, TurnArtifact } from "./api";
 import { inlineWidget, reasons, type InlineV1 } from "./inline_ui";
 import {
-  AlertCircle,
   Artifact,
   Brain,
-  CheckCircle,
   Clock,
   Dots,
   Wave,
@@ -47,10 +45,10 @@ export function title(input: string) {
 }
 // The window's one toaster (sonner): Settle and Archive with Undo, copies, limit hits and a Pilot that finished. It
 // loads after the first paint; a notice raised before it is up waits for it, so none is lost.
-let sonner: Pick<typeof import("sonner"), "Toaster" | "toast"> | undefined;
+let sonner: typeof import("./toaster") | undefined;
 let up = () => {};
 const mounted = new Promise<void>((resolve) => (up = resolve));
-export const loadToasts = () => import("sonner").then(({ Toaster, toast }) => (sonner = { Toaster, toast }));
+export const loadToasts = () => import("./toaster").then((m) => (sonner = m));
 export type Toast = typeof import("sonner").toast;
 export function notify(show: (toast: Toast) => void) {
   void Promise.all([loadToasts(), mounted]).then(() => show(sonner!.toast));
@@ -58,7 +56,8 @@ export function notify(show: (toast: Toast) => void) {
 // How long a notice stays: two seconds and a quarter-second a word, at most fifteen.
 export const toastTime = (...text: (string | undefined)[]) =>
   Math.min(15000, 2000 + 240 * text.join(" ").trim().split(/\s+/).filter(Boolean).length);
-// At most three notices stack, the newest in front; one under the pointer holds the whole stack.
+// An error stays twice as long, and at least eight seconds.
+export const errorTime = (...text: (string | undefined)[]) => Math.max(8000, 2 * toastTime(...text));
 export function Toasts({ theme }: { theme: "light" | "dark" }) {
   const [ready, set] = useState(!!sonner);
   useEffect(() => {
@@ -66,17 +65,7 @@ export function Toasts({ theme }: { theme: "light" | "dark" }) {
     else up();
   }, [ready]);
   if (!sonner) return null;
-  return (
-    <sonner.Toaster theme={theme} position="bottom-right" visibleToasts={3} gap={14} offset={{ right: 20, bottom: 124 }}
-      icons={{ success: <CheckCircle />, info: <AlertCircle />, warning: <AlertCircle />, error: <AlertCircle />, loading: <Ring /> }}
-      toastOptions={{
-        unstyled: true,
-        classNames: {
-          toast: "toast", content: "toastBody", title: "toastTitle", description: "toastNote",
-          actionButton: "toastAction", cancelButton: "toastAction", icon: "toastIcon",
-        },
-      }} />
-  );
+  return <sonner.Toaster theme={theme} gap={14} {...sonner.toaster} />;
 }
 // A web link in a reply opens in the app's Browser tool: the window itself never navigates.
 export const Follow = createContext<(url: string) => void>(() => {});

@@ -57,7 +57,8 @@ import {
 import { Figure, contextPercent, PlanBreakdown } from "./quota";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
-import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, type Span } from "./message";
+import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, errorTime, type Span } from "./message";
+import { osNotice } from "./notice";
 const DiffEditor = lazy(() => import("./editor"));
 const TeachPanel = lazy(async () => (await Promise.all([import("./teach_panel"), import("./teach.css")]))[0]);
 // The artifact pane's actions load with the first artifact, not at launch (the inline visuals' chunk shares them).
@@ -917,7 +918,9 @@ export function Workbench({
               copy={panel.source ?? panel.markdown ?? panel.html ?? ""}
               source={panel.file ? () => open({ tool: "Changes", name: panel.file }) : undefined}
               external={panel.html == null ? undefined : () => void window.nova.openHtml(panel.html!).catch((e) =>
-                notify((toast) => toast("Could not open the page", { description: reason(e) })))} />
+                notify((toast) => toast.error("Could not open the page", {
+                  description: reason(e), duration: errorTime("Could not open the page", reason(e)),
+                })))} />
           </Suspense>
         )}
         <button title={artifact ? "Close preview" : sideThread ? "Close side thread" : "Close tools"}
@@ -1192,7 +1195,7 @@ export function Overview({
     </aside>
   );
 }
-export type News = { title: string; note: string; page: string; thread: string };
+export type News = { title: string; note: string; page: string; thread: string; kind: "ask" | "done" | "failed" | "message" };
 // What moved between two reads of home out of the person's sight (`open`: the thread in front of them), one toast
 // each: a coding thread that stopped to ask, finished or failed, and a channel or Pilot with a message not yet seen.
 export function news(was: Home, now: Home, open?: string | false, who: Record<string, string> = {}) {
@@ -1203,7 +1206,7 @@ export function news(was: Home, now: Home, open?: string | false, who: Record<st
     if (b && t.id !== open && (ask || end) && (b.status !== t.status || (end && t.last_at_ms! > b.last_at_ms!)))
       out.push({
         title: ask ? "Needs you" : (who[t.id] || "Agent") + (t.status === "Done" ? " finished" : " failed"),
-        note: t.title, page: "Thread", thread: t.id,
+        note: t.title, page: "Thread", thread: t.id, kind: ask ? "ask" : t.status === "Done" ? "done" : "failed",
       });
   }
   const rooms = (h: Home) => [
@@ -1214,18 +1217,33 @@ export function news(was: Home, now: Home, open?: string | false, who: Record<st
   const before = new Map(rooms(was).map(([, , id, l]) => [id, l?.timestamp || 0]));
   for (const [title, page, id, l] of rooms(now))
     if (l?.unread && String(l.thread_id) !== open && l.timestamp > (before.get(id) ?? 0))
-      out.push({ title, note: said(l), page, thread: String(l.thread_id) });
+      out.push({ title, note: said(l), page, thread: String(l.thread_id), kind: "message" });
   return out;
 }
-// Each move `news` finds as one toast, with Open going straight to it.
+// How each kind of news looks in the toaster: a person needed wears the Needs you glyph in violet, as everywhere; a
+// message its bubble; the rest their kind's own glyph.
+const newsLook = {
+  ask: ["info", AlertCircle, "needsYou"],
+  done: ["success", undefined, undefined],
+  failed: ["error", undefined, undefined],
+  message: ["info", MessageSquare, undefined],
+} as const;
+// Each move `news` finds as one toast, with Open going straight to it, and as an OS notification the main process
+// raises only while the window is away. Both read the same plain line.
 export function tell(was: Home, now: Home, open: string | false | undefined, who: Record<string, string>,
   go: (page: string, thread: string) => void) {
-  for (const n of news(was, now, open, who))
-    notify((toast) => toast(n.title, {
-      description: n.note,
-      duration: toastTime(n.title, n.note),
+  for (const n of news(was, now, open, who)) {
+    const said = osNotice(n);
+    const [type, Icon, className] = newsLook[n.kind];
+    notify((toast) => toast[type](said.title, {
+      description: said.body,
+      duration: (type === "error" ? errorTime : toastTime)(said.title, said.body),
+      icon: Icon && <Icon />,
+      className,
       action: { label: "Open", onClick: () => go(n.page, n.thread) },
     }));
+    window.nova.notify?.(said).catch(() => {});
+  }
 }
 // Secondary dialogs and the command palette are never drawn at launch, so they ride the after-first-paint bench chunk.
 export function Popups({

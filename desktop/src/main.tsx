@@ -134,6 +134,7 @@ import {
   OfflineBanner,
   notify,
   toastTime,
+  errorTime,
   Toasts,
   loadToasts,
   endsStream,
@@ -1596,9 +1597,9 @@ function App() {
         const key = [a.provider, a.account_id, w.label, w.resets_at].join("/");
         if (!(w.used_pct >= 100) || announced.current.has(key)) continue;
         announced.current.add(key);
-        const said = (providers.find((p) => p.id === a.provider)?.name || a.provider) + " " +
-          String(w.label).toLowerCase() + " limit reached";
-        const note = w.resets_at ? "Resets " + resets(w.resets_at) : undefined;
+        const said = "Limit reached";
+        const note = (providers.find((p) => p.id === a.provider)?.name || a.provider) + " " +
+          String(w.label).toLowerCase() + " limit" + (w.resets_at ? ", resets " + resets(w.resets_at) : "");
         notify((toast) => toast.warning(said, {
           description: note,
           duration: toastTime(said, note),
@@ -1753,10 +1754,13 @@ function App() {
       if (topic === "room-link") return void takeLink();
       if (topic === "connect-link") return void takeConnect();
       if (topic === "peers://join_request" && !reviewingRoom.current && payload?.target?.into === "chat") {
-        notify((toast) => toast("Someone wants to join " + payload.target.title, {
+        notify((toast) => toast.info("Someone wants to join " + payload.target.title, {
           action: { label: "Review", onClick: () => form("Join room") },
         }));
       }
+      // A click on an OS notification (notices.cjs): the window came forward, now open what it is about.
+      if (topic === "notice" && typeof payload?.thread === "string")
+        return now.current.go(payload.page === "Pilots" ? "Pilots" : "Thread", payload.thread);
       if (topic.startsWith("terminal://")) return;
       // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
       if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
@@ -2045,7 +2049,7 @@ function App() {
       else refresh();
       if (action !== "Settle" && action !== "Archive") return;
       const said = action === "Settle" ? "Settled" : "Archived";
-      notify((toast) => toast(said, {
+      notify((toast) => toast.success(said, {
         description: t.title,
         duration: toastTime(said, t.title),
         action: {
@@ -2365,6 +2369,18 @@ function App() {
     detail.error ||
     usage.error ||
     fleet.error;
+  // An error is the toaster's error notice, under the eyebrow Error: held twice a notice's time and under the pointer,
+  // and gone once dismissed or when the person moves on (go clears it). A read that keeps failing says so once.
+  useEffect(() => {
+    if (!fail) return notify((toast) => toast.dismiss("fail"));
+    notify((toast) => toast.error("Error", {
+      id: "fail",
+      description: fail,
+      duration: errorTime(fail),
+      onDismiss: () => report((cur) => (cur === fail ? "" : cur)),
+      onAutoClose: () => report((cur) => (cur === fail ? "" : cur)),
+    }));
+  }, [fail]);
   return (
     <ConnectContext.Provider value={link}>
     <Follow.Provider value={followLink}>
@@ -3341,14 +3357,6 @@ function App() {
             }}
           />
         </Suspense>
-      )}
-      {fail && (
-        <div role="alert">
-          {fail}
-          <button onClick={() => report("")}>
-            <X />
-          </button>
-        </div>
       )}
     </div>
     </Host.Provider>

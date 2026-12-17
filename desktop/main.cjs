@@ -7,6 +7,7 @@ const {
   dialog,
   Menu,
   nativeTheme,
+  Notification,
   session,
   shell,
 } = require("electron");
@@ -25,6 +26,7 @@ const { googleLogin } = require("./google.cjs");
 const { fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl } = require("./preview.cjs");
 const { teachCapture } = require("./teach_capture.cjs");
 const updater = require("./updater.cjs");
+const { notifier } = require("./notices.cjs");
 let google;
 // A development host runs on a throwaway profile, never the person's data: the one SEQUENCE_DEBUG_PROFILE names, else a
 // fresh one. The debug engine refuses to start without one.
@@ -479,13 +481,15 @@ function handle(name, fn) {
   });
 }
 const roomLinks = require("./room_links.cjs");
-const wake = (topic) => () => {
+const wake = (topic, payload) => () => {
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
-  win.webContents.send("event", { topic });
+  win.webContents.send("event", { topic, payload });
 };
+// A click on an OS notification brings the window forward on the thread, Pilot or channel it is about.
+const notices = notifier({ Notification, window: () => win, open: (page, thread) => wake("notice", { page, thread })() });
 const links = roomLinks.inbox(process.argv, wake("room-link"));
 const connectLinks = roomLinks.connectInbox(process.argv, wake("connect-link"));
 const openLink = (url) => {
@@ -551,14 +555,18 @@ else app
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.webContents.on("render-process-gone", () => app.quit());
     win.on("close", () => {
+      notices.clear();
       dispose();
       stop();
     });
+    // Back in front, the window's own toaster has the news: what is still in the notification centre goes.
+    win.on("focus", notices.clear);
     handle("rpc", request);
     handle("roomLink", links.take);
     handle("connectLink", connectLinks.take);
     handle("connectCheck", (host) => roomLinks.checkConnect(host, fetch));
     handle("saveImage", saveImage);
+    handle("notify", notices.show);
     handle("clipboardImage", () => {
       const image = clipboard.readImage();
       if (image.isEmpty()) return null;

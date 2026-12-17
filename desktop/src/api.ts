@@ -180,6 +180,8 @@ declare global {
       preview: (spec: Data | null) => Promise<void>;
       teachControl: (view: string, id: string, mode: "start" | "stop" | "cancel") => Promise<void>;
       previewConsole?: (op?: "clear") => Promise<{ level: string; text: string; source?: string; at: number }[]>;
+      // An OS notification, which the main process raises only while the window is away (notices.cjs).
+      notify?: (notice: { title: string; body: string; page: string; thread: string }) => Promise<boolean>;
     };
   }
 }
