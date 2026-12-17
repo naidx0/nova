@@ -11465,6 +11465,38 @@ mod tests {
         );
     }
 
+    /// A Decline heard on the retry carries the request the Link's pending reply gave, so the page waiting on it knows
+    /// it as its own: a long name is cut in the preview and whole in the event, so the name cannot tell.
+    #[test]
+    fn a_refusal_carries_the_request_the_link_waits_on() {
+        let net = MemNetwork::new();
+        let mut t = Trio::new(&net);
+        t.m[0].set_device_name(&"家のパソコン🖥️".repeat(6));
+        let into = json!({ "into": "device" });
+        let made = (t.m[0].create_invite("invitation", Some(into), false, None, t.now)).unwrap();
+        let (now, link) = (t.now, made["link"].as_str().unwrap().to_string());
+        let (home, rest) = t.m.split_at_mut(1);
+        let r = (rest[0].redeem_blocking(&link, true, now, || home[0].pump(now).unwrap())).unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let request = r["request"].clone();
+        assert!(request.is_string(), "{r}");
+        t.run(3);
+        for j in t.m[0].pending_joins() {
+            t.m[0]
+                .approve_join(j["request"].as_str().unwrap(), false, t.now)
+                .unwrap();
+        }
+        t.now += REDEEM_RETRY_MS;
+        let heard = |t: &Trio| -> Option<Value> {
+            let mut all = t.events[1].iter().filter(|(n, _)| n == "peers://redeemed");
+            all.next().map(|(_, v)| v.clone())
+        };
+        t.until("the no", |t| heard(t).is_some());
+        let v = heard(&t).unwrap();
+        assert_eq!(v["reply"], "refused", "{v}");
+        assert_eq!(v["request"], request, "{v}");
+    }
+
     /// 757 re-review: a code from a computer that is not this person's (pasted into Join with a code) holds the yes no
     /// longer than another, and its maker's name (any plain line up to 80 characters) is named once, cut as a card cuts
     /// a name another machine sent.
