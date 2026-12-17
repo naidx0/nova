@@ -58,7 +58,27 @@ where
     E: Fn(Value) -> Eut,
     Eut: std::future::Future<Output = Value>,
 {
-    let child = spawn_server(&node(), &[server()], env).unwrap();
+    exchange(&[], env, secrets, &input(tools), tools.len() + 1, elicit).await
+}
+
+/// The agent's `input` through the wrapper to the server started with `args`: every line the agent got, once `replies`
+/// of its requests are answered.
+async fn exchange<E, Eut>(
+    args: &[&str],
+    env: &[(String, String)],
+    secrets: &[String],
+    input: &str,
+    replies: usize,
+    elicit: Option<E>,
+) -> Vec<Value>
+where
+    E: Fn(Value) -> Eut,
+    Eut: std::future::Future<Output = Value>,
+{
+    let argv: Vec<String> = std::iter::once(server())
+        .chain(args.iter().map(|a| a.to_string()))
+        .collect();
+    let child = spawn_server(&node(), &argv, env).unwrap();
     let (mut w, r) = tokio::io::duplex(1 << 16);
     let (mut iw, ir) = tokio::io::duplex(1 << 16);
     let relay = relay_renewing(
@@ -75,10 +95,10 @@ where
     );
     let collect = async {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-        iw.write_all(input(tools).as_bytes()).await.unwrap();
+        iw.write_all(input.as_bytes()).await.unwrap();
         let mut lines = tokio::io::BufReader::new(r).lines();
         let mut got: Vec<Value> = vec![];
-        while got.iter().filter(|v| v.get("method").is_none()).count() < tools.len() + 1 {
+        while got.iter().filter(|v| v.get("method").is_none()).count() < replies {
             match lines.next_line().await.unwrap() {
                 Some(l) => got.push(serde_json::from_str(&l).unwrap()),
                 None => break,
@@ -345,4 +365,83 @@ async fn a_form_bigger_than_a_card_is_declined_unasked() {
         );
         assert_eq!(asked.load(Ordering::SeqCst), 0, "no card for {form}");
     }
+}
+
+/// A server's question outside a tool call (here, before it answers tools/list) is declined at once: nobody is asked.
+#[tokio::test]
+async fn a_question_outside_a_tool_call_is_declined_unasked() {
+    let asked = AtomicUsize::new(0);
+    let elicit = |_: Value| {
+        asked.fetch_add(1, Ordering::SeqCst);
+        async { json!({"action": "accept", "content": {"project": "Atlas"}}) }
+    };
+    let lines = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    ];
+    let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let got = exchange(&["--ask-first"], &[], &[], &input, 2, Some(elicit)).await;
+    let listed = got.iter().find(|v| v["id"] == 2).expect("a list");
+    assert!(listed.to_string().contains("elicited_decline"), "{listed}");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "nobody is asked");
+}
+
+/// The agent cancelling the call a server's question came in is heard while the person is still asked: the question is
+/// cancelled with it (the server is told), and the wrapper goes on.
+#[tokio::test]
+async fn a_cancelled_call_cancels_its_servers_question() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let (asked_tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let elicit = move |_: Value| {
+        let _ = asked_tx.send(());
+        std::future::pending::<Value>()
+    };
+    let child = spawn_server(&node(), &[server()], &[]).unwrap();
+    let (mut w, r) = tokio::io::duplex(1 << 16);
+    let (mut iw, ir) = tokio::io::duplex(1 << 16);
+    let relay = relay_renewing(
+        child,
+        tokio::io::BufReader::new(ir),
+        &mut w,
+        "Tracker",
+        &[],
+        |_: &Value, _: Ask<'_>| async { None },
+        |_, _| async { true },
+        |_: &[String]| async { Renew::Keep },
+        None,
+        Some(elicit),
+    );
+    let drive = async {
+        iw.write_all(input(&["ask"]).as_bytes()).await.unwrap();
+        asked.recv().await.expect("the person is asked");
+        let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": 2, "reason": "stop"}});
+        iw.write_all(format!("{cancel}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut lines = tokio::io::BufReader::new(r).lines();
+        let answer = loop {
+            let l = lines
+                .next_line()
+                .await
+                .unwrap()
+                .expect("an answer to the call");
+            let v: Value = serde_json::from_str(&l).unwrap();
+            if v["id"] == 2 {
+                break v;
+            }
+        };
+        drop(iw);
+        answer
+    };
+    let both = async { tokio::join!(relay, drive) };
+    let (res, answer) = tokio::time::timeout(Duration::from_secs(20), both)
+        .await
+        .expect("the wrapper still waits on the person");
+    res.unwrap();
+    assert!(
+        answer.to_string().contains("elicited cancel null"),
+        "{answer}"
+    );
 }

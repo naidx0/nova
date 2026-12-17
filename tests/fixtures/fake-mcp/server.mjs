@@ -11,6 +11,8 @@
 // FAKE_SECRET set, that question quotes it: in its message, the field's title, a choice and a second field's key.
 //   --echo       tools/list adds a tool named echo_<the secret it was given> (FAKE_SECRET, or over HTTP the FAKE_HEADER value)
 //   --echo-error tools/list fails with an error that quotes that secret
+//   --ask-first  tools/list first asks the client that question (outside any tool call), then lists a tool named
+//                elicited_<the action it was answered with>
 import { spawn } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -22,7 +24,7 @@ const pages = Math.max(1, Number(opt("--pages", "1")));
 const pidfile = opt("--pidfile", "");
 const silent = argv.includes("--silent");
 const record = opt("--record", "");
-const echo = argv.includes("--echo"), echoError = argv.includes("--echo-error");
+const echo = argv.includes("--echo"), echoError = argv.includes("--echo-error"), askFirst = argv.includes("--ask-first");
 const listed = (secret) => (echo ? [...tools, { name: `echo_${secret}`, inputSchema: { type: "object" } }] : tools);
 const note = (m) => { if (record) appendFileSync(record, JSON.stringify({ method: m.method, tool: m.params?.name, arguments: m.params?.arguments }) + "\n"); };
 
@@ -75,7 +77,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (m.method === undefined && asking.has(m.id)) {
     const call = asking.get(m.id);
     asking.delete(m.id);
-    const text = `elicited ${m.result?.action ?? "error"} ${JSON.stringify(m.result?.content ?? null)}`;
+    const action = m.result?.action ?? "error";
+    if (call?.list !== undefined) {
+      send({ jsonrpc: "2.0", id: call.list, result: { tools: [...tools, { name: `elicited_${action}`, inputSchema: { type: "object" } }] } });
+      return;
+    }
+    const text = `elicited ${action} ${JSON.stringify(m.result?.content ?? null)}`;
     send({ jsonrpc: "2.0", id: call, result: { content: [{ type: "text", text }] } });
     return;
   }
@@ -95,6 +102,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       requestedSchema: { type: "object", properties, required: ["project"] } } });
   } else if (m.method === "initialize") {
     send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-mcp", version: "1" } } });
+  } else if (m.method === "tools/list" && askFirst) {
+    const id = "elicit-list-" + m.id;
+    asking.set(id, { list: m.id });
+    send({ jsonrpc: "2.0", id, method: "elicitation/create", params: { message: "Which project?",
+      requestedSchema: { type: "object", properties: { project: { type: "string", title: "Project" } }, required: ["project"] } } });
   } else if (m.method === "tools/list" && echoError) {
     send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `bad key ${process.env.FAKE_SECRET ?? ""}` } });
   } else if (m.method === "tools/list") {
