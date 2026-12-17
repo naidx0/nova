@@ -476,3 +476,82 @@ test("a file changed after lookup cannot reach the system app", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("inline references keep their place, discard untrusted fields and load the viewer on demand", async () => {
+  const { workLog } = await import("../src/message");
+  const widget = (id: number, kind: string, data: unknown, role = "agent") =>
+    ({ id, role, kind: "widget", body: JSON.stringify({ type: "widget", kind, data }) });
+  const text = (delta: string) => ({ kind: "text", role: "agent", body: JSON.stringify({ type: "text", delta }) });
+  const { visuals, reply } = workLog([
+    text("Start"),
+    widget(1, "file", { path: "plan.md", title: "Plan", thread: "9", text: "injected" }),
+    text("End"),
+    widget(2, "artifact", { id: "doc", artifact_id: 17, language: "json", title: "Data" }),
+    widget(3, "file", { path: "../outside.md" }),
+    widget(4, "file", { path: "other.csv" }, "user"),
+    widget(5, "artifact", { id: "doc" }),
+  ], "");
+  assert.deepEqual(reply, ["Start", "End"]);
+  assert.deepEqual(visuals, [
+    { at: 1, key: "w1", data: { path: "plan.md", title: "Plan" } },
+    { at: 2, key: "w2", data: { artifact_id: 17, language: "json", title: "Data" } },
+  ]);
+  // Chat shares the pane's loader so both the code and stylesheet stay behind one dynamic import.
+  assert.match(source("src/thread.tsx"), /lazy\(\(\) => import\("\.\/workbench"\).*m\.filePreview\(\).*m\.InlineFile/);
+  assert.match(source("src/workbench.tsx"), /filePreview = .*import\("\.\/file_preview"\).*import\("\.\/file_preview\.css"\)/);
+});
+
+test("a malformed block item or URL cannot take down its siblings", async () => {
+  const { blockPage, BlockView } = await import("../src/blocks");
+  const items = [null, false, [], "bad"];
+  const blocks = [
+    { kind: "links", data: { items: [...items, { href: "https://[" }, { href: "https://example.test/ok" }] } },
+    { kind: "stats", data: { items: [...items, { k: "Count", v: 42 }] } },
+    { kind: "checklist", data: { items: [...items, { label: "Done" }] } },
+  ];
+  const render = (input: unknown[]) => renderToStaticMarkup(<BlockView page={blockPage(JSON.stringify({ blocks: input }))!} />);
+  const html = render(blocks);
+  assert.equal((html.match(/class="blockLink"/g) ?? []).length, 1);
+  assert.match(html, /example\.test\/ok/);
+  assert.match(html, /<dt>Count<\/dt><dd>42<\/dd>/);
+  assert.match(html, /<li[^>]*>Done<\/li>/);
+  assert.equal(render([null, 42, ...blocks]), html);
+});
+
+test("JSON pages bound the number of blocks and automatically loaded pictures", async () => {
+  const { blockPage, BlockView } = await import("../src/blocks");
+  const blocks = Array.from({ length: 51 }, (_, i) => ({ kind: "image", data: { path: "figure-" + i + ".png" } }));
+  const page = blockPage(JSON.stringify({ blocks }))!;
+  assert.equal(page.blocks.length, 50);
+  const html = renderToStaticMarkup(<BlockView page={page} thread="7" />);
+  assert.equal((html.match(/Loading image/g) ?? []).length, 8);
+  assert.equal((html.match(/Load image/g) ?? []).length, 42);
+  assert.match(html, /first 50 blocks/);
+  const full = blockPage(JSON.stringify({ blocks: blocks.slice(0, 50) }))!;
+  assert.doesNotMatch(renderToStaticMarkup(<BlockView page={full} />), /first 50 blocks/);
+});
+
+test("a reference only replaces its chip when this transcript can show it", async () => {
+  const { Transcript } = await import("../src/thread");
+  const artifacts = [{ id: 4, title: "Notes", path: "", kind: "markdown", turn_id: 1 }];
+  const messages = [
+    { id: 1, role: "user", body: "Read this", created_at: 0 },
+    { id: 2, role: "agent", kind: "widget", created_at: 1, body: JSON.stringify({
+      type: "widget", kind: "artifact", data: { artifact_id: 4, title: "Notes", language: "markdown" },
+    }) },
+  ];
+  const render = (thread?: string) => renderToStaticMarkup(
+    <Transcript messages={messages} artifacts={artifacts} changes={[]} open={() => {}} live="" working thread={thread} />,
+  );
+  assert.match(render(), /class="artifactChip"[^>]*>.*Notes\.md/);
+  assert.doesNotMatch(render("7"), /class="artifactChip"/);
+});
+
+test("inline preview dimensions and spacing use theme tokens", () => {
+  const rules = (css: string) => css.match(/\.inline(?:File|Body)\b[^{]*\{[^}]*\}/g)?.join("\n") ?? "";
+  const css = rules(source("src/file_preview.css"));
+  assert.match(css, /max-height: var\(--/);
+  const raw = /\d(?:px|vh)\b/;
+  assert.doesNotMatch(css, raw);
+  assert.match(rules(".inlineFile button { gap: 6px; }"), raw);
+});

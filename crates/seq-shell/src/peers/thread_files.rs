@@ -24,6 +24,30 @@ pub struct Host {
     pub uid: String,
 }
 
+pub const NOT_LOCAL: &str = "That thread runs on another computer: its folder is there, not here.";
+pub const SHARED_GUEST: &str =
+    "This thread runs on the host's computer: its files open from there, not here.";
+
+/// The folder the host may read for this thread, shared by the bridge and the show tool.
+pub fn local_folder(s: &Store, id: i64) -> R<Option<String>> {
+    if s.thread_owner(id)?.is_some() {
+        return Err(NOT_LOCAL.into());
+    }
+    let thread = s.thread(id).map_err(e)?.ok_or("Unknown thread")?;
+    if thread.agent == "shared"
+        && s.shared_session_for(id)
+            .map_err(e)?
+            .is_some_and(|c| c.starts_with("r:s"))
+    {
+        return Err(SHARED_GUEST.into());
+    }
+    Ok(thread
+        .worktree
+        .map(|t| t.path)
+        .or(thread.project)
+        .filter(|p| !p.is_empty()))
+}
+
 /// The host of thread `id` when it is a copy of another computer's thread; `None` for a thread this computer runs. A
 /// copy whose computer or portable id is not known yet is offline: nothing is read from this disk in its place.
 pub fn host_of(api: &Api, id: i64) -> R<Option<Host>> {

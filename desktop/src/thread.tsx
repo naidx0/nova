@@ -1,10 +1,10 @@
 // The open thread's transcript and the questions over its composer. Both draw what the bridge sends after the
 // first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
-import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, type Change, type Data, type Panel, type TurnArtifact } from "./api";
 import type { Position } from "./queries";
-import { Avatar } from "./icons";
+import { Avatar, ChevronDown, ChevronRight } from "./icons";
 import {
   ArtifactChip,
   artifactsByTurn,
@@ -14,10 +14,13 @@ import {
   Message,
   parsedBody,
   PilotLive,
+  type PreviewRef,
+  type TurnVisual,
   pilotVerb,
   runningCommand,
   Steps,
   Visual,
+  VisualBoundary,
   WaitingOn,
   waitingOn,
   workLog,
@@ -27,7 +30,19 @@ import { ms } from "./motion";
 import { Bot } from "./roster";
 import SwitchLines, { SWITCHES } from "./switches";
 const Switches = memo(SwitchLines);
+const InlineFile = lazy(() => import("./workbench").then((m) => m.filePreview()).then((m) => ({ default: m.InlineFile })));
 const Changed = lazy(() => import("./workbench").then((m) => ({ default: m.Changed })));
+function Preview({ data, thread, open }: { data: PreviewRef; thread: string; open: TranscriptProps["open"] }) {
+  const name = data.title || ("path" in data ? data.path : "document");
+  return (
+    <VisualBoundary fallback={<p className="genuiReason" role="status">Couldn’t preview {name}.</p>}>
+      <Suspense fallback={<small>Opening preview...</small>}>
+        <InlineFile data={data} thread={thread} open={open} />
+      </Suspense>
+    </VisualBoundary>
+  );
+}
+
 // A failed handoff that was sent again reads once, as the new send: its divider, the message copy after it and that
 // turn's rows are not drawn (docs/CORE-API.md, "Send again"; Store::resent_messages finds the same copy).
 export function dropResent(rows: Data[]) {
@@ -195,6 +210,10 @@ const TurnSection = memo(function TurnSection({
 }: TurnProps) {
   const channel = !!conversation;
   const { rows, log, reply, visuals } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
+  const [preview, select] = useState<number>();
+  const visual = ({ key, data }: TurnVisual) => "html" in data
+    ? <Visual key={key} data={data} />
+    : thread && <Preview key={key} data={data} thread={thread} open={open} />;
   const switches = turn.some((m) => SWITCHES.includes(m.kind));
   const arrived = (row?: Data) => !!conversation && !!row && row.created_at >= opened - SENT_SLACK_MS;
   const first = turn[0],
@@ -235,7 +254,7 @@ const TurnSection = memo(function TurnSection({
       {/* One keyed list: a visual keeps its frame when words arrive after it. Bubbles in a row from one
           sender stack under its first byline. */}
       {reply.flatMap((text, i) => [
-        ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
+        ...visuals.filter((v) => v.at === i).map(visual),
         <Message
           key={i}
           {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
@@ -246,19 +265,29 @@ const TurnSection = memo(function TurnSection({
           rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
         />,
       ])}
-      {visuals.filter((v) => v.at >= reply.length).map((v) => <Visual key={v.key} data={v.data} />)}
-      {chips.get(first.id)?.map((a, _, turnChips) => (
-        <ArtifactChip
-          key={a.id}
-          artifact={a}
-          label={chipLabel(a, turnChips)}
-          // Read where the thread runs, this computer or the one that runs it. The opener comes with the
-          // Markdown renderer, loaded after the first paint.
-          onOpen={() =>
-            void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
-          }
-        />
-      ))}
+      {visuals.filter((v) => v.at >= reply.length).map(visual)}
+      {chips.get(first.id)?.map((a, _, turnChips) => {
+        const label = chipLabel(a, turnChips);
+        const expanded = preview === a.id;
+        const data = a.path ? { path: a.path, title: label } : { artifact_id: a.id, title: label, language: a.language || a.kind };
+        if (thread && visuals.some(({ data }) => ("artifact_id" in data && data.artifact_id === a.id) ||
+          ("path" in data && data.path === a.path))) return null;
+        return (
+          <Fragment key={a.id}>
+            <ArtifactChip artifact={a} label={label} onOpen={() =>
+              void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
+            } />
+            {thread && (
+              <button className="artAct" title={expanded ? "Hide preview" : "Preview in chat"}
+                aria-label={(expanded ? "Hide preview of " : "Preview in chat: ") + label}
+                aria-expanded={expanded} onClick={() => select(expanded ? undefined : a.id)}>
+                {expanded ? <ChevronDown /> : <ChevronRight />}
+              </button>
+            )}
+            {thread && expanded && <Preview data={data} thread={thread} open={open} />}
+          </Fragment>
+        );
+      })}
       {switches && <Switches turn={turn} all={shown} late />}
     </>
   );

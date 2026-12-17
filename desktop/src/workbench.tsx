@@ -64,7 +64,7 @@ import { fileKind } from "./file_kind";
 const DiffEditor = lazy(() => import("./editor"));
 // A file with a view of its own (a picture, a PDF, a table, a notebook...) and the card for one with none: they and
 // their stylesheet load the first time one opens.
-const filePreview = () => Promise.all([import("./file_preview"), import("./file_preview.css")]).then(([m]) => m);
+export const filePreview = () => Promise.all([import("./file_preview"), import("./file_preview.css")]).then(([m]) => m);
 const FilePreview = lazy(filePreview);
 const FileCard = lazy(() => filePreview().then((m) => ({ default: m.FileCard })));
 const TeachPanel = lazy(async () => (await Promise.all([import("./teach_panel"), import("./teach.css")]))[0]);

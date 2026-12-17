@@ -1502,7 +1502,7 @@ pub struct ProjectActionsArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ShowArgs {
-    // stats, table, explorer, chart, checklist, links, sources, page or voice_start; "help" lists their shapes.
+    // "help" lists the shapes in SHOW_CARDS.
     pub kind: String,
     /// The card's data.
     #[serde(default)]
@@ -1511,7 +1511,7 @@ pub struct ShowArgs {
 
 /// The data each `show` card takes (polish 1.5): given on demand (`kind: "help"`, an unknown kind, a wrong shape) instead
 /// of in every request's tool list. One line per `sequence_core::artifacts::SHOW_KINDS` kind.
-pub const SHOW_CARDS: [(&str, &str); 14] = [
+pub const SHOW_CARDS: [(&str, &str); 16] = [
     ("stats", "{items:[{k,v,d?,bars:number[]}]}"),
     ("table", "{cols:string[],rows:string[][]}"),
     (
@@ -1559,10 +1559,12 @@ pub const SHOW_CARDS: [(&str, &str); 14] = [
         "inline",
         "{v:1,title,html,height?}: a small visual inside your reply; give the conclusion in words too. html is one <section> of section, div, p, h3, h4, strong, em, small, code, span, ul, ol, li, table parts, details, summary, label, input type=range|checkbox, select/option (numeric values), output data-calc=\"postfix of numbers, control names, + - * / min max\" data-digits=0-4, data-when=\"name=number\", class stack|row|grid2|metric|muted|num, and svg (viewBox, aria-label) of g, title, text, line, rect, circle, ellipse, polyline, polygon, path with numeric geometry and fill/stroke chart-1..6|t1|t2|t3|line|none|currentColor. No script, style, link, image or URL: anything else shows as source. A ```nova-ui fence in the reply is the same card.",
     ),
+    ("file", "{path,title?}: preview a file inline, relative to the current project or worktree (forward slashes, no ..)"),
+    ("artifact", "{id}: preview the latest version inline, by the id artifact returned in this chat"),
 ];
 
 /// What `show help` says of a card's one button (`artifacts::check_action`).
-pub const CARD_ACTION: &str = "any card but page, voice_start and setting may carry action: {label, href} opens a place (as a links item's href), or {label, say} sends say as the person's message";
+pub const CARD_ACTION: &str = "any card except file, artifact, inline, page, voice_start and setting may carry action: {label, href} opens a place (as a links item's href), or {label, say} sends say as the person's message";
 
 /// The shape of card `kind` as "kind shape", or every card's, one per line, for a kind there is none of.
 fn card_shapes(kind: &str) -> String {
@@ -2765,7 +2767,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "A card: stats, trend, compare, rows, table, explorer, chart, checklist, links, sources, page, voice_start, setting, inline; help gives shapes."
+        description = "Chat card: file,artifact,stats,trend,compare,rows,table,explorer,chart,checklist,links,sources,page,voice_start,setting,inline. help for shapes."
     )]
     async fn show(&self, Parameters(a): Parameters<ShowArgs>) -> Result<CallToolResult, McpError> {
         if a.kind.trim() == "help" {
@@ -3831,8 +3833,16 @@ mod tool_count {
             actions: true,
             read_only: false,
         };
-        let bytes: usize = super::HarnessServer::tool_router()
-            .list_all()
+        let tools = super::HarnessServer::tool_router().list_all();
+        let show = tools.iter().find(|t| t.name == "show").unwrap();
+        for kind in ["file", "artifact"] {
+            assert!(
+                show.description.as_deref().unwrap().contains(kind),
+                "{kind}"
+            );
+            assert!(super::SHOW_CARDS.iter().any(|(k, _)| *k == kind));
+        }
+        let bytes: usize = tools
             .iter()
             .filter(|t| super::lists(&t.name, 0, super::DEFAULT_MAX_DEPTH, full))
             .map(|t| crate::json_to_string(t).unwrap().len())

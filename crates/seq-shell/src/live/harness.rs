@@ -2171,7 +2171,15 @@ impl Harness for AppHarness {
                 }
             }
         }
-        show_card(&self.0.hub, thread, &caller.run_id, kind, data).await
+        show_card(
+            &self.0.store,
+            &self.0.hub,
+            thread,
+            &caller.run_id,
+            kind,
+            data,
+        )
+        .await
     }
 
     /// The `browser` tool: the policy asks through the approval hub (a new domain as a network call, a form submit as
@@ -3161,6 +3169,7 @@ pub async fn run_computer(
 /// The harness `show` tool in the app: a checked card into the run's chat. Refused when the card cannot be drawn or the
 /// run has no chat to show it in. `thread` is the run's chat: its card's links may name a ticket, a Page or a file.
 pub async fn show_card(
+    store: &Mutex<Store>,
     hub: &ApprovalHub,
     thread: Option<i64>,
     run_id: &str,
@@ -3168,9 +3177,45 @@ pub async fn show_card(
     data: &Value,
 ) -> Result<(), HarnessError> {
     sequence_core::artifacts::check_widget_in(kind, data, thread).map_err(HarnessError::Failed)?;
+    let field = |name: &str| {
+        data[name]
+            .as_str()
+            .ok_or_else(|| HarnessError::Failed(format!("Missing {name}")))
+    };
+    let data = match (kind, thread) {
+        ("file", Some(id)) => {
+            let folder = crate::peers::thread_files::local_folder(&store.guard(), id)
+                .map_err(HarnessError::Failed)?
+                .ok_or_else(|| HarnessError::Failed("This thread has no project".into()))?;
+            let path = field("path")?.to_owned();
+            // Probe one bounded page on the host. The viewer rechecks the file at read time.
+            tokio::task::spawn_blocking(move || {
+                let (_, own) = sequence_core::runfolder::own_folders()?;
+                sequence_core::envapi::thread::thread_file(Path::new(&folder), &path, 0, &own)
+                    .map(|_| ())
+                    .map_err(|e| e.message)
+            })
+            .await
+            .map_err(|e| HarnessError::Failed(e.to_string()))?
+            .map_err(HarnessError::Failed)?;
+            data.clone()
+        }
+        ("artifact", Some(id)) => {
+            let key = field("id")?.trim();
+            let row = store
+                .guard()
+                .published_artifact(id, key)
+                .map_err(|e| HarnessError::Failed(e.to_string()))?
+                .ok_or_else(|| {
+                    HarnessError::Failed("No such published artifact in this thread".into())
+                })?;
+            json!({"id":row.key, "artifact_id":row.id, "language":row.language, "title":row.title})
+        }
+        _ => data.clone(),
+    };
     let ev = AgentEvent::Widget {
         kind: kind.into(),
-        data: data.clone(),
+        data,
     };
     if hub.post(run_id, ev).await {
         Ok(())

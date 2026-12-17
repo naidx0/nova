@@ -1720,6 +1720,22 @@ async fn show_takes_a_link_beside_the_thread_only_from_a_run_in_one() {
 }
 
 #[tokio::test]
+async fn inline_references_require_the_app_even_with_a_bound_harness_thread() {
+    let (h, mut log, thread) = logged(Decision::Allow);
+    h.bind_run("run-d0", thread);
+    let c = client(Arc::new(h), 0).await;
+    for args in [
+        json!({"kind":"file","data":{"path":"report.csv"}}),
+        json!({"kind":"artifact","data":{"id":"forecast"}}),
+    ] {
+        let (ok, why) = call(&c, "show", args).await;
+        assert!(!ok, "{why}");
+        assert!(why.as_str().unwrap().contains("app"), "{why}");
+    }
+    assert!(log.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn show_checks_the_card_shape_and_names_the_kinds() {
     let (h, mut log, _) = logged(Decision::Allow);
     let c = client(Arc::new(h), 0).await;

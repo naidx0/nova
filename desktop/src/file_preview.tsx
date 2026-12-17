@@ -4,11 +4,13 @@
 // their bytes against their names; a thread another computer runs is read from there, never from this disk.
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { call, reason, type Data, type DesktopRpc } from "./api";
-import { Host, Message } from "./message";
+import { call, reason, type Data, type Panel, type DesktopRpc } from "./api";
+import { Host, Message, type PreviewRef } from "./message";
+import { blockPage, BlockView } from "./blocks";
+import { HOST_OFFLINE, openArtifact } from "./turn_files";
 import { Browser } from "./workbench";
 import { binaryKind, fileKind, fileType, type FileKind } from "./file_kind";
-import { ExternalLink, FolderOpen } from "./icons";
+import { Artifact, ExternalLink, FolderOpen, PanelRight } from "./icons";
 import {
   columnWidths,
   decodeBase64,
@@ -410,7 +412,7 @@ function View({ kind, path, bytes, hidden }: { kind: FileKind; path: string; byt
 // A file by its type. Text kinds (a drawing, a table, JSON, Markdown, a notebook) have Preview and Source: Source is
 // the editor when the caller gives one (`source`), else the text as it is. `text` is an artifact's own text, drawn in
 // place of the file. `head` is what the bar shows first.
-export default function FilePreview({ path, scope, rev = 0, hidden, text, head, source, start = "preview" }: {
+export default function FilePreview({ path, scope, rev = 0, hidden, text, head, source, compact, start = "preview" }: {
   path: string;
   scope: Data;
   rev?: number;
@@ -418,6 +420,7 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
   text?: string;
   head?: React.ReactNode;
   source?: (bar: React.ReactNode, draft: React.Ref<() => string | undefined>) => React.ReactNode;
+  compact?: boolean;
   start?: "preview" | "source";
 }) {
   const kind = fileKind(path)!;
@@ -477,9 +480,57 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
     <>
       {editor}
       <div className="filePreview" data-kind={kind}>
-        {bar}
+        {!compact && bar}
         {body}
       </div>
     </>
+  );
+}
+
+// The same contents as Expand, without the pane's toolbars. A PDF's native view belongs beside the transcript.
+export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: string; open: (p: Panel) => void }) {
+  const host = useContext(Host);
+  const offline = !!host && !host.online;
+  const id = "artifact_id" in data ? data.artifact_id : undefined;
+  const language = "language" in data ? data.language : undefined;
+  const path = "path" in data ? data.path : "";
+  const name = data.title || nameOf(path);
+  const [doc, setDoc] = useState<Panel>();
+  useEffect(() => {
+    if (!id || offline) return;
+    let live = true;
+    const content = call<string | null>("artifact", { thread, id }).then((text) => {
+      if (text == null) throw Error("Document unavailable");
+      return text;
+    });
+    void openArtifact({ id, title: name, language, kind: language || "", path: "", thread, turn_id: null },
+      content, (p) => live && setDoc(p));
+    return () => { live = false; };
+  }, [id, name, language, thread, offline]);
+
+  const kind = fileKind(path);
+  const panel: Panel | undefined = path
+    ? kind ? { tool: "Preview", path, name, thread } : { tool: "Files", name: path }
+    : doc;
+  const page = useMemo(() => blockPage(doc?.markdown), [doc]);
+  const body = offline ? <p role="status">{HOST_OFFLINE}</p>
+    : !panel ? <small>Opening document...</small>
+    : panel.path && fileKind(panel.path) !== "pdf"
+      ? <FilePreview compact hidden={false} scope={{ thread }} path={panel.path} text={panel.source} />
+    : panel.html != null ? <HtmlFrame html={panel.html} />
+    : page ? <BlockView page={page} thread={thread} />
+    : panel.markdown != null ? <Message user={false} text={panel.markdown} />
+    : null;
+  return (
+    <div className="inlineFile genui">
+      <div className="genuiHead">
+        <Artifact />
+        <span className="genuiTitle truncate" title={path || name}>{name}</span>
+        <button type="button" disabled={!panel || offline} onClick={() => panel && open(panel)}>
+          <PanelRight />{panel?.tool === "Files" ? "Open in Files" : "Expand"}
+        </button>
+      </div>
+      {body && <div className="inlineBody scroll">{body}</div>}
+    </div>
   );
 }

@@ -5,7 +5,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Transcript } from "../src/thread";
 import { blocks, createBlockParser } from "../src/markdown";
 
-vi.hoisted(() => { window.nova = {}; window.matchMedia = () => ({ matches: true }); });
+vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: true }); });
+vi.mock("../src/file_preview", async (original) => {
+  const view = await original();
+  return { ...view, InlineFile(props) {
+    if (props.data.title === "Broken") throw Error("Failed renderer");
+    return <view.InlineFile {...props} />;
+  } };
+});
 const draws = vi.hoisted(() => vi.fn());
 vi.mock("../src/message", async (original) => {
   const actual = await original();
@@ -36,6 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  window.nova.call.mockReset();
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -51,6 +59,42 @@ function thread(count) {
       agents={[]} stopAgents={() => {}} open={open} />);
   });
 }
+
+async function previews(...titles) {
+  const messages = titles.map((title, i) => ({
+    id: i + 1, role: "agent", kind: "widget", created_at: i, body: JSON.stringify({
+      type: "widget", kind: "artifact", data: { artifact_id: i + 1, title, language: "json" },
+    }),
+  }));
+  await act(async () => root.render(<Transcript messages={messages} working thread="7"
+    live="Still here" changes={[]} artifacts={[]} open={vi.fn()} />));
+  await act(() => vi.dynamicImportSettled());
+}
+
+test("a broken inline viewer leaves its sibling card and reply mounted", async () => {
+  window.nova.call.mockResolvedValue('{"ok":true}');
+  await previews("Broken", "Working");
+  expect(host.querySelector('[role="status"]').textContent).toContain("Broken");
+  expect(host.querySelector(".inlineFile .jsonValue").textContent).toContain("true");
+  expect(host.textContent).toContain("Still here");
+});
+
+test("more image blocks read from the host only when requested", async () => {
+  const blocks = Array.from({ length: 55 }, (_, i) => ({ kind: "image", data: { path: "figure-" + i + ".png" } }));
+  const reads = [];
+  window.nova.call.mockImplementation(async (method, params) => {
+    if (method === "artifact") return JSON.stringify({ blocks });
+    if (method === "thread_file") reads.push(params);
+    return { mime: "image/png", data: "AA==" };
+  });
+  await previews("Gallery");
+  expect(reads).toHaveLength(8);
+  const buttons = host.querySelectorAll(".blockPage button");
+  expect(buttons).toHaveLength(42);
+  await act(async () => buttons[0].click());
+  expect(reads).toHaveLength(9);
+  expect(reads.at(-1)).toEqual({ thread: "7", path: "figure-8.png" });
+});
 
 test("only the last turn draws again while the composer and stream change", async () => {
   const render = thread(30);

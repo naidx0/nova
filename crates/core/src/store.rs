@@ -5730,6 +5730,15 @@ impl Store {
         })
     }
 
+    /// The version to show in chat. A file write with the same key is not a publication.
+    pub fn published_artifact(&self, thread: i64, key: &str) -> Result<Option<ArtifactMeta>> {
+        self.conn.query_row(
+            "SELECT id,thread_id,key,version,title,path,kind,language,added,removed,size,sha256,truncated
+             FROM artifacts WHERE thread_id=?1 AND key=?2 AND path='' ORDER BY version DESC LIMIT 1",
+            params![thread,key], artifact_meta_row,
+        ).optional()
+    }
+
     /// Look up a stored artifact row.
     pub fn artifact(&self, id: i64) -> Result<Option<Artifact>> {
         self.conn

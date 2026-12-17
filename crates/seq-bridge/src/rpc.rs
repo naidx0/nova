@@ -293,6 +293,14 @@ pub fn dispatch(
                 Some(h) => json!(seq_shell::peers::thread_files::thread_artifact(
                     api, &h, id
                 )?),
+                None if !p["thread"].is_null() => {
+                    let tid = s("thread")?.parse::<i64>().map_err(e)?;
+                    let row = api
+                        .reads(move |db| db.artifact(id).map_err(e))?
+                        .filter(|a| a.thread_id == tid)
+                        .ok_or("That artifact is not in this thread.")?;
+                    json!(row.content)
+                }
                 None => json!(seq_shell::rt::block_on(api.artifact_content(id))?),
             }
         }
@@ -856,6 +864,34 @@ mod tests {
         );
         assert_eq!(pilots[0]["last"]["preview"], "Shipped the fix.");
         assert_eq!(pilots[1]["last"], json!(null));
+    }
+
+    #[test]
+    fn inline_references_cannot_read_another_threads_artifact() {
+        use crate::room_tests::{call, start};
+        let root = tempfile::tempdir().unwrap();
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        let s = app.api.store.lock().unwrap();
+        let own = s.create_thread("Draft", "claude", None).unwrap();
+        let other = s.create_thread("Other", "claude", None).unwrap();
+        let row = s
+            .add_artifact(own, "doc", "Notes", "", "markdown", "markdown", "draft")
+            .unwrap();
+        drop(s);
+        let read = |thread: i64| {
+            call(
+                &app,
+                "artifact",
+                json!({"thread":thread.to_string(),"id":row.id}),
+            )
+        };
+        assert_eq!(read(own).unwrap(), "draft");
+        assert!(read(other).is_err());
     }
 
     /// `access` and `mode` take the composer's provider: a model id another agent also lists (`auto`) reads and keeps

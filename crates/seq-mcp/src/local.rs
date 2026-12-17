@@ -1937,6 +1937,11 @@ impl Harness for Arc<LocalHarness> {
     }
 
     async fn show(&self, caller: &Caller, kind: &str, data: &Value) -> Result<(), HarnessError> {
+        if matches!(kind, "file" | "artifact") {
+            return Err(HarnessError::Failed(
+                "Inline previews need a chat open in the app".into(),
+            ));
+        }
         let thread = self.threads.lock().unwrap().get(&caller.run_id).copied();
         sequence_core::artifacts::check_widget_in(kind, data, thread)
             .map_err(HarnessError::Failed)?;

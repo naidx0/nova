@@ -970,13 +970,19 @@ for line in turns:
         cfg = load_mcp_config_arg()["mcpServers"]["seq"]
         c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
         got = {}
-        for k, (tool, args) in enumerate([("artifact", fake_mcp.ARTIFACT), ("show", fake_mcp.CARD)]):
+        calls = [("artifact", fake_mcp.ARTIFACT), ("show", fake_mcp.CARD)]
+        if "publish the forecast inline" in task:
+            calls = [("show", {"kind": "file", "data": {"path": path}}) for path in ["brief.md", "chart.png", "totals.json"]]
+            calls += [("artifact", {"kind": "csv", "title": "Forecast", "content": "Month,Orders,Revenue\nApril,230,9200\nMay,280,11200\nJune,320,12800"}),
+                      ("show", {"kind": "artifact", "data": {"id": "forecast"}}),
+                      ("artifact", {"kind": "markdown", "title": "Notes", "content": "**Seasonality** is excluded."})]
+        for k, (tool, args) in enumerate(calls):
             tu = f"tu_{n}_{k}"
             out({"type": "assistant", "message": {"id": f"msg_{n}t{k}", "content": [{"type": "tool_use", "id": tu, "name": f"mcp__seq__{tool}", "input": args}]}})
             ok, got[tool] = c.tool(tool, args)
             out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": json.dumps(got[tool]), "is_error": not ok}]}})
         c.close()
-        out({"type": "assistant", "message": {"id": f"msg_{n}p", "content": [{"type": "text", "text": " published=" + json.dumps(got["artifact"], sort_keys=True)}]}})
+        out({"type": "assistant", "message": {"id": f"msg_{n}p", "content": [{"type": "text", "text": "June has the highest projected revenue." if "publish the forecast inline" in task else " published=" + json.dumps(got["artifact"], sort_keys=True)}]}})
     out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "rateLimitType": "five_hour",
          "utilization": 0.8 + 0.05 * n, "resetsAt": RESET_5H}, "uuid": f"rl-{n}", "session_id": sid})
     # As the real CLI's result: the turn's last model call in usage.iterations (the context it filled, `ctx`: 24,000 of a

@@ -12,13 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// What a thread another computer runs is told when asked for its folder here.
-pub const NOT_LOCAL: &str = "That thread runs on another computer: its folder is there, not here.";
-
-/// What a guest's copy of a live coding thread is told when asked for its folder here: its files are the host's.
-pub const SHARED_GUEST: &str =
-    "This thread runs on the host's computer: its files open from there, not here.";
-
 /// Refuses thread `p.thread` when it is a guest's copy of a live coding thread, or when it is a copy of another computer's thread: nothing of this computer's folder at its
 /// path is listed, compared, run or written for it.
 pub fn here(api: &Api, p: &Value) -> R<()> {
@@ -27,17 +20,7 @@ pub fn here(api: &Api, p: &Value) -> R<()> {
     };
     let id = id.parse::<i64>().map_err(e)?;
     let s = api.store.lock().map_err(e)?;
-    if s.thread_owner(id).map_err(e)?.is_some() {
-        return Err(NOT_LOCAL.into());
-    }
-    let guest = s
-        .thread(id)
-        .map_err(e)?
-        .is_some_and(|t| t.agent == "shared")
-        && (s.shared_session_for(id).map_err(e)?).is_some_and(|c| c.starts_with("r:s"));
-    if guest {
-        return Err(SHARED_GUEST.into());
-    }
+    remote::local_folder(&s, id)?;
     Ok(())
 }
 
@@ -48,17 +31,12 @@ pub fn folder(api: &Api, p: &Value) -> R<PathBuf> {
 
 /// [`folder`] and the project it belongs to: a thread's worktree belongs to the project it was made from.
 pub fn folder_and_project(api: &Api, p: &Value) -> R<(PathBuf, String)> {
-    here(api, p)?;
     let found = if let Some(id) = p["thread"].as_str() {
         let id = id.parse::<i64>().map_err(e)?;
         let s = api.store.lock().map_err(e)?;
-        let thread = s.thread(id).map_err(e)?.ok_or("Unknown thread")?;
+        let folder = remote::local_folder(&s, id)?;
         let project = seq_shell::live::thread_project(&s, id).unwrap_or_default();
-        thread
-            .worktree
-            .map(|t| t.path)
-            .or(thread.project)
-            .map(|folder| (folder, project))
+        folder.map(|folder| (folder, project))
     } else {
         api.projects_list()?
             .into_iter()
@@ -751,6 +729,7 @@ use tests::git;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use remote::NOT_LOCAL;
 
     thread_local!(static GITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 

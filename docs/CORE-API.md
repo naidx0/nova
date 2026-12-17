@@ -1042,7 +1042,7 @@ thread; another thread is refused). `run_read { thread_id, from?, to? }` answers
 default 1, `to` inclusive), blob text inlined, at most 50 records and 16 KB of text a call. A blob that does not fit is
 cut with `[truncated, read seq N]`; `next_from` is set when more remain, call again with `from = next_from`. A harness with no log answers an error.
 
-Widget kinds (`AgentEvent::Widget { kind, data }`, rendered by `app/ui/src/widgets.tsx`, shapes in `app/ui/src/genui.ts`):
+Widget kinds (`AgentEvent::Widget { kind, data }`):
 `stats`, `table`, `sources`, `dry_run`, `task` (screens 18 and 19), and the generated-UI examples `explorer`
 (`{ name, sub, tables: [{ name, rows, cols: [name, type][], sample }], query?, action? }`), `chart`
 (`{ title, labels, series: [{ name, color, values }], source, total? }`, `source` is shown under the chart) and
@@ -1051,6 +1051,13 @@ Widget kinds (`AgentEvent::Widget { kind, data }`, rendered by `app/ui/src/widge
 page the native Browser panel shows as that run's tab; `text` a read's page, `src` a screenshot's data URL, `label` what a
 click on a ref clicked) and
 (v11) `links` (`{ title?, items: [{ label, href, note? }] }`, `href` http or https, opened in the system browser, or an in-app address (`sequence_core::applink`): `sequence://settings/<page slug>` `sequence://setting/<key>` (a `SETTING_CARD_KEYS` key or `tool.<slug>`), which opens that Settings page in the app when the person presses it, or `sequence://thread/<id>` (a stored thread, opened as its DM or thread); a card shown in a chat (the run is bound to a thread) may also name `sequence://ticket/<id>`, `sequence://page/<key>` or `sequence://file/<path>` (relative, inside the thread's project, no `..`), which open beside that thread (slice 7c); any other `sequence://` address is refused).
+`file` (`{path,title?}`) and `artifact` (`{id,artifact_id,title,language}`) are inline references in the reply.
+Both require an open chat in the app. The command-line harness refuses these kinds.
+A file uses the host thread's worktree or project. Its path is project-relative (up to 512 bytes, forward slashes,
+no empty, dot or parent components), its optional title at most 120 bytes. The host checks the first page with
+`thread_file` before posting. The viewer reads the current file through the same bounded route when displayed.
+For an artifact, the caller supplies only the published key `id`. The host pins the newest published version in
+this thread by its numeric row `artifact_id` and supplies its title and language. Neither card carries file bytes.
 `inline` (`{ v: 1, title, html, height? }`, an inline visual inside the reply: exactly those keys, `title` 1 to 120 UTF-8
 bytes, `html` at most 32 KiB, `height` an integer 80 to 2000 (CSS pixels, a first reservation), and no `action`;
 `artifacts::check_inline`). The desktop app (`desktop/src/inline_compile.ts`) compiles `html` to a typed scene of a
@@ -1239,7 +1246,7 @@ person is not at is an error result. A read only run's list has no `request_tool
 // -> { "id": "sequence-landing-page", "version": 2, "title": "Sequence landing page", "kind": "html" }
 
 // show: one generated-UI card in the chat; kind is one of stats, table, explorer, chart, checklist, links, sources,
-// page, voice_start, setting, inline and data is that card's shape (Widget kinds above). artifacts::check_widget refuses a card
+// page, voice_start, setting, file, artifact, inline and data is that card's shape (Widget kinds above). artifacts::check_widget refuses a card
 // its renderer could not draw. `setting` takes {title?, workspace?, items: [{key, label?, note?, proposed?, quote?}]}
 // and renders live Settings controls (switches, pickers, quotes with Settings links) inline in the thread.
 // Polish 1.5: the shapes are not in the tool list. { "kind": "help" } -> { "cards": { "<kind>": "<shape>", ... } }
@@ -1248,9 +1255,13 @@ person is not at is an error result. A read only run's list has no `request_tool
 { "kind": "checklist", "data": { "title": "Launch", "items": [{ "label": "Draft", "state": "done" }] } }
 // -> { "ok": true, "kind": "checklist" }
 
+// show a project file or an already published document in this reply
+{ "kind": "file", "data": { "path": "reports/forecast.csv", "title": "Forecast" } }
+{ "kind": "artifact", "data": { "id": "sequence-landing-page" } }
+
 // show, kind "page": a page made of blocks. A block is heading
 // {text, level?: 1-3}, text {text} (markdown, sanitised), controls {label, options, column?} (a view-only filter of the tables
-// after it) or any widget kind above. At most 50 blocks (artifacts::PAGE_MAX_BLOCKS); the first bad block is named in the
+// after it) or another kind in artifacts::PAGE_BLOCKS. At most 50 blocks (artifacts::PAGE_MAX_BLOCKS). The first bad block is named in the
 // error. The same key (or title, as a slug) again is a new version of the same page.
 { "kind": "page", "data": { "key": "weekly-summary", "title": "Weekly summary", "type": "Report", "source": "usage log", "updated": "Thu 6:02 PM",
   "blocks": [{ "kind": "text", "data": { "text": "Agents shipped **14 changes**." } }, { "kind": "table", "data": { "cols": ["Change"], "rows": [["Cache"]] } }] } }
@@ -5539,7 +5550,7 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 | `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
 | `file_locate` | `{thread?,project?,path}`, for a thread this computer runs or the chosen project | `{path,size,opens,modified,probe}` gives the canonical path, byte length, system-open eligibility, last change (milliseconds since 1970 or null), and SHA-256 of the first 8 KiB (or the whole file if shorter) as lowercase hex when eligible, otherwise null |
 | `pasted_picture` | `{thread,path}`, `path` a picture the thread's own prompt pasted (`@path` or `@"path"`), as written there | `{mime,data}`, the whole picture as base64 |
-| `artifact` | `{id,thread?}`; with the thread of a copy (the row's own `thread`), `id` is the host's artifact id | the content as a string |
+| `artifact` | `{id,thread?}`; when supplied, `thread` must own that version. For a copy, `id` is the host's artifact id | the content as a string |
 | `read` | as before; for a copy | `{before:null,after}`: the file as it is on the host; its git is not asked. The window opens it read-only |
 | `detail` | as before | adds `host`: null for a thread this computer runs, else `{thread,online}`, `online` whether its computer is linked now and admitted here (Connect). A copy's `artifacts` are the host's rows (no content), each with `turn` (the prompt's message uid), `turn_id` (that message's id here, null when it is not here) and `thread` (this copy's id, to ask for the content with); the list is asked again at most every 5 s (`thread_files::thread_artifacts_kept`), waits 5 s at most, and is the last one while the host cannot answer, none at first |
 
