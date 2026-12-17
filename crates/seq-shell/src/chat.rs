@@ -601,7 +601,22 @@ impl Api {
     }
 
     pub fn queue_take_next(&self, thread_id: i64) -> C<Option<QueueItem>> {
-        self.store.lock().unwrap().queue_take_next(thread_id)
+        Ok(self.take_wanted(thread_id)?.map(|(item, _)| item))
+    }
+
+    fn take_wanted(
+        &self,
+        thread_id: i64,
+    ) -> C<Option<(QueueItem, Option<sequence_core::approval::Origin>)>> {
+        let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        while let Some((item, origin)) = s.queue_take_next_with_origin(thread_id)? {
+            if item.who.as_deref() != Some(crate::pr_watch::WHO)
+                || crate::pr_watch::fix_wanted(&s, thread_id)
+            {
+                return Ok(Some((item, origin)));
+            }
+        }
+        Ok(None)
     }
 
     /// A message sent while the thread's turn runs (T56, docs SHELL-API.md "queue_send"): queued; Steer also puts it
@@ -679,11 +694,7 @@ impl Api {
     /// the continue prompt while turns are left and the reply did not end with [`AUTO_DONE`]. `None` while the thread
     /// still runs, and when there is nothing to send.
     pub fn queue_after_turn(&self, thread_id: i64, last_reply: &str) -> C<Option<NextSend>> {
-        let taken = self
-            .store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .queue_take_next_with_origin(thread_id)?;
+        let taken = self.take_wanted(thread_id)?;
         if let Some((q, origin)) = taken {
             return Ok(Some(NextSend {
                 text: q.text,
@@ -1234,6 +1245,12 @@ mod tests {
         }
         queue("Fix the failing check.", Some(crate::pr_watch::WHO));
         assert_eq!(next(), None, "the request merged");
+        queue("Fix the failing check.", Some(crate::pr_watch::WHO));
+        queue("Keep this message.", None);
+        assert_eq!(
+            api.queue_take_next(t).unwrap().unwrap().text,
+            "Keep this message."
+        );
         api.store
             .lock()
             .unwrap()

@@ -25,6 +25,17 @@ fn key(tid: i64) -> String {
     format!("thread.pr_watch.{tid}")
 }
 
+fn watch_in(s: &sequence_core::Store, tid: i64) -> Option<Watch> {
+    let row = s.kv(&key(tid)).ok().flatten()?;
+    crate::json_from_str(&row).ok()
+}
+
+pub(crate) fn fix_wanted(s: &sequence_core::Store, tid: i64) -> bool {
+    watch_in(s, tid).is_some()
+        && s.session_pr_state(tid)
+            .is_ok_and(|state| !matches!(state.as_deref(), Some("merged" | "closed")))
+}
+
 /// Thread `.1`'s watch step is running; dropping it lets the next one run.
 struct Stepping<'a>(&'a Live, i64);
 
@@ -388,8 +399,7 @@ fn tail(log: &str) -> &str {
 
 impl Live {
     fn watch_row(&self, tid: i64) -> Option<Watch> {
-        let raw = self.store.guard().kv(&key(tid)).ok().flatten()?;
-        crate::json_from_str::<Watch>(&raw).ok()
+        watch_in(&self.store.guard(), tid)
     }
 
     fn save_watch(&self, s: &sequence_core::Store, tid: i64, w: Option<&Watch>) {
@@ -431,6 +441,13 @@ impl Live {
         {
             let s = self.store.guard();
             self.save_watch(&s, tid, on.then(Watch::default).as_ref());
+            if !on {
+                for item in s.queue_list(tid).map_err(crate::e)? {
+                    if item.who.as_deref() == Some(WHO) {
+                        s.queue_remove(item.id).map_err(crate::e)?;
+                    }
+                }
+            }
         }
         if on {
             self.thread_pr_status(tid, path).await;
@@ -597,6 +614,16 @@ impl Live {
             st,
             log.as_ref().map(|(n, l)| (n.as_str(), l.as_str())),
         );
+        {
+            let s = self.store.guard();
+            if !fix_wanted(&s, tid)
+                || !watch_in(&s, tid).is_some_and(|w| {
+                    plan(&w, st, detail.as_ref(), now).0.ask.as_ref() == Some(&ask)
+                })
+            {
+                return;
+            }
+        }
         let how = self.send_fix_turn(tid, text, WHO);
         // It went: now it counts, and its comments are not sent again.
         let (fixes, tries) = {
