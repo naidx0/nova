@@ -5645,7 +5645,7 @@ export const pairing = {
   /** Why the link this computer waits on ended, from the event that said so (the other computer's Decline). Matched
    * by its request: the preview cuts a long computer name, the event does not. */
   refusal(topic: string, payload: any, request?: string): string | undefined {
-    const ours = !!request && payload?.request === request;
+    const ours = !!request && payload?.request === request && payload?.target?.into === "device";
     return topic === "peers://redeemed" && payload.reply === "refused" && ours ? refusedBecause(payload.why) : undefined;
   },
   answer: (request: string, yes: boolean) => rpc("devices_answer", { request, yes }),

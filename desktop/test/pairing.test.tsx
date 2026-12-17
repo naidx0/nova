@@ -105,6 +105,8 @@ test("a Decline that comes while the second computer waits ends the wait with it
   assert.equal(heard({ reply: "refused", why: "declined", request: "q2", target: birch }), undefined,
     "another wait's refusal (a room's is the Join sheet's)");
   assert.equal(heard({ reply: "refused", why: "declined", target: birch }), undefined, "no request, not ours");
+  assert.equal(heard({ reply: "refused", why: "declined", request: "q1", target: { into: "chat", chat_id: "r:1" } }),
+    undefined, "a room's refusal with the same request is the Join sheet's");
   assert.equal(heard({ reply: "refused", why: "declined", request: "q1", target: birch }, "peers://profile"), undefined);
   assert.equal(pages.pairing.refusal("peers://redeemed", { reply: "refused", why: "declined" }, undefined), undefined,
     "a Link answered at once waits on nothing");
