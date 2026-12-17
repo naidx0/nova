@@ -118,7 +118,7 @@ const ELECTRON_FACTS: &[&str] = &[
     "next({ cancel: !safe });",
     r#"contents.on("will-frame-navigate", restrict);"#,
     r#"contents.on("will-redirect", restrict);"#,
-    "if (event.isMainFrame ? event.url !== target : !admits(event.url, target, true)) event.preventDefault();",
+    "if (navigation.isMainFrame ? navigation.url !== target : !admits(navigation.url, target, true)) navigation.preventDefault();",
     r#"if (!doc && /^https?:\/\//.test(nextUrl)) contents.loadURL(nextUrl).catch(() => {});"#,
     "webPreferences: { ...isolated, session: sandbox, plugins: !!doc },",
     "if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);",
@@ -268,7 +268,7 @@ fn each_planted_drift_is_caught() {
     for (from, to) in [
         ("randomBytes(32)", "randomBytes(4)"),
         ("!doc && /^https?", "/^https?"),
-        ("!admits(event.url, target, true)", "false"),
+        ("!admits(navigation.url, target, true)", "false"),
         ("|| html != null", ""),
         ("next({ cancel: !safe })", "next({ cancel: false })"),
         ("child?.stdin.end();", ""),

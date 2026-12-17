@@ -339,8 +339,8 @@ async function preview(spec) {
     watch(contents);
     if (doc) {
       // Inline navigations need not reach webRequest. Only the viewer's subframes need its resources.
-      const restrict = (event) => {
-        if (event.isMainFrame ? event.url !== target : !admits(event.url, target, true)) event.preventDefault();
+      const restrict = (navigation) => {
+        if (navigation.isMainFrame ? navigation.url !== target : !admits(navigation.url, target, true)) navigation.preventDefault();
       };
       contents.on("will-frame-navigate", restrict);
       contents.on("will-redirect", restrict);
