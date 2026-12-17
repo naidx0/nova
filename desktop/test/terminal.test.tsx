@@ -131,8 +131,10 @@ test("Terminal Find scopes its shortcuts and highlights wrapped scrollback", { t
       await find.fill("Old scrollback marker");
       await status.filter({ hasText: "1 / 1" }).waitFor();
       await page.locator(".xterm-rows").getByText("Old scrollback marker").waitFor();
-      const p95 = await find.evaluate(async (input: HTMLInputElement) => {
+      const { p95, themeReads } = await find.evaluate(async (input: HTMLInputElement) => {
         const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        const readStyle = window.getComputedStyle;
+        let themeReads = 0;
         const status = document.querySelector(".terminalFind [role=status]")!;
         const highlight = '.xterm-find-result-decoration[style*="outline:"]:not([style*="display: none"])';
         const times: number[] = [];
@@ -141,7 +143,15 @@ test("Terminal Find scopes its shortcuts and highlights wrapped scrollback", { t
             const previous = document.querySelector(highlight);
             const start = performance.now();
             setValue.call(input, query);
-            input.dispatchEvent(new Event("input", { bubbles: true }));
+            window.getComputedStyle = (element, pseudo) => {
+              if (element === document.documentElement) themeReads++;
+              return readStyle(element, pseudo);
+            };
+            try {
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+            } finally {
+              window.getComputedStyle = readStyle;
+            }
             while (true) {
               const current = document.querySelector(highlight);
               if (status.textContent === count && current && current !== previous) break;
@@ -151,8 +161,9 @@ test("Terminal Find scopes its shortcuts and highlights wrapped scrollback", { t
             times.push(performance.now() - start);
           }
         }
-        return times.sort((a, b) => a - b)[Math.ceil(times.length * 0.95) - 1];
+        return { p95: times.sort((a, b) => a - b)[Math.ceil(times.length * 0.95) - 1], themeReads };
       });
+      assert.equal(themeReads, 0, "typing does not resolve the root theme again");
       console.log(`5,000 lines, 40 searches, input to rendered highlight p95 ${p95.toFixed(1)} ms`);
       assert.ok(p95 < 50, `scrollback highlight p95 ${p95.toFixed(1)} ms exceeds 50 ms`);
 

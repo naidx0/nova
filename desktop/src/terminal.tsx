@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState, type KeyboardEvent } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { SearchAddon, type ISearchResultChangeEvent } from "@xterm/addon-search";
+import { SearchAddon, type ISearchOptions, type ISearchResultChangeEvent } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import {
@@ -36,6 +36,7 @@ export default function Console({
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<Terminal | null>(null);
   const search = useRef<SearchAddon | null>(null);
+  const decorations = useRef<ISearchOptions["decorations"]>(undefined);
   const field = useRef<HTMLInputElement>(null);
   const [finding, showFind] = useState(false);
   const [query, setQuery] = useState("");
@@ -123,24 +124,21 @@ export default function Console({
   function find(text: string, backward = false, incremental = false, caseSensitive = matchCase) {
     const addon = search.current;
     if (!addon) return;
-    const css = getComputedStyle(document.documentElement);
-    const options = {
-      caseSensitive,
-      incremental,
-      decorations: {
-        matchBackground: css.getPropertyValue("--s2").trim(),
-        matchOverviewRuler: css.getPropertyValue("--t3").trim(),
-        activeMatchBackground: css.getPropertyValue("--s3").trim(),
-        activeMatchBorder: css.getPropertyValue("--t2").trim(),
-        activeMatchColorOverviewRuler: css.getPropertyValue("--t1").trim(),
-      },
-    };
+    const options = { caseSensitive, incremental, decorations: decorations.current };
     if (backward) addon.findPrevious(text, options);
     else addon.findNext(text, options);
   }
 
   useEffect(() => {
-    if (view.current) view.current.options.theme = colors();
+    const css = getComputedStyle(document.documentElement);
+    decorations.current = {
+      matchBackground: css.getPropertyValue("--s2").trim(),
+      matchOverviewRuler: css.getPropertyValue("--t3").trim(),
+      activeMatchBackground: css.getPropertyValue("--s3").trim(),
+      activeMatchBorder: css.getPropertyValue("--t2").trim(),
+      activeMatchColorOverviewRuler: css.getPropertyValue("--t1").trim(),
+    };
+    if (view.current) view.current.options.theme = colors(css);
     if (search.current && query) {
       search.current.clearDecorations();
       find(query, true, true);
