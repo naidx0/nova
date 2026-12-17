@@ -42,7 +42,21 @@ where
     E: Fn(Value) -> Eut,
     Eut: std::future::Future<Output = Value>,
 {
-    let child = spawn_server(&node(), &[server()], &[]).unwrap();
+    run_with(tools, &[], &[], elicit).await
+}
+
+/// [`run`] with the server's environment and the secrets the wrapper keeps.
+async fn run_with<E, Eut>(
+    tools: &[&str],
+    env: &[(String, String)],
+    secrets: &[String],
+    elicit: Option<E>,
+) -> Vec<Value>
+where
+    E: Fn(Value) -> Eut,
+    Eut: std::future::Future<Output = Value>,
+{
+    let child = spawn_server(&node(), &[server()], env).unwrap();
     let (mut w, r) = tokio::io::duplex(1 << 16);
     let (mut iw, ir) = tokio::io::duplex(1 << 16);
     let relay = relay_renewing(
@@ -50,7 +64,7 @@ where
         tokio::io::BufReader::new(ir),
         &mut w,
         "Tracker",
-        &[],
+        secrets,
         |_: &Value, _: Ask<'_>| async { None },
         |_, _| async { true },
         |_: &[String]| async { Renew::Keep },
@@ -121,5 +135,29 @@ async fn with_nobody_to_ask_the_server_is_not_told_it_may_ask() {
     assert!(
         caps.contains("{}") && !caps.contains("elicitation"),
         "{caps}"
+    );
+}
+
+/// A server's question that quotes a secret the wrapper keeps (in its message, a title, a choice, a field's key) reaches
+/// the card with each one hidden: the card's input is stored with the run's transcript.
+#[tokio::test]
+async fn a_servers_question_reaches_the_card_without_the_secrets_it_quotes() {
+    const KEY: &str = "planted-elicit-key-7731";
+    let asked = Arc::new(Mutex::new(vec![]));
+    let a = asked.clone();
+    let elicit = move |params: Value| {
+        a.lock().unwrap().push(params);
+        async { json!({"action": "decline"}) }
+    };
+    let env = [("FAKE_SECRET".to_string(), KEY.to_string())];
+    let got = run_with(&["ask"], &env, &[KEY.to_string()], Some(elicit)).await;
+    assert!(text(&got, 2).contains("elicited decline"), "{got:?}");
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let all = asked[0].to_string();
+    assert!(!all.contains(KEY), "the question carried the secret: {all}");
+    assert!(
+        all.contains("Which project? key [secret removed]"),
+        "the question did quote it: {all}"
     );
 }

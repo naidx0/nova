@@ -7,7 +7,8 @@
 //   --record F   append one JSON line per request to F: {"method", "tool", "arguments"} (what reached the server)
 // tools/call answers with its arguments and the value of FAKE_SECRET (the scrub check), as text. Two tool names do more
 // (stdio): `caps` answers the capabilities the client's initialize declared, as JSON; `ask` first asks the client
-// (`elicitation/create`, one required text field "project") and answers "elicited <action> <content as JSON>".
+// (`elicitation/create`, one required text field "project") and answers "elicited <action> <content as JSON>". With
+// FAKE_SECRET set, that question quotes it: in its message, the field's title, a choice and a second field's key.
 //   --echo       tools/list adds a tool named echo_<the secret it was given> (FAKE_SECRET, or over HTTP the FAKE_HEADER value)
 //   --echo-error tools/list fails with an error that quotes that secret
 import { spawn } from "node:child_process";
@@ -85,8 +86,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (m.method === "tools/call" && m.params?.name === "ask") {
     const id = "elicit-" + m.id;
     asking.set(id, m.id);
-    send({ jsonrpc: "2.0", id, method: "elicitation/create", params: { message: "Which project?",
-      requestedSchema: { type: "object", properties: { project: { type: "string", title: "Project" } }, required: ["project"] } } });
+    const s = process.env.FAKE_SECRET;
+    const properties = s
+      ? { project: { type: "string", title: `Project ${s}`, oneOf: [{ const: "atlas", title: `Atlas ${s}` }, { const: s }] },
+          [`key_${s}`]: { type: "boolean" } }
+      : { project: { type: "string", title: "Project" } };
+    send({ jsonrpc: "2.0", id, method: "elicitation/create", params: { message: s ? `Which project? key ${s}` : "Which project?",
+      requestedSchema: { type: "object", properties, required: ["project"] } } });
   } else if (m.method === "initialize") {
     send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-mcp", version: "1" } } });
   } else if (m.method === "tools/list" && echoError) {
