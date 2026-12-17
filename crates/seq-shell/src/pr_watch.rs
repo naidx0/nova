@@ -18,6 +18,8 @@ pub const WHO: &str = "PR watch";
 const LOG_MAX: usize = 10;
 /// The most bytes of a failing check's log a follow-up quotes: its end, where the failure is.
 const LOG_TAIL: usize = 4 * 1024;
+/// Why a request from a fork is never fixed by the watch: its checks and branch are someone else's.
+const FORK: &str = "Not fixing: this pull request comes from a fork, so its checks and branch are not this repository's.";
 
 fn key(tid: i64) -> String {
     format!("thread.pr_watch.{tid}")
@@ -26,6 +28,7 @@ fn key(tid: i64) -> String {
 /// A watch's row (`kv` `thread.pr_watch.<id>`; empty when unwatched). Rows from before `head` and the rest read with
 /// those empty.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 struct Watch {
     verdict: Option<String>,
     /// Follow-ups sent in this watch.
@@ -168,6 +171,10 @@ fn plan(w: &mut Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> Pl
         w.did(now, n.clone());
     }
     if out.landed {
+        return out;
+    }
+    if st.cross_repo {
+        w.did(now, FORK.into());
         return out;
     }
     let ask = Ask {
@@ -319,25 +326,34 @@ impl Live {
                 "limit": FIX_TURNS, "log": w.log })
     }
 
-    /// Start (`on`) or stop watching thread `tid`'s request. Starting reads it at once, so the first verdict is told
-    /// now, not after the next poll.
+    /// Start (`on`) or stop watching thread `tid`'s request. Starting reads it first: a thread with no request, or one
+    /// from a fork, is refused and not left watching; else the watch's first read follows at once, so the first verdict
+    /// is told now, not after the next poll.
     pub async fn pr_watch_set(
         &self,
         tid: i64,
         on: bool,
         path: std::ffi::OsString,
     ) -> crate::R<Value> {
+        if on {
+            let st = self.thread_pr_status(tid, path.clone()).await;
+            if st["state"] == "none" {
+                return Err(format!("Thread {tid} has no pull request to watch."));
+            }
+            if st["cross_repo"] == true {
+                return Err(
+                    "This pull request comes from a fork. Its checks and branch are not this repository's, so Nova \
+                     does not send its agent fixes for it."
+                        .into(),
+                );
+            }
+        }
         {
             let s = self.store.guard();
             self.save_watch(&s, tid, on.then(Watch::default).as_ref());
         }
         if on {
-            let st = self.thread_pr_status(tid, path).await;
-            if st["state"] == "none" {
-                let s = self.store.guard();
-                self.save_watch(&s, tid, None);
-                return Err(format!("Thread {tid} has no pull request to watch."));
-            }
+            self.thread_pr_status(tid, path).await;
         }
         Ok(self.pr_watch_state(tid))
     }
@@ -562,6 +578,8 @@ mod tests {
             body: String::new(),
             author: "ana".into(),
             updated_at: String::new(),
+            cross_repo: false,
+            head_repo: String::new(),
         }
     }
 

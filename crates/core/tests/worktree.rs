@@ -2156,6 +2156,8 @@ fn pr_in(
         body: String::new(),
         author: "ana".into(),
         updated_at: String::new(),
+        cross_repo: false,
+        head_repo: String::new(),
     }
 }
 

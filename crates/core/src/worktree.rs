@@ -1788,6 +1788,11 @@ pub struct PrStatus {
     /// Who opened it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub author: String,
+    /// It comes from another repository (a fork): its branch and checks are not this repository's.
+    pub cross_repo: bool,
+    /// The repository its branch is in, `owner/name`; empty when gh names none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub head_repo: String,
     /// When it last changed, ISO 8601 (`pr list` only; empty from `pr view`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub updated_at: String,
@@ -1811,7 +1816,7 @@ pub fn pr_status(
         out if out.success() => {}
         _ => return Err("gh is not signed in".into()),
     }
-    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,mergeStateStatus,additions,deletions,createdAt,author,headRefName,headRefOid,baseRefName,reviewDecision,latestReviews,statusCheckRollup,body";
+    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,mergeStateStatus,additions,deletions,createdAt,author,headRefName,headRefOid,baseRefName,reviewDecision,latestReviews,statusCheckRollup,body,isCrossRepository,headRepository,headRepositoryOwner";
     let mut args = vec!["pr", "view"];
     if let Some(u) = url {
         args.push(u);
@@ -1952,6 +1957,14 @@ fn pr_of_json(v: &serde_json::Value) -> PrStatus {
         body: str_at("body"),
         author: v["author"]["login"].as_str().unwrap_or_default().into(),
         updated_at: str_at("updatedAt"),
+        cross_repo: v["isCrossRepository"] == true,
+        head_repo: match (
+            v["headRepositoryOwner"]["login"].as_str(),
+            v["headRepository"]["name"].as_str(),
+        ) {
+            (Some(o), Some(n)) if !o.is_empty() && !n.is_empty() => format!("{o}/{n}"),
+            _ => String::new(),
+        },
     }
 }
 

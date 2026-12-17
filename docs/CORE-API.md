@@ -1686,7 +1686,8 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run
   or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
   `pending`), mergeable, merge_state (gh's `mergeStateStatus`), review, reviews: [{author, state, body}], created_at,
-  body, mergeability}` (`updated_at` is filled only by a `pr list` row). `mergeability` is the one word the PR panel
+  body, cross_repo, head_repo?, mergeability}` (`updated_at` is filled only by a `pr list` row; `cross_repo` is true for
+  a request from another repository, a fork, and `head_repo` is the `owner/name` its branch is in). `mergeability` is the one word the PR panel
   draws, first match wins: `merged`, `closed`, `draft`, `conflicts` (`mergeable` CONFLICTING), `checks_failing` (a check
   failed), `waiting` (a check is pending or GitHub has not worked out whether it can merge), `blocked` (a review is
   required or asked for changes, or `merge_state` is BLOCKED or BEHIND), else `ready`. `{state:"none"}` when the
@@ -1724,7 +1725,8 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   `worktree_merge` stays separate.
 - **Watching a pull request** (`crate::pr_watch`, the panel's "Watch this PR and fix"): `thread_pr_watch {thread_id,
   on}` -> `{watching, verdict, fixes, head, tries, limit, log: [{at, text}]}` starts or stops; starting reads the
-  request at once (a thread with no request is an error and is not left watching). `thread_pr_watch_state {thread_id}`
+  request at once (a thread with no request, or a request from a fork, is an error and is not left watching: a fork's
+  checks and branch are someone else's, so a watch never sends anything for one). `thread_pr_watch_state {thread_id}`
   -> the same. Each read of a watched request (the minute poll above, the panel, or any `thread_pr_status`) reduces it
   to a verdict: `merged`, `closed`, `conflict` (`mergeable` CONFLICTING), `red` (a check failed), `pending` (checks
   running, or mergeable not yet known) or `green`, and reads its review threads (`thread_pr_panel`'s `detail`). A
