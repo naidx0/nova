@@ -3953,4 +3953,21 @@ mod tests {
             .count();
         assert_eq!(ended, ROUTINE_RUNS_KEPT);
     }
+
+    #[test]
+    fn a_template_that_only_looks_needs_no_shell() {
+        for t in crate::routine_templates::all() {
+            if t.routine.access != Some(Access::Read) {
+                continue;
+            }
+            for shell in [" gh ", "CLI", " git ", "terminal", "shell"] {
+                assert!(
+                    !t.routine.prompt.contains(shell),
+                    "{} asks for {shell:?}: {}",
+                    t.id,
+                    t.routine.prompt
+                );
+            }
+        }
+    }
 }
