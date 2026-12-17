@@ -2772,8 +2772,10 @@ async fn handshake(
 /// may restart the server, refuse the call or stop the server ([`Renew`]).
 ///
 /// With `elicit`, the agent's `initialize` tells the server it may ask a form (`capabilities.elicitation`), and a
-/// server's `elicitation/create` is answered with what `elicit(params)` gives (the person's card, or a decline); the
-/// agent never sees it, and `params` come with every secret taken out ([`scrub`]). It is awaited as `approve` is: nothing else moves until it is answered.
+/// server's `elicitation/create` during a tool call is answered with what `elicit(params)` gives (the person's card, or
+/// a decline); the agent never sees it, and `params` come with every secret taken out ([`scrub`]). Both sides keep
+/// moving while the person is asked: the agent cancelling the call it came in cancels it (the server is answered
+/// `cancel`). A question outside a tool call, or while another is open, is declined at once.
 #[allow(clippy::too_many_arguments)]
 pub async fn relay_renewing<R, W, X, Xut, F, Fut, N, Nut, E, Eut>(
     mut child: Box<dyn ChildWrapper>,
@@ -2811,6 +2813,9 @@ where
     // Set when the server was stopped ([`Renew::Stop`]): the text every request is answered with from then on.
     let mut stopped: Option<String> = None;
     let mut deferral = crate::toolsearch::Deferral::over(search_over);
+    // The server's question the person is being asked: its id, the calls in flight when it came (it belongs to one of
+    // them), and the answer it waits on. One at a time.
+    let mut asking: Option<(Value, BTreeSet<String>, std::pin::Pin<Box<Eut>>)> = None;
     let r: std::io::Result<()> = async {
         loop {
             tokio::select! {
@@ -2841,9 +2846,21 @@ where
                             init = Some(v.clone());
                         }
                         Some("notifications/initialized") => initialized = Some(v.clone()),
-                        // A cancelled request may never be answered: it no longer holds a restart back.
+                        // A cancelled request may never be answered: it no longer holds a restart back, and a call
+                        // cancelled is no longer one a server's question may come in.
                         Some("notifications/cancelled") => {
-                            pending.remove(&v["params"]["requestId"].to_string());
+                            let rid = v["params"]["requestId"].to_string();
+                            pending.remove(&rid);
+                            calls.remove(&rid);
+                            // Every call the open question may have come in is cancelled: so is the question.
+                            if let Some((_, during, _)) = asking.as_mut() {
+                                during.remove(&rid);
+                                if during.is_empty() {
+                                    let (id, ..) = asking.take().expect("an open question");
+                                    let cancel = json!({"jsonrpc": "2.0", "id": id, "result": {"action": "cancel"}});
+                                    to_server.write_all(format!("{cancel}\n").as_bytes()).await?;
+                                }
+                            }
                         }
                         _ => {}
                     }
@@ -2932,10 +2949,14 @@ where
                             m["method"] == "elicitation/create" && m.get("id").is_some()
                         });
                         if let Some(m) = asked {
-                            let result = elicit(scrub_value(&m["params"], &secrets)).await;
-                            let answer = json!({"jsonrpc": "2.0", "id": m["id"], "result": result});
-                            to_server.write_all(format!("{answer}\n").as_bytes()).await?;
-                            to_server.flush().await?;
+                            if calls.is_empty() || asking.is_some() {
+                                let no = json!({"jsonrpc": "2.0", "id": m["id"], "result": crate::asks::elicit_declined()});
+                                to_server.write_all(format!("{no}\n").as_bytes()).await?;
+                                to_server.flush().await?;
+                            } else {
+                                let answer = Box::pin(elicit(scrub_value(&m["params"], &secrets)));
+                                asking = Some((m["id"].clone(), calls.keys().cloned().collect(), answer));
+                            }
                             continue;
                         }
                     }
@@ -2950,6 +2971,17 @@ where
                     }
                     output.write_all(format!("{out}\n").as_bytes()).await?;
                     output.flush().await?;
+                }
+                result = async {
+                    match asking.as_mut() {
+                        Some((_, _, answer)) => answer.as_mut().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let (id, ..) = asking.take().expect("an open question");
+                    let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
+                    to_server.write_all(format!("{answer}\n").as_bytes()).await?;
+                    to_server.flush().await?;
                 }
             }
         }
