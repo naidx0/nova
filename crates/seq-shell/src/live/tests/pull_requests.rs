@@ -982,3 +982,49 @@ async fn only_the_linked_request_on_the_checkouts_origin_is_read() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn failed_watch_writes_and_queue_inserts_never_claim_a_send() {
+    let dir = scratch("pr-write");
+    let project = wt_project(&dir);
+    let gh = FakeGh::new(&dir);
+    let db = dir.join("watch.db");
+    let app = live_app_on(
+        &dir,
+        Arc::new(Mutex::new(Store::open(&db).unwrap())),
+        vec![],
+    );
+    let live = &app.live;
+    let tid = live
+        .store
+        .guard()
+        .create_thread_as(
+            "Request",
+            "codex",
+            None,
+            "chat",
+            Some(&project.to_string_lossy()),
+        )
+        .unwrap();
+    live.store.guard().set_session_pr(tid, URL).unwrap();
+    let raw = rusqlite::Connection::open(db).unwrap();
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
+        graphql(&[]),
+    ));
+    raw.execute_batch("CREATE TRIGGER deny_watch BEFORE INSERT ON app_kv WHEN NEW.key LIKE 'thread.pr_watch.%' BEGIN SELECT RAISE(ABORT, 'watch unavailable'); END;").unwrap();
+    assert!(live.pr_watch_set(tid, true, gh.path.clone()).await.is_err());
+    raw.execute_batch("DROP TRIGGER deny_watch; CREATE TRIGGER deny_queue BEFORE INSERT ON turn_queue BEGIN SELECT RAISE(ABORT, 'queue unavailable'); END;").unwrap();
+    let state = live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    assert_eq!(state["fixes"], 0);
+    assert!(queued(live, tid).is_empty());
+    raw.execute_batch("DROP TRIGGER deny_queue; CREATE TRIGGER deny_save BEFORE UPDATE ON app_kv WHEN NEW.key LIKE 'thread.pr_watch.%' BEGIN SELECT RAISE(ABORT, 'save unavailable'); END;").unwrap();
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert!(queued(live, tid).is_empty());
+    raw.execute_batch("DROP TRIGGER deny_save;").unwrap();
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(queued(live, tid).len(), 1);
+    assert_eq!(live.pr_watch_state(tid)["fixes"], 1);
+    drop(raw);
+    let _ = std::fs::remove_dir_all(dir);
+}

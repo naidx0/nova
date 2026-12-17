@@ -520,8 +520,9 @@ async fn a_pr_watch_fix_turn_is_refused_computer_use_and_runs_everything_else() 
         )
         .unwrap();
     assert_eq!(
+        // A failed dispatch now returns None, so require a confirmed start.
         live.send_fix_turn(tid, "fix the checks".into(), crate::pr_watch::WHO),
-        "started"
+        Some("started")
     );
     let said = || -> String {
         let s = live.store.lock().unwrap();
