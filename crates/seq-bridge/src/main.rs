@@ -136,6 +136,7 @@ async fn run() -> R<()> {
         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or("Missing launcher")?;
     let bearer = format!("Bearer {key}");
+    let opening = tokio::task::spawn_blocking(|| boot::open_store(boot::Paths::app()?).map_err(e));
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(e)?;
@@ -172,16 +173,11 @@ async fn run() -> R<()> {
         .await
         .map_err(e)??;
     drop(listener);
-    let app = tokio::task::spawn_blocking(|| {
-        let paths = boot::Paths::app()?;
-        let real = paths.guard_id.is_some();
-        // The credential store is asked about a session only when an account server is set (the setting, or
-        // SEQUENCE_ID_URL with no store yet).
-        let account = real
-            && sequence_core::Store::open_read_only(paths.store.join("sequence.db"))
-                .or_else(|_| sequence_core::Store::memory_db())
-                .is_ok_and(|s| seq_shell::account::signed_in(&s));
-        let b = boot::boot_with(paths, None, boot::app_peers(), account).map_err(e)?;
+    let opened = opening.await.map_err(e)??;
+    let app = tokio::task::spawn_blocking(move || {
+        let real = opened.paths.guard_id.is_some();
+        let account = real && seq_shell::account::signed_in(&opened.db);
+        let b = boot::boot_with(opened, None, boot::app_peers(), account).map_err(e)?;
         boot::start_services(&b, real);
         Ok::<_, String>(b)
     })

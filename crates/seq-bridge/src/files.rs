@@ -1,4 +1,5 @@
 use seq_shell::{e, Api, R};
+use sequence_core::worktree::{git_dir, git_head, git_text};
 use serde_json::{json, Value};
 use std::{
     io::Read,
@@ -127,7 +128,10 @@ pub fn skill(api: &Api, p: &Value, save: bool) -> R<Value> {
     Ok(Value::Null)
 }
 
-fn git(root: &Path, args: &[&str]) -> R<String> {
+#[cfg(not(test))]
+use run_git as git;
+
+fn run_git(root: &Path, args: &[&str]) -> R<String> {
     let mut c = Command::new("git");
     sequence_core::process::hide_console(&mut c);
     c.current_dir(root).args(args);
@@ -235,17 +239,29 @@ fn walk(root: &Path, max: usize) -> Vec<String> {
     out
 }
 
-/// The folders listed last, each kept until a file under it is created, removed or renamed: an `@` mention and a
-/// search ask on every keystroke, and each `git ls-files` costs a process start (~40 ms on Windows, more in a big
-/// repository).
-struct Listings(sequence_core::sync::Mutex<Vec<(PathBuf, Listing)>>);
+/// Answers kept per folder for the folders asked about last, each until something under the folder changes it: its
+/// files (an `@` mention and a search ask on every keystroke) and its changes (a live run's window asks on each
+/// refresh, several a second). Each answer costs git process starts (~40 ms each on Windows, more in a big repository).
+struct Listings<T = Vec<String>>(sequence_core::sync::Mutex<Vec<(PathBuf, Listing<T>)>>, Keep);
 
-struct Listing {
-    names: Arc<Vec<String>>,
+struct Listing<T> {
+    names: Arc<T>,
     at: Instant,
-    /// Set by the folder's watcher when a file appears, goes or is renamed, or when the watcher fails.
+    /// Set by the folder's watcher on an event that changes the answer ([`Keep::writes`]), or when the watcher fails.
     stale: Arc<AtomicBool>,
     watch: Option<notify::RecommendedWatcher>,
+    /// [`git_state`] as the answer was read, when [`Keep::git`].
+    git: Vec<Option<String>>,
+}
+
+/// What makes a kept answer stale, and how long it is kept at most.
+struct Keep {
+    /// A write to a file changes the answer, not only a file created, removed or renamed.
+    writes: bool,
+    /// The answer is git's: HEAD, the branch and the index are looked at on each ask ([`git_state`]).
+    git: bool,
+    watched: Duration,
+    unwatched: Duration,
 }
 
 /// Folders kept at once, each with its watcher.
@@ -254,22 +270,58 @@ const KEEP: usize = 4;
 const WATCHED_FOR: Duration = Duration::from_secs(30);
 /// A folder the watcher cannot watch is listed again after this.
 const UNWATCHED_FOR: Duration = Duration::from_secs(2);
+/// A folder's files: changed by a file created, removed or renamed.
+const NAMES: Keep = Keep {
+    writes: false,
+    git: false,
+    watched: WATCHED_FOR,
+    unwatched: UNWATCHED_FOR,
+};
+/// What no file event or git file shows (an ignore rule outside the folder) is seen within this.
+const CHANGES_FOR: Duration = Duration::from_secs(2);
+/// A folder's changes: by any write under it too, and by git's state. Never kept without a watcher.
+const EDITS: Keep = Keep {
+    writes: true,
+    git: true,
+    watched: CHANGES_FOR,
+    unwatched: Duration::ZERO,
+};
 
 impl Listings {
     const fn new() -> Self {
-        Listings(sequence_core::sync::Mutex::new(Vec::new()))
+        Listings::with(NAMES)
+    }
+}
+
+impl<T> Listings<T> {
+    const fn with(keep: Keep) -> Self {
+        Listings(sequence_core::sync::Mutex::new(Vec::new()), keep)
     }
 
-    /// `root`'s names: the kept list while it is fresh, else `list(root)`'s, kept. Git's own folder never makes a
-    /// list stale: git rewrites its index on a plain `status`.
-    fn get(&self, root: &Path, list: impl FnOnce(&Path) -> R<Vec<String>>) -> R<Arc<Vec<String>>> {
+    /// `root`'s answer: the kept one while it is fresh, else `list(root)`'s, kept. Git's own folder never makes an
+    /// answer stale: git rewrites its index on a plain `status`.
+    fn get(&self, root: &Path, list: impl FnOnce(&Path) -> R<T>) -> R<Arc<T>> {
         // Kept by the folder's real path; git and the watcher get the path as given (Windows' `\\?\` form is no cwd).
         let key = root.canonicalize().map_err(e)?;
+        // Read before the answer, so git moving while it is read shows at the next ask.
+        let git = if self.1.git {
+            let Ok(state) = git_state(root) else {
+                // Invalid metadata cannot tell us whether even a previous good answer is still fresh.
+                self.0.lock().map_err(e)?.retain(|(p, _)| *p != key);
+                return list(root).map(Arc::new);
+            };
+            state
+        } else {
+            vec![]
+        };
         let kept = {
             let mut slots = self.0.lock().map_err(e)?;
             let at = slots.iter().position(|(p, _)| *p == key);
             let slot = at.map(|i| slots.remove(i));
-            if let Some((_, l)) = slot.as_ref().filter(|(_, l)| l.fresh()) {
+            if let Some((_, l)) = slot
+                .as_ref()
+                .filter(|(_, l)| l.fresh(&self.1) && l.git == git)
+            {
                 let names = l.names.clone();
                 slots.extend(slot);
                 return Ok(names);
@@ -281,7 +333,7 @@ impl Listings {
             Some((_, l)) if l.watch.is_some() => (l.stale, l.watch),
             _ => {
                 let stale = Arc::new(AtomicBool::new(false));
-                let watch = watch(root, &key, stale.clone());
+                let watch = watch(root, &key, stale.clone(), self.1.writes);
                 (stale, watch)
             }
         };
@@ -299,27 +351,74 @@ impl Listings {
                 at: Instant::now(),
                 stale,
                 watch,
+                git,
             },
         ));
         Ok(names)
     }
 }
 
-impl Listing {
-    fn fresh(&self) -> bool {
+impl<T> Listing<T> {
+    fn fresh(&self, keep: &Keep) -> bool {
         let keep = if self.watch.is_some() {
-            WATCHED_FOR
+            keep.watched
         } else {
-            UNWATCHED_FOR
+            keep.unwatched
         };
         !self.stale.load(Ordering::SeqCst) && self.at.elapsed() < keep
     }
 }
 
-/// Watches `root` (whose real path is `real`) and below; `stale` is set by any event that can change its list of files.
-fn watch(root: &Path, real: &Path, stale: Arc<AtomicBool>) -> Option<notify::RecommendedWatcher> {
-    use notify::{event::ModifyKind, EventKind, RecursiveMode, Watcher};
-    // A write to a file it lists (`Modify(Data)`, Windows' `Modify(Any)`) changes no name: only these do.
+/// What git reads besides the files under a folder, as of now: HEAD and the branch it names, by their text; a reftable's
+/// list, the packed refs, the index and the exclude file, by size and time. A commit, checkout, reset or `git add`
+/// changes it at once, in a linked worktree too (whose git folder is elsewhere), whatever a watcher has said yet. Empty
+/// in no checkout. On an error, ask git without keeping the answer.
+fn git_state(root: &Path) -> std::io::Result<Vec<Option<String>>> {
+    use std::io::ErrorKind::InvalidData;
+    let Some(own) = git_dir(root)? else {
+        return Ok(vec![]);
+    };
+    let common = match git_text(&own, "commondir")? {
+        None => own.as_path(),
+        // A linked worktree lives at <common>/worktrees/<id>. Leave other layouts to git.
+        Some(dir) if dir.trim() == "../.." => own
+            .parent()
+            .filter(|p| p.ends_with("worktrees"))
+            .and_then(Path::parent)
+            .ok_or(InvalidData)?,
+        Some(_) => return Err(InvalidData.into()),
+    };
+    let stat = |p: PathBuf| {
+        let m = p.symlink_metadata().ok()?;
+        Some(format!("{} {:?}", m.len(), m.modified().ok()))
+    };
+    let head = git_head(&own)?;
+    let branch = match head.trim().strip_prefix("ref: ") {
+        Some(name) => git_text(common, name)?,
+        None => None,
+    };
+    Ok(vec![
+        Some(head),
+        branch,
+        git_text(common, "reftable/tables.list")?,
+        stat(common.join("packed-refs")),
+        stat(own.join("index")),
+        stat(common.join("info").join("exclude")),
+    ])
+}
+
+/// Watches `root` (whose real path is `real`) and below; `stale` is set by any event that can change its list of files,
+/// and with `writes` by a write to one.
+fn watch(
+    root: &Path,
+    real: &Path,
+    stale: Arc<AtomicBool>,
+    writes: bool,
+) -> Option<notify::RecommendedWatcher> {
+    use notify::{
+        event::{AccessKind, AccessMode, ModifyKind},
+        EventKind, RecursiveMode, Watcher,
+    };
     let bases = [root.to_path_buf(), real.to_path_buf()];
     let in_git = move |p: &Path| {
         bases.iter().any(|b| {
@@ -333,14 +432,19 @@ fn watch(root: &Path, real: &Path, stale: Arc<AtomicBool>) -> Option<notify::Rec
             Err(_) => true,
             Ok(ev) if ev.need_rescan() || ev.paths.is_empty() => true,
             Ok(ev) => {
-                matches!(
-                    ev.kind,
+                let counts = match ev.kind {
                     EventKind::Any
-                        | EventKind::Other
-                        | EventKind::Create(_)
-                        | EventKind::Remove(_)
-                        | EventKind::Modify(ModifyKind::Name(_))
-                ) && !ev.paths.iter().all(|p| in_git(p))
+                    | EventKind::Other
+                    | EventKind::Create(_)
+                    | EventKind::Remove(_)
+                    | EventKind::Modify(ModifyKind::Name(_)) => true,
+                    // A write (`Modify(Data)`, Windows' `Modify(Any)`) changes a file, never a name. A read (git's,
+                    // as it answers) changes nothing.
+                    EventKind::Modify(_)
+                    | EventKind::Access(AccessKind::Close(AccessMode::Write)) => writes,
+                    EventKind::Access(_) => false,
+                };
+                counts && !ev.paths.iter().all(|p| in_git(p))
             }
         };
         if lists {
@@ -411,6 +515,16 @@ pub fn changes(root: &Path) -> R<Value> {
         rows.push(json!({"name":name,"add":add,"del":0}));
     }
     Ok(json!(rows))
+}
+
+/// [`changes`], kept per folder until a file under it is written, created or removed, or git's HEAD, branch or index
+/// moves, and for [`CHANGES_FOR`] at most: a live run's window asks on each of its refreshes.
+pub fn changes_kept(root: &Path) -> R<Value> {
+    static KEPT: Listings<Value> = Listings::with(EDITS);
+    if !root.is_dir() {
+        return Err("Folder not found".into());
+    }
+    Ok((*KEPT.get(root, changes)?).clone())
 }
 pub fn read(root: &Path, name: &str) -> R<Value> {
     if !Path::new(name)
@@ -512,7 +626,27 @@ pub fn host_state(api: &Api, p: &Value) -> Value {
     json!({"thread": p["thread"], "online": online})
 }
 
+/// The branch checked out at `root`, from git's HEAD file: a live run's window asks on every refresh, and a git process
+/// costs ~40 ms to start on Windows. Null when HEAD is detached or `root` is in no checkout; git answers only for a HEAD
+/// the file cannot name (a reftable repository's, a bare one).
 pub fn branch(root: &Path) -> Value {
+    if !root.is_dir() {
+        return Value::Null;
+    }
+    match git_dir(root) {
+        Ok(None) if !root.join("HEAD").is_file() => return Value::Null,
+        Ok(Some(dir)) => {
+            if let Ok(head) = git_head(&dir) {
+                let head = head.trim();
+                match head.strip_prefix("ref: refs/heads/") {
+                    Some(name) if name != ".invalid" => return json!(name),
+                    None if !head.starts_with("ref: ") => return Value::Null,
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
     json!(git(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .ok()
         .map(|s| s.trim().to_owned()))
@@ -587,7 +721,7 @@ pub fn turn_changes(root: Option<&Path>, rows: &[sequence_core::store::Message])
         .iter()
         .any(|((id, _), (a, d))| Some(*id) == current && (a.is_none() || d.is_none()))
     {
-        if let Some(Value::Array(rows)) = root.and_then(|dir| changes(dir).ok()) {
+        if let Some(Value::Array(rows)) = root.and_then(|dir| changes_kept(dir).ok()) {
             for row in rows {
                 if let Some(name) = row["name"].as_str() {
                     git_rows.insert(name.to_owned(), row);
@@ -612,8 +746,19 @@ pub fn turn_changes(root: Option<&Path>, rows: &[sequence_core::store::Message])
 }
 
 #[cfg(test)]
+use tests::git;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local!(static GITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+    pub(super) fn git(root: &Path, args: &[&str]) -> R<String> {
+        GITS.with(|n| n.set(n.get() + 1));
+        run_git(root, args)
+    }
+
     /// A folder is listed once while nothing under it changes (git's own folder included); a file created or removed
     /// under it is in the next list, and only the folders listed last are kept.
     #[test]
@@ -713,6 +858,344 @@ mod tests {
             json!([{"name":"a.txt","add":1,"del":1},{"name":"b.txt","add":1,"del":0}])
         );
         assert!(changes(&dir.join("missing")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// A throwaway repository on branch `trunk` with `a.txt` ("one\ntwo\n") committed.
+    fn repo(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("seq-bridge-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        in_git(&dir, &["init", "-q"]);
+        in_git(&dir, &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        in_git(&dir, &["add", "a.txt"]);
+        in_git(&dir, &["commit", "-qm", "first"]);
+        dir
+    }
+    fn in_git(dir: &Path, args: &[&str]) {
+        let who = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        git(dir, &[&who[..], args].concat()).unwrap();
+    }
+    /// The git processes this thread started so far.
+    fn gits() -> usize {
+        GITS.with(|n| n.get())
+    }
+    /// The branch comes from git's own files with no git process (a live run's window asks on every refresh): a branch,
+    /// one just checked out, a folder inside the checkout, a linked worktree; null when detached or in no checkout.
+    /// Only a HEAD file that names no branch the files can say (a reftable repository's) asks git.
+    #[test]
+    fn the_branch_is_read_without_starting_git() {
+        let dir = repo("branch");
+        let read = |root: &Path| {
+            let before = gits();
+            let name = branch(root);
+            (name, gits() - before)
+        };
+        assert_eq!(read(&dir), (json!("trunk"), 0));
+        std::fs::create_dir_all(dir.join("src/deep")).unwrap();
+        assert_eq!(read(&dir.join("src/deep")), (json!("trunk"), 0));
+        in_git(&dir, &["checkout", "-q", "-b", "feature/x"]);
+        assert_eq!(read(&dir), (json!("feature/x"), 0), "just checked out");
+        let wt = dir.with_extension("wt");
+        let _ = std::fs::remove_dir_all(&wt);
+        in_git(
+            &dir,
+            &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+        );
+        assert_eq!(read(&wt), (json!("side"), 0), "a linked worktree");
+        in_git(&dir, &["checkout", "-q", "--detach"]);
+        assert_eq!(read(&dir), (Value::Null, 0), "detached");
+        let plain = dir.with_extension("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(read(&plain), (Value::Null, 0), "in no checkout");
+        assert_eq!(read(&dir.join("missing")), (Value::Null, 0), "no folder");
+        let table = dir.with_extension("reftable");
+        std::fs::create_dir_all(table.join(".git")).unwrap();
+        std::fs::write(table.join(".git/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
+        assert_eq!(read(&table).1, 1, "git says which branch");
+        for d in [&dir, &wt, &plain, &table] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+    fn no_git_cache(root: &Path) {
+        let kept = Listings::with(EDITS);
+        for n in 1..=2 {
+            let answer = kept.get(root, |_| Ok(n)).unwrap();
+            assert_eq!(*answer, n, "invalid metadata must force a fresh Git lookup");
+        }
+        assert!(kept.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn git_metadata_rejects_unsafe_head_paths_before_joining_them() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("work");
+        std::fs::create_dir_all(root.join(".git/refs/heads")).unwrap();
+        let outside = t.path().join("outside");
+        std::fs::write(&outside, "outside the repository").unwrap();
+        for target in [
+            "../../outside",
+            "refs/heads/../../../../outside",
+            outside.to_str().unwrap(),
+            "refs/heads/topic..x",
+            "refs/heads/x\\y",
+            "refs/heads/x\0y",
+            "refs/heads//x",
+            "refs/heads/C:/x",
+        ] {
+            std::fs::write(root.join(".git/HEAD"), format!("ref: {target}\n")).unwrap();
+            assert_eq!(
+                sequence_core::worktree::branch_at(&root),
+                None,
+                "{target:?}"
+            );
+            let before = gits();
+            branch(&root);
+            assert_eq!(gits() - before, 1, "ask Git for {target:?}");
+            no_git_cache(&root);
+        }
+    }
+
+    #[test]
+    fn git_metadata_falls_back_for_oversized_and_non_regular_files() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let dot = root.join(".git");
+        let large = " ".repeat(64 * 1024 + 1);
+        std::fs::write(&dot, &large).unwrap();
+        let before = gits();
+        branch(root);
+        assert_eq!(gits() - before, 1, "oversized .git");
+        no_git_cache(root);
+        std::fs::remove_file(&dot).unwrap();
+        std::fs::create_dir_all(dot.join("refs/heads")).unwrap();
+        std::fs::create_dir(dot.join("reftable")).unwrap();
+        let head = dot.join("HEAD");
+        std::fs::write(&head, format!("ref: refs/heads/main{large}")).unwrap();
+        let before = gits();
+        branch(root);
+        assert_eq!(gits() - before, 1, "oversized HEAD");
+        no_git_cache(root);
+        std::fs::write(&head, "ref: refs/heads/main\n").unwrap();
+        std::fs::write(dot.join("commondir"), "../..\n").unwrap();
+        no_git_cache(root);
+        std::fs::remove_file(dot.join("commondir")).unwrap();
+        for name in [
+            "commondir",
+            "refs/heads/main",
+            "reftable/tables.list",
+            "HEAD",
+        ] {
+            let path = dot.join(name);
+            std::fs::write(&path, &large).unwrap();
+            no_git_cache(root);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            no_git_cache(root);
+            std::fs::remove_dir(path).unwrap();
+        }
+    }
+
+    fn redirect_folder(link: &Path, outside: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside, link).unwrap();
+        #[cfg(windows)]
+        {
+            let mut cmd = Command::new("cmd");
+            sequence_core::process::hide_console(&mut cmd);
+            cmd.args(["/C", "mklink", "/J"]).arg(link).arg(outside);
+            let result =
+                sequence_core::process::run_bounded(cmd, Duration::from_secs(5), 4096).unwrap();
+            assert!(
+                result.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn git_metadata_does_not_follow_a_redirected_refs_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("work");
+        let outside = t.path().join("outside");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(outside.join("heads")).unwrap();
+        std::fs::write(outside.join("heads/main"), "outside").unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        redirect_folder(&root.join(".git").join("refs"), &outside);
+        no_git_cache(&root);
+    }
+
+    #[test]
+    fn git_metadata_leaves_a_redirected_gitdir_parent_to_git() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("work");
+        let outside = t.path().join("outside");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        in_git(&outside, &["init", "-q", "--bare", "private"]);
+        in_git(
+            &outside.join("private"),
+            &["symbolic-ref", "HEAD", "refs/heads/topic"],
+        );
+        let dot = root.join(".git");
+        std::fs::write(&dot, "gitdir: ../outside/private\n").unwrap();
+        let before = gits();
+        assert_eq!(branch(&root), json!("topic"));
+        assert_eq!(gits(), before, "a direct pointer needs no Git process");
+        assert!(git_state(&root).is_ok());
+
+        let link = root.join("redirect");
+        redirect_folder(&link, &outside);
+        for pointer in [PathBuf::from("redirect/private"), link.join("private")] {
+            std::fs::write(&dot, format!("gitdir: {}\n", pointer.display())).unwrap();
+            let before = gits();
+            assert_eq!(branch(&root), json!("topic"));
+            assert_eq!(gits() - before, 1, "ask Git for {}", pointer.display());
+            assert!(sequence_core::worktree::git_dir(&root).is_err());
+            assert_eq!(sequence_core::worktree::branch_at(&root), None);
+            no_git_cache(&root);
+        }
+    }
+
+    /// A folder's changes are read once while nothing changes. A commit, a reset or another branch checked out is in the
+    /// next answer at once, also in a linked worktree, whose git folder no watcher of the folder sees; so is a new
+    /// repository.
+    #[test]
+    fn kept_changes_follow_commits_and_checkouts_at_once() {
+        use std::sync::atomic::AtomicUsize;
+        let dir = repo("kept");
+        std::fs::write(dir.join("a.txt"), "one\nthree\n").unwrap();
+        let edited = json!([{"name":"a.txt","add":1,"del":1}]);
+        let runs = AtomicUsize::new(0);
+        let read = |root: &Path| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            changes(root)
+        };
+        let kept = Listings::with(EDITS);
+        assert_eq!(*kept.get(&dir, read).unwrap(), edited);
+        #[cfg(target_os = "macos")]
+        {
+            // wait: macOS FSEvents can replay the setup writes above right after `watch` starts.
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        // Git may refresh its index once as it reads, which is a change to read again for.
+        kept.get(&dir, read).unwrap();
+        let baseline = runs.load(Ordering::SeqCst);
+        for _ in 0..5 {
+            assert_eq!(*kept.get(&dir, read).unwrap(), edited);
+        }
+        // Git writes in its own folder as it works: only HEAD, a branch and the index count.
+        std::fs::write(dir.join(".git").join("FETCH_HEAD"), "").unwrap();
+        // wait: a real file watcher delivers the .git write (or nothing) in its own time; no event says "none came".
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(*kept.get(&dir, read).unwrap(), edited);
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            baseline,
+            "read again with nothing changed"
+        );
+        in_git(&dir, &["commit", "-qam", "second"]);
+        assert_eq!(*kept.get(&dir, read).unwrap(), json!([]), "a commit");
+        in_git(&dir, &["reset", "-q", "--soft", "HEAD~1"]);
+        assert_eq!(*kept.get(&dir, read).unwrap(), edited, "a reset");
+        in_git(&dir, &["commit", "-qam", "second"]);
+        in_git(&dir, &["branch", "-q", "old", "HEAD~1"]);
+        in_git(&dir, &["symbolic-ref", "HEAD", "refs/heads/old"]);
+        assert_eq!(*kept.get(&dir, read).unwrap(), edited, "another branch");
+        let wt = dir.with_extension("kept-wt");
+        let _ = std::fs::remove_dir_all(&wt);
+        in_git(
+            &dir,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "side",
+                wt.to_str().unwrap(),
+                "trunk",
+            ],
+        );
+        std::fs::write(wt.join("b.txt"), "new\n").unwrap();
+        in_git(&wt, &["add", "b.txt"]);
+        assert_eq!(
+            *kept.get(&wt, read).unwrap(),
+            json!([{"name":"b.txt","add":1,"del":0}])
+        );
+        let key = wt.canonicalize().unwrap();
+        assert!(
+            kept.0.lock().unwrap().iter().any(|(p, _)| *p == key),
+            "the linked worktree stays cacheable"
+        );
+        in_git(&wt, &["commit", "-qm", "b"]);
+        assert_eq!(
+            *kept.get(&wt, read).unwrap(),
+            json!([]),
+            "a worktree's commit"
+        );
+        let plain = dir.with_extension("kept-plain");
+        let _ = std::fs::remove_dir_all(&plain);
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::write(plain.join("c.txt"), "c\n").unwrap();
+        assert_eq!(*kept.get(&plain, read).unwrap(), json!([]));
+        in_git(&plain, &["init", "-q"]);
+        assert_eq!(
+            *kept.get(&plain, read).unwrap(),
+            json!([{"name":"c.txt","add":1,"del":0}]),
+            "a new repository"
+        );
+        // Kept no longer than CHANGES_FOR, whatever the watcher says.
+        let before = runs.load(Ordering::SeqCst);
+        for (_, l) in kept.0.lock().unwrap().iter_mut() {
+            l.at = Instant::now().checked_sub(CHANGES_FOR).unwrap();
+        }
+        kept.get(&plain, read).unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), before + 1, "read again");
+        for d in [&dir, &wt, &plain] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+    /// A file written (in place, at the same size too), created or removed under the folder is in a later answer: the
+    /// watcher says so in its own time.
+    #[test]
+    fn kept_changes_follow_edits() {
+        let dir = repo("edits");
+        let kept = Listings::with(EDITS);
+        assert_eq!(*kept.get(&dir, changes).unwrap(), json!([]));
+        let until = |want: Value| {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                // Never older than CHANGES_FOR: only the watcher can make the answer stale here.
+                for (_, l) in kept.0.lock().unwrap().iter_mut() {
+                    l.at = Instant::now();
+                }
+                let got = (*kept.get(&dir, changes).unwrap()).clone();
+                if got == want || Instant::now() > end {
+                    return got;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        std::fs::write(dir.join("a.txt"), "one\nsix\n").unwrap();
+        let edited = json!([{"name":"a.txt","add":1,"del":1}]);
+        assert_eq!(until(edited.clone()), edited);
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        assert_eq!(until(json!([])), json!([]), "written back");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/b.txt"), "b\n").unwrap();
+        let new_b = json!([{"name":"src/b.txt","add":1,"del":0}]);
+        assert_eq!(until(new_b.clone()), new_b);
+        std::fs::remove_file(dir.join("src/b.txt")).unwrap();
+        assert_eq!(until(json!([])), json!([]), "removed");
         let _ = std::fs::remove_dir_all(&dir);
     }
     /// A folder that is no git repository lists its own files (not dependency or hidden folders) and has no changes,

@@ -23,6 +23,10 @@ seq-accounts = { path="../seq-accounts" }
 notify = "8.2"
 portable-pty = "0.9"
 serde = { workspace = true, features = ["derive"] }
+# The bridge installs no logger and no tracing subscriber, so every log and tracing callsite in what it links (iroh,
+# quinn, hyper, rmcp, notify) goes nowhere: compile them out of release, as seqd does (dev and test builds keep them).
+log = { version = "0.4", features = ["release_max_level_off"] }
+tracing = { version = "0.1", default-features = false, features = ["release_max_level_off"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 [target.'cfg(windows)'.dependencies]
@@ -32,3 +36,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_JobO
 seq-vault = { path = "../seq-vault", features = ["testing"] }
 getrandom = "0.4"
 tempfile = "3"
+
+# `log` and `tracing` are here for their release_max_level_off feature only, never called from seq-bridge.
+[package.metadata.cargo-machete]
+ignored = ["log", "tracing"]

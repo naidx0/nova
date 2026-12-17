@@ -18,12 +18,13 @@ pub(crate) fn start(
 ) -> Booted {
     let net = net.clone();
     boot::boot_with(
-        Paths {
+        boot::open_store(Paths {
             store: dir.join("app"),
             data: dir.join("data"),
             home: dir.to_owned(),
             guard_id: None,
-        },
+        })
+        .unwrap(),
         Some(Box::new(|| {
             vec![sequence_core::detect::DetectedCli {
                 kind: "codex".into(),

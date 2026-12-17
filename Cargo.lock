@@ -4968,6 +4968,7 @@ dependencies = [
  "getrandom 0.4.3",
  "jiff",
  "libc",
+ "log",
  "notify",
  "portable-pty",
  "seq-accounts",
@@ -4982,6 +4983,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "tracing",
  "windows 0.62.2",
 ]
 

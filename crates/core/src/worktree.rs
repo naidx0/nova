@@ -18,6 +18,7 @@ use crate::sync::Mutex;
 use crate::writing::Written;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{self, ErrorKind::InvalidData, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
@@ -359,25 +360,114 @@ pub fn branch_prefix(setting: &str) -> String {
 /// The branch checked out in the worktree that holds `dir` (or a folder under it), read from git's own files with no
 /// process: `None` for a folder outside a Git checkout, or a detached HEAD.
 pub fn branch_at(dir: &Path) -> Option<String> {
-    let dot = dir
-        .ancestors()
-        .map(|d| d.join(".git"))
-        .find(|g| g.exists())?;
-    let gitdir = if dot.is_dir() {
-        dot
-    } else {
-        let link = std::fs::read_to_string(&dot).ok()?;
-        let gitdir = PathBuf::from(link.trim().strip_prefix("gitdir:")?.trim());
-        if gitdir.is_absolute() {
-            gitdir
-        } else {
-            dot.parent()?.join(gitdir)
-        }
-    };
-    let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    let head = git_head(&git_dir(dir).ok()??).ok()?;
     head.trim()
         .strip_prefix("ref: refs/heads/")
         .map(str::to_string)
+}
+
+/// Missing loose refs are normal (packed refs or an unborn branch). Unsafe files must disable the fast path.
+pub fn git_text(dir: &Path, name: &str) -> io::Result<Option<String>> {
+    const MAX: u64 = 64 * 1024;
+    if !Path::new(name)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(InvalidData.into());
+    }
+    let path = dir.join(name);
+    refuse_links(dir, path.parent().ok_or(InvalidData)?).map_err(io::Error::other)?;
+    let meta = match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    if !meta.is_file() || is_link(&meta) || meta.len() > MAX {
+        return Err(InvalidData.into());
+    }
+    let file = crate::envapi::open_exact(&path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || is_link(&meta) {
+        return Err(InvalidData.into());
+    }
+    let mut text = String::new();
+    file.take(MAX + 1).read_to_string(&mut text)?;
+    if text.len() > MAX as usize {
+        return Err(InvalidData.into());
+    }
+    Ok(Some(text))
+}
+
+/// Only a detached object ID or a safe relative ref can be used without asking Git.
+pub fn git_head(dir: &Path) -> io::Result<String> {
+    let head = git_text(dir, "HEAD")?.ok_or(InvalidData)?;
+    let value = head.trim();
+    let valid = match value.strip_prefix("ref: refs/") {
+        Some(name) => {
+            !name.contains("..")
+                && !name.contains(['\\', ':', ' '])
+                && !name.chars().any(char::is_control)
+                && name
+                    .split('/')
+                    .all(|part| !part.is_empty() && !part.ends_with('.'))
+        }
+        None => matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit()),
+    };
+    if !valid {
+        return Err(InvalidData.into());
+    }
+    Ok(head)
+}
+
+/// The git folder of the checkout `dir` is in (the nearest `.git` at or above it): that folder, or the one a linked
+/// worktree's `.git` file names. `None` outside a checkout, an error when Git needs to resolve it.
+pub fn git_dir(dir: &Path) -> io::Result<Option<PathBuf>> {
+    for root in dir.ancestors() {
+        let meta = match root.join(".git").symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            result => result?,
+        };
+        let root = real(root).map_err(io::Error::other)?;
+        if meta.is_dir() && !is_link(&meta) {
+            return Ok(Some(root.join(".git")));
+        }
+        let link = git_text(&root, ".git")?.ok_or(InvalidData)?;
+        let name = link
+            .trim()
+            .strip_prefix("gitdir:")
+            .ok_or(InvalidData)?
+            .trim();
+        if name.is_empty() {
+            return Err(InvalidData.into());
+        }
+        return linked_git_dir(&root.join(name)).map(Some);
+    }
+    Ok(None)
+}
+
+/// Check each directory before resolving a later `..`. Keep the expected path so `open_exact`
+/// can detect a redirect even if a parent changes after this walk.
+fn linked_git_dir(path: &Path) -> io::Result<PathBuf> {
+    use std::path::Component;
+    if !path.is_absolute() {
+        return Err(InvalidData.into());
+    }
+    let mut at = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                at.pop();
+            }
+            Component::Normal(name) => {
+                at.push(name);
+                let meta = at.symlink_metadata()?;
+                if !meta.is_dir() || is_link(&meta) {
+                    return Err(InvalidData.into());
+                }
+            }
+            _ => at.push(part),
+        }
+    }
+    Ok(at)
 }
 
 fn check_thread(id: &str) -> Result<(), String> {
