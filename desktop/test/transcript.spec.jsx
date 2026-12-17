@@ -27,6 +27,10 @@ beforeEach(() => {
     if (this.matches(".longList > div")) return parseFloat(this.style.height);
     return this.classList.contains("transcript") ? 640 : 160;
   });
+  const setTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop").set;
+  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (value) {
+    setTop.call(this, Math.min(value, this.scrollHeight - this.clientHeight));
+  });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   draws.mockClear();
@@ -93,16 +97,70 @@ test("a streaming parser agrees with a fresh split at every partial line and aft
   }
 });
 
+// Deliver the scroll queued by a bottom write after layout changes, before ResizeObserver.
+test.each(["shorter pane", "longer reply"])("a queued scroll keeps following a %s", async (change) => {
+  let resize;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback) { this.callback = callback; }
+    observe(el) { if (el.classList.contains("transcript")) resize = this.callback; }
+    disconnect() {}
+  });
+  await thread(2)("reply");
+  const pane = host.querySelector(".transcript");
+  expect(pane.scrollTop).toBe(15360);
+  if (change === "shorter pane") vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(440);
+  else vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(16200);
+  pane.dispatchEvent(new Event("scroll"));
+  resize();
+  expect(pane.scrollTop).toBe(15560);
+
+  pane.scrollTop -= 64;
+  pane.dispatchEvent(new Event("scroll"));
+  resize();
+  expect(pane.scrollTop).toBe(15496);
+  pane.scrollTop++;
+  pane.dispatchEvent(new Event("scroll"));
+  resize();
+  expect(pane.scrollTop).toBe(15560);
+});
+
+test.each([false, true])("a cached thread stays put until a new prompt is sent (restored: %s)", async (restored) => {
+  const position = { id: 1, offset: 120 };
+  const props = { position, working: true, changes: [], artifacts: [], open: vi.fn() };
+  const prompt = (id) => ({ id, role: "user", body: "Prompt " + id, created_at: id });
+  const render = (messages, live) => act(async () => root.render(<Transcript {...props} messages={messages} live={live} />));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
+    return { top: this.dataset.turn ? -this.closest(".transcript").scrollTop : 0 };
+  });
+  await render([prompt(1), prompt(2)], "reply");
+  const pane = host.querySelector(".transcript");
+  expect(pane.scrollTop).toBe(120);
+  if (restored) await new Promise(requestAnimationFrame);
+  await render([prompt(1), prompt(2)], "reply continues");
+  expect(pane.scrollTop).toBe(120);
+  await render([prompt(1), prompt(2), prompt(3)], "");
+  await new Promise(requestAnimationFrame);
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+});
+
+test("a room follows our send but leaves a reader in place for a peer's prompt", async () => {
+  const props = { conversation: { members: [], pilots: [] }, working: true, changes: [], artifacts: [], open: vi.fn(), live: "" };
+  const messages = [1, 2].map((id) => ({ id, role: "user", body: "Prompt " + id, created_at: id }));
+  await act(async () => root.render(<Transcript {...props} messages={messages.slice(0, 1)} />));
+  const pane = host.querySelector(".transcript");
+  pane.scrollTop = 100;
+  pane.dispatchEvent(new Event("scroll"));
+  await act(async () => root.render(<Transcript {...props} messages={messages} />));
+  expect(pane.scrollTop).toBe(100);
+  await act(async () => root.render(<Transcript {...props} messages={messages} sent={Date.now()} />));
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+});
+
 test("measuring history keeps the end pinned before the browser delivers scroll events", async () => {
   // The live turn fills a screen. History starts at its estimated size, then the row refs measure it.
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function () {
     const height = this.querySelector(".longList > div")?.style.height;
     return (parseFloat(height) || 0) + 640;
-  });
-  const tops = new WeakMap();
-  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function () { return tops.get(this) ?? 0; });
-  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (top) {
-    tops.set(this, Math.min(top, this.scrollHeight - this.clientHeight));
   });
   await thread(100)("first");
   const pane = host.querySelector(".transcript");

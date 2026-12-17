@@ -287,6 +287,7 @@ export const Transcript = memo(function Transcript({
   const el = useRef<HTMLDivElement>(null);
   const restore = useRef(position?.id);
   const follow = useRef(restore.current == null);
+  const pinned = useRef<number | undefined>(undefined);
   const still = useRef(0);
   const spacer = useRef<HTMLDivElement>(null);
   const [nearHistory, showHistory] = useState(true);
@@ -298,7 +299,10 @@ export const Transcript = memo(function Transcript({
   const keep = useCallback(() => {
     const pane = el.current;
     if (!pane) return;
-    if (follow.current && window.getSelection()?.isCollapsed) pane.scrollTop = pane.scrollHeight;
+    if (follow.current && window.getSelection()?.isCollapsed) {
+      pane.scrollTop = pane.scrollHeight;
+      pinned.current = pane.scrollTop;
+    }
     checkHistory(pane);
   }, [checkHistory]);
   // The column keeps to its end from its first paint and whenever it or its pane changes size (a streamed word, the
@@ -349,8 +353,19 @@ export const Transcript = memo(function Transcript({
     overscan: 2,
   });
   const height = rows.getTotalSize();
-  // A scroll event can precede ResizeObserver when measured rows replace their estimates.
-  useLayoutEffect(keep, [height, keep]);
+  // Reopening preserves the reading position. A new prompt resumes following, even during
+  // restoration. In a room another member can start a turn, so only use our own send.
+  const first = groups.at(-1)?.[0];
+  const prompt = room ? sent : first?.role === "user" ? first.id : undefined;
+  const previous = useRef(prompt);
+  useLayoutEffect(() => {
+    if (prompt != null && prompt !== previous.current) {
+      restore.current = undefined;
+      follow.current = true;
+    }
+    previous.current = prompt;
+    keep();
+  }, [height, prompt, keep]);
   const visible = nearHistory ? rows.getVirtualItems() : [];
   // Save the first visible turn on departure. Its absolute scroll position can change when the
   // virtualizer replaces estimates with measurements, so restore relative to its message id.
@@ -411,7 +426,9 @@ export const Transcript = memo(function Transcript({
       ref={el}
       onScroll={(e) => {
         const t = e.currentTarget;
-        follow.current = t.scrollHeight - t.scrollTop - t.clientHeight < 64;
+        // Our scroll can arrive after the bottom moves but before ResizeObserver catches up.
+        if (t.scrollTop !== pinned.current) follow.current = t.scrollHeight - t.scrollTop - t.clientHeight < 64;
+        pinned.current = undefined;
         checkHistory(t);
         // The thumb shows only while the column moves.
         t.dataset.scrolling = "";
