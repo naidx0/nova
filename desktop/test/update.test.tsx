@@ -6,7 +6,7 @@ import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import { execSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { ConnectMachine, UpdateOffer } from "../src/api";
 import type { Step } from "../src/update";
@@ -189,6 +189,19 @@ test("a verified update saves the open thread, starts the swap, then quits", asy
   ]);
 });
 
+test("a swap that cannot start leaves the app open", async () => {
+  const failing = deps({
+    launch: async () => {
+      throw Error("spawn powershell.exe ENOENT");
+    },
+  });
+  await assert.rejects(updater.install(failing.args), /could not start/);
+  assert.equal(failing.did.includes("quit"), false, "the app stays open: nothing would bring it back");
+  // The real start: a program that cannot run rejects (never an error event nobody hears), one that runs resolves.
+  await assert.rejects(updater.start({ command: join(world(), "missing.exe"), args: [] }));
+  await updater.start({ command: process.execPath, args: ["-e", "0"] });
+});
+
 test("the swap's paths stay data, never script", () => {
   const win = updater.swap("win32", { pid: 7, staged: "C:\\d\\it's", root: "C:\\Example" });
   const script = win.args.at(-1);
@@ -297,6 +310,141 @@ test("Windows: an app still running after the wait leaves the install untouched"
   } finally {
     live.kill();
   }
+});
+
+test("Windows: the swap goes in when the app was started from its own folder, as its Start menu shortcut starts it", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old", ["stale.txt"]);
+  windowsInstall(staged, "new");
+  // The shortcut starts the app in its install folder, and the swap the app starts inherits that working folder.
+  const plan = updater.swap("win32", { pid: dead(), staged, root, wait: 2, hidden: true });
+  const run = spawnSync(plan.command, plan.args, { windowsHide: true, encoding: "utf8", cwd: root });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(read(join(root, "version.txt")), "new", "the new install went in");
+  assert.match(run.stdout, /opened/);
+  assert.equal(existsSync(join(root, "stale.txt")), false);
+  assert.equal(existsSync(root + ".old"), false);
+});
+
+test("Windows: the swap the app starts runs after the app has quit, and opens the new install", { skip: !onWindows && "PowerShell swap" }, async () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old");
+  windowsInstall(staged, "new");
+  // The app as it updates: it runs in its install folder, starts the swap the way main.cjs does, then quits.
+  const app = spawnSync(process.execPath, ["-e", [
+    `const updater = require(${JSON.stringify(createRequire(import.meta.url).resolve("../updater.cjs"))});`,
+    `const plan = updater.swap("win32", { pid: process.pid, staged: ${JSON.stringify(staged)}, root: ${JSON.stringify(root)}, wait: 10, hidden: true });`,
+    "updater.start(plan).then(() => process.exit(0), (err) => { console.error(err.message); process.exit(2); });",
+  ].join("\n")], { cwd: root, encoding: "utf8", windowsHide: true });
+  assert.equal(app.status, 0, app.stderr);
+  const until = Date.now() + 20000;
+  while (Date.now() < until && !(read(join(root, "version.txt")) === "new" && !existsSync(root + ".old")))
+    await new Promise((r) => setTimeout(r, 200));
+  assert.equal(read(join(root, "version.txt")), "new", "the swap ran once the app was gone");
+  assert.equal(existsSync(root + ".old"), false);
+});
+
+test("Windows: a hold on the install that ends within the wait is waited out", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old");
+  windowsInstall(staged, "new");
+  // Another program working in the install for a moment: its working folder keeps the folder from moving.
+  const held = spawn(process.execPath, ["-e", "setTimeout(() => {}, 3000)"], { cwd: root, windowsHide: true, stdio: "ignore" });
+  try {
+    const run = runWindows(updater.swap("win32", { pid: dead(), staged, root, wait: 15, hidden: true }));
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(read(join(root, "version.txt")), "new");
+    assert.match(run.stdout, /opened/);
+    assert.equal(existsSync(root + ".old"), false);
+  } finally {
+    held.kill();
+  }
+});
+
+test("Windows: the installer's bin folder, seqd on the PATH, is kept across the swap", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old", ["bin/seqd.cmd", "stale.txt"]);
+  windowsInstall(staged, "new");
+  const run = runWindows(updater.swap("win32", { pid: dead(), staged, root, wait: 1, hidden: true }));
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(read(join(root, "version.txt")), "new");
+  assert.equal(existsSync(join(root, "bin", "seqd.cmd")), true, "seqd stays on the PATH");
+  assert.equal(existsSync(join(root, "stale.txt")), false, "nothing else of the old install lingers");
+  assert.equal(existsSync(root + ".old"), false);
+});
+
+test("Windows: a release that ships its own bin folder keeps it, not the old one", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old", ["bin/old-only.txt"]);
+  writeFileSync(join(root, "bin", "seqd.cmd"), "old");
+  windowsInstall(staged, "new");
+  put(staged, ["bin/seqd.cmd"], "new");
+  const run = runWindows(updater.swap("win32", { pid: dead(), staged, root, wait: 1, hidden: true }));
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(read(join(root, "bin", "seqd.cmd")), "new", "the release's own bin goes in");
+  assert.equal(existsSync(join(root, "bin", "old-only.txt")), false, "the old bin is not laid over it");
+});
+
+test("Windows: a hold on the install that outlasts the wait leaves it untouched and opens it again", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old");
+  windowsInstall(staged, "new");
+  const held = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { cwd: root, windowsHide: true, stdio: "ignore" });
+  try {
+    const started = Date.now();
+    const run = runWindows(updater.swap("win32", { pid: dead(), staged, root, wait: 2, hidden: true }));
+    assert.ok(Date.now() - started < 8000, `waited ${Date.now() - started} ms`);
+    assert.notEqual(run.status, 0, run.stdout + run.stderr);
+    assert.equal(read(join(root, "version.txt")), "old", "the install was not touched");
+    assert.match(run.stdout, /opened/, "the old version opens again");
+    assert.equal(existsSync(root + ".old"), false);
+  } finally {
+    held.kill();
+  }
+});
+
+test("Windows: the reopened app starts in the home folder, off the install and out of the system folder", { skip: !onWindows && "PowerShell swap" }, async () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old");
+  windowsInstall(staged, "new");
+  // The new install's app is a stand-in that writes the folder it started in, then quits.
+  copyFileSync(process.execPath, join(staged, "sequence.exe"));
+  const record = join(w, "record.cjs"), startedIn = join(w, "started-in.txt");
+  writeFileSync(record, "require('fs').writeFileSync(process.env.STARTED_IN, process.cwd()); process.exit(0);");
+  const plan = updater.swap("win32", { pid: dead(), staged, root, wait: 2, hidden: true });
+  const env = { ...process.env, NODE_OPTIONS: "--require " + JSON.stringify(record.replace(/\\/g, "/")), STARTED_IN: startedIn };
+  const run = spawnSync(plan.command, plan.args, { windowsHide: true, encoding: "utf8", cwd: root, env });
+  assert.equal(run.status, 0, run.stderr);
+  const until = Date.now() + 15000;
+  while (Date.now() < until && !read(startedIn)) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(read(startedIn)?.toLowerCase(), homedir().toLowerCase());
+});
+
+// Characters PowerShell reads as syntax: the curly quotes it takes for a single quote, a variable, its escape character,
+// a statement end, a call and spaces.
+const AWKWARD = "Ex\u2019 \u2018\u201A\u201B $a `b; c & d";
+
+test("Windows: an install path PowerShell would read as syntax stays data in the swap", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = join(world(), AWKWARD), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old");
+  windowsInstall(staged, "new");
+  const run = runWindows(updater.swap("win32", { pid: dead(), staged, root, wait: 2, hidden: true }));
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(read(join(root, "version.txt")), "new");
+  assert.match(run.stdout, /opened/);
+  assert.equal(existsSync(root + ".old"), false);
+});
+
+test("start hands over a program and its arguments whole, whatever their characters", async () => {
+  const dir = join(world(), AWKWARD);
+  mkdirSync(dir);
+  const program = join(dir, onWindows ? "stand-in.exe" : "stand-in");
+  copyFileSync(process.execPath, program);
+  const out = join(dir, "argument.txt"), arg = AWKWARD + " '\"x\\";
+  await updater.start({ command: program, args: ["-e", "require('fs').writeFileSync(process.argv[1], process.argv[2])", out, arg] });
+  const until = Date.now() + 15000;
+  while (Date.now() < until && !read(out)) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(read(out), arg);
 });
 
 /** A Mac-shaped install: a bundle folder saying `tag`. */

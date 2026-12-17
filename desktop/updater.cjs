@@ -2,6 +2,7 @@
 // update.rs: only a release whose nova.json a release key signed counts, and its archive is refused unless its size and
 // SHA-256 match that manifest). Here: the notes of every release since this one, rolled up; the swap of the verified
 // folder into the install once this app has quit; and the thread to reopen after it.
+const { spawn } = require("node:child_process");
 const { realpathSync } = require("node:fs");
 
 /** A release version as three numbers, or null for anything else (a prerelease, a nightly, a typo). */
@@ -86,6 +87,12 @@ function installRoot(platform, execPath) {
 }
 
 /**
+ * `s` as a PowerShell single-quoted literal. Windows PowerShell takes five characters for a single quote: ' and the
+ * curly U+2018 to U+201B. Each is doubled, so none can end the literal.
+ */
+const psQuote = (s) => "'" + String(s).replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'";
+
+/**
  * The detached step that swaps the verified Nova in once this one has quit, then opens it again. It waits `wait` seconds
  * at most for this app and its engine pair to leave the install, and changes nothing if they have not. The old install
  * is moved aside whole, never copied over in place, and comes back if the new one does not go in complete; it is
@@ -93,17 +100,20 @@ function installRoot(platform, execPath) {
  */
 function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
   if (platform === "win32") {
-    const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
     // A process reports its long path; an install reached by its 8.3 short name would never match it.
     try {
       root = realpathSync.native(root);
     } catch {}
     const script = [
       "$ErrorActionPreference = 'Stop'",
-      `$root = [IO.Path]::GetFullPath(${q(root)}).TrimEnd('\\')`,
-      `$staged = ${q(staged)}`,
+      `$root = [IO.Path]::GetFullPath(${psQuote(root)}).TrimEnd('\\')`,
+      `$staged = ${psQuote(staged)}`,
       "$old = $root + '.old'",
       "$app = Join-Path $root 'sequence.exe'",
+      // The app runs in its install folder (its shortcut's Start in) and this script inherits that working folder,
+      // which keeps the folder from being moved: work from the system folder instead.
+      "Set-Location -LiteralPath ([Environment]::SystemDirectory)",
+      "[Environment]::CurrentDirectory = [Environment]::SystemDirectory",
       "$open = $true",
       "try {",
       // One deadline for both waits, so the whole wait stays within `wait` seconds.
@@ -116,13 +126,26 @@ function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
       "    Start-Sleep -Milliseconds ([Math]::Max(0, [Math]::Min(250, ($until - (Get-Date)).TotalMilliseconds)))",
       "  } while ((Get-Date) -lt $until)",
       "  if ($left) { $open = $false; throw 'Nova is still running; the update was not installed.' }",
-      "  if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }",
-      "  Rename-Item -LiteralPath $root -NewName (Split-Path -Leaf $old)",
+      // A hold on the folder that ends within the wait (a scan of the files the app let go of, a program that was
+      // working there) is waited out.
+      "  while ($true) {",
+      "    try {",
+      "      if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }",
+      "      Rename-Item -LiteralPath $root -NewName (Split-Path -Leaf $old)",
+      "      break",
+      "    } catch {",
+      "      if ((Get-Date) -ge $until) { throw }",
+      "      Start-Sleep -Milliseconds 250",
+      "    }",
+      "  }",
       "  try {",
       "    Copy-Item -LiteralPath $staged -Destination $root -Recurse -Force",
       "    $want = @(Get-ChildItem -LiteralPath $staged -Recurse -Force -File).Count",
       "    $got = @(Get-ChildItem -LiteralPath $root -Recurse -Force -File).Count",
       "    if (-not (Test-Path -LiteralPath $app) -or $got -ne $want) { throw 'The new Nova did not go in whole.' }",
+      // The installer's own folder is no part of a release: its seqd.cmd keeps seqd on the person's PATH.
+      "    $bin = Join-Path $old 'bin'",
+      "    if ((Test-Path -LiteralPath $bin) -and -not (Test-Path -LiteralPath (Join-Path $root 'bin'))) { Copy-Item -LiteralPath $bin -Destination $root -Recurse -Force }",
       "  } catch {",
       "    $open = $false",
       "    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }",
@@ -131,7 +154,7 @@ function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
       "  }",
       "  Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue",
       "} finally {",
-      `  if ($open -and (Test-Path -LiteralPath $app)) { Start-Process -FilePath $app${hidden ? " -WindowStyle Hidden" : ""}; 'opened' }`,
+      `  if ($open -and (Test-Path -LiteralPath $app)) { Start-Process -FilePath $app -WorkingDirectory ([Environment]::GetFolderPath('UserProfile'))${hidden ? " -WindowStyle Hidden" : ""}; 'opened' }`,
       "}",
     ].join("\n");
     return {
@@ -184,9 +207,51 @@ async function install({ found, resume, platform, packaged, pid, execPath, reque
   const plan = swap(platform, { pid, staged, root: installRoot(platform, execPath) });
   const state = resumeState(resume);
   if (state) saveResume(state);
-  launch(plan);
+  try {
+    await launch(plan);
+  } catch {
+    throw Error("The update could not start; nothing was installed");
+  }
   quit();
   return { version: found.latest };
+}
+
+/** One argument as a Windows program reads it from its command line (the C runtime's rules, as Node writes them). */
+const winArg = (a) => (a && !/[\s"]/.test(a) ? a : '"' + a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"');
+
+/**
+ * Starts the swap on its own, to outlive this app. Resolves once it runs and rejects when it cannot start, so the app
+ * never quits for a swap that is not there.
+ */
+function start({ command, args }) {
+  return new Promise((started, failed) => {
+    if (process.platform !== "win32") {
+      const child = spawn(command, args, { detached: true, stdio: "ignore" });
+      child.once("error", failed).once("spawn", () => {
+        child.unref();
+        started();
+      });
+      return;
+    }
+    // A detached Windows PowerShell has no console and exits without running a line, and an attached child ends with
+    // the app (Node keeps it in a job that closes with the app). So an attached PowerShell, with a console of its own
+    // and no window, starts the swap as a process of its own, outside that job, and returns.
+    const boot = [
+      "$ErrorActionPreference = 'Stop'",
+      "$i = New-Object Diagnostics.ProcessStartInfo",
+      "$i.FileName = " + psQuote(command),
+      "$i.Arguments = " + psQuote(args.map(winArg).join(" ")),
+      "$i.UseShellExecute = $false",
+      "$i.CreateNoWindow = $true",
+      "[void][Diagnostics.Process]::Start($i)",
+    ].join("\n");
+    const encoded = Buffer.from(boot, "utf16le").toString("base64");
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.once("error", failed).once("exit", (code) => (code === 0 ? started() : failed(Error("The update could not start"))));
+  });
 }
 
 /** The engine's own cadence (update.rs POLL_EVERY). */
@@ -233,6 +298,7 @@ module.exports = {
   swap,
   resumeState,
   install,
+  start,
   poll,
   offerOf,
   answer,
