@@ -1690,7 +1690,8 @@ impl AcpSession {
                 )
                 .on_receive_request(
                     async move |req: CreateElicitationRequest, responder, _cx| {
-                        // An agent's form asks the person through our card; anything else is declined at once.
+                        // An agent's form asks the person through our card; anything else (a link, a form no card
+                        // can draw) is declined at once.
                         let params = serde_json::to_value(&req).unwrap_or_default();
                         let respond = move |v: serde_json::Value| {
                             if let Ok(r) = serde_json::from_value::<CreateElicitationResponse>(v) {
@@ -1701,13 +1702,12 @@ impl AcpSession {
                             respond(serde_json::json!({"action": "decline"}));
                             return Ok(());
                         }
-                        let Some(fields) = asks::elicited(&params) else {
+                        let Some((fields, input)) = asks::elicit_form(&params, &req.message) else {
                             respond(serde_json::json!({"action": "decline"}));
                             return Ok(());
                         };
                         let n = ecounter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let id = format!("acp-ask-{n}");
-                        let input = asks::elicited_questions(&fields, &req.message);
                         let answer: Answer = Box::new(move |reply| {
                             respond(match reply {
                                 Some((d, message)) => match asks::elicited_content(&fields, message)

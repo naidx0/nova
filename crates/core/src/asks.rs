@@ -621,7 +621,7 @@ fn limits(f: &Asked) -> Option<String> {
 
 /// A form elicitation's fields, or `None` for anything a card cannot ask (a URL, a type it does not know). No `mode` is a
 /// form: an MCP server of the 2025-06-18 spec sends none.
-pub fn elicited(params: &Value) -> Option<Vec<Asked>> {
+fn elicited(params: &Value) -> Option<Vec<Asked>> {
     if params.get("mode").is_some_and(|m| m != "form") {
         return None;
     }
@@ -736,7 +736,7 @@ pub fn elicited(params: &Value) -> Option<Vec<Asked>> {
 }
 
 /// The fields as the card's questions (the `elicitation` vendor ask).
-pub fn elicited_questions(fields: &[Asked], message: &str) -> Value {
+fn elicited_questions(fields: &[Asked], message: &str) -> Value {
     let questions: Vec<Value> = fields
         .iter()
         .map(|f| {
@@ -796,6 +796,16 @@ pub fn elicited_content(fields: &[Asked], message: Option<&str>) -> Option<Value
     Some(Value::Object(out))
 }
 
+/// A form elicitation as the card asks it: its fields and the `elicitation` card's input, `message` its words. `None`
+/// for a form a card cannot draw ([`vendor_fields`]: more than [`MAX_FIELDS`] fields, a pick of one choice, words longer
+/// than a card says): it is declined at once, never left waiting on a card the app cannot show.
+pub fn elicit_form(params: &Value, message: &str) -> Option<(Vec<Asked>, Value)> {
+    let fields = elicited(params)?;
+    let input = elicited_questions(&fields, message);
+    vendor_fields("elicitation", &input)?;
+    Some((fields, input))
+}
+
 /// The `ElicitResult` of a question nobody answered: a decline.
 pub fn elicit_declined() -> Value {
     json!({"action": "decline"})
@@ -804,18 +814,17 @@ pub fn elicit_declined() -> Value {
 /// What a connector's server is answered when it asks a question in the middle of a tool call (MCP
 /// `elicitation/create`, through `seqd connector-run`): `ask(input)` puts the `elicitation` card, its message naming
 /// `server`, and gives the answers on a yes. Every field answered is an accept with them as its content; a no, a timeout,
-/// nobody to ask or a missing field is a decline. A form the card cannot draw (a link to open, a type it does not know)
-/// is declined without asking.
+/// nobody to ask or a missing field is a decline. A form the card cannot draw ([`elicit_form`]) is declined without
+/// asking.
 pub async fn elicit_answer<A, Fut>(server: &str, params: &Value, ask: A) -> Value
 where
     A: FnOnce(Value) -> Fut,
     Fut: std::future::Future<Output = Option<String>>,
 {
-    let Some(fields) = elicited(params) else {
+    let message = params["message"].as_str().unwrap_or_default();
+    let Some((fields, input)) = elicit_form(params, &format!("{server}: {message}")) else {
         return elicit_declined();
     };
-    let message = params["message"].as_str().unwrap_or_default();
-    let input = elicited_questions(&fields, &format!("{server}: {message}"));
     match elicited_content(&fields, ask(input).await.as_deref()) {
         Some(content) => json!({"action": "accept", "content": content}),
         None => elicit_declined(),
