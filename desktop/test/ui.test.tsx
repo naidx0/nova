@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { register } from "node:module";
 import { brotliDecompressSync } from "node:zlib";
-import type { Data } from "../src/api";
+import type { Data, Subagent } from "../src/api";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProjectMark, patterns, tones, toneName, Ring, Wave, Dots, Ping, Shimmer, reels } from "../src/icons";
 import {
@@ -1962,9 +1962,14 @@ test("a module loaded after the first paint never fails the window; the transcri
 // parent's list does not name. Only the engine knows which (`parent_folder`); a row that does not say opens nothing.
 test("a side thread's file links open the parent's Files only when it works in the parent's folder here", () => {
   const files = { list: ["src/app.ts"], root: "/studio", open() {} };
-  assert.equal(app.sideFiles({ parent_folder: true }, files), files);
-  assert.equal(app.sideFiles({ parent_folder: false }, files), null);
-  assert.equal(app.sideFiles({ worktree: "" }, files), null, "no machine name is not proof it runs here");
-  assert.equal(app.sideFiles({ worktree: "", machine_name: "Studio Mac" }, files), null);
+  const row: Subagent = {
+    id: "2", title: "Check", model: "two", effort: "", worktree: "", running: false, done: true, stopped: false,
+    failed: false, elapsed_secs: 0,
+  };
+  const remote: Subagent = { ...row, machine_name: "Studio Mac" };
+  assert.equal(app.sideFiles({ ...row, parent_folder: true }, files), files);
+  assert.equal(app.sideFiles({ ...row, parent_folder: false }, files), null);
+  assert.equal(app.sideFiles(row, files), null, "no machine name is not proof it runs here");
+  assert.equal(app.sideFiles(remote, files), null);
   assert.match(source, /<ProjectFiles\.Provider value=\{sideFiles\(child, projectFiles\)\}>\s*<Transcript\s+key=\{child\.id\}/);
 });
