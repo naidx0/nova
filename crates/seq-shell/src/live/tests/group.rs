@@ -11,6 +11,71 @@ fn group_fake_asking(tag: &str, mode: Mode, agent: &str, calls: Value) -> GroupF
     group_fake_in(tag, mode, agent, calls, false)
 }
 
+/// A Pilot task an earlier version left pending (its run settled, its answer not yet back in the Pilot's direct message)
+/// returns when the app starts, from the store on disk: once, however often the app starts again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pilot_task_left_pending_returns_its_outcome_once_when_the_app_starts() {
+    use sequence_core::settle::{RunOutputEvidence, RunStatus, SettleSummary};
+    let g = group_fake_in("pilot-task-restart", Mode::Ask, "claude", json!([]), true);
+    let dm = g.api.teammate_dm("ada".into(), None).unwrap()["thread_id"]
+        .as_i64()
+        .unwrap();
+    let request = "Check the maple layout";
+    {
+        let s = g.live.store.lock().unwrap();
+        let ada = s.teammate("ada").unwrap().unwrap();
+        s.add_message(dm, "user", "text", request).unwrap();
+        let folder = g.dir.join("project").to_string_lossy().into_owned();
+        let task = s
+            .create_thread_as(request, "claude", None, "chat", Some(&folder))
+            .unwrap();
+        s.add_message(
+            task,
+            "agent",
+            "teammate",
+            &sequence_core::teammates::marker(&ada),
+        )
+        .unwrap();
+        s.set_kv(
+            &format!("pilot_task.pending.{task}"),
+            &format!("{dm}:run-ok"),
+        )
+        .unwrap();
+        let mut summary = SettleSummary::build(RunStatus::Finished, vec![], vec![], vec![]);
+        summary.run_output = Some(RunOutputEvidence {
+            text: "got: the layout holds.".into(),
+            evidence_ids: vec![],
+            detail: String::new(),
+        });
+        s.record_settle_summary(task, "run-ok", &summary).unwrap();
+    }
+    let dir = g.dir.clone();
+    g.live.close_sessions();
+    drop(g);
+    for _ in 0..2 {
+        let store = Arc::new(Mutex::new(Store::open(dir.join("sequence.db")).unwrap()));
+        let app = live_app_on(&dir, store.clone(), vec![]);
+        let rows = store.lock().unwrap().transcript(dm, 10).unwrap();
+        let said: Vec<_> = rows
+            .iter()
+            .map(|m| (m.role.as_str(), m.body.as_str(), m.author.as_deref()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("user", request, None),
+                (
+                    "agent",
+                    "Check the maple layout\ngot: the layout holds.",
+                    Some("mate:ada")
+                ),
+            ]
+        );
+        drop(app);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn pilots_do_not_decide(store: &Store) {
     let mut d = store.pilot_defaults().unwrap();
     d.permission = Some(sequence_core::pilots::Permission::AskFirst);
