@@ -159,3 +159,25 @@ test("a zone this computer does not know reads on this computer's clock, and its
   // The row reads the zone the schedule runs in, which the backend resolves even when the routine names none.
   assert.ok(render({ tz: "Asia/Tokyo", routine: routine({ at: { time: "17:00", weekdays: [] } }) }).includes("Next Tomorrow 17:00"));
 });
+
+test("a waiting question that asks for an answer offers Answer in its thread, not Allow", () => {
+  const why = "It asks for an answer: give it in its thread.";
+  const row = {
+    id: "atlas", pilot: "Atlas", agent: "claude", title: "Morning triage", tz: "UTC",
+    routine: routine({ every_minutes: 60 }), next_at: null, runs: [],
+    needs_you: { id: 5, thread_id: 42, label: "Which runtime?", deadline: 0, live: true, can_allow: false, allow_unavailable_reason: why },
+  };
+  const item = (needs_you: object) => (
+    <r.RoutineItem row={{ ...row, needs_you: { ...row.needs_you, ...needs_you } } as any} now={0} open={false}
+      toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />
+  );
+  const ask = renderToStaticMarkup(item({}));
+  assert.match(ask, new RegExp('<button type="button" class="sq row solid" title="' + why.replace(/[.:]/g, "\\$&") + '">Answer</button>'));
+  assert.doesNotMatch(ask, />Allow</);
+  assert.match(ask, />Decline</);
+  // A question no longer live keeps today's actions: no Answer, Decline and Open.
+  const stale = renderToStaticMarkup(item({ live: false }));
+  assert.doesNotMatch(stale, />Answer</);
+  assert.doesNotMatch(stale, />Allow</);
+  for (const action of ["Decline", "Open"]) assert.match(stale, new RegExp(">" + action + "<"));
+});
