@@ -578,7 +578,8 @@ test("inline preview dimensions and spacing use theme tokens", () => {
 });
 
 test("output actions recheck the engine path for every handoff and never open scripts", async (t) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "output-")));
+  // Match the engine's long Windows paths even when TEMP uses an 8.3 alias.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "output-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const path = join(root, "notes.md");
   writeFileSync(path, "Draft");
