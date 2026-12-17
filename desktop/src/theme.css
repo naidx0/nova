@@ -5571,6 +5571,15 @@ button.filehead .stats,
   grid-row: 1;
   margin: -7px 0 -6px;
 }
+/* Sonner paints its close button black in dark, even on an unstyled toast; here it is the kit's ghost action. */
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast] button.toastClose {
+  background: transparent;
+  color: var(--t3);
+}
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast] button.toastClose:hover {
+  background: var(--line2);
+  color: var(--t1);
+}
 .toastAction {
   grid-column: 2 / -1;
   grid-row: 2;
