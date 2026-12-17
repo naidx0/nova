@@ -231,8 +231,10 @@ pub fn check_local_resume(s: &Store, row: &Thread) -> Result<(), ApiError> {
         return Ok(());
     }
     let thread = row.id;
+    // Read the receipt first: pruning may replace it with a durable marker between reads.
+    let has_receipt = s.remote_task(&format!("remote-{thread}"))?.is_some();
     let name = destination(s, thread)?;
-    if name.is_none() && s.remote_task(&format!("remote-{thread}"))?.is_none() {
+    if name.is_none() && !has_receipt {
         return Ok(());
     }
     let name = name
