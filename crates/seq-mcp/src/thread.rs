@@ -262,17 +262,20 @@ impl ThreadServer {
             return Ok(value);
         }
         if let Some((app, caller)) = &self.app {
-            let notified =
-                tokio::time::timeout_at(until, app.wait_card(caller, self.scope.thread_id, ask))
-                    .await
-                    .map_err(|_| timed_out())?
-                    .map_err(|e| e.to_string())?;
-            if notified {
-                if tokio::time::Instant::now() >= until {
-                    return Err(timed_out());
+            let wake = app.wait_card(caller, self.scope.thread_id, ask);
+            match tokio::time::timeout_at(until, wake).await {
+                Ok(Ok(false)) => {}
+                Ok(Err(e)) => return Err(e.to_string()),
+                // A committed pick can beat its notification to the deadline.
+                Ok(Ok(true)) | Err(_) => {
+                    return pick(&self.store.lock().unwrap())?.ok_or_else(|| {
+                        if tokio::time::Instant::now() >= until {
+                            timed_out()
+                        } else {
+                            "No valid card answer.".into()
+                        }
+                    });
                 }
-                return pick(&self.store.lock().unwrap())?
-                    .ok_or_else(|| "No valid card answer.".into());
             }
         }
         // Standalone servers and hosts without notifications can only see external writes.
@@ -781,12 +784,17 @@ mod tests {
     }
 
     /// A harness whose `await_task` is done with a set result.
-    struct Done(String);
+    #[derive(Default)]
+    struct Done {
+        result: String,
+        card: tokio::sync::Notify,
+    }
 
     #[async_trait::async_trait]
     impl Harness for Done {
         async fn wait_card(&self, _: &Caller, _: i64, _: i64) -> Result<bool, crate::HarnessError> {
-            std::future::pending().await
+            self.card.notified().await;
+            Ok(true)
         }
 
         async fn approve(&self, _: &Caller, _: &str, _: &Value) -> crate::Decision {
@@ -805,7 +813,11 @@ mod tests {
             t: &str,
             _: u64,
         ) -> Result<crate::TaskResult, crate::HarnessError> {
-            Ok(crate::TaskResult::new(t, crate::TaskStatus::Done, &self.0))
+            Ok(crate::TaskResult::new(
+                t,
+                crate::TaskStatus::Done,
+                &self.result,
+            ))
         }
         async fn memory_read(
             &self,
@@ -856,6 +868,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mcp_card_deadline_recovers_a_pick_with_a_late_or_missing_notification() {
+        let store = Store::memory_db().unwrap();
+        let scope = Scope {
+            thread_id: store.create_thread("Test", "claude", None).unwrap(),
+            pilot: "claude".into(),
+            read_only: false,
+            on_its_own: false,
+        };
+        let thread = scope.thread_id;
+        let ask = store.tool_approval_ask(&scope, "Ship?", &[]).unwrap()["ask_id"]
+            .as_i64()
+            .unwrap();
+        let app = Arc::new(Done::default());
+        let server = ThreadServer::new(Arc::new(Mutex::new(store)), scope).with_app(
+            app.clone(),
+            Caller {
+                run_id: "r".into(),
+                depth: 0,
+            },
+        );
+        let wait = || {
+            server.wait_for(ask, Some(1), |s| {
+                s.card_answer_of(thread, ask).map_err(|e| e.to_string())
+            })
+        };
+        let (late, missing) = (wait(), wait());
+        tokio::pin!(late, missing);
+        assert!(futures::poll!(&mut late).is_pending());
+        assert!(futures::poll!(&mut missing).is_pending());
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        // wait: commit before expiry but keep both tool futures parked until the deadline.
+        tokio::time::sleep_until(deadline - Duration::from_millis(250)).await;
+        server
+            .store
+            .lock()
+            .unwrap()
+            .card_answer(thread, ask, "Deny", "me")
+            .unwrap();
+        tokio::time::sleep_until(deadline).await;
+        app.card.notify_one();
+        let (a, b) = tokio::join!(late, missing);
+        assert_eq!((a, b), (Ok("Deny".into()), Ok("Deny".into())));
+    }
+
+    #[tokio::test]
     async fn mcp_card_wait_does_not_reread_while_parked() {
         let store = Store::memory_db().unwrap();
         let scope = Scope {
@@ -865,7 +922,7 @@ mod tests {
             on_its_own: false,
         };
         let server = ThreadServer::new(Arc::new(Mutex::new(store)), scope).with_app(
-            Arc::new(Done(String::new())),
+            Arc::new(Done::default()),
             Caller {
                 run_id: "r".into(),
                 depth: 0,
@@ -902,7 +959,10 @@ mod tests {
             on_its_own: false,
         };
         let server = ThreadServer::new(Arc::new(Mutex::new(store)), scope).with_app(
-            Arc::new(Done(long.clone())),
+            Arc::new(Done {
+                result: long.clone(),
+                ..Default::default()
+            }),
             Caller {
                 run_id: "r".into(),
                 depth: 0,
