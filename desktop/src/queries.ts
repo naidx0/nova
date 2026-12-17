@@ -15,9 +15,9 @@ type Entry = {
   reading?: boolean;
   timer?: ReturnType<typeof setTimeout>;
   bytes?: number;
-  evicted?: boolean;
+  suspended?: boolean;
 };
-type Stream = { text: string; turn: number; finished?: boolean };
+type Stream = { text: string; finished?: boolean };
 const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
 const threadState = ["home", "detail", "activity"];
 
@@ -31,7 +31,7 @@ export class QueryStore {
   private listeners = new Map<string, Set<Listener>>();
   private pending = new Map<string, Stream>();
   private frame = false;
-  private serial = 0;
+  private turns = new Map<string, symbol>();
   speakers: Record<string, string> = {};
 
   constructor(
@@ -51,7 +51,8 @@ export class QueryStore {
         entry = { key, method, params, listeners: new Set(), generation: 0 };
         this.entries.set(key, entry);
       }
-      this.unpin(entry);
+      this.removeRecent(entry);
+      if (!entry.listeners.size) entry.suspended = false;
       entry.listeners.add(fn);
       if (entry.listeners.size === 1 && !entry.reading) this.invalidate(entry);
       return () => {
@@ -61,7 +62,7 @@ export class QueryStore {
         entry.timer = undefined;
         // Only inactive details count against the cache. Measure the whole payload, including artifacts
         // and members, once on departure rather than once per streaming update.
-        if (method === "detail" && entry.snapshot?.data && !entry.evicted) {
+        if (method === "detail" && entry.snapshot?.data && !entry.suspended) {
           const bytes = new TextEncoder().encode(JSON.stringify(entry.snapshot.data)).byteLength;
           if (bytes <= this.maxBytes) {
             this.recent.add(entry);
@@ -81,12 +82,13 @@ export class QueryStore {
     } };
   }
 
-  private unpin(entry: Entry) {
+  private removeRecent(entry: Entry) {
     if (this.recent.delete(entry)) this.bytes -= entry.bytes!;
   }
 
   private drop(entry: Entry) {
-    this.unpin(entry);
+    this.removeRecent(entry);
+    ++entry.generation;
     entry.snapshot = undefined;
     if (!entry.reading) this.entries.delete(entry.key);
   }
@@ -109,23 +111,27 @@ export class QueryStore {
       return;
     }
     if (generation !== entry.generation) {
-      if (!entry.timer && !entry.evicted) void this.read(entry);
+      if (!entry.timer && !entry.suspended) void this.read(entry);
       return;
     }
+    const previous = entry.snapshot;
+    entry.snapshot = result;
     if (method === "detail") {
-      result.position = entry.snapshot?.position ?? {};
+      result.position = previous?.position ?? {};
       const id = params.thread, detail = result.data?.detail;
-      if (result.error) result.data = entry.snapshot?.data;
-      entry.snapshot = result;
+      if (result.error) result.data = previous?.data;
       if (detail?.thread_id === id && detail.turn_started_at_ms == null && this.streams.get(id)?.finished)
         this.publish(id);
     }
-    entry.snapshot = result;
     entry.listeners.forEach((fn) => fn());
   }
 
   private invalidate(entry: Entry, delay = 0) {
-    if (!entry.listeners.size || entry.evicted) return;
+    if (entry.suspended) return;
+    if (!entry.listeners.size) {
+      if (entry.reading) ++entry.generation;
+      return;
+    }
     if (entry.timer && delay) return;
     ++entry.generation;
     clearTimeout(entry.timer);
@@ -146,14 +152,17 @@ export class QueryStore {
     }
   }
 
-  forget(id?: string) {
+  forget(id?: string, active = false) {
     for (const entry of this.entries.values()) {
       if (entry.method !== "detail" || (id && entry.params.thread !== id)) continue;
       if (entry.listeners.size) {
-        if (!id) continue;
-        entry.evicted = true;
+        if (!id && !active) continue;
+        entry.suspended = true;
         clearTimeout(entry.timer);
+        entry.timer = undefined;
         ++entry.generation;
+        entry.snapshot = undefined;
+        entry.listeners.forEach((fn) => fn());
       } else this.drop(entry);
     }
   }
@@ -187,16 +196,20 @@ export class QueryStore {
     this.pending.clear();
   }
 
+  // Stop can be requested before the first text, and can return after the next turn starts.
   turn(id: string) {
-    return (this.pending.get(id) ?? this.streams.get(id))?.turn;
+    if (!this.turns.has(id)) this.turns.set(id, Symbol());
+    return this.turns.get(id)!;
   }
 
-  finish(id: string, turn = this.turn(id)) {
-    if (turn !== this.turn(id)) return;
+  finish(id: string, turn?: symbol) {
+    if (turn && turn !== this.turns.get(id)) return false;
+    this.turns.delete(id);
     const stream = this.pending.get(id) ?? this.streams.get(id);
     this.pending.delete(id);
     if (stream) this.publish(id, this.listeners.has(id) ? { ...stream, finished: true } : undefined);
     this.refresh(threadState, id);
+    return true;
   }
 
   dispatch(topic: string, payload: Data = {}) {
@@ -206,8 +219,8 @@ export class QueryStore {
       if (event?.type === "text") {
         if (payload.author) this.speakers[id] = payload.author;
         const prior = this.pending.get(id) ?? this.streams.get(id);
-        const stream = !prior || prior.finished ? { text: "", turn: ++this.serial } : prior;
-        this.pending.set(id, { turn: stream.turn, text: stream.text + event.delta });
+        if (prior?.finished) this.turns.delete(id);
+        this.pending.set(id, { text: (prior?.finished ? "" : prior?.text ?? "") + event.delta });
         if (!this.frame) {
           this.frame = true;
           this.schedule(() => {
@@ -232,12 +245,22 @@ export class QueryStore {
       const stream = this.pending.get(id) ?? this.streams.get(id);
       return this.refresh(threadState, id, stream && !stream.finished ? 1000 : 100);
     }
-    if (topic === "offline" || topic === "account://changed") {
-      this.forget();
+    const account = topic === "account://changed" || topic === "connect://status";
+    if (topic === "offline" || (account && payload?.signed_in === false)) {
+      this.forget(undefined, true);
       this.pending.clear();
+      this.turns.clear();
       this.streams.forEach((_, key) => this.publish(key));
       this.speakers = {};
       if (topic === "offline") return;
+    }
+    if (topic === "online" || account || (topic === "thread://archived" && payload.archived === false)) {
+      for (const entry of this.entries.values()) {
+        if (entry.suspended && (!id || entry.params.thread === id)) {
+          entry.suspended = false;
+          if (topic !== "online") this.invalidate(entry);
+        }
+      }
     }
     if (topic === "threads://synced" || topic === "online") {
       this.forget();

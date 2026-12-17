@@ -288,10 +288,19 @@ export const Transcript = memo(function Transcript({
   const restore = useRef(position?.id);
   const follow = useRef(restore.current == null);
   const still = useRef(0);
+  const spacer = useRef<HTMLDivElement>(null);
+  const [nearHistory, showHistory] = useState(true);
+  // The virtualizer only knows the history's height. When the newest reply fills the pane it
+  // would still mount several entire Markdown turns above the viewport.
+  const checkHistory = useCallback((pane: HTMLElement) => {
+    if (spacer.current) showHistory(pane.scrollTop < spacer.current.offsetHeight + estimatedTurnHeight);
+  }, []);
   const keep = useCallback(() => {
     const pane = el.current;
-    if (pane && follow.current && window.getSelection()?.isCollapsed) pane.scrollTop = pane.scrollHeight;
-  }, []);
+    if (!pane) return;
+    if (follow.current && window.getSelection()?.isCollapsed) pane.scrollTop = pane.scrollHeight;
+    checkHistory(pane);
+  }, [checkHistory]);
   // The column keeps to its end from its first paint and whenever it or its pane changes size (a streamed word, the
   // live block coming or folding, a picture loading, the composer growing), in the frame it changes, so the bubble
   // being written never drops out of view and jumps back. Scrolled up, it stays where the person put it.
@@ -342,7 +351,7 @@ export const Transcript = memo(function Transcript({
   const height = rows.getTotalSize();
   // A scroll event can precede ResizeObserver when measured rows replace their estimates.
   useLayoutEffect(keep, [height, keep]);
-  const visible = rows.getVirtualItems();
+  const visible = nearHistory ? rows.getVirtualItems() : [];
   // Save the first visible turn on departure. Its absolute scroll position can change when the
   // virtualizer replaces estimates with measurements, so restore relative to its message id.
   useLayoutEffect(() => {
@@ -366,8 +375,15 @@ export const Transcript = memo(function Transcript({
     if (!pane || restore.current == null) return;
     const row = pane.querySelector<HTMLElement>(`[data-turn="${restore.current}"]`);
     if (!row) return;
-    pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top + (position?.offset ?? 0);
-    restore.current = undefined;
+    const align = () => {
+      pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top + (position?.offset ?? 0);
+    };
+    align();
+    const frame = requestAnimationFrame(() => {
+      align();
+      restore.current = undefined;
+    });
+    return () => cancelAnimationFrame(frame);
   });
   const history = useMemo(() => {
     const draw = (turn: Data[]) => <TurnSection turn={turn} {...shared} />;
@@ -396,6 +412,7 @@ export const Transcript = memo(function Transcript({
       onScroll={(e) => {
         const t = e.currentTarget;
         follow.current = t.scrollHeight - t.scrollTop - t.clientHeight < 64;
+        checkHistory(t);
         // The thumb shows only while the column moves.
         t.dataset.scrolling = "";
         clearTimeout(still.current);
@@ -403,7 +420,7 @@ export const Transcript = memo(function Transcript({
       }}
     >
       <div className={windowed ? "measure longList" : "measure"}>
-        {windowed && <div style={{ height }} />}
+        {windowed && <div ref={spacer} style={{ height }} />}
         {last && history.concat(
           <section key={last[0].id} data-turn={last[0].id}>
             <TurnSection turn={last} {...shared} parts={parts} active={working} live={!!live}

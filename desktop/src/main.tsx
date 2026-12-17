@@ -896,8 +896,7 @@ function App() {
     const turn = queries.turn(id);
     call("stop", { thread: id })
       .then(() => {
-        settle(id);
-        queries.finish(id, turn);
+        if (queries.finish(id, turn)) settle(id);
       })
       .catch((e) => {
         setStopping(undefined);

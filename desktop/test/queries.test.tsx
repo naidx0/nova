@@ -117,6 +117,68 @@ test("A to B to A has A on the first render, even with B pending, then reconcile
   assert.deepEqual(back.getSnapshot()?.data, snapshot("1", "updated"));
 });
 
+test("sync fences a detached read, and reconnect cannot show a previous session's detail", async () => {
+  const { store, answers, detail } = delayed();
+  const query = detail("1");
+  const off = query.subscribe(listen);
+  answers[0].resolve(snapshot("1", "warm"));
+  await tick();
+  query.refresh();
+  off();
+  store.dispatch("threads://synced");
+  query.subscribe(listen);
+  answers[1].resolve(snapshot("1", "before sync"));
+  await tick();
+  assert.equal(query.getSnapshot(), undefined);
+  assert.equal(answers.length, 3);
+  answers[2].resolve(snapshot("1", "synced"));
+  await tick();
+  assert.deepEqual(query.getSnapshot()?.data, snapshot("1", "synced"));
+  store.dispatch("offline");
+  assert.equal(query.getSnapshot(), undefined);
+  store.dispatch("online");
+  answers[3].resolve(snapshot("1", "reconnected"));
+  await tick();
+  assert.deepEqual(query.getSnapshot()?.data, snapshot("1", "reconnected"));
+  store.dispatch("account://changed", { signed_in: false });
+  assert.equal(query.getSnapshot(), undefined);
+});
+
+test("archive and delete prevent an outstanding read from repopulating the cache, even on immediate reopen", async () => {
+  for (const topic of ["thread://archived", "thread://deleted"]) {
+    const { store, answers, detail } = delayed();
+    const a = detail("1");
+    const off = a.subscribe(listen);
+    store.dispatch(topic, { thread_id: 1 });
+    off();
+    store.dispatch("thread://archived", { thread_id: 1, archived: false });
+    a.subscribe(listen);
+    answers[0].resolve(snapshot("1", "obsolete"));
+    await tick();
+    assert.equal(a.getSnapshot(), undefined);
+    assert.equal(answers.length, 2);
+    answers[1].resolve(snapshot("1", "restored"));
+    await tick();
+    assert.deepEqual(a.getSnapshot()?.data, snapshot("1", "restored"));
+  }
+});
+
+test("a delayed Stop before the first delta cannot finish the next turn", async () => {
+  const { store, answers, detail } = delayed();
+  detail("1").subscribe(listen);
+  store.live("1").subscribe(listen);
+  const stop = store.turn("1");
+  store.dispatch("thread://event", { thread_id: 1, event: { type: "exit" } });
+  store.dispatch("thread://event", { thread_id: 1, event: { type: "text", delta: "new" } });
+  store.finish("1", stop);
+  store.flush();
+  answers[0].resolve(snapshot("1", "old"));
+  await tick();
+  answers[1].resolve(snapshot("1", "old"));
+  await tick();
+  assert.equal(store.live("1").getSnapshot()?.text, "new");
+});
+
 test("a final read flushes the last frame, survives errors and cannot clear a newer turn", async () => {
   const { answers, store, detail } = delayed();
   detail("1").subscribe(listen);
