@@ -427,6 +427,18 @@ impl Harness for SocketHarness {
             .map(|_| ())
     }
 
+    async fn wait_card(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        ask: i64,
+    ) -> Result<bool, HarnessError> {
+        self.call(json!({"op":"wait_card","caller":caller,"thread_id":thread_id,"ask":ask}))
+            .await?
+            .as_bool()
+            .ok_or_else(|| HarnessError::Failed("Invalid card response".into()))
+    }
+
     async fn thread_changed(
         &self,
         caller: &Caller,
@@ -753,6 +765,15 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                     Err(e) => Err(HarnessError::Failed(e.to_string())),
                 },
             ),
+            "wait_card" => wrap(
+                h.wait_card(
+                    &caller,
+                    v["thread_id"].as_i64().unwrap_or_default(),
+                    v["ask"].as_i64().unwrap_or_default(),
+                )
+                .await
+                .map(Value::Bool),
+            ),
             "thread_changed" => wrap(
                 h.thread_changed(
                     &caller,
@@ -806,22 +827,31 @@ pub async fn serve_listener(
     l: sequence_core::ipc::Listener,
     h: Arc<dyn Harness>,
 ) -> std::io::Result<()> {
+    let (_lifetime, shutdown) = tokio::sync::watch::channel(());
     loop {
         let conn = l.accept().await?;
+        let mut shutdown = shutdown.clone();
         let h = h.clone();
         tokio::spawn(async move {
             let Ok((r, mut w)) = conn.authenticate().await else {
                 return;
             };
-            let Some(line) = sequence_core::ipc::bounded_line(
-                &mut BufReader::new(r),
-                sequence_core::ipc::REQUEST_LINE_MAX,
-            )
-            .await
+            let mut reader = BufReader::new(r);
+            let Some(line) =
+                sequence_core::ipc::bounded_line(&mut reader, sequence_core::ipc::REQUEST_LINE_MAX)
+                    .await
             else {
                 return;
             };
             let out = match crate::json_from_str::<Value>(&line) {
+                // A cancelled tool closes its connection. Release the run lease and
+                // subscription on EOF or listener shutdown even if nobody answers.
+                Ok(v) if v["op"] == "wait_card" => tokio::select! {
+                    biased;
+                    _ = shutdown.changed() => return,
+                    _ = tokio::io::AsyncReadExt::read_u8(&mut reader) => return,
+                    out = dispatch(h.as_ref(), v) => out,
+                },
                 Ok(v) => dispatch(h.as_ref(), v).await,
                 Err(e) => json!({"error": HarnessError::Failed(e.to_string())}),
             };

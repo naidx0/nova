@@ -1026,7 +1026,12 @@ impl Api {
     ) -> Result<(), String> {
         let Some((chat, run, q)) = crate::peers::devices::device_ask(id) else {
             let store = self.store.lock().unwrap();
-            return sequence_core::asks::ask_answer(&store, &self.hub, id, answer, who);
+            sequence_core::asks::ask_answer(&store, &self.hub, id, answer, who)?;
+            drop(store);
+            if let Some(live) = self.live.get() {
+                live.card_answered(id);
+            }
+            return Ok(());
         };
         if !sequence_core::asks::may_answer(who, "approval") {
             return Err("Only the owner answers that.".into());
