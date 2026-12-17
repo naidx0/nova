@@ -183,18 +183,6 @@ impl AppHarness {
         }
     }
 
-    /// A run that only reads (`caps`'s `read_only`) writes no thread here either. Its `seq` server refuses the call
-    /// first, but the socket is this host's boundary: a caller that reaches it without that server must not get past.
-    fn writes(&self, caller: &Caller, action: &str) -> Result<(), HarnessError> {
-        let run = &caller.run_id;
-        if self.0.hub.run_read_only(run) || self.0.hub.run_codes_elsewhere(run) {
-            return Err(HarnessError::Failed(format!(
-                "This run only reads, so thread {action} did not run."
-            )));
-        }
-        Ok(())
-    }
-
     /// The card's words for `action` on `lead`'s side thread `thread_id`, or why it is not the lead's.
     pub(super) fn side_ask(
         &self,
@@ -1543,7 +1531,6 @@ impl Harness for AppHarness {
         archived: bool,
     ) -> Result<TeamThread, HarnessError> {
         let caller = &self.at(caller);
-        self.writes(caller, "archive")?;
         let lead = self.lead_of(caller)?;
         self.owner_allows(caller, || {
             let mut ask = self.edit_ask(lead, Some(thread_id), "archive")?;
@@ -1576,13 +1563,6 @@ impl Harness for AppHarness {
         edit: &ThreadEdit,
     ) -> Result<EditedThread, HarnessError> {
         let caller = &self.at(caller);
-        self.writes(
-            caller,
-            match edit {
-                ThreadEdit::Rename { .. } => "rename",
-                ThreadEdit::Settle => "settle",
-            },
-        )?;
         let lead = self.lead_of(caller)?;
         self.owner_allows(caller, || match edit {
             ThreadEdit::Rename { title } => {
@@ -1649,7 +1629,6 @@ impl Harness for AppHarness {
         thread_id: i64,
     ) -> Result<TeamThread, HarnessError> {
         let caller = &self.at(caller);
-        self.writes(caller, "stop")?;
         let lead = self.lead_of(caller)?;
         sequence_core::team::owned(&self.0.store.guard(), lead, thread_id)
             .map_err(HarnessError::NoTeam)?;

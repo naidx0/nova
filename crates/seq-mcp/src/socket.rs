@@ -484,6 +484,23 @@ impl Harness for SocketHarness {
     }
 }
 
+/// Whether socket op `op` may run for a run that only reads; [`dispatch`] refuses every other op to one, so a caller
+/// that reaches the socket without its `seq` server's own check gets no further. The approval and the connector relay
+/// judge each call themselves, `wait_card` and `thread_changed` only wait and redraw, and the rest is what `seq` serves
+/// a read only run (`seq_call_read`, with the op's `args` as the tool's input): a read, the run's own output, a
+/// delegation whose child inherits read only. Any other op, including one added later and not named here, writes.
+fn reads(op: &str, v: &Value) -> bool {
+    match op {
+        "approve" | "caps" | "machines" | "wait_card" | "thread_changed" => true,
+        "connector_approve"
+        | "connector_run_authorize"
+        | "connector_http"
+        | "connector_denied"
+        | "connector_grant" => true,
+        _ => sequence_core::approval::seq_call_read(op, &v["args"]),
+    }
+}
+
 /// Trust model: run IDs have a thread prefix and an opaque per-process nonce, but are not credentials. The app gives
 /// each `seqd mcp` process a per-run secret in its environment (never on the command line) and checks it here for
 /// registered runs. Harnesses that register no secret retain the local-test/demo behavior; there `run` and `depth`
@@ -519,13 +536,17 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
             return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
         }
     }
+    let op = v["op"].as_str().unwrap_or("approve");
+    if !reads(op, &v) && h.caps(&caller).await.read_only {
+        return json!({"error": HarnessError::Failed(format!("This run only reads, so {op} did not run."))});
+    }
     let operation = async {
         let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
         let wrap = |r: Result<Value, HarnessError>| match r {
             Ok(ok) => json!({ "ok": ok }),
             Err(e) => json!({ "error": e }),
         };
-        match v["op"].as_str().unwrap_or("approve") {
+        match op {
             "approve" => {
                 let (d, why) = h.approve_why(&caller, &s("tool"), &v["input"]).await;
                 json!({"ok": d, "why": why})
@@ -887,6 +908,154 @@ mod lifecycle_tests {
     use futures::FutureExt;
     use std::sync::Arc;
     use tokio::sync::Notify;
+
+    /// A host that says whether the run only reads, and answers nothing else of its own.
+    struct Seat(bool);
+    #[async_trait]
+    impl Harness for Seat {
+        async fn caps(&self, _: &Caller) -> crate::Caps {
+            crate::Caps {
+                read_only: self.0,
+                ..Default::default()
+            }
+        }
+        async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
+            Decision::Deny
+        }
+        async fn delegate(&self, _: &Caller, _: &DelegateArgs) -> Result<String, HarnessError> {
+            Err(HarnessError::Failed("reached the host".into()))
+        }
+        async fn await_task(
+            &self,
+            _: &Caller,
+            _: &str,
+            _: u64,
+        ) -> Result<TaskResult, HarnessError> {
+            Err(HarnessError::Failed("reached the host".into()))
+        }
+        async fn memory_read(
+            &self,
+            _: &Caller,
+            _: &str,
+            _: u32,
+        ) -> Result<Vec<MemoryEntry>, HarnessError> {
+            Err(HarnessError::Failed("reached the host".into()))
+        }
+        async fn memory_write(&self, _: &Caller, _: MemoryEntry) -> Result<(), HarnessError> {
+            Err(HarnessError::Failed("reached the host".into()))
+        }
+    }
+
+    /// Whether the socket refused `op` (with `args`) as a write before the host saw it.
+    async fn refused(read_only: bool, op: &str, args: Value) -> bool {
+        let answer = dispatch(
+            &Seat(read_only),
+            json!({"op": op, "caller": {"run_id": "r", "depth": 0}, "args": args, "edit": "settle"}),
+        )
+        .await;
+        answer["error"].to_string().contains("only reads")
+    }
+
+    /// The socket is the host's boundary: a run that only reads is refused every write there, whichever op it uses and
+    /// whatever its own `seq` server would have listed. The ops are the dispatcher's own arms, read from this file, so
+    /// an op added later is walked too, and refused unless it is a read (`reads`).
+    #[tokio::test]
+    async fn a_run_that_only_reads_is_refused_every_write_at_the_socket() {
+        let source = include_str!("socket.rs");
+        let body = &source[source.find("async fn dispatch(").unwrap()..];
+        let body = &body[..body.find("\npub async fn serve_socket").unwrap()];
+        let ops: Vec<&str> = body
+            .lines()
+            .filter_map(|l| {
+                l.trim()
+                    .strip_prefix('"')?
+                    .split_once("\" =>")
+                    .map(|(op, _)| op)
+            })
+            .collect();
+        assert!(ops.len() > 40, "{ops:?}");
+        // With an action no op knows, only the ops that read whatever they are asked go through.
+        let mut through = vec![];
+        for op in &ops {
+            if !refused(true, op, json!({"action": "no-such-action"})).await {
+                through.push(*op);
+            }
+            assert!(
+                !refused(false, op, json!({"action": "no-such-action"})).await,
+                "a run that may write reaches the host with {op}"
+            );
+        }
+        through.sort_unstable();
+        assert_eq!(
+            through,
+            [
+                "approve",
+                "artifact",
+                "await",
+                "caps",
+                "chats",
+                "connector_approve",
+                "connector_denied",
+                "connector_grant",
+                "connector_http",
+                "connector_run_authorize",
+                "corpus",
+                "delegate",
+                "inbox",
+                "machines",
+                "memory_read",
+                "query_user_brain",
+                "run_read",
+                "run_search",
+                "show",
+                "thread_changed",
+                "thread_message",
+                "thread_read",
+                "threads",
+                "wait_card",
+                "workspace",
+            ]
+        );
+        for (op, action) in [
+            ("worktree", "commit"),
+            ("worktree", "merge"),
+            ("worktree", "discard"),
+            ("team", "add"),
+            ("team", "claim"),
+            ("team", "handoff"),
+            ("teammate_memory", "add"),
+            ("teammate_memory", "remove"),
+            ("project_actions", "run"),
+            ("handoff", ""),
+            ("memory_write", ""),
+            ("thread_edit", ""),
+            ("thread_archive", ""),
+            ("thread_stop", ""),
+            ("bot_create", ""),
+            ("settings_changed", ""),
+            ("agent_spawn", ""),
+            ("request_tool", ""),
+            ("no_such_op", ""),
+        ] {
+            assert!(
+                refused(true, op, json!({"action": action})).await,
+                "{op} {action}"
+            );
+        }
+        for (op, action) in [
+            ("worktree", "diff"),
+            ("team", "who"),
+            ("team", "board"),
+            ("teammate_memory", "list"),
+            ("project_actions", "list"),
+            ("project_actions", "status"),
+        ] {
+            assert!(
+                !refused(true, op, json!({"action": action})).await,
+                "{op} {action}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn socket_delegate_refuses_before_harness_dispatch() {

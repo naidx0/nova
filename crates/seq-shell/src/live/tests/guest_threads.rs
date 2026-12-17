@@ -788,7 +788,8 @@ async fn a_friends_hand_off_stays_in_its_chats_folder_and_its_card_names_the_fol
 }
 
 /// The `seq` server refuses a read only run's writes before they reach the socket, but a caller that reaches the
-/// socket without it (anything holding the run's secret) must not write either: the host checks the run itself.
+/// socket without it (anything holding the run's secret) must not write either: the socket refuses it, on the host's
+/// own word that the run only reads (a plan turn here).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_read_only_run_cannot_rename_settle_archive_or_stop_through_the_host() {
     let dir = scratch("read-only-edits");
@@ -802,9 +803,23 @@ async fn a_read_only_run_cannot_rename_settle_archive_or_stop_through_the_host()
             .unwrap();
         (lead, side)
     };
-    let plan = caller(&live, "plan-run", lead);
+    let path = dir.join("harness.sock");
+    let listener = sequence_core::ipc::bind(&path).unwrap();
+    let _host = tokio::spawn(seq_mcp::serve_listener(
+        listener,
+        Arc::new(AppHarness(live.clone())),
+    ));
+    let seat = |run: &str| {
+        assert!(live.activate_run(run, lead));
+        live.secrets.guard().insert(run.into(), String::new());
+        Caller {
+            run_id: run.into(),
+            depth: 0,
+        }
+    };
+    let plan = seat("plan-run");
     live.hub.set_run_plan("plan-run");
-    let h = AppHarness(live.clone());
+    let h = seq_mcp::SocketHarness { path };
     let only_reads = |e: HarnessError| assert!(e.to_string().contains("only reads"), "{e}");
     let rename = seq_mcp::ThreadEdit::Rename {
         title: "Launch".into(),
@@ -824,7 +839,7 @@ async fn a_read_only_run_cannot_rename_settle_archive_or_stop_through_the_host()
     }
     assert!(!settled(&live, side));
     // Control: the same calls from a run that may write go through.
-    let own = caller(&live, "own-run", lead);
-    assert!(h.thread_edit(&own, None, &rename).await.is_ok());
-    assert!(h.thread_archive(&own, side, true).await.is_ok());
+    let own = seat("own-run");
+    h.thread_edit(&own, None, &rename).await.unwrap();
+    h.thread_archive(&own, side, true).await.unwrap();
 }
