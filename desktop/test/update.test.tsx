@@ -517,6 +517,31 @@ test("the rail shows the cloud button only when an update waits, titled with its
   assert.match(html, /class="updateDot"/);
 });
 
+// The dot's halo pulsed as a box-shadow, which the compositor cannot run: the main thread repainted the rail every
+// frame for as long as an update waited. It is a disc under the dot that only scales and fades, with the same reach
+// (from the dot's edge to 5px past its ring) and the same --planw at its peak, on the same 2.4s glide.
+test("the waiting dot's halo pulses on the compositor: a disc that scales and fades, never a painted shadow", () => {
+  const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  // The rule whose whole selector is `selector`, not the end of a list (the line before it does not end in a comma).
+  const rule = (selector: string) => {
+    const at = css.search(new RegExp("(?<!,)\\n" + selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{\\n"));
+    assert.ok(at >= 0, selector);
+    return css.slice(at, css.indexOf("\n}", at));
+  };
+  const dot = rule(".rail .updateRail .updateDot");
+  assert.match(dot, /\n  width: 6px;\n  height: 6px;/);
+  assert.doesNotMatch(dot, /animation|box-shadow|background/, "the dot's own box paints nothing");
+  const body = rule(".rail .updateRail .updateDot::after");
+  assert.match(body, /\n  background: var\(--plan\);\n  box-shadow: 0 0 0 2px var\(--bg2\);/, "the dot and its ring stay still");
+  assert.doesNotMatch(body, /animation/);
+  // ::before paints first, so the halo sits under the dot and its ring. 16px scaled to 0.375 is the 6px dot at rest.
+  const halo = rule(".rail .updateRail .updateDot::before");
+  assert.match(halo, /\n  inset: -5px;\n  background: var\(--planw\);\n  opacity: 0;\n  transform: scale\(0\.375\);\n  animation: updatePulse 2\.4s var\(--glide\) infinite;/);
+  const frames = rule("@keyframes updatePulse");
+  assert.deepEqual([...frames.matchAll(/\n\s*([\w-]+):/g)].map((m) => m[1]).sort(), ["opacity", "transform"]);
+  assert.match(frames, /\n  50% \{\n    opacity: 1;\n    transform: none;\n  \}/);
+});
+
 test("the sheet shows the jump, every skipped release, and offers the fleet only with another online computer", () => {
   const sheet = (rows: ConnectMachine[], step: Step = { kind: "idle" }) =>
     renderToStaticMarkup(<ui.UpdateSheet offer={offer} step={step} install={() => {}} refresh={async () => null} clear={() => {}}

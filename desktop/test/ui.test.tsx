@@ -893,6 +893,20 @@ test("the shimmer is one soft band of neutral ink gliding through the words over
   assert.doesNotMatch(band, /--sky|--plan|--avatar|#[0-9a-f]{3,6}\b|hsl|oklch/i, "no hue in the band");
 });
 
+// An endless animation on anything but transform and opacity repaints on the main thread every frame for as long as
+// it runs. Two paint by design and only while their part is in use: the shimmer's band while a line works, and the
+// effort track's grain while its picker is open.
+test("every endless animation in the sheet runs on the compositor, save the two that paint only while in use", () => {
+  const frames = new Map([...css.matchAll(/\n@keyframes ([\w-]+) \{([\s\S]*?)\n\}/g)].map((m) => [m[1], [...m[2].matchAll(/\n\s*([\w-]+):/g)].map((p) => p[1])]));
+  const endless = [...new Set([...css.matchAll(/animation:\s*([\w-]+)[^;]*\binfinite\b/g)].map((m) => m[1]))];
+  assert.ok(endless.includes("updateSweep") && endless.includes("sweep"), "the scan finds the sheet's endless animations");
+  const painted = endless.filter((name) => {
+    assert.ok(frames.has(name), name);
+    return frames.get(name)!.some((prop) => prop !== "transform" && prop !== "opacity");
+  });
+  assert.deepEqual(painted.sort(), ["ripple", "sweep"]);
+});
+
 // The two packaged faces ship as WOFF2, at well under half the TrueType bytes: the same tables and glyphs, checked by
 // a round trip when they were made. Each file's glyph count (maxp) and weight axis (fvar), from its Brotli stream.
 const woff2 = (buf: Buffer) => {

@@ -3468,14 +3468,31 @@ img.avatar {
   right: 7px;
   width: 6px;
   height: 6px;
+}
+.rail .updateRail .updateDot::before,
+.rail .updateRail .updateDot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
+}
+/* The halo: a disc under the dot that grows to 5px past its ring and fades in, on the compositor (a pulsing shadow
+   repainted the rail every frame). At rest it is the dot's own size, out of sight. */
+.rail .updateRail .updateDot::before {
+  inset: -5px;
+  background: var(--planw);
+  opacity: 0;
+  transform: scale(0.375);
+  animation: updatePulse 2.4s var(--glide) infinite;
+}
+.rail .updateRail .updateDot::after {
   background: var(--plan);
   box-shadow: 0 0 0 2px var(--bg2);
-  animation: updatePulse 2.4s var(--glide) infinite;
 }
 @keyframes updatePulse {
   50% {
-    box-shadow: 0 0 0 2px var(--bg2), 0 0 0 5px var(--planw);
+    opacity: 1;
+    transform: none;
   }
 }
 /* A light veil, so the page reads through the glass. */
