@@ -636,21 +636,13 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
 - `v2_set_permission_mode(thread_id, model, mode, provider) -> ()`: keeps `mode` for the thread with that agent
   (`Store::set_thread_permission_mode`, the `thread.permission_mode.<id>` key); its next run starts in it. A mode the
   agent does not offer is `<agent> has no permission mode called <mode>.` and changes nothing.
-- `Api::start_pilot_task(pilot, folder, draft, picks, accepted) -> thread_id` starts a local coding turn from a Pilot DM.
-  The selected folder must exist. The first prompt uses up to twelve recent DM text rows plus the draft.
-  The callback `accepted()` fires once the request and card commit, before waiting for an agent slot.
-  Pass an empty list for a plain draft. A task accepts the same explicit selections
-  as `run_pilot_context`. Invalid material refuses the task before creation. Only labels are stored on
-  the request in the DM and coding thread. The snapshot goes to the first provider turn only.
-  The thread inherits the conversation's effective model and effort and the Pilot's permission. The DM
-  saves a nonempty draft as ordinary user text just before the agent message of kind `pilot_task`
-  whose body is `{title, thread_uid}`. A context-only task adds no user message. A linked copy resolves
-  the portable thread UID for Open and never receives Stop authority from the card. Older title-only
-  cards keep their original local binding. A coding thread's `pilot_task_status` row carries its first
-  outcome (`done`, `failed` or `stopped`) to linked copies. Until then the copy shows “On linked computer”.
-  The first run's saved settlement supplies one
-  Pilot-authored text reply in the DM. Stopped, failed and unconfirmed runs report that outcome instead.
-  The request and reply sync as ordinary DM text. A linked copy has no pending return to process.
+- A Pilot DM can hold a `pilot_task` card (an agent message whose body is `{title, thread_uid}`, or an older title
+  only) from versions whose composer could start a coding thread from the DM. Nothing starts one now: a Pilot decides
+  on its own when to delegate. A linked copy resolves the portable thread UID for Open and never has Stop authority.
+  A coding thread's `pilot_task_status` row carries its first outcome (`done`, `failed` or `stopped`) to linked
+  copies. On start, `Store::recover_pilot_tasks` settles a task a crash left pending: its first run's saved
+  settlement supplies one Pilot-authored text reply in the DM, and a stopped, failed or unconfirmed run reports that
+  outcome instead.
 - `V2PromptRequest.provider` is an optional provider ID. The workbench sends it with the selected model.
   A pair missing from the live registry is rejected before starting a run. Older callers can omit the provider.
 - `v2_send_prompt`'s `V2PromptRequest.permission_mode: string | null` (default `null`): kept for the thread before its

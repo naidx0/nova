@@ -987,53 +987,6 @@ impl Store {
         self.teammate(&id).ok().flatten()
     }
 
-    /// The card travels with a portable thread id. Only the creator keeps the local Stop binding.
-    pub fn create_pilot_task(
-        &self,
-        dm: i64,
-        (pilot, pick): (&Teammate, &crate::providers::DelegateRun),
-        title: &str,
-        draft: &str,
-        folder: &str,
-        runs: &crate::runs::RunRegistry,
-    ) -> Result<(i64, String), crate::chatapi::ApiError> {
-        let tx = self.conn.unchecked_transaction()?;
-        let task = self.create_thread_as(title, &pilot.agent, None, "chat", Some(folder))?;
-        crate::store::set_thread_status_tx(&tx, task, ThreadStatus::Queued, now())?;
-        self.add_message(task, "agent", "teammate", &marker(pilot))?;
-        if let Some(model) = pick.model.as_deref() {
-            self.turn_switch_model(task, &pilot.agent, model, pick.effort.as_deref())?;
-        }
-        let mode = pilot
-            .pilot
-            .permission
-            .map(|p| p.mode())
-            .or(pilot.approval)
-            .unwrap_or(Mode::Ask);
-        self.set_next_mode(task, mode)?;
-        if !draft.is_empty() {
-            self.add_message(dm, "user", "text", draft)?;
-        }
-        let uid = self
-            .sync_uid("thread", &task.to_string())
-            .map_err(crate::chatapi::ApiError::invalid)?;
-        let card = self.add_message_by(
-            dm,
-            "agent",
-            "pilot_task",
-            &serde_json::json!({"title": title, "thread_uid": uid}).to_string(),
-            Some(&crate::groupchat::mate_member_id(&pilot.id)),
-        )?;
-        self.set_kv(&format!("pilot_task.card.{card}"), &task.to_string())?;
-        let run = runs.run_id(task, &pilot.agent);
-        self.set_kv(
-            &format!("pilot_task.pending.{task}"),
-            &format!("{dm}:{run}"),
-        )?;
-        tx.commit()?;
-        Ok((task, run))
-    }
-
     /// Consume the local return and write its message together. After a crash only the
     /// settlement of this exact run is evidence of completion, never the thread's last text.
     pub fn finish_pilot_task(&self, task: i64) -> Result<Option<i64>> {

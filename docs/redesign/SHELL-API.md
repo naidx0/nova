@@ -104,7 +104,7 @@ state (`api.x(..)`), an associated function needs none (`Api::x(..)`).
 | Chat, places | `places_list` (the repo and files each live run touches, `sequence_core::places`; an edit is kept about 8 h, a read about 2 h) | method |
 | Chat, change events | `watch_chat_changes` (once, on an `Arc<Api>`) | method |
 | Chat (composer, Auto) | `auto_route` | associated |
-| Chat, direct messages | `teammate_dm`, `start_pilot_task` (starts a local coding thread with the selected context and returns its first result to the Pilot DM) | method |
+| Chat, direct messages | `teammate_dm` | method |
 | Chat, a Pilot DM with explicit picks | `run_pilot_context` (thread id, Pilot id, request, local picks, working folder, Emit). Normal Pilot turn with inline snapshots subject to the limits in CORE-API.md. | method, async |
 | Chat, names and topics | `thread_set_topic`, `chat_set_topic` | method |
 | Chat, names and topics | `name_thread` (thread, prompt, reply: the thread's name and kind after its first exchange, asked of the agent picked in Settings, else the thread's own agent, on its cheapest model and the thread's own account; never fails: `null` title with no agent that names) | method, async |

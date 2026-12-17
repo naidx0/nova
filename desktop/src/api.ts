@@ -1025,7 +1025,6 @@ export interface DesktopRpc {
   update_unpack: [{ path: string; version: string }, string];
   handoff_send: [{ thread_id: number; text: string }, Data];
   ticket_follow_up: [{ id: number; text: string; project?: string }, number];
-  start_pilot_task: [ProjectScope & { pilot: string; draft: string }, number];
   pilot_set: [{ id: string; pilot: Data }, Pilot];
   pilot_pause: [{ id: string; paused: boolean }, Data];
   send_held: [{ thread_id: number; text: string }, string | null];
