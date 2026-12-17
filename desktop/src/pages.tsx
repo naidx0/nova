@@ -4064,8 +4064,8 @@ export const profileName = (raw: string) =>
 
 const PHOTO_SIZE = 128;
 const PHOTO_TYPES = ["image/png", "image/jpeg", "image/webp"];
-// The chosen file, cropped to its centre square and drawn at 128 px on a canvas that is never shown, then the
-// smallest picture that keeps its look under the cap.
+// The chosen file, cropped to its centre square and drawn at 128 px on a canvas that is never shown, then kept at the
+// best quality that fits under the cap: WebP first, JPEG where WebP does not fit.
 export async function shrinkPhoto(file: Blob): Promise<string> {
   if (!PHOTO_TYPES.includes(file.type)) throw new Error("Choose a PNG, JPEG or WebP picture");
   const image = await createImageBitmap(file).catch(() => {
