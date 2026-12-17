@@ -1152,6 +1152,11 @@ try {
   );
   assert.equal((await call("home")).pending.length, 1);
   assert.equal(await page.locator(".transcript .shimmer, .transcript .streaming").count(), 0);
+  // The question shortens the column, which keeps to its end: the turn's last words and its changed files stay in view.
+  await page.waitForFunction(() => {
+    const t = document.querySelector(".chat .transcript");
+    return !!t && t.scrollHeight - t.scrollTop - t.clientHeight < 64;
+  }, null, { timeout: 2000 });
   await snap("question");
   await page.getByLabel("Python", { exact: true }).check();
   await btn("Send answers");

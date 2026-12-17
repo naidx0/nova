@@ -119,21 +119,15 @@ import {
   endsStream,
 } from "./message_base";
 // The open thread's transcript and the questions over its composer draw what the bridge sends after the first paint.
-// Their module starts loading as the window opens (the end of this file); a thread drawn before it is in shows the
-// transcript's empty column in its place, as a thread with nothing in it yet does.
-const loadThread = () => import("./thread");
-const Transcribed = lazy(() => loadThread().then((m) => ({ default: m.Transcript })));
-const Asked = lazy(() => loadThread().then((m) => ({ default: m.Approval })));
-const Transcript = (props: React.ComponentProps<typeof import("./thread").Transcript>) => (
-  <Suspense fallback={<div className="scroll transcript"><div className="measure" /></div>}>
-    <Transcribed {...props} />
-  </Suspense>
-);
-const Approval = (props: React.ComponentProps<typeof import("./thread").Approval>) => (
-  <Suspense fallback={null}>
-    <Asked {...props} />
-  </Suspense>
-);
+// Their module loads as the window opens (App's first effect), before that data; until it is in, the transcript's place
+// holds its empty column, as a thread with nothing in it yet does. Once in, both draw in the same pass as the rest of
+// the window (no Suspense), so a question and the column it shortens change together and the column keeps to its end.
+let view: typeof import("./thread") | undefined;
+const loadThread = () => import("./thread").then((m) => (view = m));
+const Transcript = (props: React.ComponentProps<typeof import("./thread").Transcript>) =>
+  view ? <view.Transcript {...props} /> : <div className="scroll transcript"><div className="measure" /></div>;
+const Approval = (props: React.ComponentProps<typeof import("./thread").Approval>) =>
+  view ? <view.Approval {...props} /> : null;
 // The resizable panes are not needed for the first paint: it lays the same panes out with plain CSS widths, and the
 // panes library takes them over the moment it loads. What each pane holds is portalled into a host node that never
 // changes, so the takeover moves its DOM without remounting anything in it.
@@ -571,6 +565,10 @@ function App() {
   // The sidebar's width: it follows the pointer 1:1 while its edge is dragged, and on release settles on the nearest
   // of 232, 304 and 440px on a spring (theme.css, .split[data-snapping]); let go under 58px and it folds away.
   const [hosts] = useState(() => ({ side: host(), main: host(), center: host() }));
+  const [, viewIn] = useState(!!view);
+  useEffect(() => {
+    if (!view) void loadThread().then(() => viewIn(true));
+  }, []);
   const [, arrive] = useState(!!panes);
   useEffect(() => void Promise.all([loadPanes(), loadLogo().catch(() => {})]).then(() => arrive(true)), []);
   const P = panes;
@@ -2728,7 +2726,6 @@ if (typeof document !== "undefined") {
   cell();
   addEventListener("resize", cell);
   createRoot(document.getElementById("root")!).render(<App />);
-  void loadThread();
   requestIdleCallback(() => void Promise.all([
     loadPages(), import("./message").then((m) => m.loadMarkdown()), loadBench(), loadToasts(), loadPalette(), loadScore(), loadPicker(),
   ]), { timeout: 1500 });
