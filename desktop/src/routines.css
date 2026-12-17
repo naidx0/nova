@@ -65,7 +65,7 @@
 }
 :root .routineState {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   min-width: 112px;
   padding: 0;
@@ -77,14 +77,13 @@
   color: var(--t3);
   font-size: inherit;
 }
-.routineState svg {
-  align-self: center;
-}
 .routineState b {
   font-weight: 500;
 }
 .routineState small {
   color: var(--t3);
+  font-size: var(--f11);
+  line-height: inherit;
   font-variant-numeric: tabular-nums;
 }
 .routineState.Quiet {
