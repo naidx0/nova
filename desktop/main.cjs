@@ -163,7 +163,7 @@ async function engine() {
   const lines = createInterface({ input: child.stdout });
   child.stdin.write(credential + "\n");
   const [port] = await once(lines, "line", startup());
-  if (!/^\d+$/.test(port)) throw Error("Invalid bridge endpoint");
+  if (closing || !/^\d+$/.test(port)) throw Error("Invalid bridge endpoint");
   socket = new WebSocket("ws://127.0.0.1:" + port, {
     headers: { Authorization: "Bearer " + credential },
     perMessageDeflate: false,
@@ -190,7 +190,10 @@ async function engine() {
   });
   await once(socket, "open", startup());
 }
-function request(method, params) {
+let connected;
+async function request(method, params) {
+  await connected;
+  if (closing) throw Error("Engine disconnected");
   return new Promise((resolve, reject) => {
     if (socket.readyState !== WebSocket.OPEN) throw Error("Engine unavailable");
     const id = ++serial;
@@ -558,7 +561,9 @@ else app
   .whenReady()
   .then(async () => {
     if (app.isPackaged && !profile) app.setAsDefaultProtocolClient("sequence");
-    await engine();
+    // The window and the engine start together. Only RPCs wait for authentication.
+    connected = engine();
+    connected.catch(() => app.quit());
     lock(session.defaultSession, entry);
     const mac = process.platform === "darwin";
     if (!mac) Menu.setApplicationMenu(null);
@@ -682,7 +687,10 @@ else app
       return path;
     });
     await win.loadURL(entry);
+    if (win.isDestroyed()) return;
     win.show();
+    await connected;
+    if (closing) return;
     // At launch and every four hours; Check now in the sheet shares a check already out.
     poller = updater.poll(() => (lastCheck = checkUpdates()));
   })

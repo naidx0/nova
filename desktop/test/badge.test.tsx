@@ -24,7 +24,9 @@ function load(file: string, platform: string, modules: Record<string, unknown>) 
   }, { filename: file });
 }
 
-async function nativeBadge(platform: string) {
+async function nativeBadge(platform: string, delay = false) {
+  let ready!: () => void;
+  let shown = false;
   const calls: unknown[] = [];
   const quit = new EventEmitter();
   const handlers = new Map<string, (...args: any[]) => any>();
@@ -34,7 +36,7 @@ async function nativeBadge(platform: string) {
     webContents: contents,
     loadURL() {},
     isDestroyed: () => false,
-    show() {},
+    show() { shown = true; },
     setOverlayIcon: (icon: unknown, description: string) => calls.push([icon ? "overlay" : null, description]),
   });
   const app = Object.assign(quit, {
@@ -51,7 +53,8 @@ async function nativeBadge(platform: string) {
   class Socket extends EventEmitter {
     constructor() {
       super();
-      queueMicrotask(() => this.emit("open"));
+      ready = () => { this.emit("open"); };
+      if (!delay) queueMicrotask(ready);
     }
     terminate() {}
   }
@@ -80,6 +83,10 @@ async function nativeBadge(platform: string) {
     "./updater.cjs": { poll() {} },
   });
   await new Promise<void>((resolve) => setImmediate(resolve));
+  if (delay) {
+    try { assert.ok(shown, "the window shows while the engine handshake is blocked"); }
+    finally { ready(); }
+  }
   const handle = handlers.get("setBadge");
   assert.ok(handle, "the main window registers the badge IPC");
   const sender = { sender: contents, senderFrame: frame };
@@ -135,7 +142,7 @@ test("home snapshots add approvals and unread Pilot messages and clear each once
       assert.equal(name, bridgeName);
       bridge = api;
     } },
-    ipcRenderer: { invoke: async (channel: string, ...args: unknown[]) => {
+    ipcRenderer: { once() {}, invoke: async (channel: string, ...args: unknown[]) => {
       if (channel === "rpc" && args[0] === "home") {
         const reply = nextHome ?? snapshot;
         nextHome = undefined;
@@ -162,4 +169,8 @@ test("home snapshots add approvals and unread Pilot messages and clear each once
   finishOldRead(oldSnapshot);
   assert.equal(await oldRead, oldSnapshot, "the older reply still reaches its caller");
   assert.deepEqual(counts, [3, 2, 0]);
+});
+
+test("the window shows before the engine handshake finishes", async () => {
+  await nativeBadge("darwin", true);
 });
