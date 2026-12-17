@@ -16,13 +16,21 @@
   padding: 0 8px;
   font-size: var(--f12);
 }
+/* Beside the file tree the bar is narrow: the file's name gives way first, the toggle keeps its words. */
+.fileBar .fileMode {
+  flex: none;
+}
+.fileBar .fileMode button {
+  white-space: nowrap;
+}
 .fileActions {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   margin-left: auto;
 }
-.fileActions button {
+.fileCard .fileActions button {
   min-height: 26px;
   height: 26px;
   padding: 0 10px;
@@ -32,8 +40,12 @@
   white-space: nowrap;
 }
 .fileActionError {
+  min-width: 0;
+  overflow: hidden;
   color: var(--del-text);
   font-size: var(--f12);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .fileNote {
   padding: 4px 0;

@@ -1,9 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, FileCode2, glyph } from "./icons";
-// Open a page in the system browser (Phosphor ArrowSquareOut).
-const ExternalLink = glyph(
-  "M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z",
-);
+import { Check, Copy, ExternalLink, FileCode2, glyph } from "./icons";
 // Fill the screen, and come back (Phosphor ArrowsOut and ArrowsIn, the Brand Book's expand and collapse).
 const Expand = glyph(
   "M216,48V96a8,8,0,0,1-16,0V67.31l-50.34,50.35a8,8,0,0,1-11.32-11.32L188.69,56H160a8,8,0,0,1,0-16h48A8,8,0,0,1,216,48ZM106.34,138.34,56,188.69V160a8,8,0,0,0-16,0v48a8,8,0,0,0,8,8H96a8,8,0,0,0,0-16H67.31l50.35-50.34a8,8,0,0,0-11.32-11.32Z",

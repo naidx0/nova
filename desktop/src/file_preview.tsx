@@ -8,6 +8,7 @@ import { call, reason, type Data } from "./api";
 import { Host, Message } from "./message";
 import { Browser } from "./workbench";
 import { binaryKind, fileKind, fileType, type FileKind } from "./file_kind";
+import { ExternalLink, FolderOpen } from "./icons";
 import {
   columnWidths,
   decodeBase64,
@@ -89,17 +90,24 @@ function useDark() {
 }
 
 // Open with the system's own app, and Show in folder: a file on this computer only, and Open only for what the engine
-// says may open (never a program or a script).
-function SystemActions({ scope, path, local }: { scope: Data; path: string; local?: Located }) {
+// says may open (never a program or a script). In a file's bar they are icons, so a narrow pane keeps its toggle and
+// name; a card says them in words.
+export function SystemActions({ scope, path, local, icons }: { scope: Data; path: string; local?: Located; icons?: boolean }) {
   const [error, fail] = useState("");
   if (!local) return null;
   const run = (how: "openFile" | "showFile") =>
     void window.nova[how]({ ...where(scope), path }).then(() => fail(""), (e) => fail(reason(e)));
+  const action = (how: "openFile" | "showFile", label: string, Icon: React.ComponentType) =>
+    icons ? (
+      <button type="button" className="artAct" title={label} aria-label={label} onClick={() => run(how)}><Icon /></button>
+    ) : (
+      <button type="button" onClick={() => run(how)}>{label}</button>
+    );
   return (
     <span className="fileActions">
-      {error && <span className="fileActionError" role="status">{error}</span>}
-      {local.opens && <button type="button" onClick={() => run("openFile")}>Open with system app</button>}
-      <button type="button" onClick={() => run("showFile")}>Show in folder</button>
+      {error && <span className="fileActionError" role="status" title={error}>{error}</span>}
+      {local.opens && action("openFile", "Open with system app", ExternalLink)}
+      {action("showFile", "Show in folder", FolderOpen)}
     </span>
   );
 }
@@ -426,7 +434,7 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
   const bar = (head || toggle || now?.local) && (
     <div className="fileBar">
       {lead}
-      {now?.state === "ready" && <SystemActions scope={scope} path={path} local={now.local} />}
+      {now?.state === "ready" && <SystemActions scope={scope} path={path} local={now.local} icons />}
     </div>
   );
   let body: React.ReactNode;

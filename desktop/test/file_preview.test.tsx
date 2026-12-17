@@ -252,6 +252,22 @@ test("a code cell is coloured by its language: keywords, strings, comments and n
   assert.equal(parse.formatBytes(parse.PREVIEW_MAX), "8.0 MB");
 });
 
+test("a narrow pane keeps the bar whole: the view toggle never shrinks, the system's ways are icons named for what they do", () => {
+  const local = { path: "C:/Studio/report.pdf", size: 9, opens: true };
+  const scope = { thread: "7" };
+  const bar = renderToStaticMarkup(<view.SystemActions scope={scope} path="report.pdf" local={local} icons />);
+  assert.match(bar, /<button type="button" class="artAct" title="Open with system app" aria-label="Open with system app"><svg/);
+  assert.match(bar, /<button type="button" class="artAct" title="Show in folder" aria-label="Show in folder"><svg/);
+  // A card has the room to say it in words.
+  const card = renderToStaticMarkup(<view.SystemActions scope={scope} path="report.pdf" local={{ ...local, opens: false }} />);
+  assert.match(card, /<button type="button">Show in folder<\/button>/);
+  assert.doesNotMatch(card, /Open with system app/, "only what the engine says may open is offered to open");
+  const css = source("src/file_preview.css");
+  const rule = (selector: string) => css.slice(css.indexOf("\n" + selector + " {"), css.indexOf("}", css.indexOf("\n" + selector + " {")));
+  assert.match(rule(".fileBar .fileMode"), /flex: none;/);
+  assert.match(rule(".fileBar .fileMode button"), /white-space: nowrap;/);
+});
+
 test("the preview view loads after the first paint, never in the launch chunk", () => {
   const bench = source("src/workbench.tsx");
   assert.match(bench, /import\("\.\/file_preview"\)/);
