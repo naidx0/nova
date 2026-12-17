@@ -790,6 +790,17 @@ CREATE INDEX IF NOT EXISTS run_messages_thread ON run_messages(thread_id, run_id
 -- A row's run by the row's id (the reply binding's triggers, `reply_uid_of`, the sweep's fold): without it each lookup
 -- read the whole table, once per streamed piece. Older stores gain it on open.
 CREATE INDEX IF NOT EXISTS run_messages_msg ON run_messages(msg_id, run_id);
+-- The threads the person named (`team::thread_mentions`) in a turn's prompt in a chat's top thread, written with that
+-- prompt (`Store::insert_run_message`). A row goes with the prompt, the chat or the thread it names, so a thread that
+-- later takes a deleted thread's id, made here or brought in from another computer, inherits nothing, and a prompt
+-- written in a sub-thread (its lead's words) has none, even once the sub-thread stands on its own.
+CREATE TABLE IF NOT EXISTS thread_mentions(
+  thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  target INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  msg_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  PRIMARY KEY(thread_id, target, msg_id));
+CREATE INDEX IF NOT EXISTS thread_mentions_target ON thread_mentions(target);
+CREATE INDEX IF NOT EXISTS thread_mentions_msg ON thread_mentions(msg_id);
 CREATE TRIGGER IF NOT EXISTS run_messages_thread_guard BEFORE INSERT ON run_messages
 WHEN NOT EXISTS(SELECT 1 FROM messages WHERE id=NEW.msg_id AND thread_id=NEW.thread_id)
 BEGIN SELECT RAISE(ABORT, 'run message thread mismatch'); END;
@@ -3355,11 +3366,6 @@ impl Store {
                         "UPDATE threads SET parent_id=NULL, project=?2 WHERE id=?1",
                         params![kid, project],
                     )?;
-                    tx.execute(
-                        "INSERT INTO app_kv(key,value) VALUES(?1,?2)
-                         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                        params![crate::team::detached_key(kid), now().to_string()],
-                    )?;
                 } else if !gone.iter().any(|(g, _)| *g == kid) {
                     gone.push((kid, project));
                 }
@@ -3384,7 +3390,6 @@ impl Store {
                 crate::sessions::runs_on_key(*g),
                 crate::team::child_cap_key(*g),
                 crate::team::profile_cap_key(*g),
-                crate::team::detached_key(*g),
                 crate::agent_commands::thread_commands_key(*g),
                 crate::agent_commands::thread_mode_key(*g),
             ] {
@@ -4102,6 +4107,18 @@ impl Store {
             "INSERT INTO run_messages(run_id,thread_id,msg_id) VALUES(?1,?2,?3)",
             params![run_id, thread_id, msg_id],
         )?;
+        // A turn's prompt with no other author is the person's own: a guest's carries the guest's name, and a turn
+        // the app sends names who sent it.
+        if role == "user" && kind == "text" && matches!(author, None | Some("" | "me")) {
+            for target in crate::team::thread_mentions(body) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO thread_mentions(thread_id,target,msg_id)
+                     SELECT c.id, t.id, ?3 FROM threads c, threads t
+                     WHERE c.id=?1 AND c.parent_id IS NULL AND t.id=?2",
+                    params![thread_id, target, msg_id],
+                )?;
+            }
+        }
         if !streamed_piece(role, kind, body) {
             crate::memlayers::oplog::msg_pending(tx)?;
         }
@@ -4361,32 +4378,16 @@ impl Store {
         self.message_written(thread_id, false);
         Ok(ids)
     }
-    /// Whether the device's owner named thread `target` as `@thread:<target>` (the composer's thread mention) in one of
-    /// thread `thread_id`'s prompts: a turn's prompt (bound to its run) with no other author. Rows the app writes as the
+    /// Whether the device's owner named thread `target` in one of thread `thread_id`'s prompts while it was a chat's top
+    /// thread: the `thread_mentions` row that prompt wrote ([`Self::insert_run_message`]). Rows the app writes as the
     /// person's (a pull request's seed, a shared message, a ticket line) are no turn's prompt, a turn the app sends is
-    /// stamped with who sent it, and a guest's prompt has the guest's name: none counts. Nor does a longer id that
-    /// starts the same.
+    /// stamped with who sent it, and a guest's prompt has the guest's name: none wrote one.
     pub fn owner_mentions_thread(&self, thread_id: i64, target: i64) -> Result<bool> {
-        // Only a prompt no older than the thread it names (a deleted thread's id is given out again), and none from
-        // before this thread became a top thread of its own (`team::detached_key`: until then its lead's words).
-        let mut s = self.conn.prepare_cached(
-            "SELECT body FROM messages m WHERE thread_id=?1 AND role='user' AND kind='text'
-             AND COALESCE(author,'') IN ('','me') AND instr(body, ?2) > 0
-             AND EXISTS (SELECT 1 FROM run_messages rm WHERE rm.msg_id=m.id)
-             AND m.created_at >= COALESCE((SELECT created_at FROM threads WHERE id=?3), 0)
-             AND m.created_at > COALESCE((SELECT CAST(value AS INTEGER) FROM app_kv WHERE key=?4), -1)",
-        )?;
-        let detached = crate::team::detached_key(thread_id);
-        let bodies = s.query_map(
-            params![thread_id, format!("@thread:{target}"), target, detached],
-            |r| r.get::<_, String>(0),
-        )?;
-        for body in bodies {
-            if crate::team::mentions(&body?, target) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        self.conn
+            .prepare_cached(
+                "SELECT 1 FROM thread_mentions WHERE thread_id=?1 AND target=?2 LIMIT 1",
+            )?
+            .exists(params![thread_id, target])
     }
     /// The text of thread `thread_id`'s prompts (the person's own messages) that contain `needle`.
     pub fn prompts_containing(&self, thread_id: i64, needle: &str) -> Result<Vec<String>> {

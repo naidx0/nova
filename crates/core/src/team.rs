@@ -94,17 +94,6 @@ pub(crate) fn profile_cap_key(lead: i64) -> String {
     format!("profile_cap:{lead}")
 }
 
-/// When a sub-thread became a top thread of its own (its lead deleted, `Store::discard_thread`): its prompts until then
-/// are its lead's words.
-pub(crate) fn detached_key(thread: i64) -> String {
-    format!("thread.detached.{thread}")
-}
-
-/// Whether `prompt` names thread `target` ([`thread_mentions`]).
-pub(crate) fn mentions(prompt: &str, target: i64) -> bool {
-    thread_mentions(prompt).contains(&target)
-}
-
 /// The threads `prompt` names with the composer's mention, in order. A mention is a whole token, as the composer writes
 /// it: `@` at the start or after a space, `thread:`, the digits, then the end, a space, or a full stop, comma or other
 /// sentence mark before one. So a word, path or link that only holds one (`me@thread:4`, `@thread:4/notes`,
@@ -1806,8 +1795,8 @@ mod tests {
         assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_ok());
     }
 
-    /// Thread ids have no AUTOINCREMENT: deleting the newest thread gives its id to the next one. A mention made
-    /// before a thread existed names the thread that had the id then.
+    /// Thread ids have no AUTOINCREMENT: deleting the newest thread gives its id to the next one. A mention names the
+    /// thread that had the id when it was written, whatever the clock read: here every row shares one millisecond.
     #[test]
     fn a_mention_of_a_deleted_thread_does_not_reach_the_next_thread_with_its_id() {
         let s = Store::memory_db().unwrap();
@@ -1822,9 +1811,11 @@ mod tests {
         )
         .unwrap();
         assert!(s.discard_thread(gone).unwrap());
-        std::thread::sleep(std::time::Duration::from_millis(3));
         let reused = s.create_thread("New chat", "codex", None).unwrap();
         assert_eq!(reused, gone, "SQLite gives the deleted newest id again");
+        s.conn
+            .execute_batch("UPDATE threads SET created_at=1; UPDATE messages SET created_at=1;")
+            .unwrap();
         assert!(edit(&s, lead, Some(reused), &ThreadEdit::Settle).is_err());
         s.add_run_message(
             "run-2",
@@ -1860,7 +1851,70 @@ mod tests {
         assert!(s.discard_thread(lead).unwrap());
         assert_eq!(s.thread(child).unwrap().unwrap().parent_id, None);
         assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
-        std::thread::sleep(std::time::Duration::from_millis(3));
+        s.add_run_message(
+            "person-run",
+            child,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+        )
+        .unwrap();
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_ok());
+    }
+
+    /// A thread another computer's copy brings in is made here with its own, older creation time (the sync keeps it),
+    /// and it can take a deleted thread's id. The mention named the deleted thread, so it hands this one nothing.
+    #[test]
+    fn a_thread_brought_in_with_a_deleted_threads_id_takes_none_of_its_mentions() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let gone = s.create_thread("Old", "codex", None).unwrap();
+        s.add_run_message(
+            "run-1",
+            lead,
+            "user",
+            "text",
+            &format!("settle @thread:{gone}"),
+        )
+        .unwrap();
+        assert!(s.discard_thread(gone).unwrap());
+        // As the device sync makes a thread it brings in (`memlayers::oplog::make`).
+        s.conn
+            .execute(
+                "INSERT INTO threads(title,agent,created_at,updated_at) VALUES('From the laptop','codex',1,1)",
+                [],
+            )
+            .unwrap();
+        let arrived = s.conn.last_insert_rowid();
+        assert_eq!(arrived, gone, "the copy takes the deleted newest id");
+        assert!(edit(&s, lead, Some(arrived), &ThreadEdit::Settle).is_err());
+    }
+
+    /// An earlier version kept a deleted lead's coding sub-thread as a top thread and marked nothing. Its delegation
+    /// prompt (its lead's words, bound to the run like a turn's) still hands nothing over; the person's next does.
+    #[test]
+    fn a_sub_thread_an_earlier_version_kept_hands_nothing_over_with_its_leads_words() {
+        let s = Store::memory_db().unwrap();
+        let other = s.create_thread("Benchmark", "codex", None).unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let child = s
+            .create_thread_as("Build", "claude", Some(lead), "chat", None)
+            .unwrap();
+        s.add_run_message(
+            "child-run",
+            child,
+            "user",
+            "text",
+            &format!("build it, then settle @thread:{other}"),
+        )
+        .unwrap();
+        s.conn
+            .execute("UPDATE threads SET parent_id=NULL WHERE id=?1", [child])
+            .unwrap();
+        s.conn
+            .execute("DELETE FROM threads WHERE id=?1", [lead])
+            .unwrap();
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
         s.add_run_message(
             "person-run",
             child,

@@ -1541,9 +1541,12 @@ by Codex". Three causes, three fixes:
   Only a whole token counts (`team::thread_mentions`): `@` at the start or after a space, `thread:`, the digits, then
   the end, a space, or a sentence mark before one. A word, path or link that holds one (`me@thread:4`,
   `@thread:4/notes`, `@thread:4notes`), code (a span or a fence), the title the mention picker puts after a token as a
-  JSON string (`@thread:12 "Review"`, that thread's words) and a quoted file name (`@"my notes.md"`) name nothing. A prompt
-  older than the thread it names does not count (a deleted thread's id is given out again), nor does one from before
-  its thread became a top thread of its own (a sub-thread kept when its lead is deleted, `team::detached_key`). Any other thread is refused: "thread N is in another chat. The person
+  JSON string (`@thread:12 "Review"`, that thread's words) and a quoted file name (`@"my notes.md"`) name nothing. The prompt
+  writes the grant as it is stored (a `thread_mentions` row, `Store::insert_run_message`), and only while its thread is
+  a chat's top thread. A row goes with the prompt, the chat or the thread it names: a thread that later takes a deleted
+  thread's id (ids are given out again), made here or brought in from another computer, inherits nothing, and a
+  sub-thread's prompts (its lead's words) grant nothing even once it stands on its own. A prompt stored before this
+  rule wrote no row, so the person mentions the thread again. Any other thread is refused: "thread N is in another chat. The person
   can hand it to you by mentioning it here as @thread:N." A title gets the rules of a chat's own name
   (`naming::clean_title`: one line, at most 7 words and 48 characters); an empty one is refused. A rename emits
   `thread://renamed` `{thread_id, title}` and a settle `thread://settled` `{thread_id, settled}`. Socket op `thread_edit`
