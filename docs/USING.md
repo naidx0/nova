@@ -211,8 +211,8 @@ opens **General** at your profile.
 | **Pilots** | Your workspace's Pilots |
 | **Keybinds** | Keyboard shortcuts |
 
-A photo is a PNG, JPEG or WebP picture. Nova crops it to a square and keeps a small copy, so the file you picked is
-not stored. Without one, your profile shows the first letter of your display name.
+A photo is a PNG, JPEG or WebP picture under 16 MB. Nova crops it to a square and keeps a small copy, so the file you
+picked is not stored. Without one, your profile shows the first letter of your display name.
 
 ## Where your data lives
 

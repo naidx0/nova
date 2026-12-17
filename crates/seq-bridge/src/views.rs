@@ -90,7 +90,12 @@ fn valid_setting(key: &str, value: &Value) -> bool {
         "profile" => value.as_object().is_some_and(|map| {
             map.iter()
                 .all(|(field, v)| match (field.as_str(), v.as_str()) {
-                    ("name", Some(name)) => seq_shell::peers::views::plain_line(name, 64),
+                    // Stored as sent, so it must already be one trimmed line: `plain_line` alone trims first.
+                    ("name", Some(name)) => {
+                        name.trim() == name
+                            && !name.contains(['\u{2028}', '\u{2029}'])
+                            && seq_shell::peers::views::plain_line(name, 64)
+                    }
                     ("photo", Some(photo)) => valid_photo(photo),
                     _ => false,
                 })
@@ -99,8 +104,8 @@ fn valid_setting(key: &str, value: &Value) -> bool {
     }
 }
 
-/// Settings > General > Profile's photo (desktop/src/profile.ts): a PNG, JPEG or WebP held inline as base64, at most
-/// 32 KB. Never SVG, which can carry script, and never a URL, which would load from the network.
+/// Settings > General > Profile's photo (desktop/src/profile.ts): a PNG, JPEG or WebP held inline as whole base64
+/// quanta, at most 32 KB. Never SVG, which can carry script, and never a URL, which would load from the network.
 fn valid_photo(photo: &str) -> bool {
     let data = ["png", "jpeg", "webp"]
         .iter()
@@ -109,6 +114,7 @@ fn valid_photo(photo: &str) -> bool {
     let body = data.trim_end_matches('=');
     photo.len() <= 32 * 1024
         && !body.is_empty()
+        && data.len().is_multiple_of(4)
         && data.len() - body.len() <= 2
         && body
             .bytes()
@@ -433,16 +439,32 @@ mod tests {
         assert!(ok(
             json!({"photo": "data:image/webp;base64,UklGRhoAAABXRUJQ"})
         ));
+        // The most whole base64 quanta that fit under the cap; one more quantum goes over it.
         let head = "data:image/webp;base64,";
-        let fits = format!("{head}{}", "A".repeat(32 * 1024 - head.len()));
-        assert!(ok(json!({ "photo": fits })), "exactly at the cap");
+        let fits = format!("{head}{}", "A".repeat((32 * 1024 - head.len()) / 4 * 4));
+        assert!(fits.len() <= 32 * 1024 && fits.len() + 4 > 32 * 1024);
+        assert!(
+            ok(json!({ "photo": fits })),
+            "the largest photo under the cap"
+        );
         for bad in [
             json!("Ada"),
             json!({"name": ""}),
             json!({"name": "x".repeat(65)}),
             json!({"name": "Ada\u{202e}"}),
             json!({"name": "Ada\nLovelace"}),
+            // Stored as sent, so a name is refused unless it is already trimmed: no padding past the cap, no line
+            // breaks around it, and no Unicode line or paragraph separator inside it.
+            json!({"name": "\nAda\n"}),
+            json!({"name": " Ada"}),
+            json!({ "name": format!("{}A", " ".repeat(100_000)) }),
+            json!({"name": "Ada\u{2028}Lovelace"}),
+            json!({"name": "Ada\u{2029}Lovelace"}),
             json!({"name": 7}),
+            // Whole base64 quanta only.
+            json!({"photo": "data:image/png;base64,AAAAA"}),
+            json!({"photo": "data:image/webp;base64,AAA"}),
+            json!({"photo": "data:image/jpeg;base64,AAAAAA="}),
             json!({"photo": "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+"}),
             json!({"photo": "data:image/svg+xml,<svg onload=\"alert(1)\"/>"}),
             json!({"photo": "https://example.test/me.png"}),

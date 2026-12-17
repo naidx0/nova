@@ -4064,21 +4064,27 @@ export const profileName = (raw: string) =>
 
 const PHOTO_SIZE = 128;
 const PHOTO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+// Decoding holds the whole picture in memory, so a larger file is refused before it is read.
+const PHOTO_FILE_MAX = 16 * 1024 * 1024;
 // The chosen file, cropped to its centre square and drawn at 128 px on a canvas that is never shown, then kept at the
 // best quality that fits under the cap: WebP first, JPEG where WebP does not fit.
 export async function shrinkPhoto(file: Blob): Promise<string> {
   if (!PHOTO_TYPES.includes(file.type)) throw new Error("Choose a PNG, JPEG or WebP picture");
+  if (file.size > PHOTO_FILE_MAX) throw new Error("Choose a picture under 16 MB");
   const image = await createImageBitmap(file).catch(() => {
     throw new Error("That picture could not be read");
   });
-  const side = Math.min(image.width, image.height);
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = PHOTO_SIZE;
-  const pen = canvas.getContext("2d");
-  if (!pen) throw new Error("That picture could not be read");
-  pen.imageSmoothingQuality = "high";
-  pen.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, PHOTO_SIZE, PHOTO_SIZE);
-  image.close();
+  try {
+    const pen = canvas.getContext("2d");
+    if (!pen) throw new Error("That picture could not be read");
+    const side = Math.min(image.width, image.height);
+    pen.imageSmoothingQuality = "high";
+    pen.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, PHOTO_SIZE, PHOTO_SIZE);
+  } finally {
+    image.close();
+  }
   for (const type of ["image/webp", "image/jpeg"])
     for (const quality of [0.86, 0.7, 0.5]) {
       const url = canvas.toDataURL(type, quality);
@@ -4086,18 +4092,32 @@ export async function shrinkPhoto(file: Blob): Promise<string> {
     }
   throw new Error("That picture is too large");
 }
+// A profile as it is saved: a field left empty is left out, so Remove photo and a cleared name both drop their key,
+// and a photo is kept only if it is one.
+export const savedProfile = ({ name, photo }: Profile): Profile => ({
+  ...(name && { name }),
+  ...(isPhoto(photo) && { photo }),
+});
+type LiveProfile = { current: { profile: Profile; save: (profile: Profile) => void } };
+// Shrinking takes a moment: the photo joins the profile as it is once the photo is ready, so a name saved meanwhile
+// stays.
+export async function choosePhoto(file: Blob, live: LiveProfile) {
+  const photo = await shrinkPhoto(file);
+  live.current.save(savedProfile({ ...live.current.profile, photo }));
+}
 // Settings > General > Profile: the photo and display name the rail and the profile menu show, on this computer only.
-// A field left empty is left out, so Remove photo and a cleared name both drop their key.
 export function ProfileFields({ profile = {}, save }: { profile?: Profile; save: (profile: Profile) => void }) {
   const [name, rename] = useState(profile.name || "");
   const [problem, warn] = useState("");
   const pick = useRef<HTMLInputElement>(null);
-  const keep = (next: Profile) =>
-    save({ ...(next.name && { name: next.name }), ...(next.photo && { photo: next.photo }) });
+  const live = useRef({ profile, save });
+  useEffect(() => {
+    live.current = { profile, save };
+  });
   function commit() {
     const clean = profileName(name);
     rename(clean);
-    if (clean !== (profile.name || "")) keep({ ...profile, name: clean });
+    if (clean !== (profile.name || "")) save(savedProfile({ ...profile, name: clean }));
   }
   return (
     <>
@@ -4114,7 +4134,7 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
               e.currentTarget.value = "";
               if (!file) return;
               try {
-                keep({ ...profile, photo: await shrinkPhoto(file) });
+                await choosePhoto(file, live);
                 warn("");
               } catch (err) {
                 warn(reason(err));
@@ -4125,7 +4145,7 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
             {profile.photo ? "Change photo" : "Upload photo"}
           </button>
           {profile.photo && (
-            <button className="pill" onClick={() => keep({ ...profile, photo: undefined })}>
+            <button className="pill" onClick={() => save(savedProfile({ ...profile, photo: undefined }))}>
               Remove photo
             </button>
           )}

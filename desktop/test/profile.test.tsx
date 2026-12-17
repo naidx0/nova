@@ -35,6 +35,11 @@ test("a display name is one trimmed line of at most 64 characters, with nothing 
   assert.equal(pages.NAME_MAX, 64);
   // Counted in characters, not UTF-16 units: an emoji name is not cut in half.
   assert.equal(Array.from(pages.profileName("\u{1F600}".repeat(80))).length, 64);
+  // The bridge stores a name as sent and refuses one that is not already clean, so what leaves here is trimmed, one
+  // line, and free of Unicode line and paragraph separators.
+  assert.equal(pages.profileName("\nAda\n"), "Ada");
+  assert.equal(pages.profileName(" ".repeat(100_000) + "A"), "A");
+  assert.equal(pages.profileName("Ada\u2028Lovelace\u2029"), "Ada Lovelace");
 });
 
 test("a photo is an inline PNG, JPEG or WebP under 32 KB, never SVG, a URL or markup", () => {
@@ -49,6 +54,10 @@ test("a photo is an inline PNG, JPEG or WebP under 32 KB, never SVG, a URL or ma
     "data:image/png;base64,abc\"><img src=x onerror=alert(1)>",
     "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
     "data:text/html;base64,PGgxPmhpPC9oMT4=",
+    // Whole base64 quanta only.
+    "data:image/png;base64,AAAAA",
+    "data:image/webp;base64,AAA",
+    "data:image/jpeg;base64,AAAAAA=",
     " " + PNG,
     "",
     undefined,
@@ -58,9 +67,11 @@ test("a photo is an inline PNG, JPEG or WebP under 32 KB, never SVG, a URL or ma
   }
   assert.equal(profile.PHOTO_MAX, 32 * 1024);
   const head = "data:image/webp;base64,";
-  const fits = head + "A".repeat(profile.PHOTO_MAX - head.length);
-  assert.ok(profile.isPhoto(fits), "exactly at the cap");
-  assert.ok(!profile.isPhoto(fits + "AAAA"), "one block over the cap");
+  // The most whole quanta that fit under the cap; one more quantum goes over it.
+  const fits = head + "A".repeat(Math.floor((profile.PHOTO_MAX - head.length) / 4) * 4);
+  assert.ok(fits.length <= profile.PHOTO_MAX && fits.length + 4 > profile.PHOTO_MAX);
+  assert.ok(profile.isPhoto(fits), "the largest photo under the cap");
+  assert.ok(!profile.isPhoto(fits + "AAAA"), "one quantum over the cap");
 });
 
 test("only a PNG, JPEG or WebP file is read for a photo: an SVG is refused before it is decoded", async () => {
@@ -69,6 +80,45 @@ test("only a PNG, JPEG or WebP file is read for a photo: an SVG is refused befor
     /PNG, JPEG or WebP/,
   );
   await assert.rejects(pages.shrinkPhoto(new Blob(["GIF89a"], { type: "image/gif" })), /PNG, JPEG or WebP/);
+});
+
+// Node has no image decoder or canvas: these stand in for them while a test runs.
+function fakeCanvas(t: { after: (fn: () => void) => void }, decode: () => Promise<unknown>, pen: object, url = "") {
+  g.createImageBitmap = decode;
+  g.document = { createElement: () => ({ getContext: () => pen, toDataURL: () => url }) };
+  t.after(() => {
+    delete g.createImageBitmap;
+    delete g.document;
+  });
+}
+
+test("a photo file over 16 MB is refused before it is decoded, and a decoded picture is always closed", async (t) => {
+  let decoded = 0,
+    closed = 0;
+  const decode = async () => (decoded++, { width: 300, height: 200, close: () => closed++ });
+  fakeCanvas(t, decode, { drawImage: () => { throw new Error("the canvas was lost"); } });
+  const huge = { type: "image/png", size: 16 * 1024 * 1024 + 1 } as unknown as Blob;
+  await assert.rejects(pages.shrinkPhoto(huge), /under 16 MB/);
+  assert.equal(decoded, 0, "never decoded");
+  await assert.rejects(pages.shrinkPhoto(new Blob(["x"], { type: "image/png" })), /the canvas was lost/);
+  assert.deepEqual([decoded, closed], [1, 1], "closed even when drawing fails");
+});
+
+test("a photo that finishes shrinking keeps the name saved meanwhile, and only a photo is ever saved", async (t) => {
+  let finish = () => {};
+  const decode = () => new Promise((done) => (finish = () => done({ width: 300, height: 200, close() {} })));
+  fakeCanvas(t, decode, { drawImage() {} }, "data:image/webp;base64,AAAA");
+  const saved: unknown[] = [];
+  const live = { current: { profile: { name: "Ada" }, save: (p: unknown) => saved.push(["first", p]) } };
+  const picking = pages.choosePhoto(new Blob(["x"], { type: "image/png" }), live);
+  live.current = { profile: { name: "Ada Lovelace" }, save: (p: unknown) => saved.push(["latest", p]) };
+  finish();
+  await picking;
+  assert.deepEqual(saved, [["latest", { name: "Ada Lovelace", photo: "data:image/webp;base64,AAAA" }]]);
+
+  assert.deepEqual(pages.savedProfile({ name: "", photo: "javascript:alert(1)" }), {});
+  assert.deepEqual(pages.savedProfile({ name: "Ada", photo: PNG }), { name: "Ada", photo: PNG });
+  assert.deepEqual(pages.savedProfile({ name: "Ada", photo: "data:image/svg+xml,<svg/>" }), { name: "Ada" });
 });
 
 test("the initial is the name's first letter, as one whole character", () => {
