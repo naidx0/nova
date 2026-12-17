@@ -561,3 +561,38 @@ async fn inverted_limits_never_open_a_card() {
         assert_eq!(asked.load(Ordering::SeqCst), 0);
     }
 }
+
+#[tokio::test]
+async fn oversized_questions_are_withheld_before_interception() {
+    let got = exchange(
+        &["--oversized"],
+        &[],
+        &[],
+        &input(&["ask"]),
+        2,
+        Some(|_: Value| async { panic!("oversized question was asked") }),
+    )
+    .await;
+    assert_eq!(got[1]["error"]["code"], -32700);
+}
+
+#[tokio::test]
+async fn repaired_questions_are_intercepted() {
+    let got = exchange(
+        &["--surrogate"],
+        &[],
+        &[],
+        &input(&["ask"]),
+        2,
+        Some(|params: Value| async move {
+            assert!(params["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Which project?"));
+            json!({"action":"decline"})
+        }),
+    )
+    .await;
+    assert_eq!(got.len(), 2);
+    assert!(text(&got, 2).contains("elicited decline"));
+}

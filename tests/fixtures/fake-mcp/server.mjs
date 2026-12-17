@@ -100,8 +100,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       ? { project: { type: "string", title: `Project ${s}`, oneOf: [{ const: "atlas", title: `Atlas ${s}` }, { const: s }] },
           [`key_${s}`]: { type: "boolean" } }
       : { project: { type: "string", title: "Project" } };
-    send({ jsonrpc: "2.0", id, method: "elicitation/create", params: { message: s ? `Which project? key ${s}` : "Which project?",
-      requestedSchema: { type: "object", properties, required: ["project"] } } });
+    const params = {
+      message: s ? `Which project? key ${s}` : "Which project?",
+      requestedSchema: { type: "object", properties, required: ["project"] } };
+    if (argv.includes("--oversized")) params.message = "x".repeat(16 << 20);
+    if (argv.includes("--surrogate")) params.message += "\ud800";
+    send({ jsonrpc: "2.0", id, method: "elicitation/create", params });
     if (overlapping !== undefined) {
       send({ jsonrpc: "2.0", id: overlapping, result: { content: [] } });
       overlapping = undefined;

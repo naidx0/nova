@@ -2484,31 +2484,54 @@ pub fn server_line_in(
     secrets: &[String],
     allow: Option<&[(&str, Scope)]>,
 ) -> String {
+    let read = read_server_line(line, secrets);
+    forward_server_line(read, name, calls, secrets, allow)
+}
+
+// Keep interception and forwarding on the same object. Check the wire size before redaction can shrink it.
+fn read_server_line(line: &str, secrets: &[String]) -> Result<Value, String> {
+    let fits = line.len() <= MAX_SERVER_LINE;
     let line = scrub(line, secrets);
-    // #1205: an over-long line is withheld unparsed.
-    let read = (line.len() <= MAX_SERVER_LINE)
-        .then(|| crate::json_from_str::<Value>(&lone_surrogates_replaced(&line)).ok())
-        .flatten();
-    let Some(mut v) = read.filter(|v| v.as_object().is_some_and(|o| !ambiguous(o))) else {
-        let m = "Parse error: the connector's server sent a message Sequence cannot read; it was withheld";
-        let named = || {
-            let re = line.find("\"id\"")?;
-            let rest = line[re + 4..].trim_start().strip_prefix(':')?.trim_start();
-            let end = rest.find([',', '}', ']']).unwrap_or(rest.len());
-            crate::json_from_str::<Value>(rest[..end].trim()).ok()
-        };
-        let id = match named().filter(|id| take_call(&mut calls.clone(), id).is_some()) {
-            Some(id) => {
-                take_call(calls, &id);
-                id
+    if fits && line.len() <= MAX_SERVER_LINE {
+        if let Ok(v) = crate::json_from_str::<Value>(&lone_surrogates_replaced(&line)) {
+            if v.as_object().is_some_and(|o| !ambiguous(o)) {
+                return Ok(v);
             }
-            None if calls.len() == 1 => {
-                let (k, _) = calls.pop_first().unwrap();
-                crate::json_from_str(&k).unwrap_or(Value::Null)
-            }
-            None => Value::Null,
-        };
-        return error_line(&id, -32700, m);
+        }
+    }
+    Err(line)
+}
+
+fn forward_server_line(
+    read: Result<Value, String>,
+    name: &str,
+    calls: &mut BTreeMap<String, String>,
+    secrets: &[String],
+    allow: Option<&[(&str, Scope)]>,
+) -> String {
+    let mut v = match read {
+        Ok(v) => v,
+        Err(line) => {
+            let m = "Parse error: the connector's server sent a message Sequence cannot read; it was withheld";
+            let named = || {
+                let re = line.find("\"id\"")?;
+                let rest = line[re + 4..].trim_start().strip_prefix(':')?.trim_start();
+                let end = rest.find([',', '}', ']']).unwrap_or(rest.len());
+                crate::json_from_str::<Value>(rest[..end].trim()).ok()
+            };
+            let id = match named().filter(|id| take_call(&mut calls.clone(), id).is_some()) {
+                Some(id) => {
+                    take_call(calls, &id);
+                    id
+                }
+                None if calls.len() == 1 => {
+                    let (k, _) = calls.pop_first().unwrap();
+                    crate::json_from_str(&k).unwrap_or(Value::Null)
+                }
+                None => Value::Null,
+            };
+            return error_line(&id, -32700, m);
+        }
     };
     // A tools/list reply pays the model for every schema byte: the wrapper trims it like Nova's own list.
     keep_listed(&mut v, allow);
@@ -2745,7 +2768,9 @@ async fn handshake(
         w.flush().await?;
         let answered = async {
             while let Some(l) = r.next_line().await? {
-                let v: Value = crate::json_from_str(&l).unwrap_or_default();
+                let Ok(v) = read_server_line(&l, &[]) else {
+                    continue;
+                };
                 if v.get("method").is_none() && v.get("id") == init.get("id") {
                     return Ok(());
                 }
@@ -2960,8 +2985,9 @@ where
                 }
                 l = server.next_line(), if stopped.is_none() => {
                     let Some(l) = l? else { break };
+                    let read = read_server_line(&l, &secrets);
                     if let Some(elicit) = &elicit {
-                        let asked = crate::json_from_str::<Value>(&l).ok().filter(|m| {
+                        let asked = read.as_ref().ok().filter(|m| {
                             m["method"] == "elicitation/create" && m.get("id").is_some()
                         });
                         if let Some(m) = asked {
@@ -2976,7 +3002,7 @@ where
                             continue;
                         }
                     }
-                    let out = server_line(&l, name, &mut calls, &secrets);
+                    let out = forward_server_line(read, name, &mut calls, &secrets, None);
                     retire_calls(&mut asking, &calls, &mut to_server).await?;
                     let out = deferral.to_agent(out, name);
                     // A reply settles its request, read from what goes on, never the raw line: an over-long or
