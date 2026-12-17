@@ -556,6 +556,8 @@ export type Routine = {
   access?: "read" | "work";
   /** A slot missed while the computer slept: one late run (absent), or skipped. */
   missed?: "run" | "skip";
+  /** A one-time note on a change the store made on its own; the routine's next save clears it. */
+  notice?: string;
 };
 /** One run of a routine (`routine_runs`). */
 export type RoutineRun = {

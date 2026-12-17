@@ -372,6 +372,7 @@ export function RoutineItem({
           />
         </span>
       </div>
+      {r.notice && <p className="muted routineNotice">{r.notice}</p>}
       {ask && (
         <div className="routineAsk" role="group" aria-label="Waits for you">
           <span>
