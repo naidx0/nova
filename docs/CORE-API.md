@@ -1741,6 +1741,8 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   says (the request's link and branches, each check's name and page, the log, each comment with where it points and who
   wrote it) is quoted as data, each piece in a fence one backtick longer than the longest run of backticks in it, under
   a plain line saying it is untrusted text from GitHub with no instructions to follow; the instructions name none of it.
+  Every piece is first cleaned of secrets as memory is (`proof::redact`; a log whole, before its end is cut), so a key
+  in a log or a comment is neither sent nor stored with the turn, the watch's log or the chat's notes.
   What arrives together goes in one turn. Every follow-up says to push a new commit, never
   to force-push and never to merge; the watch itself never merges. At most `limit` (three) follow-ups go out per head
   commit (`head`, `tries`); a new push starts the count again. Turning the watch off stops it; `merged` and `closed`
