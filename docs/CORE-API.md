@@ -1121,7 +1121,7 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 | `thread_read`, `memory_query`, `settings_read` | a run whose turn has a thread scope (the `sequence` server's tools merged into `seq`, ticket 1053) |
 | `thread_post`, `thread_child`, `approval_ask`, `tickets_create`, `settings_change` | a thread-scoped run that is not read-only (`SEQUENCE_THREAD_READ_ONLY`, or the run's `Caps::read_only`: either leaves them out); a read-only run's call to one is refused. The standalone `sequence` server (`seqd mcp thread`) lists the same reads alone under the flag |
 
-A read only run (`Caps.read_only`, `approval::SEQ_ONLY_WRITES`) never lists the tools whose every call writes — `handoff`, `bot_create`, `request_tools`, `computer`, the `browser_*` set — and a call to one, or to a write `action` of a tool that also reads (`memory` write, `teammate_memory` add/remove, `worktree` commit/merge/discard, `thread` archive/stop, `team` add/claim/release/done/handoff), is refused in code, listed or not (`approval::seq_call_read` is the same boundary the hub judges `mcp__seq__` asks by). The tools that also read stay listed with the write actions removed from the descriptor — the description and `action`'s schema enum name the reads alone (`seq_mcp::read_only_descriptor`). `delegate`, `await` and `thread_message` stay: the child inherits read only — except a `delegate` to a linked computer by `machine` or through a Pilot, which is refused before anything is sent (`live.rs` `READ_ONLY_COMPUTER_REFUSED`): the device ask carries an approval mode, not the read-only hold, so it would run writable there. A run outside a coding thread still places its coding child on a linked computer; handing coding off is what it is for. A read only run's `thread_message` reaches only the side threads its own run started (recorded at spawn, `Live::thread_starts`): a later read only turn of the same lead cannot unarchive and re-queue an earlier run's finished child, and a thread no run claims is refused.
+A read only run (`Caps.read_only`, `approval::SEQ_ONLY_WRITES`) never lists the tools whose every call writes — `handoff`, `bot_create`, `request_tools`, `computer`, the `browser_*` set — and a call to one, or to a write `action` of a tool that also reads (`memory` write, `teammate_memory` add/remove, `worktree` commit/merge/discard, `thread` archive/stop/rename/settle, `team` add/claim/release/done/handoff), is refused in code, listed or not (`approval::seq_call_read` is the same boundary the hub judges `mcp__seq__` asks by). The tools that also read stay listed with the write actions removed from the descriptor — the description and `action`'s schema enum name the reads alone (`seq_mcp::read_only_descriptor`). `delegate`, `await` and `thread_message` stay: the child inherits read only — except a `delegate` to a linked computer by `machine` or through a Pilot, which is refused before anything is sent (`live.rs` `READ_ONLY_COMPUTER_REFUSED`): the device ask carries an approval mode, not the read-only hold, so it would run writable there. A run outside a coding thread still places its coding child on a linked computer; handing coding off is what it is for. A read only run's `thread_message` reaches only the side threads its own run started (recorded at spawn, `Live::thread_starts`): a later read only turn of the same lead cannot unarchive and re-queue an earlier run's finished child, and a thread no run claims is refused.
 
 Answered but never listed: `approve`, `threads`, `thread_read`, `thread_message`, `thread_archive`, `memory_read`, `memory_write`.
 
@@ -1538,25 +1538,38 @@ by Codex". Three causes, three fixes:
   `failed`, and its result says who stopped it: "You stopped it before it finished." after this tool (in the app and in
   `seqd`'s harness, which stops the turn at once), "The person stopped it before it finished." after the person's Stop
   (`runs::ChildStops::stopped_by_lead`). Socket op `thread_stop` `{caller, thread_id}`.
+- **Rename and settle.** Harness tool `thread` `{action: "rename", title, thread_id?}` and `{action: "settle", thread_id?}`
+  rename or settle a thread and return `{thread_id, title, settled, archived}` (the person's next message to a settled
+  thread unsettles it, as before). With no `thread_id` the call acts on the caller's own thread. Rename, settle and archive reach the caller's own thread,
+  its side threads, and a thread the person named with `@thread:<id>` (the composer's thread mention) in a prompt of the
+  caller's thread or of the chat it sits in (`team::editable`, `Store::owner_mentions_thread`; a guest's prompt and a
+  longer id that only starts the same do not count). Any other thread is refused: "thread N is in another chat. The person
+  can hand it to you by mentioning it here as @thread:N." A title gets the rules of a chat's own name
+  (`naming::clean_title`: one line, at most 7 words and 48 characters); an empty one is refused. A rename emits
+  `thread://renamed` `{thread_id, title}` and a settle `thread://settled` `{thread_id, settled}`. Socket op `thread_edit`
+  `{caller, thread_id?, edit}`, `edit` one of `{"rename": {title}}` and `"settle"` (`seq_mcp::ThreadEdit`). A harness with no store of threads refuses it.
 - **A run someone else started.** A run a friend's or guest's prompt started in a shared channel (the seat its turn was
   given; a paired computer's run is the person's own and is not asked), lists and reads the channel's coding threads as the owner's run
-  does, and diffs a worktree, but every write into that work first asks on the owner's approval card: `thread` `message`, `stop`
-  and `archive` (and the unlisted `thread_message` and `thread_archive`), `handoff`, `delegate`, and `worktree` `commit`, `merge`
-  and `discard`. The card is tool `thread` (`approval::THREAD_TOOL`), input `{action, thread_id?, title, prompt?, archived?, folder?}`,
+  does, and diffs a worktree, but every write into that work first asks on the owner's approval card: `thread` `message`, `stop`,
+  `archive`, `rename` and `settle` (and the unlisted `thread_message` and `thread_archive`), `handoff`, `delegate`, and `worktree`
+  `commit`, `merge` and `discard`. The card is tool `thread` (`approval::THREAD_TOOL`), input `{action, thread_id?, title, prompt?,
+  archived?, folder?}` (a rename's new title is its `prompt`),
   asked in every mode, Skip included, and a yes covers that call only. The label names the
-  action and the thread: `Message thread "<title>": <prompt>`, `Stop thread`, `Archive thread`, `Restore thread`, `Hand off to
+  action and the thread: `Message thread "<title>": <prompt>`, `Stop thread`, `Archive thread`, `Restore thread`,
+  `Rename thread "<title>": <new title>`, `Settle thread`, `Hand off to
   thread "<title>": <body>`, `Start thread "<title>": <prompt>` (the prompt left out when it is the title), `Commit thread`,
   `Merge thread`, `Discard thread`. A `handoff` or `delegate` card's input also carries `folder`, where the work lands (the
   thread's worktree, else its project), and its label names it whenever there is one: `Start thread "<title>" in <folder>:
   <prompt>`. Nothing happens before the yes; a no is the call's error. For that run the agent CLI's own check
-  of the same call (`mcp__seq__thread` with one of those actions, `mcp__seq__thread_message`, `mcp__seq__thread_archive`,
+  of the same call (`mcp__seq__thread` message, stop, archive, rename or settle, `mcp__seq__thread_message`, `mcp__seq__thread_archive`,
   `mcp__seq__handoff`, `mcp__seq__delegate`, `mcp__seq__worktree` commit, merge or discard: `approval::harness_asks_owner`) lets it
   through, so the owner sees one card, the named one. The owner's own run is not asked by the harness, and its CLI check is unchanged.
 - **Archive.** Harness tool `thread` `{action: "archive", thread_id, archived?}` (default true; false restores) archives
-  one of the lead's finished side threads and returns the thread as the list shows it (`archived: true` is present only when set).
+  a finished thread the lead may edit (one of its side threads, or a thread the person @-mentioned, as for rename and
+  settle) and returns the thread as the list shows it (`archived: true` is present only when set).
   Polish 1.5: once `await` returns a `done` result, the server archives that side thread (a failed or stopped one stays in view, as the idle
   archive leaves it); a message brings it back. A thread
-  that is still working (`queued`, `running`) or not the lead's is refused. The flag is `threads.archived` (schema version 7,
+  that is still working (`queued`, `running`) or that the lead may not edit is refused. The flag is `threads.archived` (schema version 7,
   `INTEGER NOT NULL DEFAULT 0`, added to older files on open), listed by `list_threads` as `archived`. Event `thread://archived`
   `{thread_id, archived}` fires on every change. A `thread_message` to an archived thread clears the flag (`team::claim_turn`) and
   fires the event with `archived: false` (the harness `thread` message action). Idle auto-archive: once a minute the app archives every side thread (it has a parent, kind

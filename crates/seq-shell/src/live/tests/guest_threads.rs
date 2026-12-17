@@ -225,6 +225,129 @@ async fn the_owners_run_writes_a_coding_thread_at_once_and_only_the_author_makes
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn settled(live: &Live, thread: i64) -> bool {
+    live.store
+        .lock()
+        .unwrap()
+        .thread_marks()
+        .unwrap()
+        .get(&thread)
+        .is_some_and(|m| m.settled_at.is_some())
+}
+
+/// Dogfooding: asked "is this the right title for this thread? and settle our thread @thread:2", an agent could not
+/// rename its thread and was refused the other one as "a separate chat". The owner's run now renames its own thread and
+/// settles a thread of another chat the person @-mentioned, at once, and the sidebar hears both; before the mention that
+/// thread is refused and unchanged. A guest's run asks the owner first, on a card that names the thread.
+#[tokio::test]
+async fn a_run_renames_its_thread_and_settles_one_the_person_mentioned() {
+    let dir = scratch("edit-threads");
+    let mut app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+    let live = app.live.clone();
+    let (chat, other) = {
+        let s = live.store.lock().unwrap();
+        let chat = s
+            .create_thread("go open anew thread, name it that, past", "claude", None)
+            .unwrap();
+        let other = s
+            .create_thread("Open-source drone RL benchmark", "codex", None)
+            .unwrap();
+        (chat, other)
+    };
+    let heard = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+    for topic in ["thread://renamed", "thread://settled"] {
+        let h = heard.clone();
+        app.heard
+            .listen_any(topic, move |v| h.lock().unwrap().push((topic.into(), v)));
+    }
+    let own = caller(&live, "own-run", chat);
+    live.hub.set_run_mode("own-run", Mode::Ask);
+    let h = AppHarness(live.clone());
+    let settle = seq_mcp::ThreadEdit::Settle;
+    let at_once = "the owner's run waited";
+
+    let t = tokio::time::timeout(
+        WAIT,
+        h.thread_edit(
+            &own,
+            None,
+            &seq_mcp::ThreadEdit::Rename {
+                title: "Drone RL benchmark plan".into(),
+            },
+        ),
+    )
+    .await
+    .expect(at_once)
+    .unwrap();
+    assert_eq!(
+        (t.thread_id, t.title.as_str()),
+        (chat, "Drone RL benchmark plan")
+    );
+    let why = h
+        .thread_edit(&own, Some(other), &settle)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains(&format!("@thread:{other}")), "{why}");
+    assert!(!settled(&live, other));
+
+    live.store
+        .lock()
+        .unwrap()
+        .add_message(
+            chat,
+            "user",
+            "text",
+            &format!("also can you go ahead and settle our thread @thread:{other} \"Open-source drone RL benchmark\""),
+        )
+        .unwrap();
+    let t = tokio::time::timeout(WAIT, h.thread_edit(&own, Some(other), &settle))
+        .await
+        .expect(at_once)
+        .unwrap();
+    assert!(t.settled && settled(&live, other));
+    assert!(app._asks.try_recv().is_err(), "the owner's run was asked");
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [
+            (
+                "thread://renamed".to_string(),
+                json!({"thread_id": chat, "title": "Drone RL benchmark plan"})
+            ),
+            (
+                "thread://settled".to_string(),
+                json!({"thread_id": other, "settled": true})
+            ),
+        ]
+    );
+
+    live.hub.set_run_peer("own-run", Mode::Skip);
+    let rename = seq_mcp::ThreadEdit::Rename {
+        title: "Drone RL".into(),
+    };
+    let (h, g) = (AppHarness(live.clone()), own.clone());
+    let mut call = tokio::spawn(async move { h.thread_edit(&g, Some(other), &rename).await });
+    let q = card(&mut app._asks, &mut call)
+        .await
+        .expect("a guest's run asks the owner first");
+    assert_eq!(
+        q.label,
+        "Rename thread \"Open-source drone RL benchmark\": Drone RL"
+    );
+    assert!(live.hub.respond(&q.id, Decision::Deny));
+    assert!(call.await.unwrap().is_err());
+    let title = live
+        .store
+        .lock()
+        .unwrap()
+        .thread(other)
+        .unwrap()
+        .unwrap()
+        .title;
+    assert_eq!(title, "Open-source drone RL benchmark", "a no renamed it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn handed(live: &Live, thread: i64) -> usize {
     sequence_core::inbox::view(&live.store.lock().unwrap(), thread)
         .unwrap()

@@ -4355,6 +4355,26 @@ impl Store {
         self.message_written(thread_id, false);
         Ok(ids)
     }
+    /// Whether the device's owner named thread `target` as `@thread:<target>` (the composer's thread mention) in one of
+    /// thread `thread_id`'s prompts. A guest's prompt does not count, and neither does a longer id that starts the same.
+    pub fn owner_mentions_thread(&self, thread_id: i64, target: i64) -> Result<bool> {
+        let needle = format!("@thread:{target}");
+        let mut s = self.conn.prepare_cached(
+            "SELECT body FROM messages WHERE thread_id=?1 AND role='user' AND kind='text'
+             AND COALESCE(author,'') IN ('','me') AND instr(body, ?2) > 0",
+        )?;
+        let bodies = s.query_map(params![thread_id, needle], |r| r.get::<_, String>(0))?;
+        for body in bodies {
+            let body = body?;
+            let whole = |(at, _): (usize, &str)| {
+                !body[at + needle.len()..].starts_with(|c: char| c.is_ascii_digit())
+            };
+            if body.match_indices(&needle).any(whole) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
     /// The text of thread `thread_id`'s prompts (the person's own messages) that contain `needle`.
     pub fn prompts_containing(&self, thread_id: i64, needle: &str) -> Result<Vec<String>> {
         let mut s = self.conn.prepare_cached(

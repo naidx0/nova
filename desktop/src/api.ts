@@ -1568,6 +1568,7 @@ export interface EventPayload {
   "terminal://exit": { id: string };
   "thread://event": { thread_id: number; author?: string; event: Data };
   "thread://renamed": { thread_id: number; title: string };
+  "thread://settled": { thread_id: number; settled: boolean };
   "chats://members": { chat_id: string };
   "chats://invites": { chat_id: string };
   "accounts://connect": Progress;

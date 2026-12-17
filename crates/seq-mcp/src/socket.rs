@@ -3,9 +3,9 @@
 //! A request without `op` is treated as the legacy `mcp-approve` shape `{run, tool, input}`.
 use crate::{
     ArtifactArgs, ArtifactRef, BotCreateArgs, BrainArgs, BrowserArgs, BrowserOut, Caller, Caps,
-    ChatsArgs, ComputerOut, ConnectorGrant, CorpusArgs, Decision, DelegateArgs, Harness,
-    HarnessError, InboxView, MemoryEntry, TaskResult, TeamThread, TeamTranscript,
-    TeammateMemoryArgs, TokenScope, WorkspaceArgs, WorktreeArgs,
+    ChatsArgs, ComputerOut, ConnectorGrant, CorpusArgs, Decision, DelegateArgs, EditedThread,
+    Harness, HarnessError, InboxView, MemoryEntry, TaskResult, TeamThread, TeamTranscript,
+    TeammateMemoryArgs, ThreadEdit, TokenScope, WorkspaceArgs, WorktreeArgs,
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -175,6 +175,17 @@ impl Harness for SocketHarness {
     async fn bot_create(&self, caller: &Caller, a: &BotCreateArgs) -> Result<Value, HarnessError> {
         self.call(json!({"op":"bot_create","caller":caller,"args":a}))
             .await
+    }
+    async fn thread_edit(
+        &self,
+        caller: &Caller,
+        thread_id: Option<i64>,
+        edit: &ThreadEdit,
+    ) -> Result<EditedThread, HarnessError> {
+        let v = self
+            .call(json!({"op":"thread_edit","caller":caller,"thread_id":thread_id,"edit":edit}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
     }
     async fn thread_stop(
         &self,
@@ -592,6 +603,15 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
             "bot_create" => wrap(
                 match serde_json::from_value::<crate::BotCreateArgs>(v["args"].clone()) {
                     Ok(a) => h.bot_create(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "thread_edit" => wrap(
+                match serde_json::from_value::<ThreadEdit>(v["edit"].clone()) {
+                    Ok(edit) => h
+                        .thread_edit(&caller, v["thread_id"].as_i64(), &edit)
+                        .await
+                        .map(|r| serde_json::to_value(r).unwrap_or_default()),
                     Err(e) => Err(HarnessError::Failed(e.to_string())),
                 },
             ),

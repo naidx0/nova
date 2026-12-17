@@ -195,6 +195,19 @@ impl AppHarness {
         Ok(json!({ "action": action, "thread_id": thread_id, "title": t.title }))
     }
 
+    /// The card's words for `action` on a thread the lead may rename, settle or archive (`team::editable`): its own, a
+    /// side thread, or one the person @-mentioned in this chat; or why it may not.
+    pub(super) fn edit_ask(
+        &self,
+        lead: i64,
+        thread_id: Option<i64>,
+        action: &str,
+    ) -> Result<Value, HarnessError> {
+        let t = sequence_core::team::editable(&self.0.store.guard(), lead, thread_id)
+            .map_err(HarnessError::NoTeam)?;
+        Ok(json!({ "action": action, "thread_id": t.id, "title": t.title }))
+    }
+
     /// Where work sent to thread `to` lands, for its card: its worktree, else its project. A friend's run sends work only
     /// to a thread whose project is its own folder or inside it (a worktree is the app's own copy of its project).
     pub(super) fn friend_reaches(
@@ -1520,7 +1533,7 @@ impl Harness for AppHarness {
         let caller = &self.at(caller);
         let lead = self.lead_of(caller)?;
         self.owner_allows(caller, || {
-            let mut ask = self.side_ask(lead, thread_id, "archive")?;
+            let mut ask = self.edit_ask(lead, Some(thread_id), "archive")?;
             ask["archived"] = json!(archived);
             Ok(ask)
         })
@@ -1538,6 +1551,40 @@ impl Harness for AppHarness {
         if !archived {
             self.0.idle_archive_wake.notify_one();
         }
+        Ok(t)
+    }
+
+    /// Rename or settle a thread the caller may edit: its own, a side thread, or one the person @-mentioned in this chat.
+    /// A run someone else started asks the owner first; the sidebar hears the change.
+    async fn thread_edit(
+        &self,
+        caller: &Caller,
+        thread_id: Option<i64>,
+        edit: &ThreadEdit,
+    ) -> Result<EditedThread, HarnessError> {
+        let caller = &self.at(caller);
+        let lead = self.lead_of(caller)?;
+        self.owner_allows(caller, || match edit {
+            ThreadEdit::Rename { title } => {
+                let mut ask = self.edit_ask(lead, thread_id, "rename")?;
+                ask["prompt"] = json!(title);
+                Ok(ask)
+            }
+            ThreadEdit::Settle => self.edit_ask(lead, thread_id, "settle"),
+        })
+        .await?;
+        let t = sequence_core::team::edit(&self.0.store.guard(), lead, thread_id, edit)
+            .map_err(HarnessError::NoTeam)?;
+        let _ = match edit {
+            ThreadEdit::Rename { .. } => self.0.events.send(
+                "thread://renamed",
+                json!({ "thread_id": t.thread_id, "title": t.title }),
+            ),
+            ThreadEdit::Settle => self.0.events.send(
+                "thread://settled",
+                json!({ "thread_id": t.thread_id, "settled": t.settled }),
+            ),
+        };
         Ok(t)
     }
 

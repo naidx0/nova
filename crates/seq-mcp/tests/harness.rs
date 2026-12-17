@@ -2352,6 +2352,50 @@ async fn thread_archive_crosses_the_socket() {
     assert!(!s.thread_archive(&lead, tid, false).await.unwrap().archived);
 }
 
+/// Dogfooding: asked "is this the right title for this thread?", an agent had no way to rename it. `thread rename` and
+/// `thread settle` with no thread act on the caller's own thread, by the tool and over the socket `seqd mcp` uses; a
+/// thread of another chat the person never mentioned is refused, and the refusal names the mention that hands it over.
+#[tokio::test]
+async fn thread_rename_and_settle_reach_the_callers_own_thread_by_tool_and_socket() {
+    let (h, _) = team_harness(4);
+    let c = client(Arc::new(h.clone()), 0).await;
+    let (ok, t) = call(
+        &c,
+        "thread",
+        json!({"action": "rename", "title": "Drone RL benchmark plan"}),
+    )
+    .await;
+    assert!(ok, "{t}");
+    assert_eq!(t["title"], "Drone RL benchmark plan");
+    let own = t["thread_id"].as_i64().unwrap();
+    let (ok, t) = call(&c, "thread", json!({"action": "settle"})).await;
+    assert!(ok, "{t}");
+    assert_eq!(
+        (t["thread_id"].as_i64(), t["settled"].as_bool()),
+        (Some(own), Some(true))
+    );
+    let (ok, why) = call(&c, "thread", json!({"action": "rename"})).await;
+    assert!(!ok && why.as_str().unwrap().contains("title"), "{why}");
+
+    let _dir = tempfile::Builder::new()
+        .prefix("seqmcp-edit-")
+        .tempdir()
+        .unwrap();
+    let s = serve(_dir.path().join("h.sock"), Arc::new(h.clone())).await;
+    let other = Caller {
+        run_id: "lead-b".into(),
+        depth: 0,
+    };
+    let settle = ThreadEdit::Settle;
+    assert!(s.thread_edit(&other, None, &settle).await.unwrap().settled);
+    let why = s
+        .thread_edit(&other, Some(own), &settle)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains(&format!("@thread:{own}")), "{why}");
+}
+
 /// The harness server lists the team tools beside the others, and its instructions send a lead to `delegate`. Changed
 /// contract (polish 1.2): what the earlier sub-threads are for is in the thread tool's description, and crediting the
 /// agent and model that made a result is in `await`'s, where the lead reads it with the result, instead of in the note

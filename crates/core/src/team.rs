@@ -159,6 +159,23 @@ pub struct TeamThread {
     pub archived: bool,
 }
 
+/// What a lead's `thread rename` or `thread settle` changes on a thread it may edit ([`editable`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadEdit {
+    Rename { title: String },
+    Settle,
+}
+
+/// A thread as the sidebar shows it after a [`ThreadEdit`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditedThread {
+    pub thread_id: i64,
+    pub title: String,
+    pub settled: bool,
+    pub archived: bool,
+}
+
 /// One line of a side thread's conversation: who said it (`lead`, `agent`) and the text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TeamMessage {
@@ -565,13 +582,84 @@ pub fn owned_view(store: &Store, lead: i64, thread: i64) -> Result<TeamThread, S
     owned(store, lead, thread).map(|t| view(store, t))
 }
 
+/// The thread `lead`'s run may rename, settle or archive: its own (`None`), one of its side threads, or a thread the
+/// person named with `@thread:<id>` in a prompt of this chat (the lead's thread or the one it sits in). Any other thread
+/// stays the person's to change.
+pub fn editable(
+    store: &Store,
+    lead: i64,
+    thread: Option<i64>,
+) -> Result<crate::store::Thread, String> {
+    let id = thread.unwrap_or(lead);
+    let t = store
+        .thread(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no thread {id}"))?;
+    if id == lead || t.parent_id == Some(lead) {
+        return Ok(t);
+    }
+    let chat = store
+        .thread(lead)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("your thread {lead} no longer exists"))?;
+    for here in [Some(lead), chat.parent_id].into_iter().flatten() {
+        if store
+            .owner_mentions_thread(here, id)
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(t);
+        }
+    }
+    Err(format!(
+        "thread {id} is in another chat. The person can hand it to you by mentioning it here as @thread:{id}."
+    ))
+}
+
+/// Rename or settle a thread the lead may edit ([`editable`]). A title gets the rules of a chat's own name
+/// ([`crate::naming::clean_title`]): one short line.
+pub fn edit(
+    store: &Store,
+    lead: i64,
+    thread: Option<i64>,
+    edit: &ThreadEdit,
+) -> Result<EditedThread, String> {
+    let id = editable(store, lead, thread)?.id;
+    let db = |e: rusqlite::Error| e.to_string();
+    match edit {
+        ThreadEdit::Rename { title } => {
+            let title = crate::naming::clean_title(title)
+                .ok_or("a title is one short line of at most 7 words")?;
+            store.rename_thread(id, &title).map_err(db)?;
+        }
+        ThreadEdit::Settle => {
+            store
+                .set_thread_settled(id, true, crate::store::now())
+                .map_err(db)?;
+        }
+    }
+    let t = store.thread(id).map_err(db)?.ok_or("the thread is gone")?;
+    let settled = store
+        .thread_marks()
+        .map_err(db)?
+        .get(&id)
+        .is_some_and(|m| m.settled_at.is_some());
+    Ok(EditedThread {
+        thread_id: id,
+        title: t.title,
+        settled,
+        archived: t.archived,
+    })
+}
+
+/// Archive (or restore) a finished thread the lead may edit ([`editable`]): one of its side threads, or one the person
+/// mentioned in this chat.
 pub fn set_archived(
     store: &Store,
     lead: i64,
     thread: i64,
     archived: bool,
 ) -> Result<TeamThread, String> {
-    let t = owned(store, lead, thread)?;
+    let t = editable(store, lead, Some(thread))?;
     // Legacy spellings ("wait"/"run") parse to no ThreadStatus but status_word still counts them as working.
     let word = status_word(&t.status);
     let still_working = ThreadStatus::parse(&t.status).map_or_else(
@@ -586,7 +674,7 @@ pub fn set_archived(
     store
         .set_archived(thread, archived, crate::store::ArchiveSource::Tool)
         .map_err(|e| e.to_string())?;
-    let t = owned(store, lead, thread)?;
+    let t = editable(store, lead, Some(thread))?;
     Ok(view(store, t))
 }
 
@@ -1442,5 +1530,83 @@ mod tests {
             .unwrap();
         let (m, e) = sol();
         assert_eq!(reply_model(&s, plain, m, e), sol());
+    }
+
+    fn settled(s: &Store, id: i64) -> bool {
+        s.thread_marks()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|m| m.settled_at.is_some())
+    }
+
+    /// Dogfooding: "is this the right title for this thread? and settle our thread @thread:2". A lead renames its own
+    /// thread and settles, renames or archives another chat's thread once the person @-mentioned it in this chat (a side
+    /// thread of the chat too). Before that mention, and for a guest's mention or a longer id that only starts with it,
+    /// that thread stays the person's to change, and the refusal says how to hand it over.
+    #[test]
+    fn a_lead_renames_its_thread_and_settles_a_thread_the_person_mentioned() {
+        let s = Store::memory_db().unwrap();
+        let lead = s
+            .create_thread("go open anew thread, name it that, past", "claude", None)
+            .unwrap();
+        let side = s
+            .create_thread_as("Check", "claude", Some(lead), "chat", None)
+            .unwrap();
+        let other = s
+            .create_thread("Open-source drone RL benchmark", "codex", None)
+            .unwrap();
+        s.set_status(other, "done").unwrap();
+        let rename = |title: &str| ThreadEdit::Rename {
+            title: title.into(),
+        };
+        let settle = ThreadEdit::Settle;
+
+        let t = edit(&s, lead, None, &rename("  Drone RL benchmark plan ")).unwrap();
+        assert_eq!(
+            (t.thread_id, t.title.as_str(), t.settled),
+            (lead, "Drone RL benchmark plan", false)
+        );
+        assert_eq!(
+            s.thread(lead).unwrap().unwrap().title,
+            "Drone RL benchmark plan"
+        );
+        assert!(edit(&s, lead, None, &rename(" \n ")).is_err());
+        assert!(edit(&s, lead, Some(side), &rename("Check A")).is_ok());
+
+        let refused = |s: &Store| {
+            let why = edit(s, lead, Some(other), &settle).unwrap_err();
+            assert!(why.contains(&format!("@thread:{other}")), "{why}");
+            assert!(set_archived(s, lead, other, true).is_err());
+            assert!(!settled(s, other));
+        };
+        refused(&s);
+        s.add_run_message_by(
+            "guest-run",
+            lead,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+            Some("guest-1"),
+        )
+        .unwrap();
+        s.add_message(lead, "user", "text", &format!("see @thread:{other}0"))
+            .unwrap();
+        refused(&s);
+
+        s.add_message(
+            lead,
+            "user",
+            "text",
+            &format!(
+                "can you settle our thread @thread:{other} \"Open-source drone RL benchmark\""
+            ),
+        )
+        .unwrap();
+        let t = edit(&s, lead, Some(other), &settle).unwrap();
+        assert!(t.settled && settled(&s, other));
+        let t = edit(&s, side, Some(other), &rename("Drone RL benchmark")).unwrap();
+        assert_eq!((t.title.as_str(), t.settled), ("Drone RL benchmark", true));
+        assert!(set_archived(&s, lead, other, true).unwrap().archived);
+        assert!(s.thread(other).unwrap().unwrap().archived);
     }
 }

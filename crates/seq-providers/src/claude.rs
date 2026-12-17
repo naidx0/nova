@@ -1524,6 +1524,8 @@ fn mcp_step(name: &str, input: &Value) -> (StepKind, String, String) {
                     "read" => step("Read a thread", &id),
                     "message" => step("Messaged a thread", &first("prompt")),
                     "archive" => step("Archived a thread", &id),
+                    "rename" => step("Renamed a thread", &first("title")),
+                    "settle" => step("Settled a thread", &id),
                     _ => step("Used a thread", &id),
                 }
             }
@@ -3161,6 +3163,20 @@ more"})
                 json!({"action": "archive", "thread_id": 12})
             ),
             ("Archived a thread".into(), "12".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__thread",
+                json!({"action": "rename", "title": "Drone RL benchmark"})
+            ),
+            ("Renamed a thread".into(), "Drone RL benchmark".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__thread",
+                json!({"action": "settle", "thread_id": 2})
+            ),
+            ("Settled a thread".into(), "2".into())
         );
     }
 
