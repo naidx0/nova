@@ -197,6 +197,20 @@ test("JSON Lines keep each line's number, and a line that does not parse says wh
   assert.equal(parse.summary("x"), '"x"');
 });
 
+test("a folded JSON value shows its first keys and values in its line, so a log reads without opening each event", () => {
+  const event = { type: "start", at: 0, user: { id: 1 }, tags: ["a"], ok: true, none: null, empty: [] };
+  assert.equal(parse.preview(event, 200), '{type: "start", at: 0, user: {\u2026}, tags: [\u2026], ok: true, none: null, empty: []}');
+  assert.equal(parse.preview(["a", 2, {}]), '["a", 2, {}]');
+  assert.equal(parse.preview({ note: "x".repeat(40) }), '{note: "' + "x".repeat(23) + '\u2026"}');
+  assert.equal(parse.preview({ a: 1, b: 2, c: 3 }, 14), "{a: 1, b: 2, \u2026}");
+  const first = parse.parseJsonl(text("events.jsonl"))[0].value;
+  assert.equal(parse.preview(first), '{at: "2026-12-01T09:00:00Z", kind: "start", thread: 12}');
+  // A film fills its stage's width, however small it was made.
+  const css = source("src/file_preview.css");
+  const at = css.indexOf("\n.mediaStage video {");
+  assert.match(css.slice(at, css.indexOf("}", at)), /width: 100%;/);
+});
+
 test("a notebook's cells and outputs are read, terminal colours dropped, and nothing else is a notebook", () => {
   const nb = parse.parseNotebook(text("analysis.ipynb"));
   assert.equal(nb.language, "python");

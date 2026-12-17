@@ -21,6 +21,7 @@ import {
   parseJsonl,
   parseNotebook,
   PREVIEW_MAX,
+  preview,
   summary,
   svgSource,
   type Cell,
@@ -254,7 +255,7 @@ function Node({ label, value, depth }: { label?: string; value: unknown; depth: 
   return (
     <div className="jsonBranch">
       <button type="button" className="jsonLine jsonToggle" aria-expanded={open} onClick={() => set(!open)}>
-        <span className="jsonCaret" aria-hidden />{key}<span className="muted">{summary(value)}</span>
+        <span className="jsonCaret" aria-hidden />{key}<span className="muted">{open ? summary(value) : preview(value)}</span>
       </button>
       {open && (
         <div className="jsonKids">

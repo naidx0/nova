@@ -98,6 +98,27 @@ export function summary(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
+// A folded object or array in one line, as a console shows it: its first keys and values, a nested one as {…} or
+// […], a long string cut, all within about `room` characters.
+const ELLIPSIS = "…";
+export function preview(value: unknown, room = 80): string {
+  const inner = (v: unknown) =>
+    Array.isArray(v) ? (v.length ? "[" + ELLIPSIS + "]" : "[]")
+      : v && typeof v === "object" ? (Object.keys(v).length ? "{" + ELLIPSIS + "}" : "{}")
+      : typeof v === "string" ? JSON.stringify(v.length > 24 ? v.slice(0, 23) + ELLIPSIS : v)
+      : String(JSON.stringify(v) ?? v);
+  const list = Array.isArray(value);
+  const parts = list ? value.map(inner) : Object.entries(value as object).map(([k, v]) => k + ": " + inner(v));
+  const [open, close] = list ? ["[", "]"] : ["{", "}"];
+  let out = "";
+  for (const [i, part] of parts.entries()) {
+    const next = (i ? ", " : "") + part;
+    if (open.length + out.length + next.length + close.length > room) return open + out + (i ? ", " : "") + ELLIPSIS + close;
+    out += next;
+  }
+  return open + out + close;
+}
+
 // The escape sequences a terminal colours text with (a traceback is full of them): never drawn.
 const ANSI = new RegExp(String.fromCharCode(27) + "\\[[0-9;?]*[A-Za-z]", "g");
 export const stripAnsi = (text: string) => text.replace(ANSI, "");
