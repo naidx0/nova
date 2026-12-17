@@ -13,6 +13,7 @@ import {
   columnWidths,
   decodeBase64,
   formatBytes,
+  FRAME_TOKENS,
   frameDocument,
   highlight,
   JSON_CHILDREN,
@@ -224,7 +225,7 @@ export function Table({ text, sep }: { text: string; sep: "," | "\t" }) {
       <div className="tableScroll scroll" ref={scroller}>
         <div className="tableGrid" style={columns}>
           <div className="tableHead" role="row"><span className="rowNo" />{cells(header, true)}</div>
-          <div className="tableBody" style={{ height: lines.getTotalSize() }}>
+          <div className="tableBody" style={{ "--total": lines.getTotalSize() + "px" } as React.CSSProperties}>
             {lines.getVirtualItems().map((v) => (
               <div key={v.key} className="tableRow" role="row" style={{ transform: "translateY(" + v.start + "px)" }}>
                 <span className="rowNo">{v.index + 1}</span>
@@ -288,7 +289,7 @@ function JsonLines({ text }: { text: string }) {
   const rows = useVirtualizer({ count: lines.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 12 });
   return (
     <div className="jsonTree scroll" ref={scroller}>
-      <div className="jsonlBody" style={{ height: rows.getTotalSize() }}>
+      <div className="jsonlBody" style={{ "--total": rows.getTotalSize() + "px" } as React.CSSProperties}>
         {rows.getVirtualItems().map((v) => {
           const l = lines[v.index];
           return (
@@ -311,8 +312,8 @@ function HtmlFrame({ html }: { html: string }) {
   const [height, size] = useState(120);
   const doc = useMemo(() => {
     const style = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : undefined;
-    const ink = style?.getPropertyValue("--t1").trim() || "currentColor";
-    return frameDocument(html, ink, "system-ui, sans-serif", dark);
+    const tokens = Object.fromEntries(FRAME_TOKENS.map((t) => [t, style?.getPropertyValue(t).trim() ?? ""]));
+    return frameDocument(html, tokens, dark);
   }, [html, dark]);
   return (
     <iframe className="nbFrame" title="Output" sandbox="allow-same-origin" srcDoc={doc} style={{ height }}

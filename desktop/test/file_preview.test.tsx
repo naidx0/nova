@@ -251,8 +251,14 @@ test("a drawing and a notebook's HTML never run their scripts or load anything",
   assert.equal(frames.length, 1);
   assert.match(frames[0], /sandbox="allow-same-origin"/);
   assert.doesNotMatch(frames[0], /allow-scripts|allow-forms|allow-popups|allow-top-navigation/);
-  const doc = parse.frameDocument("<script>x()</script>", "currentColor", "system-ui", false);
+  const doc = parse.frameDocument("<script>x()</script>", { "--t1": "currentColor", "--sans": "system-ui" }, false);
   assert.match(doc, /^<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">/);
+  // The frame cannot read the app's styles: the host's own values come in as the tokens its sheet reads.
+  assert.match(doc, /<style>:root\{color-scheme:light;--t1:currentColor;--line:;--sans:system-ui;--f13:\}/);
+  const sheet = source("src/notebook_frame.css");
+  const read = new Set([...sheet.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]));
+  assert.deepEqual([...read].sort(), [...parse.FRAME_TOKENS].sort(), "the sheet reads exactly the tokens the host writes");
+  assert.match(source("src/file_parse.ts"), /import frameSheet from "\.\/notebook_frame\.css\?raw";/);
   assert.doesNotMatch(parse.FRAME_POLICY, /script-src|connect-src|https?:/);
   // Code is drawn as text, highlighted, never as markup.
   assert.match(page, /<span class="tok-keyword">import<\/span>/);
@@ -312,7 +318,7 @@ test("a PDF opens in the locked preview view: only its own file, the built-in vi
 });
 
 test("a PDF's bytes go to a private file of their own, and a file opens with the system only as the engine says", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "nova-doc-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "doc-test-")));
   try {
     const bytes = fixture("report.pdf");
     const a = await host.writeDocument(bytes, root);

@@ -192,6 +192,7 @@
 }
 .tableBody {
   position: relative;
+  height: var(--total);
 }
 .tableRow {
   position: absolute;
@@ -287,6 +288,7 @@ button.jsonToggle {
 }
 .jsonlBody {
   position: relative;
+  height: var(--total);
 }
 .jsonlRow {
   position: absolute;

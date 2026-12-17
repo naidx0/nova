@@ -230,7 +230,9 @@ try {
   assert.ok(await files.getByRole("button", { name: "Show in folder" }).isVisible());
   await snap("files-huge-csv");
   // The drawing's and the notebook's scripts never ran, and nothing was asked of the network.
+  // product-copy: begin
   assert.equal(await page.title(), "Nova");
+  // product-copy: end
   // The notebook's planted far picture is asked for, so the check sees a far load at all.
   assert.ok(far.length > 0 && far.every((why) => why === "csp"), "far loads are blocked by the policy: " + far);
   assert.deepEqual(thrown, []);

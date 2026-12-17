@@ -1,0 +1,8 @@
+/* A notebook's HTML output, in a frame of its own that runs nothing. It cannot read the app's styles, so the host
+   writes the tokens this sheet reads into the document's :root (file_parse.ts frameDocument). */
+html, body { margin: 0; }
+body { color: var(--t1); font: var(--f13) / 1.5 var(--sans); }
+table { border-collapse: collapse; }
+th, td { padding: 2px 8px; text-align: right; }
+th { font-weight: 600; }
+tr + tr > * { border-top: 1px solid var(--line); }

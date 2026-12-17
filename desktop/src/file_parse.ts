@@ -1,5 +1,6 @@
 // What the file previews read out of a file's text: a table's rows and column widths, JSON Lines, a Jupyter
 // notebook's cells and outputs, a code cell's tokens. Pure, so the tests read them without a window.
+import frameSheet from "./notebook_frame.css?raw";
 
 // Bytes a preview opens at most: what the engine reads whole (envapi::thread::FILE_MAX).
 export const PREVIEW_MAX = 8 * 1024 * 1024;
@@ -174,14 +175,16 @@ export function parseNotebook(text: string): Notebook {
 }
 
 // The document a notebook's HTML output is drawn as, inside a frame with `sandbox` and no allow-scripts: its own policy
-// loads nothing but inline styles and data: pictures, so no script runs and nothing is fetched. `ink` is the theme's
-// text colour and `font` its family, read from the app's tokens by the caller.
+// loads nothing but inline styles and data: pictures, so no script runs and nothing is fetched. Its sheet reads the
+// app's tokens, which the caller reads from the window (`FRAME_TOKENS`) and this writes into the frame's :root.
 export const FRAME_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
-export const frameDocument = (html: string, ink: string, font: string, dark: boolean) =>
+export const FRAME_TOKENS = ["--t1", "--line", "--sans", "--f13"];
+export const frameDocument = (html: string, tokens: Record<string, string>, dark: boolean) =>
   '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
   FRAME_POLICY +
-  '"><style>:root{color-scheme:' + (dark ? "dark" : "light") + "}body{margin:0;color:" + ink + ";font:13px/1.5 " + font +
-  "}table{border-collapse:collapse}th,td{padding:2px 8px;text-align:right}</style></head><body>" +
+  '"><style>:root{color-scheme:' + (dark ? "dark" : "light") +
+  FRAME_TOKENS.map((t) => ";" + t + ":" + (tokens[t] ?? "")).join("") + "}" +
+  frameSheet + "</style></head><body>" +
   html +
   "</body></html>";
 
@@ -197,7 +200,7 @@ const KEYWORDS: Record<string, string[]> = {
 };
 export function highlight(code: string, language: string): Token[] {
   const words = new Set(KEYWORDS[language] ?? KEYWORDS[language === "typescript" ? "javascript" : ""] ?? []);
-  const comment = language === "javascript" || language === "typescript" ? "//[^\\n]*" : "#[^\\n]*";
+  const comment = language === "javascript" || language === "typescript" ? "//[^\\n]*" : "[#][^\\n]*";
   const lexer = new RegExp(
     "(" + comment + ")|(\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')|" +
       "(\\b\\d[\\d_]*(?:\\.\\d+)?(?:e[-+]?\\d+)?\\b)|([A-Za-z_][A-Za-z0-9_]*)",
