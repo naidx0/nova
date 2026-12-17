@@ -4,14 +4,14 @@
   font-style: normal;
   font-family: Geist;
   font-display: block;
-  src: url("./fonts/Geist.ttf") format("truetype");
+  src: url("./fonts/Geist.woff2") format("woff2");
 }
 @font-face {
   font-weight: 100 900;
   font-style: normal;
   font-family: "Geist Mono";
   font-display: block;
-  src: url("./fonts/GeistMono.ttf") format("truetype");
+  src: url("./fonts/GeistMono.woff2") format("woff2");
 }
 :root {
   --sans: "Geist", system-ui, sans-serif;
