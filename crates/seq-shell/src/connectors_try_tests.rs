@@ -260,3 +260,58 @@ async fn a_kept_header_a_server_echoes_is_never_recorded() {
         assert!(!kept.contains(PLANTED), "{flag}: {kept}");
     }
 }
+
+/// A server on plain http that answers 401 cannot sign in (sign-in wants https): its row takes the header it wants in
+/// place, keeping its id and who has it, and then counts its tools. A header for a command, or under the name the
+/// sign-in's refresh token is kept under, is refused.
+#[tokio::test]
+async fn a_row_takes_the_header_its_server_wants_in_place() {
+    let app = app();
+    let http = Http::start("X-Api-Key");
+    let vault = cx::MemSecrets::default();
+    let d = Draft {
+        name: "Docs".into(),
+        kind: cx::Kind::Http,
+        command: String::new(),
+        args: vec![],
+        url: http.1.clone(),
+    };
+    let c = {
+        let s = app.store.lock().unwrap();
+        let c = cx::add(&s, &vault, &d, &[]).unwrap();
+        cx::set_enabled(&s, &c.id, "claude", Some(true)).unwrap()
+    };
+    let headers = |c: &Connector| -> Result<Vec<(String, String)>, String> {
+        c.secrets
+            .iter()
+            .map(|k| {
+                Ok((
+                    k.key.clone(),
+                    cx::Secrets::get(&vault, &c.id, &k.key)?.unwrap_or_default(),
+                ))
+            })
+            .collect()
+    };
+    let got = count_in(&app, &c.id, headers, |_, _, _| async { None })
+        .await
+        .unwrap();
+    assert!(got.unwrap_err().starts_with(SIGN_IN_WANTED));
+    let typed = [secret("X-Api-Key", cx::Place::Header, "k-1")];
+    let kept = cx::set_headers(&app.store.lock().unwrap(), &vault, &c.id, &typed).unwrap();
+    assert_eq!(
+        (kept.id.as_str(), kept.providers.get("claude")),
+        (c.id.as_str(), Some(&true))
+    );
+    let got = count_in(&app, &c.id, headers, |_, _, _| async { None })
+        .await
+        .unwrap();
+    assert_eq!(got.unwrap().len(), 2);
+    let refresh = [secret("Authorization-refresh", cx::Place::Header, "r")];
+    assert!(cx::set_headers(&app.store.lock().unwrap(), &vault, &c.id, &refresh).is_err());
+    let cmd = {
+        let s = app.store.lock().unwrap();
+        cx::add(&s, &vault, &stdio("Files", "node", &[SERVER]), &[]).unwrap()
+    };
+    let no = cx::set_headers(&app.store.lock().unwrap(), &vault, &cmd.id, &typed).unwrap_err();
+    assert!(no.starts_with("Headers are for HTTP servers"), "{no}");
+}

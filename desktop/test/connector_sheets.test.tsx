@@ -148,6 +148,20 @@ test("each installed server says what its server last answered, with the one thi
   assert.deepEqual(pages.serverStatus(row(on), undefined), { tone: "idle", text: "Not checked yet", act: "retry" });
 });
 
+test("a server on plain http that wants a sign-in is offered a header, which it can take, not a sign-in it cannot", () => {
+  const row = (url: string) => ({ kind: "http", url, providers: {}, teammates: {} });
+  assert.deepEqual(pages.serverStatus(row("http://127.0.0.1:3000/mcp"), { answer: "needs_sign_in" }), {
+    tone: "ask",
+    text: "Needs a header",
+    act: "headers",
+  });
+  assert.deepEqual(pages.serverStatus(row("https://mcp.example.test/mcp"), { answer: "needs_sign_in" }), {
+    tone: "ask",
+    text: "Needs sign-in",
+    act: "sign_in",
+  });
+});
+
 test("the add sheet draws its two ways in, the values' fields and both actions", () => {
   const html = renderToStaticMarkup(<sheets.AddServer taken={[]} close={() => {}} added={() => {}} />);
   for (const want of ['aria-label="Add MCP server"', ">Command<", ">URL<", "Environment variables", "Test connection", "Add server"]) {
