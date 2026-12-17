@@ -21,7 +21,7 @@ test("Terminal Find and xterm search ship in the lazy terminal chunk", async () 
   const entry = chunks.find((chunk) => chunk.isEntry);
   assert.ok(entry);
   assert.ok(Buffer.byteLength(entry.code) < 380_000);
-  const terminal = chunks.find((chunk) => chunk.facadeModuleId?.endsWith("/src/terminal.tsx"));
+  const terminal = chunks.find((chunk) => chunk.moduleIds.some((id) => id.endsWith("/src/terminal.tsx")));
   assert.ok(terminal?.isDynamicEntry);
   assert.deepEqual(
     chunks.filter((chunk) => chunk.moduleIds.some((id) => id.includes("/@xterm/addon-search/")))
