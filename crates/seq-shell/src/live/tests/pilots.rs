@@ -284,6 +284,11 @@ async fn thread_message_to_an_over_cap_pilots_side_thread_is_refused() {
         run_id: "cap-lead".into(),
         depth: 0,
     };
+    // Hold this lead's slots until we count the prompt. Otherwise the missing CLI can
+    // append its error and exit on the child runtime before the assertion reads the rows.
+    let slots: Vec<_> = (0..live.slots.limit())
+        .map(|_| live.slots.try_acquire(lead).unwrap())
+        .collect();
     let before = count(birch);
     let got = AppHarness(live.clone())
         .thread_message(&caller, birch, "check it")
@@ -292,6 +297,17 @@ async fn thread_message_to_an_over_cap_pilots_side_thread_is_refused() {
         (got.ok(), count(birch), started(birch)),
         (Some(sequence_core::team::task_id(birch)), before + 1, true),
         "control: a Pilot under its limit takes the prompt and starts a turn"
+    );
+    drop(slots);
+    let done = AppHarness(live.clone())
+        .await_task(&caller, &sequence_core::team::task_id(birch), 30_000)
+        .await
+        .unwrap();
+    assert_eq!(done.status, TaskStatus::Failed);
+    let rows = live.store.lock().unwrap().messages(birch, 0, 1000).unwrap();
+    assert_eq!(
+        rows.iter().map(|m| m.kind.as_str()).collect::<Vec<_>>(),
+        ["teammate", "text", "error", "exit"]
     );
     let before = count(side);
     let got = AppHarness(live.clone())
