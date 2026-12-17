@@ -3,7 +3,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AddServer, ImportServers } from "../src/connector_sheets";
+import { AddServer, ImportServers, SetHeaders } from "../src/connector_sheets";
 
 vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: true }); });
 
@@ -122,4 +122,18 @@ test("a changed destination needs a fresh selection and fresh credentials", asyn
   await act(async () => button("Import 1").click());
   expect(sent[1].digests).toEqual({ docs: "new" });
   expect(sent[1].values).toEqual({ docs: { TOKEN: "second", KEY: "second" } });
+});
+
+test("a header save carries the address and instance shown when the sheet opened", async () => {
+  const c = { id: "c-docs", name: "Docs", url: "http://localhost/mcp", instance: "original" };
+  const render = (row) => root.render(<SetHeaders c={row} saved={() => {}} close={() => {}} />);
+  window.nova.call.mockResolvedValue({});
+  await act(async () => render(c));
+  await act(async () => typeInto(host.querySelector('[aria-label="Header name"]'), "X-Key"));
+  await act(async () => typeInto(host.querySelector('[aria-label="Header value"]'), "entered"));
+  await act(async () => render({ ...c, url: "http://localhost/other", instance: "replacement" }));
+  await act(async () => button("Save headers").click());
+  expect(window.nova.call).toHaveBeenCalledWith("connector_headers", {
+    id: c.id, url: c.url, instance: c.instance, secrets: [{ key: "X-Key", place: "header", value: "entered" }],
+  });
 });

@@ -1317,7 +1317,12 @@ pub fn add(
     secrets: &[SecretValue],
 ) -> Result<Connector, String> {
     let all = store.connectors().map_err(|e| e.to_string())?;
-    let c = validate(d, secrets, &all)?;
+    let mut c = validate(d, secrets, &all)?;
+    // Slugs and even millisecond timestamps can repeat across a remove and re-add.
+    if c.kind == Kind::Http {
+        c.extra
+            .insert("instance".into(), json!(crate::ids::new_id().compact_hex()));
+    }
     forget_sign_in(vault, &c)?;
     for (i, s) in secrets.iter().enumerate() {
         if let Err(e) = vault.put(&c.id, &s.key, &s.value) {
@@ -1339,12 +1344,17 @@ pub fn set_headers(
     store: &Store,
     vault: &dyn Secrets,
     id: &str,
+    url: &str,
+    instance: Option<&str>,
     secrets: &[SecretValue],
 ) -> Result<Connector, String> {
     let mut c = store
         .connector(id)
         .map_err(|e| e.to_string())?
         .ok_or("That connector is gone.")?;
+    if c.url != url || c.extra.get("instance").and_then(Value::as_str) != instance {
+        return Err("This server changed. Open its headers again.".into());
+    }
     if c.kind != Kind::Http || secrets.iter().any(|s| s.place != Place::Header) {
         return Err("Headers are for HTTP servers; a command gets environment variables.".into());
     }
@@ -3335,6 +3345,48 @@ mod tests {
             place: Place::Env,
             value: value.into(),
         }
+    }
+
+    #[test]
+    fn stale_header_setup_cannot_write_to_a_changed_or_recreated_row() {
+        let s = Store::memory_db().unwrap();
+        let v = MemSecrets::default();
+        let d = Draft {
+            name: "Notes".into(),
+            kind: Kind::Http,
+            url: "http://localhost/mcp".into(),
+            ..Default::default()
+        };
+        let opened = add(&s, &v, &d, &[]).unwrap();
+        let typed = [SecretValue {
+            place: Place::Header,
+            ..secret("X-Key", "entered")
+        }];
+        let save = || {
+            set_headers(
+                &s,
+                &v,
+                &opened.id,
+                &opened.url,
+                opened.extra["instance"].as_str(),
+                &typed,
+            )
+        };
+        let mut changed = opened.clone();
+        changed.url.push_str("/other");
+        s.put_connector(&changed).unwrap();
+        assert!(save().is_err());
+        assert_eq!(v.get(&opened.id, "X-Key").unwrap(), None);
+        remove(&s, &v, &opened.id).unwrap();
+        assert!(save().is_err());
+        let mut fresh = add(&s, &v, &d, &[]).unwrap();
+        assert_eq!(fresh.id, opened.id);
+        // Even a replacement in the same millisecond, at the very same URL, is a different row.
+        fresh.created_at = opened.created_at;
+        s.put_connector(&fresh).unwrap();
+        assert!(save().is_err());
+        assert_eq!(v.get(&fresh.id, "X-Key").unwrap(), None);
+        assert_eq!(s.connector(&fresh.id).unwrap(), Some(fresh));
     }
 
     /// Tools' switch is for every agent: each one the registry knows (the ones a person can pick, not three by name),

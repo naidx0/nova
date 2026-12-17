@@ -152,10 +152,16 @@ impl Api {
 
     /// Give an HTTP connector the headers its server wants ([`cx::set_headers`]), then count its tools again: a server on
     /// plain http that answered 401 takes its key so, as it cannot sign in.
-    pub async fn connector_headers(&self, id: String, secrets: Vec<SecretValue>) -> R<Connector> {
+    pub async fn connector_headers(
+        &self,
+        id: String,
+        url: String,
+        instance: Option<String>,
+        secrets: Vec<SecretValue>,
+    ) -> R<Connector> {
         {
             let s = lock(&self.store);
-            cx::set_headers(&s, &Vault, &id, &secrets)?;
+            cx::set_headers(&s, &Vault, &id, &url, instance.as_deref(), &secrets)?;
             forget_401(&s, &id);
         }
         changed(self);

@@ -233,7 +233,8 @@ export function AddServer({ name = "", taken, close, added }: {
 
 /** A saved address's headers, for a server that wants a key and cannot sign in (plain http): kept in place of the ones
  * it had, the row's id and who has it unchanged. */
-export function SetHeaders({ c, close, saved }: { c: Data; close: () => void; saved: () => void }) {
+export function SetHeaders({ c: row, close, saved }: { c: Data; close: () => void; saved: () => void }) {
+  const [c] = useState(row);
   const [rows, set] = useState<Pair[]>([{ key: "", value: "" }]);
   const [busy, work] = useState(false);
   const [problem, report] = useState("");
@@ -246,7 +247,7 @@ export function SetHeaders({ c, close, saved }: { c: Data; close: () => void; sa
     work(true);
     try {
       const secrets = pairs.map((p) => ({ key: p.key.trim(), place: "header" as const, value: p.value }));
-      await rpc("connector_headers", { id: c.id, secrets });
+      await rpc("connector_headers", { id: c.id, url: c.url, instance: c.instance ?? null, secrets });
       saved();
     } catch (err) {
       report(why(err));

@@ -297,7 +297,15 @@ async fn a_row_takes_the_header_its_server_wants_in_place() {
         .unwrap();
     assert!(got.unwrap_err().starts_with(SIGN_IN_WANTED));
     let typed = [secret("X-Api-Key", cx::Place::Header, "k-1")];
-    let kept = cx::set_headers(&app.store.lock().unwrap(), &vault, &c.id, &typed).unwrap();
+    let kept = cx::set_headers(
+        &app.store.lock().unwrap(),
+        &vault,
+        &c.id,
+        &c.url,
+        c.extra["instance"].as_str(),
+        &typed,
+    )
+    .unwrap();
     assert_eq!(
         (kept.id.as_str(), kept.providers.get("claude")),
         (c.id.as_str(), Some(&true))
@@ -307,12 +315,28 @@ async fn a_row_takes_the_header_its_server_wants_in_place() {
         .unwrap();
     assert_eq!(got.unwrap().len(), 2);
     let refresh = [secret("Authorization-refresh", cx::Place::Header, "r")];
-    assert!(cx::set_headers(&app.store.lock().unwrap(), &vault, &c.id, &refresh).is_err());
+    assert!(cx::set_headers(
+        &app.store.lock().unwrap(),
+        &vault,
+        &c.id,
+        &c.url,
+        c.extra["instance"].as_str(),
+        &refresh
+    )
+    .is_err());
     let cmd = {
         let s = app.store.lock().unwrap();
         cx::add(&s, &vault, &stdio("Files", "node", &[SERVER]), &[]).unwrap()
     };
-    let no = cx::set_headers(&app.store.lock().unwrap(), &vault, &cmd.id, &typed).unwrap_err();
+    let no = cx::set_headers(
+        &app.store.lock().unwrap(),
+        &vault,
+        &cmd.id,
+        &cmd.url,
+        None,
+        &typed,
+    )
+    .unwrap_err();
     assert!(no.starts_with("Headers are for HTTP servers"), "{no}");
 }
 
