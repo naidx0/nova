@@ -571,6 +571,7 @@ pub(super) async fn pump_events_hiding_inner(
     // The viewer (the window) may go away mid-run; the run does not, so its events keep being stored (plan slice 2).
     let mut viewer = true;
     let mut held = Held::default();
+    let mut pending = None;
     // The held pieces stored as one row; the closure holds no `emit` (it lives across awaits, `emit` need not be Sync).
     let keep = |held: &mut Held, agent: &str| {
         store_held(
@@ -584,15 +585,16 @@ pub(super) async fn pump_events_hiding_inner(
         )
     };
     loop {
-        let next = match held.due {
-            Some(due) => match tokio::time::timeout_at(due, rx.recv()).await {
+        let next = match (pending.take(), held.due()) {
+            (Some(ev), _) => Some(ev),
+            (None, Some(due)) => match tokio::time::timeout_at(due, rx.recv()).await {
                 Ok(next) => next,
                 Err(_) => {
                     keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
                     continue;
                 }
             },
-            None => rx.recv().await,
+            (None, None) => rx.recv().await,
         };
         let Some(ev) = next else {
             break;
@@ -608,16 +610,26 @@ pub(super) async fn pump_events_hiding_inner(
             AgentEvent::Exit { .. } => terminal_failed = true,
             _ => {}
         }
-        // A piece of a reply is shown at once and stored with the pieces of its window.
-        if let AgentEvent::Text { delta } = &ev {
-            held.pieces.push(delta.clone());
-            held.bytes += delta.len();
-            let now = tokio::time::Instant::now();
-            let due = *held.due.get_or_insert(now + TEXT_WINDOW);
-            if viewer && !emit(ev) {
-                viewer = false;
+        // A piece of a reply is shown at once. It is stored at once with the pieces already queued behind it, unless
+        // the last write's window is still open: then it waits with the others for that window's end.
+        if let AgentEvent::Text { .. } = &ev {
+            hold(&mut held, ev, &mut viewer, &emit);
+            let open = held
+                .shut_until
+                .is_none_or(|at| tokio::time::Instant::now() >= at);
+            if open {
+                while held.bytes < TEXT_HELD_MAX {
+                    match rx.try_recv() {
+                        Ok(ev @ AgentEvent::Text { .. }) => hold(&mut held, ev, &mut viewer, &emit),
+                        Ok(other) => {
+                            pending = Some(other);
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
             }
-            if held.bytes >= TEXT_HELD_MAX || now >= due {
+            if open || held.bytes >= TEXT_HELD_MAX {
                 keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
             }
             continue;
@@ -673,20 +685,39 @@ pub(super) async fn pump_events_hiding_inner(
     Ok(())
 }
 
-/// How long the pieces of a streamed reply wait to be stored together. Each is shown as it arrives; stored one by one,
-/// each was a write of its own (a commit, a run log line, and at the reply's end a row its fold deletes), which a fast
-/// stream pays tens of times a second. A crash loses at most this much of a reply.
+/// How long after a write of a streamed reply's words the pieces behind them wait, to be stored together. Each is shown
+/// as it arrives; stored one by one, each was a write of its own (a commit, a run log line, and at the reply's end a row
+/// its fold deletes), which a fast stream pays tens of times a second. A crash loses at most this much of a reply.
 const TEXT_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Held words this long are stored at once, however young their window.
 const TEXT_HELD_MAX: usize = 16 * 1024;
 
-/// The pieces of a reply shown but not stored yet, and when their window ends.
+/// The pieces of a reply shown but not stored yet, and the window the last write opened.
 #[derive(Default)]
 struct Held {
     pieces: Vec<String>,
     bytes: usize,
-    due: Option<tokio::time::Instant>,
+    /// When the last write's window ends: a piece before then waits for it, one after it is stored at once.
+    shut_until: Option<tokio::time::Instant>,
+}
+
+impl Held {
+    /// When the held pieces are to be stored; none while nothing is held.
+    fn due(&self) -> Option<tokio::time::Instant> {
+        self.shut_until.filter(|_| !self.pieces.is_empty())
+    }
+}
+
+/// Show the piece `ev` (a text event) and hold its words to store.
+fn hold(held: &mut Held, ev: AgentEvent, viewer: &mut bool, emit: &impl Fn(AgentEvent) -> bool) {
+    if let AgentEvent::Text { delta } = &ev {
+        held.bytes += delta.len();
+        held.pieces.push(delta.clone());
+    }
+    if *viewer && !emit(ev) {
+        *viewer = false;
+    }
 }
 
 /// Store the held pieces as one text row of the reply (a reader joins a reply's rows, and its end folds them into one)
@@ -700,10 +731,12 @@ fn store_held(
     day: &str,
     taps: Option<&Taps>,
 ) -> Result<(), String> {
-    let pieces = std::mem::take(held).pieces;
+    let pieces = std::mem::take(&mut held.pieces);
+    held.bytes = 0;
     if pieces.is_empty() {
         return Ok(());
     }
+    held.shut_until = Some(tokio::time::Instant::now() + TEXT_WINDOW);
     let joined = AgentEvent::Text {
         delta: pieces.concat(),
     };
