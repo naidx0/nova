@@ -37,10 +37,8 @@ before(async () => {
     app.setPath("userData", join(__dirname, theme));
     const engine = new Promise(resolve => global.startEngine = resolve);
     const sends = global.sends = [];
-    const answered = global.answered = [];
     ipcMain.handle("rpc", async (_, op, args) => {
       const threads = await engine;
-      answered.push(op);
       if (op === "home") return { projects: [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
@@ -70,7 +68,8 @@ before(async () => {
       if (op === "actions.list") return { runs: [], actions: [], folder: "/studio" };
       // A list, as the engine answers it: the Workspace page's Starter Team maps it, and an empty object crashed the
       // page whenever it arrived before a test moved on.
-      if (op === "team_packs") return [];
+      if (op === "team_packs")
+        return [{ id: "review", name: "Review crew", description: "Reviews each change", team_file: { pilots: [] } }];
       return {};
     });
     ipcMain.handle("update", (_, op) => op === "resume" && theme === "dark" ? { page: "Usage" } : null);
@@ -225,16 +224,9 @@ async function hideDefault(t: TestContext) {
 test("Pilot Details, DM and editor offer only visible alternatives to a hidden provider", async t => {
   const { app, page, settings } = await hideDefault(t);
   await page.getByTitle("Workspace", { exact: true }).click();
-  // The Workspace page's Starter Team asks for its packs. Let that answer land before moving on, as it does on a slower
-  // computer: an answer that was no list crashed the page there.
-  await app.evaluate(() => new Promise<void>((done) => {
-    const timer = setInterval(() => {
-      if (!(globalThis as any).answered.includes("team_packs")) return;
-      clearInterval(timer);
-      done();
-    }, 10);
-  }));
-  await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(done), 100)));
+  // The Workspace page's Starter Team asks for its packs. Its pack drawn is that answer landed and taken, as it lands
+  // first on a slower computer: an answer that was no list crashed the page there.
+  await page.getByText("Review crew", { exact: true }).waitFor({ timeout: 10_000 });
   await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
   await page.locator(".profile").waitFor();
   const details = page.getByRole("button", { name: "Details", exact: true });
