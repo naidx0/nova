@@ -384,7 +384,12 @@ export function PrView({ data, thread, refresh, note }: {
 /** The Pull request tool for thread `thread`: reads on open, then on a backoff (nextPoll) while the window and the
  * panel are shown, at once when the watch or the worktree says something changed, and never once it landed. */
 export function PrPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
+  return <ThreadPanel key={thread} thread={thread} hidden={hidden} />;
+}
+
+function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
   const id = Number(thread);
+  const generation = useRef(0);
   const [data, setData] = useState<PrPanelData>();
   const [note, setNote] = useState<string>();
   const wait = useRef(POLL_MIN);
@@ -394,7 +399,8 @@ export function PrPanel({ thread, hidden }: { thread?: string; hidden: boolean }
   const away = () => hidden || document.hidden;
   const read = useCallback(async () => {
     clearTimeout(timer.current);
-    if (!Number.isFinite(id)) return;
+    if (!Number.isFinite(id) || away()) return;
+    const started = generation.current;
     if (reading.current !== "no") return void (reading.current = "again");
     reading.current = "yes";
     const got = await rpc("thread_pr_panel", { thread_id: id }).catch((e): PrPanelData => ({
@@ -402,6 +408,7 @@ export function PrPanel({ thread, hidden }: { thread?: string; hidden: boolean }
       detail: null,
       watch: { watching: false, verdict: null, fixes: 0, head: "", tries: 0, limit: 3, log: [] },
     }));
+    if (started !== generation.current || away()) return;
     // Set by a read asked for while this one was out.
     const again = (reading.current as string) === "again";
     reading.current = "no";
@@ -415,12 +422,17 @@ export function PrPanel({ thread, hidden }: { thread?: string; hidden: boolean }
     timer.current = setTimeout(() => void read(), next);
   }, [id, hidden]);
   useEffect(() => {
+    const cancel = () => {
+      generation.current++;
+      reading.current = "no";
+      clearTimeout(timer.current);
+    };
     if (!hidden) {
       wait.current = POLL_MIN;
       void read();
     }
     const shown = () => {
-      if (document.hidden) clearTimeout(timer.current);
+      if (document.hidden) cancel();
       else if (!hidden) void read();
     };
     document.addEventListener("visibilitychange", shown);
@@ -429,7 +441,7 @@ export function PrPanel({ thread, hidden }: { thread?: string; hidden: boolean }
         void read();
     });
     return () => {
-      clearTimeout(timer.current);
+      cancel();
       document.removeEventListener("visibilitychange", shown);
       off();
     };

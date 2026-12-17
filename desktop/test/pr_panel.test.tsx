@@ -15,9 +15,9 @@ register(
 const g = globalThis as any;
 g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-g.nova = { call: async () => null, listen: () => () => {}, openExternal: async () => {} };
+g.nova = { call: (...args: unknown[]) => g.novaCall(...args), listen: () => () => {}, openExternal: async () => {} };
 
-const { nextPoll, PrView, stateWord, POLL_MIN, POLL_MAX } = await import("../src/pr_panel");
+const { nextPoll, PrPanel, PrView, stateWord, POLL_MIN, POLL_MAX } = await import("../src/pr_panel");
 
 const status = (more: Partial<PrStatus> = {}): PrStatus => ({
   state: "open", number: 9, title: "Add the order form", url: "https://github.com/acme/shop/pull/9", author: "ana",
@@ -101,7 +101,7 @@ test("no request, an unreachable GitHub and a landed request say so and offer no
 /** `PrView` drawn live in a DOM, so its effects run: `show` draws a new read, `click` presses a button by its text. */
 async function mount(first: PrPanelData) {
   const { JSDOM } = createRequire(import.meta.url)("jsdom");
-  const dom = new JSDOM("<main></main>", { url: "https://example.test" });
+  const dom = new JSDOM("<main></main>", { pretendToBeVisual: true, url: "https://example.test" });
   const host = dom.window.document.querySelector("main")!;
   const previous = { window: g.window, document: g.document };
   g.window = Object.assign(dom.window, { nova: g.nova });
@@ -110,14 +110,19 @@ async function mount(first: PrPanelData) {
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(host);
   const show = (data: PrPanelData) => React.act(async () => root.render(<PrView data={data} thread={4} refresh={() => {}} />));
+  const panel = (thread: string, hidden = false) =>
+    React.act(async () => root.render(<PrPanel thread={thread} hidden={hidden} />));
   await show(first);
   return {
     host,
     show,
+    panel,
     button: (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text),
     click: (text: string) => React.act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!.click()),
     async done() {
       await React.act(async () => root.unmount());
+      delete g.novaCall;
+      dom.window.close();
       g.window = previous.window;
       g.document = previous.document;
     },
@@ -146,5 +151,35 @@ test("a fork is visible but cannot be watched", () => {
     assert.ok(toggle);
     assert.equal(toggle.includes("disabled"), fork);
     assert.equal(html.includes("Auto-fix is unavailable for forks."), fork);
+  }
+});
+
+test("a hidden or replaced panel ignores late reads and schedules no stale poll", async (t) => {
+  const data = { status: status(), detail, watch };
+  const view = await mount(data);
+  const reads: number[] = [];
+  const finish: ((data: PrPanelData) => void)[] = [];
+  g.novaCall = (_: string, args: {thread_id: number}) => {
+    reads.push(args.thread_id);
+    return new Promise<PrPanelData>((resolve) => finish.push(resolve));
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await view.panel("1");
+    await view.panel("1", true);
+    await React.act(async () => finish[0](data));
+    assert.ok(!view.host.textContent.includes(data.status.title));
+    await React.act(async () => t.mock.timers.tick(POLL_MAX));
+    assert.deepEqual(reads, [1]);
+    await view.panel("1");
+    await view.panel("2");
+    assert.deepEqual(reads, [1, 1, 2]);
+    await React.act(async () => finish[2]({ ...data, status: status({ title: "Second request" }) }));
+    await React.act(async () => finish[1](data));
+    assert.ok(view.host.textContent.includes("Second request"));
+    await React.act(async () => t.mock.timers.tick(POLL_MIN));
+    assert.deepEqual(reads, [1, 1, 2, 2]);
+  } finally {
+    await view.done();
   }
 });
