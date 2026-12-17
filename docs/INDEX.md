@@ -24,6 +24,7 @@ and the doc gets fixed.
 | [SIGNING.md](SIGNING.md) | What a release signs, what it does not, and the release key |
 | [pre-review skill](../.claude/skills/pre-review/SKILL.md) | The checklist a builder runs on its own diff before every push: the bugs reviews kept finding |
 | [verify-nova skill](../.claude/skills/verify-nova/SKILL.md) | Drive the real app from a throwaway profile and keep the proof |
+| [bench/PERF-REPORT.md](bench/PERF-REPORT.md) | One command for the app's size, speed, memory and lines of code, before and after a change |
 
 Reference for contributors, checked by tests: [CORE-API.md](CORE-API.md) (the JSON contract between the core, `seqd` and
 the app), [CODEMAP.md](CODEMAP.md) (one line per crate, module and script) and [design/TOKENS.md](design/TOKENS.md)
