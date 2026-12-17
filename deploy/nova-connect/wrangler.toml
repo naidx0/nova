@@ -6,6 +6,9 @@
 name = "nova-connect"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
+# The Worker's own https://nova-connect.<subdomain>.workers.dev address. Without it Deploy to Cloudflare leaves the
+# Worker with no URL, so its page and the app have nothing to open.
+workers_dev = true
 
 # The relay: one SQLite-backed Durable Object (the kind the free plan allows) with hibernating WebSockets.
 [[durable_objects.bindings]]

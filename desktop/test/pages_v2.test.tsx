@@ -722,7 +722,7 @@ test("with no account server, Connect offers one button that deploys it and tuck
   const fresh = pages.ServerSetup({ server: { url: null, from: null }, open: false, ...props });
   const asked = renderToStaticMarkup(fresh);
   assert.match(asked, /<button class="primary">Set up \w+ Connect<\/button>/);
-  assert.match(asked, /When Cloudflare finishes, open your Worker and click Open in \w+\./);
+  assert.match(asked, /When Cloudflare finishes, click Visit \(top right\), then click Open in \w+\./);
   assert.match(asked, /<details><summary>Enter an address<\/summary>/);
   assert.match(asked, /<input[^>]*type="url"[^>]*required=""[^>]*name="server"/);
   assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first|Account server/);
