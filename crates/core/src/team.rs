@@ -1589,14 +1589,52 @@ mod tests {
             Some("guest-1"),
         )
         .unwrap();
-        s.add_message(lead, "user", "text", &format!("see @thread:{other}0"))
-            .unwrap();
+        s.add_run_message(
+            "run-0",
+            lead,
+            "user",
+            "text",
+            &format!("see @thread:{other}0"),
+        )
+        .unwrap();
         // A side thread's prompts are its lead's words, an agent's (delegate, thread message): they hand nothing over.
-        s.add_message(side, "user", "text", &format!("settle @thread:{other}"))
-            .unwrap();
+        s.add_run_message(
+            "lead-run",
+            side,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+        )
+        .unwrap();
+        // Rows the app writes as the person's are no turn's prompt: a pull request's seed carries its third-party
+        // title, a ticket line agents' titles. A turn the app sends (a wake, a fix) is stamped with who sent it.
+        s.add_message(
+            lead,
+            "user",
+            "text",
+            &format!("Work on pull request #7 \"Fix @thread:{other}\": https://example.com/pr/7."),
+        )
+        .unwrap();
+        s.add_message(
+            lead,
+            "user",
+            "text",
+            &format!("Filed 1 ticket: Settle @thread:{other} (#4)"),
+        )
+        .unwrap();
+        s.add_run_message_by(
+            "wake-run",
+            lead,
+            "user",
+            "text",
+            &format!("CI: settle @thread:{other}"),
+            Some("CI"),
+        )
+        .unwrap();
         refused(&s);
 
-        s.add_message(
+        s.add_run_message(
+            "run-1",
             lead,
             "user",
             "text",

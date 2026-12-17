@@ -1543,8 +1543,10 @@ by Codex". Three causes, three fixes:
   thread unsettles it, as before). With no `thread_id` the call acts on the caller's own thread. Rename, settle and archive reach the caller's own thread,
   its side threads, and a thread the person named with `@thread:<id>` (the composer's thread mention) in a prompt of the
   chat's top thread (`team::editable`, `inbox::root_of`, `Store::owner_mentions_thread`). Only the owner's words there
-  count: a side thread's prompts are its lead's, a guest's prompt is not the owner's, and a longer id that only starts
-  the same is another thread. Any other thread is refused: "thread N is in another chat. The person
+  count, and only as a turn's prompt (a row bound to its run with no other author): a side thread's prompts are its
+  lead's, a guest's prompt is not the owner's, a turn the app sends (a wake, a fix) names who sent it, and a row the app
+  writes as the person's (a pull request's seed with its title, a shared message, a ticket line) is no turn's prompt.
+  A longer id that only starts the same is another thread. Any other thread is refused: "thread N is in another chat. The person
   can hand it to you by mentioning it here as @thread:N." A title gets the rules of a chat's own name
   (`naming::clean_title`: one line, at most 7 words and 48 characters); an empty one is refused. A rename emits
   `thread://renamed` `{thread_id, title}` and a settle `thread://settled` `{thread_id, settled}`. Socket op `thread_edit`

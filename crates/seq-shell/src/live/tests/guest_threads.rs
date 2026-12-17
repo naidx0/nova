@@ -291,6 +291,7 @@ async fn a_run_renames_its_thread_and_settles_one_the_person_mentioned() {
     assert!(why.contains(&format!("@thread:{other}")), "{why}");
     assert!(!settled(&live, other));
 
+    // The app's own row in the chat (a pull request's seed, here) hands nothing over: only a turn's prompt does.
     live.store
         .lock()
         .unwrap()
@@ -298,9 +299,18 @@ async fn a_run_renames_its_thread_and_settles_one_the_person_mentioned() {
             chat,
             "user",
             "text",
-            &format!("also can you go ahead and settle our thread @thread:{other} \"Open-source drone RL benchmark\""),
+            &format!("Work on pull request #7 \"Fix @thread:{other}\"."),
         )
         .unwrap();
+    assert!(h.thread_edit(&own, Some(other), &settle).await.is_err());
+    crate::turn::record_turn_for_run(
+        &live.store.lock().unwrap(),
+        chat,
+        "claude",
+        &format!("also can you go ahead and settle our thread @thread:{other} \"Open-source drone RL benchmark\""),
+        "own-run",
+    )
+    .unwrap();
     let t = tokio::time::timeout(WAIT, h.thread_edit(&own, Some(other), &settle))
         .await
         .expect(at_once)
