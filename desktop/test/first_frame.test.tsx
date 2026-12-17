@@ -51,6 +51,7 @@ before(async () => {
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
       if (op === "send") {
+        global.payload = args;
         sends.push(args.text);
         if (args.text === "first") return new Promise((resolve, reject) => {
           global.finish = (ok = true) => ok ? resolve(args.thread_id || "7") : reject(Error("Test refusal"));
@@ -279,6 +280,31 @@ test("new chats skip a hidden default and guide restoration when every provider 
   assert.match(await model.innerText(), /Two/);
   assert.ok(await page.getByTitle("Send", { exact: true }).isEnabled());
   assert.equal(await page.locator(".composer textarea").inputValue(), "Keep this draft");
+});
+
+test("only a selected thread chip sends its uid, including after a failed send", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => (globalThis as any).startEngine([{
+    id: "2", thread_uid: "stable", title: "Review @thread:7", workspace: "Studio", branch: "main", status: "Idle",
+  }]));
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.fill("settle @rev");
+  await page.locator(".suggest").getByText("Review @thread:7", { exact: true }).click();
+  const chip = page.getByRole("button", { name: "Remove thread Review @thread:7" });
+  assert.equal(await chip.count(), 1);
+  const send = async (n: number) => {
+    await page.getByTitle("Send", { exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>(".composer .send")?.disabled);
+    assert.equal(await app.evaluate(() => (globalThis as any).sends.length), n);
+    return app.evaluate(() => (globalThis as any).payload);
+  };
+  const picked = await send(1);
+  assert.deepEqual(picked.mentions, [{ thread_uid: "stable" }]);
+  assert.match(picked.text, /@thread:2/);
+  await chip.click();
+  await box.fill(picked.text);
+  assert.deepEqual((await send(2)).mentions ?? [], []);
 });
 
 test("moving the caret into an earlier mention after handoff completes it in place", async t => {

@@ -1721,6 +1721,7 @@ mod tests {
             ),
         )
         .unwrap();
+        refused(&s);
         let t = edit(&s, lead, Some(other), &settle).unwrap();
         assert!(t.settled && settled(&s, other));
         let t = edit(&s, side, Some(other), &rename("Drone RL benchmark")).unwrap();
@@ -1729,42 +1730,73 @@ mod tests {
         assert!(s.thread(other).unwrap().unwrap().archived);
     }
 
-    /// A mention is a whole `@thread:<id>` token, as the composer writes it: nothing that only holds one counts.
+    // Only picking a chip grants access. Even a perfectly formatted token can be pasted or written by an agent.
     #[test]
-    fn a_thread_mention_is_a_whole_token() {
-        for (prompt, ids) in [
-            ("settle @thread:42", &[42][..]),
-            ("@thread:42", &[42]),
-            ("@thread:42.", &[42]),
-            ("@thread:42, then the docs", &[42]),
-            ("first @thread:1 and\n@thread:2", &[1, 2]),
-            ("@thread:", &[]),
-            ("@thread:x42", &[]),
-            ("me@thread:42", &[]),
-            ("docs/@thread:42", &[]),
-            ("@thread:42notes", &[]),
-            ("@thread:42/notes", &[]),
-            ("@thread:42.md", &[]),
-            ("@thread:42:12", &[]),
-            ("@thread:420", &[420]),
-            ("see https://host/@thread:42 for it", &[]),
-            ("[it](https://host/@thread:42)", &[]),
-            ("`@thread:42`", &[]),
-            ("``a ` @thread:42``", &[]),
-            ("```\nsettle @thread:42\n```\nand @thread:7", &[7]),
-            ("```\nunclosed @thread:42", &[]),
-            ("a stray ` then @thread:42", &[42]),
-            ("@thread:12 \"Review @thread:42\"", &[12]),
-            (
-                "@thread:12 \"Say \\\"@thread:42\\\" now\" and @thread:7",
-                &[12, 7],
-            ),
-            ("@\"notes @thread:42.md\"", &[]),
-            ("@docs/@thread:42.md", &[]),
-            ("@ada and @thread:7", &[7]),
-        ] {
-            assert_eq!(thread_mentions(prompt), ids, "{prompt:?}");
+    fn prompt_text_never_grants_a_thread() {
+        let s = Store::memory_db().unwrap();
+        for n in 1..=43 {
+            assert_eq!(s.create_thread("Chat", "claude", None).unwrap(), n);
         }
+        for prompt in [
+            "settle @thread:42",
+            "@thread:42",
+            "@thread:42.",
+            "@thread:42, then the docs",
+            "first @thread:1 and\n@thread:2",
+            "@thread:",
+            "@thread:x42",
+            "me@thread:42",
+            "docs/@thread:42",
+            "@thread:42notes",
+            "@thread:42/notes",
+            "@thread:42.md",
+            "@thread:42:12",
+            "@thread:420",
+            "see https://host/@thread:42 for it",
+            "[it](https://host/@thread:42)",
+            "`@thread:42`",
+            "``a ` @thread:42``",
+            "```\nsettle @thread:42\n```\nand @thread:7",
+            "```\nunclosed @thread:42",
+            "a stray ` then @thread:42",
+            "@thread:12 \"Review @thread:42\"",
+            "@thread:12 \"Say \\\"@thread:42\\\" now\" and @thread:7",
+            "@\"notes @thread:42.md\"",
+            "@docs/@thread:42.md",
+            "@ada and @thread:7",
+            "~~~\nsettle @thread:42\n~~~",
+            "<!-- settle @thread:42 -->",
+            "[settle @thread:42 now](https://example.org)",
+            "\u{a0}@thread:42\u{a0}",
+            "\u{2003}@thread:42\u{202f}",
+            "\u{200b}@thread:42\u{200d}",
+            "settle @thread:42\u{feff}",
+        ] {
+            let id = s
+                .add_run_message("run", 43, "user", "text", prompt)
+                .unwrap();
+            for target in [1, 2, 7, 12, 42] {
+                assert!(!s.owner_mentions_thread(43, target).unwrap(), "{prompt:?}");
+            }
+            assert!(id > 0);
+        }
+    }
+
+    #[test]
+    fn a_guest_called_me_cannot_grant_a_thread() {
+        let s = Store::memory_db().unwrap();
+        let chat = s.create_thread("Chat", "claude", None).unwrap();
+        let target = s.create_thread("Target", "claude", None).unwrap();
+        s.add_run_message_by(
+            "guest",
+            chat,
+            "user",
+            "text",
+            &format!("settle @thread:{target}"),
+            Some("me"),
+        )
+        .unwrap();
+        assert!(!s.owner_mentions_thread(chat, target).unwrap());
     }
 
     /// The mention picker inserts a thread's token and its title as a JSON string (`@thread:12 "Review"`). A title is
@@ -1783,7 +1815,7 @@ mod tests {
         s.add_run_message("run-1", lead, "user", "text", &picked)
             .unwrap();
         assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_err());
-        assert!(edit(&s, lead, Some(named), &ThreadEdit::Settle).is_ok());
+        assert!(edit(&s, lead, Some(named), &ThreadEdit::Settle).is_err());
         s.add_run_message(
             "run-2",
             lead,
@@ -1792,7 +1824,7 @@ mod tests {
             &format!("{picked}, then settle @thread:{other}"),
         )
         .unwrap();
-        assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_ok());
+        assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_err());
     }
 
     /// Thread ids have no AUTOINCREMENT: deleting the newest thread gives its id to the next one. A mention names the
@@ -1849,6 +1881,14 @@ mod tests {
         )
         .unwrap();
         assert!(s.discard_thread(lead).unwrap());
+        s.add_run_message(
+            "agent-replay",
+            child,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+        )
+        .unwrap();
         assert_eq!(s.thread(child).unwrap().unwrap().parent_id, None);
         assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
         s.add_run_message(
