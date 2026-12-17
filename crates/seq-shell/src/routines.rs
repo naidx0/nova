@@ -677,7 +677,7 @@ impl crate::Api {
             }
             t
         };
-        run_with(live, &t, "manual", None)
+        run_with(live, &t, "manual", Ask::Now)
     }
 
     /// A routine trigger told from outside the run engine (a connector's new email or error spike, a pull request
@@ -1163,7 +1163,7 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
             live,
             &t,
             "resume",
-            Some(&format!("{}{:020}", tm::RESUME_INTENT_PREFIX, h.id)),
+            Ask::Resume(&format!("{}{:020}", tm::RESUME_INTENT_PREFIX, h.id)),
         )
         .map_err(|error| {
             format!("Approval was saved, but routine launch did not complete cleanly: {error}")
@@ -1193,7 +1193,7 @@ fn resume_approved(live: &Arc<Live>) {
             .filter(|t| t.routine.is_some() && t.device.is_none());
         match mate {
             Some(t) => {
-                if let Err(error) = run_with(live, &t, "resume", Some(&intent.key)) {
+                if let Err(error) = run_with(live, &t, "resume", Ask::Resume(&intent.key)) {
                     eprintln!("[routines] approved relaunch of {} failed: {error}", t.id);
                 }
             }
@@ -1503,7 +1503,9 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
                     serde_json::json!({ "teammate": t.id, "status": "missed", "note": MISSED_NOTE }),
                 );
             }
-            Wake::Run(why) => run(live, &t, why),
+            Wake::Run(why) => {
+                let _ = run_with(live, &t, why, Ask::Planned);
+            }
         }
     }
 }
@@ -1546,14 +1548,21 @@ fn home(live: &Live, t: &Teammate, project: Option<&str>) -> Result<i64, String>
     Ok(id)
 }
 
-fn run(live: &Arc<Live>, t: &Teammate, why: &str) {
-    let _ = run_with(live, t, why, None);
-}
-
 /// Why nothing ran for a routine that is off or gone.
 const OFF_OR_GONE: &str = "That routine is off or gone, so nothing ran.";
 /// Why an answer to a question asked by an earlier version of a routine starts nothing.
 const CHANGED_SINCE_ASKED: &str = "That routine changed after it asked, so nothing ran.";
+
+/// How a start was asked for. [`claim`] reads the routine again under the store lock for each.
+#[derive(Debug, Clone, Copy)]
+enum Ask<'a> {
+    /// The person's Run now.
+    Now,
+    /// A scheduler pass: the routine's slot came, or an event it wakes on.
+    Planned,
+    /// An approved relaunch, saved under this key.
+    Resume(&'a str),
+}
 
 /// The run `why` claims for teammate `id`, read again from the store under the caller's lock: its profile as it runs
 /// (read only when its routine only looks), the routine, and the run record. `None` for an approved relaunch already
@@ -1562,7 +1571,7 @@ fn claim(
     s: &sequence_core::Store,
     id: &str,
     why: &str,
-    intent: Option<&str>,
+    ask: Ask,
 ) -> Result<Option<(Teammate, tm::Routine, i64)>, String> {
     let t = s
         .teammate(id)
@@ -1575,8 +1584,8 @@ fn claim(
     if s.routine_running(id) {
         return Err("That routine is already running.".into());
     }
-    let run = match intent {
-        Some(key) => {
+    let run = match ask {
+        Ask::Resume(key) => {
             let Some(saved) = s
                 .resume_intents()
                 .map_err(|e| e.to_string())?
@@ -1596,7 +1605,7 @@ fn claim(
                 None => return Ok(None),
             }
         }
-        None => s
+        Ask::Now | Ask::Planned => s
             .begin_routine_run(id, why, "running", "")
             .map_err(|e| e.to_string())?,
     };
@@ -1607,14 +1616,14 @@ fn claim(
 /// checked and its run recorded under one store lock ([`claim`]), so a switch turned off, an edit or another start
 /// between the plan and here wins. With `intent`, the record consumes the relaunch, so one approval starts at most one
 /// run; a relaunch that can no longer run is dropped.
-fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> Result<(), String> {
+fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), String> {
     let (t, r, id) = {
         let s = live.store.lock().expect("core locks do not poison");
-        match claim(&s, &t.id, why, intent) {
+        match claim(&s, &t.id, why, ask) {
             Ok(Some(claimed)) => claimed,
             Ok(None) => return Ok(()),
             Err(error) => {
-                if let Some(key) = intent {
+                if let Ask::Resume(key) = ask {
                     let _ = s.drop_resume_intent(key);
                 }
                 return Err(error);
@@ -1657,15 +1666,7 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
                 if read_only {
                     return Err(READ_ONLY_HERE.to_string());
                 }
-                let d = crate::peers::devices::device_pilot(
-                    &live.store.lock().unwrap_or_else(|e| e.into_inner()),
-                    k,
-                )
-                .ok_or("That computer is unlinked.")?;
-                let mode = crate::pilot_run_mode(t);
-                let (tid, _) =
-                    crate::peers::commands::ask_device(live, parent, &d, &r.prompt, mode)?;
-                return Ok((parent, tid));
+                return Ok((parent, on_computer(live, parent, t, k, &r.prompt)?));
             }
         }
         let run = {
@@ -1711,6 +1712,24 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
             Err(why)
         }
     }
+}
+
+/// Send a run of `t`'s routine to the linked computer `key` the router picked, as `parent`'s side thread there.
+fn on_computer(
+    live: &Arc<Live>,
+    parent: i64,
+    t: &Teammate,
+    key: &str,
+    prompt: &str,
+) -> Result<i64, String> {
+    let d = crate::peers::devices::device_pilot(
+        &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+        key,
+    )
+    .ok_or("That computer is unlinked.")?;
+    let (tid, _) =
+        crate::peers::commands::ask_device(live, parent, &d, prompt, crate::pilot_run_mode(t))?;
+    Ok(tid)
 }
 
 #[cfg(test)]
@@ -2063,7 +2082,7 @@ mod tests {
         }))
         .unwrap();
         store.lock().unwrap().put_teammate(&t).unwrap();
-        let e = run_with(&live, &t, "every", None).unwrap_err();
+        let e = run_with(&live, &t, "every", Ask::Now).unwrap_err();
         assert!(e.contains("(claude)"), "{e}");
         let runs = store.lock().unwrap().routine_runs(Some("ada"), 5).unwrap();
         assert_eq!(runs.len(), 1, "{runs:?}");
@@ -2839,7 +2858,7 @@ mod tests {
         let mut off = t.clone();
         off.routine.as_mut().unwrap().enabled = false;
         store.lock().unwrap().put_teammate(&off).unwrap();
-        let e = run_with(&live, &t, "every", None).unwrap_err();
+        let e = run_with(&live, &t, "every", Ask::Now).unwrap_err();
         assert!(e.contains("is off"), "{e}");
         assert!(store
             .lock()
@@ -2859,7 +2878,7 @@ mod tests {
                 .unwrap();
         }
         for why in ["every", "manual", "late"] {
-            let e = run_with(&live, &t, why, None).unwrap_err();
+            let e = run_with(&live, &t, why, Ask::Now).unwrap_err();
             assert!(e.contains("already running"), "{why}: {e}");
         }
         assert_eq!(
@@ -2882,7 +2901,7 @@ mod tests {
             name: "Desk".into(),
         });
         store.lock().unwrap().put_teammate(&t).unwrap();
-        let _ = run_with(&live, &t, "every", None);
+        let _ = run_with(&live, &t, "every", Ask::Now);
         let s = store.lock().unwrap();
         let runs = s.routine_runs(Some(&t.id), 5).unwrap();
         assert_eq!(runs.len(), 1, "{runs:?}");
@@ -2966,7 +2985,7 @@ mod tests {
                 &serde_json::json!({ "teammate": t.id, "rev": 1 }).to_string(),
             )
             .unwrap();
-        let e = run_with(&live, &edited, "resume", Some(&key)).unwrap_err();
+        let e = run_with(&live, &edited, "resume", Ask::Resume(&key)).unwrap_err();
         assert!(e.contains("changed after it asked"), "{e}");
         let s = store.lock().unwrap();
         assert!(s.resume_intents().unwrap().is_empty(), "dropped, not kept");
