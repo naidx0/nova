@@ -324,6 +324,7 @@ export const toolIcons: Record<string, React.ComponentType> = {
   Terminal,
   Browser: Globe,
   Traces: Activity,
+  "Pull request": GitPullRequest,
 };
 
 // The live glyphs are dot-matrix reels: every frame of a 4 by 4 matrix of 2px dots, drawn once as one strip, seen
