@@ -1198,7 +1198,7 @@ function Artifacts({
           <p>
             {items.length
               ? "Try a different title or type."
-              : "Files, reports and previews from your threads appear here."}
+              : "Pages, reports and pictures from your threads appear here."}
           </p>
         </section>
       )}

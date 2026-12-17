@@ -5760,13 +5760,18 @@ impl Store {
     }
 
     /// Every thread's artifacts for the library, each at its newest version, newest first, at most `limit`: who made it
-    /// (as [`Self::thread_outputs`] says), when, and the start of its text.
+    /// (as [`Self::thread_outputs`] says), when, and the start of its text. A source file a turn wrote or edited (kind
+    /// `code` with a path, not a picture) is a change, not something it showed, so it is left out here, before the
+    /// limit; the thread's chips skip it the same way (`artifactsByTurn`, desktop/src/message.tsx).
     pub fn outputs(&self, limit: usize) -> Result<Vec<crate::artifacts::Output>> {
         const SQL: &str = concat!(
             "SELECT a.id,a.thread_id,t.title,a.key,a.title,a.kind,a.language,a.version,t.agent,a.created_at,substr(a.content,1,?2),",
             output_by!(),
             " FROM artifacts a JOIN threads t ON t.id=a.thread_id
-              WHERE a.id IN (SELECT MAX(id) FROM artifacts GROUP BY thread_id, key) ORDER BY a.id DESC LIMIT ?1"
+              WHERE a.id IN (SELECT MAX(id) FROM artifacts GROUP BY thread_id, key)
+                AND (a.kind<>'code' OR a.path='' OR a.path LIKE '%.svg' OR a.path LIKE '%.png' OR a.path LIKE '%.jpg'
+                     OR a.path LIKE '%.jpeg' OR a.path LIKE '%.gif' OR a.path LIKE '%.webp' OR a.path LIKE '%.avif')
+              ORDER BY a.id DESC LIMIT ?1"
         );
         self.conn
             .prepare_cached(SQL)?
@@ -8481,6 +8486,59 @@ mod tests {
         );
         assert!(all.iter().all(|o| o.at > 0 && !o.kind.is_empty()));
         assert_eq!(s.outputs(2).unwrap().len(), 2, "no more than asked");
+    }
+
+    /// The library is what a turn put in front of the person: a page, a document, a drawing, what it published. A
+    /// source file it wrote or edited is a change (Files changed lists it), so it stays out, rows already stored
+    /// included, and takes none of the library's places. The thread's Files tab still lists it.
+    #[test]
+    fn the_library_keeps_edited_source_files_out() {
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("Hover policy", "claude", None, "chat", Some("C:/sim"))
+            .unwrap();
+        let write = |path: &str, content: &str| {
+            let ev = crate::artifacts::artifact_event(path, content);
+            s.record_event(t, "claude", "d1", &ev).unwrap();
+        };
+        write("C:/sim/report.html", "<h1>Run</h1>");
+        write("C:/sim/notes.md", "# Notes");
+        write("C:/sim/Flow.SVG", "<svg/>");
+        let table = crate::artifacts::publish(None, Some("Results"), "csv", "a,b\n1,2").unwrap();
+        s.record_event(t, "claude", "d1", &table.event()).unwrap();
+        for f in [
+            "ppo.py",
+            "env.py",
+            "src/main.rs",
+            "web/app.tsx",
+            "Cargo.toml",
+            "data.json",
+            "Cargo.lock",
+        ] {
+            write(&format!("C:/sim/{f}"), "x = 1");
+        }
+        for i in 0..250 {
+            write(&format!("C:/sim/parts/part{i}.py"), "x = 1");
+        }
+        let shown: Vec<String> = s
+            .outputs(200)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.title)
+            .collect();
+        assert_eq!(
+            shown,
+            ["Results", "Flow", "notes", "report"],
+            "newest first"
+        );
+        assert!(
+            s.thread_outputs(t)
+                .unwrap()
+                .here
+                .iter()
+                .any(|o| o.path == "C:/sim/ppo.py"),
+            "the thread's own Files tab keeps the edit"
+        );
     }
 
     /// Outputs read "model-factory, Anthropic" when a Devin run on a thread started on Claude made it: an output is
