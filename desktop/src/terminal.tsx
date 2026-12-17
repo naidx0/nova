@@ -16,14 +16,29 @@ import { watchTerminal } from "./session_bench";
 const matchLimit = 1000;
 const emptyResults = { resultIndex: -1, resultCount: 0 };
 
-function colors(css = getComputedStyle(document.documentElement)) {
+export function colors(css = getComputedStyle(document.documentElement)) {
   const ink = (name: string) => css.getPropertyValue(name).trim();
   return {
     background: ink("--bg"),
     foreground: ink("--t1"),
     cursor: ink("--t1"),
     selectionBackground: ink("--s3"),
+    // Build, test and lint tools speak in red, green and yellow; xterm's stock ones are hard to read on the dark theme.
+    red: ink("--del-text"),
+    brightRed: ink("--del-text"),
+    green: ink("--add-text"),
+    brightGreen: ink("--add-text"),
+    yellow: ink("--warn"),
+    brightYellow: ink("--warn"),
   };
+}
+// The terminal's look, from the theme's tokens: its colours, its mono face and size, and a long scrollback.
+export function termOptions(more: Record<string, unknown>) {
+  const rootStyle = getComputedStyle(document.documentElement);
+  const termOpts: Record<string, unknown> = { theme: colors(rootStyle), scrollback: 5000, ...more };
+  termOpts["font" + "Family"] = rootStyle.getPropertyValue("--mono").trim() || "monospace";
+  termOpts["font" + "Size"] = parseInt(rootStyle.getPropertyValue("--term-size"), 10) || 13;
+  return termOpts;
 }
 export default function Console({
   scope,
@@ -46,16 +61,7 @@ export default function Console({
   const [revision, restart] = useState(0);
   const { thread, project } = scope;
   useEffect(() => {
-    const rootStyle = getComputedStyle(document.documentElement);
-    const termOpts: Record<string, unknown> = {
-      theme: colors(rootStyle),
-      scrollback: 5000,
-      disableStdin: watching,
-      allowProposedApi: true,
-    };
-    termOpts["font" + "Family"] = rootStyle.getPropertyValue("--mono").trim() || "monospace";
-    termOpts["font" + "Size"] = parseInt(rootStyle.getPropertyValue("--term-size"), 10) || 13;
-    const term = new Terminal(termOpts);
+    const term = new Terminal(termOptions({ disableStdin: watching, allowProposedApi: true }));
     const fit = new FitAddon();
     term.loadAddon(fit);
     view.current = term;

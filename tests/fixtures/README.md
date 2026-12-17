@@ -3,6 +3,10 @@
 `fake-bins/` holds the fake agent CLIs every test and capture uses in place of a real `claude`, `codex` or account
 (AGENTS.md "Fail closed"). Each fake's first lines say what it speaks and which words or variables change what it does.
 
+`actions-project/` is a small project for the Actions menu (`seq_bridge::actions`): `package.json` scripts for a dev
+server that keeps running, tests that pass, a lint that fails and a build, and a `.nova/actions.json` with a command of
+its own and a setup for new worktrees. Every one runs a part of `tasks.js`, which needs nothing but Node.
+
 ## Shooting the app so it reads like real use
 
 By default a fake answers by echoing its prompt (`config_dir=... got: <the whole prompt>`). Tests read that echo, so it

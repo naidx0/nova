@@ -1,0 +1,11 @@
+{
+  "name": "actions-fixture",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "node tasks.js serve",
+    "test": "node tasks.js test",
+    "lint": "node tasks.js lint",
+    "build": "node tasks.js build"
+  }
+}

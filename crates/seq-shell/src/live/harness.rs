@@ -566,6 +566,11 @@ impl Harness for AppHarness {
                 && !dm
                 && !self.0.hub.is_peer(&caller.run_id)
                 && self.0.preview.get().is_some(),
+            // The project's actions run on this computer where the person sees them, under the same rule.
+            actions: !read_only
+                && !dm
+                && !self.0.hub.is_peer(&caller.run_id)
+                && self.0.actions.get().is_some(),
             read_only,
         }
     }
@@ -2257,6 +2262,44 @@ impl Harness for AppHarness {
             .ok_or_else(|| HarnessError::Failed("this app shows no build preview".into()))?;
         let what = what.to_string();
         crate::rt::spawn_blocking(move || inspect(&what))
+            .await
+            .map_err(|e| HarnessError::Failed(e.to_string()))?
+            .map_err(HarnessError::Failed)
+    }
+
+    /// An agent's `project_actions` call, in the folder its thread works in (its worktree, else its project): refused for
+    /// a run that may not have them, and answered by the desktop bridge, which runs only what the project offers and
+    /// the person approved. A run waits for its action, so the call runs off the runtime.
+    async fn project_actions(&self, caller: &Caller, args: &Value) -> Result<Value, HarnessError> {
+        if !self.caps(caller).await.actions {
+            return Err(HarnessError::Failed(
+                "this run cannot run the project's actions".into(),
+            ));
+        }
+        let act = self
+            .0
+            .actions
+            .get()
+            .cloned()
+            .ok_or_else(|| HarnessError::Failed("this app runs no project actions".into()))?;
+        let thread = self.lead_of(&self.at(caller))?;
+        let (folder, project) = {
+            let s = self.0.store.guard();
+            let t = s
+                .thread(thread)
+                .map_err(|e| HarnessError::Failed(e.to_string()))?
+                .ok_or_else(|| HarnessError::Failed(format!("unknown thread {thread}")))?;
+            let project = super::thread_project(&s, thread).unwrap_or_default();
+            let folder = t
+                .worktree
+                .map(|w| w.path)
+                .filter(|p| !p.is_empty())
+                .or(t.project)
+                .ok_or_else(|| HarnessError::Failed("this thread works in no project".into()))?;
+            (PathBuf::from(folder), project)
+        };
+        let args = args.clone();
+        crate::rt::spawn_blocking(move || act(&folder, &project, &args))
             .await
             .map_err(|e| HarnessError::Failed(e.to_string()))?
             .map_err(HarnessError::Failed)
