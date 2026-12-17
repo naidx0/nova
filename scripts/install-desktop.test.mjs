@@ -55,6 +55,35 @@ test("release.yml packs the zips the installers fetch, with checksums, and attac
   assert.ok(readFileSync(path.join(ROOT, "scripts/release.mjs"), "utf8").includes("export const archive = (triple) => `Nova-${triple}.zip`;"));
 });
 
+/** The local files `entry` loads with require("./x"), and theirs in turn, as paths relative to desktop/. */
+function shipped(entry, read) {
+  const seen = new Set();
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const [, dep] of read(file).matchAll(/require\(["']\.\/([^"']+)["']\)/g)) visit(dep);
+  };
+  visit(entry);
+  return [...seen];
+}
+
+test("desktop/package.mjs ships every file the main process loads", () => {
+  // A packaged app copies only the files package.mjs names; one main.cjs requires but the list misses is a launch
+  // that fails at require.
+  const pack = readFileSync(path.join(ROOT, "desktop", "package.mjs"), "utf8");
+  const list = pack.match(/for \(const f of (\[[^\]]*\])\)\s*\n\s*copy\(join\(src, f\)/);
+  assert.ok(list, "package.mjs copies its main-process files from one list");
+  const copied = JSON.parse(list[1]);
+  const read = (f) => readFileSync(path.join(ROOT, "desktop", f), "utf8");
+  const loads = shipped("main.cjs", read).filter((f) => f !== "preload.cjs");
+  assert.ok(loads.length >= 6, `the scan found main.cjs's own modules: ${loads}`);
+  assert.deepEqual(loads.filter((f) => !copied.includes(f)), [], "main.cjs loads a file the package leaves out");
+  assert.ok(copied.includes("preload.cjs"), "the window's preload ships too");
+  // Negative control: a planted require is found, and found missing.
+  const planted = (f) => (f === "main.cjs" ? read(f) + '\nrequire("./planted.cjs");' : f === "planted.cjs" ? "" : read(f));
+  assert.ok(!copied.includes("planted.cjs") && shipped("main.cjs", planted).includes("planted.cjs"));
+});
+
 test("desktop/package.mjs signs the Mac bundle again once it has changed it, inner programs first", () => {
   // Copying Electron.app, renaming its executable and adding seq-bridge and seqd broke Electron's signature, so macOS
   // asked again and again whether to trust sequence and seq-bridge. Every change comes first, then the signature.
