@@ -715,8 +715,8 @@ async fn thread_and_memory_actions_return_what_the_old_tools_returned() {
         !ok && why
             .as_str()
             .unwrap()
-            // Changed contract (Nov 20 2026): `stop` joined the actions the refusal names.
-            .contains("list, read, message, archive or stop"),
+            // Changed contract (Nov 20 2026): `stop` joined the actions the refusal names; then `rename` and `settle`.
+            .contains("list, read, message, archive, stop, rename or settle"),
         "{why}"
     );
     let (ok, why) = call(&c, "memory", json!({"action": "write", "key": "k"})).await;
@@ -4136,7 +4136,8 @@ async fn thread_stop_reaches_the_harness_over_mcp_and_the_socket() {
         "{v}"
     );
     let (ok, v) = call(&c, "thread", json!({"action": "halt", "thread_id": 7})).await;
-    assert!(!ok && v.to_string().contains("archive or stop"), "{v}");
+    // Changed contract: the refusal names `rename` and `settle` after `stop` now.
+    assert!(!ok && v.to_string().contains("archive, stop"), "{v}");
 
     let dir = tempfile::Builder::new()
         .prefix("seqmcp-stop-")

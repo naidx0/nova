@@ -3847,10 +3847,12 @@ mod tool_count {
     /// short sentence: 296 bytes); the other descriptions were already at their floor: 12,996 measured, the cap just
     /// above. Changed contract (project actions): `project_actions` joins the listing with every capability on (an
     /// inline enum, one short sentence: 456 bytes). Like the preview's it defers behind `find_tools`, so no turn's list
-    /// carries it: 13,452 measured, the cap just above.
+    /// carries it: 13,452 measured, the cap just above. Changed contract (thread edits): `thread` renames and settles
+    /// (`rename {title, thread_id?}`, `settle {thread_id?}`, one `title` field; a thread of another chat is taught by
+    /// the refusal, not here): 13,567 measured, the cap just above.
     #[test]
     fn the_full_tool_listing_stays_under_its_byte_cap() {
-        const CAP: usize = 13_460;
+        const CAP: usize = 13_575;
         let full = super::Caps {
             ask_tools: false,
             browser: true,
