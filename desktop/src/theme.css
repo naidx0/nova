@@ -2166,8 +2166,8 @@ article .fileRef:hover > code {
 .pilotLive > .waitingOn {
   margin: 8px 0;
 }
-/* A bubble that arrives while its conversation is open rises in once (main.tsx Transcript), as does the live block when
-   a turn starts: what was there when it opened, and every redraw or poll after, stays still. */
+/* A bubble that arrives while its conversation is open rises in once (thread.tsx Transcript), as does the live block
+   when a turn starts: what was there when it opened, and every redraw or poll after, stays still. */
 @media (prefers-reduced-motion: no-preference) {
   .conversation [data-rise],
   .conversation .pilotLive:not([data-leaving]) {
@@ -3195,7 +3195,7 @@ img.avatar {
 }
 /* A pill track 28px tall with a round 34px knob that stands proud of it above and below, crisp ringed and lifted.
    The knob's centre rests half a knob (--edge) in from each end, so the fill always ends under the knob and the
-   stops sit at the knob's resting centres (effortStop in main.tsx reads --knob-size for the same edge). */
+   stops sit at the knob's resting centres (effortStop in picker.tsx reads --knob-size for the same edge). */
 .effortTrack {
   --knob-size: 34px;
   --edge: calc(var(--knob-size) / 2);

@@ -19,7 +19,6 @@ import {
   PenLine,
   LayoutGrid,
   PanelLeft,
-  Star,
   Check,
   Ellipsis,
   Pin,
@@ -57,7 +56,6 @@ import {
   CheckCircle,
   ArrowLeft,
   GitHub,
-  Lightning,
   Reset,
   ProjectMark,
   ModeGlyph,
@@ -66,7 +64,7 @@ import {
   toneName,
   toolIcons,
 } from "./icons";
-import { ms, setMotion } from "./motion";
+import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
@@ -80,9 +78,8 @@ import {
   useQuery,
   tools,
   olderModels,
-  modelLabels,
+  effortLabel,
   visibleProviders,
-  samePick,
   said,
   label,
   via,
@@ -95,7 +92,6 @@ import {
   type Model,
   type Provider,
   type Thread,
-  type TurnArtifact,
   type DesktopRpc,
 } from "./api";
 import { Bot, ChannelTile, PilotModel, pilotPlaceholder, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
@@ -105,29 +101,12 @@ const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
 const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
 const ThreadActions = lazy(loadPages);
 const RoomInvite = lazy(() => import("./room_invite"));
-const Switches = lazy(() => import("./switches"));
 // Each agent's own mark: it loads with the pages, after the first paint.
 let Logo: typeof import("./connectors_logos").ProviderLogo | undefined;
 export const loadLogo = () => import("./connectors_logos").then((m) => (Logo = m.ProviderLogo));
 export const Glyph = ({ id }: { id?: string }) => (Logo && id ? <Logo id={id.split("@")[0]} className="glyph" /> : null);
 import {
-  Message,
-  Visual,
-  Steps,
-  WaitingOn,
-  waitingOn,
-  runningCommand,
-  ArtifactChip,
-  artifactGlyph,
-  artifactsByTurn,
-  chipLabel,
-  liveVerb,
-  Working,
-  PilotLive,
-  pilotVerb,
-  workLog,
   duration,
-  loadMarkdown,
   Follow,
   ProjectFiles,
   Host,
@@ -138,7 +117,17 @@ import {
   Toasts,
   loadToasts,
   endsStream,
-} from "./message";
+} from "./message_base";
+// The open thread's transcript and the questions over its composer draw what the bridge sends after the first paint.
+// Their module loads as the window opens (App's first effect), before that data; until it is in, the transcript's place
+// holds its empty column, as a thread with nothing in it yet does. Once in, both draw in the same pass as the rest of
+// the window (no Suspense), so a question and the column it shortens change together and the column keeps to its end.
+let view: typeof import("./thread") | undefined;
+const loadThread = () => import("./thread").then((m) => (view = m));
+const Transcript = (props: React.ComponentProps<typeof import("./thread").Transcript>) =>
+  view ? <view.Transcript {...props} /> : <div className="scroll transcript"><div className="measure" /></div>;
+const Approval = (props: React.ComponentProps<typeof import("./thread").Approval>) =>
+  view ? <view.Approval {...props} /> : null;
 // The resizable panes are not needed for the first paint: it lays the same panes out with plain CSS widths, and the
 // panes library takes them over the moment it loads. What each pane holds is portalled into a host node that never
 // changes, so the takeover moves its DOM without remounting anything in it.
@@ -155,7 +144,6 @@ function Slot({ host }: { host: HTMLElement }) {
 const loadBench = () => import("./workbench");
 const Workbench = lazy(() => loadBench().then((m) => ({ default: m.Workbench })));
 const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
-const Changed = lazy(() => loadBench().then((m) => ({ default: m.Changed })));
 const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads })));
 // The in-app update and secondary popups ride the same after-first-paint load (workbench.tsx re-exports them).
 const UpdateHost = lazy(() => loadBench().then((m) => ({ default: m.UpdateHost })));
@@ -165,6 +153,14 @@ const Quota = lazy(() => import("./quota").then(m => ({ default: m.Quota })));
 const Footer = lazy(() => import("./quota").then(m => ({ default: m.Footer })));
 const PlanBreakdown = lazy(() => import("./quota").then(m => ({ default: m.PlanBreakdown })));
 const Session = lazy(() => import("./session"));
+// The model picker draws only once it is opened: it loads after the first paint.
+const loadPicker = () => import("./picker");
+const Picker = lazy(() => loadPicker().then((m) => ({ default: m.ModelPicker })));
+const ModelPicker = (props: React.ComponentProps<typeof import("./picker").ModelPicker>) => (
+  <Suspense fallback={null}>
+    <Picker {...props} />
+  </Suspense>
+);
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
 let palette: Pick<typeof import("cmdk"), "Command"> | undefined;
@@ -209,15 +205,6 @@ const starters = [
     prompt: "Review my working tree for bugs, regressions and missing tests.",
   },
 ];
-// Display names only. Keep the provider's exact effort IDs for requests and defaults.
-function effortLabel(effort: string, levels: string[]) {
-  if (levels.join() === "low,medium,high,xhigh,max") {
-    if (effort === "xhigh") return "Max";
-    if (effort === "max") return "Ultracode";
-  }
-  if (effort === "xhigh") return "X-high";
-  return effort.charAt(0).toUpperCase() + effort.slice(1);
-}
 const commandIcon = (c: string): React.ComponentType =>
   toolIcons[c] ||
   (c === "New thread"
@@ -354,25 +341,6 @@ export function offerNote(list: { id: string }[], current = "", there?: { id: st
     ? name + " does not run " + label(current) + ". Pick another model."
     : name + " runs none of the agents set up here. Choose another computer.";
 }
-// A failed handoff that was sent again reads once, as the new send: its divider, the message copy after it and that
-// turn's rows are not drawn (docs/CORE-API.md, "Send again"; Store::resent_messages finds the same copy).
-export function dropResent(rows: Data[]) {
-  const run = (r: Data) => {
-    try {
-      return JSON.parse(r.body)?.run;
-    } catch {}
-  };
-  const gone = new Set<number>();
-  rows.forEach((again, a) => {
-    if (again.kind !== "context_handoff_again") return;
-    const h = rows.findLastIndex((r, i) => i < a && r.kind === "context_handoff" && run(r) === run(again));
-    const c = rows.findIndex((r, i) => i > h && i < a && r.role === "user");
-    if (h < 0 || c < 0) return;
-    gone.add(rows[h].id);
-    for (let i = c; i < a && (i === c || rows[i].role !== "user"); i++) gone.add(rows[i].id);
-  });
-  return gone.size ? rows.filter((r) => !gone.has(r.id)) : rows;
-}
 // Whose plan the gauges under an open thread show: the thread's own agent (`detail.limits`), else the chip's.
 export const planOf = (bars?: Data[], chip?: string) => bars?.[0]?.provider || chip;
 // How long ago a thread last moved, in one unit: now, 9m, 2h, 1d.
@@ -421,153 +389,6 @@ function leave(row: Element | null, then: () => Promise<unknown>) {
     .catch(() => {})
     .then(then)
     .then(() => setTimeout(() => el.isConnected && back(), 4000), back);
-}
-// A tool call to approve, or an agent's questions: those pop up over the composer one at a time, each answer a tile,
-// and go back together.
-export function Approval({
-  question,
-  refresh,
-}: {
-  question: Data;
-  refresh: () => void;
-}) {
-  const { item: q, fields, vendor } = question;
-  const [at, go] = useState(0);
-  const count: number = fields?.length ?? 0;
-  const last = count <= 1 || at === count - 1;
-  // The next question opens only once this one is answered; the browser says what is missing.
-  const next = (form: HTMLFormElement) => {
-    const set = form.querySelectorAll("fieldset")[at];
-    const missing = [...(set?.elements ?? [])].find((el) => !(el as HTMLInputElement).checkValidity());
-    if (missing) (missing as HTMLInputElement).reportValidity();
-    else go(at + 1);
-  };
-  const answer = async (decision: string, answers?: Data) => {
-    await call("answer", {
-      decision,
-      id: q.id,
-      thread: String(q.thread_id),
-      answers,
-    });
-    refresh();
-  };
-  return (
-    <form
-      className={fields ? "approval ask enter" : "approval"}
-      onSubmit={(e) => {
-        e.preventDefault();
-        const f = new FormData(e.currentTarget);
-        answer(
-          vendor ? "reply" : "allow",
-          Object.fromEntries(
-            (fields || []).map((v: Data) => [
-              v.id,
-              v.type === "picks" ? f.getAll(v.id) : f.get(v.id),
-            ]),
-          ),
-        );
-      }}
-    >
-      {fields ? (
-        <div className="askHead">
-          <b>{vendor ? "Question" : q.label}</b>
-          {count > 1 && <span className="askStep num">{at + 1 + " of " + count}</span>}
-        </div>
-      ) : (
-        <b>{/exitplanmode/i.test(q.tool) ? "Leave plan mode" : q.label}</b>
-      )}
-      {!vendor && question.once && <p>{question.once}</p>}
-      {fields ? (
-        fields.map((v: Data, i: number) => (
-          <fieldset key={v.id} hidden={i !== at}>
-            <legend>{v.label}</legend>
-            {v.options ? (
-              v.options.map((o: string) => (
-                <label key={o} className="askOption">
-                  <input
-                    required={v.type === "pick"}
-                    type={v.type === "pick" ? "radio" : "checkbox"}
-                    name={v.id}
-                    value={o}
-                  />
-                  <span>{o}</span>
-                </label>
-              ))
-            ) : (
-              <input required name={v.id} />
-            )}
-          </fieldset>
-        ))
-      ) : !vendor ? (
-        <pre>{JSON.stringify(q.input, null, 2)}</pre>
-      ) : (
-        <p>Private answers cannot be entered here.</p>
-      )}
-      <div className="flex justify-end gap-2">
-        <button type="button" onClick={() => answer("deny")}>
-          Decline
-        </button>
-        {!vendor && question.once === null && (
-          <button type="button" onClick={() => answer("always")}>Always allow</button>
-        )}
-        {at > 0 && <button type="button" onClick={() => go(at - 1)}>Back</button>}
-        {last ? (
-          <button disabled={vendor && !fields} className="primary">
-            {vendor ? "Send answers" : "Approve"}
-          </button>
-        ) : (
-          <button type="button" className="primary" onClick={(e) => next(e.currentTarget.form!)}>Next</button>
-        )}
-      </div>
-    </form>
-  );
-}
-// The effort picker's head: effort's bolt with the permission mode in force beside it as one glyph, the level over
-// the model's name (which opens the full list), and Reset to the recommended level. The glyph opens the provider's
-// own modes in the picker's body.
-export function PickHead({ level, model, mode, modes, showModes, list, reset, trigger }: {
-  level: string;
-  model: string;
-  mode?: Mode;
-  modes: boolean;
-  showModes: (on: boolean) => void;
-  list: () => void;
-  reset?: () => void;
-  trigger?: React.Ref<HTMLButtonElement>;
-}) {
-  return (
-    <div className="pickHead">
-      <span className="pickLead">
-        <span className="pickIcon" aria-hidden>
-          <Lightning />
-        </span>
-        {mode && (
-          <button
-            ref={trigger}
-            type="button"
-            className="pickMode"
-            data-kind={mode.kind}
-            aria-label={"Permissions: " + mode.label}
-            aria-pressed={modes}
-            title={mode.label + " (Shift+Tab)"}
-            onClick={() => showModes(!modes)}
-          >
-            <ModeGlyph kind={mode.kind} />
-          </button>
-        )}
-      </span>
-      <div className="pickTitle">
-        <b>{level}</b>
-        <button className="pickModel" onClick={list}>
-          <span className="truncate">{model}</span>
-          <ChevronRight />
-        </button>
-      </div>
-      <button className="pickReset" title="Back to the recommended effort" disabled={!reset} onClick={reset}>
-        <Reset />
-      </button>
-    </div>
-  );
 }
 // A provider's permission modes by their own names, one slot each, in place of the effort slider. A pick is kept for
 // the provider, so it is set once; Shift+Tab steps to the next mode, as it does in the CLIs.
@@ -618,270 +439,6 @@ export function ModeSlots({ access, current, pick, step }: {
   );
 }
 export { olderModels };
-// The composer and Pilot editor share the picker. Only the composer changes account defaults.
-export function ModelPicker({
-  provider, providers, model, effort, selectModel, close, at, stars = [], save, sub,
-  mode, moding = false, showModes = () => {}, modeTrigger, children,
-}: {
-  provider: Provider;
-  providers: Provider[];
-  model: Model;
-  effort: string;
-  selectModel: (p: Provider, m: Model, effort?: string) => void;
-  close: () => void;
-  at?: Point;
-  stars?: string[];
-  save?: (patch: Partial<Prefs>) => void;
-  sub?: (id: string) => Data | undefined;
-  mode?: Mode;
-  moding?: boolean;
-  showModes?: (on: boolean) => void;
-  modeTrigger?: React.Ref<HTMLButtonElement>;
-  children?: React.ReactNode;
-}) {
-  const [listing, list] = useState(false);
-  const [olderOpen, openOlder] = useState<string[]>([]);
-  function modelRow(p: Provider, m: Model) {
-    const key = p.id + "/" + m.id,
-      star = stars.includes(key);
-    return (
-      <div className="flex modelRow" key={key}>
-        <button
-          className="grow"
-          data-current={samePick(provider, model, p, m) || undefined}
-          onClick={() => {
-            selectModel(p, m);
-            list(false);
-          }}
-        >
-          <span className="truncate">{modelLabels(p.models).get(m.id) || m.name}</span>
-          {samePick(provider, model, p, m) && <Check />}
-        </button>
-        {save && <button
-          aria-pressed={star}
-          title="Favorite model"
-          onClick={() =>
-            save({
-              stars: star
-                ? stars.filter((k) => k !== key)
-                : [...stars, key],
-            })
-          }
-        >
-          <Star />
-        </button>}
-      </div>
-    );
-  }
-  return (
-    <Menu label="Model" keepOpenOnPick className="picker" at={at} close={close}>
-      <div className="pickBody">
-        {listing ? (
-          <>
-            <div className="pickBar">
-              <button title="Back to effort" onClick={() => list(false)}>
-                <ArrowLeft />
-              </button>
-              <b>Select model</b>
-            </div>
-            <div className="scroll pickList">
-              {stars.length > 0 && <h4>Favorites</h4>}
-              {providers.flatMap((p) =>
-                p.models
-                  .filter((m) => stars.includes(p.id + "/" + m.id))
-                  .map((m) => modelRow(p, m)),
-              )}
-              {providers.filter((p) => p.models.length).map((p) => {
-                const old = olderModels(p.models);
-                const rest = p.models.filter((m) => !stars.includes(p.id + "/" + m.id));
-                const shown = olderOpen.includes(p.id) || (provider.id === p.id && old.has(model?.id));
-                return (
-                  <section key={p.id} className="pickProvider">
-                    <h4>
-                      {p.name}
-                      <small>{sub?.(p.id)?.plan || sub?.(p.id)?.name || p.plan}</small>
-                    </h4>
-                    {rest.filter((m) => !old.has(m.id)).map((m) => modelRow(p, m))}
-                    {rest.some((m) => old.has(m.id)) && (
-                      <>
-                        <button type="button" className="olderToggle" aria-expanded={shown}
-                          onClick={() => openOlder(shown ? olderOpen.filter((id) => id !== p.id) : [...olderOpen, p.id])}>
-                          <ChevronRight className="caret" />
-                          Older models
-                        </button>
-                        {shown && rest.filter((m) => old.has(m.id)).map((m) => modelRow(p, m))}
-                      </>
-                    )}
-                  </section>
-                );
-              })}
-            </div>
-          </>
-        ) : (
-          <>
-            <PickHead
-              level={effort ? effortLabel(effort, model.efforts) : "Model"}
-              model={(model.label || model.name || model.id).replace(/ \(default\)$/i, "")}
-              mode={mode}
-              modes={moding}
-              showModes={showModes}
-              list={() => list(true)}
-              reset={!model?.recommended || effort === model.recommended
-                ? undefined
-                : () => selectModel(provider, model, model.recommended)}
-              trigger={modeTrigger}
-            />
-            {children ? children : (model?.efforts.length ?? 0) > 1 && (
-              <Effort levels={model.efforts} value={effort} pick={(e) => selectModel(provider, model, e)} />
-            )}
-          </>
-        )}
-      </div>
-    </Menu>
-  );
-}
-// Where a press at `x` falls on an effort track (`left`, `width`) of `n` stops, as a fractional stop: the knob's centre
-// rests half a knob (theme.css --knob-size) in from each end, so the stops are read from there.
-export function effortStop(x: number, left: number, width: number, knob: number, n: number) {
-  const edge = knob / 2;
-  return Math.min(1, Math.max(0, (x - left - edge) / (width - 2 * edge))) * (n - 1);
-}
-type EffortTrack = {
-  getBoundingClientRect(): { left: number; width: number };
-  style: { setProperty(name: string, value: string): void };
-  toggleAttribute(name: string, on: boolean): unknown;
-};
-// How far past the midpoint between two stops the pointer goes before the lit stop changes, in stops.
-const EFFORT_HYSTERESIS = 0.1;
-// The knob's lag behind the pointer while dragged (an exponential ease's time constant, in ms).
-const EFFORT_FOLLOW = 50;
-// A drag of the effort knob, kept off layout and off React: the track is measured once when pressed, a move only aims,
-// and once a frame the knob eases toward the pointer by --i on the track (the knob and fill slide on the compositor,
-// with data-drag turning their CSS glide off meanwhile). `near` hears the lit stop when it changes. Let go, the knob
-// glides onto that stop.
-export function effortDrag(
-  near: (stop: number | undefined) => void,
-  frame: (f: (t: number) => void) => unknown = (f) => requestAnimationFrame(f),
-) {
-  type Held = {
-    el: EffortTrack; left: number; width: number; knob: number; n: number;
-    to: number; i: number; stop: number; still: boolean; last?: number; queued?: boolean;
-  };
-  let held: Held | undefined;
-  const step = (h: Held) => (t: number) => {
-    h.queued = false;
-    if (held !== h) return;
-    const dt = h.last === undefined ? 1000 / 60 : Math.max(0, t - h.last);
-    h.last = t;
-    h.i = h.still || Math.abs(h.to - h.i) < 0.002 ? h.to : h.to + (h.i - h.to) * Math.exp(-dt / EFFORT_FOLLOW);
-    h.el.style.setProperty("--i", String(h.i));
-    if (h.i !== h.to) queue(h);
-  };
-  const queue = (h: Held) => {
-    if (h.queued) return;
-    h.queued = true;
-    frame(step(h));
-  };
-  const aim = (h: Held, x: number) => {
-    h.to = effortStop(x, h.left, h.width, h.knob, h.n);
-    if (Math.abs(h.to - h.stop) > 0.5 + EFFORT_HYSTERESIS) near((h.stop = Math.round(h.to)));
-    if (!h.queued && h.i === h.to) return;
-    if (!h.queued) h.last = undefined;
-    queue(h);
-  };
-  const end = (h: Held, i: number) => {
-    held = undefined;
-    h.el.style.setProperty("--i", String(i));
-    h.el.toggleAttribute("data-drag", false);
-    near(undefined);
-  };
-  return {
-    // `from` is the level the knob rests on; `still` (reduced motion) puts the knob on the pointer with no ease.
-    down(el: EffortTrack, x: number, n: number, knob: number, from: number, still = false) {
-      const r = el.getBoundingClientRect();
-      held = { el, left: r.left, width: r.width, knob, n, to: from, i: from, stop: from, still };
-      el.toggleAttribute("data-drag", true);
-      aim(held, x);
-    },
-    move(x: number) {
-      if (held) aim(held, x);
-    },
-    up() {
-      if (!held) return;
-      const stop = held.stop;
-      end(held, stop);
-      return stop;
-    },
-    cancel(at: number) {
-      if (held) end(held, at);
-    },
-  };
-}
-// The stop a key moves the effort slider to from `at`, of `n`; undefined for any other key.
-export function effortKey(key: string, at: number, n: number): number | undefined {
-  return ({
-    ArrowRight: Math.min(n - 1, at + 1),
-    ArrowUp: Math.min(n - 1, at + 1),
-    ArrowLeft: Math.max(0, at - 1),
-    ArrowDown: Math.max(0, at - 1),
-    Home: 0,
-    End: n - 1,
-  } as Record<string, number>)[key];
-}
-// Effort as a slider: one stop per level, a knob that drags between them, arrows and Home/End from the keyboard.
-// Each stop is a radio, so the level is said and picked the same way a row of buttons was.
-export function Effort({ levels, value, pick }: { levels: string[]; value: string; pick: (e: string) => void }) {
-  const at = Math.max(0, levels.indexOf(value));
-  // While dragged the knob eases after the pointer between stops (effortDrag sets --i and data-drag itself, so React's
-  // --i stays the level's) and `held` is the lit stop; let go, it glides onto that stop.
-  const [held, hold] = useState<number>();
-  const drag = useRef<ReturnType<typeof effortDrag>>(undefined);
-  drag.current ??= effortDrag(hold);
-  const near = held ?? at;
-  return (
-    <div
-      className="effortTrack"
-      role="radiogroup"
-      aria-label="Effort"
-      style={{ "--i": at, "--n": levels.length } as React.CSSProperties}
-      onPointerDown={(e) => {
-        if (e.button) return;
-        const el = e.currentTarget;
-        el.setPointerCapture(e.pointerId);
-        const knob = parseFloat(getComputedStyle(el).getPropertyValue("--knob-size")) || 0;
-        drag.current!.down(el, e.clientX, levels.length, knob, at, matchMedia("(prefers-reduced-motion: reduce)").matches);
-      }}
-      onPointerMove={(e) => drag.current!.move(e.clientX)}
-      onPointerUp={() => {
-        const stop = drag.current!.up();
-        if (stop !== undefined && levels[stop] !== value) pick(levels[stop]);
-      }}
-      onPointerCancel={() => drag.current!.cancel(at)}
-      onKeyDown={(e) => {
-        const next = effortKey(e.key, at, levels.length);
-        if (next === undefined) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.currentTarget.querySelectorAll("button")[next].focus();
-        if (next !== at) pick(levels[next]);
-      }}
-    >
-      <span className="fill" aria-hidden><i /></span>
-      {levels.map((l, i) => (
-        <button
-          key={l}
-          type="button"
-          role="radio"
-          aria-checked={l === value}
-          aria-label={effortLabel(l, levels)}
-          tabIndex={l === value ? 0 : -1}
-          data-on={i <= near || undefined}
-        />
-      ))}
-      <span className="knob" aria-hidden />
-    </div>
-  );
-}
 function UsageList({ limits, providers, open }: { limits: Data[]; providers: Provider[]; open: () => void }) {
   return (
     <Suspense fallback={null}>
@@ -979,228 +536,6 @@ export function SideComposer({ title, running, send }: {
       </button>
     </form>
   );
-}
-export function Transcript({
-  messages,
-  live,
-  working,
-  sent,
-  changes,
-  turns = [],
-  conversation,
-  artifacts,
-  open,
-  root,
-  agents = [],
-  stopAgents,
-  stopAgent,
-  stopTurn,
-  thread,
-}: {
-  root?: string;
-  // The thread shown: its pasted pictures and changed pages are read from where it runs.
-  thread?: string;
-  // The thread's subagents, and how to stop the running ones: a turn waiting on them says so in its run.
-  agents?: Data[];
-  stopAgents?: () => void;
-  stopAgent?: (id: string) => void;
-  // Stops the running turn: a command it still runs goes with it.
-  stopTurn?: () => void;
-  messages: Data[];
-  live: string;
-  working: boolean;
-  // When a message to this DM or channel was sent, while its run is still in flight.
-  sent?: number;
-  changes: Change[];
-  turns?: { id: number; files: Change[] }[];
-  conversation?: { pilot?: Data; members: Data[]; pilots: Data[]; speaker?: string };
-  artifacts: TurnArtifact[];
-  open: (p: Panel) => void;
-}) {
-  const el = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const still = useRef(0);
-  // The column keeps to its end from its first paint and whenever it or its pane changes size (a streamed word, the
-  // live block coming or folding, a picture loading, the composer growing), in the frame it changes, so the bubble
-  // being written never drops out of view and jumps back. Scrolled up, it stays where the person put it.
-  useLayoutEffect(() => {
-    const pane = el.current;
-    const column = pane?.firstElementChild;
-    if (!pane || !column) return;
-    const keep = () => {
-      if (follow.current && window.getSelection()?.isCollapsed) pane.scrollTop = pane.scrollHeight;
-    };
-    keep();
-    const sizes = new ResizeObserver(keep);
-    sizes.observe(pane);
-    sizes.observe(column);
-    return () => sizes.disconnect();
-  }, []);
-  // A bubble rises in when it arrives while the conversation is open; what was there when it opened stays still.
-  const [opened] = useState(Date.now);
-  const arrived = (row?: Data) => !!conversation && !!row && row.created_at >= opened - SENT_SLACK_MS;
-  const leaving = useLeaving(working && !!conversation?.pilot);
-  function byline(id?: string) {
-    if (!conversation) return {};
-    const member = conversation.members.find((m) => m.id === id);
-    const pilot = conversation.pilot || conversation.pilots.find(
-      (p) => p.id === member?.pilot?.id || p.id === id,
-    );
-    const author = pilot?.name || member?.name || id;
-    return {
-      author,
-      face: member?.kind === "person" ? <Avatar /> : author && <Bot id={pilot?.id || id || author} />,
-    };
-  }
-  const chips = artifactsByTurn(artifacts);
-  const edits = new Map(turns.map((t) => [t.id, t.files]));
-  const shown = useMemo(() => dropResent(messages), [messages]);
-  const groups: Data[][] = [];
-  for (const msg of shown) {
-    if (!groups.length || msg.role === "user") groups.push([]);
-    groups.at(-1)!.push(msg);
-  }
-  const parts = groups.map((turn, index) => workLog(turn, index === groups.length - 1 ? live : "", {
-    active: working && index === groups.length - 1,
-    channel: !!conversation,
-  }));
-  // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
-  const writing = !!parts.at(-1)?.reply.length;
-  // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
-  const last = groups.at(-1);
-  const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
-  const now = ours ? last ?? [] : [];
-  const verb = pilotVerb(now, !!live);
-  // This turn's reply has begun (streamed or stored): its byline carries the Pilot's mark, so the live line does not.
-  const replied = ours && writing;
-  return (
-    <div
-      className="scroll transcript"
-      ref={el}
-      onScroll={(e) => {
-        const t = e.currentTarget;
-        follow.current = t.scrollHeight - t.scrollTop - t.clientHeight < 64;
-        // The thumb shows only while the column moves.
-        t.dataset.scrolling = "";
-        clearTimeout(still.current);
-        still.current = window.setTimeout(() => delete t.dataset.scrolling, 900);
-      }}
-    >
-      <div className="measure">
-        {parts.map(({ rows, log, reply, visuals }, index) => {
-          const turn = groups[index];
-          const first = turn[0],
-            last = turn.at(-1)!;
-          const active = working && index === groups.length - 1;
-          const waiting = active && !conversation ? waitingOn(turn, agents) : [];
-          const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
-          const authors = conversation ? rows.filter((m, i) =>
-            m.kind === "text" && m.role !== "user" &&
-            (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
-              (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
-          ) : [];
-          const bylines = reply.map((_, i) => byline(authors[i]?.author || conversation?.speaker));
-          return (
-            <section key={first.id}>
-              {first.role === "user" && (
-                <Message user text={first.body} author={first.author} thread={thread} rise={arrived(first)} />
-              )}
-              <Steps
-                rows={log}
-                hideThinking={!!conversation}
-                root={root}
-                active={active && !reply.length}
-                waiting={waiting.length || command ? (
-                  <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
-                    stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
-                ) : undefined}
-                seconds={Math.max(
-                  0,
-                  Math.round((last.created_at - first.created_at) / 1000),
-                )}
-              />
-              {edits.has(first.id) && (
-                <Suspense fallback={null}>
-                  <Changed changes={edits.get(first.id)!} open={open} thread={thread} />
-                </Suspense>
-              )}
-              <Suspense fallback={null}>
-                <Switches turn={turn} all={shown} />
-              </Suspense>
-              {/* One keyed list: a visual keeps its frame when words arrive after it. Bubbles in a row from one
-                  sender stack under its first byline. */}
-              {reply.flatMap((text, i) => [
-                ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
-                <Message
-                  key={i}
-                  {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
-                  user={false}
-                  inline={!conversation}
-                  text={text}
-                  streaming={active && !!live && i === reply.length - 1}
-                  rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
-                />,
-              ])}
-              {visuals.filter((v) => v.at >= reply.length).map((v) => <Visual key={v.key} data={v.data} />)}
-              {chips.get(first.id)?.map((a, _, turnChips) => (
-                <ArtifactChip
-                  key={a.id}
-                  artifact={a}
-                  label={chipLabel(a, turnChips)}
-                  // Read where the thread runs, this computer or the one that runs it. The opener comes with the
-                  // Markdown renderer, loaded after the first paint.
-                  onOpen={() =>
-                    void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
-                  }
-                />
-              ))}
-              <Suspense fallback={null}>
-                <Switches turn={turn} all={shown} late />
-              </Suspense>
-            </section>
-          );
-        })}
-        {!groups.length && live && (
-          <Message {...byline(conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working}
-            rise={!!conversation} />
-        )}
-        {(working || leaving) && conversation?.pilot ? (
-          <PilotLive
-            turn={now}
-            writing={!!live || (leaving && replied)}
-            since={now[0]?.created_at ?? sent}
-            leaving={leaving}
-            stop={stopTurn}
-            face={replied || live ? undefined : <Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
-          />
-        ) : working && (writing || conversation || !groups.length) && (
-          <Working since={groups.at(-1)?.[0]?.created_at} verb={conversation ? "Working" : liveVerb(groups.at(-1) ?? [])} />
-        )}
-        {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
-          <Suspense fallback={null}>
-            <Changed changes={changes} open={open} thread={thread} />
-          </Suspense>
-        )}
-      </div>
-    </div>
-  );
-}
-// A stored message's time and the moment it was sent are read from two clocks of one computer.
-const SENT_SLACK_MS = 2000;
-// The live block of a Pilot's DM stays a moment after its turn ends, folding away (theme.css .pilotLive[data-leaving]),
-// so the reply above it settles instead of dropping by the block's height. Under reduced motion it goes at once.
-function useLeaving(on: boolean) {
-  const [held, hold] = useState(on);
-  useEffect(() => {
-    if (on) return void hold(true);
-    if (!held) return;
-    const fold = matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? 0
-      : ms(getComputedStyle(document.documentElement).getPropertyValue("--t-fold"));
-    const timer = window.setTimeout(() => hold(false), fold);
-    return () => clearTimeout(timer);
-  }, [on, held]);
-  return held && !on;
 }
 function Thumbnail({ file }: { file: File }) {
   const img = useRef<HTMLImageElement>(null);
@@ -1372,6 +707,11 @@ function App() {
     [rev, bump] = useState(0),
     [config, settings] = useState(0),
     [error, report] = useState("");
+  // The transcript's module loads as the window opens. One that cannot load says so, not an empty thread forever.
+  const [, viewIn] = useState(!!view);
+  useEffect(() => {
+    if (!view) void loadThread().then(() => viewIn(true), () => report("Conversations did not load. Restart Nova."));
+  }, []);
   const revision = useRef(0);
   type Stream = { text: string; finished?: number };
   const [streams, stream] = useState<Record<string, Stream>>({}),
@@ -3387,5 +2727,7 @@ if (typeof document !== "undefined") {
   cell();
   addEventListener("resize", cell);
   createRoot(document.getElementById("root")!).render(<App />);
-  requestIdleCallback(() => void Promise.all([loadPages(), loadMarkdown(), loadBench(), loadToasts(), loadPalette(), loadScore()]), { timeout: 1500 });
+  requestIdleCallback(() => void Promise.allSettled([
+    loadPages(), import("./message").then((m) => m.loadMarkdown()), loadBench(), loadToasts(), loadPalette(), loadScore(), loadPicker(),
+  ]), { timeout: 1500 });
 }

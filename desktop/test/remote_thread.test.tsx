@@ -133,7 +133,7 @@ test("the missing picture's place wears theme tokens only", () => {
 test("an HTML artifact of another computer's thread is asked of that computer and opens in the sandboxed preview", async () => {
   // The chip asks for the artifact with its thread when another computer runs it (none for this computer's own).
   assert.match(
-    source("src/main.tsx"),
+    source("src/thread.tsx"),
     /m\.openArtifact\(a, call\("artifact", \{ id: a\.id, thread: a\.thread \}\), open\)/,
   );
   const page = "<h1>Report</h1>";

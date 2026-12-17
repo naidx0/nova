@@ -18,6 +18,7 @@ g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 const app = await import("../src/main");
+const { Transcript } = await import("../src/thread");
 const { pilotVerb, PilotLive, loadMarkdown } = await import("../src/message");
 const pages = await import("../src/pages");
 const { Bot, pilotFolderName } = await import("../src/roster");
@@ -38,7 +39,7 @@ const step = (label: string, target: string, at: number, kind?: string) =>
   ({ id: ++id, role: "agent", kind: "step", body: JSON.stringify({ type: "step", label, target, kind }), created_at: at });
 const dm = (messages: any[], working: boolean, sent?: number, live = "", stopTurn?: () => void) =>
   renderToStaticMarkup(
-    <app.Transcript
+    <Transcript
       messages={messages}
       live={live}
       working={working}
@@ -142,7 +143,7 @@ test("a thought as the newest step keeps the tool step before it in the list", (
 
 test("a channel keeps its plain Working line", () => {
   const html = renderToStaticMarkup(
-    <app.Transcript messages={[user("Hi all", Date.now())]} live="" working changes={[]} artifacts={[]} open={() => {}}
+    <Transcript messages={[user("Hi all", Date.now())]} live="" working changes={[]} artifacts={[]} open={() => {}}
       conversation={{ members: [], pilots: [scout] }} />,
   );
   assert.doesNotMatch(html, /pilotLive/);
@@ -207,7 +208,7 @@ test("a Pilot's bubbles in a row stack under one byline; another sender starts a
   const ember = { id: "ember", name: "Ember", agent: "claude", model: "default", role: "Writes notes" };
   const by = (row: any, author: string) => ({ ...row, author });
   const channel = renderToStaticMarkup(
-    <app.Transcript messages={[
+    <Transcript messages={[
       user("Hi all", at), by(said("Scout here.", at + 1_000), "scout"), by(said("Ember here.", at + 2_000), "ember"),
       by(step("Read", "notes.md", at + 3_000, "read"), "ember"), by(said("Notes look fine.", at + 4_000), "ember"),
     ]} live="" working={false} changes={[]} artifacts={[]} open={() => {}} conversation={{ members: [], pilots: [scout, ember] }} />,

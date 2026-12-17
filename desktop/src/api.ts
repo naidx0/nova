@@ -67,6 +67,15 @@ export function modelLabels(models: Model[]) {
   }
   return names;
 }
+// Display names only. Keep the provider's exact effort IDs for requests and defaults.
+export function effortLabel(effort: string, levels: string[]) {
+  if (levels.join() === "low,medium,high,xhigh,max") {
+    if (effort === "xhigh") return "Max";
+    if (effort === "max") return "Ultracode";
+  }
+  if (effort === "xhigh") return "X-high";
+  return effort.charAt(0).toUpperCase() + effort.slice(1);
+}
 // A provider's models as Settings lists them: the current ones, then the older ones it folds away.
 export function providerModels(models: Model[]) {
   const names = modelLabels(models);
