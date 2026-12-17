@@ -131,7 +131,7 @@ test("the merge's confirmation goes away when the request stops being ready", as
     await view.click("Merge pull request");
     assert.ok(view.host.querySelector('[aria-label="Confirm merge"]'), "Merge asks first");
     await view.show({ status: status({ mergeability: "checks_failing", checks: [2, 1, 0] }), detail, watch });
-    assert.equal(view.host.querySelector('[aria-label="Confirm merge"]'), null, "a check failed: the question is gone");
+    assert.ok(!view.host.querySelector('[aria-label="Confirm merge"]'), "a check failed: the question is gone");
     assert.ok(view.button("Merge pull request")?.disabled, "and Merge is off");
   } finally {
     await view.done();
