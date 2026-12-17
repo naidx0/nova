@@ -598,7 +598,14 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
         }
         event["data"]["path"].as_str().ok_or(missing)?.to_owned()
     };
-    if path.trim() != path || path.split(['/', '\\']).any(|part| part == "..") {
+    // Windows can authenticate to a remote share during canonicalization, before containment is checked.
+    if path.trim() != path
+        || path.contains(':')
+        || path.starts_with('\\')
+        || path.starts_with("//")
+        || path.starts_with("/\\")
+        || path.split(['/', '\\']).any(|part| part == "..")
+    {
         return Err(missing.into());
     }
     let root = PathBuf::from(folder.ok_or(missing)?)

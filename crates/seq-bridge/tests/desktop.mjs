@@ -910,6 +910,11 @@ test("output_file resolves only this local thread's stored artifact or file widg
   const lookup = (spec) => call("output_file", { thread, ...spec });
   const file = join(project, "notes.md");
   writeFileSync(file, "Draft");
+  // The rejection must precede any filesystem lookup (no remote path is contacted by this test).
+  if (process.platform !== "win32") {
+    for (const name of ["C:notes.md", "C:/notes.md", "C:\\notes.md", "\\\\host\\share\\notes.md", "//host/share/notes.md", "\\/host/share/notes.md"])
+      await assert.rejects(lookup({ message_id: widget(name) }), /No such output in this thread/);
+  }
   const message_id = widget("notes.md"), artifact_id = artifact("notes.md");
   for (const spec of [{ message_id }, { artifact_id }]) {
     const found = await lookup(spec);
