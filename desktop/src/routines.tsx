@@ -333,7 +333,7 @@ export function RoutineItem({
             <span className="routineMeta">
               <span>{row.pilot}</span>
               <span>{whenWords(r)}</span>
-              {r.access !== "work" && <span>Only looks</span>}
+              {row.looks && <span>Only looks</span>}
             </span>
           </span>
         </button>
@@ -562,6 +562,8 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
   const [removing, setRemoving] = useState(edit === "Remove routine");
   const set = (patch: Partial<Draft>) => setDraft((was) => ({ ...was, ...patch }));
   const owner = pilots.find((p) => p.id === d.pilot);
+  // A Read only Pilot's routine only looks, whatever it asks for; the draft keeps its own choice.
+  const readsOnly = owner?.permission === "read_only" || !!data?.rows.find((r) => r.id === d.pilot)?.pilot_reads_only;
   const here = machineZone();
   const folders = home.projects.map((p) => p.path);
   if (d.project && !folders.includes(d.project)) folders.push(d.project);
@@ -790,15 +792,22 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
       <fieldset className="sheetStep">
         <legend>With nobody watching</legend>
         <div className="segs" role="group" aria-label="Access">
-          <button type="button" aria-pressed={d.access === "read"} onClick={() => set({ access: "read" })}>
+          <button type="button" aria-pressed={readsOnly || d.access === "read"} onClick={() => set({ access: "read" })}>
             Only look
           </button>
-          <button type="button" aria-pressed={d.access === "work"} onClick={() => set({ access: "work" })}>
+          <button
+            type="button"
+            aria-pressed={!readsOnly && d.access === "work"}
+            disabled={readsOnly}
+            onClick={() => set({ access: "work" })}
+          >
             Can make changes
           </button>
         </div>
         <small className="muted">
-          {d.access === "read"
+          {readsOnly
+            ? (owner?.name || "Its Pilot") + " is Read only, so its routine only looks."
+            : d.access === "read"
             ? "It reads and reports, and changes nothing."
             : "It works with " + (owner?.name || "its Pilot") + "'s own access."}{" "}
           A question it asks waits for you, and the routine shows Needs you. With no answer in {hold}{" "}

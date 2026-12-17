@@ -142,6 +142,8 @@ export type Pilot = {
   model?: string;
   effort?: string;
   routine?: Data;
+  /** What the Pilot may do (its profile's flattened `pilot.permission`); `read_only` makes no changes. */
+  permission?: string;
 };
 export type Home = {
   workbench: { threads: Thread[]; machine_by_thread?: Record<string, string>; sessions?: Record<string, "host" | "member"> };
@@ -591,6 +593,10 @@ export type RoutineRow = {
   next_at: number | null;
   runs: RoutineRun[];
   needs_you: RoutineAsk | null;
+  /** What a run may really do: true when the routine only looks or its Pilot is Read only. */
+  looks: boolean;
+  /** Its Pilot is Read only, so the routine cannot make changes. */
+  pilot_reads_only: boolean;
 };
 export type RoutineTemplate = { id: string; name: string; blurb: string; routine: Routine };
 export type TurnChanges = {
