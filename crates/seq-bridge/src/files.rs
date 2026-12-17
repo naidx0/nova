@@ -976,6 +976,10 @@ mod tests {
         let until = |want: Value| {
             let end = Instant::now() + Duration::from_secs(10);
             loop {
+                // Never older than CHANGES_FOR: only the watcher can make the answer stale here.
+                for (_, l) in kept.0.lock().unwrap().iter_mut() {
+                    l.at = Instant::now();
+                }
                 let got = (*kept.get(&dir, changes).unwrap()).clone();
                 if got == want || Instant::now() > end {
                     return got;
