@@ -95,6 +95,11 @@ export function inviteFate(status?: ConnectStatus): "keep" | "join" | "drop" {
 /** The sign-ins to offer: those the account server named (`connect.auth`), or every one while it has not said. */
 export const offeredSignIns = (auth?: SignInMethod[] | null): SignInMethod[] => auth ?? ["github", "google", "email"];
 
+/** The profile menu's sign-in item: GitHub where the server offers it, the setup step where it offers none, else (and
+ * while `auth` is still read) one that opens Connect. */
+export const menuSignIn = (auth?: SignInMethod[] | null): "github" | "open" | "setup" =>
+  auth === undefined ? "open" : offeredSignIns(auth).includes("github") ? "github" : auth?.length ? "open" : "setup";
+
 /** The account server in effect (`account_url`); `found` is the Nova Connect a linked computer of the person's uses. */
 export type ConnectServer = { url?: string | null; from?: string | null; found?: string };
 

@@ -1305,3 +1305,19 @@ button.connectCopy {
   gap: 12px;
   font-size: var(--f12);
 }
+/* Settings, Computers: linking another of the person's computers. */
+.pairAnswer {
+  display: flex;
+  flex: none;
+  gap: var(--space-8);
+}
+.pairForm {
+  display: grid;
+  gap: var(--space-12);
+  margin-top: var(--space-12);
+}
+.pairFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}

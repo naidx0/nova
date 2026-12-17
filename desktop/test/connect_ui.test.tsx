@@ -601,8 +601,40 @@ test("the profile menu signs in with GitHub only where the server offers it, els
   assert.deepEqual(fleet.offeredSignIns(null), ["github", "google", "email"], "a server from before /health named them");
   assert.deepEqual(fleet.offeredSignIns([]), []);
   assert.deepEqual(fleet.offeredSignIns(["google"]), ["google"]);
+  // While the menu reads the sign-ins, a plain Sign in that opens Connect: never a GitHub item the server may refuse.
+  assert.equal(fleet.menuSignIn(undefined), "open");
+  assert.equal(fleet.menuSignIn(null), "github");
+  assert.equal(fleet.menuSignIn(["github", "email"]), "github");
+  assert.equal(fleet.menuSignIn(["email"]), "open");
+  assert.equal(fleet.menuSignIn([]), "setup");
   const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   const menu = app.slice(app.indexOf('<Menu label="Account"'), app.indexOf("</Menu>", app.indexOf('<Menu label="Account"')));
-  assert.match(menu, /offeredSignIns\(signIns\.data\?\.auth\)\.includes\("github"\)/);
+  assert.match(menu, /menuSignIn\(signIns\.error \? null : signIns\.data\?\.auth\)/);
+  assert.doesNotMatch(menu, /offeredSignIns/, "one rule for the item, menuSignIn's");
   assert.match(menu, /"Finish \w+ Connect setup"/, "no sign-in set up: the item opens the setup step");
+});
+
+test("Check again asks the account server once: the panel reads its sign-ins again, with no read beside it", async () => {
+  const link = { status: status(), offer() {}, hold() {}, ask() {}, refreshStatus: async () => {} };
+  const asked: string[] = [];
+  const was = bridge;
+  bridge = async (method) => {
+    asked.push(method);
+    return { auth: ["github"] };
+  };
+  let reloads = 0;
+  let panel: React.ReactNode;
+  function Capture() {
+    panel = pages.SignIn({ server: onHost, auth: [], reload: () => ++reloads });
+    return panel;
+  }
+  try {
+    renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}><Capture /></fleet.ConnectContext.Provider>);
+    await find(panel, (p) => p.check).props.check();
+    for (let i = 0; i < 3; i++) await new Promise((done) => setImmediate(done));
+    assert.equal(reloads, 1, "the panel's own read of connect.auth");
+    assert.deepEqual(asked, [], "no second read of /health beside it");
+  } finally {
+    bridge = was;
+  }
 });

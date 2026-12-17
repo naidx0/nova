@@ -69,7 +69,7 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, ConnectContext, destinations, HandoffItem, offeredSignIns, previewUrl, profileOf, promptLocation, useConnect } from "./connect";
+import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, previewUrl, profileOf, promptLocation, useConnect } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -1960,17 +1960,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     </span>
                   </div>
                   <Item icon={PenLine} label="Edit profile" onClick={() => openSettings("General")} />
-                  {!me.signedIn && !link.error && (offeredSignIns(signIns.data?.auth).includes("github") ? (
-                    <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect"
+                  {!me.signedIn && !link.error && {
+                    github: <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect"
                       onClick={() => {
                         link.ask("github");
                         go("Machines");
-                      }} />
-                  ) : signIns.data?.auth?.length ? (
-                    <Item icon={Monitor} label="Sign in" hint="Nova Connect" onClick={() => go("Machines")} />
-                  ) : (
-                    <Item icon={Monitor} label="Finish Nova Connect setup" onClick={() => go("Machines")} />
-                  ))}
+                      }} />,
+                    open: <Item icon={Monitor} label="Sign in" hint="Nova Connect" onClick={() => go("Machines")} />,
+                    setup: <Item icon={Monitor} label="Finish Nova Connect setup" onClick={() => go("Machines")} />,
+                  }[menuSignIn(signIns.error ? null : signIns.data?.auth)]}
                 </>
               );
             })()}

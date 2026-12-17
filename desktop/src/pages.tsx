@@ -60,6 +60,8 @@ import {
   type ChatInvite,
   rpc,
   type Data,
+  type DesktopRpc,
+  type PairCode,
   type Prefs,
   type SetPref,
   type Model,
@@ -5313,7 +5315,6 @@ export function Settings({
   });
   const [selected, choose] = useState("");
   const current = modes.data?.modes.find((m) => m.id === selected) || currentMode(modes.data, prefs.modes, thread, provider);
-  const [pair, show] = useState<Data>();
   const [saving, busy] = useState(false);
   const motion = !!prefs.lowPower;
   const diff = [
@@ -5533,21 +5534,7 @@ export function Settings({
           )}
           {tab === "Computers & Mesh" && (
             <>
-              <div className="line">
-                <h3>Computers</h3>
-                <button
-                  className="pill"
-                  onClick={() => call("devices_pair").then(show)}
-                >
-                  <Plus />
-                  Link computer
-                </button>
-              </div>
-              {pair && (
-                <p>
-                  Pairing code <code>{pair.code}</code>
-                </p>
-              )}
+              <Pairing />
               <ConnectPanel machines={machines} />
             </>
           )}
@@ -5601,6 +5588,162 @@ function CopyValue({ value, name }: { value: string; name: string }) {
     await navigator.clipboard.writeText(value);
     mark(true);
   }}><code>{value}</code>{copied ? <Check /> : <Copy />}</button>;
+}
+
+type DeviceAsk = { request: string; name: string; pair_number: string | null };
+type DeviceOffer = { maker: { name: string }; target?: { into?: string } | null; pair_number?: string | null };
+
+// Linking two of the person's own computers: one makes a code (`devices_pair`), the other checks it and asks to link
+// (`devices_link`, the same call twice: an offer first, then the ask), the first says yes (`devices_answer`), and the
+// second says yes once both screens show one number (`devices_confirm`).
+export const pairing = {
+  make: () => rpc("devices_pair"),
+  async use(code: string): Promise<{ offer?: DeviceOffer; joining?: true }> {
+    const r = await rpc("devices_link", { code: code.trim() });
+    if (r.offer) {
+      if (r.offer.target?.into !== "device") throw Error("This is not a pairing code. A room or friend invitation goes in Join.");
+      return { offer: r.offer };
+    }
+    if (r.reply === "pending" || r.reply === "accepted") return { joining: true };
+    throw Error(r.why === "declined" ? "The other computer said no." : "This code no longer works. Make a new one on the other computer.");
+  },
+  answer: (request: string, yes: boolean) => rpc("devices_answer", { request, yes }),
+  confirm: (key: string, yes: boolean) => rpc("devices_confirm", { key, yes }),
+};
+
+type PairingOn = {
+  make: () => void;
+  type: (code: string) => void;
+  check: () => void;
+  join: () => void;
+  back: () => void;
+  answer: (request: string, yes: boolean) => void;
+  confirm: (key: string, yes: boolean) => void;
+};
+
+export function PairingView({ pair, waiting, confirm, code, offer, joining, busy, error, on }: {
+  pair?: PairCode;
+  waiting: DeviceAsk[];
+  confirm: DeviceAsk[];
+  code: string;
+  offer?: DeviceOffer;
+  joining: boolean;
+  busy: boolean;
+  error: string;
+  on: PairingOn;
+}) {
+  const ask = (a: DeviceAsk, title: string, note: string, words: [string, string], say: (yes: boolean) => void) => (
+    <Row key={a.request} title={title} note={note}>
+      <span className="pairAnswer">
+        <button type="button" className="sq" disabled={busy} onClick={() => say(false)}>{words[0]}</button>
+        <button type="button" className="sq solid" disabled={busy} onClick={() => say(true)}>{words[1]}</button>
+      </span>
+    </Row>
+  );
+  const other = offer?.maker.name || "the other computer";
+  return (
+    <>
+      <div className="line">
+        <h3>Computers</h3>
+        <button className="pill" disabled={busy} onClick={on.make}>
+          <Plus />
+          Link computer
+        </button>
+      </div>
+      {pair && (
+        <section className="group mt-3">
+          <Row title="Pairing code" note={"Paste it on your other computer, under Computers here. It works once, until " +
+            new Date(pair.expires_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + "."}>
+            <CopyValue value={pair.code} name="pairing code" />
+          </Row>
+        </section>
+      )}
+      {waiting.length + confirm.length > 0 && (
+        <section className="group mt-3">
+          {waiting.map((a) => ask(a, a.name + " wants to link", "Allow only if it shows " + a.pair_number,
+            ["Decline", "Allow"], (yes) => on.answer(a.request, yes)))}
+          {confirm.map((a) => ask(a, a.name + " said yes", "Confirm only if both screens show " + a.pair_number,
+            ["Not mine", "Confirm"], (yes) => on.confirm(a.request, yes)))}
+        </section>
+      )}
+      <form className="pairForm" onSubmit={(e) => {
+        e.preventDefault();
+        if (offer) on.join();
+        else on.check();
+      }}>
+        {offer ? (
+          <section className="group">
+            <Row title={"Link to " + other} note={joining
+              ? "Waiting for " + other + " to say yes. Both screens show " + offer.pair_number + "."
+              : "Both computers show " + offer.pair_number + " while they link."}>
+              {null}
+            </Row>
+          </section>
+        ) : (
+          <label>
+            Code from your other computer
+            <input name="code" required maxLength={256} value={code} disabled={busy || joining}
+              placeholder="sequence://join/…" onChange={(e) => on.type(e.target.value)} />
+          </label>
+        )}
+        <div className="pairFoot">
+          {offer && !joining && <button type="button" className="sq" disabled={busy} onClick={on.back}>Back</button>}
+          <button className="sq solid" disabled={busy || joining || !code.trim()}>
+            {joining ? "Waiting" : busy ? "Checking…" : offer ? "Link" : "Check"}
+          </button>
+        </div>
+      </form>
+      {error && <p role="status" className="red">{error}</p>}
+    </>
+  );
+}
+
+// Settings, Computers: link this computer and another of the person's, from either side.
+export function Pairing() {
+  const [revision, refresh] = useState(0);
+  const lists = useQuery<DesktopRpc["devices_list"][1]>("devices_list", {}, revision);
+  const [pair, show] = useState<PairCode>();
+  const [code, type] = useState("");
+  const [offer, setOffer] = useState<DeviceOffer>();
+  const [joining, join] = useState(false);
+  const [busy, work] = useState(false);
+  const [error, fail] = useState("");
+  async function run(fn: () => Promise<unknown>) {
+    work(true);
+    fail("");
+    try {
+      await fn();
+      refresh((n) => n + 1);
+    } catch (err) {
+      fail(reason(err));
+    } finally {
+      work(false);
+    }
+  }
+  const back = () => {
+    setOffer(undefined);
+    join(false);
+  };
+  const use = async () => {
+    const r = await pairing.use(code);
+    if (r.offer) setOffer(r.offer);
+    join(!!r.joining);
+  };
+  return <PairingView pair={pair} waiting={(lists.data?.waiting || []) as DeviceAsk[]}
+    confirm={(lists.data?.confirm || []) as DeviceAsk[]} code={code} offer={offer} joining={joining} busy={busy}
+    error={error} on={{
+      make: () => void run(async () => show(await pairing.make())),
+      type,
+      check: () => void run(use),
+      join: () => void run(use),
+      back,
+      answer: (request, yes) => void run(() => pairing.answer(request, yes)),
+      confirm: (key, yes) => void run(async () => {
+        await pairing.confirm(key, yes);
+        back();
+        type("");
+      }),
+    }} />;
 }
 
 // Closed until asked for, like Another account server: most people never run one.
@@ -5971,10 +6114,7 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
         use={() => void useOffered({ host: found })} dismiss={() => pass(found)} />
       : unset ? <ConnectFirst busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
       : auth === undefined ? <p>Checking sign-in…</p>
-      : auth && !auth.length ? <SetupStep check={async () => {
-        await connect.auth().catch(() => null);
-        reload();
-      }} />
+      : auth && !auth.length ? <SetupStep check={async () => reload()} />
       : <>
         <p>Sign in on each computer to share threads and open remote previews.</p>
         <div className="connectActions">
