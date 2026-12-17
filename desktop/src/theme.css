@@ -68,7 +68,11 @@
   --pill: 999px;
   --space-6: 6px;
   --space-8: 8px;
+  --space-10: 10px;
   --space-12: 12px;
+  --space-16: 16px;
+  --hairline: 1px;
+  --control-lg: 40px;
   --icon-sm: 16px;
   --inline-body-height: min(45vh, 400px);
   --inline-preview-height: min(40vh, 360px);
@@ -2632,26 +2636,48 @@ article .fileRef:hover > code {
   width: 14px;
   height: 14px;
 }
-/* What a turn made opens from a card, as the site's actions: an opaque fill, no border, 4px corners, its kind's glyph
-   and its title centred in generous padding. Approvals, the files card and the waiting line share the surface. */
+.artifactChipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-bottom: var(--space-12);
+}
+.artifactChipGroup {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: var(--control-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--pill);
+  background: var(--s1);
+}
 .artifactChip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  min-height: 40px;
-  margin: 0 8px 12px 0;
-  padding: 10px 16px;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: var(--s1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  gap: var(--space-10);
+  padding: var(--space-10) var(--space-16);
+  border-radius: var(--pill);
   font-size: var(--f13);
   font-weight: 500;
   line-height: 1.4;
   color: var(--t1);
 }
-.artifactChip:hover {
+.artifactChipGroup > .artifactChip:not(:only-child) {
+  border-radius: var(--pill) 0 0 var(--pill);
+}
+.artifactChipGroup > .artAct {
+  flex: none;
+  width: var(--control-lg);
+  height: auto;
+  border-left: var(--hairline) solid var(--line);
+  border-radius: 0 var(--pill) var(--pill) 0;
+  color: var(--t2);
+}
+.artifactChipGroup > button:hover {
   background: var(--s2);
+  color: var(--t1);
 }
 .artifactChip > svg {
   width: 16px;
@@ -2660,10 +2686,10 @@ article .fileRef:hover > code {
   color: var(--t2);
 }
 /* The launchers sit close under the reply: its own bottom padding and its last block's margin stacked 28px. */
-article:has(+ .artifactChip) {
-  padding-bottom: 12px;
+article:has(+ .artifactChipRow) {
+  padding-bottom: var(--space-12);
 }
-article:has(+ .artifactChip) > :last-child {
+article:has(+ .artifactChipRow) > :last-child {
   margin-bottom: 0;
 }
 /* An artifact as a card: the top half is a miniature of the page at half

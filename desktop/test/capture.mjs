@@ -1268,11 +1268,11 @@ try {
   await snap("artifact-chips");
   await page.getByRole("button", { name: "Preview in chat: Notes.md" }).click();
   await cards.locator("strong").filter({ hasText: "Seasonality" }).waitFor();
-  const preview = page.locator(".artifactChipRow + .inlineFile").filter({ hasText: "Seasonality" });
-  await preview.waitFor();
+  const notesPreview = page.locator(".artifactChipRow + .inlineFile").filter({ hasText: "Seasonality" });
+  await notesPreview.waitFor();
   assert.equal(await launchers.locator(".artifactChipGroup").count(), 2);
-  assert.ok((await launchers.getByText("Pricing.md").boundingBox()).y < (await preview.boundingBox()).y);
-  await preview.scrollIntoViewIfNeeded();
+  assert.ok((await launchers.getByText("Pricing.md").boundingBox()).y < (await notesPreview.boundingBox()).y);
+  await notesPreview.scrollIntoViewIfNeeded();
   await snap("artifact-chips-expanded");
   await page.getByRole("button", { name: "Hide preview of Notes.md" }).click();
   await cards.locator("strong").filter({ hasText: "Seasonality" }).waitFor({ state: "detached" });
