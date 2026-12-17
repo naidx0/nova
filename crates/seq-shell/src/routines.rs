@@ -2808,4 +2808,22 @@ mod tests {
         let last = s.last_routine_start(&t.id);
         assert!(!tm::due(t.routine.as_ref().unwrap(), last, now_ms()));
     }
+
+    #[test]
+    fn a_routine_works_in_its_own_folder_after_the_folder_changes() {
+        let (live, _store, dir, _asks) = live_on();
+        let folder = |name: &str| {
+            let p = dir.path().join(name);
+            std::fs::create_dir_all(&p).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let (a_dir, b_dir) = (folder("a"), folder("b"));
+        let t = hourly(tm::Access::Work);
+        let a = home(&live, &t, Some(&a_dir)).unwrap();
+        assert_eq!(home(&live, &t, Some(&a_dir)).unwrap(), a);
+        let b = home(&live, &t, Some(&b_dir)).unwrap();
+        assert_ne!(a, b);
+        let thread = live.store.lock().unwrap().thread(b).unwrap().unwrap();
+        assert_eq!(thread.project.as_deref(), Some(b_dir.as_str()));
+    }
 }
