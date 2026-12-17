@@ -305,7 +305,11 @@ test("a PDF opens in the locked preview view: only its own file, the built-in vi
   assert.ok(host.admits(target, target, true));
   assert.ok(host.admits(viewer, target, true));
   assert.ok(host.admits("chrome://resources/js/assert.js", target, true));
-  assert.ok(host.admits("https://example.com/", target, true), "a link the person follows from the page");
+  // Following a link must never give another page the PDF viewer's plugin privileges.
+  for (const url of ["https://example.com/", "http://localhost/", "blob:null/id", "data:text/html,x"]) {
+    assert.equal(host.admits(url, target, true), false, url);
+    assert.equal(host.admits(url, "https://example.org/", false), true, "ordinary preview: " + url);
+  }
   // A page never gets the viewer's resources, and no document reaches another file or extension.
   assert.ok(!host.admits(viewer, "data:text/html,x", false));
   assert.ok(!host.admits("chrome://resources/js/assert.js", "data:text/html,x", false));
