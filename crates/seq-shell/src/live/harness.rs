@@ -2897,12 +2897,17 @@ pub async fn show_card(
     data: &Value,
 ) -> Result<(), HarnessError> {
     sequence_core::artifacts::check_widget_in(kind, data, thread).map_err(HarnessError::Failed)?;
+    let field = |name: &str| {
+        data[name]
+            .as_str()
+            .ok_or_else(|| HarnessError::Failed(format!("Missing {name}")))
+    };
     let data = match (kind, thread) {
         ("file", Some(id)) => {
             let folder = crate::peers::thread_files::local_folder(&store.guard(), id)
                 .map_err(HarnessError::Failed)?
                 .ok_or_else(|| HarnessError::Failed("This thread has no project".into()))?;
-            let path = data["path"].as_str().unwrap().to_owned();
+            let path = field("path")?.to_owned();
             // Probe one bounded page on the host. The viewer rechecks the file at read time.
             tokio::task::spawn_blocking(move || {
                 let (_, own) = sequence_core::runfolder::own_folders()?;
@@ -2916,7 +2921,7 @@ pub async fn show_card(
             data.clone()
         }
         ("artifact", Some(id)) => {
-            let key = data["id"].as_str().unwrap().trim();
+            let key = field("id")?.trim();
             let row = store
                 .guard()
                 .published_artifact(id, key)
