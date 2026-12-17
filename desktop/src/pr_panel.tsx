@@ -262,7 +262,7 @@ function Merge({ status, detail, thread, done }: {
   );
 }
 
-function Watch({ watch, thread, done }: { watch: PrWatch; thread: number; done: () => void }) {
+function Watch({ watch, thread, done, fork }: { fork?: boolean; watch: PrWatch; thread: number; done: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   async function flip() {
@@ -279,12 +279,12 @@ function Watch({ watch, thread, done }: { watch: PrWatch; thread: number; done: 
         <span>
           <b>Watch this PR and fix</b>
           <span className="prQuiet">
-            Sends the agent a failing check's log or a new review comment, up to {watch.limit} times a push. It never
-            merges or force-pushes.
+            {fork ? "Auto-fix is unavailable for forks." :
+              `Sends the agent a failing check's log or a new review comment, up to ${watch.limit} times a push. It never merges or force-pushes.`}
           </span>
         </span>
         <button type="button" role="switch" aria-checked={watch.watching} aria-label="Watch this PR and fix"
-          disabled={busy} onClick={() => void flip()}>
+          disabled={busy || fork} onClick={() => void flip()}>
           <i />
         </button>
       </label>
@@ -376,7 +376,7 @@ export function PrView({ data, thread, refresh, note }: {
           </div>
         </section>
       )}
-      {live && <Watch watch={data.watch} thread={thread} done={refresh} />}
+      {live && <Watch fork={s.cross_repo} watch={data.watch} thread={thread} done={refresh} />}
     </>
   );
 }

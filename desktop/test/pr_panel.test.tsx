@@ -21,7 +21,7 @@ const { nextPoll, PrView, stateWord, POLL_MIN, POLL_MAX } = await import("../src
 
 const status = (more: Partial<PrStatus> = {}): PrStatus => ({
   state: "open", number: 9, title: "Add the order form", url: "https://github.com/acme/shop/pull/9", author: "ana",
-  head: "seq/4", head_sha: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", base: "main", additions: 40, deletions: 3,
+  cross_repo: false, head_repo: "acme/shop", head: "seq/4", head_sha: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", base: "main", additions: 40, deletions: 3,
   checks: [2, 0, 0], check_rows: [
     { name: "build", state: "pass", url: "https://github.com/acme/shop/actions/runs/7/job/100" },
     { name: "lint", state: "pass", url: "" },
@@ -135,5 +135,16 @@ test("the merge's confirmation goes away when the request stops being ready", as
     assert.ok(view.button("Merge pull request")?.disabled, "and Merge is off");
   } finally {
     await view.done();
+  }
+});
+
+test("a fork is visible but cannot be watched", () => {
+  for (const fork of [true, false]) {
+    const html = draw({ status: status({ cross_repo: fork, head_repo: fork ? "team/shop" : "acme/shop" }), detail, watch });
+    assert.ok(html.includes("Add the order form"));
+    const toggle = html.match(/<button[^>]*aria-label="Watch this PR and fix"[^>]*>/)?.[0];
+    assert.ok(toggle);
+    assert.equal(toggle.includes("disabled"), fork);
+    assert.equal(html.includes("Auto-fix is unavailable for forks."), fork);
   }
 });
