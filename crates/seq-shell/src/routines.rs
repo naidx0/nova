@@ -2698,13 +2698,15 @@ mod tests {
             crate::pilot_run_mode(&read),
             sequence_core::approval::Mode::Ask
         );
-        for access in [None, Some(tm::Access::Work)] {
-            let mut t = mate(Routine {
-                access,
-                ..Default::default()
-            });
-            t.pilot.permission = Some(Permission::FullAutonomy);
-            assert_eq!(run_mate(&t), t);
-        }
+        // Changed contract: a routine with no access only looks (fail closed); before, it ran with its Pilot's access.
+        let mut none = mate(Routine::default());
+        none.pilot.permission = Some(Permission::FullAutonomy);
+        assert_eq!(run_mate(&none).pilot.permission, Some(Permission::ReadOnly));
+        let mut work = mate(Routine {
+            access: Some(tm::Access::Work),
+            ..Default::default()
+        });
+        work.pilot.permission = Some(Permission::FullAutonomy);
+        assert_eq!(run_mate(&work), work);
     }
 }

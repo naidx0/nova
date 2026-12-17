@@ -1727,6 +1727,13 @@ mod overview_tests {
             .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Read))))
             .unwrap_err();
         assert!(refused.contains("this computer"), "{refused}");
+        let unsaid = api
+            .teammate_routine_set("atlas".into(), Some(routine(None)))
+            .unwrap_err();
+        assert!(
+            unsaid.contains("this computer"),
+            "no access only looks: {unsaid}"
+        );
         assert!(api
             .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Work))))
             .is_ok());
