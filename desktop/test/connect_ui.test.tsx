@@ -352,7 +352,8 @@ test("the address helper takes the Add a device link, an address or the bare sub
   assert.deepEqual(read(`${HOST}/add#${INVITE}`), offer);
   assert.deepEqual(read(`sequence://connect/${HOST}#${INVITE}`), offer);
   assert.deepEqual(read(`https://${HOST}/#${INVITE}`), { host: HOST }, "a hash on another page is no invite");
-  assert.deepEqual(read(`https://${HOST}/add#short`), { host: HOST }, "nor one of the wrong shape");
+  // A truncated invite must not silently turn into an address-only sign-in.
+  assert.throws(() => read(`https://${HOST}/add#short`), /link is incomplete.*copy.*again/i);
   for (const bad of ["", "   ", "not an address", `ftp://${HOST}`, `https://rae@${HOST}`, "https://", "-rae",
     `${WORKER}_x.${SUB}.workers.dev`, "[::1]", "localhost"])
     assert.throws(() => read(bad), (e: Error) => {
