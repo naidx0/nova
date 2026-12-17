@@ -18,8 +18,8 @@ message in the clear or a provider credential.
 1. **Deploy.** In Nova, open Nova Connect and select **Set up Nova Connect**, or click the button above. Follow
    Cloudflare's steps. It creates the Worker, the Durable Object and the D1 database. The Worker creates its own tables
    on its first request.
-2. **Open your Worker's page.** When Cloudflare finishes, open the Worker's address,
-   `https://nova-connect.<your-subdomain>.workers.dev`.
+2. **Open your Worker's page.** When Cloudflare finishes, click **Visit** (top right) on the Worker's page in the
+   dashboard. It opens `https://nova-connect.<your-subdomain>.workers.dev`.
 3. **Click Open in Nova.** Nova asks whether to use this Nova Connect, checks it, and starts GitHub sign-in. Nothing is
    copied or typed.
 

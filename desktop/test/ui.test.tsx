@@ -688,6 +688,16 @@ test("on macOS the traffic lights sit in a strip of their own above the rail, le
   assert.ok(strip >= bottom + 12, `the strip (${strip}px) clears the lights (${bottom}px)`);
   assert.match(rule(':root[data-platform="macos"] .rail'), /\n\s*padding-top: var\(--mac-bar\);/);
   assert.match(rule(':root[data-platform="macos"] .rail::before'), /-webkit-app-region: drag;/);
+  // Nothing in the strip parts the lights. The rail's 1px border falls between the second and third light, so the
+  // strip reaches over it and wears the colour beside it: the sidebar's, or with no sidebar, the window's.
+  const edge = px(rule(".rail"), "width") - 1;
+  assert.ok(edge > x + 2 * 12 + 8 && edge < x + 2 * 12 + 2 * 8, `control: the border (${edge}px) falls between the lights`);
+  const top = rule(':root[data-platform="macos"] .rail::before');
+  assert.match(top, /\n\s*inset: 0 -1px auto 0;/, "the strip covers the rail's border");
+  const bg = (block: string) => block.match(/\n\s*background: (var\(--[\w-]+\));/)?.[1];
+  assert.equal(bg(top), bg(rule(".rail,\n.sidebar")), "beside the sidebar the strip is the sidebar's colour");
+  const alone = rule(':root[data-platform="macos"] .shell:not(:has(.sidebar)) .rail::before');
+  assert.equal(bg(alone), bg(rule("body")), "beside the header the strip is the window's colour");
   // The sidebar's title starts past the lights: the rail, its border, the sidebar's padding and the title's own.
   const [rail, side] = [px(rule(".rail"), "width") + 1, px(rule(".sidebar"), "padding") || 10];
   const title = rail + side + px(rule(':root[data-platform="macos"] .sidebar > .line'), "padding-left");
