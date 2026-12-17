@@ -175,9 +175,9 @@ async fn run() -> R<()> {
     let app = tokio::task::spawn_blocking(move || {
         let real = opened.paths.guard_id.is_some();
         let account = real && seq_shell::account::signed_in(&opened.db);
-        let app = boot::boot_with(opened, None, boot::app_peers(), account).map_err(e)?;
-        boot::start_services(&app, real);
-        Ok::<_, String>(app)
+        let b = boot::boot_with(opened, None, boot::app_peers(), account).map_err(e)?;
+        boot::start_services(&b, real);
+        Ok::<_, String>(b)
     })
     .await
     .map_err(e)??;
