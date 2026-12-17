@@ -158,6 +158,10 @@ fn the_machines_note_keeps_each_name_to_one_short_line_and_tells_twins_apart() {
     ])
     .unwrap();
     assert!(!note.contains('\n'), "{note:?}");
+    assert!(
+        note.contains(&"b".repeat(8)),
+        "a shortened name needs a usable key: {note}"
+    );
     assert!(note.len() < 400, "{} bytes: {note}", note.len());
     let twins = machines_note(&[
         computer("Studio", 'a', true, true),

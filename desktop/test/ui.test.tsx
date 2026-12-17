@@ -1442,7 +1442,7 @@ test("artifact launchers, approvals, the files card and the waiting line are fla
 });
 
 test("Overview marks remote subagents and leaves local ones unmarked", () => {
-  const agents = [{ id: "7", title: "Check the build", machine: "Studio", running: true }, { id: "8", title: "Review", done: true }];
+  const agents = [{ id: "7", title: "Check the build", machine_name: "Studio", running: true }, { id: "8", title: "Review", done: true }];
   const html = renderToStaticMarkup(<bench.Overview thread={{}} machine="This computer" branch="main" changes={[]} agents={agents}
     pending={[]} plans={[]} open={none} close={none} />);
   assert.equal(html.match(/class="machineBadge"/g)?.length, 1);

@@ -1440,7 +1440,7 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
 
 - **Linked computers.** At session start an eligible lead gets a short list of linked computers in its instructions
   (socket op `machines` returns `[{name, key, online, on}]`). The list shows up to 12 names with their status and
-  distinguishes duplicate names by public key prefix. A run with no linked computers gets no extra text.
+  includes a public key prefix for duplicate or shortened names. A run with no linked computers gets no extra text.
 - `delegate.machine` accepts a case-insensitive name, a device public key or a unique prefix of at least eight hex
   digits. Omit it for ordinary delegation. Blank, `local`, `here`, `this computer` and this computer's own unique
   name or key select this computer. The app checks the live list at dispatch. Unknown, ambiguous, unpaired, offline
@@ -1449,8 +1449,9 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
   also specify a teammate, local folder or read-only child. A friend's run, a run from another computer and a run
   restricted to reads cannot discover or select linked computers. A remote child cannot be resumed locally with
   `thread message`. Delegate the next step to the linked computer.
-- `await` and `v2_thread_detail.subagents[]` include `machine` for remote work, including after restart, and omit it
-  for local work. The session row uses the same name for `runs_on`, or `this computer` locally.
+- For remote work, `await` includes `machine` and the rows in `v2_thread_detail.subagents[]` and `thread_sessions`
+  include `machine_name`. These fields keep the computer's name after restart and are omitted for local work.
+  The session row uses the same name for `runs_on`, or `this computer` locally.
 - An explicit `profile` is temporarily refused as unsupported before dispatch or child creation. Omitting it retains existing delegation behavior; profiles are not applied yet, so the tool's schema does not list it (it still parses, so a call that sends one is refused by name).
 - `Harness::delegate(&self, caller, &DelegateArgs)` (was `agent, prompt, account_id`); `LocalHarness`'s `Spawner` takes a
   `Spawn { agent, account_id, args }` whose `args` go to the CLI; `HarnessLog::Delegated` carries `model` and `effort`.

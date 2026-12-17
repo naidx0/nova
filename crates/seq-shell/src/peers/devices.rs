@@ -5747,7 +5747,15 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!((rows[0].id, rows[0].runs_on.as_str()), (tid, "Home PC"));
         let detail = api.v2_thread_detail(chat.to_string()).unwrap();
-        assert_eq!(json!(detail.subagents[0])["machine"], "Home PC");
+        let snapshot = api.v2_workbench_snapshot().unwrap();
+        assert_eq!(snapshot.machine_by_thread[&tid.to_string()], "Home PC");
+        assert_eq!(json!(detail.subagents[0])["machine_name"], "Home PC");
+        assert_eq!(json!(rows[0])["machine_name"], "Home PC");
+        let running = crate::rt::block_on(h.await_task(&lead, &task, 0)).unwrap();
+        assert_eq!(running.status, seq_mcp::TaskStatus::Running);
+        assert_eq!(running.machine.as_deref(), Some("Home PC"));
+        let threads = crate::rt::block_on(h.threads(&lead)).unwrap();
+        assert!(threads.iter().any(|t| t.thread_id == tid));
         let mut reached = None;
         for _ in 0..500 {
             if let Some(r) = pump_pair(&api, &mut home, &mut now).into_iter().next() {

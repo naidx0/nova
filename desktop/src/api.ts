@@ -20,6 +20,21 @@ export type Thread = {
   /** The agent the thread runs on now, for its row's mark. */
   agent?: string;
 };
+export type Subagent = {
+  id: string;
+  title: string;
+  model: string;
+  effort: string;
+  worktree: string;
+  running: boolean;
+  done: boolean;
+  stopped: boolean;
+  failed: boolean;
+  started_at_ms?: number | null;
+  elapsed_secs: number;
+  /** Omitted when the sub-thread runs here. */
+  machine_name?: string;
+};
 export type Model = {
   id: string;
   name: string;
@@ -116,7 +131,7 @@ export type Pilot = {
   routine?: Data;
 };
 export type Home = {
-  workbench: { threads: Thread[]; sessions?: Record<string, "host" | "member"> };
+  workbench: { threads: Thread[]; machine_by_thread?: Record<string, string>; sessions?: Record<string, "host" | "member"> };
   projects: { name: string; path: string }[];
   pending: Data[];
   spaces: Data[];
@@ -763,7 +778,7 @@ export interface DesktopRpc {
     { thread: string },
     {
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
-      detail: Data;
+      detail: Data & { subagents: Subagent[] };
       messages: Data[];
       members: ChatMember[];
       artifacts: Artifact[];

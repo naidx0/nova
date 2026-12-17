@@ -2248,6 +2248,16 @@ article .fileRef:hover > code {
   min-width: 0;
   flex: 1;
 }
+@container (max-width: 600px) {
+  .waitingOn:has(.machineBadge) {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-bottom: 6px;
+  }
+  .waitingOn:has(.machineBadge) .verb { margin-right: auto; }
+  .waitingOn:has(.machineBadge) :is(.model, .what, .machineBadge) { order: 1; }
+  .waitingOn:has(.machineBadge) .what { flex-basis: 42%; }
+}
 .waitingOn button {
   flex: none;
   min-height: 28px;

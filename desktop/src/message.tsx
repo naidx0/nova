@@ -776,7 +776,7 @@ export type Background = {
 };
 const sideWork = (a: Data): Background => ({
   id: a.id, kind: "thread", title: a.title || a.model || "Side thread", detail: a.title || "", model: a.model || undefined,
-  machine: a.machine, since: a.started_at_ms ?? undefined,
+  machine: a.machine_name, since: a.started_at_ms ?? undefined,
 });
 const callId = (row: Data): string | undefined => {
   try {

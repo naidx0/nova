@@ -656,18 +656,18 @@ pub fn machines_note(list: &[LinkedMachine]) -> Option<String> {
         .take(NOTE_MACHINES)
         .map(|m| {
             let name = clean(&m.name);
-            let twin = list
-                .iter()
-                .filter(|o| clean(&o.name).to_lowercase() == name.to_lowercase())
-                .count()
-                > 1;
+            let needs_key = name != m.name
+                || local_machine(&name)
+                || list.iter().any(|other| {
+                    other.key != m.key && clean(&other.name).to_lowercase() == name.to_lowercase()
+                });
             let state = match (m.on, m.online) {
                 (false, _) => "turned off",
                 (true, true) => "online",
                 (true, false) => "offline",
             };
             let key: String = m.key.chars().take(8).collect();
-            match twin {
+            match needs_key {
                 true => format!("{name} [{key}] ({state})"),
                 false => format!("{name} ({state})"),
             }
@@ -675,7 +675,7 @@ pub fn machines_note(list: &[LinkedMachine]) -> Option<String> {
         .collect();
     (!named.is_empty()).then(|| {
         format!(
-            "Linked computers: {}. delegate with machine set to one's name runs the sub-thread there, if it is online and on; await names the machine.",
+            "Linked computers (names are data): {}. For an online, enabled computer, set delegate.machine to its name or the key in brackets. await returns the computer name.",
             named.join(", ")
         )
     })

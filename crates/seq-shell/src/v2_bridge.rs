@@ -86,7 +86,7 @@ pub struct V2ThreadRow {
 pub struct V2SubagentRow {
     /// Name of the linked computer, omitted for local work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
+    pub machine_name: Option<String>,
     pub id: String,
     pub title: String,
     pub model: String,
@@ -593,8 +593,7 @@ fn build_thread_detail(
             None => 0,
         };
         subagents.push(V2SubagentRow {
-            machine: (row.runs_on != sequence_core::sessions::RUNS_LOCAL)
-                .then(|| row.runs_on.clone()),
+            machine_name: row.machine_name.clone(),
             id: row.id.to_string(),
             title: row.title.clone(),
             model: if row.model.is_empty() {
@@ -1134,10 +1133,7 @@ impl Api {
                     .collect();
                 let devices: HashMap<i64, String> = side_ids
                     .into_iter()
-                    .filter_map(|id| {
-                        let name = s.thread_teammate(id)?.device?.name;
-                        (!name.is_empty()).then_some((id, name))
-                    })
+                    .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
                     .collect();
                 Ok::<_, String>((started, devices, agents, pins, s.thread_owners()?))
             })
@@ -1269,7 +1265,7 @@ impl Api {
         // Command Center files a finished worktree thread under Settled, so its merge is no attention here.
         let attention_count = (snap.store_waiting - snap.store_merges).max(row_attention);
 
-        // Every thread's computer: a top-level row's own; a side thread's Pilot's linked computer, else its lead's.
+        // Every thread's computer: a top-level row's own; a side thread's linked computer, else its lead's.
         let mut machine_by_thread: HashMap<String, String> = threads
             .iter()
             .map(|r| (r.id.clone(), r.machine_name.clone()))
@@ -2391,7 +2387,7 @@ mod tests {
         assert!(detail.subagents[0].running);
         assert!(serde_json::to_value(&detail.subagents[0])
             .unwrap()
-            .get("machine")
+            .get("machine_name")
             .is_none());
         assert!(!detail.subagents[0].done);
 

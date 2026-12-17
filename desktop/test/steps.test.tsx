@@ -261,7 +261,7 @@ test("the log keeps one rhythm: prose and thoughts carry no stray margins of the
 test("the waiting line names the computer only for a remote subagent", () => {
   const agent = { id: "7", title: "Check the build", model: "Sonnet", running: true };
   const line = (machine?: string) => renderToStaticMarkup(
-    <WaitingOn agents={[{ ...agent, machine }]} details={() => {}} />,
+    <WaitingOn agents={[{ ...agent, machine_name: machine }]} details={() => {}} />,
   );
   assert.match(line("Studio"), /class="machineBadge".*?>Studio</);
   assert.doesNotMatch(line(), /machineBadge/);

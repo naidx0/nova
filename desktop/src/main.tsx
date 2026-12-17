@@ -93,6 +93,7 @@ import {
   type Model,
   type Provider,
   type Thread,
+  type Subagent,
   type DesktopRpc,
 } from "./api";
 import { Bot, ChannelTile, PilotModel, pilotPlaceholder, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
@@ -807,7 +808,7 @@ function App() {
     scope,
     rev,
   );
-  const children: Data[] = detail.data?.detail.subagents || [];
+  const children: Subagent[] = detail.data?.detail.subagents || [];
   const child =
     panel?.tool === "Side thread"
       ? children.find((a) => a.id === panel.name)
@@ -963,6 +964,7 @@ function App() {
         : page;
   const machineName =
     (current as Data)?.machine_name ||
+    (thread && home.workbench.machine_by_thread?.[thread]) ||
     machines.find((m) => m.key === machine || (machine === "local" && m.this))
       ?.name ||
     "This computer";
@@ -1668,7 +1670,7 @@ function App() {
                   <div className="line">
                     <div className="min-w-0">
                       <b className="block truncate">{child.title}</b>
-                      <MachineBadge name={child.machine} />
+                      <MachineBadge name={child.machine_name} />
                       <small className="block truncate">{[child.model, child.effort, child.worktree].filter(Boolean).join(" / ")}</small>
                     </div>
                     <button className="shrink-0" onClick={() => go("Thread", child.id)}>

@@ -37,6 +37,8 @@ pub struct SessionRow {
     pub latest: String,
     /// [`RUNS_LOCAL`], or the linked computer's name for a remote session.
     pub runs_on: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_name: Option<String>,
 }
 
 /// What `prompt` did with a session prompt.
@@ -69,6 +71,7 @@ pub fn row(s: &Store, data: Option<&Path>, id: i64) -> Option<SessionRow> {
 
 fn row_of(s: &Store, data: Option<&Path>, t: &Thread) -> SessionRow {
     let (files, plus, minus) = diffstat(s, data, t.id);
+    let machine_name = runs_on(s, t.id);
     SessionRow {
         id: t.id,
         title: t.title.clone(),
@@ -81,7 +84,10 @@ fn row_of(s: &Store, data: Option<&Path>, t: &Thread) -> SessionRow {
         pr: s.session_pr(t.id).ok().flatten(),
         pr_state: s.session_pr_state(t.id).ok().flatten(),
         latest: latest_of(s, t.id),
-        runs_on: runs_on_of(s, t.id),
+        runs_on: machine_name
+            .clone()
+            .unwrap_or_else(|| RUNS_LOCAL.to_string()),
+        machine_name,
     }
 }
 
@@ -192,11 +198,6 @@ fn latest_of(s: &Store, thread: i64) -> String {
 fn fold(line: &str) -> String {
     let one: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
     one.chars().take(LATEST_MAX).collect()
-}
-
-/// Where the session runs: [`runs_on`], else here.
-fn runs_on_of(s: &Store, thread: i64) -> String {
-    runs_on(s, thread).unwrap_or_else(|| RUNS_LOCAL.to_string())
 }
 
 fn runs_on_key(thread: i64) -> String {
