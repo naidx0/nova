@@ -329,7 +329,7 @@ function planText(p: Plan, label: string) {
   if (p.keep === "store") return p.var ? "from " + p.var + " in this app's environment" : "copied";
   if (p.keep === "env") return "read from the environment when the server runs";
   if (p.var) return p.var + " is not set in this app's environment";
-  return "not copied from " + label + ": it looks like a secret";
+  return "not copied from " + label + ". Enter the " + (p.place === "env" ? "environment variable" : "header") + " value.";
 }
 
 /** The Import sheet: what other apps' config files list, each server with how its values would be kept. */

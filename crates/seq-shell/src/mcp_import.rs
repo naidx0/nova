@@ -613,6 +613,40 @@ fn digest(source: Source, e: &Entry) -> String {
         .collect()
 }
 
+/// Bind the original destination and the replacement plan before dropping inline credentials.
+/// Only the preview gets placeholders. Validation and launch use the stripped command or URL.
+fn prepare(source: Source, e: &mut Entry) -> (Vec<String>, String) {
+    let inline = cx::credentials(&e.found.args, &e.found.url);
+    for field in inline.fields {
+        let mut key = field.key.clone();
+        // Do not overwrite an existing variable or collapse repeated flags into a single field.
+        let mut n = 1;
+        while e
+            .found
+            .secrets
+            .iter()
+            .any(|p| p.key.eq_ignore_ascii_case(&key))
+        {
+            n += 1;
+            key = format!("{}_{n}", field.key);
+        }
+        e.found.secrets.push(SecretPlan {
+            key,
+            place: field.place,
+            keep: "enter",
+            var: None,
+        });
+    }
+    e.found.digest = digest(source, e);
+    e.found.args = inline.args;
+    e.found.url = inline.url;
+    if looks_secret("", &e.found.command) {
+        e.found.command = cx::HIDDEN.into();
+        e.found.skip = Some("The command contains a credential. Add the server by hand.".into());
+    }
+    (inline.preview_args, inline.preview_url)
+}
+
 fn draft(f: &Found) -> Draft {
     Draft {
         name: f.name.clone(),
@@ -651,14 +685,11 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
             out.found = true;
             match parse(source, &text, env) {
                 Ok(mut entries) => {
-                    for e in &mut entries {
-                        e.found.digest = digest(source, e);
-                    }
+                    let previews: Vec<_> = entries.iter_mut().map(|e| prepare(source, e)).collect();
                     mark(&mut entries, existing);
-                    // A credential on a command line or in an address never leaves the scan (`mark` says why).
-                    for e in &mut entries {
-                        let f = &mut e.found;
-                        (_, f.args, f.url) = cx::credentials(&f.args, &f.url);
+                    for (e, (args, url)) in entries.iter_mut().zip(previews) {
+                        e.found.args = args;
+                        e.found.url = url;
                     }
                     out.servers = entries.into_iter().map(|e| e.found).collect();
                 }
@@ -687,6 +718,9 @@ pub fn import(
 ) -> Result<Imported, String> {
     let text = read(path)?.ok_or_else(|| format!("{} is not there any more.", path.display()))?;
     let mut entries = parse(source, &text, env)?;
+    for e in &mut entries {
+        prepare(source, e);
+    }
     let mut out = Imported {
         added: vec![],
         skipped: vec![],
@@ -696,7 +730,7 @@ pub fn import(
         let seen = digests.get(name).filter(|d| !d.is_empty());
         let Some(i) = entries
             .iter()
-            .position(|e| &e.found.name == name && seen.is_some_and(|d| *d == digest(source, e)))
+            .position(|e| &e.found.name == name && seen == Some(&e.found.digest))
         else {
             let reason = if entries.iter().any(|e| &e.found.name == name) {
                 "It changed since you looked. Look again before you import it."

@@ -260,7 +260,10 @@ fn check_url(url: &str) -> Result<(), String> {
 const SECRET_HEADERS: [&str; 3] = ["AUTHORIZATION", "PROXY-AUTHORIZATION", "COOKIE"];
 
 /// Words in a variable or header name that say it holds a credential.
-const SECRET_WORDS: [&str; 14] = [
+const SECRET_WORDS: [&str; 17] = [
+    "ACCESS",
+    "PRIVATE",
+    "PWD",
     "TOKEN",
     "SECRET",
     "PASSWORD",
@@ -297,162 +300,212 @@ const SECRET_PREFIXES: [&str; 16] = [
     "lin_api_",
 ];
 
-/// Whether `key`, a variable, header, flag or query key, names a credential: a credential header, or a word of it
-/// ([`SECRET_WORDS`], split at `_`, `-` and a lower-to-upper case change) that says so.
+/// Match entire words before trying camel case: mixed case must not split a word like ToKeN.
 pub fn named_secret(key: &str) -> bool {
-    let upper = key.to_ascii_uppercase();
-    if SECRET_HEADERS.contains(&upper.as_str()) {
+    if SECRET_HEADERS.iter().any(|h| h.eq_ignore_ascii_case(key)) {
         return true;
     }
-    let (mut words, mut word, mut prev_lower) = (vec![], String::new(), false);
-    for c in key.chars() {
-        let starts = !c.is_ascii_alphanumeric() || (c.is_ascii_uppercase() && prev_lower);
-        if starts {
-            words.push(std::mem::take(&mut word));
+    let matches = |w: &str| SECRET_WORDS.iter().any(|word| word.eq_ignore_ascii_case(w));
+    key.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| {
+        if matches(part) {
+            return true;
         }
-        prev_lower = c.is_ascii_lowercase();
-        if c.is_ascii_alphanumeric() {
-            word.push(c.to_ascii_uppercase());
+        let mut start = 0;
+        for (i, pair) in part.as_bytes().windows(2).enumerate() {
+            if pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase() {
+                if matches(&part[start..=i]) {
+                    return true;
+                }
+                start = i + 1;
+            }
         }
-    }
-    words.push(word);
-    words.iter().any(|w| SECRET_WORDS.contains(&w.as_str()))
+        matches(&part[start..])
+    })
 }
 
-/// Whether a value written in another app's config file under `key` looks like a credential: by its name
-/// ([`named_secret`]), a known token's start, a URL with a password in it, or a long run of letters and digits with no
-/// space or path in it. A doubt counts as a secret: the person then enters it.
-pub fn looks_secret(key: &str, value: &str) -> bool {
+/// Shannon bits per character. Hex tops out at four bits, so use a lower cutoff there.
+fn opaque(value: &str) -> bool {
+    value
+        .split(|c: char| !c.is_ascii_alphanumeric() && !"+/-_".contains(c))
+        .any(|run| {
+            if run.len() < 20 {
+                return false;
+            }
+            let mut counts = [0usize; 128];
+            for b in run.bytes() {
+                counts[b as usize] += 1;
+            }
+            let entropy: f64 = counts
+                .into_iter()
+                .filter(|n| *n > 0)
+                .map(|n| {
+                    let p = n as f64 / run.len() as f64;
+                    -p * p.log2()
+                })
+                .sum();
+            entropy
+                > if run.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    3.4
+                } else {
+                    4.1
+                }
+        })
+}
+
+fn sensitive(key: &str, value: &str) -> bool {
+    let v = value.trim();
     if named_secret(key) {
         return true;
     }
-    let v = value.trim();
-    if SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) {
-        return true;
+    if !SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) && !opaque(v) {
+        return false;
     }
-    if url_password(v).is_some() {
-        return true;
-    }
-    v.len() >= 24
-        && !v.contains(['/', '\\', ' ', '.', ':'])
-        && v.chars().any(|c| c.is_ascii_digit())
-        && v.chars().any(|c| c.is_ascii_alphabetic())
+    // A slash is part of the base64 alphabet. Only an actual local path earns an exemption.
+    v.starts_with("//")
+        || v.starts_with("\\\\")
+        || !std::fs::metadata(v).is_ok_and(|m| m.is_file() || m.is_dir())
 }
 
-/// What is shown in place of a credential found on a command line or in an address.
+/// A literal variable, header or argument can itself be a connection string.
+pub fn looks_secret(key: &str, value: &str) -> bool {
+    sensitive(key, value) || address(value).is_some()
+}
+
 pub const HIDDEN: &str = "[hidden]";
 
-/// Values a flag named like a credential takes that are not one: a mode or a switch.
-const NOT_SECRET: [&str; 18] = [
-    "none", "true", "false", "yes", "no", "on", "off", "auto", "oauth", "oauth2", "bearer",
-    "basic", "env", "header", "query", "stdio", "http", "https",
-];
-
-/// Whether `v`, a flag's or a query key's value, could be the credential its name says: not empty, not a variable
-/// reference, a path, a number or a mode word.
-fn could_be_secret(v: &str) -> bool {
-    let v = v.trim();
-    !v.is_empty()
-        && !v.starts_with('$')
-        && !(v.contains(['/', '\\']) && !v.contains("://"))
-        && !v.chars().all(|c| c.is_ascii_digit())
-        && !NOT_SECRET.contains(&v.to_ascii_lowercase().as_str())
+/// Keep both representations together. A placeholder only ever goes to the preview, never to a server.
+#[derive(Default)]
+pub struct Inline {
+    pub args: Vec<String>,
+    pub url: String,
+    pub preview_args: Vec<String>,
+    pub preview_url: String,
+    pub fields: Vec<SecretKey>,
 }
 
-/// The URL `u` with its userinfo password hidden, when it has one.
-fn url_password(u: &str) -> Option<String> {
+fn address(u: &str) -> Option<Inline> {
     let (scheme, rest) = u.split_once("://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (user, host) = rest[..end].rsplit_once('@')?;
-    let (name, pw) = user.split_once(':')?;
-    (!pw.is_empty()).then(|| format!("{scheme}://{name}:{HIDDEN}@{host}{}", &rest[end..]))
-}
-
-/// The URL `u` with each credential in it hidden (its userinfo password, the value of each query key named like a
-/// credential), and what that was; `None` when it holds none.
-fn url_credential(u: &str) -> Option<(String, String)> {
-    let mut what = None;
-    let mut out = match url_password(u) {
-        Some(hidden) => {
-            what = Some("a password in an address".to_string());
-            hidden
-        }
-        None if u.contains("://") => u.to_string(),
-        None => return None,
+    let mut out = Inline::default();
+    let mut header = |key: &str| {
+        out.fields.push(SecretKey {
+            key: key.into(),
+            place: Place::Header,
+        })
     };
-    if let Some(q) = out.find('?') {
-        let end = out[q..].find('#').map_or(out.len(), |i| q + i);
-        let query: Vec<String> = out[q + 1..end]
-            .split('&')
-            .map(|kv| match kv.split_once('=') {
-                Some((k, v)) if named_secret(k) && could_be_secret(v) => {
-                    what.get_or_insert_with(|| k.to_string());
-                    format!("{k}={HIDDEN}")
-                }
-                _ => kv.to_string(),
-            })
-            .collect();
-        out = format!("{}?{}{}", &out[..q], query.join("&"), &out[end..]);
+    let authority = &rest[..end];
+    let host = if let Some((_, host)) = authority.rsplit_once('@') {
+        header(OAUTH_KEY);
+        host
+    } else {
+        authority
+    };
+    out.url = format!("{scheme}://{host}");
+    out.preview_url = if host == authority {
+        out.url.clone()
+    } else {
+        format!("{scheme}://{HIDDEN}@{host}")
+    };
+    let (tail, fragment) = rest[end..]
+        .split_once('#')
+        .map_or((&rest[end..], ""), |(t, f)| (t, f));
+    let (path, query) = tail.split_once('?').unwrap_or((tail, ""));
+    if opaque(path) || path.split('/').any(opaque) {
+        header(OAUTH_KEY);
+        out.preview_url.push_str("/[hidden]");
+    } else {
+        out.url.push_str(path);
+        out.preview_url.push_str(path);
     }
-    what.map(|w| (w, out))
+    let mut kept = vec![];
+    let mut preview = vec![];
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or(("", pair));
+        if sensitive(k, v) || opaque(k) {
+            header(if valid_key(k) && named_secret(k) && !opaque(k) {
+                k
+            } else {
+                OAUTH_KEY
+            });
+            preview.push(if k.is_empty() || opaque(k) {
+                HIDDEN.into()
+            } else {
+                format!("{k}={HIDDEN}")
+            });
+        } else {
+            kept.push(pair);
+            preview.push(pair.to_string());
+        }
+    }
+    if !kept.is_empty() {
+        out.url.push_str(&format!("?{}", kept.join("&")));
+    }
+    if !preview.is_empty() {
+        out.preview_url.push_str(&format!("?{}", preview.join("&")));
+    }
+    if !fragment.is_empty() {
+        if sensitive("", fragment) {
+            header(OAUTH_KEY);
+            out.preview_url.push_str("#[hidden]");
+        } else {
+            out.url.push_str(&format!("#{fragment}"));
+            out.preview_url.push_str(&format!("#{fragment}"));
+        }
+    }
+    (!out.fields.is_empty()).then_some(out)
 }
 
-/// A credential written on a command line (`args`) or in an address (`url`): why it is refused, then the arguments and
-/// the address with each one hidden ([`HIDDEN`]). A flag named like a credential ([`named_secret`]) with a value, as
-/// `--token=v` or `--token v`; an address with a password or a credential in its query; a known token's start. A
-/// command line keeps nothing it starts with secret, so the person passes it in a variable instead (AGENTS.md "No
-/// secrets").
-pub fn credentials(args: &[String], url: &str) -> (Option<String>, Vec<String>, String) {
-    let mut out = args.to_vec();
-    let mut found = None::<String>;
-    let mut i = 0;
-    while i < out.len() {
-        let a = out[i].clone();
-        let flag = a.strip_prefix('-').map(|f| f.trim_start_matches('-'));
-        let (name, value) = match flag.map(|f| f.split_once('=')) {
-            Some(Some((n, v))) => (Some(n), Some(v)),
-            Some(None) => (flag, None),
-            None => (None, Some(a.as_str())),
-        };
-        let lead = &a[..a.len() - value.map_or(0, str::len)];
-        if let (Some(n), Some(v)) = (name, value) {
-            if named_secret(n) && could_be_secret(v) {
-                found.get_or_insert_with(|| format!("--{n}"));
-                out[i] = format!("{lead}{HIDDEN}");
-                i += 1;
-                continue;
-            }
-        }
-        if let Some(v) = value {
-            if let Some((what, hidden)) = url_credential(v) {
-                found.get_or_insert(what);
-                out[i] = format!("{lead}{hidden}");
-            } else if SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) {
-                found.get_or_insert_with(|| "a token".into());
-                out[i] = format!("{lead}{HIDDEN}");
-            }
-        } else if let (Some(n), Some(next)) = (name, out.get(i + 1)) {
-            if named_secret(n) && !next.starts_with('-') && could_be_secret(next) {
-                found.get_or_insert_with(|| format!("after --{n}"));
-                out[i + 1] = HIDDEN.into();
-                i += 1;
-            }
-        }
-        i += 1;
-    }
-    let why = found.map(|w| {
-        format!("Its command line holds a credential ({w}). Pass it in an environment variable instead.")
+/// Inline values cannot be passed safely on argv or in a URL. Import offers a replacement environment
+/// variable or header, while Add and Test refuse the original draft.
+pub fn credentials(args: &[String], url: &str) -> Inline {
+    let mut out = address(url).unwrap_or_else(|| Inline {
+        url: url.into(),
+        preview_url: url.into(),
+        ..Default::default()
     });
-    match url_credential(url) {
-        Some((what, hidden)) => (
-            why.or(Some(format!(
-                "Its address holds a credential ({what}). Send it in a header instead."
-            ))),
-            out,
-            hidden,
-        ),
-        None => (why, out, url.to_string()),
+    let mut iter = args.iter().peekable();
+    while let Some(arg) = iter.next() {
+        let (lead, value) = arg
+            .split_once('=')
+            .filter(|(k, v)| !v.is_empty() && valid_key(k.trim_start_matches('-')) && !opaque(k))
+            .unwrap_or((arg, ""));
+        let key = lead.trim_start_matches('-');
+        // A short option does not spell out its meaning. -y is the npx yes switch.
+        let short = lead.len() == 2 && lead.starts_with('-') && lead != "-y";
+        let named = named_secret(key) || short;
+        let split = value.is_empty()
+            && lead.starts_with('-')
+            && valid_key(key)
+            && named
+            && iter.peek().is_some();
+        let inline = !value.is_empty() && (named || looks_secret(key, value));
+        let hidden = if split {
+            iter.next();
+            out.preview_args.push(arg.clone());
+            HIDDEN.into()
+        } else if inline {
+            format!("{lead}={HIDDEN}")
+        } else if value.is_empty() && looks_secret("", arg) {
+            HIDDEN.into()
+        } else {
+            out.args.push(arg.clone());
+            out.preview_args.push(arg.clone());
+            continue;
+        };
+        out.preview_args.push(hidden);
+        let name = if short && key.eq_ignore_ascii_case("t") {
+            "TOKEN".into()
+        } else if (split || inline) && named && valid_key(key) {
+            key.replace('-', "_").to_ascii_uppercase()
+        } else {
+            format!("MCP_ARG_{}", out.preview_args.len())
+        };
+        out.fields.push(SecretKey {
+            key: name,
+            place: Place::Env,
+        });
     }
+    out
 }
 
 /// Check a draft and its secrets, and make the new connector (enabled for nobody).
@@ -477,8 +530,15 @@ pub fn validate(
         Kind::Http => check_url(&d.url)?,
         _ => {}
     }
-    if let (Some(why), _, _) = credentials(&d.args, &d.url) {
-        return Err(why);
+    let inline = credentials(&d.args, &d.url);
+    if looks_secret("", &d.command) || inline.fields.iter().any(|f| f.place == Place::Env) {
+        return Err(
+            "Its command line holds a credential. Pass it in an environment variable instead."
+                .into(),
+        );
+    }
+    if !inline.fields.is_empty() {
+        return Err("Its address holds a credential. Send it in a header instead.".into());
     }
     if secrets.len() > MAX_SECRETS {
         return Err(format!("At most {MAX_SECRETS} secrets per connector."));
@@ -3424,9 +3484,10 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            let (why, preview, _) =
-                credentials(&args.into_iter().map(String::from).collect::<Vec<_>>(), "");
-            if why.is_some() != expected || preview.join(" ").contains(HIDDEN) != expected {
+            let checked = credentials(&args.into_iter().map(String::from).collect::<Vec<_>>(), "");
+            if checked.fields.is_empty() == expected
+                || checked.preview_args.join(" ").contains(HIDDEN) != expected
+            {
                 failed.push(cases.len() + i);
             }
         }

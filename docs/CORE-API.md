@@ -3152,7 +3152,7 @@ it), else left in the environment (`keep: "env"`), which only a command's variab
 not set here is entered by the person (`keep: "enter"`, `var` names it). A `${VAR:-default}` whose variable is not set here falls back to a
 default written in the file, so that default is judged as a value written in the file. A value written in the file that looks like a secret
 (`connectors::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
-`Cookie` header, a known token's start, a URL with a password, a long run of letters and digits), and a VS Code
+`Cookie` header, a known token's start, URL userinfo, a credential in a query, or a high-entropy value), and a VS Code
 `${input:...}`, is never copied out of another app's file (AGENTS.md "Vendor terms"): it reads `keep: "enter"`, the person types it
 on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still missing
 one is skipped (`Enter <key> to import it.`). A value that is no secret (`SLACK_TEAM_ID`) is read again at import and kept
@@ -3165,20 +3165,24 @@ plan and values). `connectors_import` reads the file again and imports a server 
 `digests`; any other (the entry changed, or no digest came) is skipped with `It changed since you looked. Look again
 before you import it.`, and nothing of it is kept or started.
 
-**A credential on a command line or in an address** (`connectors::credentials`) is refused by `validate`, so by
-`connector_add`, `connector_try` and an import alike: a flag named like a credential (`connectors::named_secret`) with a
-value (`--token v`, `--api-key=v`; a variable reference, a path, a number or a mode word such as `oauth` is no value), an
-address with a password (`postgresql://app:pw@host`) or a credential key in its query (`?api_key=v`), or a known token's
-start. The reason reads `Its command line holds a credential (...). Pass it in an environment variable instead.` or `Its
-address holds a credential (...). Send it in a header instead.`; a scan shows such a server's arguments and address with
-each credential replaced by `[hidden]`, and skips it with that reason.
+**A credential on a command line or in an address** is refused by Add and Test. Import shows `[hidden]` and
+requires a replacement in the credential store. The server must accept the replacement as an environment variable
+or header. The original argument (including its flag), URL userinfo or sensitive query pair is omitted at launch.
+A named flag becomes an uppercase variable with underscores, `-t` becomes `TOKEN`, and an unnamed argument becomes
+`MCP_ARG_<position>`. A credential query name becomes a header. Other URL credentials use `Authorization`.
+Repeated field names gain a numeric suffix. A credential in the executable itself blocks import.
+
+The same classifier checks literal variables, headers, short options, assignments, flag values and URL queries.
+Credential words are case insensitive. Any URL userinfo counts. Base64, base64url and hex runs of at least 20
+characters count above 4.1 Shannon bits per character (3.4 for hex). Only an existing file or directory can
+exempt a path, and a credential name takes priority. A rescan clears submitted values and leaves selections off.
 
 **Test connection** (`connector_try`, the add sheet): the draft's checks run first (`validate`, the same refusals as
 `connector_add`, as an error); then a command is started with the typed values in its own environment, or an address is
 asked with the typed headers, for its tools, as a count asks a saved connector (15 s). Nothing is saved and no value
 reaches the credential store; the `tools` and an `error` have every typed value scrubbed (a server can echo what it was
 given; a saved HTTP server's count scrubs its kept headers the same way before it records anything), and `sign_in` is true when the server answered
-401 (it signs in once added). **A row's state** in `connectors_list` (`states`, by id) is the same answer `agent_tools`
+401 (plain HTTP offers a header, HTTPS offers sign-in once added). **A row's state** in `connectors_list` (`states`, by id) is the same answer `agent_tools`
 reads (`ok`, `needs_sign_in`, `broken` with `error`, `not_asked`), read with the credential store outside the store lock.
 
 Event `connectors://changed` after every change. Checks (core `validate`, mirrored in `connectorsapi.ts` `checkDraft`): a name of
