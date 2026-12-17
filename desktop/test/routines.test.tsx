@@ -140,6 +140,13 @@ test("a routine row says who, when, next, how it went and what waits on you, wit
       toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
   );
   assert.match(off, /class="routineNext"[^>]*>Off</);
+  // A routine with no access runs read only, so its row says so; one that may make changes does not.
+  const meta = (access?: string) => renderToStaticMarkup(
+    <r.RoutineItem row={{ ...row, needs_you: null, routine: { ...row.routine, access } } as any} now={Date.now()} open={false}
+      toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
+  );
+  assert.match(meta(undefined), />Only looks</);
+  assert.doesNotMatch(meta("work"), />Only looks</);
   assert.match(off, /<button[^>]*disabled=""[^>]*title="Turn it on to run it"/);
   assert.doesNotMatch(off, /Run history/);
 });
