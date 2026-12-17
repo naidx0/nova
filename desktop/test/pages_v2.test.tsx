@@ -457,7 +457,7 @@ test("a long model list opens on a search field; a short one does not", () => {
   const model = (i: number) => ({ id: "m" + i, name: "Model " + i, efforts: [], recommended: "" });
   const long = { id: "opencode", name: "OpenCode", models: Array.from({ length: roster.SEARCH_FROM }, (_, i) => model(i)) };
   const menu = (provider: object) =>
-    renderToStaticMarkup(<ModelEffortMenu provider={provider as any} change={() => {}} close={() => {}} className="pilotModels" />);
+    renderToStaticMarkup(<ModelEffortMenu provider={provider as any} change={() => {}} close={() => {}} className="modelEffortMenu" />);
   assert.match(menu(long), /<input type="search" class="menuSearch"[^>]*aria-label="Search models"/);
   assert.doesNotMatch(menu({ ...long, models: long.models.slice(1) }), /Search models/);
 });
@@ -616,9 +616,9 @@ test("Pilot models come from this computer, excluding unavailable and empty prov
   const all = [...providers, { ...providers[0], id: "codex", name: "Codex" }, { ...providers[0], id: "empty", models: [] }];
   const machines = [{ this: false, providers: [{ id: "claude" }] },
     { this: true, providers: [{ id: "codex" }, { id: "empty" }] }];
-  assert.deepEqual(pages.pilotProviders(all, machines).map(p => p.id), ["codex"]);
-  assert.deepEqual(pages.pilotProviders(all, []), []);
-  assert.deepEqual(pages.pilotProviders(all, machines, ["codex"]), []);
+  assert.deepEqual(roster.pilotProviders(all, machines).map(p => p.id), ["codex"]);
+  assert.deepEqual(roster.pilotProviders(all, []), []);
+  assert.deepEqual(roster.pilotProviders(all, machines, ["codex"]), []);
 });
 
 test("the model menu names each model as the composer does, so two Opus entries stay apart", () => {
@@ -631,7 +631,7 @@ test("the model menu names each model as the composer does, so two Opus entries 
     ],
   };
   const html = renderToStaticMarkup(
-    <ModelEffortMenu provider={provider as any} model={provider.models[1] as any} change={() => {}} close={() => {}} className="pilotModels" />,
+    <ModelEffortMenu provider={provider as any} model={provider.models[1] as any} change={() => {}} close={() => {}} className="modelEffortMenu" />,
   );
   assert.match(html, />Opus 5\.5 \(default\)</);
   assert.match(html, />Opus 5\.5</);
@@ -921,11 +921,11 @@ test("Pilot marks use saved presets across sizes and keep permission out of appe
   roster.syncMarks([]);
 });
 
-test("Pilot picker folds older Claude models and uses the composer slider with reported levels", () => {
+test("Provider default picker folds older Claude models and uses the composer slider with reported levels", () => {
   const model = providers[0].models[0];
   const provider = { ...providers[0], models: [model, { ...model, id: "claude-opus-4-6", name: "Opus 4.6" }] };
   const picker = () => renderToStaticMarkup(<ModelEffortMenu provider={provider} model={model}
-    change={() => {}} close={() => {}} className="pilotModels" />);
+    change={() => {}} close={() => {}} className="modelEffortMenu" />);
   const html = picker();
   assert.match(html, /Older Claude models/);
   assert.doesNotMatch(html, /Opus 4.6|Fast/);

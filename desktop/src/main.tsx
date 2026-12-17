@@ -98,7 +98,7 @@ import {
   type Subagent,
   type DesktopRpc,
 } from "./api";
-import { Bot, ChannelTile, PilotModel, pilotPlaceholder, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
+import { Bot, ChannelTile, PilotModel, pilotPlaceholder, pilotProviders, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
 // The pages and Settings are not drawn at launch: they load after the first paint, before anyone opens one.
 const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
@@ -2619,11 +2619,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         <SquarePen /> Task
                       </button>
                     )}
-                    {pilot && pilotProvider && (
+                    {pilot && (
                       <PilotModel
                         key={pilot.id}
                         pilot={pilot}
                         provider={pilotProvider}
+                        providers={pilotProviders(providers, machines, prefs.hidden)}
                         refresh={() => refreshThread(thread)}
                         open={popup === "Pilot model"}
                         show={(on) => menu(on ? "Pilot model" : "")}

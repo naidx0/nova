@@ -645,7 +645,7 @@ header .chTile {
   max-height: min(440px, 70vh);
 }
 /* A long model list scrolls under the effort row, which stays in reach. */
-:root .menu:is(.modelEffortMenu, .pilotModels) .effortControl {
+:root .menu.modelEffortMenu .effortControl {
   position: sticky;
   bottom: -4px;
   margin: 4px -4px -4px;

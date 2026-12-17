@@ -3,6 +3,8 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Transcript } from "../src/thread";
+import { Station } from "../src/pages";
+import { PilotModel } from "../src/roster";
 import { blocks, createBlockParser } from "../src/markdown";
 
 vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: true }); });
@@ -48,6 +50,120 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+async function pilotPicker(surface, initial = {}, { save, refreshed, efforts = ["low", "high"], codex = "default" } = {}) {
+  const providers = ["claude", "codex"].map(id => ({
+    id, name: id, models: [{ id: id === "codex" ? codex : "default", name: id + " model", efforts, recommended: efforts[0] }],
+  }));
+  const pilot = { id: "scout", name: "Scout", role: "Review", agent: "claude", model: "default", effort: "low", ...initial };
+  const saves = [];
+  let stored = pilot;
+  window.nova.call.mockImplementation(async (method, params) => {
+    if (method !== "pilot") return;
+    saves.push(params);
+    await save;
+    stored = params.draft;
+    return params.draft;
+  });
+  function View() {
+    const [current, update] = React.useState(pilot);
+    const [open, show] = React.useState(false);
+    const refresh = async () => {
+      const saved = stored;
+      await refreshed;
+      update(saved);
+    };
+    const provider = providers.find(p => p.id === current.agent);
+    return surface === "DM"
+      ? <PilotModel pilot={current} provider={provider} providers={providers} refresh={refresh} open={open} show={show} />
+      : <Station page="Thread" compact visible pilot={current} refresh={refresh} providers={providers}
+          edit={surface === "editor" ? "Edit Pilot" : ""} form={vi.fn()}
+          machines={[{ this: true, providers }]} home={{ pilots: [current], channels: [], spaces: [], projects: [] }} />;
+  }
+  await act(async () => root.render(<View />));
+  const trigger = surface === "editor" ? ".pilotSheet .modelEffort" : ".modelEffort, .model";
+  await act(async () => host.querySelector(trigger).click());
+  await act(() => vi.dynamicImportSettled());
+  return { picker: document.querySelector(".menu.picker"), pilot, saves };
+}
+
+test.each(["details", "DM"])("Pilot %s keeps the new provider through a delayed save and refresh", async surface => {
+  const first = Promise.withResolvers(), home = Promise.withResolvers();
+  const { picker, saves } = await pilotPicker(surface, {}, { save: first.promise, refreshed: home.promise, codex: "sol" });
+  await act(async () => picker.querySelector(".pickModel").click());
+  await act(async () => picker.querySelectorAll(".modelRow button")[1].click());
+  const adjust = key => act(async () => {
+    picker.querySelector(".effortTrack").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  });
+  await adjust("End");
+  expect(saves).toHaveLength(1);
+  await act(async () => first.resolve());
+  expect(saves.map(({ draft }) => [draft.agent, draft.model, draft.effort])).toEqual([
+    ["codex", "sol", "low"], ["codex", "sol", "high"],
+  ]);
+  await adjust("Home");
+  await act(async () => home.resolve());
+  expect(saves[2].draft).toMatchObject({ agent: "codex", model: "sol", effort: "low" });
+  expect(picker.querySelector(".pickModel").textContent).toBe("codex model");
+});
+
+test("a failed Pilot model save restores the previous selection and reports the error", async () => {
+  const first = Promise.withResolvers();
+  const { picker } = await pilotPicker("details", {}, { save: first.promise });
+  await act(async () => picker.querySelector(".pickModel").click());
+  await act(async () => picker.querySelectorAll(".modelRow button")[1].click());
+  expect(picker.querySelector(".pickModel").textContent).toBe("codex model");
+  await act(async () => first.reject(Error("Provider unavailable")));
+  expect(picker.querySelector(".pickModel").textContent).toBe("claude model");
+  expect(host.querySelector('[role="alert"]').textContent).toBe("Provider unavailable");
+});
+
+test("reselecting a Pilot's current model keeps its custom effort", async () => {
+  const { picker, saves } = await pilotPicker("details", { effort: "high" });
+  await act(async () => picker.querySelector(".pickModel").click());
+  await act(async () => picker.querySelector("[data-current]").click());
+  expect(picker.querySelector('[aria-checked="true"]').getAttribute("aria-label")).toBe("High");
+  expect(saves).toHaveLength(0);
+});
+
+test("Escape after a model without effort closes only the Pilot picker", async () => {
+  const { picker, saves } = await pilotPicker("editor", {}, { efforts: [] });
+  await act(async () => picker.querySelector(".pickModel").click());
+  await act(async () => picker.querySelectorAll(".modelRow button")[1].click());
+  await act(async () => new Promise(resolve => requestAnimationFrame(resolve)));
+  expect(picker.contains(document.activeElement)).toBe(true);
+  await act(async () => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(picker.isConnected).toBe(false);
+  expect(host.querySelector(".pilotSheet .modelEffort").textContent).toContain("codex model");
+  expect(saves).toHaveLength(0);
+});
+
+for (const surface of ["details", "DM", "editor"]) {
+  test.each([["claude", "default"], ["claude", "retired"], ["missing", "default"]])(
+    `Pilot ${surface} can switch provider and adjust effort from %s/%s`, async (agent, model) => {
+      const { picker, pilot, saves } = await pilotPicker(surface, { agent, model });
+      expect(picker).toBeTruthy();
+      if (agent === "claude" && model === "default") {
+        expect(picker.querySelector(".effortTrack")).toBeTruthy();
+        await act(async () => picker.querySelector(".pickModel").click());
+      }
+      expect([...picker.querySelectorAll(".pickProvider h4")].map(h => h.textContent)).toEqual(["claude", "codex"]);
+      expect(picker.contains(document.activeElement)).toBe(true);
+      expect(saves).toHaveLength(0);
+      await act(async () => picker.querySelectorAll(".modelRow button")[1].click());
+      const draft = { ...pilot, agent: "codex", model: "default" };
+      if (surface !== "editor") expect(saves).toEqual([{ id: pilot.id, draft }]);
+      expect(picker.querySelector(".pickModel").textContent).toBe("codex model");
+      await act(async () => {
+        picker.querySelector(".effortTrack").dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+      });
+      if (surface === "editor") {
+        expect(saves).toHaveLength(0);
+        await act(async () => host.querySelector(".pilotSheet .primary").click());
+      }
+      expect(saves.at(-1)).toEqual({ id: pilot.id, draft: { ...draft, effort: "high" } });
+    });
+}
 
 function thread(count) {
   const messages = Array.from({ length: count }, (_, id) => ({
