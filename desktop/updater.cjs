@@ -87,6 +87,12 @@ function installRoot(platform, execPath) {
 }
 
 /**
+ * `s` as a PowerShell single-quoted literal. Windows PowerShell takes five characters for a single quote: ' and the
+ * curly U+2018 to U+201B. Each is doubled, so none can end the literal.
+ */
+const psQuote = (s) => "'" + String(s).replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'";
+
+/**
  * The detached step that swaps the verified Nova in once this one has quit, then opens it again. It waits `wait` seconds
  * at most for this app and its engine pair to leave the install, and changes nothing if they have not. The old install
  * is moved aside whole, never copied over in place, and comes back if the new one does not go in complete; it is
@@ -94,15 +100,14 @@ function installRoot(platform, execPath) {
  */
 function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
   if (platform === "win32") {
-    const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
     // A process reports its long path; an install reached by its 8.3 short name would never match it.
     try {
       root = realpathSync.native(root);
     } catch {}
     const script = [
       "$ErrorActionPreference = 'Stop'",
-      `$root = [IO.Path]::GetFullPath(${q(root)}).TrimEnd('\\')`,
-      `$staged = ${q(staged)}`,
+      `$root = [IO.Path]::GetFullPath(${psQuote(root)}).TrimEnd('\\')`,
+      `$staged = ${psQuote(staged)}`,
       "$old = $root + '.old'",
       "$app = Join-Path $root 'sequence.exe'",
       // The app runs in its install folder (its shortcut's Start in) and this script inherits that working folder,
@@ -149,7 +154,7 @@ function swap(platform, { pid, staged, root, wait = 30, hidden = false }) {
       "  }",
       "  Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue",
       "} finally {",
-      `  if ($open -and (Test-Path -LiteralPath $app)) { Start-Process -FilePath $app${hidden ? " -WindowStyle Hidden" : ""}; 'opened' }`,
+      `  if ($open -and (Test-Path -LiteralPath $app)) { Start-Process -FilePath $app -WorkingDirectory ([Environment]::GetFolderPath('UserProfile'))${hidden ? " -WindowStyle Hidden" : ""}; 'opened' }`,
       "}",
     ].join("\n");
     return {
@@ -231,12 +236,11 @@ function start({ command, args }) {
     // A detached Windows PowerShell has no console and exits without running a line, and an attached child ends with
     // the app (Node keeps it in a job that closes with the app). So an attached PowerShell, with a console of its own
     // and no window, starts the swap as a process of its own, outside that job, and returns.
-    const lit = (s) => "'" + String(s).replace(/'/g, "''") + "'";
     const boot = [
       "$ErrorActionPreference = 'Stop'",
       "$i = New-Object Diagnostics.ProcessStartInfo",
-      "$i.FileName = " + lit(command),
-      "$i.Arguments = " + lit(args.map(winArg).join(" ")),
+      "$i.FileName = " + psQuote(command),
+      "$i.Arguments = " + psQuote(args.map(winArg).join(" ")),
       "$i.UseShellExecute = $false",
       "$i.CreateNoWindow = $true",
       "[void][Diagnostics.Process]::Start($i)",
