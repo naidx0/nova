@@ -240,12 +240,18 @@ div.jsonLine {
   padding-left: 14px;
 }
 button.jsonToggle {
+  max-width: 100%;
   min-height: 22px;
   padding: 0 4px;
   border-radius: var(--r-xs);
   color: var(--t1);
   font: inherit;
   text-align: left;
+}
+.jsonToggle .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .jsonCaret::before {
   content: "";
@@ -290,6 +296,10 @@ button.jsonToggle {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+}
+.jsonlRow > .jsonBranch {
+  flex: 1;
+  min-width: 0;
 }
 .jsonlRow .rowNo {
   flex: none;

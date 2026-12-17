@@ -205,8 +205,12 @@ test("a folded JSON value shows its first keys and values in its line, so a log 
   assert.equal(parse.preview({ a: 1, b: 2, c: 3 }, 14), "{a: 1, b: 2, \u2026}");
   const first = parse.parseJsonl(text("events.jsonl"))[0].value;
   assert.equal(parse.preview(first), '{at: "2026-12-01T09:00:00Z", kind: "start", thread: 12}');
-  // A film fills its stage's width, however small it was made.
+  // In a narrow pane a folded line ends in an ellipsis inside the pane, never cut at its edge.
   const css = source("src/file_preview.css");
+  const fold = css.indexOf("\n.jsonToggle .muted {");
+  assert.match(css.slice(fold, css.indexOf("}", fold)), /text-overflow: ellipsis;/);
+  assert.match(css, /\n\.jsonlRow > \.jsonBranch \{\n  flex: 1;\n  min-width: 0;/);
+  // A film fills its stage's width, however small it was made.
   const at = css.indexOf("\n.mediaStage video {");
   assert.match(css.slice(at, css.indexOf("}", at)), /width: 100%;/);
 });
