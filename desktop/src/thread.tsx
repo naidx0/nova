@@ -1,0 +1,367 @@
+// The open thread's transcript and the questions over its composer. Both draw what the bridge sends after the
+// first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { call, type Change, type Data, type Panel, type TurnArtifact } from "./api";
+import { Avatar } from "./icons";
+import {
+  ArtifactChip,
+  artifactsByTurn,
+  chipLabel,
+  liveVerb,
+  loadMarkdown,
+  Message,
+  PilotLive,
+  pilotVerb,
+  runningCommand,
+  Steps,
+  Visual,
+  WaitingOn,
+  waitingOn,
+  workLog,
+  Working,
+} from "./message";
+import { ms } from "./motion";
+import { Bot } from "./roster";
+const Switches = lazy(() => import("./switches"));
+const Changed = lazy(() => import("./workbench").then((m) => ({ default: m.Changed })));
+// A failed handoff that was sent again reads once, as the new send: its divider, the message copy after it and that
+// turn's rows are not drawn (docs/CORE-API.md, "Send again"; Store::resent_messages finds the same copy).
+export function dropResent(rows: Data[]) {
+  const run = (r: Data) => {
+    try {
+      return JSON.parse(r.body)?.run;
+    } catch {}
+  };
+  const gone = new Set<number>();
+  rows.forEach((again, a) => {
+    if (again.kind !== "context_handoff_again") return;
+    const h = rows.findLastIndex((r, i) => i < a && r.kind === "context_handoff" && run(r) === run(again));
+    const c = rows.findIndex((r, i) => i > h && i < a && r.role === "user");
+    if (h < 0 || c < 0) return;
+    gone.add(rows[h].id);
+    for (let i = c; i < a && (i === c || rows[i].role !== "user"); i++) gone.add(rows[i].id);
+  });
+  return gone.size ? rows.filter((r) => !gone.has(r.id)) : rows;
+}
+// A tool call to approve, or an agent's questions: those pop up over the composer one at a time, each answer a tile,
+// and go back together.
+export function Approval({
+  question,
+  refresh,
+}: {
+  question: Data;
+  refresh: () => void;
+}) {
+  const { item: q, fields, vendor } = question;
+  const [at, go] = useState(0);
+  const count: number = fields?.length ?? 0;
+  const last = count <= 1 || at === count - 1;
+  // The next question opens only once this one is answered; the browser says what is missing.
+  const next = (form: HTMLFormElement) => {
+    const set = form.querySelectorAll("fieldset")[at];
+    const missing = [...(set?.elements ?? [])].find((el) => !(el as HTMLInputElement).checkValidity());
+    if (missing) (missing as HTMLInputElement).reportValidity();
+    else go(at + 1);
+  };
+  const answer = async (decision: string, answers?: Data) => {
+    await call("answer", {
+      decision,
+      id: q.id,
+      thread: String(q.thread_id),
+      answers,
+    });
+    refresh();
+  };
+  return (
+    <form
+      className={fields ? "approval ask enter" : "approval"}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        answer(
+          vendor ? "reply" : "allow",
+          Object.fromEntries(
+            (fields || []).map((v: Data) => [
+              v.id,
+              v.type === "picks" ? f.getAll(v.id) : f.get(v.id),
+            ]),
+          ),
+        );
+      }}
+    >
+      {fields ? (
+        <div className="askHead">
+          <b>{vendor ? "Question" : q.label}</b>
+          {count > 1 && <span className="askStep num">{at + 1 + " of " + count}</span>}
+        </div>
+      ) : (
+        <b>{/exitplanmode/i.test(q.tool) ? "Leave plan mode" : q.label}</b>
+      )}
+      {!vendor && question.once && <p>{question.once}</p>}
+      {fields ? (
+        fields.map((v: Data, i: number) => (
+          <fieldset key={v.id} hidden={i !== at}>
+            <legend>{v.label}</legend>
+            {v.options ? (
+              v.options.map((o: string) => (
+                <label key={o} className="askOption">
+                  <input
+                    required={v.type === "pick"}
+                    type={v.type === "pick" ? "radio" : "checkbox"}
+                    name={v.id}
+                    value={o}
+                  />
+                  <span>{o}</span>
+                </label>
+              ))
+            ) : (
+              <input required name={v.id} />
+            )}
+          </fieldset>
+        ))
+      ) : !vendor ? (
+        <pre>{JSON.stringify(q.input, null, 2)}</pre>
+      ) : (
+        <p>Private answers cannot be entered here.</p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={() => answer("deny")}>
+          Decline
+        </button>
+        {!vendor && question.once === null && (
+          <button type="button" onClick={() => answer("always")}>Always allow</button>
+        )}
+        {at > 0 && <button type="button" onClick={() => go(at - 1)}>Back</button>}
+        {last ? (
+          <button disabled={vendor && !fields} className="primary">
+            {vendor ? "Send answers" : "Approve"}
+          </button>
+        ) : (
+          <button type="button" className="primary" onClick={(e) => next(e.currentTarget.form!)}>Next</button>
+        )}
+      </div>
+    </form>
+  );
+}
+export function Transcript({
+  messages,
+  live,
+  working,
+  sent,
+  changes,
+  turns = [],
+  conversation,
+  artifacts,
+  open,
+  root,
+  agents = [],
+  stopAgents,
+  stopAgent,
+  stopTurn,
+  thread,
+}: {
+  root?: string;
+  // The thread shown: its pasted pictures and changed pages are read from where it runs.
+  thread?: string;
+  // The thread's subagents, and how to stop the running ones: a turn waiting on them says so in its run.
+  agents?: Data[];
+  stopAgents?: () => void;
+  stopAgent?: (id: string) => void;
+  // Stops the running turn: a command it still runs goes with it.
+  stopTurn?: () => void;
+  messages: Data[];
+  live: string;
+  working: boolean;
+  // When a message to this DM or channel was sent, while its run is still in flight.
+  sent?: number;
+  changes: Change[];
+  turns?: { id: number; files: Change[] }[];
+  conversation?: { pilot?: Data; members: Data[]; pilots: Data[]; speaker?: string };
+  artifacts: TurnArtifact[];
+  open: (p: Panel) => void;
+}) {
+  const el = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const still = useRef(0);
+  // The column keeps to its end from its first paint and whenever it or its pane changes size (a streamed word, the
+  // live block coming or folding, a picture loading, the composer growing), in the frame it changes, so the bubble
+  // being written never drops out of view and jumps back. Scrolled up, it stays where the person put it.
+  useLayoutEffect(() => {
+    const pane = el.current;
+    const column = pane?.firstElementChild;
+    if (!pane || !column) return;
+    const keep = () => {
+      if (follow.current && window.getSelection()?.isCollapsed) pane.scrollTop = pane.scrollHeight;
+    };
+    keep();
+    const sizes = new ResizeObserver(keep);
+    sizes.observe(pane);
+    sizes.observe(column);
+    return () => sizes.disconnect();
+  }, []);
+  // A bubble rises in when it arrives while the conversation is open; what was there when it opened stays still.
+  const [opened] = useState(Date.now);
+  const arrived = (row?: Data) => !!conversation && !!row && row.created_at >= opened - SENT_SLACK_MS;
+  const leaving = useLeaving(working && !!conversation?.pilot);
+  function byline(id?: string) {
+    if (!conversation) return {};
+    const member = conversation.members.find((m) => m.id === id);
+    const pilot = conversation.pilot || conversation.pilots.find(
+      (p) => p.id === member?.pilot?.id || p.id === id,
+    );
+    const author = pilot?.name || member?.name || id;
+    return {
+      author,
+      face: member?.kind === "person" ? <Avatar /> : author && <Bot id={pilot?.id || id || author} />,
+    };
+  }
+  const chips = artifactsByTurn(artifacts);
+  const edits = new Map(turns.map((t) => [t.id, t.files]));
+  const shown = useMemo(() => dropResent(messages), [messages]);
+  const groups: Data[][] = [];
+  for (const msg of shown) {
+    if (!groups.length || msg.role === "user") groups.push([]);
+    groups.at(-1)!.push(msg);
+  }
+  const parts = groups.map((turn, index) => workLog(turn, index === groups.length - 1 ? live : "", {
+    active: working && index === groups.length - 1,
+    channel: !!conversation,
+  }));
+  // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
+  const writing = !!parts.at(-1)?.reply.length;
+  // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
+  const last = groups.at(-1);
+  const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
+  const now = ours ? last ?? [] : [];
+  const verb = pilotVerb(now, !!live);
+  // This turn's reply has begun (streamed or stored): its byline carries the Pilot's mark, so the live line does not.
+  const replied = ours && writing;
+  return (
+    <div
+      className="scroll transcript"
+      ref={el}
+      onScroll={(e) => {
+        const t = e.currentTarget;
+        follow.current = t.scrollHeight - t.scrollTop - t.clientHeight < 64;
+        // The thumb shows only while the column moves.
+        t.dataset.scrolling = "";
+        clearTimeout(still.current);
+        still.current = window.setTimeout(() => delete t.dataset.scrolling, 900);
+      }}
+    >
+      <div className="measure">
+        {parts.map(({ rows, log, reply, visuals }, index) => {
+          const turn = groups[index];
+          const first = turn[0],
+            last = turn.at(-1)!;
+          const active = working && index === groups.length - 1;
+          const waiting = active && !conversation ? waitingOn(turn, agents) : [];
+          const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
+          const authors = conversation ? rows.filter((m, i) =>
+            m.kind === "text" && m.role !== "user" &&
+            (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
+              (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
+          ) : [];
+          const bylines = reply.map((_, i) => byline(authors[i]?.author || conversation?.speaker));
+          return (
+            <section key={first.id}>
+              {first.role === "user" && (
+                <Message user text={first.body} author={first.author} thread={thread} rise={arrived(first)} />
+              )}
+              <Steps
+                rows={log}
+                hideThinking={!!conversation}
+                root={root}
+                active={active && !reply.length}
+                waiting={waiting.length || command ? (
+                  <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
+                    stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
+                ) : undefined}
+                seconds={Math.max(
+                  0,
+                  Math.round((last.created_at - first.created_at) / 1000),
+                )}
+              />
+              {edits.has(first.id) && (
+                <Suspense fallback={null}>
+                  <Changed changes={edits.get(first.id)!} open={open} thread={thread} />
+                </Suspense>
+              )}
+              <Suspense fallback={null}>
+                <Switches turn={turn} all={shown} />
+              </Suspense>
+              {/* One keyed list: a visual keeps its frame when words arrive after it. Bubbles in a row from one
+                  sender stack under its first byline. */}
+              {reply.flatMap((text, i) => [
+                ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
+                <Message
+                  key={i}
+                  {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
+                  user={false}
+                  inline={!conversation}
+                  text={text}
+                  streaming={active && !!live && i === reply.length - 1}
+                  rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
+                />,
+              ])}
+              {visuals.filter((v) => v.at >= reply.length).map((v) => <Visual key={v.key} data={v.data} />)}
+              {chips.get(first.id)?.map((a, _, turnChips) => (
+                <ArtifactChip
+                  key={a.id}
+                  artifact={a}
+                  label={chipLabel(a, turnChips)}
+                  // Read where the thread runs, this computer or the one that runs it. The opener comes with the
+                  // Markdown renderer, loaded after the first paint.
+                  onOpen={() =>
+                    void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
+                  }
+                />
+              ))}
+              <Suspense fallback={null}>
+                <Switches turn={turn} all={shown} late />
+              </Suspense>
+            </section>
+          );
+        })}
+        {!groups.length && live && (
+          <Message {...byline(conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working}
+            rise={!!conversation} />
+        )}
+        {(working || leaving) && conversation?.pilot ? (
+          <PilotLive
+            turn={now}
+            writing={!!live || (leaving && replied)}
+            since={now[0]?.created_at ?? sent}
+            leaving={leaving}
+            stop={stopTurn}
+            face={replied || live ? undefined : <Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
+          />
+        ) : working && (writing || conversation || !groups.length) && (
+          <Working since={groups.at(-1)?.[0]?.created_at} verb={conversation ? "Working" : liveVerb(groups.at(-1) ?? [])} />
+        )}
+        {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
+          <Suspense fallback={null}>
+            <Changed changes={changes} open={open} thread={thread} />
+          </Suspense>
+        )}
+      </div>
+    </div>
+  );
+}
+// A stored message's time and the moment it was sent are read from two clocks of one computer.
+const SENT_SLACK_MS = 2000;
+// The live block of a Pilot's DM stays a moment after its turn ends, folding away (theme.css .pilotLive[data-leaving]),
+// so the reply above it settles instead of dropping by the block's height. Under reduced motion it goes at once.
+function useLeaving(on: boolean) {
+  const [held, hold] = useState(on);
+  useEffect(() => {
+    if (on) return void hold(true);
+    if (!held) return;
+    const fold = matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? 0
+      : ms(getComputedStyle(document.documentElement).getPropertyValue("--t-fold"));
+    const timer = window.setTimeout(() => hold(false), fold);
+    return () => clearTimeout(timer);
+  }, [on, held]);
+  return held && !on;
+}

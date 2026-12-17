@@ -44,6 +44,7 @@ test("Local Firecrawl explains setup and checks the local service without sign-i
 });
 const quota = await import("../src/quota");
 const roster = await import("../src/roster");
+const { ModelEffortMenu } = await import("../src/picker");
 const bots = (await import("../src/bots.json", { with: { type: "json" } })).default;
 
 const HOUR = 3600000;
@@ -456,7 +457,7 @@ test("a long model list opens on a search field; a short one does not", () => {
   const model = (i: number) => ({ id: "m" + i, name: "Model " + i, efforts: [], recommended: "" });
   const long = { id: "opencode", name: "OpenCode", models: Array.from({ length: roster.SEARCH_FROM }, (_, i) => model(i)) };
   const menu = (provider: object) =>
-    renderToStaticMarkup(<roster.ModelEffortMenu provider={provider as any} change={() => {}} close={() => {}} className="pilotModels" />);
+    renderToStaticMarkup(<ModelEffortMenu provider={provider as any} change={() => {}} close={() => {}} className="pilotModels" />);
   assert.match(menu(long), /<input type="search" class="menuSearch"[^>]*aria-label="Search models"/);
   assert.doesNotMatch(menu({ ...long, models: long.models.slice(1) }), /Search models/);
 });
@@ -630,7 +631,7 @@ test("the model menu names each model as the composer does, so two Opus entries 
     ],
   };
   const html = renderToStaticMarkup(
-    <roster.ModelEffortMenu provider={provider as any} model={provider.models[1] as any} change={() => {}} close={() => {}} className="pilotModels" />,
+    <ModelEffortMenu provider={provider as any} model={provider.models[1] as any} change={() => {}} close={() => {}} className="pilotModels" />,
   );
   assert.match(html, />Opus 5\.5 \(default\)</);
   assert.match(html, />Opus 5\.5</);
@@ -917,7 +918,7 @@ test("Pilot marks use saved presets across sizes and keep permission out of appe
 test("Pilot picker folds older Claude models and uses the composer slider with reported levels", () => {
   const model = providers[0].models[0];
   const provider = { ...providers[0], models: [model, { ...model, id: "claude-opus-4-6", name: "Opus 4.6" }] };
-  const picker = () => renderToStaticMarkup(<roster.ModelEffortMenu provider={provider} model={model}
+  const picker = () => renderToStaticMarkup(<ModelEffortMenu provider={provider} model={model}
     change={() => {}} close={() => {}} className="pilotModels" />);
   const html = picker();
   assert.match(html, /Older Claude models/);

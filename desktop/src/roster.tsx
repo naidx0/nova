@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Hash, ChevronDown } from "./icons";
 import { label, rpc, type Data, type Model, type Pilot, type Provider } from "./api";
-import { Item, Menu, type Point } from "./menu";
 import { loop } from "./motion";
-import { Effort } from "./main";
 import bots from "./bots.json";
 import "./pages_v2.css";
 // What the app shell draws before any page opens: page names, faces and a Pilot's model menu.
+// The menu itself draws only once it is opened, so it loads with the model picker (picker.tsx) after the first paint.
+const ModelEffortMenu = lazy(() => import("./picker").then((m) => ({ default: m.ModelEffortMenu })));
 export const center = ["Control", "Machines", "Usage", "PRs", "Memory & Audit"];
 export const customize = ["Connectors", "Plugins", "Skills", "Routines"];
 export const pages = [
@@ -358,70 +358,6 @@ export function rank<T>(items: T[], query: string, words: (item: T) => string[])
 // A list longer than this gets a search field, ranked as cmdk ranks.
 export const SEARCH_FROM = 7;
 
-// A model and its effort as one choice. The list keeps open on a model pick and
-// hands focus to the effort row under it, so one menu sets both. A provider with
-// many models opens on a search field.
-export function ModelEffortMenu({
-  provider,
-  model,
-  effort,
-  change,
-  close,
-  at,
-  className,
-}: {
-  provider: Provider;
-  model?: Model;
-  effort?: string;
-  change: (choice: { model: string; effort?: string }, done: boolean) => void;
-  close: () => void;
-  at?: Point;
-  className: string;
-}) {
-  const levels = model?.efforts || [];
-  const level = effort && levels.includes(effort) ? effort : model?.recommended || levels[0];
-  const [query, find] = useState("");
-  useScore(provider.models.length >= SEARCH_FROM);
-  const [older, expand] = useState(false);
-  const legacy = (m: Model) => provider.id.split("@")[0] === "claude" &&
-    /(?:opus|sonnet|haiku|claude)[ -]4(?:[.-]|\b)/i.test(m.id + " " + modelLabel(m));
-  const available = older || query.trim() ? provider.models : provider.models.filter(m => m === model || !legacy(m));
-  const models = rank(available, query, (m) => [modelLabel(m) || m.id, m.id, m.name || ""]);
-  return (
-    <Menu label="Model and effort" keepOpenOnPick className={className} close={close} at={at}>
-      <div className="menu-h">{provider.name}</div>
-      {provider.models.length >= SEARCH_FROM && (
-        <input
-          type="search"
-          className="menuSearch"
-          placeholder="Search models"
-          aria-label="Search models"
-          value={query}
-          onChange={(e) => find(e.target.value)}
-        />
-      )}
-      {!models.length && <p className="menuEmpty">No model matches “{query.trim()}”</p>}
-      {models.map((m) => (
-        <Item
-          key={m.id}
-          label={m.label || m.name || m.id}
-          current={m === model}
-          onClick={() => change(modelChoice(m, level), m.efforts.length < 2)}
-        />
-      ))}
-      {!query.trim() && provider.models.some(legacy) && (
-        <Item label="Older Claude models" aria-expanded={older} onClick={() => expand(!older)} />
-      )}
-      {model && level && levels.length > 1 && (
-        <div className="effortControl">
-          <h4>Effort <b>{effortName(levels, level)}</b></h4>
-          <Effort levels={levels} value={level} pick={(effort) => change({ model: model.id, effort }, false)} />
-        </div>
-      )}
-    </Menu>
-  );
-}
-
 // The model a Pilot runs: its stored id, else the provider's default.
 export function modelOf(provider: Provider | undefined, id?: string) {
   const models = provider?.models || [];
@@ -464,17 +400,19 @@ export function PilotModel({ pilot, provider, refresh, open, show }: {
         <ChevronDown />
       </button>
       {open && (
-        <ModelEffortMenu
-          provider={provider}
-          model={current}
-          effort={level}
-          className="pilotModels"
-          close={() => show(false)}
-          change={(choice, done) => {
-            void save(choice);
-            if (done) show(false);
-          }}
-        />
+        <Suspense fallback={null}>
+          <ModelEffortMenu
+            provider={provider}
+            model={current}
+            effort={level}
+            className="pilotModels"
+            close={() => show(false)}
+            change={(choice, done) => {
+              void save(choice);
+              if (done) show(false);
+            }}
+          />
+        </Suspense>
       )}
     </>
   );

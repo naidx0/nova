@@ -347,8 +347,8 @@ export function runChecks(rootDir = ROOT) {
   burndown.push({
     id: 'artifact-key-preserved',
     area: 'Pages / Artifacts',
-    fixed: /call\("artifact",\s*\{\s*id:\s*a\.id/.test(renderer),
-    detail: 'desktop/src/main.tsx: opening a page must pass the clicked artifact id',
+    fixed: /call\("artifact",\s*\{\s*id:\s*a\.id/.test(read('desktop/src/thread.tsx')),
+    detail: 'desktop/src/thread.tsx: opening a page from the transcript must pass the clicked artifact id',
   });
 
   const peersCmdRs = read('crates/seq-shell/src/peers/commands.rs');

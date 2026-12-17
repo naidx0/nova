@@ -100,7 +100,7 @@ test("a prompt shows its pasted pictures in place of their paths; with the host 
   );
   // The transcript hands each prompt its thread (and, since a prompt rises in when it arrives, whether it did).
   assert.match(
-    source("src/main.tsx"),
+    source("src/thread.tsx"),
     /<Message user text=\{first\.body\} author=\{first\.author\} thread=\{thread\} rise=\{arrived\(first\)\} \/>/,
   );
 });
@@ -161,7 +161,7 @@ test("an HTML file from the Changes list opens in the sandboxed preview, with it
   // The page's pane offers its source, read-only in the diff.
   assert.match(bench, /source=\{panel\.file \? \(\) => open\(\{ tool: "Changes", name: panel\.file \}\) : undefined\}/);
   assert.match(source("src/artifact_actions.tsx"), /title="View source"/);
-  assert.match(source("src/main.tsx"), /<Changed changes=\{edits\.get\(first\.id\)!\} open=\{open\} thread=\{thread\} \/>/);
+  assert.match(source("src/thread.tsx"), /<Changed changes=\{edits\.get\(first\.id\)!\} open=\{open\} thread=\{thread\} \/>/);
   // The preview's isolation is the same as every artifact's: no new opening into the window.
   assert.doesNotMatch(bench, /dangerouslySetInnerHTML/);
 });

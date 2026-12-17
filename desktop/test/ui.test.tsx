@@ -28,6 +28,7 @@ import {
 } from "../src/message";
 
 const source = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+const threadSource = readFileSync(new URL("../src/thread.tsx", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 // The declarations of the first rule whose selector is exactly `selector`.
 const rule = (selector: string) => {
@@ -359,6 +360,8 @@ g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 const app = await import("../src/main");
+const thread = await import("../src/thread");
+const picker = await import("../src/picker");
 const bench = await import("../src/workbench");
 const { said } = await import("../src/api");
 const none = () => {};
@@ -400,7 +403,7 @@ test("the chat lists a thread's files only when it has a folder, and rereads the
 
 test("the permission mode sits beside effort's bolt in the picker, and opens the provider's modes there", () => {
   const head = renderToStaticMarkup(
-    <app.PickHead level="High" model="Opus" mode={access.modes[1]} modes={false} showModes={none} list={none} />,
+    <picker.PickHead level="High" model="Opus" mode={access.modes[1]} modes={false} showModes={none} list={none} />,
   );
   assert.match(
     head,
@@ -410,7 +413,7 @@ test("the permission mode sits beside effort's bolt in the picker, and opens the
   assert.match(head, /title="Plan \(Shift\+Tab\)"/);
   // Reset is off at the recommended level; with no modes (a CLI without them, or a chat) only the bolt shows.
   assert.match(head, /<button class="pickReset"[^>]*disabled=""/);
-  const bare = renderToStaticMarkup(<app.PickHead level="High" model="Opus" modes={false} showModes={none} list={none} />);
+  const bare = renderToStaticMarkup(<picker.PickHead level="High" model="Opus" modes={false} showModes={none} list={none} />);
   assert.doesNotMatch(bare, /class="pickMode"|Permissions/);
   const slots = renderToStaticMarkup(<app.ModeSlots access={access} current={access.modes[1]} pick={none} step={none} />);
   assert.match(slots, /^<div class="modeSlots" role="radiogroup" aria-label="Permissions">/);
@@ -420,7 +423,7 @@ test("the permission mode sits beside effort's bolt in the picker, and opens the
 });
 
 test("the effort slider is a tall pill track under a round knob that overhangs it above and below", () => {
-  const slider = renderToStaticMarkup(<app.Effort levels={["low", "medium", "high"]} value="medium" pick={none} />);
+  const slider = renderToStaticMarkup(<picker.Effort levels={["low", "medium", "high"]} value="medium" pick={none} />);
   assert.match(slider, /role="radiogroup" aria-label="Effort"/);
   assert.match(slider, /--i:1;--n:3/);
   assert.equal([...slider.matchAll(/role="radio"/g)].length, 3);
@@ -436,16 +439,16 @@ test("the effort slider glides on the compositor under one fade and an even, qui
   const levels = ["low", "medium", "high", "xhigh", "max"];
   // Every level looks the same but for how far the fill reaches: no level carries a look of its own.
   for (const value of levels)
-    assert.doesNotMatch(renderToStaticMarkup(<app.Effort levels={levels} value={value} pick={none} />), /data-tone/);
+    assert.doesNotMatch(renderToStaticMarkup(<picker.Effort levels={levels} value={value} pick={none} />), /data-tone/);
   assert.doesNotMatch(css, /data-tone/);
-  const slider = renderToStaticMarkup(<app.Effort levels={levels} value="high" pick={none} />);
+  const slider = renderToStaticMarkup(<picker.Effort levels={levels} value="high" pick={none} />);
   assert.match(slider, /<span class="fill" aria-hidden="true"><i><\/i><\/span>/);
   // A press reads its stop from where the knob's centre rests, half a knob in from each end of a 300px track.
   const knob = px(rule(".effortTrack"), "--knob-size");
   const centre = (i: number) => knob / 2 + ((300 - knob) * i) / (levels.length - 1);
-  assert.deepEqual(levels.map((_, i) => Math.round(app.effortStop(20 + centre(i), 20, 300, knob, levels.length))), [0, 1, 2, 3, 4]);
-  assert.equal(app.effortStop(0, 20, 300, knob, 5), 0);
-  assert.equal(app.effortStop(999, 20, 300, knob, 5), 4);
+  assert.deepEqual(levels.map((_, i) => Math.round(picker.effortStop(20 + centre(i), 20, 300, knob, levels.length))), [0, 1, 2, 3, 4]);
+  assert.equal(picker.effortStop(0, 20, 300, knob, 5), 0);
+  assert.equal(picker.effortStop(999, 20, 300, knob, 5), 4);
   assert.match(css, /\n  --settle: cubic-bezier\(0\.22, 1, 0\.36, 1\);/);
   const layers = [".effortTrack .knob", ".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"];
   for (const selector of layers) {
@@ -517,7 +520,7 @@ const effortTrack = () => {
     style: { setProperty: (name: string, value: string) => void slid.push(name + "=" + value) },
     toggleAttribute: (name: string, on: boolean) => (assert.equal(name, "data-drag"), (box.dragging = on)),
   };
-  const drag = app.effortDrag((stop) => near.push(stop), (f) => frames.push(f));
+  const drag = picker.effortDrag((stop) => near.push(stop), (f) => frames.push(f));
   // Runs the frames that are due, `n` at a time `ms` apart.
   const pump = (n = 1, ms = 16) => {
     for (let k = 0; k < n; k++) frames.splice(0).forEach((f) => f((box.now += ms)));
@@ -630,19 +633,19 @@ test("the effort knob's ease is the same at any frame rate, and reduced motion f
 
 test("the effort slider steps by arrow keys, Home and End, and stays inside its stops", () => {
   const keys = ["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown", "Home", "End"];
-  assert.deepEqual(keys.map((k) => app.effortKey(k, 2, 5)), [3, 3, 1, 1, 0, 4]);
-  assert.deepEqual(keys.map((k) => app.effortKey(k, 0, 5)), [1, 1, 0, 0, 0, 4]);
-  assert.deepEqual(keys.map((k) => app.effortKey(k, 4, 5)), [4, 4, 3, 3, 0, 4]);
-  assert.equal(app.effortKey("Tab", 2, 5), undefined, "other keys pass through");
-  assert.equal(app.effortKey("a", 2, 5), undefined);
+  assert.deepEqual(keys.map((k) => picker.effortKey(k, 2, 5)), [3, 3, 1, 1, 0, 4]);
+  assert.deepEqual(keys.map((k) => picker.effortKey(k, 0, 5)), [1, 1, 0, 0, 0, 4]);
+  assert.deepEqual(keys.map((k) => picker.effortKey(k, 4, 5)), [4, 4, 3, 3, 0, 4]);
+  assert.equal(picker.effortKey("Tab", 2, 5), undefined, "other keys pass through");
+  assert.equal(picker.effortKey("a", 2, 5), undefined);
 });
 
 test("the effort slider hands its pointer to the drag, with the level it starts from and the reduced-motion setting", () => {
   // At rest the slider carries no drag mark; the drag sets and clears it itself, in the same step as the landing.
-  assert.doesNotMatch(renderToStaticMarkup(<app.Effort levels={["low", "high"]} value="low" pick={none} />), /data-drag/);
+  assert.doesNotMatch(renderToStaticMarkup(<picker.Effort levels={["low", "high"]} value="low" pick={none} />), /data-drag/);
   // The slider hands its moves to that drag and keeps layout reads out of them.
-  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
-  const effort = main.slice(main.indexOf("export function Effort("), main.indexOf("\nfunction UsageList("));
+  const pickers = readFileSync(new URL("../src/picker.tsx", import.meta.url), "utf8");
+  const effort = pickers.slice(pickers.indexOf("export function Effort("), pickers.indexOf("\n// A model and its effort as one choice"));
   const move = effort.slice(effort.indexOf("onPointerMove="), effort.indexOf("onPointerUp="));
   assert.match(move, /drag\.current!\.move\(/);
   assert.doesNotMatch(move, /getBoundingClientRect|getComputedStyle|useState|move\(stop/);
@@ -1367,14 +1370,14 @@ test("an agent's questions pop up one at a time, each answer a flat tile, then g
       { id: "name", label: "Name it" },
     ],
   };
-  const html = renderToStaticMarkup(<app.Approval question={question} refresh={none} />);
+  const html = renderToStaticMarkup(<thread.Approval question={question} refresh={none} />);
   assert.match(html, /^<form class="approval ask enter">/);
   assert.match(html, /<span class="askStep num">1 of 3<\/span>/);
   assert.match(html, /<fieldset><legend>Which store\?<\/legend><label class="askOption"><input required="" type="radio" name="store" value="SQLite"\/><span>SQLite<\/span><\/label>/);
   assert.match(html, /<fieldset hidden=""><legend>Which extras\?/, "later questions wait their turn");
   assert.match(html, /<button type="button" class="primary">Next<\/button>/);
   assert.doesNotMatch(html, />Back<|Send answers/);
-  const one = renderToStaticMarkup(<app.Approval question={{ ...question, fields: question.fields.slice(0, 1) }} refresh={none} />);
+  const one = renderToStaticMarkup(<thread.Approval question={{ ...question, fields: question.fields.slice(0, 1) }} refresh={none} />);
   assert.doesNotMatch(one, /askStep|>Next</);
   assert.match(one, /Send answers/);
   assert.match(rule(".ask .askOption"), /\n\s*border-radius: var\(--r-xs\);/);
@@ -1673,8 +1676,8 @@ test("failover, provider switches, handoffs and model changes each draw one line
   assert.equal(closing.match(/class="switchLine"/g)?.length, 2);
   assert.match(closing, /Switched to Gemini gemini-3-pro high.*Handed off to Claude opus/);
   assert.doesNotMatch(inside + closing, /\u00b7/);
-  assert.match(source, /<Switches turn=\{turn\} all=\{shown\} \/>/);
-  assert.match(source, /<Switches turn=\{turn\} all=\{shown\} late \/>/);
+  assert.match(threadSource, /<Switches turn=\{turn\} all=\{shown\} \/>/);
+  assert.match(threadSource, /<Switches turn=\{turn\} all=\{shown\} late \/>/);
 });
 
 test("a pick made in a thread goes once it is sent and when the person leaves the thread", () => {
@@ -1730,10 +1733,10 @@ test("a failed handoff that was sent again draws neither its divider nor its mes
     row(6, "context_handoff", { type: "context_handoff", run: "r2", from: [{ agent: "claude" }], to: { agent: "gemini" }, state: "pending" }),
     row(7, "text", "do it", "user"),
   ];
-  assert.deepEqual(app.dropResent(rows).map((r) => r.id), [1, 5, 6, 7]);
+  assert.deepEqual(thread.dropResent(rows).map((r) => r.id), [1, 5, 6, 7]);
   const plain = rows.slice(0, 4);
-  assert.equal(app.dropResent(plain), plain);
-  assert.match(source, /const shown = useMemo\(\(\) => dropResent\(messages\), \[messages\]\);/);
+  assert.equal(thread.dropResent(plain), plain);
+  assert.match(threadSource, /const shown = useMemo\(\(\) => dropResent\(messages\), \[messages\]\);/);
 });
 
 test("a copy of another computer's thread opens its file links in this computer's folder of the same repository", () => {
@@ -1759,7 +1762,7 @@ test("a command a side thread runs can be stopped from its panel: every transcri
       body: JSON.stringify({ type: "step", kind: "term", label: "Ran", target: "npm test", status: "running", id: "c1" }) },
   ];
   const draw = (stopTurn?: () => void) => renderToStaticMarkup(
-    <app.Transcript messages={turn} live="" working changes={[]} artifacts={[]} open={() => {}} stopTurn={stopTurn} />,
+    <thread.Transcript messages={turn} live="" working changes={[]} artifacts={[]} open={() => {}} stopTurn={stopTurn} />,
   );
   const live = draw(() => {});
   assert.match(live, /<div class="waitingOn" role="status">/);

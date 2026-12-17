@@ -1,4 +1,4 @@
-import { Component, Suspense, createContext, lazy, memo, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, Suspense, lazy, memo, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Data, TurnArtifact } from "./api";
 import { inlineWidget, reasons, type InlineV1 } from "./inline_ui";
@@ -22,6 +22,23 @@ import {
   SquarePen,
   Terminal,
 } from "./icons";
+import { duration, Host } from "./message_base";
+export {
+  duration,
+  endsStream,
+  errorTime,
+  Follow,
+  Host,
+  loadToasts,
+  notify,
+  OfflineBanner,
+  ProjectFiles,
+  toastTime,
+  Toasts,
+  type ProjectFileList,
+  type ThreadHost,
+  type Toast,
+} from "./message_base";
 export const shortCount = (n: number) =>
   new Intl.NumberFormat("en-US", {
     notation: "compact",
@@ -43,35 +60,6 @@ export function title(input: string) {
       .replace(/ (and|the|a|or|with|to|for|in)$/i, "") || "New thread";
   return t[0].toUpperCase() + t.slice(1);
 }
-// The window's one toaster (sonner): Settle and Archive with Undo, copies, limit hits and a Pilot that finished. It
-// loads after the first paint; a notice raised before it is up waits for it, so none is lost.
-let sonner: typeof import("./toaster") | undefined;
-let up = () => {};
-const mounted = new Promise<void>((resolve) => (up = resolve));
-export const loadToasts = () => import("./toaster").then((m) => (sonner = m));
-export type Toast = typeof import("sonner").toast;
-export function notify(show: (toast: Toast) => void) {
-  void Promise.all([loadToasts(), mounted]).then(() => show(sonner!.toast));
-}
-// How long a notice stays: two seconds and a quarter-second a word, at most fifteen.
-export const toastTime = (...text: (string | undefined)[]) =>
-  Math.min(15000, 2000 + 240 * text.join(" ").trim().split(/\s+/).filter(Boolean).length);
-// An error stays twice as long, and at least eight seconds.
-export const errorTime = (...text: (string | undefined)[]) => Math.max(8000, 2 * toastTime(...text));
-export function Toasts({ theme }: { theme: "light" | "dark" }) {
-  const [ready, set] = useState(!!sonner);
-  useEffect(() => {
-    if (!ready) void loadToasts().then(() => set(true));
-    else up();
-  }, [ready]);
-  if (!sonner) return null;
-  return <sonner.Toaster theme={theme} gap={14} {...sonner.toaster} />;
-}
-// A web link in a reply opens in the app's Browser tool: the window itself never navigates.
-export const Follow = createContext<(url: string) => void>(() => {});
-// The open project's files, so inline code in a message that names one of them opens it in Files.
-export type ProjectFileList = { list: string[]; open: (path: string, line?: number) => void };
-export const ProjectFiles = createContext<ProjectFileList | null>(null);
 const nearby = /^(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|(?:\d{1,3}\.){3}\d{1,3}|[\w-]+\.(?:local|localhost))(?::\d+)?(?:[/?#]|$)/i;
 // What a person types in the address bar, as the page to load: a bare port or a machine on this network is plain
 // HTTP, anything else HTTPS. A typed scheme is kept.
@@ -91,20 +79,6 @@ export function fileUrl(path: string, root?: string) {
   return "file://" + (full.startsWith("/") ? "" : "/") + encodeURI(full).replace(/[?#]/g, encodeURIComponent);
 }
 const picture = /\.(?:png|jpe?g|webp|gif)$/i;
-// The open thread when another computer runs it: what its turns made comes from there (`thread_file`), never from a
-// file of the same name on this computer. `online`: that computer is linked now.
-export type ThreadHost = { thread: string; online: boolean };
-export const Host = createContext<ThreadHost | null | undefined>(null);
-// At the top of a thread another computer runs while that computer cannot be reached: what it shows may be behind.
-export function OfflineBanner({ host }: { host?: ThreadHost | null }) {
-  if (!host || host.online) return null;
-  return (
-    <div className="hostOffline" role="status">
-      <b>Host computer offline</b>
-      <span>This thread runs on another computer. It shows here again once that computer is back.</span>
-    </div>
-  );
-}
 // A picture pasted into a prompt as the composer writes it (`images.ts`): `@path`, or `@"path"` when the path has a
 // space, the file named `<time>-<id>.<type>` in the attachments folder, its path absolute (`/`, `C:\` or `\\server`) as
 // the engine requires. Any other mention stays in the words.
@@ -245,12 +219,6 @@ export const Message = memo(function Message({
     </>
   );
 });
-export const duration = (n: number) =>
-  n >= 3600
-    ? Math.floor(n / 3600) + "h " + Math.floor((n % 3600) / 60) + "m"
-    : n >= 60
-      ? Math.floor(n / 60) + "m " + (n % 60) + "s"
-      : n + "s";
 export type StepKind = "read" | "search" | "edit" | "run" | "web" | "tool" | "agent" | "wait" | "think";
 export type Step = {
   kind: StepKind;
@@ -1005,10 +973,6 @@ export function Working({ since, verb, face }: { since?: number; verb: string; f
     </div>
   );
 }
-
-// The events a turn's live reply ends on. A stopped turn ends on its `exit` alone: it sends no `done`.
-export const endsStream = (event?: Record<string, any>) =>
-  ["done", "error", "exit"].includes(event?.type ?? "");
 
 // Only agent events are encoded. A user's example can itself be valid JSON.
 export function storedText(row: Record<string, any>) {

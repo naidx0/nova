@@ -75,7 +75,7 @@ import {
   type MemorySnapshot,
   type RemoteJob,
 } from "./api";
-import { ModelPicker } from "./main";
+import { ModelEffortMenu, ModelPicker } from "./picker";
 import { notify, shortCount, toastTime } from "./message";
 import {
   Bot,
@@ -84,7 +84,6 @@ import {
   customize,
   pages,
   modelChoice,
-  ModelEffortMenu,
   PilotLook,
   profilePatch,
   modelOf,

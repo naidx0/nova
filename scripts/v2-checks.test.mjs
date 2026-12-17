@@ -70,13 +70,14 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
 }
 `;
 
-// The Electron renderer and the bridge: every shared channel listed, a page opened by its artifact id, the Settled shelf
-// drawn, and the sidebar read from a snapshot the bridge answers off its socket thread.
+// The Electron renderer and the bridge: every shared channel listed, the Settled shelf drawn, and the sidebar read from
+// a snapshot the bridge answers off its socket thread. The transcript (thread.tsx) opens a page by its artifact id.
 const RENDERER = `const shelves = ["Active", "Settled"];
 const channels = home.channels.map((c) => <Channel key={c.id} c={c} />);
-const open = (a) => call("artifact", { id: a.id });
 const rows = home.workbench.threads.map(row);
 const drawn = <>{shelves.map(shelf)}</>;
+`;
+const TRANSCRIPT = `const open = (a) => call("artifact", { id: a.id });
 `;
 const BRIDGE = `fn answer(api: Api, req: Request) {
     tokio::task::spawn_blocking(move || rpc::dispatch(&api, req));
@@ -90,6 +91,7 @@ const CLEAN = {
 }
 `,
   'desktop/src/main.tsx': RENDERER,
+  'desktop/src/thread.tsx': TRANSCRIPT,
   'crates/seq-bridge/src/main.rs': BRIDGE,
   'crates/seq-shell/src/peers/commands.rs': `pub fn device_link() {}
 `,
@@ -298,8 +300,10 @@ test('a renderer that filters shared channels or drops the artifact id is OPEN',
   const filtered = RENDERER.replace('home.channels.map(', 'home.channels.filter((c) => !c.mine).map(');
   assert.equal(fixed({ ...CLEAN, 'desktop/src/main.tsx': filtered }, 'peer-id-collision'), false);
   assert.equal(fixed(CLEAN, 'peer-id-collision'), true);
-  const dropped = RENDERER.replace('call("artifact", { id: a.id })', 'call("artifact", { id: a.thread })');
-  assert.equal(fixed({ ...CLEAN, 'desktop/src/main.tsx': dropped }, 'artifact-key-preserved'), false);
+  // Contract change: the transcript, which opens a page, moved from main.tsx to thread.tsx.
+  const dropped = TRANSCRIPT.replace('call("artifact", { id: a.id })', 'call("artifact", { id: a.thread })');
+  assert.equal(fixed({ ...CLEAN, 'desktop/src/thread.tsx': dropped }, 'artifact-key-preserved'), false);
+  assert.equal(fixed({ ...CLEAN, 'desktop/src/thread.tsx': '', 'desktop/src/main.tsx': RENDERER + TRANSCRIPT }, 'artifact-key-preserved'), false);
   assert.equal(fixed(CLEAN, 'artifact-key-preserved'), true);
   assert.equal(fixed({ ...CLEAN, 'desktop/src/main.tsx': RENDERER.replace('{shelves.map(shelf)}', '{shelves.slice(0, 1).map(shelf)}') }, 'settled-threads-visible'), false);
 });
