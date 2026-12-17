@@ -1466,12 +1466,11 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
                 );
             }
             Wake::Missed => {
-                let _ = live.store.lock().unwrap().begin_routine_run(
-                    &t.id,
-                    "every",
-                    "missed",
-                    MISSED_NOTE,
-                );
+                let _ = live
+                    .store
+                    .lock()
+                    .expect("core locks do not poison")
+                    .begin_routine_run(&t.id, "every", "missed", MISSED_NOTE);
                 let _ = live.events.send(
                     "routines://run",
                     serde_json::json!({ "teammate": t.id, "status": "missed", "note": MISSED_NOTE }),

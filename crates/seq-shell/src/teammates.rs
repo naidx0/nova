@@ -639,13 +639,13 @@ impl Api {
     }
 
     /// [`routines_overview`](Self::routines_overview) at `now_ms` on a computer in zone `machine`.
-    pub fn routines_overview_at(
+    pub(crate) fn routines_overview_at(
         &self,
         workspace: Option<String>,
         now_ms: i64,
         machine: &jiff::tz::TimeZone,
     ) -> R<Vec<RoutineRow>> {
-        let s = self.store.lock().unwrap();
+        let s = self.store.lock().expect("core locks do not poison");
         let mut asks = Vec::new();
         let mut after = None;
         loop {

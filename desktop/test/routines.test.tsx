@@ -39,7 +39,7 @@ test("a routine's trigger reads in plain words", () => {
   assert.equal(r.whenWords(routine({ every_minutes: 60 })), "Every hour");
   assert.equal(r.whenWords(routine({ every_minutes: 240 })), "Every 4 hours");
   assert.equal(r.whenWords(routine({ on: "ci_failed" })), "When a pull request's checks fail");
-  assert.equal(r.whenWords(routine({ every_minutes: 30, on: "app_start" })), "Every 30 minutes, and when Nova starts");
+  assert.equal(r.whenWords(routine({ every_minutes: 30, on: "thread_done" })), "Every 30 minutes, and when a thread finishes");
   assert.equal(r.whenWords(routine({})), "Not set");
 });
 
