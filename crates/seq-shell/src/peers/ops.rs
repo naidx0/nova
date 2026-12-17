@@ -466,13 +466,13 @@ impl Machine {
                 json!({ "reply": "refused", "why": "someone_else" }),
             ));
         }
-        if let RedeemReply::Pending { maker, .. } = &reply {
+        if let RedeemReply::Pending { request, maker } = &reply {
             // A maker card that does not check out, or is not the preview's, is refused below, and nothing waits on it.
             let previewed = self.offered_by(&t.code);
             if let Some((key, _)) =
                 open_maker(&t.code, maker).filter(|(k, _)| t.join && previewed == Some(*k))
             {
-                if !self.wait_for_yes(t.code.clone(), t.step.clone(), key, now) {
+                if !self.wait_for_yes(t.code.clone(), request.clone(), t.step.clone(), key, now) {
                     return Ok(Redeemed::Done(
                         json!({ "reply": "refused", "why": WAITING_FULL }),
                     ));

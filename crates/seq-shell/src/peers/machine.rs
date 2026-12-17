@@ -272,6 +272,8 @@ struct Offered {
 /// is open (in memory only).
 struct Waiting {
     code: Code,
+    /// The request the join's pending reply named: every answer the wait ends with carries it, so a page knows its own.
+    request: String,
     step: RedeemStep,
     poll: Option<Box<dyn RedeemPoll>>,
     next_at: i64,
@@ -3027,6 +3029,7 @@ impl Machine {
             if v["target"].is_null() {
                 v["target"] = target.unwrap_or_default();
             }
+            v["request"] = json!(w.request);
             self.emit("peers://redeemed", v);
         }
     }
@@ -3056,6 +3059,7 @@ impl Machine {
     pub(crate) fn wait_for_yes(
         &mut self,
         code: Code,
+        request: String,
         step: RedeemStep,
         maker: KeyId,
         now: i64,
@@ -3076,6 +3080,7 @@ impl Machine {
             self.waiting.push(Waiting {
                 room_deadline: self.offer(&code).and_then(|o| o.room_deadline),
                 code,
+                request,
                 step,
                 poll: None,
                 next_at: now + REDEEM_RETRY_MS,
@@ -4732,7 +4737,13 @@ mod waiting_bound_tests {
         let mut m = m();
         for n in 0..17 {
             assert!(m.remember_offer(&code(n), key(2), None, T0 + 600_000));
-            let kept = m.wait_for_yes(code(n), RedeemStep::peek(&code(n)), key(1), T0);
+            let kept = m.wait_for_yes(
+                code(n),
+                format!("r{n}"),
+                RedeemStep::peek(&code(n)),
+                key(1),
+                T0,
+            );
             assert_eq!(kept, n < 16, "wait {n}");
         }
         assert_eq!(m.waiting.len(), 16);
@@ -4759,6 +4770,7 @@ mod waiting_bound_tests {
                 room_deadline: None,
                 step: RedeemStep::peek(&c),
                 code: c,
+                request: format!("r{n}"),
                 poll: None,
                 next_at: T0,
                 maker: key(2),
@@ -4780,7 +4792,13 @@ mod waiting_bound_tests {
             assert!(m.remember_offer(&code(n), key(2), None, T0 + 600_000));
         }
         for n in 0..16 {
-            assert!(m.wait_for_yes(code(n), RedeemStep::peek(&code(n)), key(1), T0));
+            assert!(m.wait_for_yes(
+                code(n),
+                format!("r{n}"),
+                RedeemStep::peek(&code(n)),
+                key(1),
+                T0
+            ));
         }
         let Ok(Redeemed::Done(v)) = m.redeem_start(&code(16).display(), true, T0) else {
             panic!("the 17th join went out");
@@ -4801,7 +4819,13 @@ mod waiting_bound_tests {
             assert!(m.remember_offer(&code(n), key(2), None, T0 + 600_000));
         }
         for n in 0..15 {
-            assert!(m.wait_for_yes(code(n), RedeemStep::peek(&code(n)), key(1), T0));
+            assert!(m.wait_for_yes(
+                code(n),
+                format!("r{n}"),
+                RedeemStep::peek(&code(n)),
+                key(1),
+                T0
+            ));
         }
         let Ok(Redeemed::Again(first)) = m.redeem_start(&code(15).display(), true, T0) else {
             panic!("the first join did not go out");

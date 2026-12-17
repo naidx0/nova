@@ -5636,14 +5636,16 @@ export const pairing = {
     if (!r.offer) throw Error(refusedBecause(r.why));
     return r.offer;
   },
-  async link(code: string): Promise<void> {
+  /** The request this computer now waits on (none when the answer came at once). */
+  async link(code: string): Promise<string | undefined> {
     const r = await rpc("devices_link", { code: code.trim(), submit: true });
     if (r.reply !== "pending" && r.reply !== "accepted") throw Error(refusedBecause(r.why));
+    return r.request;
   },
-  /** Why the link this computer waits on ended, from the event that said so (the other computer's Decline). */
-  refusal(topic: string, payload: any, offer?: DeviceOffer): string | undefined {
-    const target = payload?.target;
-    const ours = target?.into === "device" && target.name === offer?.target?.name;
+  /** Why the link this computer waits on ended, from the event that said so (the other computer's Decline). Matched
+   * by its request: the preview cuts a long computer name, the event does not. */
+  refusal(topic: string, payload: any, request?: string): string | undefined {
+    const ours = !!request && payload?.request === request;
     return topic === "peers://redeemed" && payload.reply === "refused" && ours ? refusedBecause(payload.why) : undefined;
   },
   answer: (request: string, yes: boolean) => rpc("devices_answer", { request, yes }),
@@ -5743,7 +5745,8 @@ export function Pairing() {
   const [pair, show] = useState<PairCode>();
   const [code, type] = useState("");
   const [offer, setOffer] = useState<DeviceOffer>();
-  const [joining, join] = useState(false);
+  // The request a Link waits on ("" when its answer came at once); undefined while nothing waits.
+  const [joining, join] = useState<string>();
   const [busy, work] = useState(false);
   const [error, fail] = useState("");
   async function run(fn: () => Promise<unknown>) {
@@ -5760,25 +5763,24 @@ export function Pairing() {
   }
   const back = () => {
     setOffer(undefined);
-    join(false);
+    join(undefined);
   };
   // A wait the other computer ends (its Decline, the code running out) ends here with its reason.
   useEffect(() => window.nova.listen(({ topic, payload }) => {
-    const why = joining ? pairing.refusal(topic, payload, offer) : undefined;
+    const why = pairing.refusal(topic, payload, joining);
     if (why) {
       back();
       fail(why);
     }
-  }), [offer, joining]);
+  }), [joining]);
   return <PairingView pair={pair} waiting={(lists.data?.waiting || []) as DeviceAsk[]}
-    confirm={(lists.data?.confirm || []) as DeviceAsk[]} code={code} offer={offer} joining={joining} busy={busy}
+    confirm={(lists.data?.confirm || []) as DeviceAsk[]} code={code} offer={offer} joining={joining !== undefined} busy={busy}
     error={error} on={{
       make: () => void run(async () => show(await pairing.make())),
       type,
       check: () => void run(async () => setOffer(await pairing.check(code))),
       join: () => void run(async () => {
-        await pairing.link(code);
-        join(true);
+        join(await pairing.link(code) ?? "");
       }),
       back,
       answer: (request, yes) => void run(() => pairing.answer(request, yes)),
