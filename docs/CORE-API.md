@@ -3313,6 +3313,7 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   connector attribution and headers of the form `<name>: <message>`. The app asks the run's hub with tool `elicitation` and the card's
   questions (`asks::elicit_answer`, the same card an ACP agent's form gets through `asks::elicit_form`, its label the
   message as `<connector name>: <message>`, each question followed by its field's limits, as in `Port (1 to 65535)`).
+  The hub prefixes native agent forms with `Agent: ` so a provider message cannot supply a connector header.
   The card's answers go back by field (`vendor_answer` adds `by_field: {"q0": words, "q1": [picked labels]}` for this
   tool), never by the question's words. Every field answered within its limits (`minimum` and `maximum`, `minLength` and
   `maxLength`, `format` email, uri, date or date-time, `minItems` and `maxItems`) is

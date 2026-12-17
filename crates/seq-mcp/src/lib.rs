@@ -2203,6 +2203,11 @@ impl HarnessServer {
         &self,
         Parameters(a): Parameters<ApproveArgs>,
     ) -> Result<CallToolResult, McpError> {
+        if sequence_core::asks::claims_connector(&a.tool_name, &a.input) {
+            return ok_json(
+                json!({"behavior":"deny","message":sequence_core::refusal::Refusal::RelayNotAccepted.message()}),
+            );
+        }
         let (d, why) = self
             .harness
             .approve_why(&self.caller, &a.tool_name, &a.input)

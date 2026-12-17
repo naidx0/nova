@@ -995,15 +995,11 @@ impl Harness for AppHarness {
             .connector(connector)
             .map_err(|e| HarnessError::Failed(e.to_string()))?
             .ok_or_else(|| HarnessError::Failed(format!("no connector {connector}")))?;
-        let ask = |input| async move {
-            let (d, said) = self
-                .0
-                .hub
-                .request_why(&caller.run_id, "elicitation", input)
-                .await;
-            said.filter(|_| d.allowed())
-        };
-        Ok(sequence_core::asks::elicit_answer(&c.name, params, ask).await)
+        Ok(self
+            .0
+            .hub
+            .connector_elicit(&caller.run_id, &c, params)
+            .await)
     }
 
     /// #1205: the stdio wrapper's grant, from this app's stored row (never its command line). No row is an error, and
