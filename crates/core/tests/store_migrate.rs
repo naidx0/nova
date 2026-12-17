@@ -79,8 +79,9 @@ impl Drop for Tmp {
 #[test]
 fn the_schema_version_is_pinned_here_and_nowhere_else() {
     // Nova v2: Schema v55 adds unified `rooms` table and `"channel"` thread kind; 56 gives `room_stage_tabs` its
-    // `artifact_id` and `tab_kind` check (the pin moves with the version, as each bump has).
-    assert_eq!(current_schema_version(), 57);
+    // `artifact_id` and `tab_kind` check; 58 writes down the access routines stored before `access` ran with (the pin
+    // moves with the version, as each bump has).
+    assert_eq!(current_schema_version(), 58);
 }
 
 /// Positive and negative control for the old-store fixtures' helper: what reads the dropped column goes with it, what
