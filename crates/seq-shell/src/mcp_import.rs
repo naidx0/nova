@@ -1294,6 +1294,67 @@ mod tests {
         );
     }
 
+    /// A header whose variable is not set here cannot stay in the environment: nothing reads it when the server is
+    /// reached. The person enters it (the plan names the variable), an import without it is left out rather than added
+    /// without its header, and with it both headers are kept.
+    #[test]
+    fn a_header_whose_variable_is_not_set_is_entered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let toml = "[mcp_servers.docs]\nurl = \"https://mcp.example.test/mcp\"\nbearer_token_env_var = \"DOCS_TOKEN\"\n\
+                    [mcp_servers.docs.env_http_headers]\nX-Team = \"DOCS_TEAM\"\n";
+        std::fs::write(&path, toml).unwrap();
+        let env = env_of(&[]);
+        let s = scan(Source::Codex, &path, &env, &[]);
+        assert_eq!(
+            plan(&s, "docs"),
+            [
+                ("Authorization", "enter", Some("DOCS_TOKEN")),
+                ("X-Team", "enter", Some("DOCS_TEAM"))
+            ]
+        );
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let names = ["docs".to_string()];
+        let seen = looked(Source::Codex, &path, &env);
+        let got = import(
+            &store,
+            &vault,
+            Source::Codex,
+            &path,
+            &env,
+            &names,
+            &seen,
+            &Typed::new(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(got.skipped[0].reason, "Enter Authorization to import it.");
+        let typed = Typed::from([(
+            "docs".to_string(),
+            BTreeMap::from([
+                ("Authorization".to_string(), "Bearer typed".to_string()),
+                ("X-Team".to_string(), "core".to_string()),
+            ]),
+        )]);
+        let got = import(
+            &store,
+            &vault,
+            Source::Codex,
+            &path,
+            &env,
+            &names,
+            &seen,
+            &typed,
+            &[],
+        )
+        .unwrap();
+        let id = &got.added[0].id;
+        let kept = |k: &str| cx::Secrets::get(&vault, id, k).unwrap();
+        assert_eq!(kept("Authorization").as_deref(), Some("Bearer typed"));
+        assert_eq!(kept("X-Team").as_deref(), Some("core"));
+    }
+
     #[test]
     fn claude_desktop_and_vs_code_servers_are_read() {
         let env = env_of(&[("GH_TOKEN", "gh_from_env")]);
