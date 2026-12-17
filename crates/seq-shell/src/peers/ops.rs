@@ -2667,6 +2667,22 @@ mod tests {
         t
     }
 
+    /// The name a key goes by now (a room's roster keeps the one it joined with): this person's own after a rename,
+    /// and a friend's latest profile; a key this computer has no profile of has none.
+    #[test]
+    fn current_names_are_the_latest_profile_names() {
+        let mut t = two();
+        t.b.set_name("Bo Lin", t.now).unwrap();
+        let bo = t.b.key();
+        t.until("Alex hears Bo's new name", |t| {
+            t.a.current_name(&bo).as_deref() == Some("Bo Lin")
+        });
+        t.a.set_name("Alex Kim", t.now).unwrap();
+        assert_eq!(t.a.current_name(&t.a.key()).as_deref(), Some("Alex Kim"));
+        let stranger = seq_peer::id::Identity::from_seed(&[9; 32]).key();
+        assert_eq!(t.a.current_name(&stranger), None);
+    }
+
     /// A chat deletes from its row. A member's delete leaves the chat (the host's roster loses them) and forgets it here; the host's delete
     /// ends it for everyone and forgets it here. Neither lists the chat again.
     #[test]
