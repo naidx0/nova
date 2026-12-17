@@ -45,7 +45,7 @@ server prints it; **Stop** ends it and everything it started. Switch the page be
 **Phone** widths, and open **Console** to see the page's errors and failed loads; the pill counts them.
 
 Ask a Pilot to show a project file or a published document right in the chat. **Expand** opens it beside the
-conversation. PDFs open there, too. The arrow next to a document chip lets you preview it in the reply.
+conversation. PDFs open there, too. Use the arrow inside a document chip to preview it below the row of chips.
 A project file reflects its contents when you open the chat. A published document keeps the version the Pilot showed.
 For a document made of blocks, the preview shows the first 50 blocks and loads up to eight images automatically.
 Choose **Load image** to see any other image in the preview.

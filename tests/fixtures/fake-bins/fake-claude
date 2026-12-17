@@ -975,7 +975,8 @@ for line in turns:
             calls = [("show", {"kind": "file", "data": {"path": path}}) for path in ["brief.md", "chart.png", "totals.json"]]
             calls += [("artifact", {"kind": "csv", "title": "Forecast", "content": "Month,Orders,Revenue\nApril,230,9200\nMay,280,11200\nJune,320,12800"}),
                       ("show", {"kind": "artifact", "data": {"id": "forecast"}}),
-                      ("artifact", {"kind": "markdown", "title": "Notes", "content": "**Seasonality** is excluded."})]
+                      ("artifact", {"kind": "markdown", "title": "Notes", "content": "**Seasonality** is excluded."}),
+                      ("artifact", {"kind": "markdown", "title": "Pricing", "content": "Orders average **$40** each."})]
         for k, (tool, args) in enumerate(calls):
             tu = f"tu_{n}_{k}"
             out({"type": "assistant", "message": {"id": f"msg_{n}t{k}", "content": [{"type": "tool_use", "id": tu, "name": f"mcp__seq__{tool}", "input": args}]}})

@@ -79,7 +79,7 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 - Opaque `--s1`, no border, `--r-xs`, `--s2` on hover. No shadow and no blur: a card that needs an edge to be seen is
   on the wrong ground.
 - One level only. A card never holds another card; the tiles and buttons inside it are flat on the same 4 px grammar.
-- A one-line card is at least 40 px tall: artifact launchers, the waiting line, answer tiles.
+- A one-line card is at least 40 px tall, including the waiting line and answer tiles.
 - Overview sections are the one translucent flat card (`--s1` at 70%), 12 px apart, with no dividers between them.
 - An agent's question floats over the composer, so it is the one flat card with depth: `--pop` and `--pop-shadow`.
 - A Pilot's folder (its details and Edit Pilot) is a one-line flat card: the folder glyph, its name over its whole path
@@ -134,8 +134,11 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | Part | Selector | `theme.css` sets |
 |---|---|---|
 | Flat card: an approval | `.approval` | `border: 0`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
-| Flat card: an artifact launcher | `.artifactChip` | `min-height: 40px`, `padding: 10px 16px`, `gap: 10px`, `margin: 0 8px 12px 0`, `border: 0`, `border-radius: var(--r-xs)`, `background: var(--s1)`, `font-size: var(--f13)`, `font-weight: 500` |
-| The launcher on hover | `.artifactChip:hover` | `background: var(--s2)` |
+| Artifact launchers | `.artifactChipRow` | `flex-wrap: wrap`, `gap: var(--space-8)`, `margin-bottom: var(--space-12)` |
+| An artifact and its preview toggle | `.artifactChipGroup` | `min-height: var(--control-lg)`, `border: var(--hairline) solid var(--line)`, `border-radius: var(--pill)`, `background: var(--s1)` |
+| The filename | `.artifactChip` | `padding: var(--space-10) var(--space-16)`, `gap: var(--space-10)`, `font-size: var(--f13)`, `font-weight: 500` |
+| The preview toggle | `.artifactChipGroup > .artAct` | `border-left: var(--hairline) solid var(--line)`, `width: var(--control-lg)` |
+| Either action on hover | `.artifactChipGroup > button:hover` | `background: var(--s2)` |
 | Flat card: the waiting line | `.waitingOn` | `min-height: 40px`, `border: 0`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
 | Flat card: an answer tile | `.ask .askOption` | `min-height: 40px`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
 | Flat card: a Pilot's folder | `.folderRow` | `min-height: 40px`, `padding: 0 4px 0 12px`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
@@ -376,12 +379,14 @@ Never recolour it with an accent, stretch it or add effects.
 
 ### Artifact launchers and panes
 
-- What a turn made opens from a launcher under the reply: a flat card at least 40 px tall, its kind's glyph (16 px,
+- What a turn made opens from a launcher under the reply: a split pill at least 40 px tall, its kind's glyph (16 px,
   `--t2`) and its title in 13 px Geist 500, 10 by 16 px padding, 8 px apart, 12 px under the last launcher.
 - The reply above the launchers keeps 12 px of bottom padding, so reply and launchers read as one block.
 - A launcher opens its artifact as a tab in the workbench beside the chat: Browser for a page or an image, Preview
   for the rest. A preview card has 12 px corners, a `--line2` inset edge and a half-scale miniature of the page on top.
-- Don't: a border or shadow on a launcher, a launcher inside another card, a launcher that opens a new window.
+- The chevron shares the filename's surface, separated by a single hairline. Each half has its own hover and focus.
+  The chevron opens one preview below the entire row, including any wrapped launchers.
+- Keep launchers free of shadows and inside the app.
 
 ### Usage
 
@@ -432,7 +437,7 @@ Never recolour it with an accent, stretch it or add effects.
 |---|---|---|
 | Control Plane and Settings groups | `.group` | `border-radius: var(--r-card)`, `background: var(--card18)` |
 | An Overview row | `.overview .ovRow` | `min-height: 28px`, `height: 28px`, `border-radius: var(--r-sm)` |
-| The reply above launchers | `article:has(+ .artifactChip)` | `padding-bottom: 12px` |
+| The reply above launchers | `article:has(+ .artifactChipRow)` | `padding-bottom: var(--space-12)` |
 | An artifact preview card | `.artifactCard` | `border-radius: var(--r-card)`, `max-width: 420px`, `box-shadow: inset 0 0 0 1px var(--line2)` |
 | A plan window's bar | `.quotaBar` | `height: 6px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
 | What is left, filled | `.quotaBar > i` | `background: var(--quota)`, `transform: scaleX(var(--fill))`, `transform-origin: left` |

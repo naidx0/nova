@@ -1292,16 +1292,16 @@ test("each artifact launcher wears its kind's glyph before its title, and sits c
     assert.ok(html.endsWith(item.title + "</button>"), why + " keeps its title");
     assert.equal(all.filter((g) => html.includes(g)).length, 1, why + " wears one glyph");
   }
-  // The glyph is the text's colour at a glyph's size; the card stays flat and square (the test below).
+  // The glyph is the text's colour at a glyph's size; the two actions share one pill.
   const svg = rule(".artifactChip > svg");
   assert.match(svg, /\n\s*width: 16px;\n\s*height: 16px;/);
   assert.match(svg, /\n\s*flex: none;/);
   assert.match(svg, /\n\s*color: var\(--t2\);/);
   // A reply's own bottom padding and its last paragraph's margin stacked 28px above the launchers; above a launcher the
   // reply keeps 12px.
-  const above = rule("article:has(+ .artifactChip)");
-  assert.match(above, /\n\s*padding-bottom: 12px;/);
-  assert.match(rule("article:has(+ .artifactChip) > :last-child"), /\n\s*margin-bottom: 0;/);
+  const above = rule("article:has(+ .artifactChipRow)");
+  assert.match(above, /\n\s*padding-bottom: var\(--space-12\);/);
+  assert.match(rule("article:has(+ .artifactChipRow) > :last-child"), /\n\s*margin-bottom: 0;/);
   assert.doesNotMatch(css, /\u00b7/, "no middle dots");
 });
 
@@ -1473,17 +1473,28 @@ test("a press on the Overview button opens or shuts the drawer at once, whatever
   assert.equal(drawer, "");
 });
 
-test("artifact launchers, approvals, the files card and the waiting line are flat square cards, never pills", () => {
+// The launcher now has two actions. The shared pill keeps a chevron from floating between files.
+test("artifact launchers wrap as split pills with a divider and independent hover states", () => {
+  const group = rule(".artifactChipGroup");
+  assert.match(group, /border-radius: var\(--pill\);/);
+  assert.match(group, /background: var\(--s1\);/);
+  assert.match(group, /border: var\(--hairline\) solid var\(--line\);/);
+  assert.doesNotMatch(group, /box-shadow/);
+  assert.match(rule(".artifactChipRow"), /flex-wrap: wrap;/);
+  assert.match(rule(".artifactChipGroup > .artAct"), /border-left: var\(--hairline\) solid var\(--line\);/);
+  assert.match(rule(".artifactChip"), /padding: var\(--space-10\) var\(--space-16\);/);
+  assert.match(rule(".artifactChipGroup > button:hover"), /background: var\(--s2\);/);
+});
+
+test("approvals, the files card and the waiting line are flat square cards, never pills", () => {
   // As the site's actions and Tesla's: an opaque fill, no border, 4px corners, generous padding.
-  for (const card of [".artifactChip", ".changed,\n.approval", ".waitingOn"]) {
+  for (const card of [".changed,\n.approval", ".waitingOn"]) {
     const r = rule(card);
     assert.match(r, /\n\s*border-radius: var\(--r-xs\);/, card);
     assert.match(r, /\n\s*background: var\(--s1\);/, card);
     assert.match(r, /\n\s*border: 0;/, card);
     assert.doesNotMatch(r, /box-shadow/, card);
   }
-  assert.match(rule(".artifactChip"), /\n\s*padding: 10px 16px;/);
-  assert.match(rule(".artifactChip:hover"), /\n\s*background: var\(--s2\);/);
   // Pop-ups wear no coloured side bar, and a launcher no clip glyph: it wears its kind's glyph (the test above).
   assert.doesNotMatch(css, /inset 2px 0 0 var\(--plan\)/);
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");

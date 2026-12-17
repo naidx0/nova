@@ -1,6 +1,6 @@
 // The open thread's transcript and the questions over its composer. Both draw what the bridge sends after the
 // first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
-import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, type Change, type Data, type Panel, type TurnArtifact } from "./api";
 import type { Position } from "./queries";
@@ -218,6 +218,14 @@ const TurnSection = memo(function TurnSection({
   const arrived = (row?: Data) => !!conversation && !!row && row.created_at >= opened - SENT_SLACK_MS;
   const first = turn[0],
     last = turn.at(-1)!;
+  const launchers = chips.get(first.id)?.flatMap((a, _, group) => {
+    if (thread && visuals.some(({ data }) => ("artifact_id" in data && data.artifact_id === a.id) ||
+      ("path" in data && data.path === a.path))) return [];
+    const label = chipLabel(a, group);
+    const data = a.path ? { path: a.path, title: label } : { artifact_id: a.id, title: label, language: a.language || a.kind };
+    return [{ artifact: a, label, data }];
+  });
+  const selected = launchers?.find(({ artifact }) => artifact.id === preview);
   const waiting = active && !conversation ? waitingOn(turn, agents) : [];
   const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
   const authors = conversation ? rows.filter((m, i) =>
@@ -266,28 +274,28 @@ const TurnSection = memo(function TurnSection({
         />,
       ])}
       {visuals.filter((v) => v.at >= reply.length).map(visual)}
-      {chips.get(first.id)?.map((a, _, turnChips) => {
-        const label = chipLabel(a, turnChips);
-        const expanded = preview === a.id;
-        const data = a.path ? { path: a.path, title: label } : { artifact_id: a.id, title: label, language: a.language || a.kind };
-        if (thread && visuals.some(({ data }) => ("artifact_id" in data && data.artifact_id === a.id) ||
-          ("path" in data && data.path === a.path))) return null;
-        return (
-          <Fragment key={a.id}>
-            <ArtifactChip artifact={a} label={label} onOpen={() =>
-              void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
-            } />
-            {thread && (
-              <button className="artAct" title={expanded ? "Hide preview" : "Preview in chat"}
-                aria-label={(expanded ? "Hide preview of " : "Preview in chat: ") + label}
-                aria-expanded={expanded} onClick={() => select(expanded ? undefined : a.id)}>
-                {expanded ? <ChevronDown /> : <ChevronRight />}
-              </button>
-            )}
-            {thread && expanded && <Preview data={data} thread={thread} open={open} />}
-          </Fragment>
-        );
-      })}
+      {!!launchers?.length && (
+        <div className="artifactChipRow">
+          {launchers.map(({ artifact: a, label }) => {
+            const expanded = preview === a.id;
+            return (
+              <div className="artifactChipGroup" key={a.id}>
+                <ArtifactChip artifact={a} label={label} onOpen={() =>
+                  void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
+                } />
+                {thread && (
+                  <button className="artAct" title={expanded ? "Hide preview" : "Preview in chat"}
+                    aria-label={(expanded ? "Hide preview of " : "Preview in chat: ") + label}
+                    aria-expanded={expanded} onClick={() => select(expanded ? undefined : a.id)}>
+                    {expanded ? <ChevronDown /> : <ChevronRight />}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {thread && selected && <Preview key={preview} data={selected.data} thread={thread} open={open} />}
       {switches && <Switches turn={turn} all={shown} late />}
     </>
   );

@@ -65,7 +65,6 @@ before(async () => {
     ipcMain.handle("update", (_, op) => op === "resume" && theme === "dark" ? { page: "Usage" } : null);
     ipcMain.handle("roomLink", () => theme === "dark" ? "sequence://join/abcd-efgh-ijkl-mnop" : undefined);
     ipcMain.handle("connectLink", () => {});
-    ipcMain.handle("setBadge", () => {});
     ipcMain.handle("saveImage", () => "/studio/image.png");
     global.reads = 0;
     ipcMain.handle("clipboardImage", () => { global.reads++; return null; });

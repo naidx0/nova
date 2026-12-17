@@ -163,7 +163,8 @@ function desktopScenes(src) {
 test("the desktop driver captures the complete scene set in both themes and unknown legacy steps fail", () => {
   const src = fs.readFileSync(path.join(REPO, "desktop", "test", "capture.mjs"), "utf8");
   assert.deepEqual(desktopScenes(src), [
-    "activity", "approvals", "artifacts", "browser", "channel", "coding", "commands", "computers-settings",
+    // Both states must show the adjacent launcher when the first document opens in chat.
+    "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "browser", "channel", "coding", "commands", "computers-settings",
     // The inline-files scene covers the transcript separately from the Files pane.
     "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "inline-files", "keybinds-settings", "limit",
     "limit-paused", "machines", "memory", "mentions",
