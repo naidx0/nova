@@ -164,7 +164,8 @@ test("the desktop driver captures the complete scene set in both themes and unkn
   const src = fs.readFileSync(path.join(REPO, "desktop", "test", "capture.mjs"), "utf8");
   assert.deepEqual(desktopScenes(src), [
     "activity", "approvals", "artifacts", "browser", "channel", "coding", "commands", "computers-settings",
-    "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "keybinds-settings", "limit",
+    // The inline-files scene covers the transcript separately from the Files pane.
+    "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "inline-files", "keybinds-settings", "limit",
     "limit-paused", "machines", "memory", "mentions",
     "models", "new", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
     "plugins", "profile", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "routines", "search", "settings", "skills",
