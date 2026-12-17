@@ -1727,11 +1727,20 @@ test("an open thread's composer shows the agent and model it runs on, never the 
   assert.match(source, /lands === "thread" \? threadPick\(seat, kept\?\.thread === thread \? kept\?\.pick : undefined, models\.data\?\.defaults\.default\) : pick/);
 });
 
+// Dogfooding: a Pilot decides on its own when a message becomes a task (delegate, agent_spawn), so its chat and a
+// channel no longer carry a Task switch that started a separate coding thread from the composer.
+test("a Pilot's chat and a channel have no Task switch: every send goes to the chat", () => {
+  assert.doesNotMatch(source, /Start task|start_pilot_task|setTask|className="task"/);
+  assert.doesNotMatch(css, /\.task\b/);
+  // The composer's grid has no empty column left where the switch sat.
+  assert.match(rule(".chat:not(.new) .composer"), /grid-template-columns: auto minmax\(0, 1fr\) auto auto;/);
+});
+
 test("a model picked inside a thread stays with that thread and only New thread rewrites the default", () => {
-  assert.equal(app.pickScope("12", false, false), "thread");
-  assert.equal(app.pickScope(undefined, false, true), "default");
-  // A task started from a channel picks for its own send.
-  assert.equal(app.pickScope("12", true, false), "draft");
+  // Changed contract: with the Task switch gone a thread's own send always lands in it, so pickScope takes no task flag.
+  assert.equal(app.pickScope("12", false), "thread");
+  assert.equal(app.pickScope(undefined, true), "default");
+  assert.equal(app.pickScope(undefined, false), "draft");
   assert.equal(source.match(/call\("default"/g)?.length, 1);
   assert.match(source, /if \(lands === "thread"\) return pin\(\{ thread, pick: next \}\);/);
   assert.match(source, /if \(effort && lands === "default"\)\s*call\("default"/);

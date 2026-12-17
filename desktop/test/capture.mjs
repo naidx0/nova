@@ -951,9 +951,10 @@ try {
     0,
     "A new Pilot chat must not inherit a coding thread's edits",
   );
-  await btn("Task");
-  assert.equal(await page.getByRole("button", { name: "Task", exact: true }).getAttribute("aria-pressed"), "true");
-  await btn("Task");
+  // Changed product: a Pilot decides on its own when a message becomes a task (it delegates), so its chat has no Task
+  // switch that started a separate coding thread from the composer.
+  const taskSwitch = page.locator(".composer").getByRole("button", { name: "Task", exact: true });
+  assert.equal(await taskSwitch.count(), 0, "a Pilot's chat has no Task switch");
   writeFileSync(reply, "The title change is in place. I also checked the empty state.");
   await page.locator("textarea").fill("How did the navigation review go?");
   await click("Send");
@@ -994,9 +995,9 @@ try {
   await click("Send");
   await page.locator(".transcript .prompt").waitFor();
   await snap("channel");
-  await btn("Task");
-  await page.locator(".composer .model").waitFor();
-  await btn("Task");
+  // Nor has a channel: its Pilots start the work, and its composer carries no model picker of its own.
+  assert.equal(await taskSwitch.count(), 0, "a channel has no Task switch");
+  assert.equal(await page.locator(".composer .model").count(), 0, "a channel picks no model");
   await click("Command Center");
   await snap("control");
   await btn("Machines");
@@ -1185,19 +1186,6 @@ try {
   await page.locator(".approval").waitFor({ state: "detached" });
   assert.equal((await call("home")).pending.length, 0);
   await page.locator(".working").waitFor({ state: "detached" });
-  // Both Task controls open a separate thread. Normal sends above stay in their chats.
-  for (const name of ["Pico", "Design"]) {
-    await click("Workspace");
-    await page.locator(".workspaceList").getByText(name, { exact: true }).click();
-    await btn("Task");
-    const draft = "Check navigation for " + name;
-    await page.locator("textarea").fill(draft);
-    await click("Start task");
-    await page.locator(".transcript .prompt").getByText(draft).waitFor();
-    await page.locator(".threadRow[data-current=true]").getByText(new RegExp(name, "i")).waitFor();
-    await page.locator(".transcript article").first().waitFor();
-    await page.locator(".working").waitFor({ state: "detached" });
-  }
   // Exercise both entry points without touching the system clipboard.
   const bytes = png(80, 60);
   await page.locator(".composer textarea").evaluate((box, data) => {

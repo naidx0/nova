@@ -330,9 +330,9 @@ export function giveBack(said: string, id: string, open: string | undefined, dra
 // hears about must not leave Stop up for good.
 const LAUNCH_GRACE_MS = 15_000;
 // Where a model pick lands: an open thread keeps it for itself, New thread also makes it the app's default, and any
-// other composer (a task from a channel) uses it for its next send only.
-export const pickScope = (thread?: string, task?: boolean, newThread?: boolean) =>
-  thread && !task ? "thread" : newThread ? "default" : "draft";
+// other composer uses it for its next send only.
+export const pickScope = (thread?: string, newThread?: boolean) =>
+  thread ? "thread" : newThread ? "default" : "draft";
 // What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
 // the app's default model for that agent when the seat names none. Never the app's pick for New thread.
 export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>
@@ -580,7 +580,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     targetPilot(id);
     setEdit(action);
   }
-  const [task, setTask] = useState(false);
   const [details, showDetails] = useState(true);
   const [shelvesClosed, collapse] = useState<string[]>(["Settled"]);
   // The sidebar's width: it follows the pointer 1:1 while its edge is dragged, and on release settles on the nearest
@@ -792,7 +791,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const streaming = useLive(thread, Boolean);
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
-  const lands = pickScope(thread, task, page === "New thread");
+  const lands = pickScope(thread, page === "New thread");
   const defaults =
     (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
@@ -1113,7 +1112,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     setCaret(undefined);
     drafts.set(thread || "new", text);
     form("");
-    setTask(false);
     setThread(id);
     setPage(page);
     type(drafts.get(id || "new") || "");
@@ -1343,13 +1341,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     working(true);
     try {
       let path: string | undefined = scope.project;
-      if ((!thread || task) && !path) {
+      if (!thread && !path) {
         path = await window.nova.folder(true);
         if (!path) return;
         repo(path);
       }
       const location = thread ? (current as Data)?.machine_transport : machine;
-      if (pictures.length && !task && location && location !== "local") {
+      if (pictures.length && location && location !== "local") {
         report("Choose this computer to send local images.");
         return;
       }
@@ -1359,16 +1357,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       const blocked = away && switchNote(seat?.agent, provider.id, away);
       if (blocked) return report(blocked);
       const prompt = await imagePrompt(text, pictures, window.nova.saveImage);
-      if (task && pilot) {
-        const id = await call<number>("start_pilot_task", {
-          pilot: pilot.id, project: path, draft: prompt,
-        });
-        go("Thread", String(id));
-        updatePictures(() => []);
-        drafts.delete(thread!);
-        return;
-      }
-      if (!task && (channel || detail.data?.pilot)) {
+      if (channel || detail.data?.pilot) {
         const id = thread!;
         const said = text;
         // Sent: the box clears and the thread shows its run at once; the words come back if the send fails.
@@ -1400,12 +1389,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         setText("");
       }
       const tid = await call<string>("send", {
-        ...promptLocation(task ? undefined : thread, path, task ? "local" : machine, !task && worktree),
+        ...promptLocation(thread, path, machine, worktree),
         provider: provider.id,
         model: model.id,
         effort,
         text: prompt,
-        permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
+        permission_mode: thread ? undefined : mode?.id || prefs.modes[provider.id],
       }).catch(err => {
         if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
         else if (draftVersion.current === version) setText(text);
@@ -1415,10 +1404,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       if (place.current.visit !== visit) return refreshThread(tid);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
       pin(undefined);
-      if (!thread || task) {
-        setTask(false);
+      if (!thread) {
         setThread(tid);
-        if (multi && !task && machine === "local") form("Share");
+        if (multi && machine === "local") form("Share");
         multiplayer(false);
         setPage("Thread");
       }
@@ -1757,13 +1745,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const placeholder = newThread
     ? "Describe a task or ask a question…"
-    : task
-      ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "…"
-      : pilot
-        ? pilotPlaceholder(pilot.name, pilotFolder)
-        : channel
-          ? "Message #" + channel.title
-          : "Send a follow-up…";
+    : pilot
+      ? pilotPlaceholder(pilot.name, pilotFolder)
+      : channel
+        ? "Message #" + channel.title
+        : "Send a follow-up…";
   // Keep the browser's live editing session (including composition and undo) as the panes take over.
   useLayoutEffect(() => {
     if (!launch || !slot.current) {
@@ -2487,7 +2473,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   <Suspense fallback={null}>
                     <ThreadActions thread={thread || ""} hold={detail.data?.detail.limit} refresh={() => refreshThread(thread)} report={report}
                       unavailable={unoffered}
-                      run={coding && !task && thread && model && detail.data?.checkpoint && !running
+                      run={coding && thread && model && detail.data?.checkpoint && !running
                         ? { checkpoint: detail.data.checkpoint, provider: provider.id, model: model.id,
                             name: modelName, effort, place, clear: () => pin((current) => current === kept ? undefined : current) }
                         : undefined} />
@@ -2608,20 +2594,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       </Menu>
                     )}
                     <div className="grow" />
-                    {(pilot || channel) && (
-                      <button
-                        className="task"
-                        title="Start a separate coding thread"
-                        aria-pressed={task}
-                        disabled={busy}
-                        onClick={() => {
-                          setTask(!task);
-                          input.current?.focus();
-                        }}
-                      >
-                        <SquarePen /> Task
-                      </button>
-                    )}
                     {pilot && (
                       <PilotModel
                         key={pilot.id}
@@ -2633,7 +2605,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
                     )}
-                    {(coding || (channel && task)) && (
+                    {coding && (
                       <button
                         className="model"
                         disabled={!provider || !model}
@@ -2661,7 +2633,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <button
                         className="primary send"
                         disabled={!canSend && !(newThread && !ready && text.trim())}
-                        title={task ? "Start task" : "Send"}
+                        title="Send"
                         onClick={send}
                       >
                         <ArrowUp />
