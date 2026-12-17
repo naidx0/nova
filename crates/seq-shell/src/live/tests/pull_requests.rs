@@ -631,3 +631,44 @@ async fn github_text_reaches_the_agent_only_inside_fences_it_cannot_close() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A request from a fork shows in the panel with its review, but is never watched: its checks and branch are someone
+/// else's, so turning the watch on is refused and a watch left on sends nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_from_a_fork_is_shown_but_never_watched() {
+    let (dir, app, tid, gh) = pr_thread("pr-fork");
+    let live = app.live.clone();
+    live.store
+        .lock()
+        .unwrap()
+        .set_status(tid, "running")
+        .unwrap();
+    let mut v = view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]);
+    v["isCrossRepository"] = json!(true);
+    v["headRepository"] = json!({ "name": "shop" });
+    v["headRepositoryOwner"] = json!({ "login": "mallory" });
+    gh.set(world(v, graphql(&[(11, 12, "rui", "Off by one here.")])));
+    let panel = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(panel["status"]["cross_repo"], true, "{panel}");
+    assert_eq!(panel["status"]["head_repo"], "mallory/shop");
+    assert_eq!(
+        panel["detail"]["threads"][0]["line"], 12,
+        "its review shows"
+    );
+    let err = live
+        .pr_watch_set(tid, true, gh.path.clone())
+        .await
+        .unwrap_err();
+    assert!(err.contains("fork"), "{err}");
+    assert_eq!(live.pr_watch_state(tid)["watching"], false);
+    assert!(queued(&live, tid).is_empty());
+    // A watch row from before: still nothing goes.
+    live.store
+        .lock()
+        .unwrap()
+        .set_kv(&format!("thread.pr_watch.{tid}"), "{}")
+        .unwrap();
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert!(queued(&live, tid).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
