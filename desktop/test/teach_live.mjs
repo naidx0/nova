@@ -8,7 +8,14 @@ import { setTimeout as delay } from "node:timers/promises";
 export async function verifyTeach({ app, page, project, home, snap }) {
   const secret = "recorder-password-specimen";
   const opaque = "test-" + "0123456789".repeat(4);
+  let holdStop;
+  const stopBlocked = new Promise((resolve) => { holdStop = resolve; });
   const site = createServer((req, res) => {
+    if (req.url === "/hold-stop") {
+      res.setTimeout(4000, () => res.end());
+      holdStop(() => res.end());
+      return;
+    }
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(req.url.startsWith("/receipt") ? '<h1>Order accepted</h1><input id="followup">' : [
       '<h1>Orders</h1>',
@@ -90,11 +97,26 @@ export async function verifyTeach({ app, page, project, home, snap }) {
     }
     await trace.getByText(/Navigate.*\/receipt/).waitFor();
     await type("#followup", "ready for review");
-    await button("Stop recording").click();
+    assert.equal(await trace.getByText(/ready for review/).count(), 0, "the last fill is buffered");
+    const blocked = evaluate('(() => { const req = new XMLHttpRequest(); req.open("GET", "/hold-stop", false); req.send(); })()');
+    const release = await Promise.race([stopBlocked, blocked.then(() => {
+      throw Error("The preview did not wait for the Stop fixture");
+    })]);
+    const stop = button("Stop recording");
+    try {
+      await stop.click({ timeout: 3000 });
+      // Keep the preview busy past the old Stop deadline, with the last fill still buffered.
+      await delay(750);
+      assert.ok(await stop.isDisabled({ timeout: 1000 }), "Stop stays pending until the preview flushes");
+    } finally {
+      release();
+      await blocked;
+    }
     await button("Start recording").waitFor();
     const captured = await trace.getByRole("listitem").allTextContents();
     assert.equal(captured.filter((step) => step.startsWith("Click")).length, 1, "the synthetic click is excluded");
     assert.equal(captured.filter((step) => step.includes("weekly report")).length, 1, "Tab does not duplicate a fill");
+    assert.equal(captured.filter((step) => step.includes("ready for review")).length, 1, "Stop flushes the final fill once");
     assert.ok(captured.every((step) => !step.includes("page replacement")), "page edits after input never enter the trace");
     assert.equal(await address.inputValue(), url + "/receipt");
     assert.match(captured.join("\n"), /weekly report[\s\S]*Press Tab[\s\S]*required value[\s\S]*required value[\s\S]*\/receipt[\s\S]*ready for review/);

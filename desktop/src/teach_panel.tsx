@@ -194,8 +194,13 @@ export default function TeachPanel({ view, active, project, thread }: { view: st
       return;
     }
     const off = window.nova.listen(({ topic, id, step }) => {
-      if (topic === "teach.step" && id === session.current && typeof id === "string" && step) {
+      if (typeof id !== "string" || id !== session.current) return;
+      if (topic === "teach.step" && step) {
         dispatch({ type: "append", step: step as TeachStep });
+      } else if (topic === "teach.stopped") {
+        session.current = undefined;
+        setRecording(false);
+        setPending(false);
       }
     });
     return () => {
@@ -214,17 +219,16 @@ export default function TeachPanel({ view, active, project, thread }: { view: st
     session.current = id;
     try {
       await window.nova.teachControl(view, id, current ? "stop" : "start");
-      if (session.current !== id) return;
-      if (current) session.current = undefined;
-      setRecording(!current);
+      if (session.current !== id || current) return;
+      setRecording(true);
+      setPending(false);
     } catch (error) {
       if (session.current === id) {
         session.current = undefined;
         setRecording(false);
+        setPending(false);
         setStatus(String(error));
       }
-    } finally {
-      setPending(false);
     }
   }
 
