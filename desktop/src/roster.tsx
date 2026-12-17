@@ -1,11 +1,11 @@
 import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Hash, ChevronDown } from "./icons";
-import { label, rpc, type Data, type Model, type Pilot, type Provider } from "./api";
+import { label, rpc, visibleProviders, type Data, type Model, type Pilot, type Provider } from "./api";
 import { loop } from "./motion";
 import bots from "./bots.json";
 // What the app shell draws before any page opens: page names, faces and a Pilot's model menu.
 // The menu itself draws only once it is opened, so it loads with the model picker (picker.tsx) after the first paint.
-const ModelEffortMenu = lazy(() => import("./picker").then((m) => ({ default: m.ModelEffortMenu })));
+const ModelPicker = lazy(() => import("./picker").then((m) => ({ default: m.ModelPicker })));
 export const center = ["Control", "Machines", "Usage", "PRs", "Memory & Audit"];
 export const customize = ["Connectors", "Plugins", "Skills", "Routines"];
 export const pages = [
@@ -370,19 +370,26 @@ export function pilotPlaceholder(name: string, folder?: string | null) {
 }
 export const pilotFolderName = (folder?: string | null) => folder?.split(/[\\/]/).filter(Boolean).at(-1) || "Nova Workspace";
 
-export function PilotModel({ pilot, provider, refresh, open, show }: {
+export function pilotProviders(providers: Provider[], machines: Data[], hidden?: string[]) {
+  const local = machines.find(m => m.this)?.providers || [];
+  return visibleProviders(providers, hidden).filter(p => p.models.length && local.some((cli: Data) => cli.id === p.id));
+}
+
+export function PilotModel({ pilot, provider, providers, refresh, open, show }: {
   pilot: Pilot;
-  provider: Provider;
+  provider?: Provider;
+  providers: Provider[];
   refresh: () => void;
   open: boolean;
   show: (on: boolean) => void;
 }) {
   const current = modelOf(provider, pilot.model);
   const levels = current?.efforts || [];
-  const level = pilot.effort && levels.includes(pilot.effort) ? pilot.effort : current?.recommended;
-  async function save(choice: { model: string; effort?: string }) {
-    if (choice.model === current?.id && choice.effort === level) return;
-    await rpc("pilot", { id: pilot.id, draft: { ...pilot, ...choice } });
+  const level = pilot.effort && levels.includes(pilot.effort) ? pilot.effort : current?.recommended || levels[0];
+  async function save(p: Provider, m: Model, effort?: string) {
+    const choice = modelChoice(m, effort);
+    if (p.id === pilot.agent && choice.model === current?.id && choice.effort === level) return;
+    await rpc("pilot", { id: pilot.id, draft: { ...pilot, ...choice, agent: p.id } });
     refresh();
   }
   return (
@@ -390,26 +397,24 @@ export function PilotModel({ pilot, provider, refresh, open, show }: {
       <button
         className="model"
         title={pilot.name + "’s model and effort"}
+        disabled={!providers.length}
         aria-expanded={open}
         data-trigger
         onClick={() => show(!open)}
       >
-        <b className="truncate">{modelLabel(current) || pilot.model || provider.name}</b>
+        <b className="truncate">{modelLabel(current) || pilot.model || provider?.name || pilot.agent}</b>
         {level && <span className="meLevel">{effortName(levels, level)}</span>}
         <ChevronDown />
       </button>
       {open && (
         <Suspense fallback={null}>
-          <ModelEffortMenu
+          <ModelPicker
             provider={provider}
+            providers={providers}
             model={current}
-            effort={level}
-            className="pilotModels"
+            effort={level || ""}
             close={() => show(false)}
-            change={(choice, done) => {
-              void save(choice);
-              if (done) show(false);
-            }}
+            selectModel={save}
           />
         </Suspense>
       )}

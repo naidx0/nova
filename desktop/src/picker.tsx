@@ -1,5 +1,4 @@
-// The model pickers: the composer's (a model, its effort and the permission mode) and a Pilot's model and effort
-// menu. Each draws only once it is opened, so they are not in the launch chunk; they load after the first paint.
+// The shared model picker and the single-provider default menu load after the first paint.
 import { useRef, useState } from "react";
 import { effortLabel, modelLabels, olderModels, samePick, type Data, type Model, type Prefs, type Provider } from "./api";
 import { ArrowLeft, Check, ChevronRight, Lightning, ModeGlyph, Reset, Star } from "./icons";
@@ -57,9 +56,9 @@ export function ModelPicker({
   provider, providers, model, effort, selectModel, close, at, stars = [], save, sub,
   mode, moding = false, showModes = () => {}, modeTrigger, children,
 }: {
-  provider: Provider;
+  provider?: Provider;
   providers: Provider[];
-  model: Model;
+  model?: Model;
   effort: string;
   selectModel: (p: Provider, m: Model, effort?: string) => void;
   close: () => void;
@@ -110,12 +109,12 @@ export function ModelPicker({
   return (
     <Menu label="Model" keepOpenOnPick className="picker" at={at} close={close}>
       <div className="pickBody">
-        {listing ? (
+        {listing || !provider || !model ? (
           <>
             <div className="pickBar">
-              <button title="Back to effort" onClick={() => list(false)}>
+              {provider && model && <button title="Back to effort" onClick={() => list(false)}>
                 <ArrowLeft />
-              </button>
+              </button>}
               <b>Select model</b>
             </div>
             <div className="scroll pickList">
@@ -128,7 +127,7 @@ export function ModelPicker({
               {providers.filter((p) => p.models.length).map((p) => {
                 const old = olderModels(p.models);
                 const rest = p.models.filter((m) => !stars.includes(p.id + "/" + m.id));
-                const shown = olderOpen.includes(p.id) || (provider.id === p.id && old.has(model?.id));
+                const shown = olderOpen.includes(p.id) || (provider?.id === p.id && !!model && old.has(model.id));
                 return (
                   <section key={p.id} className="pickProvider">
                     <h4>

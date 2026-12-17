@@ -66,7 +66,6 @@ import {
   type CliUpdate,
   type Defaults,
   providerModels,
-  visibleProviders,
   type AnchorCount,
   type CapabilityCard,
   type JobCheck,
@@ -96,6 +95,7 @@ import {
   syncPilots,
   useScore,
   pilotFolderName,
+  pilotProviders,
 } from "./roster";
 
 import { ProviderLogo, ServiceLogo } from "./connectors_logos";
@@ -2407,20 +2407,20 @@ function ModelEffort({
         aria-label="Model and effort"
         aria-expanded={!!at}
         data-trigger
-        disabled={disabled || !provider?.models.length}
+        disabled={disabled || !(providers?.length ?? provider?.models.length)}
         onClick={() => show(at ? undefined : under(trigger.current!))}
       >
         <b className="truncate">{modelLabel(current) || model || "Default model"}</b>
         {level && <span className="meLevel">{effortName(levels, level)}</span>}
         <ChevronDown className="muted size-3!" />
       </button>
-      {at && provider && (providers && current ? (
+      {at && (providers ? (
         <ModelPicker
           provider={provider} providers={providers} model={current} effort={level || ""}
           at={at} close={() => show(undefined)}
           selectModel={(p, m, e) => change(modelChoice(m, e), p)}
         />
-      ) : (
+      ) : provider && (
         <ModelEffortMenu
           provider={provider}
           model={current}
@@ -2438,8 +2438,9 @@ function ModelEffort({
   );
 }
 
-function PilotSettings({ pilot, providers, refresh }: {
+function PilotSettings({ pilot, provider, providers, refresh }: {
   pilot: Pilot;
+  provider?: Provider;
   providers: Provider[];
   refresh: () => void;
 }) {
@@ -2448,15 +2449,16 @@ function PilotSettings({ pilot, providers, refresh }: {
   return (
     <div className="min-w-0 flex flex-col items-end">
       <ModelEffort
-        provider={providers.find((p) => p.id === pilot.agent)}
+        provider={provider}
+        providers={providers}
         model={pilot.model}
         effort={pilot.effort}
         disabled={saving}
-        change={async (choice) => {
+        change={async (choice, p) => {
           setSaving(true);
           fail("");
           try {
-            await rpc("pilot", { id: pilot.id, draft: { ...pilot, ...choice } });
+            await rpc("pilot", { id: pilot.id, draft: { ...pilot, ...choice, agent: p.id } });
             refresh();
           } catch (err) {
             fail(reason(err));
@@ -2542,11 +2544,6 @@ const accessOptions = [
   { value: "full_autonomy", label: "Full autonomy" },
 ];
 
-export function pilotProviders(providers: Provider[], machines: Data[], hidden?: string[]) {
-  const local = machines.find(m => m.this)?.providers || [];
-  return visibleProviders(providers, hidden).filter(p => p.models.length && local.some((cli: Data) => cli.id === p.id));
-}
-
 // Make or change a Pilot on one sheet with a live card beside it. A new Pilot
 // takes three short steps (a name, a job, a model); editing shows all three.
 function PilotSheet({
@@ -2575,7 +2572,7 @@ function PilotSheet({
   const [choice, choose] = useState<{ agent: string; model?: string; effort?: string }>();
   const selected = choice || pilot || { agent: provider, model, effort: undefined };
   const seat = available.find(p => p.id === selected.agent)
-    || (pilot && providers.find(p => p.id === pilot.agent)) || available[0];
+    || (editing ? providers.find(p => p.id === selected.agent) : available[0]);
   const agent = seat?.id || "";
   const [folder, bind] = useState<string | null>();
   const [busy, working] = useState(false);
@@ -2583,8 +2580,9 @@ function PilotSheet({
   const handle = pilot?.id || handleOf(name);
   const steps = ["Name", "Identity", "Model"];
   const last = editing || step === steps.length - 1;
-  const ready = [!!name.trim(), true, !!seat][editing ? 0 : step] && (!editing || !!seat);
-  const current = modelOf(seat, agent === selected.agent ? selected.model : undefined) || modelOf(seat);
+  const ready = editing ? !!name.trim() && !!seat : [!!name.trim(), true, !!seat][step];
+  const current = editing ? modelOf(seat, selected.model)
+    : modelOf(seat, agent === selected.agent ? selected.model : undefined) || modelOf(seat);
   const levels = current?.efforts || [];
   const level = selected.effort && levels.includes(selected.effort) ? selected.effort : current?.recommended || levels[0];
   const shows = (i: number) => editing || step === i;
@@ -2710,8 +2708,8 @@ function PilotSheet({
               <fieldset className="sheetStep">
                 <legend>Pick its model</legend>
                 <div className="flex items-center gap-2 flex-wrap">
-                  {seat ? (
-                    <ModelEffort provider={seat} providers={available} model={current?.id} effort={level}
+                  {seat || available.length ? (
+                    <ModelEffort provider={seat} providers={available} model={current?.id || selected.model} effort={level}
                       change={(pick, p) => choose({ ...pick, agent: p.id })} disabled={busy} />
                   ) : <small>Connect a provider on this computer to choose a model.</small>}
                 </div>
@@ -2749,9 +2747,9 @@ function PilotSheet({
           <span>{role.trim() || "Its job shows here"}</span>
           <dl>
             <dt>Runs on</dt>
-            <dd>{seat?.name || "Pick a provider"}</dd>
+            <dd>{seat?.name || (editing && selected.agent) || "Pick a provider"}</dd>
             <dt>Model</dt>
-            <dd>{modelLabel(current) || "Default"}</dd>
+            <dd>{modelLabel(current) || (editing && selected.model) || "Default"}</dd>
             <dt>Effort</dt>
             <dd>{level ? effortName(levels, level) : "Default"}</dd>
           </dl>
@@ -3852,7 +3850,8 @@ export function Station(props: PageProps) {
                   <PilotSettings
                     key={pilot.id}
                     pilot={pilot}
-                    providers={props.providers}
+                    provider={props.providers.find(p => p.id === pilot.agent)}
+                    providers={pilotProviders(props.providers, machines, props.hidden)}
                     refresh={refresh}
                   />
                 </div>

@@ -1630,10 +1630,6 @@ footer[inert] {
   width: 14px;
   height: 14px;
 }
-.conversation .pilotModels {
-  right: 40px;
-  transform-origin: right bottom;
-}
 .chat:not(.new) .send:disabled {
   background: var(--s2);
   color: var(--quiet);

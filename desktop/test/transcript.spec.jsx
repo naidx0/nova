@@ -3,6 +3,8 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Transcript } from "../src/thread";
+import { Station } from "../src/pages";
+import { PilotModel } from "../src/roster";
 import { blocks, createBlockParser } from "../src/markdown";
 
 vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: true }); });
@@ -48,6 +50,55 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+for (const surface of ["details", "DM", "editor"]) {
+  test.each([["claude", "default"], ["claude", "retired"], ["missing", "default"]])(
+    `Pilot ${surface} can switch provider and adjust effort from %s/%s`, async (agent, model) => {
+      const providers = ["claude", "codex"].map(id => ({
+        id, name: id, models: [{ id: "default", name: id + " model", efforts: ["low", "high"], recommended: "low" }],
+      }));
+      const pilot = { id: "scout", name: "Scout", role: "Review", agent, model, effort: "low" };
+      const saves = [];
+      window.nova.call.mockImplementation(async (method, params) => {
+        if (method === "pilot") saves.push(params);
+      });
+      function View() {
+        const [current, update] = React.useState(pilot);
+        const [open, show] = React.useState(false);
+        const refresh = () => update(saves.at(-1).draft);
+        const provider = providers.find(p => p.id === current.agent);
+        return surface === "DM"
+          ? <PilotModel pilot={current} provider={provider} providers={providers} refresh={refresh} open={open} show={show} />
+          : <Station page="Thread" compact visible pilot={current} refresh={refresh} providers={providers}
+              edit={surface === "editor" ? "Edit Pilot" : ""} form={vi.fn()}
+              machines={[{ this: true, providers }]} home={{ pilots: [current], channels: [], spaces: [], projects: [] }} />;
+      }
+      await act(async () => root.render(<View />));
+      const trigger = surface === "editor" ? ".pilotSheet .modelEffort" : ".modelEffort, .model";
+      await act(async () => host.querySelector(trigger).click());
+      await act(() => vi.dynamicImportSettled());
+      const picker = document.querySelector(".menu.picker");
+      expect(picker).toBeTruthy();
+      if (agent === "claude" && model === "default") {
+        expect(picker.querySelector(".effortTrack")).toBeTruthy();
+        await act(async () => picker.querySelector(".pickModel").click());
+      }
+      expect([...picker.querySelectorAll(".pickProvider h4")].map(h => h.textContent)).toEqual(["claude", "codex"]);
+      expect(saves).toHaveLength(0);
+      await act(async () => picker.querySelectorAll(".modelRow button")[1].click());
+      const draft = { ...pilot, agent: "codex", model: "default" };
+      if (surface !== "editor") expect(saves).toEqual([{ id: pilot.id, draft }]);
+      expect(picker.querySelector(".pickModel").textContent).toBe("codex model");
+      await act(async () => {
+        picker.querySelector(".effortTrack").dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+      });
+      if (surface === "editor") {
+        expect(saves).toHaveLength(0);
+        await act(async () => host.querySelector(".pilotSheet .primary").click());
+      }
+      expect(saves.at(-1)).toEqual({ id: pilot.id, draft: { ...draft, effort: "high" } });
+    });
+}
 
 function thread(count) {
   const messages = Array.from({ length: count }, (_, id) => ({
