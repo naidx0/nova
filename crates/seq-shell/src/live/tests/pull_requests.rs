@@ -416,6 +416,16 @@ async fn a_watch_sends_each_comment_once_and_stops_at_the_cap_for_a_head() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_the_agent_opened_lands_on_its_thread() {
     let (dir, app, tid, gh) = pr_thread("pr-found");
+    // Discovery now requests the exact link after matching it to this checkout.
+    wt_git(
+        &dir.join("project"),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/shop.git",
+        ],
+    );
     let live = app.live.clone();
     let bare = {
         let s = live.store.lock().unwrap();
@@ -450,7 +460,9 @@ async fn a_request_the_agent_opened_lands_on_its_thread() {
         Some(URL)
     );
     assert!(
-        gh.calls().iter().any(|c| c.starts_with("pr view --json")),
+        gh.calls()
+            .iter()
+            .any(|c| c.starts_with(&format!("pr view {URL} --json"))),
         "{:?}",
         gh.calls()
     );
@@ -906,6 +918,67 @@ async fn a_watched_panel_shares_one_review_read() {
             .filter(|c| c.starts_with("api graphql"))
             .count(),
         1
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn only_the_linked_request_on_the_checkouts_origin_is_read() {
+    let (dir, app, _, gh) = pr_thread("pr-link");
+    let project = dir.join("project");
+    let live = &app.live;
+    let tid = live
+        .store
+        .guard()
+        .create_thread_as(
+            "Links",
+            "codex",
+            None,
+            "chat",
+            Some(&project.to_string_lossy()),
+        )
+        .unwrap();
+    gh.set(world(view(HEAD_A, "MERGEABLE", &[]), graphql(&[])));
+    live.find_pr_after_turn(tid, URL, gh.path.clone()).await;
+    assert!(gh.calls().is_empty(), "no origin");
+    wt_git(
+        &project,
+        &["remote", "add", "origin", "git@github.com:Acme/Shop.git"],
+    );
+    for reply in [
+        "see /pull/9",
+        "https://github.com.evil.test/acme/shop/pull/9",
+        "https://github.com/other/shop/pull/9",
+        "https://github.com/acme/shop2/pull/9",
+        "https://github.com/acme/shop/pull/9abc",
+        "https://example.test/?url=https://github.com/acme/shop/pull/9",
+    ] {
+        live.find_pr_after_turn(tid, reply, gh.path.clone()).await;
+        assert!(gh.calls().is_empty(), "{reply}");
+    }
+    live.find_pr_after_turn(
+        tid,
+        "[review](https://github.com/acme/shop/pull/99)",
+        gh.path.clone(),
+    )
+    .await;
+    assert!(gh
+        .calls()
+        .iter()
+        .any(|a| a.starts_with("pr view https://github.com/acme/shop/pull/99 --json")));
+    assert!(
+        live.store.guard().session_pr(tid).unwrap().is_none(),
+        "gh answered for a different number"
+    );
+    live.find_pr_after_turn(
+        tid,
+        "[review](https://github.com/acme/shop/pull/9#discussion_r1)",
+        gh.path.clone(),
+    )
+    .await;
+    assert_eq!(
+        live.store.guard().session_pr(tid).unwrap().as_deref(),
+        Some(URL)
     );
     let _ = std::fs::remove_dir_all(dir);
 }
