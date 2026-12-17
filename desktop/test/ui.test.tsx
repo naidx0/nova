@@ -1956,3 +1956,13 @@ test("a module loaded after the first paint never fails the window; the transcri
   // The transcript draws its empty column until its module is in: one that fails says so, not an empty thread forever.
   assert.match(source, /loadThread\(\)\.then\(\(\) => viewIn\(true\), \(\) => report\("[^"]+ Restart Nova\."\)\)/);
 });
+
+// A side thread's reply linked `src/app.ts` and the click opened the parent's copy: the pane read the parent thread's
+// files. A child with a worktree of its own, or one on another computer, has files the parent's list does not name.
+test("a side thread's file links open the parent's Files only when it works in the parent's folder here", () => {
+  const files = { list: ["src/app.ts"], root: "/studio", open() {} };
+  assert.equal(app.sideFiles({ worktree: "" }, files), files);
+  assert.equal(app.sideFiles({ worktree: "nova/side-check" }, files), null);
+  assert.equal(app.sideFiles({ worktree: "", machine_name: "Studio Mac" }, files), null);
+  assert.match(source, /<ProjectFiles\.Provider value=\{sideFiles\(child, projectFiles\)\}>\s*<Transcript\s+key=\{child\.id\}/);
+});

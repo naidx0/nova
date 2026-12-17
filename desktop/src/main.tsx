@@ -115,6 +115,7 @@ import {
   duration,
   Follow,
   ProjectFiles,
+  type ProjectFileList,
   Host,
   OfflineBanner,
   notify,
@@ -335,6 +336,10 @@ const LAUNCH_GRACE_MS = 15_000;
 // other composer uses it for its next send only.
 export const pickScope = (thread?: string, newThread?: boolean) =>
   thread ? "thread" : newThread ? "default" : "draft";
+// A side thread's links and file chips open the parent's Files only when it works in the parent's own folder here: a
+// child with a worktree of its own, or on another computer, has files the parent's list does not name.
+export const sideFiles = (child: Pick<Subagent, "worktree" | "machine_name">, files: ProjectFileList | null) =>
+  child.worktree || child.machine_name ? null : files;
 // What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
 // the app's default model for that agent when the seat names none. Never the app's pick for New thread.
 export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>
@@ -1715,6 +1720,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     </button>
                   </div>
                   {sideData.error}
+                  <ProjectFiles.Provider value={sideFiles(child, projectFiles)}>
                   <Transcript
                     key={child.id}
                     messages={sideData.data?.messages || []}
@@ -1726,6 +1732,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     open={open}
                     stopTurn={() => void call("stopChild", { thread, id: child.id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
                   />
+                  </ProjectFiles.Provider>
                   {sideQuestions.map((q) => (
                     <Approval key={q.item.id} question={q} refresh={() => refreshThread(String(q.item.thread_id))} />
                   ))}
