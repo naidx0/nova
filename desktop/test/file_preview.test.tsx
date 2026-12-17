@@ -144,6 +144,28 @@ test("a thread on another computer previews through its host, and a guest's view
   assert.deepEqual(none.asked, [], "a guest never asks the host for a film");
 });
 
+test("a chip opens its file's own view: a written picture by its path, a published table, tree or drawing from its text", async () => {
+  const { openArtifact } = await import("../src/turn_files");
+  const opened: any[] = [];
+  const chip = (a: object, content: string | null) =>
+    openArtifact({ id: 1, turn_id: 1, title: "", path: "", kind: "code", ...a } as any, Promise.resolve(content), (p) => opened.push(p));
+  const csv = "city,country\nLisbon,Portugal\n";
+  const blocks = JSON.stringify({ blocks: [] });
+  await chip({ title: "chart", path: "out/chart.png", language: "text", thread: "7" }, null);
+  await chip({ title: "Cities", language: "csv" }, csv);
+  await chip({ title: "config.json", language: "json" }, '{"a":1}');
+  await chip({ title: "Logo", language: "svg", thread: "7" }, "<svg/>");
+  await chip({ title: "Notes", language: "json" }, blocks);
+  assert.deepEqual(opened, [
+    { tool: "Preview", name: "chart", path: "out/chart.png", thread: "7" },
+    { tool: "Preview", name: "Cities", path: "Cities.csv", source: csv },
+    { tool: "Preview", name: "config.json", path: "config.json", source: '{"a":1}' },
+    { tool: "Preview", name: "Logo", path: "Logo.svg", source: "<svg/>", thread: "7" },
+    // A page of blocks stays the document blocks.tsx draws.
+    { tool: "Preview", name: "Notes", markdown: blocks, source: blocks },
+  ]);
+});
+
 test("a CSV keeps quoted commas, quotes and line breaks; a TSV never reads a quote as one", () => {
   const rows = parse.parseDelimited(text("cities.csv"), ",");
   assert.equal(rows.length, 6);

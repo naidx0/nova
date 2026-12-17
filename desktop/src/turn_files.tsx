@@ -72,6 +72,8 @@ export default function HostPicture({ host, path }: { host: ThreadHost; path: st
   if (error === HOST_OFFLINE) return <p className="stepMissing" role="status">{HOST_OFFLINE}</p>;
   return src ? <img className="stepPicture" src={src} alt="" decoding="async" /> : null;
 }
+// What the harness's `artifact` tool publishes with a view of its own (docs/CORE-API.md "Harness tools").
+const PUBLISHED = new Set(["csv", "json", "svg"]);
 const namesBlocks = (text?: string) => {
   try {
     return Array.isArray(JSON.parse(text ?? "").blocks);
@@ -86,10 +88,13 @@ const namesBlocks = (text?: string) => {
 export async function openArtifact(a: TurnArtifact, content: Promise<string | null>, open: (p: Panel) => void) {
   const name = a.title || a.path;
   const from = a.thread ? { thread: a.thread } : {};
-  const kind = a.path ? fileKind(a.path) : null;
+  // A published table, JSON or drawing has no file: its title with its type's suffix names the view to draw it in.
+  const suffix = "." + a.language;
+  const path = a.path || (PUBLISHED.has(a.language ?? "") ? (name.toLowerCase().endsWith(suffix) ? name : name + suffix) : "");
+  const kind = path ? fileKind(path) : null;
   if (kind && binaryKind(kind)) {
     content.catch(() => {});
-    return open({ tool: "Preview", name, path: a.path, ...from });
+    return open({ tool: "Preview", name, path, ...from });
   }
   let page;
   try {
@@ -99,7 +104,7 @@ export async function openArtifact(a: TurnArtifact, content: Promise<string | nu
   }
   // Markdown and a page of blocks (JSON naming its blocks, drawn by blocks.tsx) stay documents.
   if (kind && kind !== "markdown" && !(kind === "json" && namesBlocks(page)))
-    return open({ tool: "Preview", name, path: a.path, source: page, ...from });
+    return open({ tool: "Preview", name, path, source: page, ...from });
   open(
     a.kind === "html" || a.language === "html" || artifactGlyph(a) === ImageGlyph || a.path.endsWith(".html")
       ? { tool: "Browser", name, html: page, source: page, ...from }
