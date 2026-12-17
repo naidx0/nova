@@ -1793,8 +1793,8 @@ impl Store {
 
     /// Any of the teammate's routine runs has not ended, whatever was recorded after it: one claimed whose thread is not
     /// made yet, or one whose thread is queued, running or waiting on a question. A record left open by a crash does not
-    /// count (its thread is no longer running; [`Store::end_interrupted_routine_runs`] ends one that never got a thread).
-    /// A failed read counts as running, so nothing starts twice.
+    /// count (its thread is no longer running; [`Store::end_interrupted_routine_runs`] ends it at start). A failed read
+    /// counts as running, so nothing starts twice.
     pub fn routine_running(&self, teammate: &str) -> bool {
         self.conn
             .query_row(
@@ -1812,12 +1812,22 @@ impl Store {
             .unwrap_or(true)
     }
 
-    /// End every open run that never got a thread: at startup none is being started, so each was cut short by a stop.
+    /// End every open run a stop cut short, at startup after [`Store::settle_orphans`]: one that never got a thread (none
+    /// is being started yet), and one whose thread is no longer queued, running or waiting. Exactly what
+    /// [`Store::routine_running`] does not count, so the Routines list and the scheduler agree on what still runs. A run
+    /// whose question still waits for the person keeps its thread waiting, and stays open for the answer.
     pub fn end_interrupted_routine_runs(&self) -> Result<usize> {
         self.conn.execute(
-            "UPDATE routine_runs SET status='failed', note='The app stopped before this run started.', ended_at=?1
-             WHERE ended_at IS NULL AND status='running' AND thread_id IS NULL",
-            [now()],
+            "UPDATE routine_runs SET status='failed', ended_at=?1, note=CASE WHEN thread_id IS NULL
+               THEN 'The app stopped before this run started.' ELSE 'This run ended when the app closed.' END
+             WHERE ended_at IS NULL AND status='running' AND (thread_id IS NULL
+               OR thread_id NOT IN (SELECT id FROM threads WHERE status IN (?2, ?3, ?4)))",
+            params![
+                now(),
+                ThreadStatus::Queued.as_str(),
+                ThreadStatus::Running.as_str(),
+                ThreadStatus::Waiting.as_str()
+            ],
         )
     }
 

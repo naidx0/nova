@@ -1949,7 +1949,10 @@ and role at the top of its prompt.
 // closed (with status "missed" when the routine skips such slots), "manual" Run now, "resume" an approved prior-session
 // question's relaunch. A routine keeps its newest 50 ended runs (`teammates::ROUTINE_RUNS_KEPT`): the store's
 // `routine_runs_kept` triggers drop the oldest ended ones whenever a run ends, whoever ends it, never one still open. A run
-// record with no thread is one being started; startup ends any left by a stop (`Store::end_interrupted_routine_runs`).
+// record with no thread is one being started. Startup, after it settles the runs the last close cut short, ends every open
+// record whose thread never came or is no longer queued, running or waiting (`Store::end_interrupted_routine_runs`, status
+// "failed"): what `Store::routine_running` does not count, so Run now and the scheduler agree. A run whose question still
+// waits for the person stays open for its answer.
 ```
 
 | App command | args | returns |
