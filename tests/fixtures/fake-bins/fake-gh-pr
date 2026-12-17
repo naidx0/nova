@@ -9,8 +9,12 @@ caller may rewrite between calls:
     {"auth": true,                 false: `auth status` fails, as a signed-out or unreachable gh does
      "view": {...},                `gh pr view --json` answer; null: no pull request for this branch
      "graphql": {...},             `gh api graphql` answer; null: the call fails
-     "logs": {"<job id>": "..."},  `gh run view --job <id> --log-failed` answers
-     "merge": null}                a string: `gh pr merge` refuses with it; else the view turns MERGED
+     "pages": {"<cursor>": {...}}, the answer to a `gh api graphql` call given `-f after=<cursor>`; null: it fails
+     "perms": {"<login>": "write"},`gh api repos/<o>/<r>/collaborators/<login>/permission`: the login's permission;
+                                   a login not listed is not a collaborator (HTTP 404); null: every call fails
+     "logs": {"<job id>": "..."},  `gh run view --job <id> --log-failed` answers; null: the call fails
+     "merge": null,                a string: `gh pr merge` refuses with it; else the view turns MERGED
+     "merge_queue": false}         true: `gh pr merge` succeeds and the request stays open, queued
 
 Every call appends its arguments, space separated, as one line to `<world.json>.log`. No network, no token.
 """
@@ -41,24 +45,41 @@ def main():
         print(json.dumps(view))
         return 0
     if head == ["api", "graphql"]:
-        answer = world.get("graphql")
+        after = [a[len("after="):] for a in args if a.startswith("after=")]
+        answer = world.get("pages", {}).get(after[0]) if after else world.get("graphql")
         if answer is None:
             print("HTTP 502: Bad Gateway", file=sys.stderr)
             return 1
         print(json.dumps(answer))
         return 0
+    if args[:1] == ["api"] and args[-1].endswith("/permission"):
+        perms = world.get("perms", {})
+        login = args[-1].split("/")[-2]
+        if perms is None:
+            print("HTTP 502: Bad Gateway", file=sys.stderr)
+            return 1
+        if login not in perms:
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            return 1
+        print(json.dumps({"permission": perms[login], "role_name": perms[login], "user": {"login": login}}))
+        return 0
     if head == ["run", "view"] and "--job" in args:
         job = args[args.index("--job") + 1]
-        print(world.get("logs", {}).get(job, ""))
+        logs = world.get("logs", {})
+        if job in logs and logs[job] is None:
+            print("HTTP 502: Bad Gateway", file=sys.stderr)
+            return 1
+        print(logs.get(job, ""))
         return 0
     if head == ["pr", "merge"]:
         refusal = world.get("merge")
         if refusal:
             print(refusal, file=sys.stderr)
             return 1
-        world["view"]["state"] = "MERGED"
-        with open(world_path, "w", encoding="utf-8") as f:
-            json.dump(world, f)
+        if not world.get("merge_queue"):
+            world["view"]["state"] = "MERGED"
+            with open(world_path, "w", encoding="utf-8") as f:
+                json.dump(world, f)
         return 0
     print("fake gh: unsupported " + " ".join(args), file=sys.stderr)
     return 2

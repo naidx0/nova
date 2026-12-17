@@ -84,16 +84,20 @@ fn view(head: &str, mergeable: &str, checks: &[(&str, &str)]) -> Value {
     })
 }
 
-/// `gh api graphql`'s answer with one unresolved thread per `(id, line, author, words)`, all from members.
-fn graphql(comments: &[(u64, u64, &str, &str)]) -> Value {
-    let threads: Vec<Value> = comments
-        .iter()
-        .map(|(id, line, who, body)| {
-            json!({ "isResolved": false, "isOutdated": false, "path": "src/form.ts", "line": line,
-                    "comments": { "nodes": [{ "databaseId": id, "body": body, "url": "", "authorAssociation": "MEMBER",
-                                             "author": { "login": who } }] } })
-        })
-        .collect();
+/// One review comment as GraphQL answers it: a person's, never edited by anyone else.
+fn comment(id: u64, who: &str, body: &str) -> Value {
+    json!({ "id": format!("PRRC_{id}"), "databaseId": id, "body": body, "url": "", "authorAssociation": "MEMBER",
+            "author": { "__typename": "User", "login": who }, "editor": null })
+}
+
+/// One unresolved thread on `src/form.ts` at `line`.
+fn thread_at(line: u64, comments: Vec<Value>) -> Value {
+    json!({ "id": format!("PRRT_{line}"), "isResolved": false, "isOutdated": false, "path": "src/form.ts",
+            "line": line, "comments": { "nodes": comments } })
+}
+
+/// `gh api graphql`'s answer with these unresolved `threads`.
+fn graphql_of(threads: Vec<Value>) -> Value {
     json!({ "data": { "repository": {
         "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
         "deleteBranchOnMerge": false, "viewerDefaultMergeMethod": "SQUASH",
@@ -101,8 +105,18 @@ fn graphql(comments: &[(u64, u64, &str, &str)]) -> Value {
                          "reviews": { "nodes": [] }, "reviewThreads": { "nodes": threads } } } } })
 }
 
+/// `gh api graphql`'s answer with one unresolved thread per `(id, line, author, words)`.
+fn graphql(comments: &[(u64, u64, &str, &str)]) -> Value {
+    graphql_of(
+        comments
+            .iter()
+            .map(|(id, line, who, body)| thread_at(*line, vec![comment(*id, who, body)]))
+            .collect(),
+    )
+}
+
 fn world(view: Value, graphql: Value) -> Value {
-    json!({ "auth": true, "view": view, "graphql": graphql,
+    json!({ "auth": true, "view": view, "graphql": graphql, "perms": { "rui": "write" },
             "logs": { "100": "== build\nerror: total expected 2, got 3" }, "merge": null })
 }
 
@@ -445,5 +459,91 @@ async fn a_request_the_agent_opened_lands_on_its_thread() {
         [json!({ "thread_id": bare, "pr_state": "open", "pr": URL })]
     );
     let _ = tid;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The follow-ups waiting on thread `tid`'s queue.
+fn queued(live: &Live, tid: i64) -> Vec<sequence_core::turnqueue::QueueItem> {
+    live.store.lock().unwrap().queue_list(tid).unwrap()
+}
+
+/// A watch hands the agent only words whose author can push to the repository now, as GitHub's permission check says,
+/// not as the comment's association claims: a reader, a bot, a deleted account, a former collaborator and a comment
+/// someone else edited are left out. Who can push is asked once per head.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_hands_on_only_words_from_someone_who_can_push() {
+    let (dir, app, tid, gh) = pr_thread("pr-trust");
+    let live = app.live.clone();
+    live.store
+        .lock()
+        .unwrap()
+        .set_status(tid, "running")
+        .unwrap();
+    let mut bot = comment(23, "helper-app", "Bump the lockfile.");
+    bot["author"]["__typename"] = json!("Bot");
+    let mut ghost = comment(24, "", "From a deleted account.");
+    ghost["author"] = Value::Null;
+    let mut edited = comment(25, "rui", "Words someone else put here.");
+    edited["editor"] = json!({ "login": "mal" });
+    let threads = vec![
+        thread_at(5, vec![comment(21, "rui", "Rename the total.")]),
+        thread_at(6, vec![comment(22, "mal", "Reader words.")]),
+        thread_at(7, vec![bot]),
+        thread_at(8, vec![ghost]),
+        thread_at(9, vec![edited]),
+        thread_at(10, vec![comment(26, "ex", "Not a collaborator any more.")]),
+    ];
+    let mut w = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql_of(threads),
+    );
+    w["perms"] = json!({ "rui": "write", "mal": "read", "helper-app": "admin" });
+    gh.set(w.clone());
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    let q = queued(&live, tid);
+    assert_eq!(q.len(), 1, "{q:?}");
+    assert!(q[0].text.contains("Rename the total."), "{}", q[0].text);
+    for other in [
+        "Reader words.",
+        "Bump the lockfile.",
+        "From a deleted account.",
+        "Words someone else put here.",
+        "Not a collaborator any more.",
+    ] {
+        assert!(!q[0].text.contains(other), "{other}: {}", q[0].text);
+    }
+    let asked = || {
+        gh.calls()
+            .into_iter()
+            .filter(|c| c.ends_with("/permission"))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        asked().contains(&"api repos/acme/shop/collaborators/mal/permission".to_string()),
+        "{:?}",
+        asked()
+    );
+    assert!(
+        !asked().iter().any(|c| c.contains("/helper-app/")),
+        "a bot is never asked about: {:?}",
+        asked()
+    );
+    // The same comments on the same head: GitHub is not asked again.
+    let before = asked().len();
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(asked().len(), before);
+    assert_eq!(queued(&live, tid).len(), 1);
+    // A push, and the reader may now push: asked again, and their words go.
+    w["view"]["headRefOid"] = json!(HEAD_B);
+    w["perms"]["mal"] = json!("maintain");
+    gh.set(w);
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    let q = queued(&live, tid);
+    assert_eq!(q.len(), 2, "{q:?}");
+    assert!(
+        q[1].text.contains("Reader words.") && !q[1].text.contains("Rename the total."),
+        "{}",
+        q[1].text
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
