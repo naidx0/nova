@@ -779,3 +779,35 @@ async fn a_partial_github_failure_sends_nothing_and_uses_no_follow_up() {
     assert_eq!(live.pr_watch_state(tid)["tries"], 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Turning a watch off takes back the follow-ups it queued; the person's own queued words stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turning_a_watch_off_takes_back_its_waiting_follow_ups() {
+    let (dir, app, tid, gh) = pr_thread("pr-off");
+    let live = app.live.clone();
+    live.store
+        .lock()
+        .unwrap()
+        .set_status(tid, "running")
+        .unwrap();
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
+        graphql(&[]),
+    ));
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    live.store
+        .lock()
+        .unwrap()
+        .queue_add(tid, "And update the docs.")
+        .unwrap();
+    assert_eq!(queued(&live, tid).len(), 2);
+    live.pr_watch_set(tid, false, gh.path.clone())
+        .await
+        .unwrap();
+    let q = queued(&live, tid);
+    assert_eq!(
+        q.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
+        ["And update the docs."]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

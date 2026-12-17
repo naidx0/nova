@@ -1203,6 +1203,46 @@ mod tests {
         );
     }
 
+    /// A PR watch's follow-up whose watch was turned off, or whose request merged or closed, is dropped when its turn
+    /// comes, and the next message goes instead; one for a request still watched and open goes.
+    #[test]
+    fn a_pr_watch_follow_up_whose_watch_ended_is_dropped_when_its_turn_comes() {
+        let api = api(Arc::new(Heard::default()));
+        let t = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Chat", "claude", None)
+            .unwrap();
+        let queue = |text: &str, who: Option<&str>| {
+            api.store
+                .lock()
+                .unwrap()
+                .queue_add_as(t, text, who)
+                .unwrap();
+        };
+        let next = || api.queue_after_turn(t, "").unwrap().map(|n| n.text);
+        queue("Fix the failing check.", Some(crate::pr_watch::WHO));
+        queue("Then the docs.", None);
+        assert_eq!(next().as_deref(), Some("Then the docs."), "no watch");
+        {
+            let s = api.store.lock().unwrap();
+            s.set_kv(&format!("thread.pr_watch.{t}"), "{}").unwrap();
+            s.set_session_pr(t, "https://github.com/acme/shop/pull/9")
+                .unwrap();
+            s.set_session_pr_state(t, Some("merged")).unwrap();
+        }
+        queue("Fix the failing check.", Some(crate::pr_watch::WHO));
+        assert_eq!(next(), None, "the request merged");
+        api.store
+            .lock()
+            .unwrap()
+            .set_session_pr_state(t, Some("open"))
+            .unwrap();
+        queue("Fix the failing check.", Some(crate::pr_watch::WHO));
+        assert_eq!(next().as_deref(), Some("Fix the failing check."));
+    }
+
     /// T56: Steer puts its text first (and stops the turn), Queue sends after what is queued, Auto goes on by itself
     /// until the reply says DONE or [`AUTO_TURNS`] turns ran, and Stop ends it.
     #[test]
