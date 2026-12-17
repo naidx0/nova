@@ -266,7 +266,7 @@ pub fn headless() -> R<()> {
         return Err("Usage: seq-bridge connect (set SEQUENCE_ID_URL to the registry)".into());
     }
     let app = boot::boot_with_seqd(
-        boot::Paths::app()?,
+        boot::open_store(boot::Paths::app()?).map_err(e)?,
         None,
         None,
         seq_shell::seqd_path().into(),

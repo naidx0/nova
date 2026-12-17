@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useRef, useState } from "react";
-import { connect, reason, rpc, subscribe, type ConnectLink, type ConnectMachine, type ConnectStatus, type Data } from "./api";
+import { connect, queries, reason, rpc, subscribe, type ConnectLink, type ConnectMachine, type ConnectStatus, type Data } from "./api";
 import { Monitor } from "./icons";
 import { Item } from "./menu";
 
@@ -18,6 +18,7 @@ export function useConnect() {
   const version = useRef(0);
   const changed = useCallback((next: ConnectStatus) => {
     const id = ++version.current;
+    queries.observeConnectStatus(next);
     setStatus(next);
     fail("");
     if (!next.bound) {

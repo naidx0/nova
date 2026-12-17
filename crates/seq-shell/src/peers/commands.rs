@@ -881,7 +881,7 @@ pub fn ask_device(
     prompt: &str,
     mode: Mode,
 ) -> R<(i64, String)> {
-    ask_device_with(live, parent, t, prompt, mode, None)
+    ask_device_with(live, parent, t, prompt, mode, None, None)
 }
 
 /// What an ask to a linked computer sends: the turn's own pick when it names a model; else the default-model order on
@@ -941,6 +941,7 @@ pub fn ask_device_with(
     prompt: &str,
     mode: Mode,
     pick: Option<&crate::peers::devices::DevicePick>,
+    depth: Option<u32>,
 ) -> R<(i64, String)> {
     let d = t.device.as_ref().ok_or("that teammate runs here")?;
     let pick = device_pick(
@@ -958,9 +959,11 @@ pub fn ask_device_with(
         prompt,
         mode,
         pick.as_ref(),
+        depth,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_pilot_on(
     live: &Arc<crate::live::Live>,
     parent: i64,
@@ -969,15 +972,18 @@ pub(crate) fn ask_pilot_on(
     prompt: &str,
     mode: Mode,
     direct: Option<&sequence_core::teammates::Teammate>,
+    depth: Option<u32>,
 ) -> R<(i64, String)> {
     use sequence_core::pilots::Permission;
     if t.device.is_some() {
-        return ask_device(
+        return ask_device_with(
             live,
             parent,
             t,
             prompt,
             crate::live::setup_mode(mode, t.approval),
+            None,
+            depth,
         );
     }
     // The wire format cannot represent a read-only seat or custom approval words.
@@ -1014,6 +1020,7 @@ pub(crate) fn ask_pilot_on(
         prompt,
         mode,
         pick.as_ref(),
+        depth,
     )
 }
 
@@ -1034,6 +1041,7 @@ pub(crate) fn ask_machine(
     prompt: &str,
     mode: Mode,
     pick: super::devices::DevicePick,
+    depth: Option<u32>,
 ) -> R<(i64, String)> {
     ask_target(
         live,
@@ -1044,6 +1052,7 @@ pub(crate) fn ask_machine(
         prompt,
         mode,
         Some(&pick),
+        depth,
     )
 }
 
@@ -1057,6 +1066,7 @@ fn ask_target(
     prompt: &str,
     mode: Mode,
     pick: Option<&super::devices::DevicePick>,
+    depth: Option<u32>,
 ) -> R<(i64, String)> {
     // Settings, Devices: a linked computer switched off gets no asks (T3 Code's per-environment switch); nothing is made
     // here and nothing is sent. The link, the circle and memory sync stay.
@@ -1121,9 +1131,9 @@ fn ask_target(
     } else {
         None
     };
-    let target = portable
-        .as_ref()
-        .map_or(DeviceTarget::Machine, DeviceTarget::Pilot);
+    let target = portable.as_ref().map_or(DeviceTarget::Machine(depth), |p| {
+        DeviceTarget::Pilot(p, depth)
+    });
     let (tid, task) = live.open_remote_target(parent, agent, mate, Some(&d.name), prompt, pick)?;
     let sent = peers.with(|m| {
         let sent = m.device_ask_routed(
@@ -1444,11 +1454,7 @@ pub(crate) fn run_thread(
     }
     // A wire thread id cannot contain '/', so a bare machine ask cannot name this Pilot's session.
     let pilot_thread;
-    let asked = match req
-        .envelope
-        .as_ref()
-        .filter(|e| e.route == seq_peer::PilotRoute::Pilot)
-    {
+    let asked = match req.envelope.as_ref().filter(|e| e.route.is_pilot()) {
         Some(env) => {
             let uid = env
                 .pilot_id
@@ -1662,6 +1668,14 @@ pub(super) fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunReq
         let device = peers
             .with_quiet(|m| Ok(m.device_of_chat(&req.chat_id) == Some(req.prompt.from_key)))
             .unwrap_or(false);
+        // Losing the link must not turn a verified delegate into a depth-zero peer turn.
+        if !device && req.envelope.is_some() {
+            let _ = peers.with(|m| {
+                m.run_failed(&chat, &run, "The computer is no longer linked.", now_ms());
+                Ok(())
+            });
+            return;
+        }
         let (teammate, limits) = plan.turn_actor(&req);
         let turn = crate::Turn {
             thread_id,

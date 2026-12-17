@@ -84,6 +84,9 @@ pub struct V2ThreadRow {
 /// One coding subagent (side session) belonging to a thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct V2SubagentRow {
+    /// Name of the linked computer, omitted for local work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_name: Option<String>,
     pub id: String,
     pub title: String,
     pub model: String,
@@ -596,6 +599,7 @@ fn build_thread_detail(
             None => 0,
         };
         subagents.push(V2SubagentRow {
+            machine_name: row.machine_name.clone(),
             id: row.id.to_string(),
             title: row.title.clone(),
             model: if row.model.is_empty() {
@@ -1129,10 +1133,7 @@ impl Api {
                     .collect();
                 let devices: HashMap<i64, String> = side_ids
                     .into_iter()
-                    .filter_map(|id| {
-                        let name = s.thread_teammate(id)?.device?.name;
-                        (!name.is_empty()).then_some((id, name))
-                    })
+                    .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
                     .collect();
                 Ok::<_, String>((started, devices, agents, pins, s.thread_owners()?))
             })
@@ -1264,7 +1265,7 @@ impl Api {
         // Command Center files a finished worktree thread under Settled, so its merge is no attention here.
         let attention_count = (snap.store_waiting - snap.store_merges).max(row_attention);
 
-        // Every thread's computer: a top-level row's own; a side thread's Pilot's linked computer, else its lead's.
+        // Every thread's computer: a top-level row's own; a side thread's linked computer, else its lead's.
         let mut machine_by_thread: HashMap<String, String> = threads
             .iter()
             .map(|r| (r.id.clone(), r.machine_name.clone()))
@@ -1555,6 +1556,7 @@ impl Api {
                     .thread(tid)
                     .map_err(crate::e)?
                     .ok_or_else(|| format!("thread {tid} not found"))?;
+                sequence_core::sessions::check_local_resume(&s, &thread).map_err(|e| e.message)?;
                 // A steer only adds a queue row. Reserve fresh starts under the same lock as the status read.
                 let working =
                     ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);
@@ -2442,6 +2444,10 @@ mod tests {
         assert_eq!(detail.subagents.len(), 1);
         assert_eq!(detail.subagents[0].title, "Audit retry tests");
         assert!(detail.subagents[0].running);
+        assert!(serde_json::to_value(&detail.subagents[0])
+            .unwrap()
+            .get("machine_name")
+            .is_none());
         assert!(!detail.subagents[0].done);
 
         let pr = detail.pr.expect("expected PR summary");

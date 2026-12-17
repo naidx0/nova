@@ -324,6 +324,24 @@ test("a repeated command is one line with how many of its runs failed", () => {
   assert.match(block(".steps .step[data-failed] .verb,\n.steps .aside .bad"), /color: var\(--bad18\)/);
 });
 
+test("large replies window history even in a dozen turns and keep the latest turn and its scroll anchor", () => {
+  const draw = (size: number) => {
+    const messages = Array.from({ length: 12 }, (_, i) => [
+      { id: 2 * i, role: "user", kind: "text", body: "Prompt " + i, created_at: i },
+      { id: 2 * i + 1, role: "agent", kind: "text", body: "word ".repeat(size), created_at: i },
+    ]).flat();
+    return renderToStaticMarkup(
+      <thread.Transcript messages={messages} live="" working={false} changes={[]} artifacts={[]} open={() => {}} />,
+    );
+  };
+  const short = draw(1), long = draw(500);
+  assert.match(short, /Prompt 0</);
+  assert.doesNotMatch(short, /longList/);
+  assert.ok(long.includes("longList") && !long.includes("Prompt 0<"));
+  assert.match(long, /data-turn="22"/);
+  assert.match(long, /Prompt 11</);
+});
+
 test("a turn of thousands of steps draws only the lines in view, in a list of its full height", () => {
   const rows = Array.from({ length: 400 }, (_, i) => (i % 2 ? "Ran  step " + i : "Edited  f" + i + ".ts  +1 -0"));
   const html = renderToStaticMarkup(<Steps rows={rows} seconds={600} />);
@@ -1444,6 +1462,18 @@ test("artifact launchers, approvals, the files card and the waiting line are fla
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(main, /Paperclip/);
   assert.doesNotMatch(css, /\n\.transcript \.changed \{[^}]*(border-radius|background)/, "the files card takes the shared card");
+});
+
+test("Overview marks remote subagents and leaves local ones unmarked", () => {
+  const agents = [{ id: "7", title: "Check the build", machine_name: "Studio", running: true }, { id: "8", title: "Review", done: true }];
+  const html = renderToStaticMarkup(<bench.Overview thread={{}} machine="This computer" branch="main" changes={[]} agents={agents}
+    pending={[]} plans={[]} open={none} close={none} />);
+  assert.equal(html.match(/class="machineBadge"/g)?.length, 1);
+  assert.match(html, />Studio</);
+  for (const selector of [".machineBadge", ".machineBadge svg", ".overview .ovRow:has(.machineBadge)", ".waitingOn:has(.machineBadge)"]) {
+    assert.match(block(selector), /var\(--/);
+    assert.doesNotMatch(block(selector), /\dpx\b/);
+  }
 });
 
 test("Overview names each subagent's model first, then what it works on", () => {

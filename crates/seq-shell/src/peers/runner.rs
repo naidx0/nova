@@ -31,11 +31,7 @@ impl RunPlan {
         req: &RunRequest,
     ) -> (Option<String>, Option<sequence_core::approval::Origin>) {
         // A portable UID identifies the sender's Pilot. Only a roster handle resolves here.
-        let Some(env) = req
-            .envelope
-            .as_ref()
-            .filter(|e| e.route == seq_peer::PilotRoute::Pilot)
-        else {
+        let Some(env) = req.envelope.as_ref().filter(|e| e.route.is_pilot()) else {
             return (self.teammate.clone(), None);
         };
         let limits = env
@@ -105,7 +101,7 @@ pub fn plan(req: &RunRequest, settings: Option<(String, MemberModel)>) -> Result
     };
     let sync_rule = seq_peer::workspace::sync_rule_file(&req.fetch);
     let teammate = req.pilot.clone().or_else(|| {
-        env.filter(|e| e.route == seq_peer::PilotRoute::Pilot)
+        env.filter(|e| e.route.is_pilot())
             .and_then(|e| e.pilot_id.clone())
     });
     // A named Pilot's verified envelope assembles the unified 8-section `<sequence>` system prompt
@@ -113,7 +109,7 @@ pub fn plan(req: &RunRequest, settings: Option<(String, MemberModel)>) -> Result
     let prompt = match env {
         // Only the signed continuation of the person's own thread carries their words directly.
         Some(e) if e.route == seq_peer::PilotRoute::Continue => inner_text(&req.prompt.text).into(),
-        Some(e) if e.route == seq_peer::PilotRoute::Pilot => {
+        Some(e) if e.route.is_pilot() => {
             use sequence_core::pilot_prompt::{
                 assemble, EffectiveMode, PilotPromptInput, PromptMemoryEntry, PromptRoute,
                 PromptSkill, RemoteConstraints,

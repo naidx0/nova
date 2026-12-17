@@ -786,7 +786,7 @@ pub fn dispatch(
             folder().ok().as_deref(),
             &api.thread_messages(id()?, None, None)?,
         ),
-        "changes" => files::changes(&folder()?)?,
+        "changes" => files::changes_kept(&folder()?)?,
         "read" => match files::host(api, &p)? {
             Some(h) => files::read_remote(api, &h, &s("name")?)?,
             None => files::read(&folder()?, &s("name")?)?,

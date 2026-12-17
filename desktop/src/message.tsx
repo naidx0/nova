@@ -16,16 +16,19 @@ import {
   FolderOpen,
   Globe,
   MessageSquare,
+  MachineBadge,
   ImageGlyph,
   Search,
   Sliders,
   SquarePen,
   Terminal,
 } from "./icons";
-import { duration, Host } from "./message_base";
+import { duration, Host, parsedBody, storedText } from "./message_base";
 export {
   duration,
   endsStream,
+  parsedBody,
+  storedText,
   errorTime,
   Follow,
   Host,
@@ -339,22 +342,6 @@ const toStep = (row: StepInput): Step => {
   const step = asStep(row.text, row.kind);
   return row.failed ? { ...step, failed: true, failures: 1 } : step;
 };
-// Cache plain messages too, but notice a replaced body. Both entries expire with the snapshot.
-const bodies = new WeakMap<Data, Data | null>();
-const sources = new WeakMap<Data, string>();
-export function parsedBody(row: Data) {
-  const { body } = row;
-  if (typeof body !== "string") return null;
-  if (sources.get(row) === body) return bodies.get(row)!;
-  let value: Data | null = null;
-  try {
-    const event = JSON.parse(body);
-    if (event && typeof event === "object") value = event;
-  } catch { /* Older messages are plain text. */ }
-  sources.set(row, body);
-  bodies.set(row, value);
-  return value;
-}
 const eventKind = (row: Data): string | undefined => {
   const kind = row.kind === "step" && parsedBody(row)?.kind;
   return typeof kind === "string" ? kind : undefined;
@@ -770,12 +757,13 @@ export type Background = {
   // What the command has printed so far.
   output?: string;
   model?: string;
+  machine?: string;
   // When it began (ms since the epoch).
   since?: number;
 };
 const sideWork = (a: Data): Background => ({
   id: a.id, kind: "thread", title: a.title || a.model || "Side thread", detail: a.title || "", model: a.model || undefined,
-  since: a.started_at_ms ?? undefined,
+  machine: a.machine_name, since: a.started_at_ms ?? undefined,
 });
 const callId = (row: Data): string | undefined => parsedBody(row)?.id;
 // The command a live turn is still running: its newest step runs a command that has not finished. It counts from the
@@ -814,6 +802,7 @@ export function WaitingLine({ work, now, details, stop }: {
       <Shimmer className="verb" text={verb} />
       {newest.model && <span className="model">{newest.model}</span>}
       <span className={command ? "what truncate cmd" : "what truncate"} title={newest.detail || newest.title}>{newest.title}</span>
+      <MachineBadge name={newest.machine} />
       {Number.isFinite(since) && <span className="clock">{elapsed(since, now)}</span>}
       <button type="button" aria-haspopup="dialog" onClick={details}>Details</button>
       {stop && <button type="button" onClick={stop}>Stop</button>}
@@ -963,23 +952,6 @@ export const Working = memo(function Working({ since, verb, face }: { since?: nu
     </div>
   );
 });
-
-// Only agent events are encoded. A user's example can itself be valid JSON.
-export function storedText(row: Record<string, any>) {
-  if (row.role === "user") return row.body;
-  const event = parsedBody(row);
-  if (event?.type === "text" && typeof event.delta === "string")
-    return event.delta;
-  if (event?.type === "thinking") return event.text;
-  if (event?.type === "step")
-    return [event.label, event.target, event.detail]
-      .filter(Boolean)
-      .join("  ");
-  if (event?.type === "error")
-    return event.message || event.error || row.body;
-  if (["done", "session", "usage", "result"].includes(event?.type)) return "";
-  return row.body;
-}
 
 // Partial events have already been written when a refresh overlaps a live stream.
 // Keep one React text tree per reply, including while the final snapshot catches up.

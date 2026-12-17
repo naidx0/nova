@@ -1059,6 +1059,15 @@ impl Harness for Arc<LocalHarness> {
         if caller.depth >= self.max_depth {
             return Err(HarnessError::DepthCap(self.max_depth));
         }
+        if task
+            .machine
+            .as_deref()
+            .is_some_and(|name| !crate::local_machine(name))
+        {
+            return Err(HarnessError::Failed(
+                "Linked computers require the desktop app.".into(),
+            ));
+        }
         if task.teammate.is_some() {
             return Err(HarnessError::Failed(format!(
                 "AI teammates run in the {} app, not here",

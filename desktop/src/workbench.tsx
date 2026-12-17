@@ -16,6 +16,7 @@ import {
   Rows3,
   ArrowLeft,
   Monitor,
+  MachineBadge,
   GitBranch,
   GitPullRequest,
   PanelRight,
@@ -1095,7 +1096,7 @@ export function SideThreads({ agents, pending, open }: { agents: Data[]; pending
             const state = agentState(a, pending);
             return (
               <Item key={a.id} icon={stateIcon[state]} label={a.title || a.model || "Side thread"}
-                hint={[state, a.title && a.model].filter(Boolean).join(" / ")}
+                hint={[a.machine_name, state, a.title && a.model].filter(Boolean).join(" / ")}
                 onClick={() => {
                   aim(undefined);
                   open({ tool: "Side thread", name: a.id });
@@ -1214,7 +1215,10 @@ export function Overview({
                 <Row
                   key={a.id}
                   icon={Icon}
-                  label={a.title && a.model ? <><span className="ovModel">{a.model}</span>{a.title}</> : a.title || a.model}
+                  label={<>
+                    {a.title && a.model ? <><span className="ovModel">{a.model}</span>{a.title}</> : a.title || a.model}
+                    <MachineBadge name={a.machine_name} />
+                  </>}
                   value={<span className={state.replace(" ", "")}>{state}</span>}
                   onClick={() => open({ tool: "Side thread", name: a.id })}
                 />

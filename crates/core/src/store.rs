@@ -3030,6 +3030,24 @@ impl Store {
         prompt: &str,
         teammate: &str,
     ) -> Result<(i64, String)> {
+        self.create_remote_task_on(
+            title, agent, parent_id, project, prompt, teammate, None, None,
+        )
+    }
+
+    /// Commit the destination and model with the task so a failed write never leaves a pending child.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_remote_task_on(
+        &self,
+        title: &str,
+        agent: &str,
+        parent_id: i64,
+        project: Option<&str>,
+        prompt: &str,
+        teammate: &str,
+        machine: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<(i64, String)> {
         let tx = self.conn.unchecked_transaction()?;
         let at = now();
         let thread_id =
@@ -3049,6 +3067,10 @@ impl Store {
             "INSERT INTO remote_tasks(task_id,thread_id,parent_id,agent,title,state,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,'pending',?6,?6)",
             params![task_id, thread_id, parent_id, agent, title, at],
         )?;
+        crate::sessions::set_runs_on(self, thread_id, machine.unwrap_or_default().trim())?;
+        if let Some(mark) = model {
+            self.add_message(thread_id, "agent", "model", mark)?;
+        }
         tx.commit()?;
         Ok((thread_id, task_id))
     }
@@ -3198,10 +3220,7 @@ impl Store {
         if changed != 1 {
             return Ok(false);
         }
-        tx.execute(
-            "DELETE FROM remote_tasks WHERE task_id IN (SELECT task_id FROM remote_tasks WHERE state!='pending' ORDER BY updated_at DESC,thread_id DESC LIMIT -1 OFFSET ?1)",
-            [KEEP_REMOTE_TASK_HISTORY],
-        )?;
+        Self::prune_remote_tasks(&tx)?;
         tx.commit()?;
         self.message_written(thread_id, true);
         self.reply_to_room(thread_id);
@@ -3252,13 +3271,30 @@ impl Store {
                 return Ok(0);
             }
         }
-        tx.execute(
-            "DELETE FROM remote_tasks WHERE task_id IN (SELECT task_id FROM remote_tasks WHERE state!='pending' ORDER BY updated_at DESC,thread_id DESC LIMIT -1 OFFSET ?1)",
-            [KEEP_REMOTE_TASK_HISTORY],
-        )?;
+        Self::prune_remote_tasks(&tx)?;
         tx.commit()?;
         Ok(pending.len())
     }
+
+    fn prune_remote_tasks(tx: &Transaction<'_>) -> Result<()> {
+        let expired: Vec<(String, i64)> = tx
+            .prepare(
+                "SELECT task_id,thread_id FROM remote_tasks WHERE state!='pending'
+                 ORDER BY updated_at DESC,thread_id DESC LIMIT -1 OFFSET ?1",
+            )?
+            .query_map([KEEP_REMOTE_TASK_HISTORY], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_>>()?;
+        for (task, thread) in expired {
+            // A legacy receipt may be the only proof this child ran remotely. Preserve any known name.
+            tx.execute(
+                "INSERT INTO app_kv(key,value) VALUES(?1,'') ON CONFLICT(key) DO NOTHING",
+                [crate::sessions::runs_on_key(thread)],
+            )?;
+            tx.execute("DELETE FROM remote_tasks WHERE task_id=?1", [task])?;
+        }
+        Ok(())
+    }
+
     /// Marks `thread`'s current run as one another of the person's computers placed in a folder here, or not
     /// ([`placed_run_key`]).
     pub fn set_placed_run(&self, thread: i64, placed: bool) -> Result<()> {
@@ -3340,6 +3376,7 @@ impl Store {
                 crate::turnqueue::next_mode_key(*g),
                 crate::turnqueue::effort_key(*g),
                 crate::turnqueue::own_prompt_key(*g),
+                crate::sessions::runs_on_key(*g),
                 crate::team::child_cap_key(*g),
                 crate::team::profile_cap_key(*g),
                 crate::agent_commands::thread_commands_key(*g),
@@ -9956,6 +9993,61 @@ mod tests {
             .map(|m| m.body)
             .collect();
         assert_eq!(said, ["made the page"]);
+    }
+
+    #[test]
+    fn legacy_remote_children_stay_remote_after_receipt_eviction() {
+        use crate::sessions::{check_local_resume, runs_on, runs_on_key, set_runs_on};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let s = Store::open(&path).unwrap();
+        let parent = s.create_thread("lead", "claude", None).unwrap();
+        let create = |s: &Store| {
+            s.create_remote_task("review", "codex", parent, None, "review", "")
+                .unwrap()
+        };
+        let finish = |s: &Store, task: &str| {
+            assert!(s
+                .finish_remote_task(task, RemoteTaskOutcome::Completed, "done")
+                .unwrap());
+        };
+        let (first, first_task) = create(&s);
+        let (second, second_task) = create(&s);
+        let (named, named_task) = create(&s);
+        for task in [&first_task, &second_task, &named_task] {
+            finish(&s, task);
+        }
+        // Older builds kept only the receipt, with no destination on the thread.
+        for child in [first, second] {
+            s.delete_kv(&runs_on_key(child)).unwrap();
+            assert_eq!(s.kv(&runs_on_key(child)).unwrap(), None);
+            assert!(check_local_resume(&s, &s.thread(child).unwrap().unwrap()).is_err());
+        }
+        set_runs_on(&s, named, "Studio").unwrap();
+        for _ in 0..KEEP_REMOTE_TASK_HISTORY - 2 {
+            create(&s);
+        }
+        drop(s);
+
+        let s = Store::open(&path).unwrap();
+        assert_eq!(
+            s.recover_remote_tasks("restart").unwrap() as i64,
+            KEEP_REMOTE_TASK_HISTORY - 2
+        );
+        assert!(s.remote_task(&first_task).unwrap().is_none());
+        assert!(s.remote_task(&second_task).unwrap().is_some());
+        finish(&s, &create(&s).1);
+        finish(&s, &create(&s).1);
+        assert!(s.remote_task(&second_task).unwrap().is_none());
+        assert!(s.remote_task(&named_task).unwrap().is_none());
+        for child in [first, second] {
+            let row = s.thread(child).unwrap().unwrap();
+            assert_eq!(check_local_resume(&s, &row).unwrap_err().code, "conflict");
+        }
+        assert_eq!(runs_on(&s, named).as_deref(), Some("Studio"));
+        let local = s.create_thread("local", "codex", Some(parent)).unwrap();
+        check_local_resume(&s, &s.thread(local).unwrap().unwrap()).unwrap();
     }
 
     #[test]

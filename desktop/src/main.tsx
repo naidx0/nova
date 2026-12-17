@@ -28,6 +28,7 @@ import {
   Square,
   FolderOpen,
   Monitor,
+  MachineBadge,
   GitBranch,
   Plus,
   AtSign,
@@ -76,6 +77,8 @@ import {
   rpc,
   reason,
   useQuery,
+  useLive,
+  queries,
   tools,
   olderModels,
   effortLabel,
@@ -92,6 +95,7 @@ import {
   type Model,
   type Provider,
   type Thread,
+  type Subagent,
   type DesktopRpc,
 } from "./api";
 import { Bot, ChannelTile, PilotModel, pilotPlaceholder, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
@@ -116,7 +120,6 @@ import {
   errorTime,
   Toasts,
   loadToasts,
-  endsStream,
 } from "./message_base";
 // The open thread's transcript and the questions over its composer draw what the bridge sends after the first paint.
 // Their module loads as the window opens (App's first effect), before that data; until it is in, the transcript's place
@@ -124,8 +127,10 @@ import {
 // the window (no Suspense), so a question and the column it shortens change together and the column keeps to its end.
 let view: typeof import("./thread") | undefined;
 const loadThread = () => import("./thread").then((m) => (view = m));
-const Transcript = (props: React.ComponentProps<typeof import("./thread").Transcript>) =>
-  view ? <view.Transcript {...props} /> : <div className="scroll transcript"><div className="measure" /></div>;
+function Transcript({ liveId, ...props }: Omit<React.ComponentProps<typeof import("./thread").Transcript>, "live"> & { liveId: string }) {
+  const live = useLive(liveId, (text) => text || "");
+  return view ? <view.Transcript {...props} live={live} /> : <div className="scroll transcript"><div className="measure" /></div>;
+}
 const Approval = (props: React.ComponentProps<typeof import("./thread").Approval>) =>
   view ? <view.Approval {...props} /> : null;
 // The resizable panes are not needed for the first paint: it lays the same panes out with plain CSS widths, and the
@@ -652,7 +657,6 @@ function App() {
   useEffect(() => slide(""), [roomy]);
   const [rename, setRename] = useState<Thread>();
   const [creating, setCreating] = useState(false);
-  const [speakers, setSpeakers] = useState<Record<string, string>>({});
   const [page, setPage] = useState("New thread"),
     [thread, setThread] = useState<string>();
   // Back and Forward over the screens and threads this window has shown.
@@ -707,17 +711,13 @@ function App() {
     [worktree, branch] = useState(false);
   const [pick, choose] = useState<Data>(),
     [rev, bump] = useState(0),
-    [config, settings] = useState(0),
     [error, report] = useState("");
   // The transcript's module loads as the window opens. One that cannot load says so, not an empty thread forever.
   const [, viewIn] = useState(!!view);
   useEffect(() => {
     if (!view) void loadThread().then(() => viewIn(true), () => report("Conversations did not load. Restart Nova."));
   }, []);
-  const revision = useRef(0);
-  type Stream = { text: string; finished?: number };
-  const [streams, stream] = useState<Record<string, Stream>>({}),
-    [busy, working] = useState(false),
+  const [busy, working] = useState(false),
     [stopping, setStopping] = useState<string>();
   // A message to a Pilot's DM or a channel is in flight from its send, by when it was sent, until its run shows in the
   // thread's detail, ends, fails or is stopped: the call returns as soon as the run starts, before any of that is read.
@@ -730,12 +730,17 @@ function App() {
     });
   // The thread open now, for a send that finishes after the person has moved on.
   const opened = useRef<string>(undefined);
-  const refresh = useCallback(() => bump(++revision.current), []);
+  const refreshThread = (id?: string) => queries.refresh(["home", "detail", "activity"], id);
+  // Secondary pages still pass a revision to their own queries after a local edit.
+  const refresh = useCallback(() => {
+    bump((n) => n + 1);
+    queries.refresh(["home", "detail", "activity", "usage", "machines", "remote_jobs"], thread);
+  }, [thread]);
   const input = useRef<HTMLTextAreaElement>(null);
   const archived = useQuery<Pick<Thread, "id" | "title">[]>(
-    popup === "Archive" ? "archived_threads" : "", {}, rev,
+    popup === "Archive" ? "archived_threads" : "",
   );
-  const snapshots = useQuery<Home>("home", {}, rev);
+  const snapshots = useQuery<Home>("home");
   const home = snapshots.data || empty;
   const [spaceId, selectSpace] = useState<string>();
   const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
@@ -743,10 +748,14 @@ function App() {
   const shared = thread && home.workbench.sessions?.[thread];
   const channels = new Map(home.channels.map((c) => [c.id, c]));
   const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
-  const models = useQuery("models", {}, config);
+  const models = useQuery("models");
   const providers: Provider[] = models.data?.providers || [];
   const accounts: Data[] = models.data?.accounts || [];
-  const detail = useQuery(thread ? "detail" : "", { thread }, rev);
+  const workspace = JSON.stringify([space?.id, project || home.projects[0]?.path]);
+  useEffect(() => queries.forget(), [workspace]);
+  const identity = { workspace, session: shared || undefined };
+  const detail = useQuery(thread ? "detail" : "", { thread }, 0, identity);
+  const streaming = useLive(thread, Boolean);
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
   const lands = pickScope(thread, task, page === "New thread");
@@ -773,9 +782,9 @@ function App() {
       .find((a) => a.provider === id)
       ?.accounts.find((a: Data) => a.is_default);
   const active = sub(provider?.id);
-  const usage = useQuery("usage", {}, config);
-  const fleet = useQuery("machines", {}, config);
-  const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs", {}, rev + config);
+  const usage = useQuery("usage");
+  const fleet = useQuery("machines");
+  const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs");
   const link = useConnect();
   useEffect(() => {
     if (link.offered) go("Machines");
@@ -806,14 +815,14 @@ function App() {
   const head = useQuery<string | null>(
     !guest && (scope.project || thread) ? "branch" : "",
     scope,
-    rev,
+    0, identity,
   );
-  const children: Data[] = detail.data?.detail.subagents || [];
+  const children: Subagent[] = detail.data?.detail.subagents || [];
   const child =
     panel?.tool === "Side thread"
       ? children.find((a) => a.id === panel.name)
       : undefined;
-  const sideData = useQuery(child ? "detail" : "", { thread: child?.id }, rev);
+  const sideData = useQuery(child ? "detail" : "", { thread: child?.id }, 0, identity);
   const sideQuestions = home.pending.filter(
     (q) => child && String(q.item.thread_id) === child.id,
   );
@@ -836,7 +845,7 @@ function App() {
   const changes = useQuery<Change[]>(
     current || panel?.tool === "Changes" ? via("changes", scope) : "",
     scope,
-    rev,
+    0, identity,
   );
   const [caret, setCaret] = useState<number>();
   const before = text.slice(0, caret ?? text.length);
@@ -844,7 +853,7 @@ function App() {
   const mention = before.match(/(?:^|\s)([@/])([^\s]*)$/);
   const slash = mention?.[1] === "/";
   // An open thread keeps its folder's files listed, so a file a message names opens in Files. The list is read again
-  // when its key moves, never on the global revision, which ticks on every event of a live run.
+  // when its key moves.
   const listing = fileListing({
     thread, workspace: current?.workspace, project: scope.project,
     picking: popup === "Search" || mention?.[1] === "@", changed: changes.data?.length ?? 0,
@@ -862,7 +871,7 @@ function App() {
   const edits = useQuery<{ id: number; files: Change[] }[]>(
     current && messages.some((m) => m.kind === "step") ? "turnChanges" : "",
     { thread },
-    rev,
+    0, identity,
   );
   const questions = home.pending.filter(
     (q) => String(q.item.thread_id) === thread,
@@ -870,7 +879,7 @@ function App() {
   opened.current = thread;
   const running = threadRunning(thread, {
     status: current?.status,
-    streaming: !!streams[thread || ""],
+    streaming,
     asked: !!asking[thread || ""],
     detail: detail.data?.detail,
   });
@@ -887,23 +896,20 @@ function App() {
   function stop() {
     const id = thread!;
     setStopping(id);
+    const turn = queries.turn(id);
     call("stop", { thread: id })
-      .then(() => settle(id))
-      .then(() =>
-        stream((last) =>
-          last[id] ? { ...last, [id]: { ...last[id], finished: revision.current + 1 } } : last,
-        ),
-      )
+      .then(() => {
+        if (queries.finish(id, turn)) settle(id);
+      })
       .catch((e) => {
         setStopping(undefined);
         report(reason(e));
-      })
-      .finally(refresh);
+      });
   }
   const newThread = page === "New thread";
   const starter = newThread || !!thread;
   const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
-  const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }, rev).data?.project as string | undefined;
+  const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }).data?.project as string | undefined;
   const pilotProvider = pilot && providers.find((p) => p.id === pilot.agent);
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
@@ -924,7 +930,7 @@ function App() {
   const access = useQuery<Modes | null>(
     coding && model ? "access" : "",
     { thread, model: model?.id || "", provider: provider?.id },
-    rev,
+    0, identity,
   );
   const mode = currentMode(access.data, prefs.modes, thread, provider?.id);
   // A pick is kept for the provider, so every new thread on it starts in that mode; in a thread it is also that
@@ -933,7 +939,7 @@ function App() {
     if (access.data) save({ modes: { ...prefs.modes, [access.data.provider]: id } });
     if (thread) {
       await call("mode", { thread, model: model.id, provider: provider.id, mode: id });
-      refresh();
+      queries.refresh(["access"], thread);
     }
   }
   const limits: Data[] = usage.data?.meters || usage.data?.limits || [];
@@ -964,10 +970,11 @@ function App() {
         : page;
   const machineName =
     (current as Data)?.machine_name ||
+    (thread && home.workbench.machine_by_thread?.[thread]) ||
     machines.find((m) => m.key === machine || (machine === "local" && m.this))
       ?.name ||
     "This computer";
-  const activity = useQuery(work ? "activity" : "", {}, rev);
+  const activity = useQuery(work ? "activity" : "");
   async function messagePilot(id: string) {
     const dm = await call("dm", { id });
     go("Pilots", String(dm.thread_id));
@@ -1021,7 +1028,7 @@ function App() {
   const read = useRef<Home>(undefined);
   useEffect(() => {
     const was = read.current, is = (read.current = snapshots.data), open = document.hasFocus() && thread;
-    if (is && was) void loadBench().then((b) => b.tell(was, is, open, speakers, now.current.go));
+    if (is && was) void loadBench().then((b) => b.tell(was, is, open, queries.speakers, now.current.go));
   }, [snapshots.data]);
 
   const [drafts] = useState(new Map<string, string>());
@@ -1067,25 +1074,19 @@ function App() {
     search("");
     open(undefined);
     report("");
-    refresh();
-    if (page === "Machines") void link.refreshStatus();
-    if (page === "Usage" || page === "Machines") settings((n) => n + 1);
+    if (page === "Machines") {
+      void link.refreshStatus();
+      queries.refresh(["machines", "remote_jobs"]);
+    }
+    if (page === "Usage") queries.refresh(["usage"]);
   }
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     setMotion(!!(prefs as Data).lowPower);
   }, [prefs, theme]);
   useEffect(() => {
-    let frame = 0,
-      timer = 0;
-    let batch: Record<string, Stream> = {};
-    const update = () => {
-      if (!timer)
-        timer = window.setTimeout(() => {
-          timer = 0;
-          refresh();
-        }, 140);
-    };
+    let frame = 0;
+    const schedule = (flush: () => void) => { frame = requestAnimationFrame(flush); };
     const takeLink = () => window.nova.roomLink?.().then((url) => {
       if (url) {
         form("Join room");
@@ -1115,43 +1116,9 @@ function App() {
       if (topic.startsWith("terminal://") || topic.startsWith("actions.")) return;
       // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
       if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
-      if (topic === "offline") {
-        report("Engine disconnected. Restart Nova.");
-        return;
-      }
-      if (topic.startsWith("usage://") || topic.startsWith("accounts://"))
-        settings((n) => n + 1);
-      const event = payload?.event,
-        id = payload?.thread_id;
-      if (topic === "thread://event" && event?.type === "text") {
-        if (payload.author)
-          setSpeakers((prev) => prev[id] === payload.author ? prev : { ...prev, [id]: payload.author });
-        const pending = batch[id] ??= { text: "" };
-        pending.text += event.delta;
-      } else {
-        if (topic === "thread://event" && event?.type === "done") settings((n) => n + 1);
-        if (id && endsStream(event)) {
-          (batch[id] ??= { text: "" }).finished = revision.current + 1;
-          settle(String(id));
-        }
-        update();
-      }
-      if (!frame)
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          const pending = batch;
-          batch = {};
-          if (Object.keys(pending).length)
-            stream((last) => {
-              const next = { ...last };
-              for (const [id, delta] of Object.entries(pending)) {
-                const prior = last[id];
-                const text = (prior?.finished ? "" : prior?.text || "") + delta.text;
-                if (text) next[id] = { text, finished: delta.finished };
-              }
-              return next;
-            });
-        });
+      if (topic === "offline") report("Engine disconnected. Restart Nova.");
+      const ended = queries.dispatch(topic, payload, schedule);
+      if (ended) settle(ended);
     });
     const onError = (e: PromiseRejectionEvent) => {
       e.preventDefault();
@@ -1186,28 +1153,13 @@ function App() {
     window.addEventListener("mouseup", mouse);
     return () => {
       unlisten();
-      clearTimeout(timer);
       cancelAnimationFrame(frame);
+      queries.flush();
       window.removeEventListener("unhandledrejection", onError);
       window.removeEventListener("keydown", key);
       window.removeEventListener("mouseup", mouse);
     };
-  }, [refresh]);
-  // A terminal event can arrive before the final detail response, even in the last text frame.
-  useLayoutEffect(() => {
-    const complete = Object.keys(streams).filter((id) => {
-      const end = streams[id].finished;
-      if (end === undefined) return false;
-      if (id === thread) return detail.revision >= end;
-      if (id === child?.id) return sideData.revision >= end;
-      return true;
-    });
-    if (complete.length) stream((last) => {
-      const next = { ...last };
-      for (const id of complete) if (next[id] === streams[id]) delete next[id];
-      return next;
-    });
-  }, [streams, thread, detail.revision, child?.id, sideData.revision]);
+  }, []);
   function command(t: string) {
     if (tools.includes(t)) {
       open({ tool: t });
@@ -1218,7 +1170,7 @@ function App() {
   const commands = ["New thread", ...pages, ...tools, "Settings"];
   const slashes = coding && provider ? slashCommands(provider.id) : [];
   const reported = useQuery<{ name: string; description: string }[]>(
-    slash && coding && provider ? "agent_commands" : "", { ...scope, provider: provider?.id }, rev,
+    slash && coding && provider ? "agent_commands" : "", { ...scope, provider: provider?.id },
   );
   const matchesToken = (s: string) => s.toLowerCase().includes(mention![2].toLowerCase());
   type Suggestion = { label: string; hint?: string; icon: React.ComponentType; insert?: string };
@@ -1362,7 +1314,7 @@ function App() {
           giveBack(said, id, opened.current, drafts, type);
           throw err;
         } finally {
-          refresh();
+          refreshThread(id);
         }
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
@@ -1387,7 +1339,7 @@ function App() {
       }
       drafts.delete(thread || "new");
       type("");
-      refresh();
+      refreshThread(tid);
     } finally {
       setCaret(undefined);
       working(false);
@@ -1397,7 +1349,9 @@ function App() {
   function act(t: Thread, action: string | { Rename: string }) {
     return call("action", { thread: t.id, action }).then(() => {
       if (action === "Archive" && thread === t.id) go("New thread");
-      else refresh();
+      if (action === "Archive") queries.forget(t.id);
+      queries.refresh(action === "Settle" || action === "Unsettle"
+        ? ["home", "detail", "changes", "usage"] : ["home", "archived_threads"], t.id);
       if (action !== "Settle" && action !== "Archive") return;
       const said = action === "Settle" ? "Settled" : "Archived";
       notify((toast) => toast.success(said, {
@@ -1407,7 +1361,7 @@ function App() {
           label: "Undo",
           onClick: () => void (action === "Settle"
             ? call("action", { thread: t.id, action: "Unsettle" })
-            : call("restore_thread", { thread: t.id })).then(refresh),
+            : call("restore_thread", { thread: t.id })).then(() => queries.refresh(["home", "archived_threads"], t.id)),
         },
       }));
     });
@@ -1588,11 +1542,12 @@ function App() {
     choose(next);
     if (effort && lands === "default")
       call("default", { provider: p.id, model: m.id, effort }).then(() =>
-        settings((n) => n + 1),
+        queries.refresh(["models"]),
       );
   };
   function useProject(path: string) {
     repo(path);
+    queries.refresh(["home"]);
     computer("local");
     branch(false);
     go("New thread");
@@ -1672,6 +1627,7 @@ function App() {
                   <div className="line">
                     <div className="min-w-0">
                       <b className="block truncate">{child.title}</b>
+                      <MachineBadge name={child.machine_name} />
                       <small className="block truncate">{[child.model, child.effort, child.worktree].filter(Boolean).join(" / ")}</small>
                     </div>
                     <button className="shrink-0" onClick={() => go("Thread", child.id)}>
@@ -1682,21 +1638,22 @@ function App() {
                   <Transcript
                     key={child.id}
                     messages={sideData.data?.messages || []}
-                    live={streams[child.id]?.text || ""}
+                    liveId={child.id}
+                    position={sideData.position}
                     working={child.running && !sideQuestions.length}
                     changes={[]}
                     artifacts={sideData.data?.artifacts || []}
                     open={open}
-                    stopTurn={() => void call("stopChild", { thread, id: child.id }).then(refresh, (e) => report(reason(e)))}
+                    stopTurn={() => void call("stopChild", { thread, id: child.id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
                   />
                   {sideQuestions.map((q) => (
-                    <Approval key={q.item.id} question={q} refresh={refresh} />
+                    <Approval key={q.item.id} question={q} refresh={() => refreshThread(String(q.item.thread_id))} />
                   ))}
                   {child.running && (
                     <button
                       onClick={() =>
                         call("stopChild", { thread, id: child.id }).then(
-                          refresh,
+                          () => refreshThread(thread),
                         )
                       }
                     >
@@ -1704,7 +1661,7 @@ function App() {
                     </button>
                   )}
                   <SideComposer key={"say" + child.id} title={child.title || child.model} running={child.running}
-                    send={(say) => call("send", sideSend(child.id, say)).then(refresh, (e) => {
+                    send={(say) => call("send", sideSend(child.id, say)).then(() => refreshThread(child.id), (e) => {
                       report(reason(e));
                       throw e;
                     })} />
@@ -2111,8 +2068,7 @@ function App() {
             title="Refresh"
             onClick={() => {
               void link.refreshStatus();
-              refresh();
-              settings((n) => n + 1);
+              queries.refresh();
             }}
           >
             <RefreshCw />
@@ -2204,9 +2160,10 @@ function App() {
                     messages={messages}
                     conversation={pilot || channel ? {
                       pilot, members: detail.data?.members || [], pilots: home.pilots,
-                      speaker: speakers[thread!],
+                      speaker: queries.speakers[thread!],
                     } : undefined}
-                    live={streams[thread!]?.text || ""}
+                    liveId={thread!}
+                    position={detail.position}
                     working={running && !questions.length}
                     sent={asking[thread!]}
                     changes={coding ? changes.data || [] : []}
@@ -2215,8 +2172,8 @@ function App() {
                     open={open}
                     agents={children}
                     stopAgents={() => void Promise.all(children.filter((a) => a.running)
-                      .map((a) => call("stopChild", { thread, id: a.id }))).then(refresh, (e) => report(reason(e)))}
-                    stopAgent={(id) => void call("stopChild", { thread, id }).then(refresh, (e) => report(reason(e)))}
+                      .map((a) => call("stopChild", { thread, id: a.id }))).then(() => refreshThread(thread), (e) => report(reason(e)))}
+                    stopAgent={(id) => void call("stopChild", { thread, id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
                     stopTurn={stop}
                     root={current ? rootOf(current, rows) : scope.project}
                   />
@@ -2253,7 +2210,7 @@ function App() {
                   </div>
                 )}
                 {questions.map((q) => (
-                  <Approval key={q.item.id} question={q} refresh={refresh} />
+                  <Approval key={q.item.id} question={q} refresh={() => refreshThread(String(q.item.thread_id))} />
                 ))}
                 {popup === "Project" && (
                   <Menu label="Repository" close={() => menu("")}>
@@ -2387,7 +2344,7 @@ function App() {
                 )}
                 {(unoffered || detail.data?.checkpoint || detail.data?.detail.limit) && (
                   <Suspense fallback={null}>
-                    <ThreadActions thread={thread || ""} hold={detail.data?.detail.limit} refresh={refresh} report={report}
+                    <ThreadActions thread={thread || ""} hold={detail.data?.detail.limit} refresh={() => refreshThread(thread)} report={report}
                       unavailable={unoffered}
                       run={coding && !task && thread && model && detail.data?.checkpoint && !running
                         ? { checkpoint: detail.data.checkpoint, provider: provider.id, model: model.id,
@@ -2535,7 +2492,7 @@ function App() {
                         key={pilot.id}
                         pilot={pilot}
                         provider={pilotProvider}
-                        refresh={refresh}
+                        refresh={() => refreshThread(thread)}
                         open={popup === "Pilot model"}
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
@@ -2714,7 +2671,7 @@ function App() {
               machines,
               start: settingsAt,
               close: () => menu(""),
-              refresh: () => settings((n) => n + 1),
+              refresh: () => queries.refresh(["models", "usage", "access"]),
             }}
           />
         </Suspense>

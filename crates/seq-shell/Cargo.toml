@@ -108,7 +108,6 @@ jiff.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 # The folder a git-URL plugin clones into (src/receipt.rs); already in the tree.
 tempfile = "3"
-regex = "1"
 # The mailbox client (src/peers/mailbox_net.rs, deploy/mailbox): the list and drops over HTTPS with reqwest as
 # seq-http-bridge has it, pickup over a WebSocket with tokio-websockets as iroh-relay has it, certificates checked by
 # the platform verifier as reqwest does. All already in the tree, here and in native/.
@@ -144,6 +143,8 @@ objc2 = "0.6"
 enigo = { version = "0.6.1", default-features = false }
 
 [dev-dependencies]
+# The pattern parallax.rs's scanner is held to (its test); the app links no regex engine.
+regex = "1"
 # Tests keep their secrets in a throwaway store, never the OS credential store (seq-vault `testing`).
 seq-vault = { path = "../seq-vault", features = ["testing"] }
 seq-providers = { path = "../seq-providers", features = ["test-support"] }

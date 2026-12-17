@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { MessageSquare, Terminal, X } from "./icons";
+import { MachineBadge, MessageSquare, Terminal, X } from "./icons";
 import { elapsed, type Background } from "./message";
 // Details: each piece of work the turn waits on, what it runs in full, and a way to stop it or, for a side thread, to
 // go to it. The backdrop and the close button shut it, and Escape (below).
@@ -31,6 +31,7 @@ export function BackgroundWork({ work, now, close, stop, open }: {
               <div className="bgLine">
                 {w.kind === "command" ? <Terminal /> : <MessageSquare />}
                 <span className="bgTitle truncate" title={w.title}>{w.title}</span>
+                <MachineBadge name={w.machine} />
                 <span className="bgState">{w.kind === "command" ? "Running" : "Waiting"}</span>
                 {w.since !== undefined && <span className="clock">{elapsed(w.since, now)}</span>}
               </div>
