@@ -57,9 +57,10 @@ async fn production_pump_associates_batched_text_and_artifact_with_the_run() {
         .unwrap()
         .run_proof_snapshot("run-a", thread)
         .unwrap();
+    // Changed with the per-window write: the two pieces queued together are stored as one row of the run.
     assert_eq!(
         snapshot.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
-        vec![input, input + 1, input + 2]
+        vec![input, input + 1]
     );
     assert_eq!(snapshot.artifacts.len(), 1);
     assert_eq!(snapshot.artifacts[0].content, "<p>run output</p>");
@@ -91,11 +92,16 @@ async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
         .unwrap()
         .create_thread("stream", "claude", None)
         .unwrap();
+    // Changed with the per-window write: pieces are stored a window (or 16 KiB) at a time, so the stream is counted
+    // in its words, not its rows, and each piece is long enough that it takes many writes.
+    const WORDS: usize = 10_000 * 100;
     let (tx, rx) = mpsc::channel(10_001);
     for _ in 0..10_000 {
-        tx.send(AgentEvent::Text { delta: "x".into() })
-            .await
-            .unwrap();
+        tx.send(AgentEvent::Text {
+            delta: "x".repeat(100),
+        })
+        .await
+        .unwrap();
     }
     drop(tx);
 
@@ -141,14 +147,9 @@ async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
                     std::time::Instant::now() < by,
                     "the 10,000-event stream was not fully stored in 60 s ({reads} reads)"
                 );
-                let stored = store
-                    .lock()
-                    .unwrap()
-                    .messages(thread, 0, 10_001)
-                    .unwrap()
-                    .len();
+                let stored = stored_text(&store.lock().unwrap(), thread).len();
                 reads += 1;
-                if stored == 10_000 {
+                if stored == WORDS {
                     break;
                 }
                 if stored > 0 {
@@ -166,15 +167,7 @@ async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
         mid_stream > 0,
         "no chat read completed while 10,000 events were being stored ({reads} reads)"
     );
-    assert_eq!(
-        store
-            .lock()
-            .unwrap()
-            .messages(thread, 0, 10_001)
-            .unwrap()
-            .len(),
-        10_000
-    );
+    assert_eq!(stored_text(&store.lock().unwrap(), thread).len(), WORDS);
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }
