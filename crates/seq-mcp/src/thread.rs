@@ -871,9 +871,10 @@ mod tests {
                 depth: 0,
             },
         );
-        let mut reads = 0;
+        let start = tokio::time::Instant::now();
+        let mut reads = Vec::new();
         let wait = server.wait_for(1, Some(1), |_| {
-            reads += 1;
+            reads.push(start.elapsed());
             Ok(None::<String>)
         });
         let error = tokio::time::timeout(Duration::from_secs(2), wait)
@@ -881,7 +882,10 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert!(error.contains("No answer within 1s"), "{error}");
-        assert_eq!(reads, 1, "only the initial lookup");
+        // One lookup before parking. At expiry SQLite can already hold a pick whose notification is late.
+        assert_eq!(reads.len(), 2, "only the initial and deadline lookups");
+        assert!(reads[0] < Duration::from_secs(1));
+        assert!(reads[1] >= Duration::from_secs(1));
     }
 
     /// Lane F slice 1: `agent_wait` hands the caller the same capped result `await` returns
