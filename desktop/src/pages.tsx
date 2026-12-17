@@ -5315,6 +5315,7 @@ export function Settings({
   refresh,
   home,
   machines,
+  importProjects,
   start = "Appearance",
 }: {
   prefs: Prefs;
@@ -5329,6 +5330,7 @@ export function Settings({
   refresh: () => void;
   home: Home;
   machines: Data[];
+  importProjects?: () => void;
   // The tab it opens on: Edit profile in the profile menu opens General.
   start?: string;
 }) {
@@ -5409,6 +5411,9 @@ export function Settings({
                     {home.projects.length === 1 ? "project" : "projects"}
                   </code>
                 </Row>
+                {importProjects && <Row title="Project history" note="Bring in conversations from Claude Code and Codex">
+                  <button className="sq row" onClick={importProjects}>Import projects</button>
+                </Row>}
                 <Row
                   title="Favorite models"
                   note="Star a model in the picker to keep it at the top"

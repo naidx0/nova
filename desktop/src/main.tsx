@@ -106,6 +106,8 @@ const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
 const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
 const ThreadActions = lazy(loadPages);
+const HistorySheet = lazy(() => import("./project_history"));
+const ImportedThread = lazy(() => import("./project_history").then(m => ({ default: m.ImportedThread })));
 const RoomInvite = lazy(() => import("./room_invite"));
 // Each agent's own mark: it loads with the pages, after the first paint.
 let Logo: typeof import("./connectors_logos").ProviderLogo | undefined;
@@ -778,6 +780,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const snapshots = useQuery<Home>("home");
   const home = snapshots.data || empty;
+  const [historySheet, showHistory] = useState<"first" | "settings">();
+  useEffect(() => {
+    if (!snapshots.data || home.projects.length || home.workbench.threads.length) return;
+    let active = true;
+    void rpc("first_run").then(({ done }) => {
+      if (active && !done && !draftVersion.current) showHistory(h => h || "first");
+    }, () => {});
+    return () => { active = false; };
+  }, [!!snapshots.data]);
   const [spaceId, selectSpace] = useState<string>();
   const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
   const [multi, multiplayer] = useState(false);
@@ -1321,7 +1332,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
   const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
-  const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
+  const canSend = !detail.data?.imported && (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   useEffect(() => {
     if (snapshots.error || models.error) queued.current = undefined;
     if (!ready) return;
@@ -2287,7 +2298,19 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}
               data-beside={beside || undefined}>
               {shared && <Suspense fallback={null}><Session key={thread} thread={thread!} guest={shared === "member"} typing={text.length} /></Suspense>}
-              {shared !== "member" && <>
+              {detail.data?.imported ? (
+                <Suspense fallback={null}>
+                  <ImportedThread source={detail.data.imported} messages={messages} start={draft => {
+                    repo(current?.folder);
+                    computer("local");
+                    branch(false);
+                    multiplayer(false);
+                    go("New thread");
+                    type(draft + (drafts.get("new") || ""));
+                    requestAnimationFrame(() => input.current?.focus());
+                  }} />
+                </Suspense>
+              ) : shared !== "member" && <>
               {newThread ? (
                 <div className="welcome measure">
                   <div
@@ -2806,6 +2829,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             thread={thread} close={() => { form(""); refresh(); }} open={(id) => { form(""); refresh(); go("Thread", id); }} />
         </Suspense>
       )}
+      {historySheet && (
+        <Suspense fallback={null}>
+          <HistorySheet first={historySheet === "first"} close={() => showHistory(undefined)}
+            finish={(id, note) => {
+              refreshThread(id || undefined);
+              if (id) now.current.go("Thread", id);
+              notify(toast => toast.info(note));
+            }} />
+        </Suspense>
+      )}
       {popup === "Settings" && (
         <Suspense fallback={null}>
           <Settings
@@ -2821,6 +2854,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               home,
               machines,
               start: settingsAt,
+              importProjects: () => { menu(""); showHistory("settings"); },
               close: () => menu(""),
               refresh: () => queries.refresh(["models", "usage", "access"]),
             }}
