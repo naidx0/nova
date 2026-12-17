@@ -341,7 +341,12 @@ test(
     assert.equal(typeof (await call("models")).providers[0].id, "string");
     assert.ok(Array.isArray((await call("memory")).notes));
     assert.ok(Array.isArray(await call("audit")));
-    assert.ok(Array.isArray((await call("routines")).pilots));
+    const routines = await call("routines");
+    assert.ok(Array.isArray(routines.pilots));
+    // One row per routine (none yet) and the editor's five starting points, each a whole routine.
+    assert.deepEqual(routines.rows, []);
+    assert.deepEqual(routines.templates.map((t) => t.id), ["inbox", "prs", "ci", "deps", "standup"]);
+    assert.ok(routines.templates.every((t) => t.name && t.blurb && t.routine.prompt && t.routine.enabled));
     assert.ok(
       (
         await call("search", {
