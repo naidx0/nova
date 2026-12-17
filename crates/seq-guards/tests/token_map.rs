@@ -24,10 +24,11 @@ fn the_token_page_says_what_the_code_says() {
 #[test]
 fn the_brand_book_lists_the_text_styles_the_roles_draw() {
     let css = read("desktop/src/theme.css");
+    // Changed expectation: the packaged faces ship as WOFF2 (same tables and glyphs, fewer bytes).
     for font in ["Geist", "GeistMono"] {
-        assert!(css.contains(&format!("{font}.ttf")));
+        assert!(css.contains(&format!("{font}.woff2\") format(\"woff2\")")));
         assert!(seq_guards::repo_root()
-            .join(format!("desktop/src/fonts/{font}.ttf"))
+            .join(format!("desktop/src/fonts/{font}.woff2"))
             .is_file());
     }
     assert!(css.contains("tabular-nums"));

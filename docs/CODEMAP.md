@@ -488,6 +488,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/measure-footprint.ps1` | measures the Windows release: binary sizes and idle and in-chat working sets |
 | `scripts/measure-relay.ps1` | measures seq-relay memory: idle, two clients, after forwarding frames |
 | `scripts/net-proof.sh` | proves the peer loop between two IP networks over iroh with relays off (Linux, root) |
+| `scripts/perf-report.mjs` | one before-and-after perf report of the shipped desktop app: sizes, lines per area, seqd delegation, bridge calls, launch, memory and thread opening, N runs with median and spread (docs/bench/PERF-REPORT.md) |
 | `scripts/poison-free-locks.mjs` | moves every crate on core from std's `Mutex`, `RwLock` and `Condvar` to `sequence_core::sync` (imports and paths only) |
 | `scripts/pr-shape.mjs` | CI only (pr.yml): a pull request's title is `type(scope): what changes` and its body has the template's sections in order, filled in, with no attribution footer |
 | `scripts/precheck.mjs` | checks new units have documented purposes before commit |

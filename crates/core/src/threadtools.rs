@@ -40,8 +40,6 @@ pub const ENV_RUN: &str = "SEQUENCE_RUN_ID";
 /// The kit cards a `thread_post` card can name: a question with options to pick, an approval, a Pilot's answer. The
 /// ticket card (`card = "ticket"`, with its status and owner) comes only from `tickets_create`.
 pub const CARD_KINDS: [&str; 4] = ["question", "approval", "answer", "form"];
-/// The question card's tag for an `approval_ask` card: `ask:<card message id>`; the person's pick is stored against it.
-pub const ASK_TAG: &str = "ask:";
 /// The approval card's choices when the card names none.
 pub const APPROVAL_OPTIONS: [&str; 2] = ["Approve", "Deny"];
 

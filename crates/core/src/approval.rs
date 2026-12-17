@@ -367,14 +367,8 @@ pub const NOBODY_TO_ANSWER: &str = "Nobody is here to answer; go on with your be
 
 /// Why a card's yes covers that call only: the card offers no "Always allow" and says this instead.
 pub const ONCE_REMOTE: &str = "Asked for from another computer: a yes covers this call only.";
-pub const ONCE_SECRET: &str =
-    "Nova never keeps a yes to read a sign-in or key: a yes covers this read only.";
 pub const ONCE_WORD: &str = "This Pilot asks before this every time: a yes covers this call only.";
-pub const ONCE_REPEAT: &str = "This call may already have run: a yes covers this call only.";
-pub const ONCE_OUTSIDE: &str = "It came after content from outside: a yes covers this call only.";
 pub const ONCE_ASK: &str = "A yes covers this call only.";
-pub const ONCE_CONTROL: &str = "Computer use is allowed for this run only.";
-pub const ONCE_TOOLS: &str = "This turns the tool on for this run only.";
 
 /// What a waiting card says of its yes ([`ApprovalHub::always_terms`]): every yes covers that call only, so no card
 /// offers "Always allow".
@@ -525,8 +519,6 @@ pub struct ApprovalHub {
     /// What a declining run was refused, as (run id, label), until its card is made ([`take_declined`](Self::take_declined)).
     /// Outlives the run's own state: `take_declined` finds it by the thread the run id names, after `detach`.
     declined: Mutex<Vec<(String, String)>>,
-    /// Rollback flag `setup_tools_enforced`: off, a setup's tool list is advice only, as before.
-    setup_tools_enforced: std::sync::atomic::AtomicBool,
 }
 
 /// Everything one run is judged by and remembers (`ApprovalHub::states`), dropped whole by `detach`: no
@@ -578,7 +570,6 @@ impl ApprovalHub {
                 seq: AtomicU64::new(1),
                 held: Mutex::default(),
                 declined: Mutex::default(),
-                setup_tools_enforced: std::sync::atomic::AtomicBool::new(true),
             }),
             rx,
         )
@@ -1167,26 +1158,14 @@ impl ApprovalHub {
         };
         st.setup_tools = Some((setup.into(), list));
     }
-    /// The tools the run's setup allows, for the provider spawn (the CLI is told the same list). `None`: no limit, or the
-    /// rollback flag is off.
+    /// The tools the run's setup allows, for the provider spawn (the CLI is told the same list). `None`: no limit.
     pub fn run_setup_tools(&self, run_id: &str) -> Option<Vec<String>> {
-        if !self
-            .setup_tools_enforced
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
-            return None;
-        }
         self.states
             .lock()
             .unwrap()
             .get(run_id)
             .and_then(|st| st.setup_tools.as_ref())
             .map(|(_, t)| t.clone())
-    }
-    /// The rollback flag `setup_tools_enforced` (on by default).
-    pub fn set_setup_tools_enforced(&self, on: bool) {
-        self.setup_tools_enforced
-            .store(on, std::sync::atomic::Ordering::Relaxed);
     }
     /// [`request_why`](Self::request_why); kept for callers that named it before it carried the
     /// refusal text itself.

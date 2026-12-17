@@ -407,24 +407,6 @@ impl Store {
             .optional()
     }
 
-    /// The output a gate run left (Sequence ran the command itself; the gate code capped it already), with its hash.
-    pub fn gate_output(&self, id: i64) -> Result<Option<StepOutput>> {
-        self.gate_output_raw(id).map(|output| {
-            output.map(|text| {
-                let text = proof::redact(&text);
-                StepOutput {
-                    bytes: text.len() as u64,
-                    sha256: proof::sha256_hex(text.as_bytes()),
-                    output_sha256: None,
-                    output_bytes: None,
-                    cut: false,
-                    scrubbed: true,
-                    text,
-                }
-            })
-        })
-    }
-
     /// Read the already bounded gate output without redacting it; callers holding a shared store lock can release
     /// that lock before doing the CPU work in [`proof::redact`].
     pub fn gate_output_raw(&self, id: i64) -> Result<Option<String>> {

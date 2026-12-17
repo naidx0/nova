@@ -215,25 +215,6 @@ impl Store {
         let v = serde_json::json!({ "agent": kind, "mode": mode, "name": name });
         self.set_kv(&thread_mode_key(thread), &v.to_string())
     }
-
-    /// The words of the mode `kind` last said in thread `thread`: its name, else its id; cleaned. None when it said
-    /// none, or the value kept is not this agent's or does not read.
-    pub fn agent_mode_words(&self, thread: i64, kind: &str) -> Option<String> {
-        let v = own(self.kv(&thread_mode_key(thread)).ok().flatten(), kind)?;
-        mode_words(
-            v.get("mode").and_then(Value::as_str)?,
-            v.get("name").and_then(Value::as_str),
-        )
-    }
-}
-
-/// A mode's words: its name, else its id, cleaned; none when nothing is left.
-pub fn mode_words(id: &str, name: Option<&str>) -> Option<String> {
-    let words = name
-        .map(|n| clean_text(n, MODE_MAX))
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| clean_text(id, MODE_MAX));
-    (!words.is_empty()).then_some(words)
 }
 
 #[cfg(test)]

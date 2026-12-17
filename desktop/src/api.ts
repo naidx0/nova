@@ -852,7 +852,7 @@ export interface DesktopRpc {
   "settings.save": [{ patch: Partial<Prefs> }, Partial<Prefs>];
   settings: [NoArgs, Partial<Prefs>];
   access: [
-    { thread?: string; model: string },
+    { thread?: string; model: string; provider?: string },
     {
       provider: string;
       selected: string;
@@ -860,7 +860,7 @@ export interface DesktopRpc {
       modes: { id: string; label: string; detail: string; kind: string }[];
     },
   ];
-  mode: [{ thread: string; model: string; mode: string }, null];
+  mode: [{ thread: string; model: string; mode: string; provider?: string }, null];
   answer: [Answer, boolean];
   usage: [NoArgs, UsageSnapshot];
   machines: [NoArgs, { machines: Machine[]; online: number }];

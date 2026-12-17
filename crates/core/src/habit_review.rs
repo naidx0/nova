@@ -18,7 +18,6 @@ pub const AGENT: &str = "auto";
 pub const DAYS: u32 = 7;
 /// Hard cap on one review turn: input, output and cache tokens summed over the turn's requests.
 pub const TOKEN_CAP: u64 = 100_000;
-pub const MAX_PROPOSALS: usize = 3;
 /// Most bytes of one instruction file the prompt carries (the rest is cut and marked).
 pub const FILE_BYTES: usize = 16 * 1024;
 /// Most bytes of the whole prompt: about 20k tokens at 4 bytes a token, a fifth of the cap, leaving the rest for the
