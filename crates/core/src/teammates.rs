@@ -72,9 +72,13 @@ pub struct Routine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// What a run may do with nobody watching ([`Access`]); absent reads as [`Access::Read`] ([`only_looks`]). A routine
-    /// stored before this field ran with its Pilot's own access, and schema 58 wrote that down as [`Access::Work`].
+    /// stored before this field ran with its Pilot's own access; schema 58 makes it only look, with [`ACCESS_NOTICE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<Access>,
+    /// A note the store left when it changed the routine on its own (schema 58: [`ACCESS_NOTICE`]), shown in its row
+    /// until the person next saves it: [`check_routine_at`] drops it, and a value sent is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     /// What a slot missed while this computer slept or the app was closed owes ([`Missed`]); absent is one run on wake.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missed: Option<Missed>,
@@ -608,6 +612,7 @@ pub fn check_routine_at(
         enabled: r.enabled,
         project,
         rev,
+        notice: None,
     })
 }
 
@@ -3956,6 +3961,9 @@ mod tests {
         assert_eq!(notice("legacy").as_deref(), Some(ACCESS_NOTICE));
         assert_eq!(access("looks"), Some(Access::Read));
         assert_eq!(notice("looks"), None, "it chose to look");
+        let legacy = s.teammate("legacy").unwrap().unwrap().routine.unwrap();
+        let saved = check_routine_at(Some(&legacy), &legacy, 9).unwrap();
+        assert_eq!(saved.notice, None, "the next save drops it");
     }
 
     #[test]

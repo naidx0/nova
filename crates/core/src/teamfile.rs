@@ -850,6 +850,7 @@ fn file_routine(r: &Routine) -> Option<FileRoutine> {
         access: _,
         missed: _,
         rev: _,
+        notice: _,
     } = r;
     let on = match on.as_deref() {
         None => None,

@@ -1140,8 +1140,8 @@ const HISTORY_COLS: &str =
 ///    with every row kept (`rooms::stage_tabs_v56`).
 /// 57: `thread_unsettle` becomes `thread_unsettle_after`: only a message from the person written after the settle
 ///    reopens a thread, so one the device sync brings in from before it leaves the thread settled.
-/// 58: a routine stored before `access` existed ran with its Pilot's own access, and now says so (`access: "work"`): a
-///    routine with no access only looks.
+/// 58: a routine with no access only looks. One stored before `access` existed ran with its Pilot's own access; it now
+///    only looks too (`access: "read"`), and its row says so (`notice`) until the person saves it.
 pub(crate) const SCHEMA_VERSION: i64 = 58;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
@@ -2319,12 +2319,14 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         if v < 56 {
             crate::rooms::stage_tabs_v56(conn)?;
         }
-        // Version 58: a routine with no access now only looks; one stored before the field keeps the access it ran with.
+        // Version 58: a routine with no access only looks. One stored before the field ran with its Pilot's access,
+        // which nobody chose for it: it only looks too, and says so until the person saves it (fail closed).
         if v < 58 {
-            conn.execute_batch(
-                "UPDATE teammates SET profile=json_set(profile,'$.routine.access','work')
+            conn.execute(
+                "UPDATE teammates SET profile=json_set(profile,'$.routine.access','read','$.routine.notice',?1)
                  WHERE CASE WHEN json_valid(profile) THEN json_type(profile,'$.routine')='object'
                    AND json_type(profile,'$.routine.access') IS NULL ELSE 0 END",
+                [crate::teammates::ACCESS_NOTICE],
             )?;
         }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;

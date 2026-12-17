@@ -1889,7 +1889,8 @@ and role at the top of its prompt.
   "routing": null,                 // when a lead should hand it work; not in the form; the lead's prompt uses it, else the role
   "routine": { "every_minutes": 60, "on": "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email" | null, "prompt": "Check CI", "enabled": true, "project": "C:/src/app",
                "at": { "time": "09:00", "weekdays": [1,2,3,4,5], "since": 1792854916987, "tz": "America/New_York" },
-               "name": "Morning triage", "access": "read" | "work", "missed": "run" | "skip", "rev": 1792854916987 },
+               "name": "Morning triage", "access": "read" | "work", "missed": "run" | "skip", "rev": 1792854916987,
+               "notice": "Now only looks. Choose Can make changes to give it its Pilot's access again." },
                                    // `name` (at most 60 characters, trimmed; blank is none), `missed`, `rev` and `at.tz` are
                                    // optional and written only when set, so an older row reads and writes as it did. A save
                                    // always writes `access`.
@@ -1898,8 +1899,11 @@ and role at the top of its prompt.
                                    // `access`: what a run may do with nobody watching. "read" runs it read only, as a Read only
                                    // Pilot's run is (a Pilot on another computer refuses it on save: the wire cannot carry a
                                    // read-only seat). "work" is the Pilot's own access. Absent, null and an unknown value read as
-                                   // "read" (`teammates::only_looks`, fail closed); schema 58 wrote "work" into every routine stored
-                                   // before the field, which ran with its Pilot's own access.
+                                   // "read" (`teammates::only_looks`, fail closed). A routine stored before the field ran with
+                                   // its Pilot's own access, which nobody chose for it: schema 58 makes it "read" too and leaves
+                                   // `notice` (`teammates::ACCESS_NOTICE`) on it.
+                                   // `notice`: a note the store left when it changed the routine on its own; the row shows it
+                                   // until the next save, which drops it (a value sent is ignored). Written only when set.
                                    // `rev`: when what a run does last changed (its prompt, access or folder), stamped by the store
                                    // on save; a value sent is ignored. An answer to a question an earlier run asked starts the
                                    // routine again only while it is on and `rev` is no later than that run's start
