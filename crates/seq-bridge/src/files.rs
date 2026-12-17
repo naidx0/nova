@@ -1035,6 +1035,7 @@ mod tests {
             let before = gits();
             assert_eq!(branch(&root), json!("topic"));
             assert_eq!(gits() - before, 1, "ask Git for {}", pointer.display());
+            assert!(sequence_core::worktree::git_dir(&root).is_err());
             assert_eq!(sequence_core::worktree::branch_at(&root), None);
             no_git_cache(&root);
         }

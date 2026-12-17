@@ -439,14 +439,35 @@ pub fn git_dir(dir: &Path) -> io::Result<Option<PathBuf>> {
         if name.is_empty() {
             return Err(InvalidData.into());
         }
-        let own = root.join(name);
-        let meta = own.symlink_metadata()?;
-        if !meta.is_dir() || is_link(&meta) {
-            return Err(InvalidData.into());
-        }
-        return real(&own).map(Some).map_err(io::Error::other);
+        return linked_git_dir(&root.join(name)).map(Some);
     }
     Ok(None)
+}
+
+/// Check each directory before resolving a later `..`. Keep the expected path so `open_exact`
+/// can detect a redirect even if a parent changes after this walk.
+fn linked_git_dir(path: &Path) -> io::Result<PathBuf> {
+    use std::path::Component;
+    if !path.is_absolute() {
+        return Err(InvalidData.into());
+    }
+    let mut at = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                at.pop();
+            }
+            Component::Normal(name) => {
+                at.push(name);
+                let meta = at.symlink_metadata()?;
+                if !meta.is_dir() || is_link(&meta) {
+                    return Err(InvalidData.into());
+                }
+            }
+            _ => at.push(part),
+        }
+    }
+    Ok(at)
 }
 
 fn check_thread(id: &str) -> Result<(), String> {
