@@ -70,6 +70,7 @@ const CONTROL: &[&str] = &[
     "provider_code_cancel",
     "preview.share",
     "connect.invite_cancel",
+    "github_sign_in_cancel",
 ];
 /// The JSON-RPC error code of a call refused because the engine is full; nothing ran, so it may be sent again.
 const BUSY: i64 = -32001;
@@ -195,6 +196,8 @@ async fn run() -> R<()> {
     let admission = Admission::new();
     // The person's dev server ends with the bridge, however the loop below ends.
     let _previews = preview::Teardown;
+    // So does a GitHub sign-in the window left waiting: its wait ends at once and keeps nothing.
+    let _github = seq_shell::github_app::here::closes();
     preview::serve(&app.api);
     loop {
         // In this order: a call's reply waits for the events it emitted, so a turn's events land before its answer.
@@ -307,8 +310,25 @@ mod tests {
             a.admit(19, "connect.invite_cancel").is_ok(),
             "closing Add a device drops its secret at once"
         );
+        assert!(
+            a.admit(19, "github_sign_in_cancel").is_ok(),
+            "closing a GitHub sign-in ends its wait at once"
+        );
         slow.pop();
         assert!(a.admit(20, "send").is_ok());
+    }
+    /// The window going (EOF, a dropped socket) ends a GitHub sign-in it left waiting: `run` holds the guard for its
+    /// whole loop, as it holds the previews' teardown.
+    #[test]
+    fn the_window_going_ends_its_github_sign_in() {
+        let src = include_str!("main.rs");
+        let start = src.find("async fn run()").unwrap();
+        let run = &src[start..start + src[start..].find("#[cfg(test)]").unwrap()];
+        assert!(
+            run.contains("let _previews = preview::Teardown;"),
+            "control: the scan reads run"
+        );
+        assert!(run.contains("let _github = seq_shell::github_app::here::closes();"));
     }
 }
 
