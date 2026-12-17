@@ -137,7 +137,7 @@ const child = spawn(
     "--no-proxy-server",
     "--remote-debugging-address=127.0.0.1",
     "--remote-debugging-port=0",
-    ...(process.argv[2] ? [] : ["."]),
+    ...(process.argv[2] ? [] : ["test/capture_host.cjs"]),
   ],
   { env, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] },
 );
@@ -281,6 +281,9 @@ try {
           const apps = page.getByRole("menu", { name: "Open With", exact: true });
           await apps.getByRole("menuitem", { name: "Choose another app" }).waitFor();
           assert.ok(await apps.getByRole("menuitem").count() > 2);
+          if (!process.argv[2]) assert.deepEqual(await apps.getByRole("menuitem").allTextContents(), [
+            "Grid (/Applications/Grid.app)", "Grid (/Applications/Tools/Grid.app)", "Text Editor", "Choose another app", "Back",
+          ]);
         } else await menu.getByRole("menuitem", { name: "Quick Look" }).hover({ trial: true });
       }
       await page.screenshot({ path: join(evidence, "shots", scene + "-" + theme + ".png") });
