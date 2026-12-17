@@ -160,7 +160,8 @@ test("a mistyped account server is cleared with Clear: the bridge is told \"\" a
     assert.equal(url, null);
     assert.ok(!find(after, named("Clear")));
     assert.equal(find(after, (p) => p.name === "server").props.defaultValue, "");
-    assert.match(renderToStaticMarkup(after), /<summary>Enter an address<\/summary>/);
+    // Unset, this field is only for an account server of one's own: connecting to Connect is ConnectFirst's, checked.
+    assert.match(renderToStaticMarkup(after), /<summary>Another account server<\/summary>/);
     // From the environment there is no field and no Clear: the setting cannot remove it.
     assert.ok(!find(setup({ url: "https://id.example.test", from: "env" }), named("Clear")));
     // A refused clear says why, and nothing counts as saved.
