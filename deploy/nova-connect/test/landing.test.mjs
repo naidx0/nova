@@ -14,6 +14,9 @@ test("GET / is a self-contained page whose one button opens sequence://connect/<
   assert.match(html, /<a class="open" href="sequence:\/\/connect\/connect-7\.example\.workers\.dev">Open in Nova<\/a>/);
   assert.match(html, /Copy address/);
   assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+href=|<img|url\(|https?:\/\//, "nothing loads from elsewhere");
+  // Every computer of the person joins this one Worker: the page says so, so nobody deploys a second one for a laptop.
+  assert.match(html, /<p class="note">On your other computers, open this page and click Open in Nova there too\.<\/p>/);
+  assert.doesNotMatch(html, /[Dd]eploy/, "the page never sends anyone to deploy again");
 });
 
 test("Copy address copies the page's own origin, so a local http dev server copies its real address", async () => {

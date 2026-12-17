@@ -717,23 +717,29 @@ test("Connect offers three sign-ins, the headless command and a device challenge
   assert.match(headless, /^<details class="connectHeadless"><summary>Headless server<\/summary>/, "closed until asked for");
 });
 
-test("with no account server, Connect offers one button that deploys it and tucks the address away", async () => {
+// A second computer of a person who already deployed Connect was led to deploy it again, which Cloudflare refuses
+// ("name already exists"). So with no account server, connecting to one comes first (ConnectFirst), deploying
+// waits under "First computer?", and the unchecked address field is only for a server of one's own, closed.
+test("with no account server, Set up waits under First computer? and the unchecked address is tucked away", async () => {
   assert.equal(pages.needsServer(undefined), false, "not read yet: nothing to ask");
   assert.equal(pages.needsServer({ url: null, from: null }), true);
   assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "setting" }), false);
   assert.equal(pages.needsServer({ url: "https://id.internal:8443", from: "env" }), false);
   const props = { toggle() {}, saved: async () => {}, fail() {} };
-  const fresh = pages.ServerSetup({ server: { url: null, from: null }, open: false, ...props });
+  const own = renderToStaticMarkup(pages.ServerSetup({ server: { url: null, from: null }, open: false, ...props }));
+  assert.match(own, /^<div class="connectServer"><details><summary>Another account server<\/summary>/);
+  assert.match(own, /<input[^>]*type="url"[^>]*required=""[^>]*name="server"/);
+  assert.doesNotMatch(own, /Set up|<button[^>]*class="[^"]*(primary|solid)/, "deploying is not this field's");
+  const fresh = pages.ConnectFirst({ busy: false, connect() {}, fail() {} });
   const asked = renderToStaticMarkup(fresh);
-  assert.match(asked, /<button class="primary">Set up \w+ Connect<\/button>/);
+  assert.match(asked, /First computer\?/);
+  assert.match(asked, /<button type="button" class="sq">Set up \w+ Connect<\/button>/);
   assert.match(asked, /When Cloudflare finishes, click Visit \(top right\), then click Open in \w+\./);
-  assert.match(asked, /<details><summary>Enter an address<\/summary>/);
-  assert.match(asked, /<input[^>]*type="url"[^>]*required=""[^>]*name="server"/);
   assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first|Account server/);
   const opened: string[] = [];
   g.nova.openExternal = async (url: string) => { opened.push(url); };
   try {
-    await find(fresh, (p) => p.className === "primary").props.onClick();
+    await find(fresh, (p) => /^Set up \w+ Connect$/.test(p.children)).props.onClick();
   } finally {
     delete g.nova.openExternal;
   }
@@ -777,7 +783,7 @@ test("a connect link is asked about only once the address in effect is known and
   const asked = render({ server: saved });
   assert.match(asked, /Use \w+ Connect at <b>connect\.example\.test<\/b>\?/);
   assert.match(asked, /It replaces https:\/\/old\.example\.test\./);
-  assert.doesNotMatch(asked, /Cancel|Sign in with GitHub|Email|Enter an address|Address \//);
+  assert.doesNotMatch(asked, /Cancel|Sign in with GitHub|Email|Another account server|Address \//);
   // The address is not read yet: nothing to answer, and nothing to sign in with underneath.
   const unread = render({});
   assert.doesNotMatch(unread, /Use it|Sign in with GitHub/);
