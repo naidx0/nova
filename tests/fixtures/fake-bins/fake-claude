@@ -444,9 +444,9 @@ for line in turns:
         out({"type": "assistant", "message": {"id": f"msg_{n}x{k}", "content": [{"type": "tool_use", "id": f"tu_tool_{n}_{k}", "name": name, "input": json.loads(raw)}]}})
         out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"tu_tool_{n}_{k}", "content": "ok"}]}})
     # A code review's prompt carries the change under review: no word of its diff is a switch for the hooks below. It is
-    # a review only when the prompt opens with the reviewer's ask (core review.rs ASK) after Nova's setting block, never
-    # when a diff quotes it.
-    _review = _re.sub(r"^\s*<sequence>.*?</sequence>\s*", "", text, count=1, flags=_re.S).startswith(
+    # a review only when the prompt opens with the reviewer's ask (core review.rs ASK) after the blocks Nova puts first
+    # (its setting, recalled memory, earlier turns), never when a diff quotes it.
+    _review = _re.sub(r"^(\s*<(sequence|memory|history)>.*?</\2>)*\s*", "", text, count=1, flags=_re.S).startswith(
         "You review a code change before it is merged.")
     _review_reply = None
     receipt = fake_shot.pilot_receipt(text, "Claude") if hasattr(fake_shot, "pilot_receipt") else None
