@@ -771,6 +771,16 @@ async fn a_nested_projects_review_reads_from_the_top_and_keeps_its_folders_place
     git(&a.folder, &["add", "."]);
     git(&a.folder, &["commit", "-q", "-m", "pkg"]);
     std::fs::write(pkg.join("app.rs"), NEW).unwrap();
+    check_nested(&a, &pkg).await;
+    #[cfg(unix)]
+    {
+        let link = a.dir.join("linked-pkg");
+        std::os::unix::fs::symlink(&pkg, &link).unwrap();
+        check_nested(&a, &link).await;
+    }
+}
+
+async fn check_nested(a: &App, folder: &Path) {
     let t = {
         let s = a.store.lock().unwrap();
         s.create_thread_as(
@@ -778,7 +788,7 @@ async fn a_nested_projects_review_reads_from_the_top_and_keeps_its_folders_place
             "claude",
             None,
             "chat",
-            Some(&pkg.to_string_lossy()),
+            Some(&folder.to_string_lossy()),
         )
         .unwrap()
     };
@@ -793,8 +803,8 @@ async fn a_nested_projects_review_reads_from_the_top_and_keeps_its_folders_place
     let run = v.review.run_thread.unwrap();
     let side = a.store.lock().unwrap().thread(run).unwrap().unwrap();
     assert_eq!(
-        side.project.map(PathBuf::from),
-        Some(a.folder.clone()),
+        std::fs::canonicalize(side.project.unwrap()).unwrap(),
+        a.folder.canonicalize().unwrap(),
         "the reviewer reads from the repository's top"
     );
 }

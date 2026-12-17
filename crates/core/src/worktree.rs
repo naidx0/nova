@@ -545,7 +545,7 @@ fn hold(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
 // ---- repository facts ---------------------------------------------------------------------------------------------
 
 /// The top level of the work tree `dir` is in.
-fn toplevel(dir: &Path) -> Result<PathBuf, String> {
+pub fn toplevel(dir: &Path) -> Result<PathBuf, String> {
     let out = git(dir, &["rev-parse", "--show-toplevel"], QUICK)?;
     if !out.success() {
         return Err(format!("{} is not in a git repository", dir.display()));

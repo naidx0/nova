@@ -218,10 +218,7 @@ impl Live {
         let within = worktree::subdir(Path::new(&folder))?
             .to_string_lossy()
             .replace('\\', "/");
-        let mut top = std::path::PathBuf::from(&folder);
-        for _ in Path::new(&within).components() {
-            top.pop();
-        }
+        let top = worktree::toplevel(Path::new(&folder))?;
         Ok(Change {
             folder: top.to_string_lossy().into_owned(),
             within,
