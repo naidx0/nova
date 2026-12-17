@@ -1104,7 +1104,9 @@ pub trait Harness: Send + Sync {
     }
     /// One of the caller's writing sub-agents' git worktree (`sequence_core::worktree`, polish 3.1): `diff`, `commit`
     /// (`message`), `merge` (the project's gates first, then the worktree is removed) or `discard`, which never drops
-    /// uncommitted changes (only the person can force that, outside this tool). A harness with no worktrees refuses.
+    /// uncommitted changes (only the person can force that, outside this tool); `review` starts a read only code review
+    /// of its changes on another agent and `review_read` answers it (docs/CORE-API.md "Code review"). A harness with
+    /// no worktrees refuses.
     async fn worktree(&self, caller: &Caller, args: &WorktreeArgs) -> Result<Value, HarnessError> {
         let _ = (caller, args);
         Err(HarnessError::Failed(
@@ -1372,7 +1374,7 @@ pub struct RequestToolsArgs {
 /// `worktree`: a writing sub-agent's own git worktree, by action. No field forces a discard: only the person can.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorktreeArgs {
-    // diff, commit, merge or discard (the tool description says what each takes).
+    // diff, commit, merge, discard, review or review_read (the tool description says what each takes).
     pub action: String,
     pub thread_id: i64,
     // commit: the message.
@@ -2920,7 +2922,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "Sub-agent git worktree: diff; commit {message}; merge (runs gates); discard (clean only)."
+        description = "Sub-agent git worktree: diff; commit {message}; merge (runs gates); discard (clean only); review; review_read."
     )]
     async fn worktree(
         &self,

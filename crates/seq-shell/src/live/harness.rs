@@ -2413,6 +2413,25 @@ impl Harness for AppHarness {
         let lead = self.lead_within_depth(caller)?;
         sequence_core::team::owned(&self.0.store.guard(), lead, args.thread_id)
             .map_err(HarnessError::NoTeam)?;
+        // A code review of the side thread's changes (`crate::review`): `review` starts one on the reviewer it would
+        // suggest the person, which only reads; `review_read` answers where it stands and what it found.
+        let review = match args.action.as_str() {
+            "review_read" => Some(self.0.review_view(args.thread_id)),
+            "review" => {
+                self.owner_allows(caller, || self.side_ask(lead, args.thread_id, "review"))
+                    .await?;
+                let anyone = sequence_core::review::Reviewer {
+                    provider: String::new(),
+                    model: None,
+                    effort: None,
+                };
+                Some(self.0.review_start(args.thread_id, anyone).await)
+            }
+            _ => None,
+        };
+        if let Some(view) = review {
+            return view.map(|v| json!(v)).map_err(HarnessError::Failed);
+        }
         if args.action != "diff" {
             self.owner_allows(caller, || {
                 let mut ask = self.side_ask(lead, args.thread_id, &args.action)?;

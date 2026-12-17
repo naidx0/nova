@@ -1,0 +1,575 @@
+//! The review of a coding thread end to end, with the fake Claude as the only CLI and real git folders.
+use super::*;
+use sequence_core::approval::ApprovalHub;
+use sequence_core::detect::DetectedCli;
+use sequence_core::sync::Mutex;
+use sequence_core::Store;
+use serde_json::Value;
+use std::path::PathBuf;
+
+const OLD: &str = "pub fn total() -> u32 {\n    1\n}\n";
+const NEW: &str = "pub fn total() -> u32 {\n    2\n}\n";
+
+/// The events the app sent, by topic.
+#[derive(Default)]
+struct Seen(Mutex<Vec<(String, Value)>>);
+impl crate::Events for Seen {
+    fn emit(&self, topic: &str, payload: Value) {
+        self.0.lock().unwrap().push((topic.into(), payload));
+    }
+}
+
+struct App {
+    dir: PathBuf,
+    folder: PathBuf,
+    store: Arc<Mutex<Store>>,
+    live: Arc<Live>,
+    api: Arc<Api>,
+    seen: Arc<Seen>,
+    _asked: tokio::sync::mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // The agents' processes may hold the folder for a moment on Windows.
+        for _ in 0..40 {
+            if std::fs::remove_dir_all(&self.dir).is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let mut c = std::process::Command::new("git");
+    sequence_core::process::hide_console(&mut c);
+    let o = c
+        .arg("-C")
+        .arg(dir)
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(args)
+        .output()
+        .expect("git must be installed to run these tests");
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// The fake Claude, with `env` set for it (each a file path).
+fn fake_claude(dir: &Path, env: &[(&str, &Path)]) -> PathBuf {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-bins/fake-claude");
+    let (path, body) = if cfg!(windows) {
+        let sets: String = env
+            .iter()
+            .map(|(k, v)| format!("set {k}={}\r\n", v.display()))
+            .collect();
+        (
+            dir.join("fake-claude.cmd"),
+            format!("@echo off\r\n{sets}python \"{}\" %*\r\n", script.display()),
+        )
+    } else {
+        let sets: String = env
+            .iter()
+            .map(|(k, v)| format!("export {k}='{}'\n", v.display()))
+            .collect();
+        (
+            dir.join("fake-claude"),
+            format!(
+                "#!/bin/sh\n{sets}exec python3 '{}' \"$@\"\n",
+                script.display()
+            ),
+        )
+    };
+    std::fs::write(&path, body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+/// A running app with the fake Claude as its only CLI and a git folder with one commit on main. `asks`: the calls each
+/// of the fake's turns asks permission for (`FAKE_ASKS_FILE`); `reply`: the reviewer's whole reply
+/// (`FAKE_REVIEW_FILE`).
+fn boot(tag: &str, asks: Option<Value>, reply: Option<&str>) -> App {
+    let dir = std::env::temp_dir().join(format!("seq-review-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let folder = dir.join("work");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("README.md"), "A small crate.\n").unwrap();
+    std::fs::write(folder.join("src").join("lib.rs"), OLD).unwrap();
+    git(&folder, &["init", "-q", "-b", "main"]);
+    for (k, v) in [
+        ("user.name", "Test Person"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
+    ] {
+        git(&folder, &["config", k, v]);
+    }
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-q", "-m", "init"]);
+    let mut env: Vec<(&str, PathBuf)> = vec![];
+    if let Some(asks) = asks {
+        let p = dir.join("asks.json");
+        std::fs::write(&p, asks.to_string()).unwrap();
+        env.push(("FAKE_ASKS_FILE", p));
+    }
+    if let Some(reply) = reply {
+        let p = dir.join("reply.txt");
+        std::fs::write(&p, reply).unwrap();
+        env.push(("FAKE_REVIEW_FILE", p));
+    }
+    let env: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
+    let found = vec![DetectedCli {
+        kind: "claude".into(),
+        name: "claude".into(),
+        path: fake_claude(&dir, &env),
+    }];
+    let (hub, asked) = ApprovalHub::new(Mode::Auto);
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let runs = Arc::new(sequence_core::runs::RunRegistry::default());
+    let seen = Arc::new(Seen::default());
+    let live = Live::new_in(
+        store.clone(),
+        hub.clone(),
+        runs.clone(),
+        dir.join("approvals.sock"),
+        dir.join("seqd-not-built.exe"),
+        seen.clone(),
+        dir.join("data"),
+        dir.join("home"),
+        Box::new(move || found.clone()),
+    );
+    let api = Arc::new(crate::Api {
+        store: store.clone(),
+        trace_db_path: None,
+        hub,
+        socket: dir.join("approvals.sock"),
+        runs,
+        events: seen.clone(),
+        live: std::sync::OnceLock::new(),
+    });
+    api.live.set(live.clone()).ok();
+    live.api.set(Arc::downgrade(&api)).ok();
+    App {
+        dir,
+        folder,
+        store,
+        live,
+        api,
+        seen,
+        _asked: asked,
+    }
+}
+
+impl App {
+    /// A coding thread on Claude in the folder.
+    fn thread(&self) -> i64 {
+        let s = self.store.lock().unwrap();
+        s.create_thread_as(
+            "Make total 2",
+            "claude",
+            None,
+            "chat",
+            Some(&self.folder.to_string_lossy()),
+        )
+        .unwrap()
+    }
+    /// The thread's review once it is not running any more.
+    async fn reviewed(&self, thread: i64) -> View {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            let v = self.api.code_review(thread).unwrap();
+            if v.review.state != State::Running {
+                return v;
+            }
+            assert!(std::time::Instant::now() < end, "the review never ended");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+    async fn settled(&self, thread: i64) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while self.working(thread) {
+            assert!(std::time::Instant::now() < end, "the turn never ended");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+    fn working(&self, thread: i64) -> bool {
+        let status = self
+            .store
+            .lock()
+            .unwrap()
+            .thread(thread)
+            .unwrap()
+            .unwrap()
+            .status;
+        ThreadStatus::parse(&status).is_some_and(ThreadStatus::is_working)
+    }
+    /// Everything thread `t` holds, one message a line.
+    fn said(&self, t: i64) -> String {
+        self.store
+            .lock()
+            .unwrap()
+            .messages(t, 0, 500)
+            .unwrap()
+            .into_iter()
+            .map(|m| format!("{} {}: {}", m.role, m.kind, m.body))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+    fn changed(&self, thread: i64) -> usize {
+        let want = json!({ "thread": thread.to_string() });
+        let seen = self.seen.0.lock().unwrap();
+        seen.iter()
+            .filter(|(t, p)| t == CHANGED && *p == want)
+            .count()
+    }
+}
+
+/// No agent named: the suggested reviewer.
+fn unnamed() -> Reviewer {
+    Reviewer {
+        provider: String::new(),
+        model: None,
+        effort: None,
+    }
+}
+
+fn ids(v: &View) -> Vec<(&str, review::Severity, Status)> {
+    v.review
+        .findings
+        .iter()
+        .map(|f| (f.id.as_str(), f.severity, f.status))
+        .collect()
+}
+
+/// A review reads the worktree's branch against main, uncommitted files too, in a side thread of its own whose runs only
+/// read: the reviewer's edit and shell asks are refused by its CLI, and so are those of a message the person sends that
+/// side thread afterwards. Its findings are kept with the thread.
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings() {
+    let a = boot(
+        "read-only",
+        Some(json!([
+            ["Edit", { "file_path": "{ROOT}/src/lib.rs", "content": "broken\n" }],
+            ["Bash", { "command": "rm {ROOT}/README.md" }],
+        ])),
+        None,
+    );
+    let t = a.thread();
+    let wt = worktree::create(&a.live.data, &a.folder, &t.to_string(), None).unwrap();
+    a.store
+        .lock()
+        .unwrap()
+        .set_thread_worktree(
+            t,
+            Some((&wt.path.to_string_lossy(), &a.folder.to_string_lossy())),
+        )
+        .unwrap();
+    std::fs::write(wt.path.join("src").join("lib.rs"), NEW).unwrap();
+    git(&wt.path, &["commit", "-qam", "total is 2"]);
+    std::fs::write(wt.path.join("README.md"), "A small crate, reviewed.\n").unwrap();
+
+    let before = a.api.code_review(t).unwrap();
+    assert_eq!(before.review, Review::default(), "never reviewed");
+    let suggested = before.suggested.clone().expect("Claude can review");
+    assert_eq!(suggested.provider, "claude", "the only agent here");
+    assert!(
+        suggested.model.as_deref().is_some_and(|m| m != "default"),
+        "another of its models: {suggested:?}"
+    );
+
+    let started = a.api.code_review_start(t, unnamed()).await.unwrap();
+    assert_eq!(started.review.state, State::Running);
+    assert_eq!(started.review.reviewer, Some(suggested));
+    assert_eq!(
+        started.review.scope.as_deref(),
+        Some("2 files changed, +2 -2, 1 uncommitted against main")
+    );
+    assert_eq!(
+        a.api.code_review_start(t, unnamed()).await.unwrap_err(),
+        RUNNING
+    );
+    let run = started.review.run_thread.unwrap();
+    let side = a.store.lock().unwrap().thread(run).unwrap().unwrap();
+    assert_eq!((side.title.as_str(), side.parent_id), (TITLE, Some(t)));
+    assert_eq!(review::reviews(&a.store.lock().unwrap(), run), Some(t));
+
+    let v = a.reviewed(t).await;
+    assert_eq!(v.review.state, State::Done, "{:?}", v.review.error);
+    assert_eq!(
+        ids(&v),
+        [
+            ("f1", review::Severity::P1, Status::Open),
+            ("f2", review::Severity::P2, Status::Open),
+            ("f3", review::Severity::P3, Status::Open),
+        ]
+    );
+    assert_eq!(
+        v.review.findings[0].file, "README.md",
+        "the first file the diff names"
+    );
+    let said = a.said(run);
+    assert!(said.contains(review::ASK), "the review prompt: {said}");
+    for want in ["+++ b/README.md", "+++ b/src/lib.rs", "-    1", "+    2"] {
+        assert!(said.contains(want), "{want} in the prompt: {said}");
+    }
+    assert!(said.contains("call 0 Edit: deny"), "{said}");
+    assert!(said.contains("call 1 Bash: deny"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(wt.path.join("src").join("lib.rs")).unwrap(),
+        NEW
+    );
+    assert!(wt.path.join("README.md").is_file(), "nothing was removed");
+    assert!(a.changed(t) >= 2, "started and ended were both sent");
+
+    // The person writes in the review's side thread, in Auto: it still only reads.
+    let emit: crate::Emit = Arc::new(|_| true);
+    let turn = crate::Turn {
+        thread_id: run,
+        prompt: "Fix the first finding yourself.".into(),
+        agent: "claude".into(),
+        mode: Mode::Auto,
+        model: None,
+        effort: None,
+        project: Some(wt.path.to_string_lossy().into_owned()),
+        unattended: false,
+        role: None,
+        peer: false,
+        device: false,
+        teammate: None,
+        class: seq_usage::RunClass::ChatTurn,
+    };
+    crate::start_turn(&a.api, turn, emit, None).await.unwrap();
+    a.settled(run).await;
+    let said = a.said(run);
+    assert_eq!(said.matches("call 0 Edit: deny").count(), 2, "{said}");
+    assert_eq!(
+        std::fs::read_to_string(wt.path.join("src").join("lib.rs")).unwrap(),
+        NEW
+    );
+    assert!(wt.path.join("README.md").is_file());
+}
+
+/// A reply that is not findings fails the review whole, says why, and keeps the earlier findings as they were.
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_malformed_reply_fails_the_review_and_keeps_what_was_found_before() {
+    let a = boot(
+        "malformed",
+        None,
+        Some("Looks fine to me.\n```json\n{\"findings\":[{\"severity\":\"P1\",\"title\":\"x\"}]}\n```"),
+    );
+    let t = a.thread();
+    std::fs::write(a.folder.join("src").join("lib.rs"), NEW).unwrap();
+    let mut kept = Review::default();
+    kept.finish(
+        review::parse_reply(
+            r#"{"findings":[{"severity":"P2","title":"Kept","why":"From before","file":"src/lib.rs","start":1,"end":1}]}"#,
+            &[],
+        )
+        .unwrap(),
+        1,
+    );
+    review::save(&a.store.lock().unwrap(), t, &kept).unwrap();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    let v = a.reviewed(t).await;
+    assert_eq!(v.review.state, State::Failed);
+    let error = v.review.error.clone().unwrap();
+    assert!(error.starts_with(review::BAD_REPLY), "{error}");
+    assert!(error.contains("missing field"), "{error}");
+    assert_eq!(
+        v.review.findings, kept.findings,
+        "nothing kept, nothing lost"
+    );
+    assert_eq!(v.review.round, 1);
+}
+
+/// Fix selected sends the chosen findings, P1 first, as one message the thread's own agent answers, and marks them; a
+/// review again is told them by id and resolves the two the fake fixes, leaving the P3. Dismiss sets one aside. The
+/// thread works in its own folder (no worktree): its uncommitted change is what is reviewed.
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fix_selected_messages_the_threads_agent_and_a_review_again_shows_what_is_left() {
+    let a = boot("fix", None, None);
+    let t = a.thread();
+    std::fs::write(a.folder.join("src").join("lib.rs"), NEW).unwrap();
+    let first = a.api.code_review_start(t, unnamed()).await.unwrap();
+    assert_eq!(
+        first.review.scope.as_deref(),
+        Some("1 file changed, +1 -1, 1 uncommitted on main")
+    );
+    let v = a.reviewed(t).await;
+    assert_eq!(v.review.findings.len(), 3, "{:?}", v.review.error);
+
+    let fixed = a
+        .api
+        .code_review_fix(t, vec!["f2".into(), "f1".into()])
+        .unwrap();
+    let status: Vec<Status> = fixed.review.findings.iter().map(|f| f.status).collect();
+    assert_eq!(status, [Status::Fixing, Status::Fixing, Status::Open]);
+    let want = review::fix_prompt(&[&v.review.findings[0], &v.review.findings[1]]);
+    assert!(want.contains("1. [P1] Discount is applied twice"), "{want}");
+    assert!(want.contains("\n   src/lib.rs:2-3\n"), "{want}");
+    assert!(
+        want.contains("2. [P2] An empty cart divides by zero"),
+        "{want}"
+    );
+    // The message is stored as its turn starts.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !a.said(t).contains("Fix these findings") {
+        assert!(std::time::Instant::now() < end, "the fixes were never sent");
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    a.settled(t).await;
+    let said = a.said(t);
+    let sent: Vec<&str> = said.lines().filter(|l| l.starts_with("user ")).collect();
+    assert_eq!(sent.len(), 1, "one message: {said}");
+    assert!(
+        said.contains("Fix these findings from a code review"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Suggested fix: Apply the discount in total() only"),
+        "{said}"
+    );
+
+    assert_eq!(
+        a.api.code_review_fix(t, vec![]).unwrap_err(),
+        "Choose a finding first."
+    );
+    let again = a.api.code_review_start(t, unnamed()).await.unwrap();
+    assert_ne!(
+        again.review.run_thread, first.review.run_thread,
+        "a side thread each"
+    );
+    let v = a.reviewed(t).await;
+    let said = a.said(v.review.run_thread.unwrap());
+    assert!(
+        said.contains("- f1 [P1] Discount is applied twice"),
+        "{said}"
+    );
+    assert!(
+        said.contains("- f3 [P3] No test covers the rounding"),
+        "{said}"
+    );
+    assert_eq!(
+        ids(&v),
+        [
+            ("f1", review::Severity::P1, Status::Fixed),
+            ("f2", review::Severity::P2, Status::Fixed),
+            ("f3", review::Severity::P3, Status::Open),
+        ]
+    );
+    assert_eq!(v.review.round, 2);
+    assert_eq!(
+        a.api.code_review_fix(t, vec!["f1".into()]).unwrap_err(),
+        "Finding f1 is fixed already."
+    );
+    let dismissed = a.api.code_review_dismiss(t, vec!["f3".into()]).unwrap();
+    assert_eq!(dismissed.review.findings[2].status, Status::Dismissed);
+    assert_eq!(
+        review::load(&a.store.lock().unwrap(), t).unwrap(),
+        dismissed.review
+    );
+}
+
+/// A review is refused before anything is made when there is nothing to read, no git, or no such agent; one kept as
+/// running from an app that stopped reads as stopped.
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_review_is_refused_without_changes_git_or_the_agent_and_a_stale_run_reads_stopped() {
+    let a = boot("refused", None, None);
+    let t = a.thread();
+    assert_eq!(
+        a.api.code_review_start(t, unnamed()).await.unwrap_err(),
+        NO_CHANGES
+    );
+    std::fs::write(a.folder.join("src").join("lib.rs"), NEW).unwrap();
+    assert_eq!(
+        a.api
+            .code_review_start(
+                t,
+                Reviewer {
+                    provider: "codex".into(),
+                    model: None,
+                    effort: None,
+                }
+            )
+            .await
+            .unwrap_err(),
+        "codex is not set up on this computer."
+    );
+    let plain = a.dir.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let other = a
+        .store
+        .lock()
+        .unwrap()
+        .create_thread_as(
+            "Notes",
+            "claude",
+            None,
+            "chat",
+            Some(&plain.to_string_lossy()),
+        )
+        .unwrap();
+    assert_eq!(
+        a.api.code_review_start(other, unnamed()).await.unwrap_err(),
+        NO_GIT
+    );
+    let threads = a.store.lock().unwrap().child_threads(t).unwrap();
+    assert!(threads.is_empty(), "no side thread was made");
+    assert_eq!(a.api.code_review(t).unwrap().review.state, State::Idle);
+
+    let mut stale = Review::default();
+    stale.begin(
+        Reviewer {
+            provider: "claude".into(),
+            model: None,
+            effort: None,
+        },
+        99,
+        "x".into(),
+        5,
+    );
+    review::save(&a.store.lock().unwrap(), t, &stale).unwrap();
+    let v = a.api.code_review(t).unwrap();
+    assert_eq!(
+        (v.review.state, v.review.error.as_deref()),
+        (State::Failed, Some(STOPPED))
+    );
+}
+
+#[test]
+fn the_suggested_reviewer_is_another_agent_else_another_model_of_the_writers() {
+    let reg = sequence_core::providers::builtin_registry();
+    let found = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        pick_reviewer("claude", "opus", &found(&["claude", "codex"]), &reg),
+        Some(Reviewer {
+            provider: "codex".into(),
+            model: None,
+            effort: None
+        })
+    );
+    let own = pick_reviewer("claude", "opus", &found(&["claude"]), &reg).unwrap();
+    assert_eq!(own.provider, "claude");
+    let m = own.model.unwrap();
+    assert!(m != "opus" && m != "default", "{m}");
+    assert_eq!(pick_reviewer("claude", "", &found(&[]), &reg), None);
+    assert!(!can_review("pi"), "Pi cannot keep a run to reads");
+    assert!(can_review("claude") && can_review("codex"));
+}

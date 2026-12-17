@@ -226,6 +226,7 @@ fn a_review_again_marks_what_it_resolved_fixed_reopens_an_unfixed_fix_and_number
         Reviewer {
             provider: "codex".into(),
             model: None,
+            effort: None,
         },
         7,
         "1 file changed".into(),
@@ -261,6 +262,7 @@ fn a_review_again_marks_what_it_resolved_fixed_reopens_an_unfixed_fix_and_number
         Reviewer {
             provider: "codex".into(),
             model: None,
+            effort: None,
         },
         8,
         "1 file changed".into(),
@@ -300,6 +302,7 @@ fn a_failed_review_keeps_the_earlier_findings_and_says_why() {
         Reviewer {
             provider: "claude".into(),
             model: Some("sonnet".into()),
+            effort: None,
         },
         9,
         "x".into(),

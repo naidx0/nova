@@ -290,6 +290,9 @@ pub struct Live {
     /// Threads whose turn is a Leave this plan: it only reads, so its agent starts without its shell and edit tools
     /// (Codex in its read-only sandbox). The provider refuses a write, not the hub (`leave::spawn_run`).
     pub(crate) plan_turns: Mutex<std::collections::HashSet<i64>>,
+    /// Threads whose code review this app is running now (`review::Live::review_start`): one kept as running that is
+    /// not here stopped with an earlier run of the app.
+    pub(crate) reviews: Mutex<std::collections::HashSet<i64>>,
     /// Stop handles of delegated threads, so stopping a lead thread stops what it started.
     pub children: sequence_core::runs::ChildStops,
     /// How many sub-threads each turn started, against its cap.
@@ -870,6 +873,7 @@ impl Live {
             child_runs: Mutex::default(),
             thread_starts: Mutex::default(),
             plan_turns: Mutex::default(),
+            reviews: Mutex::default(),
             children: Default::default(),
             turn_spawns: Default::default(),
             limits: broadcast::channel(16).0,
@@ -1043,6 +1047,10 @@ impl Live {
         // A Leave this plan turn reads until the person's yes, and so do the children it delegates to.
         if self.plan_turns.guard().contains(&thread_id) {
             self.hub.set_run_plan(run_id);
+        }
+        // A code review's side thread reads only, whoever sends it a message and across a restart (`review::mark_run`).
+        if sequence_core::review::reviews(&self.store.guard(), thread_id).is_some() {
+            self.hub.set_run_pilot(run_id, true, &[]);
         }
         // A read only Pilot, and a plan turn, read as a run outside a coding thread does: its CLI refuses its writes
         // itself, and the hub refuses an ACP agent's ask to write.

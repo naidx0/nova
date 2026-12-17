@@ -151,7 +151,7 @@ impl Live {
     }
 
     /// Side thread `tid`'s worktree as recorded, while it is still there.
-    pub(super) fn worktree_of(&self, tid: i64) -> Result<worktree::Worktree, String> {
+    pub(crate) fn worktree_of(&self, tid: i64) -> Result<worktree::Worktree, String> {
         let (dir, from) = self
             .store
             .guard()

@@ -1604,3 +1604,125 @@ async fn a_reader_shares_the_folder_and_a_second_writer_on_the_same_lines_confli
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A lead asks for a code review of its writing side thread through `worktree`: `review` starts one on another agent
+/// than the one that wrote it (Claude for a Codex child), which reads the child's worktree, and `review_read` answers
+/// its findings. Only the lead's own side threads, and a review of one at a time.
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_reviews_its_side_threads_changes_on_another_agent_and_reads_the_findings() {
+    let dir = scratch("wt-review");
+    let project = wt_project(&dir);
+    let plain = dir.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let app = live_app(
+        &dir,
+        vec![
+            ("codex", fake_bin("fake-codex")),
+            ("claude", fake_bin("fake-claude")),
+        ],
+    );
+    let live = &app.live;
+    let api = Arc::new(crate::Api {
+        store: live.store.clone(),
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: dir.join("approvals.sock"),
+        runs: live.run_ids.clone(),
+        events: Arc::new(crate::NoEvents),
+        live: std::sync::OnceLock::new(),
+    });
+    api.live.set(live.clone()).ok();
+    live.api.set(Arc::downgrade(&api)).ok();
+    let folder = project.to_string_lossy().into_owned();
+    let (lead, other) = {
+        let s = live.store.lock().unwrap();
+        let lead = s
+            .create_thread_as("lead", "codex", None, "chat", Some(&folder))
+            .unwrap();
+        let other = s
+            .create_thread_as(
+                "other",
+                "codex",
+                None,
+                "chat",
+                Some(&plain.to_string_lossy()),
+            )
+            .unwrap();
+        (lead, other)
+    };
+    live.runs.lock().unwrap().insert("rv-lead".into(), lead);
+    live.runs.lock().unwrap().insert("rv-plain".into(), other);
+    live.hub.set_run_mode("rv-lead", Mode::Auto);
+    let h = AppHarness(live.clone());
+    let caller = Caller {
+        run_id: "rv-lead".into(),
+        depth: 0,
+    };
+    let child = wt_child(&h, &caller, DelegateArgs::new("codex", "save notes"))
+        .await
+        .thread_id
+        .unwrap();
+
+    let started = h
+        .worktree(&caller, &wt_args("review", child, None))
+        .await
+        .unwrap();
+    assert_eq!(started["state"], "running", "{started}");
+    assert_eq!(
+        started["reviewer"]["provider"], "claude",
+        "another agent: {started}"
+    );
+    let run = started["run_thread"].as_i64().unwrap();
+    assert_eq!(
+        live.store
+            .lock()
+            .unwrap()
+            .thread(run)
+            .unwrap()
+            .unwrap()
+            .parent_id,
+        Some(child)
+    );
+    let refused = h
+        .worktree(&caller, &wt_args("review", child, None))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains(crate::review::RUNNING), "{refused}");
+    let mut read = json!({});
+    for _ in 0..2400 {
+        read = h
+            .worktree(&caller, &wt_args("review_read", child, None))
+            .await
+            .unwrap();
+        if read["state"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(read["state"], "done", "{read}");
+    let found: Vec<(&str, &str)> = read["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["severity"].as_str().unwrap(), f["file"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        found,
+        [("P1", "notes.md"), ("P2", "notes.md"), ("P3", "notes.md")],
+        "the child's own change: {read}"
+    );
+    // Only the lead's own side threads.
+    let in_plain = Caller {
+        run_id: "rv-plain".into(),
+        depth: 0,
+    };
+    let e = h
+        .worktree(&in_plain, &wt_args("review_read", child, None))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("side thread"), "{e}");
+    let _ = std::fs::remove_dir_all(dir);
+}

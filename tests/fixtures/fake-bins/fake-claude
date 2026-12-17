@@ -447,6 +447,29 @@ for line in turns:
     if receipt:
         assert "--tools=" not in a and "--mcp-config" in a
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": receipt}]}})
+    elif "You review a code change before it is merged." in text:
+        # A code review (seq-shell review.rs). FAKE_REVIEW_FILE: the whole reply, as written there. Else one finding of
+        # each severity on the first file the diff names, or, asked again about earlier findings, every earlier P1 and
+        # P2 resolved and nothing new: the P3 is what is left.
+        if os.environ.get("FAKE_REVIEW_FILE"):
+            _reply = open(os.environ["FAKE_REVIEW_FILE"], encoding="utf-8").read()
+        else:
+            _files = _re.findall(r"^\+\+\+ b/(\S+)", text, _re.M) or ["README.md"]
+            _earlier = _re.findall(r"^- (f\d+) \[(P\d)\]", text, _re.M)
+            _f = _files[0]
+            _found = [] if _earlier else [
+                {"severity": "P1", "title": "Discount is applied twice on a repeat order",
+                 "why": "total() applies the loyalty discount after checkout() already did, so a returning customer is undercharged.",
+                 "file": _f, "start": 2, "end": 3, "fix": "Apply the discount in total() only, and drop it from checkout()."},
+                {"severity": "P2", "title": "An empty cart divides by zero",
+                 "why": "average() divides by the item count without checking it, so an empty cart returns NaN.",
+                 "file": _f, "start": 1, "end": 1, "fix": "Return 0 when the cart has no items."},
+                {"severity": "P3", "title": "No test covers the rounding",
+                 "why": "The new rounding branch has no test, so a regression in it would pass the checks.",
+                 "file": _f, "start": 3, "end": 3}]
+            _reply = "I read the diff and the files it touches.\n\n```json\n" + json.dumps(
+                {"findings": _found, "resolved": [i for i, sev in _earlier if sev != "P3"]}) + "\n```"
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _reply}]}})
     elif "Name this chat in 2 to 6 words" in text:
         # Like a cheap model naming a chat (app naming.rs): the request's words that say what the work is, never a greeting.
         import re

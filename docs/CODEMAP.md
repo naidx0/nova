@@ -137,6 +137,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/receipt.rs` | a run's receipt from its run log: tool calls by name, connector calls by scope, provider switches, files written |
 | `crates/core/src/refusal.rs` | the tool-boundary refusal kinds in one table: each says what happened naming the refused thing, then what to do next (who can change it, where) |
 | `crates/core/src/resume.rs` | native continuation of a thread's last vendor session instead of replaying history |
+| `crates/core/src/review.rs` | a code review's findings (P1/P2/P3, title, why, file and lines, fix) parsed strictly from the reviewer's JSON reply, the review prompt and the Fix selected message, and the review kept with its thread |
 | `crates/core/src/rooms.rs` | canonical Schema v55 rooms registry, triggers, legacy thread backfill, host transfer, stage tabs, the send and invite log, and peer-chat import |
 | `crates/core/src/router.rs` | Auto: which agent, model and effort answer a turn |
 | `crates/core/src/runfolder.rs` | the folder an agent run may use: refuses the data folder and any folder that holds Sequence's own settings, and gives group turns a default folder |
@@ -399,6 +400,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/provider_status.rs` | person-asked provider status checks, one provider at a time through the free probe; nothing scans at launch or polls at idle |
 | `crates/seq-shell/src/providers.rs` | Connect <provider>: the CLI's own login, headless, on a new account, one line of progress; install links and local models for Settings > Providers |
 | `crates/seq-shell/src/receipt.rs` | the receipt under a run: `Api::run_receipt` sums the thread's run log; `Api::plugin_preview` reads a plugin's tool scopes before install (folder, git source or catalog id); `plugin_install` / `plugin_uninstall` |
+| `crates/seq-shell/src/review.rs` | a coding thread's code review: the reviewer picked or suggested, its read only run in a side thread on the diff, its findings kept, and Fix selected sent to the thread's agent |
 | `crates/seq-shell/src/routines.rs` | teammate routines while the app is open: interval, app_start, thread_done |
 | `crates/seq-shell/src/savelog.rs` | holds a run's events when the store cannot write and flushes them when it can |
 | `crates/seq-shell/src/services.rs` | the background work both shells start once the Api is set: routines, idle archive, the automation scheduler and the CLI update check |

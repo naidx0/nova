@@ -1550,7 +1550,7 @@ by Codex". Three causes, three fixes:
   thread's worktree, else its project), and its label names it whenever there is one: `Start thread "<title>" in <folder>:
   <prompt>`. Nothing happens before the yes; a no is the call's error. For that run the agent CLI's own check
   of the same call (`mcp__seq__thread` with one of those actions, `mcp__seq__thread_message`, `mcp__seq__thread_archive`,
-  `mcp__seq__handoff`, `mcp__seq__delegate`, `mcp__seq__worktree` commit, merge or discard: `approval::harness_asks_owner`) lets it
+  `mcp__seq__handoff`, `mcp__seq__delegate`, `mcp__seq__worktree` commit, merge, discard or review: `approval::harness_asks_owner`) lets it
   through, so the owner sees one card, the named one. The owner's own run is not asked by the harness, and its CLI check is unchanged.
 - **Archive.** Harness tool `thread` `{action: "archive", thread_id, archived?}` (default true; false restores) archives
   one of the lead's finished side threads and returns the thread as the list shows it (`archived: true` is present only when set).
@@ -1644,9 +1644,11 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   folder and the checkout it was made from. Older threads have none. A `create_thread` with `worktree` records the pair
   as `("", repo)`: the intent, made on the thread's first turn (`Live::turn_worktree`) as below.
 - **Harness tool `worktree`** (`seq_mcp`, listed only for a lead whose project is a git repository: `Caps.worktree`, never at
-  the depth cap): `{action: "diff"|"commit"|"merge"|"discard", thread_id, message?}` on one of the caller's side threads. `diff`
-  returns the diff above (patch cut at 16 KB), `commit` `{sha}` (`message` required), `merge` the report above and, when it
-  merged, removes the worktree (`removed: true`), and `discard` refuses uncommitted changes: the schema has no way to force.
+  the depth cap): `{action: "diff"|"commit"|"merge"|"discard"|"review"|"review_read", thread_id, message?}` on one of the
+  caller's side threads. `diff` returns the diff above (patch cut at 16 KB), `commit` `{sha}` (`message` required), `merge`
+  the report above and, when it merged, removes the worktree (`removed: true`), and `discard` refuses uncommitted changes:
+  the schema has no way to force. `review` starts a code review of its changes and `review_read` answers it (below,
+  "Code review"); a read only run may `review_read` but not `review`.
   A harness without worktrees (the daemon's) refuses. Over the socket the op is `worktree` with `args`.
 - **Delegate** takes `readonly` (default false): a reader shares the lead's folder; a writer in a git project gets its own
   worktree — a worktree is made only when the child's effective restriction allows writes, so `readonly` asks for the
@@ -3824,13 +3826,13 @@ A thread's review is kept in `app_kv` `thread.review.<id>` (`sequence_core::revi
 review still `running` when the app started again reads as `failed`: "The review stopped before it finished."
 
 Desktop RPCs (`crates/seq-bridge/src/rpc.rs`). Each answers the thread's review as above, plus `suggested`, the
-reviewer a new review starts on unless one is picked (`{provider, model}`, null when no agent here can review):
+reviewer a new review starts on unless one is picked (`{provider, model, effort?}`, null when no agent here can review):
 
 | Method | Params | Does |
 |---|---|---|
 | `code_review` | `{thread}` | reads it |
-| `code_review.start` | `{thread, provider?, model?}` | starts a review. Refused while one runs, when the thread has no changes or no git folder, and when the agent is not here or cannot run read only |
-| `code_review.fix` | `{thread, ids}` | sends the chosen findings as one message to the thread's own agent, under the thread's own permission mode (queued behind a running turn), then marks them `fixing` |
+| `code_review.start` | `{thread, provider?, model?, effort?}` | starts a review. Refused while one runs, when the thread has no changes or no git folder, and when the agent is not here or cannot run read only |
+| `code_review.fix` | `{thread, ids}` | sends the chosen findings as one message to the thread's own agent, under the thread's own permission mode, then marks them `fixing`. Refused while the thread's agent is working |
 | `code_review.dismiss` | `{thread, ids}` | marks them `dismissed` |
 
 The message Fix selected sends (`fix_prompt`), P1 first:
@@ -3844,9 +3846,9 @@ Fix these findings from a code review of this thread's changes. Fix each one, or
    Suggested fix: Subtract the discount before summing
 ```
 
-Each change emits `review://changed` `{thread}`. An agent asks for one with the `seq` harness tool
-`code_review {action: "start" | "read", provider?, model?}` (a lead's, in a thread with a worktree): `start` is
-`code_review.start` on the caller's thread, `read` answers the review as above. A read only run is refused `start`.
+Each change emits `review://changed` `{thread}`. A lead asks for one of its side thread's changes with the `seq` harness
+tool `worktree {action: "review", thread_id}`, on the reviewer `code_review.start` would suggest, and reads it with
+`{action: "review_read", thread_id}`, which answers the review as above. A read only run may read one, not start one.
 The desktop draws it as the thread's Review tool (`desktop/src/review_panel.tsx`, its own chunk), opened from Review on
 the Changes tool.
 

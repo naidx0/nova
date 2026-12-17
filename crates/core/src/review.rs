@@ -64,12 +64,14 @@ pub enum State {
     Failed,
 }
 
-/// The agent and model a review runs on; no model is the agent's own default.
+/// The agent, model and effort a review runs on; no model or effort is the agent's own default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewer {
     pub provider: String,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// A thread's review, as kept with it.
