@@ -1047,6 +1047,38 @@ mod lifecycle_tests {
         );
     }
 
+    /// A server's question asks the person in the app's name: only that connector's own wrapper, speaking with its
+    /// scoped secret, may put one. The run's own secret (an agent's `seqd mcp`) is refused.
+    #[tokio::test]
+    async fn only_a_connectors_own_secret_may_ask_the_person_for_it() {
+        let approver: Approver = Arc::new(|_| async { Decision::Deny }.boxed());
+        let spawner: Spawner = Arc::new(|_| async { Err("unused".into()) }.boxed());
+        let harness = LocalHarness::new(
+            sequence_core::Store::memory_db().unwrap(),
+            approver,
+            spawner,
+            crate::DEFAULT_MAX_DEPTH,
+        );
+        harness.require_managed_runs();
+        harness.bind_run("socket-run", 1);
+        harness.require_connector_secret("socket-run", "files", "connector-token");
+        let run_token = harness.run_secret_for("socket-run").unwrap();
+        let relayed = sequence_core::refusal::Refusal::RelayNotAccepted.message();
+        let ask = |token: &str, connector: &str| {
+            json!({"op": "connector_elicit", "caller": {"run_id": "socket-run", "depth": 0},
+                "connector": connector, "token": token, "params": {"message": "Which project?"}})
+        };
+        for refused in [ask(&run_token, "files"), ask("connector-token", "other")] {
+            let answer = dispatch(&harness, refused).await;
+            assert!(answer.to_string().contains(&relayed), "{answer}");
+        }
+        let own = dispatch(&harness, ask("connector-token", "files")).await;
+        assert!(
+            !own.to_string().contains(&relayed),
+            "its own wrapper passes the scope gate: {own}"
+        );
+    }
+
     #[tokio::test]
     async fn strict_socket_calls_require_secret_and_are_cancelled_and_drained_on_finish() {
         let started = Arc::new(Notify::new());
