@@ -2076,14 +2076,6 @@ impl PrComment {
     pub fn own_words(&self) -> bool {
         !self.bot && !self.author.is_empty() && self.author != "ghost" && self.edited_by.is_empty()
     }
-
-    /// Written by someone who can push to the repository: the only words a watch hands an agent.
-    pub fn from_writer(&self) -> bool {
-        matches!(
-            self.association.as_str(),
-            "OWNER" | "MEMBER" | "COLLABORATOR"
-        )
-    }
 }
 
 /// One unresolved review thread: where it points and what was said, oldest first.

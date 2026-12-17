@@ -2274,10 +2274,32 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
             .collect::<Vec<_>>(),
         [("comment:101", "rui"), ("comment:102", "ana")]
     );
-    assert!(d.threads[0].comments[0].from_writer());
-    assert!(
-        !d.threads[0].comments[1].from_writer(),
-        "no association read is no write access"
+    // Contract change: a watch no longer trusts `authorAssociation` (it proves no write access); it trusts GitHub's
+    // permission for an author whose words are their own: a person's, edited by nobody else.
+    assert!(d.threads[0].comments.iter().all(|c| c.own_words()));
+    let odd = worktree::pr_detail_of_json(
+        &serde_json::json!({"data": {"repository": {"pullRequest": {
+            "reviewThreads": {"nodes": [{"isResolved": false, "isOutdated": false, "path": "a.ts", "line": 1,
+                "comments": {"nodes": [
+                    {"databaseId": 1, "body": "b", "author": {"__typename": "Bot", "login": "helper"}},
+                    {"databaseId": 2, "body": "g", "author": null},
+                    {"databaseId": 3, "body": "e", "author": {"__typename": "User", "login": "rui"}, "editor": {"login": "mal"}},
+                    {"databaseId": 4, "body": "s", "author": {"__typename": "User", "login": "rui"}, "editor": {"login": "rui"}}
+                ]}}]}
+        }}}}),
+    );
+    let c = &odd.threads[0].comments;
+    assert_eq!(
+        c.iter()
+            .map(|c| (c.bot, c.edited_by.as_str(), c.own_words()))
+            .collect::<Vec<_>>(),
+        [
+            (true, "", false),
+            (false, "", false),
+            (false, "mal", false),
+            (false, "", true)
+        ],
+        "an app, a deleted account and someone else's edit are not the author's own words; their own edit is"
     );
     assert_eq!((d.threads[1].line, d.threads[1].outdated), (None, true));
     assert_eq!(d.reviews.len(), 1, "a review without words is left out");
