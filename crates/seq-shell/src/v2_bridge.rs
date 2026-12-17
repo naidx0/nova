@@ -2133,6 +2133,64 @@ mod tests {
         assert!(bad.contains("invalid thread id"), "unexpected err: {bad}");
     }
 
+    /// A thread's detail reads its own side threads, handoffs and inbox, never every thread in the store: the page asks
+    /// for it after each write while a turn streams. Its SQLite steps are the same beside 20 other threads as beside 200
+    /// (each with words and a room), and it still names its side thread, its handoff and the handoff in its inbox.
+    #[test]
+    fn a_threads_detail_costs_the_same_however_many_threads_the_store_has() {
+        let detail_beside = |others: usize| {
+            let mut s = Store::memory_db().unwrap();
+            for i in 0..others {
+                let t = s
+                    .create_thread(&format!("other {i}"), "claude", None)
+                    .unwrap();
+                s.add_message(t, "user", "text", "hi").unwrap();
+                s.add_text_events(t, &["an ".into(), "answer".into()])
+                    .unwrap();
+            }
+            let lead = s.create_thread("lead", "claude", None).unwrap();
+            let side = s.create_thread("side", "codex", Some(lead)).unwrap();
+            let helper = s.create_thread("helper", "claude", Some(lead)).unwrap();
+            let handoff = serde_json::json!({"thread": helper, "from": "lead", "to": "helper",
+                "task": "check the tests"});
+            s.add_message(lead, "agent", "handoff", &handoff.to_string())
+                .unwrap();
+            sequence_core::inbox::send(&s, side, lead, "", "review my change", 1).unwrap();
+            let steps = s.count_steps().unwrap();
+            let detail = build_thread_detail(&s, None, lead, None, None, &[]).unwrap();
+            let named = (
+                detail
+                    .subagents
+                    .iter()
+                    .map(|a| a.id.clone())
+                    .collect::<Vec<_>>(),
+                detail
+                    .relays
+                    .iter()
+                    .map(|r| r.message.clone())
+                    .collect::<Vec<_>>(),
+            );
+            (steps.get(), named, (side, helper))
+        };
+        let (few, named, (side, helper)) = detail_beside(20);
+        assert_eq!(
+            named,
+            (
+                vec![side.to_string(), helper.to_string()],
+                vec![
+                    "check the tests".to_string(),
+                    "review my change".to_string()
+                ]
+            )
+        );
+        let (many, named_beside_more, _) = detail_beside(200);
+        assert_eq!(named_beside_more.1, named.1);
+        assert_eq!(
+            few, many,
+            "the detail took {few} steps beside 20 threads and {many} beside 200"
+        );
+    }
+
     /// The line under the chat box reads the thread's context meter, the window its last usage named, not the
     /// thread's accumulated spend. Without telemetry there is no denominator to display.
     #[test]
