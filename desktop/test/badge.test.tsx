@@ -24,17 +24,27 @@ function load(file: string, platform: string, modules: Record<string, unknown>) 
   }, { filename: file });
 }
 
-async function nativeBadge(platform: string, delay = false) {
+async function nativeBadge(platform: string, delay: boolean | "fail" | "early" = false) {
   let ready!: () => void;
   let shown = false;
   const calls: unknown[] = [];
   const quit = new EventEmitter();
   const handlers = new Map<string, (...args: any[]) => any>();
   const frame = { url: new URL("dist/index.html", desktop).href };
-  const contents = Object.assign(new EventEmitter(), { mainFrame: frame, setWindowOpenHandler() {} });
+  let loading = delay === "early";
+  const contents = Object.assign(new EventEmitter(), {
+    mainFrame: frame, setWindowOpenHandler() {}, isLoadingMainFrame: () => loading,
+    send(topic: string) { if (!loading) calls.push(topic); },
+  });
   const win = Object.assign(new EventEmitter(), {
     webContents: contents,
-    loadURL() {},
+    async loadURL() {
+      if (loading) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        loading = false;
+        contents.emit("did-finish-load");
+      }
+    },
     isDestroyed: () => false,
     show() { shown = true; },
     setOverlayIcon: (icon: unknown, description: string) => calls.push([icon ? "overlay" : null, description]),
@@ -46,7 +56,10 @@ async function nativeBadge(platform: string, delay = false) {
     setAppUserModelId() {},
     requestSingleInstanceLock: () => true,
     whenReady: async () => {},
-    quit() { throw new Error("mock host could not start"); },
+    quit() {
+      if (delay === "fail" || delay === "early") calls.push("quit");
+      else throw new Error("mock host could not start");
+    },
     dock: { setBadge: (label: string) => calls.push(label) },
     setBadgeCount: (count: number) => calls.push(count),
   });
@@ -76,22 +89,29 @@ async function nativeBadge(platform: string, delay = false) {
     }) },
     "node:readline": { createInterface: () => {
       const lines = new EventEmitter();
-      queueMicrotask(() => lines.emit("line", "8080"));
+      if (delay === "fail") ready = () => lines.emit("line", "invalid");
+      else queueMicrotask(() => lines.emit("line", delay === "early" ? "invalid" : "8080"));
       return lines;
     } },
     ws: Socket,
     "./updater.cjs": { poll() {} },
   });
   await new Promise<void>((resolve) => setImmediate(resolve));
-  if (delay) {
+  if (delay === "early") {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.ok(shown);
+  } else if (delay) {
     try { assert.ok(shown, "the window shows while the engine handshake is blocked"); }
     finally { ready(); }
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
   const handle = handlers.get("setBadge");
   assert.ok(handle, "the main window registers the badge IPC");
   const sender = { sender: contents, senderFrame: frame };
-  return { calls, set: (count: unknown) => handle(sender, count), handle, close: () => win.emit("close"),
-    quit: () => quit.emit("before-quit") };
+  return {
+    calls, rpc: () => handlers.get("rpc")!(sender, "home"), set: (count: unknown) => handle(sender, count),
+    handle, close: () => win.emit("close"), quit: () => quit.emit("before-quit"),
+  };
 }
 
 test("Dock badge validates its sender and count, caps its label, and updates once per visible change", async () => {
@@ -173,4 +193,16 @@ test("home snapshots add approvals and unread Pilot messages and clear each once
 
 test("the window shows before the engine handshake finishes", async () => {
   await nativeBadge("darwin", true);
+});
+
+test("a rejected handshake keeps the open window offline and refuses RPCs", async () => {
+  const { calls, rpc } = await nativeBadge("darwin", "fail");
+  assert.deepEqual(calls, ["offline"]);
+  await assert.rejects(rpc(), /Engine disconnected/);
+});
+
+test("a failure before preload delivers offline once the window loads", async () => {
+  const { calls, rpc } = await nativeBadge("darwin", "early");
+  assert.deepEqual(calls, ["offline"]);
+  await assert.rejects(rpc(), /Engine disconnected/);
 });

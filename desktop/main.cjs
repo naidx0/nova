@@ -62,7 +62,7 @@ function engineEnv() {
     ...feed,
   };
 }
-// Startup is bounded: an engine that never gives its port or never accepts the socket fails the launch.
+// An engine that never gives its port or accepts the socket leaves the window offline.
 const startup = () => ({ signal: AbortSignal.timeout(15000) });
 const entry = pathToFileURL(join(__dirname, "dist", "index.html")).href;
 // Nova's own icon (icon.mjs), never Electron's: Windows draws the window's in the taskbar, and a source run's Dock shows
@@ -141,8 +141,12 @@ const running = () =>
 function lost() {
   if (closing) return;
   stop();
-  if (win && !win.isDestroyed()) win.webContents.send("offline");
-  else if (running()) child.once("exit", () => app.exit(1));
+  if (win && !win.isDestroyed()) {
+    const contents = win.webContents;
+    const offline = () => contents.send("offline");
+    if (contents.isLoadingMainFrame()) contents.once("did-finish-load", offline);
+    else offline();
+  } else if (running()) child.once("exit", () => app.exit(1));
   else app.exit(1);
 }
 async function engine() {
@@ -562,8 +566,7 @@ else app
   .then(async () => {
     if (app.isPackaged && !profile) app.setAsDefaultProtocolClient("sequence");
     // The window and the engine start together. Only RPCs wait for authentication.
-    connected = engine();
-    connected.catch(() => app.quit());
+    connected = engine().catch(lost);
     lock(session.defaultSession, entry);
     const mac = process.platform === "darwin";
     if (!mac) Menu.setApplicationMenu(null);

@@ -561,6 +561,13 @@ function Thumbnail({ file }: { file: File }) {
   }, [file]);
   return <img ref={img} alt={file.name} />;
 }
+function stored(value: string | null) {
+  try {
+    return JSON.parse(value || "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
 export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; meters: typeof import("./quota") }) {
   const [edit, setEdit] = useState("");
   const [roomLink, setRoomLink] = useState("");
@@ -618,7 +625,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // When the person last saw each thread: a watermark, never a state flag. Opening a thread moves it to now, and so
   // does any change to the open thread while the window is in front.
   const [visits, visit] = useState<Record<string, number>>(() =>
-    JSON.parse(localStorage.getItem("visits") || localStorage.getItem("seenDone") || "{}"),
+    stored(localStorage.getItem("visits") || localStorage.getItem("seenDone")),
   );
   const look = (t?: Data) =>
     t && visit((last) => {
@@ -629,7 +636,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       return next;
     });
   const [marks, setMarks] = useState<Record<string, Mark>>(() =>
-    JSON.parse(localStorage.getItem("projectMarks") || "{}"),
+    stored(localStorage.getItem("projectMarks")),
   );
   const markOf = (path: string) => marks[projectName(path)] || autoMark(projectName(path));
   function setMark(path: string, mark: Mark) {
@@ -671,7 +678,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   useEffect(() => setTrail((t) => places.visit(t, { page, thread })), [page, thread]);
   const [panel, open] = useState<Panel>(),
     [popup, menu] = useState(""),
-    [text, type] = useState(() => launch?.box.value || ""),
+    [text, setText] = useState(() => launch?.box.value || ""),
     [query, search] = useState("");
   // Settings opens on Appearance, or on the tab asked for (Edit profile asks for General).
   const [settingsAt, settingsTab] = useState("Appearance");
@@ -679,11 +686,21 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     settingsTab(tab);
     menu("Settings");
   }
-  const queued = useRef<string | undefined>(undefined);
+  // Enter confirms one revision, including any clipboard reads already started.
+  const draftVersion = useRef(0);
+  const queued = useRef<number | undefined>(undefined);
+  function editDraft() {
+    draftVersion.current++;
+    queued.current = undefined;
+  }
+  function type(next: React.SetStateAction<string>) {
+    editDraft();
+    setText(next);
+  }
   const [configured, configure] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(() => ({
     ...initial,
-    ...JSON.parse(localStorage.getItem("appearance") || "{}"),
+    ...stored(localStorage.getItem("appearance")),
   }));
   function save(patch: Partial<Prefs>) {
     const next = { ...prefs, ...patch };
@@ -753,7 +770,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }, [thread]);
   const input = useRef<HTMLTextAreaElement | null>(null);
   const slot = useRef<HTMLDivElement>(null);
-  const [pasted, finishPaste] = useState(!launch?.pastes.length);
+  const [pendingPastes, countPastes] = useState(launch?.pastes.length ? 1 : 0);
   const archived = useQuery<Pick<Thread, "id" | "title">[]>(
     popup === "Archive" ? "archived_threads" : "",
   );
@@ -865,6 +882,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     0, identity,
   );
   const [caret, setCaret] = useState(() => launch?.box.selectionStart);
+  useLayoutEffect(() => {
+    const box = launch?.box;
+    if (!box) return;
+    // Focus can predate React, so listen on the live textarea itself.
+    const moved = () => setCaret(box.selectionStart);
+    box.addEventListener("selectionchange", moved);
+    return () => box.removeEventListener("selectionchange", moved);
+  }, [launch]);
   const before = text.slice(0, caret ?? text.length);
   const after = text.slice(caret ?? text.length);
   const mention = before.match(/(?:^|\s)([@/])([^\s]*)$/);
@@ -1257,6 +1282,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   function localSlash(t: string) {
     if (!slashes.some(([c]) => c === t)) return false;
     if (t === "/model") {
+      if (!provider || !model) return false;
       showModes(false);
       menu("Models");
     }
@@ -1287,19 +1313,19 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = offerNote(providers, provider?.id, chosen?.providers, chosen?.name);
-  const ready = !!snapshots.data && !!models.data && configured && pasted;
+  const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
   const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   useEffect(() => {
     if (snapshots.error || models.error) queued.current = undefined;
     if (!ready) return;
     if (!performance.getEntriesByName("nova:ready").length) performance.mark("nova:ready");
-    if (newThread && queued.current === text && canSend) void send();
+    if (newThread && queued.current === draftVersion.current && canSend) void send();
     queued.current = undefined;
   }, [ready, snapshots.error, models.error]);
   async function send() {
     if (!ready && newThread) {
       if (snapshots.error || models.error) return;
-      if (text.trim() || pictures.length || !pasted) queued.current = text;
+      if (text.trim() || pictures.length || pendingPastes) queued.current = draftVersion.current;
       return;
     }
     if (!canSend || !model) return;
@@ -1309,6 +1335,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       setCaret(undefined);
       return;
     }
+    const version = draftVersion.current;
     working(true);
     try {
       let path: string | undefined = scope.project;
@@ -1363,6 +1390,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
       }
+      // Give the next draft its own empty box. A later edit belongs entirely to the writer.
+      if (draftVersion.current === version) setText("");
       const tid = await call<string>("send", {
         ...promptLocation(task ? undefined : thread, path, task ? "local" : machine, !task && worktree),
         provider: provider.id,
@@ -1370,6 +1399,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         effort,
         text: prompt,
         permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
+      }).catch(err => {
+        if (draftVersion.current === version) setText(text);
+        throw err;
       });
       updatePictures(() => []);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
@@ -1382,13 +1414,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         setPage("Thread");
       }
       drafts.delete(thread || "new");
-      // The engine may have taken long enough for the next draft to have started.
-      type(current => current.startsWith(text) ? current.slice(text.length) : current);
       refreshThread(tid);
     } catch (err) {
       report(reason(err));
     } finally {
-      setCaret(undefined);
+      if (draftVersion.current === version) setCaret(undefined);
       working(false);
     }
   }
@@ -1748,11 +1778,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     }
     if (!launch.events.signal.aborted) {
       launch.events.abort();
-      if (launch.send) queued.current = box.value;
       type(box.value);
+      if (launch.send) queued.current = draftVersion.current;
       setCaret(box.selectionStart);
       if (launch.pastes.length) {
-        finishPaste(false);
+        countPastes(1);
         void Promise.all(launch.pastes.splice(0)).then(results => {
           for (const result of results) {
             if (result.status === "fulfilled") attach(result.value);
@@ -1761,7 +1791,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               report(reason(result.reason));
             }
           }
-          finishPaste(true);
+          countPastes(n => n - 1);
         });
       }
       document.getElementById("first")!.remove();
@@ -2367,7 +2397,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       ))}
                   </Menu>
                 )}
-                {popup === "Models" && (
+                {popup === "Models" && provider && model && (
                   <ModelPicker
                     provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id, model?.id), chosen?.providers)} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
@@ -2435,6 +2465,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     {pictures.map((file, i) => (
                       <button key={i} disabled={busy} aria-label={"Remove " + file.name}
                         onClick={() => {
+                          editDraft();
                           updatePictures((files) => files.filter((_, index) => index !== i));
                           input.current?.focus();
                         }}>
@@ -2461,7 +2492,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   onDrop={(e) => {
                     if (!e.dataTransfer.types.includes("Files")) return;
                     e.preventDefault();
-                    if (!busy) attach(imageFiles(e.dataTransfer));
+                    if (!busy) {
+                      editDraft();
+                      attach(imageFiles(e.dataTransfer));
+                    }
                     input.current?.focus();
                   }}
                 >
@@ -2471,15 +2505,20 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         if (e.clipboardData.types.includes("Files")) e.preventDefault();
                         return;
                       }
+                      editDraft();
                       const result = pasteImages(e.clipboardData, window.nova.clipboardImage);
                       if (Array.isArray(result) || !e.clipboardData.getData("text/plain")) e.preventDefault();
                       if (Array.isArray(result)) attach(result);
-                      else void result.then(attach).catch((err) => report(reason(err)));
+                      else {
+                        countPastes(n => n + 1);
+                        void result.then(attach).catch(err => {
+                          queued.current = undefined;
+                          report(reason(err));
+                        }).finally(() => countPastes(n => n - 1));
+                      }
                     }}
                     onFocus={() => hush("")}
-                    onSelect={() => setCaret(input.current?.selectionStart)}
                     onInput={() => {
-                      queued.current = undefined;
                       setCaret(input.current!.selectionStart);
                       hush("");
                       type(input.current!.value);
@@ -2508,7 +2547,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         }
                       }
                       // Shift+Tab opens the permission modes in the effort picker; there it steps through them.
-                      if (e.key === "Tab" && e.shiftKey && coding && mode) {
+                      if (e.key === "Tab" && e.shiftKey && coding && mode && provider && model) {
                         e.preventDefault();
                         showModes(true);
                         menu("Models");
@@ -2588,6 +2627,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     {(coding || (channel && task)) && (
                       <button
                         className="model"
+                        disabled={!provider || !model}
                         data-trigger
                         aria-expanded={popup === "Models"}
                         onClick={() => {

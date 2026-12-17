@@ -26,7 +26,8 @@ before(async () => {
   writeFileSync(path, 'await new Promise(resolve => window.release = resolve);\n' + readFileSync(path, "utf8"));
   writeFileSync(join(world, "preload.cjs"), readFileSync(join(desktop, "preload.cjs"), "utf8") + `
     localStorage.setItem("sidebarWidth", "440");
-    localStorage.setItem("appearance", JSON.stringify({ theme: process.argv.at(-1) }));
+    const theme = process.argv.at(-1);
+    localStorage.setItem("appearance", theme === "broken" ? "{" : JSON.stringify({ theme }));
     requestAnimationFrame(() => document.documentElement.dataset.first = document.documentElement.dataset.theme);
   `);
   writeFileSync(join(world, "main.cjs"), `
@@ -40,7 +41,9 @@ before(async () => {
       await engine;
       if (op === "home") return { projects: [{ path: "/studio", name: "Studio" }], workbench: { threads: [] },
         pilots: [], spaces: [], channels: [], pending: [] };
-      if (op === "models") return { providers: [{ id: "claude", models: [{ id: "one", efforts: [] }] }], defaults: {} };
+      if (op === "models") return { providers: [{ id: "claude", name: "Test", models: [
+        { id: "one", name: "One", efforts: [] },
+      ] }], defaults: {} };
       if (op === "send") {
         sends.push(args.text);
         if (args.text === "first") return new Promise(resolve => global.finish = () => resolve("7"));
@@ -48,7 +51,8 @@ before(async () => {
       }
       if (op === "detail") return new Promise(() => {});
       if (op === "room.state") return { rooms: [], invites: [], notice: "Check invitation" };
-      if (op === "files" || op === "remote_jobs") return [];
+      if (op === "files") return ["main.ts"];
+      if (op === "remote_jobs") return [];
       if (op === "branch") return "main";
       if (op === "access") return null;
       if (op === "actions.list") return { runs: [], actions: [], folder: "/studio" };
@@ -81,12 +85,14 @@ async function open(t: TestContext, theme: string) {
   const box = page.locator(".composer textarea");
   assert.ok(await box.isVisible(), "New thread is usable while React and the engine are blocked");
   await page.waitForFunction(() => !!document.documentElement.dataset.first);
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.first), theme);
+  const expected = theme === "broken" ? await page.evaluate(() =>
+    matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.first), expected);
   assert.equal(await page.evaluate(n => performance.getEntriesByName(n).length, marks.commit), 0);
   const commit = async () => {
     await page.evaluate(() => (window as any).release());
     await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.commit);
-    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), expected);
   };
   return { app, page, box, commit };
 }
@@ -148,11 +154,74 @@ test("paste before React retains attachments, refuses untrusted native reads and
 });
 
 test("an offline signal between first paint and commit reaches the toaster", async t => {
-  const { app, page, commit } = await open(t, "light");
+  const { app, page, box, commit } = await open(t, "light");
+  await page.keyboard.type("keep this");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("offline"));
   await commit();
   await page.getByText(disconnected).waitFor();
+  assert.equal(await box.inputValue(), "keep this");
 });
+
+test("broken appearance storage falls back to the system before paint and at commit", async t => {
+  const { commit } = await open(t, "broken");
+  await commit();
+});
+
+test("an early Model click cannot open the picker until models arrive", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  const model = page.locator(".composeBar .model");
+  await page.keyboard.type("draft");
+  await model.evaluate(button => (button as HTMLButtonElement).click());
+  await commit();
+  assert.ok(await model.isDisabled());
+  assert.equal(await box.inputValue(), "draft");
+  await app.evaluate(() => (globalThis as any).startEngine());
+  await model.click();
+  await page.locator(".picker").waitFor();
+});
+
+test("moving the caret into an earlier mention after handoff completes it in place", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await page.keyboard.type("@ma rest");
+  await commit();
+  await app.evaluate(() => (globalThis as any).startEngine());
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  const suggestion = page.getByText("main.ts", { exact: true });
+  assert.equal(await suggestion.count(), 0);
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowLeft");
+  await suggestion.waitFor();
+  await page.keyboard.press("Tab");
+  assert.equal(await box.inputValue(), "@main.ts  rest");
+});
+
+for (const when of ["before commit", "after commit", "removed"]) {
+  test("changing an image after Enter cancels the queued send: " + when, async t => {
+    const { app, page, box, commit } = await open(t, "light");
+    if (when !== "before commit") await commit();
+    await page.keyboard.type("check");
+    if (when !== "removed") await page.keyboard.press("Enter");
+    await box.evaluate(el => {
+      const data = new DataTransfer();
+      data.items.add(new File(["image"], "image.png", { type: "image/png" }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    });
+    if (when === "before commit") await commit();
+    await page.locator(".draftImages img").waitFor();
+    if (when === "removed") {
+      await page.keyboard.press("Enter");
+      await page.getByRole("button", { name: "Remove image.png" }).click();
+    }
+    await app.evaluate(() => (globalThis as any).startEngine());
+    await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+    assert.equal(await box.inputValue(), "check");
+    await box.press("Enter");
+    await page.getByText("Test refusal").waitFor();
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).sends),
+      [when === "removed" ? "check" : "check\n@/studio/image.png"]);
+  });
+}
 
 test("editing a queued draft cancels send and the first shortcut opens the palette", async t => {
   const { app, page, box, commit } = await open(t, "light");
@@ -181,4 +250,19 @@ test("a successful queued send leaves keystrokes typed while it was in flight", 
   await page.getByPlaceholder("Send a follow-up…").waitFor();
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
   assert.equal(await box.inputValue(), "next");
+});
+
+test("a replacement draft keeps even a shared prefix when dispatch succeeds", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await page.keyboard.type("first");
+  await page.keyboard.press("Enter");
+  await commit();
+  await app.evaluate(() => (globalThis as any).startEngine());
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.selectText();
+  await page.keyboard.type("first draft");
+  await app.evaluate(() => (globalThis as any).finish());
+  await page.getByPlaceholder("Send a follow-up…").waitFor();
+  assert.equal(await box.inputValue(), "first draft");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
 });

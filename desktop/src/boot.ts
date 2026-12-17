@@ -18,6 +18,7 @@ export type Launch = typeof launch;
 
 // A paste grants its native read only during the event. Keep the result, never replay the event.
 box.addEventListener("paste", e => {
+  launch.send = false;
   const data = e.clipboardData;
   if (!data) return;
   const result = pasteImages(data, window.nova.clipboardImage);

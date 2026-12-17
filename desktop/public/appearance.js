@@ -2,7 +2,12 @@
 performance.mark("nova:script");
 {
   const root = document.documentElement;
-  const { theme } = JSON.parse(localStorage.getItem("appearance") || "{}");
+  let theme;
+  try {
+    theme = JSON.parse(localStorage.getItem("appearance") || "{}")?.theme;
+  } catch {
+    // A damaged preference should still paint in the system theme.
+  }
   root.dataset.theme = theme === "dark" || theme === "light" ? theme :
     matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   const platform = window.nova.platform;
