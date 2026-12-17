@@ -1313,11 +1313,17 @@ button.connectCopy {
 }
 .pairForm {
   display: grid;
-  gap: var(--space-12);
+  gap: var(--space-8);
   margin-top: var(--space-12);
 }
-.pairFoot {
+/* The field stands as tall as its button, as Connect's does. */
+.pairRow {
   display: flex;
+  align-items: stretch;
   justify-content: flex-end;
   gap: var(--space-8);
+}
+.pairRow input {
+  flex: 1;
+  min-width: 0;
 }

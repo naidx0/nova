@@ -98,6 +98,11 @@ test("the paste field checks the code; the offer names the computer and its numb
   const joining = renderToStaticMarkup(pages.PairingView({ ...idle, code: LINK, offer, joining: true, on }));
   assert.match(joining, /Waiting for Birch to say yes/);
   assert.match(joining, /<button[^>]*disabled=""[^>]*>Waiting<\/button>/);
+  // Once it said yes, its Confirm row takes the place of the wait.
+  const asked = renderToStaticMarkup(pages.PairingView({ ...idle, code: LINK, offer, joining: true, on,
+    confirm: [{ request: "ab".repeat(32), name: "Birch", pair_number: NUMBER }] }));
+  assert.match(asked, /Birch said yes/);
+  assert.doesNotMatch(asked, /Waiting/);
 });
 
 test("Settings, Computers: Link computer asks for a code, and both computers say yes there with the number shown", async (t) => {

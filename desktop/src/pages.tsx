@@ -5653,7 +5653,7 @@ export function PairingView({ pair, waiting, confirm, code, offer, joining, busy
       {pair && (
         <section className="group mt-3">
           <Row title="Pairing code" note={"Paste it on your other computer, under Computers here. It works once, until " +
-            new Date(pair.expires_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + "."}>
+            new Date(pair.expires_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}>
             <CopyValue value={pair.code} name="pairing code" />
           </Row>
         </section>
@@ -5666,7 +5666,8 @@ export function PairingView({ pair, waiting, confirm, code, offer, joining, busy
             ["Not mine", "Confirm"], (yes) => on.confirm(a.request, yes)))}
         </section>
       )}
-      <form className="pairForm" onSubmit={(e) => {
+      {/* Once the other computer said yes, its Confirm row above takes the place of the wait. */}
+      {!(joining && confirm.length) && <form className="pairForm" onSubmit={(e) => {
         e.preventDefault();
         if (offer) on.join();
         else on.check();
@@ -5680,19 +5681,17 @@ export function PairingView({ pair, waiting, confirm, code, offer, joining, busy
             </Row>
           </section>
         ) : (
-          <label>
-            Code from your other computer
-            <input name="code" required maxLength={256} value={code} disabled={busy || joining}
-              placeholder="sequence://join/…" onChange={(e) => on.type(e.target.value)} />
-          </label>
+          <label htmlFor="pair-code">Code from your other computer</label>
         )}
-        <div className="pairFoot">
+        <div className="pairRow">
+          {!offer && <input id="pair-code" name="code" required maxLength={256} value={code} disabled={busy || joining}
+            placeholder="sequence://join/…" onChange={(e) => on.type(e.target.value)} />}
           {offer && !joining && <button type="button" className="sq" disabled={busy} onClick={on.back}>Back</button>}
           <button className="sq solid" disabled={busy || joining || !code.trim()}>
             {joining ? "Waiting" : busy ? "Checking…" : offer ? "Link" : "Check"}
           </button>
         </div>
-      </form>
+      </form>}
       {error && <p role="status" className="red">{error}</p>}
     </>
   );
