@@ -1096,6 +1096,114 @@ async fn a_child_report_cannot_split_the_leads_already_shown_reply() {
     assert_eq!(seen[2].uid, s.reply_uid_of(rows[2].id).unwrap());
 }
 
+/// The second piece has reached the window but its timer has not fired when the other writer arrives.
+async fn assert_write_follows_shown_text(kind: &str, write: impl FnOnce(&Store, i64, i64)) {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    for piece in ["Before ", "the write."] {
+        tx.send(text(piece)).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    assert_eq!(shown.guard().len(), 2);
+    let uid = {
+        let s = store.guard();
+        assert_eq!(stored_text(&s, thread), "Before ");
+        let rows = s.messages(thread, 0, 10).unwrap();
+        let uid = s.reply_uid_of(rows[1].id).unwrap();
+        assert!(uid.is_some());
+        write(&s, thread, rows[0].id);
+        assert_eq!(stored_text(&s, thread), "Before the write.");
+        let rows = s.messages(thread, 0, 10).unwrap();
+        assert_eq!(rows.last().unwrap().kind, kind);
+        assert_eq!(s.reply_uid_of(rows[rows.len() - 2].id).unwrap(), uid);
+        uid
+    };
+    tx.send(text("After.")).await.unwrap();
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let s = store.guard();
+    assert_eq!(stored_text(&s, thread), "Before the write.After.");
+    let last = s.messages(thread, 0, 1).unwrap().pop().unwrap();
+    assert_ne!(s.reply_uid_of(last.id).unwrap(), uid);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reaction_cannot_overtake_shown_text() {
+    assert_write_follows_shown_text("reaction", |s, thread, prompt| {
+        assert!(s.toggle_reaction(thread, prompt, "me", "like").unwrap());
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_note_cannot_overtake_shown_text() {
+    assert_write_follows_shown_text("reply", |s, thread, prompt| {
+        s.note_reply(thread, prompt, "me").unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_synced_message_cannot_overtake_shown_text() {
+    assert_write_follows_shown_text("text", |s, thread, _| {
+        let peer = Store::memory_db().unwrap();
+        let other = peer.create_thread("unrelated", "codex", None).unwrap();
+        peer.add_message(other, "user", "text", "elsewhere")
+            .unwrap();
+        let device = peer.mem_device().unwrap();
+        let unrelated = peer.mem_ops_since(&device, 0).unwrap();
+        assert!(s.mem_apply(&unrelated).unwrap() > 0);
+        assert_eq!(
+            stored_text(s, thread),
+            "Before ",
+            "unrelated batch stays buffered"
+        );
+
+        let local = s.mem_device().unwrap();
+        peer.mem_apply(&s.mem_ops_since(&local, 0).unwrap())
+            .unwrap();
+        let uid = s.thread_uid(thread).unwrap().unwrap();
+        let mapped = peer.thread_with_uid(&uid).unwrap().unwrap();
+        assert_ne!(mapped, thread);
+        peer.add_message(mapped, "user", "text", "from peer")
+            .unwrap();
+        let after = s.mem_vector().unwrap()[&device];
+        assert!(
+            s.mem_apply(&peer.mem_ops_since(&device, after).unwrap())
+                .unwrap()
+                > 0
+        );
+        assert_eq!(s.messages(thread, 0, 1).unwrap()[0].body, "from peer");
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_synced_dm_cannot_overtake_shown_text_on_first_contact() {
+    assert_write_follows_shown_text("text", |s, thread, _| {
+        let peer = Store::memory_db().unwrap();
+        let pilot = serde_json::from_value(serde_json::json!({
+            "id": "builder", "name": "Builder", "agent": "codex"
+        }))
+        .unwrap();
+        for store in [s, &peer] {
+            store.put_teammate(&pilot).unwrap();
+        }
+        s.set_kv("teammate.builder.dm", &thread.to_string())
+            .unwrap();
+        s.set_kv(&sequence_core::teammates::dm_thread_key(thread), "builder")
+            .unwrap();
+        let dm = crate::dm::open(&peer, &pilot, None).unwrap();
+        peer.add_message(dm, "user", "text", "first DM").unwrap();
+        let uid = peer.thread_uid(dm).unwrap().unwrap();
+        assert_eq!(s.thread_with_uid(&uid).unwrap(), None);
+        let ops = peer.mem_ops_since(&peer.mem_device().unwrap(), 0).unwrap();
+        assert!(s.mem_apply(&ops).unwrap() > 0);
+        assert_eq!(s.messages(thread, 0, 1).unwrap()[0].body, "first DM");
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn empty_pieces_count_toward_the_write_limit() {
     let (store, thread, tx, shown, pump) = streamed_run();
