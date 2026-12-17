@@ -1718,7 +1718,7 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   {thread_id, url}` -> `{log}`: the end of the check's GitHub Actions job log (`gh run view --job <id> --log-failed`,
   48 KB at most); a check that is not an Actions job is an error naming its own page. `pr_merge {thread_id, url, head,
   base, method?, delete_branch?}` merges the hosted request the person was shown: `method` is `merge` (the default),
-  `squash` or `rebase`; it refuses a request whose URL, base or head commit changed since (re-read first, then
+  `squash` or `rebase`; it refuses a request that is no longer ready or whose URL, base or head commit changed (re-read first, then
   `gh pr merge --match-head-commit <head>`, so GitHub refuses a push made in between too), and with `delete_branch` it
   deletes the branch on GitHub only (`--delete-branch --repo <host/owner/name>`: gh never touches the local checkout).
   It answers the fresh `thread_pr_status` (the merged read settles the thread as above) plus `worktree: {removed, left?}`

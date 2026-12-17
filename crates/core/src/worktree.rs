@@ -2287,6 +2287,9 @@ pub fn pr_merge(
     if pr.url != url || pr.state != "open" || pr.head_sha != head || pr.base != base {
         return Err("The pull request changed. Refresh and review it again.".into());
     }
+    if pr.mergeability() != Mergeability::Ready {
+        return Err("The pull request is not ready to merge. Refresh it first.".into());
+    }
     let bin = gh_bin(path).ok_or("gh is not installed")?;
     let mut args = vec![
         "pr",
