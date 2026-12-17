@@ -2289,7 +2289,7 @@ impl Harness for AppHarness {
                 .thread(thread)
                 .map_err(|e| HarnessError::Failed(e.to_string()))?
                 .ok_or_else(|| HarnessError::Failed(format!("unknown thread {thread}")))?;
-            let project = t.project.clone().unwrap_or_default();
+            let project = super::thread_project(&s, thread).unwrap_or_default();
             let folder = t
                 .worktree
                 .map(|w| w.path)

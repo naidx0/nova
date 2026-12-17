@@ -860,7 +860,7 @@ export interface DesktopRpc {
   "preview.inspect": [{ what: "state" | "console" | "screenshot" | "dom" }, Data];
   "preview.answer": [{ id: number; gen: number; result?: Data; error?: string }, null];
   "actions.list": [ProjectScope, ActionList];
-  "actions.run": [ProjectScope & { name: string; approve?: boolean }, ActionRun];
+  "actions.run": [ProjectScope & { name: string; approve?: boolean; command?: string }, ActionRun | { approve: ProjectAction }];
   "actions.stop": [{ run: number }, boolean];
   "actions.output": [{ run: number }, { run: ActionRun; at: number; end: number; data: string }];
   thread: [{ thread: string }, { row: Data | null }];

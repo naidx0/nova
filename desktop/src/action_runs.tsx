@@ -131,7 +131,7 @@ export function TerminalTool({ scope, theme, run, open }: {
       <div className="shellPane" hidden={pick !== "shell"}>
         <Console scope={scope} theme={theme} />
       </div>
-      {shown && <RunPane key={shown.id} run={shown} theme={theme} again={() => void start(scope, shown.name, false, open, shown.folder)} />}
+      {shown && <RunPane key={shown.id} run={shown} theme={theme} again={() => void start(scope, shown.name, open, shown.folder)} />}
     </>
   );
 }

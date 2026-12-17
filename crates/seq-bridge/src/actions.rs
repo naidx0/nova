@@ -122,6 +122,24 @@ struct Entry {
     run_on_worktree_create: bool,
 }
 
+/// A character the Approve dialog would not show as itself: a control character, or an invisible format character
+/// (Unicode Cf: bidi overrides and isolates, zero-width characters, the byte order mark, interlinear and tag marks).
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{AD}' | '\u{600}'..='\u{605}' | '\u{61C}' | '\u{6DD}' | '\u{70F}' | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
+        )
+}
+
 /// The project's own actions from `.nova/actions.json`, checked strictly: `None` when it has no such file, an error
 /// naming the first thing wrong when the file is anything but the shape the contract gives.
 fn configured(root: &Path) -> Result<Option<(Vec<Action>, bool)>, String> {
@@ -152,21 +170,17 @@ fn configured(root: &Path) -> Result<Option<(Vec<Action>, bool)>, String> {
         let at = |what: &str| format!("{CONFIG}: actions[{i}] {what}");
         let name = a.name.trim();
         let command = a.command.trim();
-        if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control)
-        {
+        if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(hidden) {
             return Err(at(&format!(
-                "needs a name of 1 to {MAX_NAME} characters on one line"
+                "needs a name of 1 to {MAX_NAME} characters on one line, every one visible"
             )));
         }
         if !names.insert(name.to_lowercase()) {
             return Err(at(&format!("repeats the name {name}")));
         }
-        if command.is_empty()
-            || command.len() > MAX_COMMAND
-            || command.chars().any(char::is_control)
-        {
+        if command.is_empty() || command.len() > MAX_COMMAND || command.chars().any(hidden) {
             return Err(at(&format!(
-                "needs a command of 1 to {MAX_COMMAND} bytes on one line"
+                "needs a command of 1 to {MAX_COMMAND} bytes on one line, every character visible"
             )));
         }
         if let Some(icon) = &a.icon {
@@ -441,6 +455,9 @@ pub fn detect(root: &Path) -> Found {
 
 /// The project's own commands the person has said yes to, by project: one stays approved until the project changes it.
 fn approved(store: &Mutex<Store>, project: &str) -> Vec<String> {
+    if project.is_empty() {
+        return Vec::new();
+    }
     store
         .lock()
         .ok()
@@ -450,6 +467,10 @@ fn approved(store: &Mutex<Store>, project: &str) -> Vec<String> {
 }
 
 fn approve(store: &Mutex<Store>, project: &str, command: &str) -> R<()> {
+    // Never one key every thread with no project would share.
+    if project.is_empty() {
+        return Err("This thread has no project to approve its commands for".into());
+    }
     let mut list = approved(store, project);
     if !list.iter().any(|c| c == command) {
         list.push(command.to_owned());
@@ -528,6 +549,10 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 const KEEP_RUNS: usize = 16;
 const MAX_RUNNING: usize = 8;
 const KEEP_OUTPUT: usize = 256 * 1024;
+/// The longest an agent's run or status waits on a dev server.
+const DEV_WAIT: Duration = Duration::from_secs(5);
+/// The longest a new worktree's first turn waits for the project's setup; past it the turn starts and the setup runs on.
+const SETUP_WAIT: Duration = Duration::from_secs(600);
 /// What every action runs with: no browser opened behind the person's back, colours kept for the output pane.
 const ENV: [(&str, &str); 4] = [
     ("BROWSER", "none"),
@@ -557,13 +582,9 @@ pub fn start(folder: &Path, action: &Action, events: Arc<dyn Events>) -> R<Value
             .collect()
     };
     drop(before);
-    let running = RUNS
-        .lock()
-        .map_err(e)?
-        .iter()
-        .filter(|r| r.state == State::Running)
-        .count();
-    if running >= MAX_RUNNING {
+    // The count, the start and the record under one lock: two starts never both take the last place.
+    let mut runs = RUNS.lock().map_err(e)?;
+    if runs.iter().filter(|r| r.state == State::Running).count() >= MAX_RUNNING {
         return Err(format!(
             "{MAX_RUNNING} actions are running already: stop one first"
         ));
@@ -575,7 +596,6 @@ pub fn start(folder: &Path, action: &Action, events: Arc<dyn Events>) -> R<Value
     ];
     let id = NEXT.fetch_add(1, Ordering::SeqCst) + 1;
     let view = {
-        let mut runs = RUNS.lock().map_err(e)?;
         runs.push(Run {
             id,
             folder: folder.to_path_buf(),
@@ -609,6 +629,7 @@ pub fn start(folder: &Path, action: &Action, events: Arc<dyn Events>) -> R<Value
         events.emit("actions.run", view.clone());
         view
     };
+    drop(runs);
     let open = Arc::new(std::sync::atomic::AtomicUsize::new(2));
     for pipe in pipes {
         let (to, open) = (events.clone(), open.clone());
@@ -801,6 +822,33 @@ fn usable(folder: &Path) -> R<()> {
     }
 }
 
+/// The person runs action `name` in `folder` (in `project`). Only an action the project offers now runs, by its name;
+/// `shown` is the command the person was shown and said yes to. Answers the run, or `{approve: <action>}` when a
+/// project's own command needs a yes it does not have.
+pub fn run_named(
+    store: &Mutex<Store>,
+    events: Arc<dyn Events>,
+    folder: &Path,
+    project: &str,
+    name: &str,
+    shown: Option<&str>,
+) -> R<Value> {
+    let action = detect(folder)
+        .actions
+        .into_iter()
+        .find(|a| a.name == name)
+        .ok_or_else(|| format!("This project has no action named {name}"))?;
+    if !trusted(&action, &approved(store, project)) {
+        // The yes is to the command the person saw. Anything else the name runs now (the project changed it since)
+        // runs nothing and is what the window asks about instead.
+        if shown != Some(action.command.as_str()) {
+            return Ok(json!({ "approve": action.json(false) }));
+        }
+        approve(store, project, &action.command)?;
+    }
+    start(folder, &action, events)
+}
+
 /// The `actions.*` calls of the desktop bridge.
 pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
     let id = || p["run"].as_u64().ok_or("Missing run");
@@ -814,22 +862,17 @@ pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
             let (folder, project) = crate::files::folder_and_project(api, p)?;
             usable(&folder)?;
             let name = p["name"].as_str().ok_or("Missing name")?;
-            // Only an action the project offers now runs, by its name: the window never sends a command.
-            let action = detect(&folder)
-                .actions
-                .into_iter()
-                .find(|a| a.name == name)
-                .ok_or_else(|| format!("This project has no action named {name}"))?;
-            if !trusted(&action, &approved(&api.store, &project)) {
-                if p["approve"] != true {
-                    return Err(format!(
-                        "{} runs a command of the project's own: approve it before it runs",
-                        action.name
-                    ));
-                }
-                approve(&api.store, &project, &action.command)?;
-            }
-            start(&folder, &action, api.events.clone())?
+            let shown = (p["approve"] == true)
+                .then(|| p["command"].as_str())
+                .flatten();
+            run_named(
+                &api.store,
+                api.events.clone(),
+                &folder,
+                &project,
+                name,
+                shown,
+            )?
         }
         "actions.stop" => json!(stop(id()?, &*api.events)),
         "actions.output" => output(id()?).ok_or("No such run")?,
@@ -868,13 +911,21 @@ pub fn agent(
         json!({"run":view,"output":tail(id, 4000),"note":running.then_some(
             "Still running: ask its status again with this run id, or stop it.")})
     };
-    let mine = |id: u64| -> R<u64> {
+    let mine = |id: u64| -> R<(u64, Kind)> {
         RUNS.lock()
             .map_err(e)?
             .iter()
-            .any(|r| r.id == id && r.folder == folder)
-            .then_some(id)
+            .find(|r| r.id == id && r.folder == folder)
+            .map(|r| (id, r.action.kind))
             .ok_or_else(|| format!("No run {id} in this project"))
+    };
+    // A dev server runs on: an agent hears how it started within seconds, never the whole wait.
+    let waits = |kind: Kind| {
+        if kind == Kind::Dev {
+            wait.min(DEV_WAIT)
+        } else {
+            wait
+        }
     };
     let id = || {
         ask["run"]
@@ -902,19 +953,14 @@ pub fn agent(
             }
             let view = start(folder, &action, events)?;
             let id = view["id"].as_u64().unwrap_or_default();
-            let wait = if action.kind == Kind::Dev {
-                wait.min(Duration::from_secs(5))
-            } else {
-                wait
-            };
-            Ok(report(settle(id, wait).unwrap_or(view)))
+            Ok(report(settle(id, waits(action.kind)).unwrap_or(view)))
         }
         "status" => {
-            let id = mine(id()?)?;
-            Ok(report(settle(id, wait).ok_or("No such run")?))
+            let (id, kind) = mine(id()?)?;
+            Ok(report(settle(id, waits(kind)).ok_or("No such run")?))
         }
         "stop" => {
-            let id = mine(id()?)?;
+            let (id, _) = mine(id()?)?;
             stop(id, &*events);
             Ok(report(settle(id, Duration::ZERO).ok_or("No such run")?))
         }
@@ -925,8 +971,9 @@ pub fn agent(
 }
 
 /// A thread's new worktree is ready at `folder`: when the project asks for its setup to run on a new worktree and the
-/// person has approved that command, it runs there now and the thread's Actions show it; otherwise the window is asked
-/// (`actions.setup`) and shows the command with a Run.
+/// person has approved that command, it runs there now, the thread's Actions show it, and this returns (so the thread's
+/// first turn starts) once it ended or `SETUP_WAIT` passed. Otherwise the window is asked (`actions.setup`) and shows
+/// the command with a Run; the turn does not wait for a person.
 pub fn worktree_made(
     store: &Mutex<Store>,
     events: Arc<dyn Events>,
@@ -945,7 +992,12 @@ pub fn worktree_made(
         return;
     };
     if trusted(&setup, &approved(store, project)) {
-        let _ = start(folder, &setup, events);
+        if let Some(id) = start(folder, &setup, events)
+            .ok()
+            .and_then(|v| v["id"].as_u64())
+        {
+            settle(id, SETUP_WAIT);
+        }
     } else {
         events.emit(
             "actions.setup",
@@ -1133,7 +1185,7 @@ mod tests {
         let make = project(&[(
             "Makefile",
             ".PHONY: test\nCC := gcc\nX = a:b\nbuild: deps\n\tcc x\ntest:\n\t./t\n%.o: %.c\n\tcc\nsetup:\n\
-             a b: c\ndeploy::\n\tx\nbuild: again\n",
+             a b: c\ndeploy::\n\tx\nbuild: again\n-oops:\n\tx\n",
         )]);
         assert_eq!(
             named(&detect(&make)),
@@ -1146,7 +1198,7 @@ mod tests {
         let just = project(&[(
             "justfile",
             "set shell := [\"bash\", \"-c\"]\nalias b := build\n# docs\nbuild:\n  cargo build\n@lint: build\n  x\n\
-             test *args:\n  x\n_private:\n  x\ndefault:\n  just --list\n[private]\nserve:\n  x\n",
+             test *args:\n  x\n_private:\n  x\ndefault:\n  just --list\n[private]\nserve:\n  x\n-oops:\n  x\n",
         )]);
         assert_eq!(
             named(&detect(&just)),
@@ -1263,6 +1315,27 @@ mod tests {
             (
                 r#"{"actions":[{"name":"a","command":"","kind":"dev"}]}"#,
                 "actions[0] needs a command",
+            ),
+            // What the dialog shows must be what runs: no bidi override or isolate, no zero-width character.
+            (
+                r#"{"actions":[{"name":"a","command":"echo safe\u202e hs.lave","kind":"dev"}]}"#,
+                "actions[0] needs a command",
+            ),
+            (
+                r#"{"actions":[{"name":"a","command":"echo \u2066x\u2069","kind":"dev"}]}"#,
+                "actions[0] needs a command",
+            ),
+            (
+                r#"{"actions":[{"name":"a","command":"\ufeffecho x","kind":"dev"}]}"#,
+                "actions[0] needs a command",
+            ),
+            (
+                r#"{"actions":[{"name":"Se\u200bed","command":"x","kind":"dev"}]}"#,
+                "actions[0] needs a name",
+            ),
+            (
+                r#"{"actions":[{"name":"a\u202ab","command":"x","kind":"dev"}]}"#,
+                "actions[0] needs a name",
             ),
             (
                 r#"{"actions":[{"name":"a","command":"x","kind":"dev"},{"name":"A","command":"y","kind":"dev"}]}"#,
@@ -1467,6 +1540,147 @@ mod tests {
             "the latest lint run, still in its tab, keeps its output"
         );
         assert!(RUNS.lock().expect("runs").len() <= KEEP_RUNS);
+    }
+
+    #[test]
+    fn no_more_than_eight_actions_run_at_once_however_fast_they_start() {
+        let dir = project(&[]);
+        let heard = Arc::new(Heard::default());
+        let gate = std::sync::Barrier::new(MAX_RUNNING + 1);
+        let started: Vec<R<Value>> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..=MAX_RUNNING)
+                .map(|i| {
+                    let (gate, heard, dir) = (&gate, heard.clone(), &*dir);
+                    s.spawn(move || {
+                        gate.wait();
+                        start(dir, &action(&format!("wait {i}"), long_running()), heard)
+                    })
+                })
+                .collect();
+            all.into_iter().map(|t| t.join().expect("joined")).collect()
+        });
+        let ran: Vec<u64> = started.iter().flatten().map(id_of).collect();
+        for id in &ran {
+            stop(*id, &*heard);
+        }
+        assert!(ran.len() <= MAX_RUNNING, "{} ran at once", ran.len());
+        assert!(started.iter().any(|r| r.is_err()), "one was refused");
+    }
+
+    #[test]
+    fn stop_ends_everything_the_command_started_and_leaves_no_zombie() {
+        let dir = project(&[]);
+        let heard = Arc::new(Heard::default());
+        // A grandchild that writes a line every so often, behind a shell of its own.
+        let line = if cfg!(windows) {
+            r#"cmd /d /c "for /l %i in (1,1,600) do @(echo x>> tick.txt & ping -n 2 127.0.0.1 > nul)""#
+        } else {
+            "sh -c 'while :; do echo x >> tick.txt; sleep 0.2; done' & wait"
+        };
+        let view = start(&dir, &action("tick", line), heard.clone()).expect("started");
+        let tick = dir.join("tick.txt");
+        let size = || std::fs::metadata(&tick).map(|m| m.len()).unwrap_or(0);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while size() == 0 {
+            assert!(Instant::now() < deadline, "the grandchild never wrote");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        #[cfg(unix)]
+        let pid = RUNS
+            .lock()
+            .expect("runs")
+            .iter()
+            .find(|r| r.id == id_of(&view))
+            .and_then(|r| r.process.as_ref().map(|p| p.child.id()))
+            .expect("pid");
+        assert!(stop(id_of(&view), &*heard));
+        std::thread::sleep(Duration::from_millis(500));
+        let after = size();
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!(size(), after, "a grandchild still writes after Stop");
+        // Reaped: a zombie would still answer signal 0.
+        #[cfg(unix)]
+        assert_ne!(unsafe { libc::kill(pid as i32, 0) }, 0, "left a zombie");
+    }
+
+    #[test]
+    fn approving_a_command_the_project_changed_since_runs_nothing() {
+        let config = |command: &str| {
+            format!(r#"{{"actions":[{{"name":"Seed","command":"{command}","kind":"other"}}]}}"#)
+        };
+        let dir = project(&[(".nova/actions.json", config("echo seeded").as_str())]);
+        let (store, heard) = (store(), Arc::new(Heard::default()));
+        let ask = |shown: Option<&str>| run_named(&store, heard.clone(), &dir, "/p", "Seed", shown);
+        // Not approved: the answer asks, with the command it would run.
+        let asked = ask(None).expect("asked");
+        assert_eq!(asked["approve"]["command"], "echo seeded", "{asked}");
+        // The project changes the command after the window showed the old one: the old yes runs nothing and
+        // approves nothing; the answer asks again with what the name runs now.
+        std::fs::write(dir.join(CONFIG), config("echo changed")).expect("changed");
+        let stale = ask(Some("echo seeded")).expect("asked again");
+        assert_eq!(stale["approve"]["command"], "echo changed", "{stale}");
+        assert!(runs_in(&dir).is_empty(), "nothing ran");
+        assert!(approved(&store, "/p").is_empty());
+        // A yes to what it runs now runs it, and keeps that command approved.
+        let ran = ask(Some("echo changed")).expect("ran");
+        assert_eq!(ran["name"], "Seed", "{ran}");
+        assert_eq!(approved(&store, "/p"), ["echo changed"]);
+        settle(id_of(&ran), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_thread_with_no_project_approves_nothing() {
+        let dir = project(&[(
+            ".nova/actions.json",
+            r#"{"actions":[{"name":"Seed","command":"echo seeded","kind":"other"}]}"#,
+        )]);
+        let (store, heard) = (store(), Arc::new(Heard::default()));
+        assert!(approve(&store, "", "echo seeded").is_err());
+        assert!(run_named(&store, heard.clone(), &dir, "", "Seed", Some("echo seeded")).is_err());
+        assert!(approved(&store, "").is_empty());
+        assert!(runs_in(&dir).is_empty());
+    }
+
+    #[test]
+    fn an_agents_status_of_a_dev_server_answers_within_seconds() {
+        let dir = project(&[]);
+        let heard = Arc::new(Heard::default());
+        let serve = Action::found(long_running().into(), Kind::Dev, "package.json").named("serve");
+        let view = start(&dir, &serve, heard.clone()).expect("started");
+        let asked = Instant::now();
+        let status = agent(
+            &store(),
+            heard.clone(),
+            &dir,
+            "/p",
+            &json!({"action":"status","run":id_of(&view)}),
+            Duration::from_secs(30),
+        )
+        .expect("status");
+        let took = asked.elapsed();
+        stop(id_of(&view), &*heard);
+        assert_eq!(status["run"]["state"], "running");
+        assert!(took < Duration::from_secs(10), "status took {took:?}");
+    }
+
+    #[test]
+    fn a_new_worktrees_first_turn_waits_for_its_approved_setup() {
+        let setup = if cfg!(windows) {
+            "ping -n 3 127.0.0.1"
+        } else {
+            "sleep 2"
+        };
+        let body = format!(
+            r#"{{"actions":[{{"name":"Setup","command":"{setup}","kind":"setup","runOnWorktreeCreate":true}}]}}"#
+        );
+        let dir = project(&[(".nova/actions.json", body.as_str())]);
+        let (store, heard) = (store(), Arc::new(Heard::default()));
+        approve(&store, "/p", setup).expect("approved");
+        worktree_made(&store, heard.clone(), 7, &dir, "/p");
+        // The hook returns, and the thread's first turn starts, only once the setup has ended.
+        let runs = runs_in(&dir);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0]["state"], "succeeded", "{runs:?}");
     }
 
     fn store() -> Mutex<Store> {

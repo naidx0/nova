@@ -32,7 +32,9 @@ const SCRIPTS: [&str; 3] = ["dev", "preview", "start"];
 
 /// A script name the shell reads as one plain word.
 pub(crate) fn plain(name: &str) -> bool {
+    // A leading dash would read as an option to npm, make or just, not as the name.
     !name.is_empty()
+        && !name.starts_with('-')
         && name.len() <= 64
         && name
             .bytes()

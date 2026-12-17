@@ -49,14 +49,10 @@ pub fn folder(api: &Api, p: &Value) -> R<PathBuf> {
 pub fn folder_and_project(api: &Api, p: &Value) -> R<(PathBuf, String)> {
     here(api, p)?;
     let found = if let Some(id) = p["thread"].as_str() {
-        let thread = api
-            .store
-            .lock()
-            .map_err(e)?
-            .thread(id.parse::<i64>().map_err(e)?)
-            .map_err(e)?
-            .ok_or("Unknown thread")?;
-        let project = thread.project.clone().unwrap_or_default();
+        let id = id.parse::<i64>().map_err(e)?;
+        let s = api.store.lock().map_err(e)?;
+        let thread = s.thread(id).map_err(e)?.ok_or("Unknown thread")?;
+        let project = seq_shell::live::thread_project(&s, id).unwrap_or_default();
         thread
             .worktree
             .map(|t| t.path)

@@ -383,6 +383,19 @@ pub type ProjectActions = Arc<
 /// Thread `i64`'s new worktree is ready at this folder, made from this project.
 pub type WorktreeMade = Arc<dyn Fn(i64, &std::path::Path, &str) + Send + Sync>;
 
+/// The project a thread's project actions are approved under: its own project, else the repository its worktree was
+/// made from. The Actions menu, the harness and a new worktree's setup all key approvals by it.
+pub fn thread_project(s: &Store, thread: i64) -> Option<String> {
+    let own = (s.thread(thread).ok().flatten())
+        .and_then(|t| t.project)
+        .filter(|p| !p.is_empty());
+    own.or_else(|| {
+        (s.thread_worktree(thread).ok().flatten())
+            .map(|(_, repo)| repo)
+            .filter(|r| !r.is_empty())
+    })
+}
+
 /// The watchers of each thread's live run on this computer, and of every thread's ([`Taps::watch_all`]).
 #[derive(Default)]
 pub struct Taps {

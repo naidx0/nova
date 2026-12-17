@@ -17,7 +17,11 @@ register(
 const g = globalThis as any;
 g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+// What the engine answers a call: each test that calls it sets its own.
+let answer: (method: string, params: any) => Promise<any> = async () => null;
+g.nova = { call: (method: string, params: any) => answer(method, params), listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+const kept = new Map<string, string>();
+Object.defineProperty(g, "localStorage", { configurable: true, value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) } });
 
 const actions = await import("../src/actions");
 const { RunPane } = await import("../src/action_runs");
@@ -86,14 +90,53 @@ test("a run says how it stands: running with Stop, failed with its exit code and
 
 test("a project's own command shows in full before its first run, with Run and Cancel", () => {
   const command = "docker compose up --build && ./scripts/seed.sh";
+  // product-copy: begin
   const html = renderToStaticMarkup(
     <actions.Approve action={action("Up", { command, source: ".nova/actions.json", trusted: false })} run={() => {}} close={() => {}} />,
   );
+  // product-copy: end
   assert.match(html, /role="dialog"/);
   assert.ok(html.includes(command.replace(/&/g, "&amp;")), html);
   assert.match(html, /\.nova\/actions\.json/);
   assert.match(html, />Run</);
   assert.match(html, />Cancel</);
+});
+
+test("a yes carries the command the person was shown, and a command changed since asks again instead of running", async () => {
+  const sent: unknown[] = [];
+  const now = action("Seed", { command: "node seed.js --all", trusted: false });
+  answer = async (method, params) => {
+    sent.push([method, params]);
+    return { approve: now };
+  };
+  const asked: { action: ProjectAction; folder: string }[] = [];
+  const opened: unknown[] = [];
+  const off = actions.askWith((a) => asked.push(a));
+  await actions.start({ thread: "7" }, "Seed", (p) => opened.push(p), "/p", "node seed.js");
+  // Run again and the shortcut send no yes: a project's own command they find changed asks too.
+  await actions.start({ thread: "7" }, "Seed", (p) => opened.push(p), "/p");
+  off();
+  assert.deepEqual(sent, [
+    ["actions.run", { thread: "7", name: "Seed", approve: true, command: "node seed.js" }],
+    ["actions.run", { thread: "7", name: "Seed" }],
+  ]);
+  assert.deepEqual(asked.map((a) => [a.action.command, a.folder]), [["node seed.js --all", "/p"], ["node seed.js --all", "/p"]]);
+  assert.equal(opened.length, 0, "nothing ran");
+  // A run the engine started opens in the Terminal.
+  answer = async () => run(41, "Seed", "running");
+  await actions.start({ thread: "7" }, "Seed", (p) => opened.push(p), "/p", "node seed.js --all");
+  assert.deepEqual(opened, [{ tool: "Terminal", run: 41 }]);
+  answer = async () => null;
+});
+
+test("the window keeps at most 16 runs, as the engine does: runs a later one replaced go first, running ones never", () => {
+  actions.runs.clear();
+  actions.seen([run(1, "npm run dev", "running"), run(2, "npm run lint", "failed")]);
+  for (let id = 3; id < 30; id++) actions.seen([run(id, "npm run test", "succeeded")]);
+  assert.ok(actions.runs.size <= 16, String(actions.runs.size));
+  for (const id of [1, 2, 29]) assert.ok(actions.runs.has(id), "keeps " + id);
+  assert.deepEqual(actions.latest(actions.runs.values(), "/p").map((r) => r.id), [29, 2, 1]);
+  actions.runs.clear();
 });
 
 test("the actions load with the first coding thread and the runs with the Terminal, never in the launch chunk", () => {

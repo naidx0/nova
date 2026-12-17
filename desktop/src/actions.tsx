@@ -79,8 +79,17 @@ export const runs = new Map<number, ActionRun>();
 const watchers = new Set<() => void>();
 let version = 0;
 let listening = false;
+const KEEP_RUNS = 16;
 export function seen(list: ActionRun[]) {
   for (const r of list) runs.set(r.id, r);
+  // As the engine keeps them: a run a later run of its action replaced goes first, then the oldest that ended.
+  while (runs.size > KEEP_RUNS) {
+    const all = [...runs.values()].sort((a, b) => a.id - b.id);
+    const replaced = (r: ActionRun) => all.some((n) => n.id > r.id && n.folder === r.folder && n.name === r.name);
+    const gone = all.find((r) => r.state !== "running" && replaced(r)) ?? all.find((r) => r.state !== "running");
+    if (!gone) break;
+    runs.delete(gone.id);
+  }
   version++;
   watchers.forEach((w) => w());
 }
@@ -114,14 +123,30 @@ export function pickShortcut(list: ActionList | null, last: string | null) {
 export const isShortcut = (e: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">, mac: boolean) =>
   e.shiftKey && !e.altKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.key.toLowerCase() === "b";
 
-// Run action `name` in `scope`: a project's own command waits for the person's yes the first time (`ask`), and every
-// run opens in the Terminal.
-export async function start(scope: ProjectScope, name: string, approve: boolean, open: (p: Panel) => void, folder: string) {
+// A project's own command the person has not said yes to, as the engine answered it: what the Approve dialog shows.
+export type Asking = { scope: ProjectScope; folder: string; action: ProjectAction };
+// Who shows the Approve dialog: the header's Actions control while it is there.
+let asker: ((a: Asking) => void) | undefined;
+export function askWith(show: (a: Asking) => void) {
+  asker = show;
+  return () => {
+    if (asker === show) asker = undefined;
+  };
+}
+function asked(a: Asking) {
+  if (asker) asker(a);
+  else failed("Could not run " + a.action.name, a.action.name + " needs your yes first: run it from Actions");
+}
+
+// Run action `name` in `scope`, and open it in the Terminal. `shown` is the command the person said yes to: the engine
+// runs nothing when the project's command is anything else, and answers with what to ask instead.
+export async function start(scope: ProjectScope, name: string, open: (p: Panel) => void, folder: string, shown?: string) {
   try {
-    const run = await rpc("actions.run", { ...scope, name, approve });
-    seen([run]);
+    const answer = await rpc("actions.run", { ...scope, name, ...(shown === undefined ? {} : { approve: true, command: shown }) });
+    if ("approve" in answer) return asked({ scope, folder, action: answer.approve });
+    seen([answer]);
     localStorage.setItem(lastKey(folder), name);
-    open({ tool: "Terminal", run: run.id });
+    open({ tool: "Terminal", run: answer.id });
   } catch (err) {
     failed("Could not run " + name, err);
   }
@@ -136,7 +161,7 @@ export function failed(what: string, err: unknown) {
 export function ActionsButton({ scope, open, mac }: { scope: ProjectScope; open: (p: Panel) => void; mac: boolean }) {
   const [list, setList] = useState<ActionList | null>(null);
   const [at, aim] = useState<Point>();
-  const [asking, ask] = useState<ProjectAction>();
+  const [asking, ask] = useState<Asking>();
   const key = JSON.stringify(scope);
   const load = () =>
     rpc("actions.list", scope).then(
@@ -154,12 +179,13 @@ export function ActionsButton({ scope, open, mac }: { scope: ProjectScope; open:
     setList(null);
     void load();
   }, [key]);
+  useEffect(() => askWith(ask), []);
   const ran = useRuns(list?.folder);
   const run = (a: ProjectAction) => {
     aim(undefined);
     if (!list) return;
-    if (a.trusted) void start(scope, a.name, false, open, list.folder);
-    else ask(a);
+    if (a.trusted) void start(scope, a.name, open, list.folder);
+    else ask({ scope, folder: list.folder, action: a });
   };
   const shortcut = useRef<() => void>(undefined);
   shortcut.current = () => {
@@ -229,10 +255,10 @@ export function ActionsButton({ scope, open, mac }: { scope: ProjectScope; open:
         </Menu>
       )}
       {asking && (
-        <Approve action={asking} close={() => ask(undefined)}
+        <Approve action={asking.action} close={() => ask(undefined)}
           run={() => {
             ask(undefined);
-            void start(scope, asking.name, true, open, list.folder);
+            void start(asking.scope, asking.action.name, open, asking.folder, asking.action.command);
           }} />
       )}
     </>
@@ -270,19 +296,20 @@ export function Approve({ action, run, close }: { action: ProjectAction; run: ()
 }
 
 // A new worktree's project asks for its setup and the person has not said yes to that command yet: show it, with a Run.
-export function askSetup(p: { thread?: string; name?: string; command?: string }) {
-  if (!p.thread || !p.name || !p.command) return;
-  const { thread, name, command } = p;
+export function askSetup(p: { thread?: string; folder?: string; name?: string; command?: string }) {
+  if (!p.thread || !p.folder || !p.name || !p.command) return;
+  const { thread, folder, name, command } = p;
   notify((toast) =>
     toast("Set up the new worktree?", {
       description: command,
       duration: 30000,
       action: {
         label: "Run",
+        // The yes is to the command this toast shows: one the project changed since asks again.
         onClick: () =>
-          void rpc("actions.run", { thread, name, approve: true }).then(
-            (run) => seen([run]),
-            (err) => notify((t) => t.error("Could not run " + name, { description: reason(err), duration: errorTime(reason(err)) })),
+          void rpc("actions.run", { thread, name, approve: true, command }).then(
+            (answer) => ("approve" in answer ? asked({ scope: { thread }, folder, action: answer.approve }) : seen([answer])),
+            (err) => failed("Could not run " + name, err),
           ),
       },
     }),

@@ -112,8 +112,7 @@ impl Live {
         if !made_before {
             if let Some(made) = self.worktree_made.get() {
                 // Keyed as the thread's own scope is everywhere else: by the project it belongs to.
-                let project = (self.store.guard().thread(tid).ok().flatten())
-                    .and_then(|t| t.project)
+                let project = super::thread_project(&self.store.guard(), tid)
                     .unwrap_or_else(|| from.to_string_lossy().into_owned());
                 made(tid, &dir, &project);
             }

@@ -1017,5 +1017,27 @@ async fn project_actions_run_in_the_threads_folder_for_the_persons_own_run_only(
         assert!(h.project_actions(&at(run), &list).await.is_err(), "{run}");
     }
     assert_eq!(asked.lock().unwrap().len(), 1);
+    // A thread filed under no project, working in a worktree: its approvals go by the repository the worktree came
+    // from, as the worktree's setup does, never by an empty project every such thread would share.
+    let loose = {
+        let s = live.store.lock().unwrap();
+        let t = s
+            .create_thread_as("Loose", "claude", None, "chat", None)
+            .unwrap();
+        s.set_thread_worktree(t, Some(("/work/wt/loose", "/work/loose")))
+            .unwrap();
+        t
+    };
+    live.hub.set_run_mode("loose", Mode::Auto);
+    live.runs.lock().unwrap().insert("loose".into(), loose);
+    h.project_actions(&at("loose"), &list).await.unwrap();
+    assert_eq!(
+        asked.lock().unwrap()[1],
+        (
+            PathBuf::from("/work/wt/loose"),
+            "/work/loose".to_owned(),
+            list.clone()
+        )
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
