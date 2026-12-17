@@ -447,6 +447,7 @@ impl Store {
         body: &str,
         author: Option<&str>,
     ) -> rusqlite::Result<i64> {
+        self.flush_text(thread_id)?;
         let t = now();
         self.conn.execute(
             "INSERT INTO messages(thread_id,role,kind,body,created_at,author) VALUES(?1,?2,?3,?4,?5,?6)",

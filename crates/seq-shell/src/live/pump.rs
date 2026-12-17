@@ -570,27 +570,23 @@ pub(super) async fn pump_events_hiding_inner(
     let mut terminal_failed = false;
     // The viewer (the window) may go away mid-run; the run does not, so its events keep being stored (plan slice 2).
     let mut viewer = true;
-    let mut held = Held::default();
-    let mut pending = None;
-    // The held pieces stored as one row; the closure holds no `emit` (it lives across awaits, `emit` need not be Sync).
-    let keep = |held: &mut Held, agent: &str| {
-        store_held(
-            held,
-            run_id.as_deref(),
-            &store,
-            thread_id,
-            agent,
-            &day,
-            taps.as_deref(),
-        )
+    let mut held = Held {
+        store: &store,
+        thread_id,
+        run_id: run_id.as_deref(),
+        day: &day,
+        taps: taps.as_ref(),
+        batch: None,
+        shut_until: None,
     };
+    let mut pending = None;
     loop {
         let next = match (pending.take(), held.due()) {
             (Some(ev), _) => Some(ev),
             (None, Some(due)) => match tokio::time::timeout_at(due, rx.recv()).await {
                 Ok(next) => next,
                 Err(_) => {
-                    keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
+                    held.keep().map_err(|err| unsaved(&emit, err))?;
                     continue;
                 }
             },
@@ -612,30 +608,36 @@ pub(super) async fn pump_events_hiding_inner(
         }
         // A piece of a reply is shown at once. It is stored at once with the pieces already queued behind it, unless
         // the last write's window is still open: then it waits with the others for that window's end.
-        if let AgentEvent::Text { .. } = &ev {
-            hold(&mut held, ev, &mut viewer, &emit);
+        if let AgentEvent::Text { delta } = ev {
             let open = held
                 .shut_until
                 .is_none_or(|at| tokio::time::Instant::now() >= at);
-            if open {
-                while held.bytes < TEXT_HELD_MAX {
-                    match rx.try_recv() {
-                        Ok(ev @ AgentEvent::Text { .. }) => hold(&mut held, ev, &mut viewer, &emit),
-                        Ok(other) => {
-                            pending = Some(other);
-                            break;
-                        }
-                        Err(_) => break,
+            let mut hold = |piece: String| -> Result<bool, String> {
+                let full = held
+                    .push(&piece, &agent)
+                    .map_err(|err| unsaved(&emit, err))?;
+                if viewer && !emit(AgentEvent::Text { delta: piece }) {
+                    viewer = false;
+                }
+                Ok(full)
+            };
+            let mut full = hold(delta)?;
+            while open && !full {
+                match rx.try_recv() {
+                    Ok(AgentEvent::Text { delta }) => full = hold(delta)?,
+                    other => {
+                        pending = other.ok();
+                        break;
                     }
                 }
             }
-            if open || held.bytes >= TEXT_HELD_MAX {
-                keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
+            if open || full {
+                held.keep().map_err(|err| unsaved(&emit, err))?;
             }
             continue;
         }
         // Any other event ends the window: the words before it are stored before it is.
-        keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
+        held.keep().map_err(|err| unsaved(&emit, err))?;
         process_live_event(
             ev,
             run_id.as_deref(),
@@ -656,7 +658,7 @@ pub(super) async fn pump_events_hiding_inner(
         )
         .map_err(|err| unsaved(&emit, err))?;
     }
-    keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
+    held.keep().map_err(|err| unsaved(&emit, err))?;
     if finished && successful_exit && !terminal_failed && !session_id.is_empty() {
         if let Some(identity) = resume.filter(|r| r.agent == agent && r.account_id == account_id) {
             let record = sequence_core::resume::Resumable {
@@ -692,74 +694,130 @@ const TEXT_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Held words this long are stored at once, however young their window.
 const TEXT_HELD_MAX: usize = 16 * 1024;
+/// Even an empty delta occupies a slot and is handed to each watcher.
+const TEXT_PIECES_MAX: usize = 256;
 
-/// The pieces of a reply shown but not stored yet, and the window the last write opened.
-#[derive(Default)]
-struct Held {
-    pieces: Vec<String>,
-    bytes: usize,
-    /// When the last write's window ends: a piece before then waits for it, one after it is stored at once.
+struct Held<'a> {
+    store: &'a Mutex<Store>,
+    thread_id: i64,
+    run_id: Option<&'a str>,
+    day: &'a str,
+    taps: Option<&'a Arc<Taps>>,
+    batch: Option<Arc<TextBatch>>,
     shut_until: Option<tokio::time::Instant>,
 }
 
-impl Held {
-    /// When the held pieces are to be stored; none while nothing is held.
+impl Held<'_> {
     fn due(&self) -> Option<tokio::time::Instant> {
-        self.shut_until.filter(|_| !self.pieces.is_empty())
+        self.shut_until.filter(|_| self.batch.is_some())
     }
-}
 
-/// Show the piece `ev` (a text event) and hold its words to store.
-fn hold(held: &mut Held, ev: AgentEvent, viewer: &mut bool, emit: &impl Fn(AgentEvent) -> bool) {
-    if let AgentEvent::Text { delta } = &ev {
-        held.bytes += delta.len();
-        held.pieces.push(delta.clone());
-    }
-    if *viewer && !emit(ev) {
-        *viewer = false;
-    }
-}
-
-/// Store the held pieces as one text row of the reply (a reader joins a reply's rows, and its end folds them into one)
-/// and hand each piece to the thread's watchers, stamped with the uid decided with that write.
-fn store_held(
-    held: &mut Held,
-    run_id: Option<&str>,
-    store: &Arc<Mutex<Store>>,
-    thread_id: i64,
-    agent: &str,
-    day: &str,
-    taps: Option<&Taps>,
-) -> Result<(), String> {
-    let pieces = std::mem::take(&mut held.pieces);
-    held.bytes = 0;
-    if pieces.is_empty() {
-        return Ok(());
-    }
-    held.shut_until = Some(tokio::time::Instant::now() + TEXT_WINDOW);
-    let joined = AgentEvent::Text {
-        delta: pieces.concat(),
-    };
-    let watchers = taps.map(|t| t.of(thread_id)).unwrap_or_default();
-    let uid = {
-        let s = store.guard();
-        let row = match run_id {
-            Some(run_id) => s.record_run_event_id(run_id, thread_id, agent, day, &joined),
-            None => s.record_event_id(thread_id, agent, day, &joined),
+    /// Only the first piece needs the store lock. A competing writer seals the batch under the same
+    /// lock as its own write. The next piece then starts a new reply.
+    fn push(&mut self, delta: &str, agent: &str) -> Result<bool, String> {
+        if let Some(batch) = &self.batch {
+            let mut parts = batch.parts.guard();
+            if parts.saved.is_none() {
+                return Ok(parts.push(delta));
+            }
         }
-        .map_err(|e| e.to_string())?;
-        taps.and_then(|t| t.stamp(&watchers, || stamp_of(&s, &joined, row)))
-    };
-    for delta in pieces {
-        tap_out(
-            &watchers,
-            thread_id,
-            &AgentEvent::Text { delta },
-            uid.clone(),
-            run_id,
-        );
+        self.keep()?;
+        let batch = Arc::new(TextBatch {
+            run_id: self.run_id.map(str::to_owned),
+            agent: agent.to_owned(),
+            day: self.day.to_owned(),
+            taps: self.taps.cloned(),
+            parts: Mutex::default(),
+        });
+        let full = batch.parts.guard().push(delta);
+        self.store
+            .guard()
+            .defer_text(self.thread_id, &batch)
+            .map_err(|e| e.to_string())?;
+        self.batch = Some(batch);
+        Ok(full)
     }
-    Ok(())
+
+    /// Only the pump calls watchers, and only after releasing the store lock. A watcher may itself write.
+    fn keep(&mut self) -> Result<(), String> {
+        let Some(batch) = self.batch.take() else {
+            return Ok(());
+        };
+        {
+            let store = self.store.guard();
+            if batch.parts.guard().saved.is_none() {
+                store
+                    .flush_text(self.thread_id)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        let mut parts = std::mem::take(&mut *batch.parts.guard());
+        let uid = parts.saved.take().ok_or("missing streamed text write")??;
+        self.shut_until = Some(tokio::time::Instant::now() + TEXT_WINDOW);
+        for delta in parts.pieces {
+            tap_out(
+                &parts.watchers,
+                self.thread_id,
+                &AgentEvent::Text { delta },
+                uid.clone(),
+                self.run_id,
+            );
+        }
+        Ok(())
+    }
+}
+
+struct TextBatch {
+    run_id: Option<String>,
+    agent: String,
+    day: String,
+    taps: Option<Arc<Taps>>,
+    parts: Mutex<Parts>,
+}
+
+#[derive(Default)]
+struct Parts {
+    pieces: Vec<String>,
+    bytes: usize,
+    watchers: Vec<Tap>,
+    saved: Option<Result<Option<String>, String>>,
+}
+
+impl Parts {
+    fn push(&mut self, delta: &str) -> bool {
+        self.bytes += delta.len();
+        self.pieces.push(delta.to_owned());
+        self.bytes >= TEXT_HELD_MAX || self.pieces.len() >= TEXT_PIECES_MAX
+    }
+}
+
+impl sequence_core::store::PendingText for TextBatch {
+    fn write(&self, s: &Store, thread_id: i64) -> sequence_core::store::Result<()> {
+        let mut parts = self.parts.guard();
+        let joined = AgentEvent::Text {
+            delta: parts.pieces.concat(),
+        };
+        parts.watchers = self
+            .taps
+            .as_ref()
+            .map(|t| t.of(thread_id))
+            .unwrap_or_default();
+        let row = match &self.run_id {
+            Some(run) => s.record_run_event_id(run, thread_id, &self.agent, &self.day, &joined),
+            None => s.record_event_id(thread_id, &self.agent, &self.day, &joined),
+        };
+        // Remember failures too, so a write attempted by a child still stops the parent's pump.
+        parts.saved = Some(
+            row.as_ref()
+                .map(|&id| {
+                    self.taps
+                        .as_ref()
+                        .and_then(|t| t.stamp(&parts.watchers, || stamp_of(s, &joined, id)))
+                })
+                .map_err(|e| e.to_string()),
+        );
+        row.map(|_| ())
+    }
 }
 
 /// A write the store refused ends the run: the page is told why, and that the run exited.
