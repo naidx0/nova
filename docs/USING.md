@@ -93,6 +93,30 @@ Right-click a Pilot and choose **Delete Pilot** to remove it even if its compute
 team** reads one, shows every Pilot it brings before anything is written, and brings them in with their routines paused
 and no access of their own (docs/TEAM-FILE.md).
 
+## Routines
+
+A routine is work a Pilot does on its own, such as triaging your inbox every morning. **Customize > Routines** lists
+them. A row shows the routine's name, the Pilot that runs it, when it runs in plain words, its next run, and how the
+last run ended: Done, Failed, Missed or **Needs you**. Click that state to open the run's thread. Each row has **Run
+now**, **Edit** and a switch that turns it on or off. Click the row to see its last 20 runs, each with when it started,
+what started it, how long it took and how it ended. Nova keeps the last 50 runs of each routine.
+
+**New routine** starts from a template or from a blank routine. The templates are Triage my inbox, Summarise
+yesterday's pull requests, Fix failing checks on my pull requests, Update dependencies and Write standup notes. Choose
+the Pilot that runs it, what it does, the project folder it works in, and when it runs: at a time on the days you pick,
+every few minutes, or on an event such as a pull request's checks failing. A time follows this computer's time zone
+unless you pick another one, and the editor names the zone in its summary. Each Pilot runs one routine.
+
+Routines run while the app is open on this computer. When the computer was asleep or the app was closed at a routine's
+time, **If the computer was asleep** decides what happens. **Run once when it wakes** runs it once, marked late.
+**Skip it** records the time as missed.
+
+**With nobody watching** sets what a run may do. **Only look**, the default for a new routine, runs it read only, like
+a Pilot set to **Read only**: it reads and reports and changes nothing. **Can make changes** runs it with the Pilot's
+own access. A routine that only looks runs on this computer, so a Pilot that works on another computer takes only one
+that can make changes. A question a run asks waits for you. The routine shows **Needs you** with the question, and
+**Allow**, **Decline** and **Open**. With no answer in four hours the question is declined and the run carries on.
+
 ## Approvals
 
 New Pilots start at full autonomy (**Full access**), and so does every run of your own: Nova adds no permission layer
