@@ -1260,7 +1260,7 @@ person is not at is an error result. A read only run's list has no `request_tool
 
 // show, kind "page": a page made of blocks. A block is heading
 // {text, level?: 1-3}, text {text} (markdown, sanitised), controls {label, options, column?} (a view-only filter of the tables
-// after it) or any widget kind above. At most 50 blocks (artifacts::PAGE_MAX_BLOCKS); the first bad block is named in the
+// after it) or another kind in artifacts::PAGE_BLOCKS. At most 50 blocks (artifacts::PAGE_MAX_BLOCKS). The first bad block is named in the
 // error. The same key (or title, as a slug) again is a new version of the same page.
 { "kind": "page", "data": { "key": "weekly-summary", "title": "Weekly summary", "type": "Report", "source": "usage log", "updated": "Thu 6:02 PM",
   "blocks": [{ "kind": "text", "data": { "text": "Agents shipped **14 changes**." } }, { "kind": "table", "data": { "cols": ["Change"], "rows": [["Cache"]] } }] } }

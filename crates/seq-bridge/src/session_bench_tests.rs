@@ -1,7 +1,7 @@
 //! A guest of a live coding thread inspects the host's workspace read only: files, changes, terminal and preview,
 //! through the session and never through the device circle, Connect or the guest's own disk.
 use crate::room_tests::{call, identity, isolated, join_session, start, state, stop, wait};
-use seq_shell::peers::{net::MemNetwork, session_bench, KeyId};
+use seq_shell::peers::{net::MemNetwork, session_bench, thread_files::SHARED_GUEST, KeyId};
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
@@ -151,7 +151,7 @@ fn coding_guest_inspects_the_shared_worktree_and_never_its_own_disk() {
     // The guest's copy never reads its own disk in the host's place.
     for method in ["files", "changes", "read"] {
         let why = call(&b, method, json!({"thread":guest,"name":"README.md"})).unwrap_err();
-        assert_eq!(why, crate::files::SHARED_GUEST, "{method}");
+        assert_eq!(why, SHARED_GUEST, "{method}");
     }
 
     // With the host gone the guest is told so, and still reads nothing of its own.
@@ -162,7 +162,7 @@ fn coding_guest_inspects_the_shared_worktree_and_never_its_own_disk() {
     );
     assert_eq!(
         call(&b, "files", json!({"thread":guest})).unwrap_err(),
-        crate::files::SHARED_GUEST
+        SHARED_GUEST
     );
     stop(b);
     stop(a);

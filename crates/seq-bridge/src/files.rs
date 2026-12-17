@@ -590,11 +590,9 @@ pub fn turn_changes(root: Option<&Path>, rows: &[sequence_core::store::Message])
 }
 
 #[cfg(test)]
-pub use remote::{NOT_LOCAL, SHARED_GUEST};
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use remote::NOT_LOCAL;
     /// A folder is listed once while nothing under it changes (git's own folder included); a file created or removed
     /// under it is in the next list, and only the folders listed last are kept.
     #[test]
