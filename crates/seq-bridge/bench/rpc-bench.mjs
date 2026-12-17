@@ -46,6 +46,20 @@ const stats = (xs) => {
 };
 
 const world = mkdtempSync(join(tmpdir(), "nova-bench-"));
+// A run that throws leaves nothing behind: the bridge and what it started are stopped, then the throwaway world goes.
+let bridge;
+process.on("uncaughtException", (e) => {
+  console.error(e);
+  if (bridge?.exitCode === null) {
+    if (process.platform === "win32") {
+      try {
+        execFileSync("taskkill", ["/pid", String(bridge.pid), "/t", "/f"], { stdio: "ignore", windowsHide: true });
+      } catch {}
+    } else bridge.kill();
+  }
+  rmSync(world, { recursive: true, force: true, maxRetries: 10 });
+  process.exit(1);
+});
 const project = join(world, "Studio");
 const env = makeWorld({ world, evidence: join(world, "proof") }, { env: [] }, fileURLToPath(import.meta.url));
 // The real git, as a person's machine has it: status, diffs and branches run it.
@@ -77,6 +91,7 @@ if (!PROVIDER) throw new Error(`--provider claude|codex|acp, not ${o.provider}`)
 const report = { bin: o.bin, provider: o.provider, rpc: {}, turn: {} };
 const t0 = now();
 const child = spawn(resolve(o.bin), [], { env, windowsHide: true });
+bridge = child;
 const exited = once(child, "exit");
 if (o.trace)
   createInterface({ input: child.stderr }).on("line", (l) => {
