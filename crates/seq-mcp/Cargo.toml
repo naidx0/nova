@@ -32,3 +32,4 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", 
 seq-providers = { path = "../seq-providers", features = ["test-support"] }
 jiff.workspace = true
 tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

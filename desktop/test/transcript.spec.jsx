@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// Standalone DOM checks: vitest run desktop/test/transcript.spec.jsx (Vitest 4 with jsdom).
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -30,9 +29,13 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(640);
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(16000);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function () {
-    // The virtualized history spacer sets its own height. Only individual turns use the simulated row height.
-    if (this.style.height.endsWith("px")) return parseFloat(this.style.height);
+    // The spacer spans all measured and estimated rows, not just one turn.
+    if (this.matches(".longList > div")) return parseFloat(this.style.height);
     return this.classList.contains("transcript") ? 640 : 160;
+  });
+  const setTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop").set;
+  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (value) {
+    setTop.call(this, Math.min(value, this.scrollHeight - this.clientHeight));
   });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -137,16 +140,151 @@ test("a streaming parser agrees with a fresh split at every partial line and aft
   }
 });
 
+// Deliver the scroll queued by a bottom write after layout changes, before ResizeObserver.
+test.each(["shorter pane", "longer reply"])("a queued scroll keeps following a %s", async (change) => {
+  let resize;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback) { this.callback = callback; }
+    observe(el) { if (el.classList.contains("transcript")) resize = this.callback; }
+    disconnect() {}
+  });
+  await thread(2)("reply");
+  const pane = host.querySelector(".transcript");
+  expect(pane.scrollTop).toBe(15360);
+  if (change === "shorter pane") vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(440);
+  else vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(16200);
+  pane.dispatchEvent(new Event("scroll"));
+  resize();
+  expect(pane.scrollTop).toBe(15560);
+
+  pane.scrollTop -= 64;
+  pane.dispatchEvent(new Event("scroll"));
+  resize();
+  expect(pane.scrollTop).toBe(15496);
+  pane.scrollTop++;
+  pane.dispatchEvent(new Event("scroll"));
+  resize();
+  expect(pane.scrollTop).toBe(15560);
+});
+
+test("a scroll clamped between the live reply and the question still follows the new bottom", async () => {
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(691);
+  const viewport = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(528);
+  const props = { messages: [{ id: 1, role: "user", body: "NARRATE ASK", created_at: 1 }],
+    changes: [], artifacts: [], open: vi.fn() };
+  await act(async () => root.render(<Transcript {...props} working live="Running the tests" />));
+  const pane = host.querySelector(".transcript");
+  expect(pane.scrollTop).toBe(163);
+  // The live block folds before the question and files appear in the same frame.
+  height.mockReturnValue(648);
+  pane.scrollTop = 163;
+  expect(pane.scrollTop).toBe(120);
+  height.mockReturnValue(826);
+  viewport.mockReturnValue(320);
+  await act(async () => root.render(<Transcript {...props} working={false} live="" />));
+  pane.dispatchEvent(new Event("scroll"));
+  expect(pane.scrollTop).toBe(506);
+});
+
+test("a question re-pins a clamped pane even when the observer sees no net resize", async () => {
+  const props = { messages: [{ id: 1, role: "user", body: "NARRATE ASK", created_at: 1 }],
+    live: "", changes: [], artifacts: [], open: vi.fn() };
+  const render = (working) => act(async () => root.render(<Transcript {...props} working={working} />));
+  await render(true);
+  const pane = host.querySelector(".transcript");
+  pane.dispatchEvent(new Event("scroll"));
+  // Chromium clamps the offset during an intermediate layout. Its scroll event is still queued.
+  pane.scrollTop = 32;
+  await render(false);
+  pane.dispatchEvent(new Event("scroll"));
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+
+  pane.scrollTop = 32;
+  pane.dispatchEvent(new Event("scroll"));
+  await render(true);
+  await render(false);
+  expect(pane.scrollTop).toBe(32);
+});
+
+test("only a selection inside the transcript suspends following", async () => {
+  const outside = document.body.appendChild(document.createElement("span"));
+  outside.textContent = "other text";
+  const selection = window.getSelection();
+  const messages = [{ id: 1, role: "user", body: "Prompt", created_at: 1 }];
+  const render = (working) => act(async () => root.render(<Transcript messages={messages} working={working}
+    live="" changes={[]} artifacts={[]} open={vi.fn()} />));
+  try {
+    selection.selectAllChildren(outside);
+    expect(selection.isCollapsed).toBe(false);
+    await render(true);
+    const pane = host.querySelector(".transcript");
+    expect(pane.scrollTop).toBe(15360);
+    selection.selectAllChildren(pane.querySelector(".prompt"));
+    expect(selection.isCollapsed).toBe(false);
+    pane.scrollTop = 100;
+    await render(false);
+    expect(pane.scrollTop).toBe(100);
+    selection.removeAllRanges();
+    vi.spyOn(window, "getSelection").mockReturnValueOnce(null);
+    await render(true);
+    expect(pane.scrollTop).toBe(15360);
+  } finally {
+    selection.removeAllRanges();
+    outside.remove();
+  }
+});
+
+test.each([false, true])("a cached thread stays put until a new prompt is sent (restored: %s)", async (restored) => {
+  const position = { id: 1, offset: 120 };
+  const props = { position, working: true, changes: [], artifacts: [], open: vi.fn() };
+  const prompt = (id) => ({ id, role: "user", body: "Prompt " + id, created_at: id });
+  const render = (messages, live) => act(async () => root.render(<Transcript {...props} messages={messages} live={live} />));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
+    return { top: this.dataset.turn ? -this.closest(".transcript").scrollTop : 0 };
+  });
+  await render([prompt(1), prompt(2)], "reply");
+  const pane = host.querySelector(".transcript");
+  expect(pane.scrollTop).toBe(120);
+  if (restored) await new Promise(requestAnimationFrame);
+  await render([prompt(1), prompt(2)], "reply continues");
+  expect(pane.scrollTop).toBe(120);
+  await render([prompt(1), prompt(2), prompt(3)], "");
+  await new Promise(requestAnimationFrame);
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+});
+
+test("a shared coding thread stays put for a guest prompt and follows the next local send", async () => {
+  const props = { working: true, changes: [], artifacts: [], open: vi.fn(), live: "" };
+  const prompt = (id, author) => ({ id, role: "user", body: "Prompt " + id, created_at: id, author });
+  const render = (...messages) => act(async () => root.render(<Transcript {...props} messages={messages} />));
+  await render(prompt(1));
+  const pane = host.querySelector(".transcript");
+  pane.scrollTop = 100;
+  pane.dispatchEvent(new Event("scroll"));
+  await render(prompt(1), prompt(2, "Guest"));
+  expect(pane.scrollTop).toBe(100);
+  await render(prompt(1), prompt(2, "Guest"), prompt(3));
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+});
+
+test("a room follows our send but leaves a reader in place for a peer's prompt", async () => {
+  const props = { conversation: { members: [], pilots: [] }, working: true, changes: [], artifacts: [], open: vi.fn(), live: "" };
+  const messages = [1, 2].map((id) => ({ id, role: "user", body: "Prompt " + id, created_at: id }));
+  await act(async () => root.render(<Transcript {...props} messages={messages.slice(0, 1)} />));
+  const pane = host.querySelector(".transcript");
+  pane.scrollTop = 100;
+  pane.dispatchEvent(new Event("scroll"));
+  await act(async () => root.render(<Transcript {...props} messages={messages} />));
+  expect(pane.scrollTop).toBe(100);
+  await act(async () => root.render(<Transcript {...props} messages={messages} sent={Date.now()} />));
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+});
+
 test("measuring history keeps the end pinned before the browser delivers scroll events", async () => {
   // The live turn fills a screen. History starts at its estimated size, then the row refs measure it.
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function () {
     const height = this.querySelector(".longList > div")?.style.height;
     return (parseFloat(height) || 0) + 640;
-  });
-  const tops = new WeakMap();
-  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function () { return tops.get(this) ?? 0; });
-  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (top) {
-    tops.set(this, Math.min(top, this.scrollHeight - this.clientHeight));
   });
   await thread(100)("first");
   const pane = host.querySelector(".transcript");

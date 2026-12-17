@@ -3,7 +3,6 @@ import { Hash, ChevronDown } from "./icons";
 import { label, rpc, type Data, type Model, type Pilot, type Provider } from "./api";
 import { loop } from "./motion";
 import bots from "./bots.json";
-import "./pages_v2.css";
 // What the app shell draws before any page opens: page names, faces and a Pilot's model menu.
 // The menu itself draws only once it is opened, so it loads with the model picker (picker.tsx) after the first paint.
 const ModelEffortMenu = lazy(() => import("./picker").then((m) => ({ default: m.ModelEffortMenu })));

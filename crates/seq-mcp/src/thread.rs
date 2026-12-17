@@ -24,8 +24,6 @@ pub use sequence_core::threadtools::{
 /// How long `agent_wait` and `approval_ask` wait by default, and at most (seconds).
 pub const WAIT_DEFAULT_S: u64 = 120;
 pub const WAIT_MAX_S: u64 = 900;
-/// How often `approval_ask` and `settings_change` look for the person's pick.
-const ASK_POLL: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ReadArgs {
@@ -248,22 +246,49 @@ impl ThreadServer {
     /// stays in the thread).
     async fn wait_for<T>(
         &self,
+        ask: i64,
         timeout: Option<u64>,
         mut pick: impl FnMut(&Store) -> Result<Option<T>, String>,
     ) -> Result<T, String> {
         let wait = bounded(timeout);
-        let until = std::time::Instant::now() + wait;
+        let timed_out = || {
+            format!(
+                "No answer within {}s; the card stays in the thread.",
+                wait.as_secs()
+            )
+        };
+        let until = tokio::time::Instant::now() + wait;
+        if let Some(value) = pick(&self.store.lock().unwrap())? {
+            return Ok(value);
+        }
+        if let Some((app, caller)) = &self.app {
+            let wake = app.wait_card(caller, self.scope.thread_id, ask);
+            match tokio::time::timeout_at(until, wake).await {
+                Ok(Ok(false)) => {}
+                Ok(Err(e)) => return Err(e.to_string()),
+                // A committed pick can beat its notification to the deadline.
+                Ok(Ok(true)) | Err(_) => {
+                    return pick(&self.store.lock().unwrap())?.ok_or_else(|| {
+                        if tokio::time::Instant::now() >= until {
+                            timed_out()
+                        } else {
+                            "No valid card answer.".into()
+                        }
+                    });
+                }
+            }
+        }
+        // Standalone servers and hosts without notifications can only see external writes.
+        let fallback = Duration::from_secs(2).min(wait / 2);
         loop {
-            if let Some(v) = pick(&self.store.lock().unwrap())? {
-                return Ok(v);
+            tokio::time::sleep_until(until.min(tokio::time::Instant::now() + fallback)).await;
+            // The last interval can contain a committed answer too.
+            if let Some(value) = pick(&self.store.lock().unwrap())? {
+                return Ok(value);
             }
-            if std::time::Instant::now() >= until {
-                return Err(format!(
-                    "No answer within {}s; the card stays in the thread.",
-                    wait.as_secs()
-                ));
+            if tokio::time::Instant::now() >= until {
+                return Err(timed_out());
             }
-            tokio::time::sleep(ASK_POLL).await;
         }
     }
 
@@ -375,6 +400,7 @@ impl ThreadServer {
     async fn approval_ask(
         &self,
         Parameters(a): Parameters<AskArgs>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let scope = self.scope.clone();
         let asked = self
@@ -388,13 +414,14 @@ impl ThreadServer {
             return answer(Ok(json!({"answer": asked["answer"], "on_its_own": true})));
         }
         let ask = asked["ask_id"].as_i64().unwrap_or_default();
-        answer(
-            self.wait_for(a.timeout, |s| {
-                Ok(s.card_answer_of(scope.thread_id, ask).ok().flatten())
-            })
-            .await
-            .map(|pick| json!({"answer": pick})),
-        )
+        let pick = tokio::select! {
+            biased;
+            _ = context.ct.cancelled() => Err("Request cancelled.".into()),
+            result = self.wait_for(ask, a.timeout, |s| {
+                s.card_answer_of(scope.thread_id, ask).map_err(|e| e.to_string())
+            }) => result,
+        };
+        answer(pick.map(|pick| json!({"answer": pick})))
     }
 
     #[tool(
@@ -411,6 +438,7 @@ impl ThreadServer {
     async fn settings_change(
         &self,
         Parameters(a): Parameters<SettingsArgs>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let scope = self.scope.clone();
         let patch = Value::Object(a.settings);
@@ -422,10 +450,17 @@ impl ThreadServer {
             Ok(asked) => {
                 let ask = asked["ask_id"].as_i64().unwrap_or_default();
                 let before = self.newest();
-                let r = self
-                    .wait_for(a.timeout, |s| s.tool_settings_approved(&scope, ask))
-                    .await
-                    .map_err(|e| format!("{e} Call settings_change again with the same settings to keep waiting on it."));
+                let r = tokio::select! {
+                    biased;
+                    _ = context.ct.cancelled() => return answer(Err("Request cancelled.".into())),
+                    result = self.wait_for(ask, a.timeout, |s| {
+                        // Cancellation may have arrived while acquiring the store lock.
+                        if context.ct.is_cancelled() {
+                            return Err("Request cancelled.".into());
+                        }
+                        s.tool_settings_approved(&scope, ask)
+                    }) => result,
+                }.map_err(|e| format!("{e} Call settings_change again with the same settings to keep waiting on it."));
                 self.tell(before).await;
                 r
             }
@@ -749,10 +784,19 @@ mod tests {
     }
 
     /// A harness whose `await_task` is done with a set result.
-    struct Done(String);
+    #[derive(Default)]
+    struct Done {
+        result: String,
+        card: tokio::sync::Notify,
+    }
 
     #[async_trait::async_trait]
     impl Harness for Done {
+        async fn wait_card(&self, _: &Caller, _: i64, _: i64) -> Result<bool, crate::HarnessError> {
+            self.card.notified().await;
+            Ok(true)
+        }
+
         async fn approve(&self, _: &Caller, _: &str, _: &Value) -> crate::Decision {
             crate::Decision::Deny
         }
@@ -769,7 +813,11 @@ mod tests {
             t: &str,
             _: u64,
         ) -> Result<crate::TaskResult, crate::HarnessError> {
-            Ok(crate::TaskResult::new(t, crate::TaskStatus::Done, &self.0))
+            Ok(crate::TaskResult::new(
+                t,
+                crate::TaskStatus::Done,
+                &self.result,
+            ))
         }
         async fn memory_read(
             &self,
@@ -788,6 +836,116 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn mcp_card_fallback_reads_a_pick_in_the_last_interval() {
+        let store = Store::memory_db().unwrap();
+        let scope = Scope {
+            thread_id: store.create_thread("Test", "claude", None).unwrap(),
+            pilot: "claude".into(),
+            read_only: false,
+            on_its_own: false,
+        };
+        let thread = scope.thread_id;
+        let ask = store.tool_approval_ask(&scope, "Ship?", &[]).unwrap()["ask_id"]
+            .as_i64()
+            .unwrap();
+        let server = ThreadServer::new(Arc::new(Mutex::new(store)), scope);
+        let wait = server.wait_for(ask, Some(1), |s| {
+            s.card_answer_of(thread, ask).map_err(|e| e.to_string())
+        });
+        tokio::pin!(wait);
+        // wait: commit after the 500 ms fallback check, before the one-second deadline.
+        assert!(tokio::time::timeout(Duration::from_millis(750), &mut wait)
+            .await
+            .is_err());
+        server
+            .store
+            .lock()
+            .unwrap()
+            .card_answer(thread, ask, "Deny", "me")
+            .unwrap();
+        assert_eq!(wait.await.unwrap(), "Deny");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mcp_card_deadline_recovers_a_pick_with_a_late_or_missing_notification() {
+        let store = Store::memory_db().unwrap();
+        let scope = Scope {
+            thread_id: store.create_thread("Test", "claude", None).unwrap(),
+            pilot: "claude".into(),
+            read_only: false,
+            on_its_own: false,
+        };
+        let thread = scope.thread_id;
+        let ask = store.tool_approval_ask(&scope, "Ship?", &[]).unwrap()["ask_id"]
+            .as_i64()
+            .unwrap();
+        let app = Arc::new(Done::default());
+        let server = ThreadServer::new(Arc::new(Mutex::new(store)), scope).with_app(
+            app.clone(),
+            Caller {
+                run_id: "r".into(),
+                depth: 0,
+            },
+        );
+        let wait = || {
+            server.wait_for(ask, Some(1), |s| {
+                s.card_answer_of(thread, ask).map_err(|e| e.to_string())
+            })
+        };
+        let (late, missing) = (wait(), wait());
+        tokio::pin!(late, missing);
+        assert!(futures::poll!(&mut late).is_pending());
+        assert!(futures::poll!(&mut missing).is_pending());
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        // Commit before expiry, then deliver just one notification exactly at the deadline.
+        tokio::time::advance(Duration::from_millis(750)).await;
+        server
+            .store
+            .lock()
+            .unwrap()
+            .card_answer(thread, ask, "Deny", "me")
+            .unwrap();
+        tokio::time::advance(Duration::from_millis(250)).await;
+        assert_eq!(tokio::time::Instant::now(), deadline);
+        app.card.notify_one();
+        let (a, b) = tokio::join!(late, missing);
+        assert_eq!((a, b), (Ok("Deny".into()), Ok("Deny".into())));
+    }
+
+    #[tokio::test]
+    async fn mcp_card_wait_does_not_reread_while_parked() {
+        let store = Store::memory_db().unwrap();
+        let scope = Scope {
+            thread_id: store.create_thread("Test", "claude", None).unwrap(),
+            pilot: "claude".into(),
+            read_only: false,
+            on_its_own: false,
+        };
+        let server = ThreadServer::new(Arc::new(Mutex::new(store)), scope).with_app(
+            Arc::new(Done::default()),
+            Caller {
+                run_id: "r".into(),
+                depth: 0,
+            },
+        );
+        let start = tokio::time::Instant::now();
+        let mut reads = Vec::new();
+        let wait = server.wait_for(1, Some(1), |_| {
+            reads.push(start.elapsed());
+            Ok(None::<String>)
+        });
+        let error = tokio::time::timeout(Duration::from_secs(2), wait)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(error.contains("No answer within 1s"), "{error}");
+        // One lookup before parking. At expiry SQLite can already hold a pick whose notification is late.
+        assert_eq!(reads.len(), 2, "only the initial and deadline lookups");
+        assert!(reads[0] < Duration::from_secs(1));
+        assert!(reads[1] >= Duration::from_secs(1));
+    }
+
     /// Lane F slice 1: `agent_wait` hands the caller the same capped result `await` returns
     /// (`crate::capped`), not the raw one. The side thread keeps the full text.
     #[tokio::test]
@@ -802,7 +960,10 @@ mod tests {
             on_its_own: false,
         };
         let server = ThreadServer::new(Arc::new(Mutex::new(store)), scope).with_app(
-            Arc::new(Done(long.clone())),
+            Arc::new(Done {
+                result: long.clone(),
+                ..Default::default()
+            }),
             Caller {
                 run_id: "r".into(),
                 depth: 0,
