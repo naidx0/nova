@@ -94,10 +94,10 @@ function Checks({ status, thread }: { status: PrStatus; thread: number }) {
   const rows = [...status.check_rows].sort((a, b) => checkOrder[a.state] - checkOrder[b.state]);
   const passed = status.checks[0] - status.checks[1] - status.checks[2];
   async function toggle(c: PrCheck) {
-    if (c.name in logs) return setLogs(({ [c.name]: _, ...rest }) => rest);
-    setLogs((l) => ({ ...l, [c.name]: null }));
+    if (c.url in logs) return setLogs(({ [c.url]: _, ...rest }) => rest);
+    setLogs((l) => ({ ...l, [c.url]: null }));
     const log = await rpc("pr_check_log", { thread_id: thread, url: c.url }).then((r) => r.log, (e) => ({ error: reason(e) }));
-    setLogs((l) => (c.name in l ? { ...l, [c.name]: log } : l));
+    setLogs((l) => (c.url in l ? { ...l, [c.url]: log } : l));
   }
   return (
     <section className="prSection" aria-label="Checks">
@@ -107,14 +107,14 @@ function Checks({ status, thread }: { status: PrStatus; thread: number }) {
       </h4>
       {rows.map((c) => {
         const Icon = checkIcon[c.state];
-        const log = logs[c.name];
+        const log = logs[c.url];
         return (
-          <div key={c.name} className="prCheck" data-state={c.state}>
+          <div key={c.url || c.name} className="prCheck" data-state={c.state}>
             <div className="prRow">
               <span className="prGlyph"><Icon /></span>
               <span className="prName">{c.name}</span>
               {c.state === "fail" && isJob(c.url) && (
-                <button type="button" className="prLink" aria-expanded={c.name in logs} onClick={() => void toggle(c)}>
+                <button type="button" className="prLink" aria-expanded={c.url in logs} onClick={() => void toggle(c)}>
                   <ChevronRight className="caret" />
                   Log
                 </button>
@@ -125,7 +125,7 @@ function Checks({ status, thread }: { status: PrStatus; thread: number }) {
                 </button>
               )}
             </div>
-            {c.name in logs && (
+            {c.url in logs && (
               log === null ? <p className="prQuiet">Reading the log...</p>
               : typeof log === "object" ? <p className="prQuiet">{log.error}</p>
               : <pre className="prLog" ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}>{log}</pre>
@@ -366,7 +366,7 @@ export function PrView({ data, thread, refresh, note }: {
       </div>
       {note && <p className="prQuiet" role="status">{note}</p>}
       {live && <Merge key={s.url} status={s} detail={detail} thread={thread} done={refresh} />}
-      <Checks status={s} thread={thread} />
+      <Checks key={s.head_sha} status={s} thread={thread} />
       <Reviews status={s} detail={data.detail} />
       {!!detail?.participants.length && (
         <section className="prSection" aria-label="Participants">

@@ -183,3 +183,21 @@ test("a hidden or replaced panel ignores late reads and schedules no stale poll"
     await view.done();
   }
 });
+
+test("same-name jobs and new heads never share an open log", async () => {
+  const jobs = [10, 20].map((id) => ({
+    name: "test", state: "fail" as const, url: `https://github.com/acme/shop/actions/runs/7/job/${id}`,
+  }));
+  const data = { status: status({ check_rows: jobs, checks: [2, 2, 0] }), detail, watch };
+  const view = await mount(data);
+  g.novaCall = async (_: string, { url }: { url: string }) => ({ log: url });
+  try {
+    await view.click("Log");
+    assert.equal(view.host.querySelectorAll(".prLog").length, 1);
+    assert.equal(view.host.querySelector(".prLog")?.textContent, jobs[0].url);
+    await view.show({ ...data, status: { ...data.status, head_sha: "other" } });
+    assert.ok(!view.host.querySelector(".prLog"));
+  } finally {
+    await view.done();
+  }
+});
