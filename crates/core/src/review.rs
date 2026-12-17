@@ -312,7 +312,9 @@ pub fn location(f: &Finding) -> String {
 /// reviewer gave one, P1 first.
 pub fn fix_prompt(chosen: &[&Finding]) -> String {
     let mut sorted = chosen.to_vec();
-    sorted.sort_by(|a, b| (a.severity, &a.file, a.start).cmp(&(b.severity, &b.file, b.start)));
+    crate::sort::by(&mut sorted, &|a, b| {
+        (a.severity, &a.file, a.start).cmp(&(b.severity, &b.file, b.start))
+    });
     let mut p = String::from(
         "Fix these findings from a code review of this thread's changes. Fix each one, or say why it should stay as \
 it is. Keep each fix small, and add or update a test where one applies.\n",

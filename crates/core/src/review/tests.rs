@@ -319,11 +319,13 @@ fn a_failed_review_keeps_the_earlier_findings_and_says_why() {
 
 #[test]
 fn choosing_refuses_an_unknown_or_fixed_finding_and_an_empty_choice() {
-    let mut r = Review::default();
-    r.findings = vec![
-        finding("f1", Severity::P1, Status::Open),
-        finding("f2", Severity::P2, Status::Fixed),
-    ];
+    let mut r = Review {
+        findings: vec![
+            finding("f1", Severity::P1, Status::Open),
+            finding("f2", Severity::P2, Status::Fixed),
+        ],
+        ..Review::default()
+    };
     assert_eq!(r.chosen(&[]).unwrap_err(), "Choose a finding first.");
     assert_eq!(
         r.chosen(&["f9".into()]).unwrap_err(),
