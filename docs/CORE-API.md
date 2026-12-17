@@ -1949,6 +1949,7 @@ and role at the top of its prompt.
 | `teammate_routine_set` | `{ id, routine? }` | the `Teammate`; `null` clears it. Refused: on without a prompt, no interval, event or `at`, an interval under 5 minutes, an unknown event, `at` with an interval, an `at.time` that is not `HH:MM` (24 h), a weekday over 6, an `at.tz` this computer does not know, a name over 60 characters, `access: "read"` for a Pilot on another computer |
 | `teammate_ask` | `{ thread_id, teammate, prompt, mode }` | `{ thread_id, task_id }`: the prompt is stored in the chat, then a side thread of it runs the teammate, judged in `mode` (the person's mode for that chat); `thread://spawned` as for `delegate` |
 | `routine_runs` | `{ teammate?, limit? }` | `RoutineRun[]`, newest first |
+| `routines_overview` | `{ workspace? }` | `RoutineRow[]`, one per Pilot with a routine, oldest Pilot first: `{ id, pilot, agent, title, routine, tz, next_at, runs, needs_you }`. `id` is the Pilot's id, `pilot` its name, `title` `teammates::routine_title`, `tz` the IANA zone its time of day is read in (this computer's when it names none; empty when this computer's zone has no name), `next_at` when it next runs on its own (`teammates::next_run`: now when a run is owed, else the next slot or the end of the interval; `null` when it is off or only wakes on an event; the inactivity brake is `routines_state.braked`), `runs` its newest 20 `RoutineRun`s, `needs_you` the oldest `routine_approval_page` item of its runs still waiting (`null` when none). The desktop `routines` call returns it as `rows`, with `templates`: `routine_templates::all()`, `[{ id, name, blurb, routine }]`, the editor's starting points (`inbox`, `prs`, `ci`, `deps`, `standup`), each a whole `Routine` the store accepts as it is |
 | `routines_state` | `{}` | `{ brake_hours, seen_at, braked }` |
 | `routines_set_brake` | `{ hours }` | the same; `0` turns the brake off (default 12) |
 | `routines_seen` | `{}` | `null`: the person looked at the app (the UI calls it on a press or key, at most once a minute) |
@@ -1994,8 +1995,13 @@ and role at the top of its prompt.
   `app_start` and `thread_done` included. `teammates::ROUTINE_EVENTS` is the closed set: another word is refused when set
   ("A routine cannot wake on {e}.") and a stored one a newer build wrote never fires;
   two event runs of one teammate are at least 5 minutes apart. A run is a side thread of the teammate's own chat (made on its
-  first run, in the routine's folder; its id is `app_kv` `teammate.<id>.home`), judged unattended (an ask is declined), with a
-  run record that ends with the thread. `routines://run` `{ teammate, status, home?, thread_id?, note? }` tells the UI.
+  first run, in the routine's folder; its id is `app_kv` `teammate.<id>.home`), held for the person as above, with a
+  run record that ends with the thread. A routine with `access: "read"` runs as a Read only Pilot's run does
+  (`routines::run_mate`), and fails closed with `routines::READ_ONLY_HERE` rather than leave this computer. A slot owed 10
+  minutes or more after it passed runs with trigger `late`, or, with `missed: "skip"`, is recorded once with status
+  `missed` and the note `routines::MISSED_NOTE`; the brake and a run still going win over both.
+  `routines://run` `{ teammate, status, home?, thread_id?, note? }` tells the UI; `status` is `running`, `failed`,
+  `skipped` or `missed`.
 - **The tray** (`tray.rs`, tauri feature `tray-icon`): closing the main window while some teammate's routine is on hides
   it and shows a tray icon; its click or Open brings the window back, Quit ends the app. On macOS closing the main
   window always hides it, and clicking the Dock icon brings it back; Cmd+Q quits.

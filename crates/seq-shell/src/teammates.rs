@@ -592,6 +592,13 @@ impl Api {
                 .teammate(&id)
                 .map_err(e)?
                 .ok_or("That teammate is gone.")?;
+            if routine
+                .as_ref()
+                .is_some_and(|r| r.access == Some(tm::Access::Read))
+                && t.device.is_some()
+            {
+                return Err(crate::routines::READ_ONLY_HERE.into());
+            }
             t.routine = match routine {
                 Some(r) => Some(tm::check_routine_at(
                     t.routine.as_ref(),
@@ -622,10 +629,85 @@ impl Api {
             .map_err(e)
     }
 
+    /// Every routine as the Routines list shows it, oldest Pilot first ([`RoutineRow`]).
+    pub fn routines_overview(&self, workspace: Option<String>) -> R<Vec<RoutineRow>> {
+        self.routines_overview_at(
+            workspace,
+            crate::routines::now_ms(),
+            &jiff::tz::TimeZone::system(),
+        )
+    }
+
+    /// [`routines_overview`](Self::routines_overview) at `now_ms` on a computer in zone `machine`.
+    pub fn routines_overview_at(
+        &self,
+        workspace: Option<String>,
+        now_ms: i64,
+        machine: &jiff::tz::TimeZone,
+    ) -> R<Vec<RoutineRow>> {
+        let s = self.store.lock().unwrap();
+        let mut asks = Vec::new();
+        let mut after = None;
+        loop {
+            let page = s
+                .held_pending_page(after, tm::HELD_ASK_PAGE_MAX)
+                .map_err(e)?;
+            asks.extend(page.items);
+            match page.next_after_id {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+        }
+        let mut rows = Vec::new();
+        for t in s.teammates_in_workspace(workspace.as_deref()).map_err(e)? {
+            let Some(routine) = t.routine else { continue };
+            let zone = routine
+                .at
+                .as_ref()
+                .map_or_else(|| machine.clone(), |a| tm::zone_of(a, machine));
+            rows.push(RoutineRow {
+                title: tm::routine_title(&routine),
+                tz: zone.iana_name().unwrap_or_default().to_string(),
+                next_at: tm::next_run(&routine, s.last_routine_start(&t.id), now_ms, machine),
+                runs: s.routine_runs(Some(&t.id), RUNS_SHOWN).map_err(e)?,
+                needs_you: asks.iter().find(|a| a.teammate == t.id).cloned(),
+                id: t.id,
+                pilot: t.name,
+                agent: t.agent,
+                routine,
+            });
+        }
+        Ok(rows)
+    }
+
     /// The inactivity brake: its hours, when the person last looked, and whether routines are paused now.
     pub fn routines_state(&self) -> Value {
         state(&self.store.lock().unwrap())
     }
+}
+
+/// The runs of each routine the Routines list shows.
+const RUNS_SHOWN: usize = 20;
+
+/// One routine as the Routines list shows it (docs/CORE-API.md, "AI teammates and routines").
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RoutineRow {
+    /// The Pilot's id: what `teammate_routine_set`, `routine_run_now` and `routine.toggle` take.
+    pub id: String,
+    /// The Pilot's name, and the agent it runs on.
+    pub pilot: String,
+    pub agent: String,
+    /// What the list calls it ([`tm::routine_title`]).
+    pub title: String,
+    pub routine: Routine,
+    /// The IANA zone its time of day is read in (this computer's when it names none); empty when unnamed.
+    pub tz: String,
+    /// When it next runs on its own ([`tm::next_run`]); `null` when it is off or only wakes on an event.
+    pub next_at: Option<i64>,
+    /// Its newest runs, newest first.
+    pub runs: Vec<RoutineRun>,
+    /// The oldest question one of its runs waits on ("needs you").
+    pub needs_you: Option<tm::HeldAskSummary>,
 }
 
 pub fn state(s: &Store) -> Value {
@@ -1500,5 +1582,157 @@ mod turn_tests {
         );
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod overview_tests {
+    use crate::{Api, Events};
+    use sequence_core::approval::{ApprovalHub, Mode};
+    use sequence_core::sync::Mutex;
+    use sequence_core::teammates::{self as tm, Routine, Teammate};
+    use sequence_core::Store;
+    use serde_json::{json, Value};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    struct Sink;
+    impl Events for Sink {
+        fn emit(&self, _: &str, _: Value) {}
+    }
+
+    fn api() -> Api {
+        let (hub, _) = ApprovalHub::new(Mode::Ask);
+        Api {
+            store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
+            trace_db_path: None,
+            hub,
+            socket: PathBuf::new(),
+            runs: Arc::default(),
+            events: Arc::new(Sink),
+            live: Default::default(),
+        }
+    }
+
+    fn ms(t: &str) -> i64 {
+        t.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+    }
+
+    fn pilot(s: &Store, id: &str, name: &str, routine: Option<Routine>) -> Teammate {
+        let mut t: Teammate =
+            serde_json::from_value(json!({ "id": id, "name": name, "agent": "claude" })).unwrap();
+        t.routine = routine;
+        s.put_teammate(&t).unwrap();
+        t
+    }
+
+    /// One row per routine: who runs it, its name, the zone its time is read in, when it next runs on its own, its run
+    /// history newest first, and the question it waits on, if any ("needs you"). A Pilot with no routine has no row.
+    #[test]
+    fn the_routines_list_says_who_when_next_what_ran_and_what_needs_you() {
+        let api = api();
+        {
+            let s = api.store.lock().unwrap();
+            let routine = Routine {
+                name: Some("Morning triage".into()),
+                prompt: "Sort the inbox".into(),
+                enabled: true,
+                access: Some(tm::Access::Read),
+                at: Some(tm::At {
+                    time: "09:00".into(),
+                    weekdays: vec![1, 2, 3, 4, 5],
+                    since: Some(ms("2026-10-01T00:00:00Z")),
+                    tz: Some("America/New_York".into()),
+                }),
+                ..Default::default()
+            };
+            pilot(&s, "juniper", "Juniper", Some(routine));
+            pilot(&s, "miso", "Miso", None);
+            let done = s
+                .begin_routine_run("juniper", "every", "running", "")
+                .unwrap();
+            s.set_routine_thread(done, 41).unwrap();
+            s.end_routine_run(done, "done", "All good").unwrap();
+            let failed = s
+                .begin_routine_run("juniper", "late", "running", "")
+                .unwrap();
+            s.set_routine_thread(failed, 42).unwrap();
+            s.end_routine_run(failed, "failed", "Build broke").unwrap();
+            s.put_held(
+                "a1",
+                "run",
+                Some(42),
+                "juniper",
+                "Bash",
+                "git push",
+                &Value::Null,
+                i64::MAX,
+            )
+            .unwrap();
+        }
+        // Friday 2026-10-30 at 14:00 UTC (10:00 in New York), after that morning's run: Monday 09:00 New York.
+        let now = ms("2026-10-30T14:00:00Z");
+        let rows = api
+            .routines_overview_at(None, now, &jiff::tz::TimeZone::UTC)
+            .unwrap();
+        assert_eq!(rows.len(), 1, "a Pilot with no routine has no row");
+        let row = &rows[0];
+        assert_eq!(row.id, "juniper");
+        assert_eq!(row.pilot, "Juniper");
+        assert_eq!(row.agent, "claude");
+        assert_eq!(row.title, "Morning triage");
+        assert_eq!(row.tz, "America/New_York");
+        let started = row.runs[0].started_at;
+        assert!(started > 0);
+        let expect = tm::next_run(&row.routine, Some(started), now, &jiff::tz::TimeZone::UTC);
+        assert_eq!(row.next_at, expect);
+        assert_eq!(
+            [row.runs[0].status.as_str(), row.runs[0].trigger.as_str()],
+            ["failed", "late"]
+        );
+        assert_eq!(row.runs[1].status, "done");
+        let ask = row.needs_you.as_ref().unwrap();
+        assert_eq!((ask.label.as_str(), ask.thread_id), ("git push", Some(42)));
+        // A routine that is off says nothing about when it runs next.
+        {
+            let s = api.store.lock().unwrap();
+            let mut t = s.teammate("juniper").unwrap().unwrap();
+            t.routine.as_mut().unwrap().enabled = false;
+            s.put_teammate(&t).unwrap();
+        }
+        let off = api
+            .routines_overview_at(None, now, &jiff::tz::TimeZone::UTC)
+            .unwrap();
+        assert_eq!(off[0].next_at, None);
+    }
+
+    /// A Pilot on another computer cannot take a routine that only looks: the wire to it cannot carry a read-only seat,
+    /// so the save fails closed rather than running it with the Pilot's full access there.
+    #[test]
+    fn a_pilot_on_another_computer_cannot_take_a_routine_that_only_looks() {
+        let api = api();
+        {
+            let s = api.store.lock().unwrap();
+            let mut t = pilot(&s, "atlas", "Atlas", None);
+            t.device = Some(tm::Device {
+                key: "a".repeat(64),
+                name: "Desk".into(),
+            });
+            s.put_teammate(&t).unwrap();
+        }
+        let routine = |access| Routine {
+            prompt: "Check CI".into(),
+            enabled: true,
+            every_minutes: Some(30),
+            access,
+            ..Default::default()
+        };
+        let refused = api
+            .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Read))))
+            .unwrap_err();
+        assert!(refused.contains("this computer"), "{refused}");
+        assert!(api
+            .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Work))))
+            .is_ok());
     }
 }

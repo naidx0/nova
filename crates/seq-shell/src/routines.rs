@@ -1320,12 +1320,19 @@ fn idle_sweep(store: &sequence_core::sync::Mutex<sequence_core::Store>, minutes:
 pub enum Wake {
     Run(&'static str),
     Skip,
+    /// A slot missed while the computer slept or the app was closed, under a routine set to skip it: one "missed" record.
+    Missed,
     No,
 }
 
-/// Whether `t`'s routine runs now: on `event`, or (no event) when its interval is due; `braked` or `running` (its last
-/// run has not ended) turn a run into a skip unless the newest record already says so. A time-of-day routine reads the
-/// machine's timezone.
+/// The note a "missed" run record carries ([`Wake::Missed`]).
+pub const MISSED_NOTE: &str =
+    "Missed while this computer was asleep or the app was closed. Skipped, as this routine is set to.";
+
+/// Whether `t`'s routine runs now: on `event`, or (no event) when its interval or time of day is due; `braked` or `running`
+/// (its last run has not ended) turn a run into a skip unless the newest record already says so. A run owed for a slot
+/// that passed while the computer slept ([`tm::owed_late`]) is "late", or [`Wake::Missed`] when the routine skips missed
+/// slots. A time-of-day routine reads its own zone, else the machine's.
 pub fn wake(
     t: &Teammate,
     event: Option<&str>,
@@ -1367,7 +1374,13 @@ fn wake_in(
             .find(|e| **e == ev)
             .filter(|_| tm::fires_on(r, ev, last, now))
             .copied(),
-        None => (tm::due(r, last, now) || tm::due_at(r, last, now, tz)).then_some("every"),
+        None => (tm::due(r, last, now) || tm::due_at(r, last, now, tz)).then(|| {
+            if tm::owed_late(r, last, now, tz) {
+                "late"
+            } else {
+                "every"
+            }
+        }),
     };
     match why {
         None => Wake::No,
@@ -1375,6 +1388,7 @@ fn wake_in(
         // skipped record says so, then nothing until it ends.
         Some(_) if (braked || running) && last_was_skip => Wake::No,
         Some(_) if braked || running => Wake::Skip,
+        Some("late") if r.missed == Some(tm::Missed::Skip) => Wake::Missed,
         Some(w) => Wake::Run(w),
     }
 }
@@ -1438,10 +1452,36 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
                     serde_json::json!({ "teammate": t.id, "status": "skipped" }),
                 );
             }
+            Wake::Missed => {
+                let _ = live.store.lock().unwrap().begin_routine_run(
+                    &t.id,
+                    "every",
+                    "missed",
+                    MISSED_NOTE,
+                );
+                let _ = live.events.send(
+                    "routines://run",
+                    serde_json::json!({ "teammate": t.id, "status": "missed", "note": MISSED_NOTE }),
+                );
+            }
             Wake::Run(why) => run(live, &t, why),
         }
     }
 }
+
+/// The Pilot a routine's run goes out as: a routine set to only look ([`tm::Access::Read`]) runs it as a Read only Pilot,
+/// whatever its own access.
+fn run_mate(t: &Teammate) -> Teammate {
+    let mut t = t.clone();
+    if t.routine.as_ref().and_then(|r| r.access) == Some(tm::Access::Read) {
+        t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+    }
+    t
+}
+
+/// Why a routine that only looks cannot run on another computer: the wire cannot carry a read-only seat.
+pub const READ_ONLY_HERE: &str =
+    "A routine that only looks runs on this computer: this Pilot runs on another one.";
 
 /// The teammate's own chat (made on its first run, in the routine's folder), where its routine threads live.
 fn home(live: &Live, t: &Teammate, project: Option<&str>) -> Result<i64, String> {
@@ -1474,9 +1514,14 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
     let Some(r) = t.routine.clone() else {
         return Err("Teammate routine is missing.".into());
     };
+    let read_only = r.access == Some(tm::Access::Read);
+    let t = &run_mate(t);
     // A teammate on another computer: its routine's prompt runs there in the mode its owner set (ticket 311),
-    // and its approvals come back here (docs/PEER-CHATS-PLAN.md 17d).
+    // and its approvals come back here (docs/PEER-CHATS-PLAN.md 17d). One that only looks stays here (fail closed).
     if t.device.is_some() {
+        if read_only {
+            return Err(READ_ONLY_HERE.into());
+        }
         let parent = home(live, t, r.project.as_deref())?;
         crate::peers::commands::ask_device(live, parent, t, &r.prompt, crate::pilot_run_mode(t))
             .map_err(|error| error.to_string())?;
@@ -1518,6 +1563,9 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
         if place.as_deref() == Ok(sequence_core::sandboxes::AUTO) {
             let p = crate::peers::commands::auto_place(live, t, r.project.as_deref())?;
             if let Some(k) = p.strip_prefix("device:") {
+                if read_only {
+                    return Err(READ_ONLY_HERE.to_string());
+                }
                 let d = crate::peers::devices::device_pilot(
                     &live.store.lock().unwrap_or_else(|e| e.into_inner()),
                     k,
@@ -2537,5 +2585,91 @@ mod tests {
             ..Routine::default()
         });
         assert_eq!(wake(&off, None, None, 0, false, false, false), Wake::No);
+    }
+
+    /// A slot missed while the computer slept: the routine's missed policy decides. "run" (and absent) is one late run;
+    /// "skip" records the slot as missed instead. A run that starts within its slot's minute tick is on time either way,
+    /// and the brake and a run still going win over both, as they do for a run on time.
+    #[test]
+    fn a_missed_slot_runs_late_or_is_recorded_as_missed_by_the_routines_policy() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let hourly = |missed| {
+            mate(Routine {
+                every_minutes: Some(60),
+                since: Some(0),
+                missed,
+                enabled: true,
+                prompt: "Check CI".into(),
+                ..Default::default()
+            })
+        };
+        let on_time = 3_600_000 + 60_000;
+        let asleep = 5 * 3_600_000;
+        let at = |t: &Teammate, now, braked, running| {
+            wake_in(t, None, Some(0), now, braked, false, running, &utc)
+        };
+        for missed in [None, Some(tm::Missed::Run)] {
+            assert_eq!(
+                at(&hourly(missed), on_time, false, false),
+                Wake::Run("every")
+            );
+            assert_eq!(at(&hourly(missed), asleep, false, false), Wake::Run("late"));
+        }
+        let skip = hourly(Some(tm::Missed::Skip));
+        assert_eq!(at(&skip, on_time, false, false), Wake::Run("every"));
+        assert_eq!(at(&skip, asleep, false, false), Wake::Missed);
+        assert_eq!(at(&skip, asleep, true, false), Wake::Skip, "the brake wins");
+        assert_eq!(
+            at(&skip, asleep, false, true),
+            Wake::Skip,
+            "a run still going wins"
+        );
+        // An event run is never late.
+        let event = mate(Routine {
+            on: Some("ci_failed".into()),
+            missed: Some(tm::Missed::Skip),
+            enabled: true,
+            prompt: "Fix it".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            wake_in(
+                &event,
+                Some("ci_failed"),
+                None,
+                asleep,
+                false,
+                false,
+                false,
+                &utc
+            ),
+            Wake::Run("ci_failed")
+        );
+    }
+
+    /// A routine set to look only runs as a Read only Pilot does, whatever the Pilot's own access; "work" and absent run
+    /// the Pilot as it is.
+    #[test]
+    fn a_routine_that_only_looks_runs_its_pilot_read_only() {
+        use sequence_core::pilots::Permission;
+        let mut t = mate(Routine {
+            access: Some(tm::Access::Read),
+            ..Default::default()
+        });
+        t.pilot.permission = Some(Permission::FullAutonomy);
+        let read = run_mate(&t);
+        assert_eq!(read.pilot.permission, Some(Permission::ReadOnly));
+        assert_eq!(
+            crate::pilot_run_mode(&read),
+            sequence_core::approval::Mode::Ask
+        );
+        for access in [None, Some(tm::Access::Work)] {
+            let mut t = mate(Routine {
+                access,
+                ..Default::default()
+            });
+            t.pilot.permission = Some(Permission::FullAutonomy);
+            assert_eq!(run_mate(&t), t);
+        }
     }
 }
