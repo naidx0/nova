@@ -1,0 +1,141 @@
+import React from "react";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { renderToStaticMarkup } from "react-dom/server";
+
+// The area imports stylesheets, which only the bundler reads: here each is an empty module. The bridge is a stub that
+// answers nothing.
+register(
+  "data:text/javascript," +
+    encodeURIComponent(
+      'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; return next(url, context); }',
+    ),
+);
+const g = globalThis as any;
+g.window = g;
+g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+
+const r = await import("../src/routines");
+type Routine = import("../src/api").Routine;
+type Run = import("../src/api").RoutineRun;
+
+const routine = (over: Partial<Routine>): Routine => ({ enabled: true, prompt: "Sort the inbox", ...over });
+const run = (over: Partial<Run>): Run => ({
+  id: 1, teammate: "atlas", trigger: "every", status: "done", thread_id: 7, note: "", started_at: 1_000, ended_at: 41_000, ...over,
+});
+
+test("a routine's trigger reads in plain words", () => {
+  const at = (weekdays: number[], tz?: string) => r.whenWords(routine({ at: { time: "09:00", weekdays, ...(tz ? { tz } : {}) } }));
+  assert.equal(at([1, 2, 3, 4, 5]), "Every weekday at 09:00");
+  assert.equal(at([]), "Every day at 09:00");
+  assert.equal(at([0, 1, 2, 3, 4, 5, 6]), "Every day at 09:00");
+  assert.equal(at([1]), "Mondays at 09:00");
+  assert.equal(at([5, 1, 3]), "Mon, Wed and Fri at 09:00");
+  assert.equal(at([0, 6]), "Weekends at 09:00");
+  assert.equal(at([1, 2, 3, 4, 5], "America/New_York"), "Every weekday at 09:00, New York time");
+  assert.equal(r.whenWords(routine({ every_minutes: 15 })), "Every 15 minutes");
+  assert.equal(r.whenWords(routine({ every_minutes: 60 })), "Every hour");
+  assert.equal(r.whenWords(routine({ every_minutes: 240 })), "Every 4 hours");
+  assert.equal(r.whenWords(routine({ on: "ci_failed" })), "When a pull request's checks fail");
+  assert.equal(r.whenWords(routine({ every_minutes: 30, on: "app_start" })), "Every 30 minutes, and when Nova starts");
+  assert.equal(r.whenWords(routine({})), "Not set");
+});
+
+test("the next run reads on this computer's clock, and a run's time and length read short", () => {
+  const now = new Date(2026, 9, 30, 10, 0).getTime();
+  const at = (d: number, h: number, m = 0) => new Date(2026, 9, 30 + d, h, m).getTime();
+  assert.equal(r.nextWords(null, now), "");
+  assert.equal(r.nextWords(now - 5_000, now), "Now");
+  assert.equal(r.nextWords(at(0, 10, 12), now), "In 12 min");
+  assert.equal(r.nextWords(at(0, 15), now), "Today 15:00");
+  assert.equal(r.nextWords(at(1, 9), now), "Tomorrow 09:00");
+  assert.equal(r.nextWords(at(3, 9), now), "Mon 09:00");
+  assert.equal(r.nextWords(at(10, 9), now), "Nov 9 09:00");
+  assert.equal(r.ranWords(at(0, 9), now), "Today 09:00");
+  assert.equal(r.ranWords(at(-1, 9), now), "Yesterday 09:00");
+  assert.equal(r.agoWords(now - 30_000, now), "just now");
+  assert.equal(r.agoWords(now - 3 * 3600_000, now), "3h ago");
+  assert.equal(r.took(run({ started_at: 0, ended_at: 40_000 })), "40s");
+  assert.equal(r.took(run({ started_at: 0, ended_at: 65 * 60_000 })), "1h 5m");
+  assert.equal(r.took(run({ ended_at: null })), "");
+  assert.equal(r.triggerWords("late"), "Late, after sleep");
+  assert.equal(r.triggerWords("manual"), "Run now");
+  assert.equal(r.triggerWords("ci_failed"), "Checks fail");
+});
+
+test("a routine's state: a waiting question first, then its newest run that did something", () => {
+  const ask = { id: 3, thread_id: 9, label: "Which runtime?", deadline: 0, live: true, can_allow: true };
+  assert.deepEqual(r.stateOf({ runs: [run({ status: "failed" })], needs_you: ask }), { kind: "NeedsYou", words: "Needs you", thread: 9 });
+  assert.equal(r.stateOf({ runs: [], needs_you: null }).words, "Not run yet");
+  const failed = r.stateOf({ runs: [run({ status: "failed", thread_id: 12 })], needs_you: null });
+  assert.equal(failed.kind, "Failed");
+  assert.equal(failed.thread, 12);
+  // A skip recorded while a run is still going says nothing new: the run is.
+  const going = r.stateOf({ runs: [run({ status: "skipped", thread_id: null }), run({ status: "running", ended_at: null })], needs_you: null });
+  assert.equal(going.kind, "Working");
+  const missed = r.stateOf({ runs: [run({ status: "missed", thread_id: null })], needs_you: null });
+  assert.deepEqual([missed.kind, missed.words], ["Quiet", "Missed"]);
+});
+
+test("the editor starts a new routine safe and saves one clock or one event, never under five minutes", () => {
+  const blank = r.draftOf(undefined, "atlas", "C:/src/app");
+  assert.equal(blank.access, "read", "a new routine only looks");
+  assert.equal(blank.missed, "run");
+  assert.deepEqual(r.routineOf({ ...blank, prompt: " Check CI " }), {
+    enabled: true, prompt: "Check CI", access: "read", project: "C:/src/app", missed: "run",
+    at: { time: "09:00", weekdays: [1, 2, 3, 4, 5] },
+  });
+  const clock = (d: Partial<ReturnType<typeof r.draftOf>>) => {
+    const { every_minutes, at, on } = r.routineOf({ ...blank, ...d });
+    return { every_minutes, at, on };
+  };
+  assert.deepEqual(clock({ when: "every", minutes: 2 }), { every_minutes: 5, at: undefined, on: undefined });
+  assert.deepEqual(clock({ days: [0, 1, 2, 3, 4, 5, 6], tz: "Europe/Lisbon" }), {
+    every_minutes: undefined, at: { time: "09:00", weekdays: [], tz: "Europe/Lisbon" }, on: undefined,
+  });
+  const event = r.routineOf({ ...blank, when: "on", event: "ci_failed" });
+  assert.equal(event.on, "ci_failed");
+  assert.equal(event.missed, undefined, "an event run is never missed");
+  // A template's routine comes back as it went in: name, clock, access and missed policy.
+  const template: Routine = {
+    enabled: true, name: "Write standup notes", prompt: "Write my notes", access: "read", missed: "skip",
+    at: { time: "09:30", weekdays: [1, 2, 3, 4, 5] },
+  };
+  const back = r.routineOf(r.draftOf(template, "atlas", ""));
+  assert.deepEqual(back, template);
+  // An older routine with no access keeps its Pilot's own access when edited.
+  assert.equal(r.draftOf(routine({ every_minutes: 30 }), "atlas", "").access, "work");
+});
+
+test("a routine row says who, when, next, how it went and what waits on you, with Run now and the switch", () => {
+  const row = {
+    id: "atlas", pilot: "Atlas", agent: "claude", title: "Morning triage", tz: "UTC",
+    routine: routine({ name: "Morning triage", access: "read", at: { time: "09:00", weekdays: [1, 2, 3, 4, 5] } }),
+    next_at: Date.now() + 12 * 60_000,
+    runs: [run({ status: "failed", thread_id: 42, note: "Build broke", ended_at: Date.now() - 60_000 })],
+    needs_you: { id: 5, thread_id: 42, label: "Which runtime should the brief assume?", deadline: 0, live: true, can_allow: true },
+  };
+  const html = renderToStaticMarkup(
+    <r.RoutineItem row={row as any} now={Date.now()} open toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
+  );
+  for (const words of ["Morning triage", "Atlas", "Every weekday at 09:00", "Only looks", "Next In 12 min", "Run now", "Edit"])
+    assert.ok(html.includes(words), words);
+  assert.match(html, /class="routineState NeedsYou"[^>]*>.*Needs you/);
+  assert.match(html, /Waits for you:<\/b> Which runtime should the brief assume\?/);
+  for (const action of ["Allow", "Decline", "Open"]) assert.match(html, new RegExp(">" + action + "<"));
+  assert.match(html, /role="switch"[^>]*aria-checked="true"/);
+  // Open: the history lists the failed run with its note and a way into its thread.
+  assert.match(html, /aria-label="Run history"/);
+  assert.match(html, /class="routineState Failed"><b>Failed<\/b>/);
+  assert.ok(html.includes("Build broke"));
+  const off = renderToStaticMarkup(
+    <r.RoutineItem row={{ ...row, needs_you: null, routine: { ...row.routine, enabled: false } } as any} now={Date.now()} open={false}
+      toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
+  );
+  assert.match(off, /class="routineNext"[^>]*>Off</);
+  assert.match(off, /<button[^>]*disabled=""[^>]*title="Turn it on to run it"/);
+  assert.doesNotMatch(off, /Run history/);
+});
+

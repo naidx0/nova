@@ -1,0 +1,196 @@
+/* The Routines area (routines.tsx): a list group of routine rows, each with its run history under it, and the editor's
+   template cards. Loaded with the area. */
+.routineLead {
+  margin: 0 0 16px;
+  font-size: var(--f13);
+}
+.routines > .seg {
+  margin-bottom: 4px;
+}
+.station .group.routineList {
+  padding: 0 16px;
+}
+.routineItem + .routineItem {
+  border-top: 1px solid var(--line);
+}
+.routineRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 16px;
+  min-height: 64px;
+}
+:root .routineOpen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  text-align: left;
+}
+.routineOpen > svg:first-child {
+  flex: none;
+  color: var(--t3);
+}
+.routineMain {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.routineMain > b {
+  overflow: hidden;
+  font-weight: 500;
+  color: var(--t1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.routineMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-size: var(--f12);
+  font-weight: 400;
+  color: var(--t3);
+}
+.routineItem[data-off] .routineMain > b {
+  color: var(--t2);
+}
+.routineNext {
+  font-size: var(--f12);
+  font-variant-numeric: tabular-nums;
+  color: var(--t2);
+  white-space: nowrap;
+}
+:root .routineState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 112px;
+  padding: 0;
+  font-size: var(--f12);
+  background: transparent;
+  white-space: nowrap;
+}
+.routineState b {
+  font-weight: 500;
+}
+.routineState small {
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+.routineState.Quiet {
+  color: var(--t3);
+}
+.routineState.Working {
+  color: var(--t1);
+}
+.routineActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.routineAsk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px 34px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--planw);
+  font-size: var(--f13);
+  color: var(--t1);
+}
+.routineAsk > span {
+  flex: 1;
+  min-width: 0;
+}
+.routineAsk b {
+  font-weight: 500;
+  color: var(--plan);
+}
+.routineError {
+  margin: 0 0 12px 34px;
+  font-size: var(--f12);
+}
+.routineHistory {
+  display: grid;
+  gap: 0;
+  margin: 0 0 12px 34px;
+  padding: 0;
+  list-style: none;
+  font-size: var(--f12);
+}
+.routineHistory > li {
+  display: grid;
+  grid-template-columns: 112px 120px 96px 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+}
+.routineHistory > li + li {
+  border-top: 1px solid var(--line);
+}
+.routineHistory time {
+  font-variant-numeric: tabular-nums;
+  color: var(--t2);
+}
+.routineNote {
+  overflow: hidden;
+  color: var(--t2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.routineStart h3 {
+  margin: 8px 0 12px;
+  font-size: var(--f14);
+  font-weight: 550;
+}
+.templateGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 8px;
+}
+:root .templateCard {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-height: 96px;
+  padding: 12px;
+  border-radius: var(--r-xs);
+  background: var(--s1);
+  font-size: var(--f12);
+  font-weight: 400;
+  color: var(--t2);
+  text-align: left;
+  white-space: normal;
+}
+:root .templateCard:hover {
+  background: var(--s2);
+}
+:root .templateCard[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--t1);
+}
+.templateCard b {
+  font-size: var(--f13);
+  font-weight: 500;
+  color: var(--t1);
+}
+.templateCard small {
+  color: var(--t3);
+}
+:root .dialog.routineSheet {
+  width: min(640px, 94vw);
+}
+.routineSheet select {
+  max-width: 100%;
+}
+.routineSheet .zonePick {
+  min-height: 30px;
+  border-radius: var(--pill);
+}
+:root .routineRemove {
+  margin-top: 16px;
+}

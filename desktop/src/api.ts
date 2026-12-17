@@ -549,8 +549,48 @@ export type Routine = {
   project?: string;
   every_minutes?: number;
   on?: string;
-  at?: { time: string; weekdays?: number[] };
+  /** `tz`: the IANA zone the time is in; absent follows this computer's. */
+  at?: { time: string; weekdays?: number[]; tz?: string };
+  name?: string;
+  /** What a run may do with nobody watching: only look, or the Pilot's own access (absent). */
+  access?: "read" | "work";
+  /** A slot missed while the computer slept: one late run (absent), or skipped. */
+  missed?: "run" | "skip";
 };
+/** One run of a routine (`routine_runs`). */
+export type RoutineRun = {
+  id: number;
+  teammate: string;
+  trigger: string;
+  status: "running" | "done" | "failed" | "skipped" | "missed" | string;
+  thread_id: number | null;
+  note: string;
+  started_at: number;
+  ended_at: number | null;
+};
+/** A routine's question waiting for the person (`routine_approval_page` item). */
+export type RoutineAsk = {
+  id: number;
+  thread_id: number | null;
+  label: string;
+  deadline: number;
+  live: boolean;
+  can_allow: boolean;
+  allow_unavailable_reason?: string | null;
+};
+/** One routine as the Routines list shows it (`routines_overview`). */
+export type RoutineRow = {
+  id: string;
+  pilot: string;
+  agent: string;
+  title: string;
+  routine: Routine;
+  tz: string;
+  next_at: number | null;
+  runs: RoutineRun[];
+  needs_you: RoutineAsk | null;
+};
+export type RoutineTemplate = { id: string; name: string; blurb: string; routine: Routine };
 export type TurnChanges = {
   id: number;
   files: (Change & { source: "worktree" | "step" })[];
@@ -973,7 +1013,14 @@ export interface DesktopRpc {
   "routine.toggle": [{ id: string; enabled: boolean }, Pilot];
   routines: [
     { space?: string },
-    { pilots: Pilot[]; state: Data; approvals: Data[]; runs: Data[] },
+    {
+      pilots: Pilot[];
+      state: Data;
+      approvals: Data[];
+      runs: Data[];
+      rows: RoutineRow[];
+      templates: RoutineTemplate[];
+    },
   ];
   prs: [
     NoArgs,
