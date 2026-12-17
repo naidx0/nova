@@ -284,3 +284,35 @@ async fn a_form_the_card_cannot_keep_to_is_declined_unasked() {
         assert_eq!(asked.load(Ordering::SeqCst), 0, "no card for {form}");
     }
 }
+
+/// The card says a field's limits after its question, so the person can keep to them.
+#[tokio::test]
+async fn a_fields_limits_are_said_on_its_question() {
+    let form = json!({"message": "Set up", "requestedSchema": {"type": "object", "properties": {
+        "port": {"type": "integer", "title": "Port", "minimum": 1, "maximum": 65535},
+        "mail": {"type": "string", "title": "Email", "format": "email", "maxLength": 80},
+        "pages": {"type": "array", "title": "Pages", "minItems": 1, "items": {"enum": ["Home", "Docs"]}}},
+        "required": ["port", "mail", "pages"]}});
+    let card = Mutex::new(Value::Null);
+    elicit_answer("Tracker", &form, |input| {
+        *card.lock().unwrap() = input;
+        async { None }
+    })
+    .await;
+    let card = card.lock().unwrap();
+    let said: Vec<&str> = card["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["question"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Port (1 to 65535)",
+            "Email (an email address, at most 80 characters)",
+            "Pages (pick at least 1)"
+        ],
+        "{card}"
+    );
+}

@@ -525,12 +525,98 @@ pub fn edit_paths(input: &Value) -> Option<Vec<String>> {
 }
 
 /// One field of a form elicitation (an ACP agent's, or an MCP server's through `seqd connector-run`): its key, how it
-/// answers, and its choices as (label, value).
+/// answers, its choices as (label, value), and the limits its answer keeps.
 pub struct Asked {
     key: String,
     question: String,
     kind: &'static str,
     choices: Vec<(String, Value)>,
+    /// The lowest and highest an answer may be: a number's `minimum` and `maximum`, a text's `minLength` and
+    /// `maxLength` in characters, how many picks (`minItems`, `maxItems`).
+    bounds: (Option<f64>, Option<f64>),
+    /// A text's `format`, one of [`FORMATS`].
+    format: Option<&'static str>,
+}
+
+/// The formats a text's answer is checked against ([`formatted`]); a field of any other is declined.
+const FORMATS: [&str; 4] = ["email", "uri", "date", "date-time"];
+
+/// What a field may ask of its answer that a card cannot check: a form with one is declined.
+const UNCHECKED: [&str; 4] = [
+    "pattern",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+];
+
+/// Whether `t` reads as `format` ([`FORMATS`]): the shape a form's own field would check.
+fn formatted(format: &str, t: &str) -> bool {
+    let digits = |s: &str, at: &[usize], sep: u8| {
+        let b = s.as_bytes();
+        b.iter().enumerate().all(|(i, c)| {
+            if at.contains(&i) {
+                *c == sep
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+    };
+    let date = |d: &str| {
+        d.len() == 10
+            && digits(d, &[4, 7], b'-')
+            && matches!(d[5..7].parse::<u8>(), Ok(1..=12))
+            && matches!(d[8..10].parse::<u8>(), Ok(1..=31))
+    };
+    if t.is_empty() || t.chars().any(char::is_whitespace) {
+        return false;
+    }
+    match format {
+        "email" => t.split_once('@').is_some_and(|(name, host)| {
+            !name.is_empty()
+                && !host.contains('@')
+                && host.contains('.')
+                && !host.starts_with('.')
+                && !host.ends_with('.')
+        }),
+        "uri" => t.split_once(':').is_some_and(|(scheme, rest)| {
+            !rest.is_empty()
+                && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        }),
+        "date" => date(t),
+        "date-time" => {
+            t.get(..10).is_some_and(date)
+                && matches!(t.as_bytes().get(10), Some(b'T' | b't'))
+                && t.get(11..19).is_some_and(|h| digits(h, &[2, 5], b':'))
+        }
+        _ => false,
+    }
+}
+
+/// What the card says of a field's limits, after its question: "(1 to 65535)", "(an email address)".
+fn limits(f: &Asked) -> Option<String> {
+    let n = |x: f64| x.to_string();
+    let (unit, pick) = match f.kind {
+        "text" => (" characters", ""),
+        "picks" => ("", "pick "),
+        _ => ("", ""),
+    };
+    let range = match f.bounds {
+        (Some(lo), Some(hi)) => Some(format!("{pick}{} to {}{unit}", n(lo), n(hi))),
+        (Some(lo), None) => Some(format!("{pick}at least {}{unit}", n(lo))),
+        (None, Some(hi)) => Some(format!("{pick}at most {}{unit}", n(hi))),
+        (None, None) => None,
+    };
+    let format = f.format.map(|k| match k {
+        "email" => "an email address",
+        "uri" => "a link",
+        "date" => "a date, YYYY-MM-DD",
+        _ => "a date and time, YYYY-MM-DDTHH:MM:SS",
+    });
+    let said: Vec<String> = format.map(String::from).into_iter().chain(range).collect();
+    (!said.is_empty()).then(|| format!("({})", said.join(", ")))
 }
 
 /// A form elicitation's fields, or `None` for anything a card cannot ask (a URL, a type it does not know). No `mode` is a
@@ -595,11 +681,38 @@ pub fn elicited(params: &Value) -> Option<Vec<Asked>> {
             if labels.windows(2).any(|w| w[0] == w[1]) {
                 return None;
             }
+            // A card never takes a secret, and asks only what it can check the answer against.
+            let secret = s["format"] == "password"
+                || ["writeOnly", "isSecret", "secret"]
+                    .iter()
+                    .any(|k| s[*k] == true);
+            let unchecked = UNCHECKED.iter().any(|k| s.get(*k).is_some());
+            let nothing_to_pick = matches!(kind, "pick" | "picks") && choices.is_empty();
+            if secret || unchecked || nothing_to_pick {
+                return None;
+            }
+            let format = match s["format"].as_str() {
+                None => None,
+                Some(f) => Some(*FORMATS.iter().find(|k| **k == f && kind == "text")?),
+            };
+            let (lo, hi) = match kind {
+                "integer" | "number" => ("minimum", "maximum"),
+                "text" => ("minLength", "maxLength"),
+                "picks" => ("minItems", "maxItems"),
+                _ => ("", ""),
+            };
+            // A bound that is not a number cannot be kept.
+            let bound = |k: &str| match s.get(k) {
+                None => Some(None),
+                Some(n) => n.as_f64().map(Some),
+            };
             Some(Asked {
                 key: key.clone(),
                 question,
                 kind,
                 choices,
+                bounds: (bound(lo)?, bound(hi)?),
+                format,
             })
         })
         .collect::<Option<Vec<_>>>()
@@ -627,7 +740,11 @@ pub fn elicited_questions(fields: &[Asked], message: &str) -> Value {
     let questions: Vec<Value> = fields
         .iter()
         .map(|f| {
-            let mut q = json!({"id": f.key, "question": f.question});
+            let question = match limits(f) {
+                Some(l) => format!("{} {l}", f.question),
+                None => f.question.clone(),
+            };
+            let mut q = json!({"id": f.key, "question": question});
             if !f.choices.is_empty() {
                 q["options"] = f.choices.iter().map(|c| json!({"label": c.0})).collect();
                 q["multiSelect"] = (f.kind == "picks").into();
@@ -656,8 +773,24 @@ pub fn elicited_content(fields: &[Asked], message: Option<&str>) -> Option<Value
             "pick" | "toggle" => of(given.as_str()?)?,
             "integer" => given.as_str()?.trim().parse::<i64>().ok()?.into(),
             "number" => given.as_str()?.trim().parse::<f64>().ok()?.into(),
+            _ if f.format.is_some() => given.as_str()?.trim().into(),
             _ => given.as_str()?.into(),
         };
+        // The form's own limits hold: an answer outside them is not the person's answer to it.
+        let within =
+            |n: f64| f.bounds.0.is_none_or(|lo| n >= lo) && f.bounds.1.is_none_or(|hi| n <= hi);
+        let fits = match f.kind {
+            "integer" | "number" => value.as_f64().is_some_and(within),
+            "picks" => within(value.as_array().map_or(0, Vec::len) as f64),
+            "text" => {
+                let t = value.as_str().unwrap_or_default();
+                within(t.chars().count() as f64) && f.format.is_none_or(|k| formatted(k, t))
+            }
+            _ => true,
+        };
+        if !fits {
+            return None;
+        }
         out.insert(f.key.clone(), value);
     }
     Some(Value::Object(out))
