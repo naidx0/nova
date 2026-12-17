@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8")
   .replace(/\r\n/g, "\n")
@@ -161,6 +161,8 @@ test("the toaster gives every notice a close button and an icon for its kind", a
   const drawn = (["success", "info", "warning", "error"] as const).map((k) => renderToStaticMarkup(toaster.icons[k]));
   assert.ok(drawn.every((d) => d !== needs), "no kind borrows the Needs you glyph");
   assert.equal(new Set(drawn).size, 4, "each kind has its own glyph");
+  // Sonner writes its own 356 px width inline on the stack; the card is BRAND.md's 360 px.
+  assert.equal((toaster.style as Record<string, string>)["--width"], "360px");
 });
 
 test("a notice wears the update sheet's glass, its title the sheet's eyebrow over its note", () => {
@@ -173,6 +175,10 @@ test("a notice wears the update sheet's glass, its title the sheet's eyebrow ove
   for (const p of ["font", "letter-spacing", "text-transform", "color"])
     assert.equal(eyebrow[p], sheetEyebrow[p], "the eyebrow's " + p + " is the update sheet's");
   assert.equal(sets(".toastNote").color, "var(--t1)", "the note is the headline");
+  // Sonner's stylesheet lands after the app's: the card names its own face, and its dark grey for a description
+  // (0,3,0) is outranked so the note stays --t1.
+  assert.equal(card["font-family"], "var(--sans)");
+  assert.equal(sets("[data-sonner-toaster][data-sonner-theme] [data-sonner-toast] .toastNote").color, "var(--t1)");
   // It comes and goes on the kit's motion: eased out, an exit quicker than its entrance, never over 300 ms.
   const motion = sets("[data-sonner-toast].toast");
   assert.match(motion.transition, /^transform var\(--t-sheet\) var\(--easeout\), opacity var\(--t-sheet\) var\(--easeout\)/);
@@ -191,4 +197,32 @@ test("an error raised in the window is the toaster's error notice, and an inline
   assert.equal(alert.transform, undefined);
   assert.equal(alert.color, "var(--del-text)");
   assert.equal(alert["box-shadow"], undefined);
+});
+
+// The error notices in the window's sources whose call names no errorTime(...).
+const unheld = (text: string) =>
+  [...text.matchAll(/toast\.error\(/g)]
+    .map((m) => text.slice(m.index, text.indexOf("}))", m.index!)))
+    .filter((call) => !call.includes("errorTime("));
+
+test("an error notice stays an error's time, and closing it clears only the error it showed", () => {
+  const dir = new URL("../src/", import.meta.url);
+  const read = (f: string) => readFileSync(new URL(f, dir), "utf8");
+  const files = readdirSync(dir).filter((f) => /\.tsx?$/.test(f));
+  const errors = files.flatMap((f) => [...read(f).matchAll(/toast\.error\(/g)].map(() => f));
+  assert.ok(errors.length >= 2, "the scan found the error notices: " + errors);
+  assert.deepEqual(files.flatMap((f) => unheld(read(f)).map((c) => f + ": " + c.slice(0, 60))), []);
+  // Negative control: an error notice on a notice's time is caught.
+  assert.equal(unheld('notify((toast) => toast.error("Oops", { description: why }));').length, 1);
+  // News that failed is an error too.
+  assert.match(read("workbench.tsx"), /duration: \(type === "error" \? errorTime : toastTime\)\(said\.title, said\.body\),/);
+  // A newer error raised while this one shows is not cleared when this one closes.
+  const main = read("main.tsx");
+  assert.match(main, /onDismiss: \(\) => report\(\(cur\) => \(cur === fail \? "" : cur\)\),/);
+  assert.match(main, /onAutoClose: \(\) => report\(\(cur\) => \(cur === fail \? "" : cur\)\),/);
+});
+
+test("a window that closes withdraws its OS notifications", () => {
+  const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
+  assert.match(main, /win\.on\("close", \(\) => \{[^}]*notices\.clear\(\);/);
 });

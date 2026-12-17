@@ -2377,8 +2377,8 @@ function App() {
       id: "fail",
       description: fail,
       duration: errorTime(fail),
-      onDismiss: () => report(""),
-      onAutoClose: () => report(""),
+      onDismiss: () => report((cur) => (cur === fail ? "" : cur)),
+      onAutoClose: () => report((cur) => (cur === fail ? "" : cur)),
     }));
   }, [fail]);
   return (

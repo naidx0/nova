@@ -7,8 +7,8 @@ const line = (value, max) =>
   typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim().slice(0, max) : "";
 
 function notifier({ Notification, window, open }) {
-  // Held until clicked, replaced or withdrawn: a notification no longer referenced loses its click once it has moved
-  // to the system's notification centre.
+  // Held until clicked, replaced or withdrawn, never dropped on "close": on Windows a toast that times out fires
+  // "close" and moves to the Action Center, where its click needs this reference and only close() removes it.
   const live = new Map();
   const away = (win) => !win.isFocused() || !win.isVisible() || win.isMinimized();
   return {

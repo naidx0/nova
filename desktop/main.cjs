@@ -555,6 +555,7 @@ else app
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.webContents.on("render-process-gone", () => app.quit());
     win.on("close", () => {
+      notices.clear();
       dispose();
       stop();
     });

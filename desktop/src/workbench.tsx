@@ -57,7 +57,7 @@ import {
 import { Figure, contextPercent, PlanBreakdown } from "./quota";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
-import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, type Span } from "./message";
+import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, errorTime, type Span } from "./message";
 import { osNotice } from "./notice";
 const DiffEditor = lazy(() => import("./editor"));
 const TeachPanel = lazy(async () => (await Promise.all([import("./teach_panel"), import("./teach.css")]))[0]);
@@ -918,7 +918,9 @@ export function Workbench({
               copy={panel.source ?? panel.markdown ?? panel.html ?? ""}
               source={panel.file ? () => open({ tool: "Changes", name: panel.file }) : undefined}
               external={panel.html == null ? undefined : () => void window.nova.openHtml(panel.html!).catch((e) =>
-                notify((toast) => toast.error("Could not open the page", { description: reason(e) })))} />
+                notify((toast) => toast.error("Could not open the page", {
+                  description: reason(e), duration: errorTime("Could not open the page", reason(e)),
+                })))} />
           </Suspense>
         )}
         <button title={artifact ? "Close preview" : sideThread ? "Close side thread" : "Close tools"}
@@ -1235,7 +1237,7 @@ export function tell(was: Home, now: Home, open: string | false | undefined, who
     const [type, Icon, className] = newsLook[n.kind];
     notify((toast) => toast[type](said.title, {
       description: said.body,
-      duration: toastTime(said.title, said.body),
+      duration: (type === "error" ? errorTime : toastTime)(said.title, said.body),
       icon: Icon && <Icon />,
       className,
       action: { label: "Open", onClick: () => go(n.page, n.thread) },

@@ -22,6 +22,8 @@ export const toaster = {
   visibleToasts: 3,
   // Its height above the composer is theme.css's: it rises as the composer grows.
   offset: { right: 20 },
+  // Sonner writes its own 356 px width inline on the stack; this is BRAND.md's 360 px.
+  style: { "--width": "360px" } as React.CSSProperties,
   closeButton: true,
   icons: { success: <CheckCircle />, info: <Info />, warning: <Warning />, error: <XCircle />, loading: <Ring />, close: <X /> },
   toastOptions: {
