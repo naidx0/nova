@@ -10,7 +10,7 @@ import type { ActionList, ActionRun, ProjectAction } from "../src/api";
 register(
   "data:text/javascript," +
     encodeURIComponent(
-      'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; if (/@xterm\\//.test(url)) return { format: "module", source: "export class Terminal {} export class FitAddon {}", shortCircuit: true }; return next(url, context); }',
+      'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; if (/@xterm\\//.test(url)) return { format: "module", source: "export class Terminal {} export class FitAddon {} export class SearchAddon {}", shortCircuit: true }; return next(url, context); }',
     ),
 );
 

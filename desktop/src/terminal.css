@@ -1,0 +1,49 @@
+.terminalFind {
+  display: flex;
+  align-items: center;
+  align-self: flex-end;
+  max-inline-size: 100%;
+  gap: var(--r-xs);
+  padding: var(--r-xs);
+  border-radius: var(--r-ctl);
+  background: var(--s1);
+  color: var(--t2);
+  font: 500 var(--f12) var(--sans);
+}
+.terminalFind > svg {
+  flex: none;
+  inline-size: var(--f14);
+  block-size: var(--f14);
+  margin-inline: var(--r-xs);
+}
+.terminalFind input {
+  flex: 1;
+  min-inline-size: 0;
+  padding: var(--r-xs);
+  border-radius: var(--r-xs);
+  color: var(--t1);
+}
+.terminalFind input::placeholder {
+  color: var(--t3);
+}
+.terminalFind [role="status"] {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.terminalFind button.sq.ghost {
+  inline-size: calc(var(--f12) * 2);
+  min-inline-size: calc(var(--f12) * 2);
+  min-block-size: calc(var(--f12) * 2);
+  border-radius: var(--r-xs);
+  color: var(--t2);
+}
+.terminalFind button.sq.ghost[aria-pressed="true"] {
+  background: var(--s3);
+  color: var(--t1);
+}
+.terminalFind button:disabled {
+  color: var(--t3);
+}
+.terminalFind .previousMatch {
+  transform: scaleY(-1);
+}

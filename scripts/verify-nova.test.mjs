@@ -168,7 +168,7 @@ test("the desktop driver captures the complete scene set in both themes and unkn
     "limit-paused", "machines", "memory", "mentions",
     "models", "new", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
     "plugins", "profile", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "routines", "search", "settings", "skills",
-    "toast", "traces", "update", "usage", "usage-30d", "usage-90d",
+    "terminal-find-pty", "toast", "traces", "update", "usage", "usage-30d", "usage-90d",
   ]);
   assert.throws(() => desktopScenes(src.replace('["light", "dark"]', '["light"]')), /both themes/);
   assert.throws(() => desktopScenes(src.replace('snap("files")', 'snap("browser")')), /duplicate scene/);
