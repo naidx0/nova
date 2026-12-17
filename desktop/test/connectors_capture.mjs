@@ -108,14 +108,14 @@ try {
   await sheet.locator(".connResult.red").waitFor();
   assert.match(await sheet.locator(".connResult.red").innerText(), /did not start/);
   await both("add-test-error");
-  // An address that wants a header: without it the sheet says sign in; with it, its tools.
+  // Browser sign-in requires HTTPS. A loopback 401 must open the header fields instead.
   await sheet.getByRole("button", { name: "URL", exact: true }).click();
   await field("url").fill(url);
   await sheet.getByRole("button", { name: "Test connection" }).click();
-  await sheet.getByText("This server asks you to sign in.", { exact: false }).waitFor();
-  await both("add-test-sign-in");
+  await sheet.getByText("This server needs a header.", { exact: false }).waitFor();
+  await sheet.getByLabel("Header name").waitFor();
+  await both("add-test-header");
   await field("name").fill("Docs");
-  await sheet.getByRole("button", { name: "Add header" }).click();
   await sheet.getByLabel("Header name").fill("X-Api-Key");
   await sheet.getByLabel("Header value").fill("k-0000");
   await sheet.getByRole("button", { name: "Test connection" }).click();
