@@ -120,12 +120,14 @@ A routine saved before this choice existed now only looks, and its row says so u
 that works on another computer takes only one that can make changes. Nova also blocks automatic routing to another
 computer when it cannot enforce the Pilot's restrictions there.
 
-A question a run asks waits for you. The routine shows **Needs you** with the question and
-**Decline**. A yes-or-no question also offers **Allow** and **Open**; one that asks you to pick or type an answer offers
-**Answer**, which opens its thread. With no answer in four hours the question is declined and the run carries on.
-After you reopen Nova, an answer can restart a routine only if it is on and the instructions, folder, schedule,
-access and Pilot settings that govern the run still match. This includes edits synced from elsewhere, even ones made
-offline before the run started. Renaming the routine or changing how it handles missed runs keeps the answer valid.
+When a run asks a question, its row shows **Needs you**. You can **Decline** or open the thread. Choose **Allow**
+for a yes-or-no question or **Answer** to pick or type a response in the thread. By default, unanswered questions
+are declined after four hours.
+
+After you reopen Nova, **Allow** can start a new run. It appears only if the routine is on and Nova can verify that
+the instructions, folder, schedule, access and Pilot restrictions still match the run that asked. An edit synced
+from elsewhere counts even if it was made offline before the run started. Renaming the routine or changing how it
+handles missed runs keeps the answer valid.
 
 ## Approvals
 
