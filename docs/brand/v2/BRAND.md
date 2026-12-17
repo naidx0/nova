@@ -420,8 +420,8 @@ Never recolour it with an accent, stretch it or add effects.
 
 - **macOS:** the traffic lights sit in a 48 px strip of their own (`--mac-bar`) at the window's top left, centred by
   `trafficLightPosition` (16, 18) in `desktop/main.cjs`. The rail starts under the strip, the strip drags the window,
-  and the sidebar's title starts 28 px in, past the lights. The rail's border starts under the strip too: the strip
-  covers it in the colour beside it, the sidebar's or, with no sidebar, the window's. A sidebar folded to nothing reads
+  and the sidebar's title starts 28 px in, past the lights. The rail's divider starts below the strip. The
+  pane edge also clears the strip while the sidebar snaps open or closed. A sidebar folded to nothing reads
   as no sidebar: the strip takes the window's colour, the header's first button starts past the lights, and the
   panes' edge starts under the strip. Nothing sits at the top right.
 - **Windows and Linux:** the system's caption buttons draw over a transparent 40 px title bar overlay
@@ -444,7 +444,8 @@ Never recolour it with an accent, stretch it or add effects.
 | A file chip at rest | `article .fileRef` | `display: inline`, `border: 0`, `background: none`, `font: inherit` |
 | A file chip on hover | `article .fileRef:hover > code` | `background: var(--s2)`, `box-shadow: inset 0 0 0 1px var(--plan)` |
 | The focus ring | `button:focus-visible` | `outline: 1.5px solid var(--plan)`, `outline-offset: 2px` |
-| macOS: the rail under the lights | `:root[data-platform="macos"] .rail` | `padding-top: var(--mac-bar)` |
+| macOS: the rail under the lights | `:root[data-platform="macos"] .rail` | `padding-top: var(--mac-bar)`, `border-right: 0` |
+| macOS: the rail divider | `:root[data-platform="macos"] .rail::after` | `inset: var(--mac-bar) 0 0 auto`, `border-right: 1px solid var(--line)` |
 | macOS: the strip that drags | `:root[data-platform="macos"] .rail::before` | `inset: 0 -1px auto 0`, `height: var(--mac-bar)`, `background: var(--bg2)`, `-webkit-app-region: drag` |
 | macOS: the strip with no sidebar | `:root[data-platform="macos"] .shell:not(:has(.sidebar)) .rail::before` | `background: var(--bg)` |
 | macOS: the strip beside a folded sidebar | `:root[data-platform="macos"] .shell:has(.split > .edge[aria-valuenow="0"]) .rail::before` | `background: var(--bg)` |
