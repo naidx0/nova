@@ -1,7 +1,7 @@
 // The Worker's two pages, each self-contained (no script, font or image from elsewhere) and never cached, framed or
 // sniffed:
 //   GET /     the page a person lands on after Deploy to Cloudflare. One button hands this Worker's address to the app
-//             as sequence://connect/<host>, so nothing is copied or typed.
+//             as sequence://connect/<host>, so nothing is copied or typed; the same button joins each other computer.
 //   GET /add  where an Add a device link (https://<host>/add#<invite>) opens on the new computer. The invite rides in
 //             the fragment, which a browser never sends: only the page's own script reads it, and hands it to the app
 //             as sequence://connect/<host>#<invite>.
@@ -15,6 +15,7 @@ const STYLE = `<style>
   p { margin: 0 0 1.5rem; opacity: 0.7; overflow-wrap: anywhere; }
   .open { display: inline-block; padding: 0.625rem 1.25rem; border-radius: 0.5rem; text-decoration: none;
     font-weight: 600; background: CanvasText; color: Canvas; }
+  .note { margin: 1.5rem 0 0; font-size: 0.8125rem; }
   .copy { display: block; margin: 1.25rem auto 0; padding: 0; border: 0; background: none; color: inherit;
     font: inherit; font-size: 0.8125rem; opacity: 0.6; cursor: pointer; text-decoration: underline; }
   [hidden] { display: none; }
@@ -59,7 +60,8 @@ export function landing(url) {
     `  <h1>Your Nova Connect is ready</h1>
   <p id="host">${host}</p>
   <a class="open" href="sequence://connect/${host}">Open in Nova</a>
-  <button class="copy" type="button" id="copy">Copy address</button>`,
+  <button class="copy" type="button" id="copy">Copy address</button>
+  <p class="note">On your other computers, open this page and click Open in Nova there too.</p>`,
     `  document.getElementById("copy").onclick = async (e) => {
     try {
       await navigator.clipboard.writeText(location.origin);

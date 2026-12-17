@@ -369,7 +369,9 @@ test("with no server, Connect asks whether it is set up on another computer and 
   assert.match(html, /<p class="connectAsk">Already set up \w+ Connect on another computer\?<\/p>/);
   // The exact names the first computer shows, and the button there that copies the link.
   assert.match(html, /On that computer, open Settings \/ Computers &amp; Mesh, click Add a device, then Copy link\./);
-  assert.match(html, /<input[^>]*name="connect"[^>]*required=""/);
+  const field = html.match(/<input[^>]*>/)?.[0] ?? "";
+  assert.match(field, /name="connect"/);
+  assert.match(field, /required=""/);
   assert.match(html, /aria-label="Link from Add a device, or your \w+ Connect address"/);
   // Where the address comes from: its shape, that the subdomain is enough, and where Cloudflare shows it.
   assert.match(html, /<code>https:\/\/[a-z-]+\.&lt;your-subdomain&gt;\.workers\.dev<\/code>/);
