@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
+import { prerenderToNodeStream } from "react-dom/static";
 import { readFileSync } from "node:fs";
 
 // The pages import a stylesheet and logo files, which only the bundler reads:
@@ -655,19 +656,53 @@ test("Delete and Clear memory ask first, in a danger tone", () => {
   assert.match(topic, /What #launch is for/);
 });
 
-// Changed contract: the editor loads with the Routines area (the Station draws it lazily, so it is rendered on its own
-// here). It opens on a time of day, Monday to Friday at 09:00, and only looks until told it may make changes.
-test("Add a routine: who, what, and when with presets, Save over Cancel", async () => {
-  const { RoutineEditor } = await import("../src/routines");
-  const html = renderToStaticMarkup(
-    <RoutineEditor edit="Add routine" home={home as any} refresh={() => {}} form={() => {}} />,
+// Changed contract: the editor loads with the Routines area, so the Station draws it lazily and a prerender waits for it.
+// It opens on a time of day, Monday to Friday at 09:00, and only looks until told it may make changes.
+const ready = async (over: Record<string, unknown>) => {
+  const { prelude } = await prerenderToNodeStream(
+    <pages.Station home={home as any} providers={providers} selectSpace={() => {}} go={() => {}} rev={0} refresh={() => {}}
+      model="default" provider="claude" machines={[]} page="Pilots" edit="" form={() => {}} messagePilot={async () => {}}
+      open={() => {}} activity={{ status: [], usage: {}, outputs: {}, threads: [] }} {...over} />,
   );
-  assert.match(html, /New routine/);
+  let html = "";
+  for await (const chunk of prelude) html += chunk;
+  // A streamed render marks text boundaries and Suspense edges with comments a static render leaves out.
+  return html.replace(/<!--[^]*?-->/g, "");
+};
+
+test("Add a routine: who, what, and when with presets, Save over Cancel", async () => {
+  const html = await ready({ page: "Routines", edit: "Add routine" });
+  assert.match(html, /aria-label="New routine"/);
   for (const name of ["At a time", "Every few minutes", "On an event", "Mon", "Fri", "Only look", "Can make changes",
     "Run once when it wakes", "Skip it"])
     assert.match(html, new RegExp(">" + name + "<"));
   assert.match(html, /Every weekday at 09:00\./);
   assert.match(html, /class="dialogFoot"><button[^>]*>Cancel<\/button><button class="primary"[^>]*>Create routine</);
+});
+
+test("an interval routine offers the 15 min, Hourly and Every 4 hours presets", async () => {
+  const { RoutineEditor } = await import("../src/routines");
+  const scout = { ...home.pilots[0], routine: { enabled: true, prompt: "Check CI", every_minutes: 60 } };
+  const html = renderToStaticMarkup(
+    <RoutineEditor edit="Edit routine" home={{ ...home, pilots: [scout] } as any} pilot={scout as any} refresh={() => {}}
+      form={() => {}} />,
+  );
+  assert.match(html, /role="group" aria-label="Interval"/);
+  assert.match(html, /aria-pressed="false">15 min</);
+  assert.match(html, /aria-pressed="true">Hourly</);
+  assert.match(html, /aria-pressed="false">Every 4 hours</);
+  assert.match(html, /Every hour\./);
+  assert.match(html, /class="dialogFoot"><button[^>]*>Cancel<\/button><button class="primary"[^>]*>Save</);
+});
+
+test("a Pilot's page offers Add routine, or its routine with Edit and the switch", async () => {
+  const pilot = (over: object) => ready({ page: "Thread", compact: true, visible: true, pilot: { ...home.pilots[0], ...over } });
+  assert.match(await pilot({}), /<h3>Routines<\/h3><button type="button" class="pill">[^]*?Add routine<\/button>/);
+  const has = await pilot({ routine: { enabled: true, name: "Watch CI", prompt: "Check CI", every_minutes: 240 } });
+  assert.match(has, /<b>Watch CI<\/b>/);
+  assert.match(has, />Every 4 hours</);
+  assert.match(has, />Edit</);
+  assert.match(has, /role="switch"[^>]*aria-label="Scout routine" aria-checked="true"/);
 });
 
 const fleet = await import("../src/connect");
