@@ -556,7 +556,6 @@ pub(super) async fn pump_events_hiding_inner(
     taps: Option<Arc<Taps>>,
     resume: Option<ResumeContext>,
 ) -> Result<(), String> {
-    const TEXT_BATCH: usize = 32;
     let day = format!(
         "d{}",
         SystemTime::now()
@@ -571,14 +570,32 @@ pub(super) async fn pump_events_hiding_inner(
     let mut terminal_failed = false;
     // The viewer (the window) may go away mid-run; the run does not, so its events keep being stored (plan slice 2).
     let mut viewer = true;
-    let mut pending = None;
+    let mut held = Held::default();
+    // The held pieces stored as one row; the closure holds no `emit` (it lives across awaits, `emit` need not be Sync).
+    let keep = |held: &mut Held, agent: &str| {
+        store_held(
+            held,
+            run_id.as_deref(),
+            &store,
+            thread_id,
+            agent,
+            &day,
+            taps.as_deref(),
+        )
+    };
     loop {
-        let ev = match pending.take() {
-            Some(ev) => ev,
-            None => match rx.recv().await {
-                Some(ev) => ev,
-                None => break,
+        let next = match held.due {
+            Some(due) => match tokio::time::timeout_at(due, rx.recv()).await {
+                Ok(next) => next,
+                Err(_) => {
+                    keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
+                    continue;
+                }
             },
+            None => rx.recv().await,
+        };
+        let Some(ev) = next else {
+            break;
         };
         match &ev {
             AgentEvent::Done { .. } => finished = true,
@@ -591,110 +608,22 @@ pub(super) async fn pump_events_hiding_inner(
             AgentEvent::Exit { .. } => terminal_failed = true,
             _ => {}
         }
-        if matches!(&ev, AgentEvent::Text { .. }) {
-            let mut text_events = vec![ev];
-            while text_events.len() < TEXT_BATCH {
-                match rx.try_recv() {
-                    Ok(next) if matches!(&next, AgentEvent::Text { .. }) => text_events.push(next),
-                    Ok(next) => {
-                        pending = Some(next);
-                        break;
-                    }
-                    Err(_) => break,
-                }
+        // A piece of a reply is shown at once and stored with the pieces of its window.
+        if let AgentEvent::Text { delta } = &ev {
+            held.pieces.push(delta.clone());
+            held.bytes += delta.len();
+            let now = tokio::time::Instant::now();
+            let due = *held.due.get_or_insert(now + TEXT_WINDOW);
+            if viewer && !emit(ev) {
+                viewer = false;
             }
-            if text_events.len() > 1 {
-                let deltas: Vec<String> = text_events
-                    .iter()
-                    .filter_map(|ev| match ev {
-                        AgentEvent::Text { delta } => Some(delta.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                let watchers = taps.as_ref().map(|t| t.of(thread_id)).unwrap_or_default();
-                // The batch's uid is decided with its write, in the same lock, once.
-                let write = {
-                    let s = store.guard();
-                    match run_id.as_deref() {
-                        Some(run_id) => s
-                            .add_run_text_events_as(run_id, thread_id, &agent, &deltas)
-                            .map(|ids| ids.first().copied()),
-                        None => s
-                            .add_text_events_as(thread_id, &agent, &deltas)
-                            .map(|_| None),
-                    }
-                    .map(|first| {
-                        let t = taps.as_ref()?;
-                        t.stamp(&watchers, || match first {
-                            Some(row) => s.reply_uid_of(row).ok().flatten(),
-                            None => s.reply_uid(thread_id).ok().flatten(),
-                        })
-                    })
-                };
-                let uid = match write {
-                    Ok(uid) => uid,
-                    Err(err) => {
-                        let error = format!(
-                            "This run stopped because its output could not be saved: {err}"
-                        );
-                        let _ = emit(AgentEvent::Error {
-                            message: error.clone(),
-                        });
-                        let _ = emit(AgentEvent::Exit {
-                            code: Some(1),
-                            duration_ms: 0,
-                            stderr_tail: String::new(),
-                            termination: None,
-                        });
-                        return Err(error);
-                    }
-                };
-                for ev in text_events {
-                    let ev = sequence_core::proof::shared_step(ev);
-                    tap_out(&watchers, thread_id, &ev, uid.clone(), run_id.as_deref());
-                    if viewer && !emit(ev) {
-                        viewer = false;
-                    }
-                }
-                continue;
+            if held.bytes >= TEXT_HELD_MAX || now >= due {
+                keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
             }
-            let Some(ev) = text_events.pop() else {
-                continue;
-            };
-            process_live_event(
-                ev,
-                run_id.as_deref(),
-                class,
-                &store,
-                &usage,
-                thread_id,
-                &mut agent,
-                &mut account_id,
-                &account_of,
-                &day,
-                &mut session_id,
-                &mut model,
-                &hide,
-                taps.as_deref(),
-                &mut viewer,
-                &emit,
-            )
-            .map_err(|err| {
-                let error =
-                    format!("This run stopped because its output could not be saved: {err}");
-                let _ = emit(AgentEvent::Error {
-                    message: error.clone(),
-                });
-                let _ = emit(AgentEvent::Exit {
-                    code: Some(1),
-                    duration_ms: 0,
-                    stderr_tail: String::new(),
-                    termination: None,
-                });
-                error
-            })?;
             continue;
         }
+        // Any other event ends the window: the words before it are stored before it is.
+        keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
         process_live_event(
             ev,
             run_id.as_deref(),
@@ -713,20 +642,9 @@ pub(super) async fn pump_events_hiding_inner(
             &mut viewer,
             &emit,
         )
-        .map_err(|err| {
-            let error = format!("This run stopped because its output could not be saved: {err}");
-            let _ = emit(AgentEvent::Error {
-                message: error.clone(),
-            });
-            let _ = emit(AgentEvent::Exit {
-                code: Some(1),
-                duration_ms: 0,
-                stderr_tail: String::new(),
-                termination: None,
-            });
-            error
-        })?;
+        .map_err(|err| unsaved(&emit, err))?;
     }
+    keep(&mut held, &agent).map_err(|err| unsaved(&emit, err))?;
     if finished && successful_exit && !terminal_failed && !session_id.is_empty() {
         if let Some(identity) = resume.filter(|r| r.agent == agent && r.account_id == account_id) {
             let record = sequence_core::resume::Resumable {
@@ -753,6 +671,77 @@ pub(super) async fn pump_events_hiding_inner(
         }
     }
     Ok(())
+}
+
+/// How long the pieces of a streamed reply wait to be stored together. Each is shown as it arrives; stored one by one,
+/// each was a write of its own (a commit, a run log line, and at the reply's end a row its fold deletes), which a fast
+/// stream pays tens of times a second. A crash loses at most this much of a reply.
+const TEXT_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Held words this long are stored at once, however young their window.
+const TEXT_HELD_MAX: usize = 16 * 1024;
+
+/// The pieces of a reply shown but not stored yet, and when their window ends.
+#[derive(Default)]
+struct Held {
+    pieces: Vec<String>,
+    bytes: usize,
+    due: Option<tokio::time::Instant>,
+}
+
+/// Store the held pieces as one text row of the reply (a reader joins a reply's rows, and its end folds them into one)
+/// and hand each piece to the thread's watchers, stamped with the uid decided with that write.
+fn store_held(
+    held: &mut Held,
+    run_id: Option<&str>,
+    store: &Arc<Mutex<Store>>,
+    thread_id: i64,
+    agent: &str,
+    day: &str,
+    taps: Option<&Taps>,
+) -> Result<(), String> {
+    let pieces = std::mem::take(held).pieces;
+    if pieces.is_empty() {
+        return Ok(());
+    }
+    let joined = AgentEvent::Text {
+        delta: pieces.concat(),
+    };
+    let watchers = taps.map(|t| t.of(thread_id)).unwrap_or_default();
+    let uid = {
+        let s = store.guard();
+        let row = match run_id {
+            Some(run_id) => s.record_run_event_id(run_id, thread_id, agent, day, &joined),
+            None => s.record_event_id(thread_id, agent, day, &joined),
+        }
+        .map_err(|e| e.to_string())?;
+        taps.and_then(|t| t.stamp(&watchers, || stamp_of(&s, &joined, row)))
+    };
+    for delta in pieces {
+        tap_out(
+            &watchers,
+            thread_id,
+            &AgentEvent::Text { delta },
+            uid.clone(),
+            run_id,
+        );
+    }
+    Ok(())
+}
+
+/// A write the store refused ends the run: the page is told why, and that the run exited.
+fn unsaved(emit: &impl Fn(AgentEvent) -> bool, err: String) -> String {
+    let error = format!("This run stopped because its output could not be saved: {err}");
+    let _ = emit(AgentEvent::Error {
+        message: error.clone(),
+    });
+    let _ = emit(AgentEvent::Exit {
+        code: Some(1),
+        duration_ms: 0,
+        stderr_tail: String::new(),
+        termination: None,
+    });
+    error
 }
 
 #[allow(clippy::too_many_arguments)]
