@@ -5,7 +5,9 @@
 //   --pidfile F  start a grandchild that sleeps, and write "<own pid> <grandchild pid>" to F (the tree-kill check)
 //   --silent     never answer (the timeout check)
 //   --record F   append one JSON line per request to F: {"method", "tool", "arguments"} (what reached the server)
-// tools/call answers with its arguments and the value of FAKE_SECRET (the scrub check), as text.
+// tools/call answers with its arguments and the value of FAKE_SECRET (the scrub check), as text. Two tool names do more
+// (stdio): `caps` answers the capabilities the client's initialize declared, as JSON; `ask` first asks the client
+// (`elicitation/create`, one required text field "project") and answers "elicited <action> <content as JSON>".
 import { spawn } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -55,13 +57,30 @@ if (argv.includes("--http")) {
   }).listen(Number(opt("--port", "0")), "127.0.0.1", function () { process.stdout.write(`PORT ${this.address().port}\n`); });
 }
 
+let caps = {};
+const asking = new Map();
 createInterface({ input: process.stdin }).on("line", (line) => {
   if (silent || argv.includes("--http")) return;
   let m;
   try { m = JSON.parse(line); } catch { return; }
   if (m.id === undefined) return;
+  if (m.method === undefined && asking.has(m.id)) {
+    const call = asking.get(m.id);
+    asking.delete(m.id);
+    const text = `elicited ${m.result?.action ?? "error"} ${JSON.stringify(m.result?.content ?? null)}`;
+    send({ jsonrpc: "2.0", id: call, result: { content: [{ type: "text", text }] } });
+    return;
+  }
   note(m);
-  if (m.method === "initialize") {
+  if (m.method === "initialize") caps = m.params?.capabilities ?? {};
+  if (m.method === "tools/call" && m.params?.name === "caps") {
+    send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: JSON.stringify(caps) }] } });
+  } else if (m.method === "tools/call" && m.params?.name === "ask") {
+    const id = "elicit-" + m.id;
+    asking.set(id, m.id);
+    send({ jsonrpc: "2.0", id, method: "elicitation/create", params: { message: "Which project?",
+      requestedSchema: { type: "object", properties: { project: { type: "string", title: "Project" } }, required: ["project"] } } });
+  } else if (m.method === "initialize") {
     send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-mcp", version: "1" } } });
   } else if (m.method === "tools/list") {
     const start = Number(m.params?.cursor ?? "0");

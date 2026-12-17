@@ -1547,6 +1547,14 @@ test("an agent's questions pop up one at a time, each answer a flat tile, then g
   assert.match(rule(".approval.ask"), /\n\s*box-shadow: var\(--pop-shadow\);/, "it floats over the composer");
 });
 
+test("a form a server or agent asks for says who asks and what, above its fields", () => {
+  const fields = [{ id: "project", label: "Project", type: "text" }];
+  const asked = { item: { id: 4, thread_id: 7, label: "Tracker: Which project?", tool: "elicitation" }, vendor: true, fields };
+  assert.match(renderToStaticMarkup(<thread.Approval question={asked} refresh={none} />), /<b>Tracker: Which project\?<\/b>/);
+  const other = { ...asked, item: { ...asked.item, label: "AskUserQuestion", tool: "AskUserQuestion" } };
+  assert.match(renderToStaticMarkup(<thread.Approval question={other} refresh={none} />), /<b>Question<\/b>/);
+});
+
 test("side threads open from a button in the thread's header, never a strip laid over the messages", () => {
   const one = renderToStaticMarkup(<bench.SideThreads agents={[{ id: "7", title: "Fix the tests", model: "opus", running: true }]}
     pending={[]} open={none} />);

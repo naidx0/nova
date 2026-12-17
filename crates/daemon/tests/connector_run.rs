@@ -528,3 +528,173 @@ fn a_connectors_own_key_named_like_an_account_key_still_reaches_it() {
         Some(&Value::from("own-1221-key"))
     );
 }
+
+/// The app's side of one run for [`a_servers_question_goes_to_the_app_and_its_answer_back_to_the_server`]: the
+/// wrapper may start, every tool is granted and allowed, and the server's question is answered "Atlas".
+struct Answering(sequence_core::sync::Mutex<Vec<Value>>);
+
+#[async_trait::async_trait]
+impl seq_mcp::Harness for Answering {
+    async fn approve(&self, _: &seq_mcp::Caller, _: &str, _: &Value) -> seq_mcp::Decision {
+        seq_mcp::Decision::Allow
+    }
+    async fn delegate(
+        &self,
+        _: &seq_mcp::Caller,
+        _: &seq_mcp::DelegateArgs,
+    ) -> Result<String, seq_mcp::HarnessError> {
+        Err(seq_mcp::HarnessError::Failed("unused".into()))
+    }
+    async fn await_task(
+        &self,
+        _: &seq_mcp::Caller,
+        _: &str,
+        _: u64,
+    ) -> Result<seq_mcp::TaskResult, seq_mcp::HarnessError> {
+        Err(seq_mcp::HarnessError::Failed("unused".into()))
+    }
+    async fn memory_read(
+        &self,
+        _: &seq_mcp::Caller,
+        _: &str,
+        _: u32,
+    ) -> Result<Vec<seq_mcp::MemoryEntry>, seq_mcp::HarnessError> {
+        Ok(vec![])
+    }
+    async fn memory_write(
+        &self,
+        _: &seq_mcp::Caller,
+        _: seq_mcp::MemoryEntry,
+    ) -> Result<(), seq_mcp::HarnessError> {
+        Ok(())
+    }
+    async fn connector_run_authorize(
+        &self,
+        _: &seq_mcp::Caller,
+        _: &str,
+        _: &[String],
+    ) -> Result<bool, seq_mcp::HarnessError> {
+        Ok(true)
+    }
+    async fn connector_grant(
+        &self,
+        _: &seq_mcp::Caller,
+        _: &str,
+    ) -> Result<seq_mcp::ConnectorGrant, seq_mcp::HarnessError> {
+        use sequence_core::connectors::Scope;
+        Ok(seq_mcp::ConnectorGrant {
+            grants: Scope::ALL.into_iter().collect(),
+            read_hints: Default::default(),
+            tool_scopes: Default::default(),
+        })
+    }
+    async fn connector_approve(
+        &self,
+        _: &seq_mcp::Caller,
+        _: &str,
+        _: &Value,
+    ) -> (seq_mcp::Decision, Option<String>) {
+        (seq_mcp::Decision::Allow, None)
+    }
+    async fn connector_elicit(
+        &self,
+        _: &seq_mcp::Caller,
+        _: &str,
+        params: &Value,
+    ) -> Result<Value, seq_mcp::HarnessError> {
+        self.0.lock().unwrap().push(params.clone());
+        Ok(serde_json::json!({"action": "accept", "content": {"project": "Atlas"}}))
+    }
+}
+
+/// A stdio server's question in the middle of a tool call goes from seqd to the app (op `connector_elicit`), never to
+/// the agent, and the app's answer goes back to the server, whose tool then finishes. seqd tells the server it may ask.
+#[test]
+fn a_servers_question_goes_to_the_app_and_its_answer_back_to_the_server() {
+    let dir = TestDir::new("seq-connector-elicit");
+    let socket = dir.0.join("harness.sock");
+    let app = Arc::new(Answering(Default::default()));
+    let h: Arc<dyn seq_mcp::Harness> = app.clone();
+    let s = socket.clone();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let _ = seq_mcp::serve_socket(&s, h).await;
+        });
+    });
+    for _ in 0..6000 {
+        if socket.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let args: Vec<String> = [
+        "connector-run",
+        "--id",
+        "c-track",
+        "--name",
+        "Tracker",
+        "--run",
+        "r-1",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain(["--socket".into(), socket.to_string_lossy().into_owned()])
+    .chain(["--".into(), "node".into(), fixture()])
+    .collect();
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"caps","arguments":{}}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask","arguments":{}}}"#,
+        "\n",
+    );
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
+    sequence_core::process::hide_console(&mut cmd);
+    let mut c = cmd
+        .args(&args)
+        .env("SEQ_RUN_TOKEN", "t")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    c.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let mut out = BufReader::new(c.stdout.take().unwrap());
+    let mut got: Vec<Value> = vec![];
+    while got.len() < 3 {
+        let mut l = String::new();
+        if out.read_line(&mut l).unwrap() == 0 {
+            break;
+        }
+        got.push(serde_json::from_str(&l).unwrap());
+    }
+    drop(c.stdin.take());
+    assert!(c.wait().unwrap().success());
+    let text = |id: u64| {
+        got.iter()
+            .find(|v| v["id"] == id)
+            .and_then(|v| v["result"]["content"][0]["text"].as_str())
+            .unwrap_or_else(|| panic!("no answer for {id}: {got:?}"))
+            .to_string()
+    };
+    assert!(got.iter().all(|v| v.get("method").is_none()), "{got:?}");
+    assert!(text(2).contains(r#""elicitation":{"form":{}}"#), "{got:?}");
+    assert!(
+        text(3).contains(r#"elicited accept {"project":"Atlas"}"#),
+        "{got:?}"
+    );
+    let asked = app.0.lock().unwrap();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["message"], "Which project?");
+}
