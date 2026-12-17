@@ -715,7 +715,8 @@ export function Traces({ rows }: { rows: Data[] }) {
     </div>
   );
 }
-const Console = lazy(() => import("./terminal"));
+// The shell, with a tab for each project action's latest run beside it.
+const TerminalTool = lazy(() => import("./action_runs").then((m) => ({ default: m.TerminalTool })));
 export function Offline({ error }: { error: string }) {
   const gone = offline(error);
   if (!gone) return <p>{error}</p>;
@@ -871,7 +872,7 @@ export function Workbench({
       case "Terminal":
         return (
           <Suspense fallback={<small>Opening terminal...</small>}>
-            <Console scope={scope} theme={prefs.theme} />
+            <TerminalTool scope={scope} theme={prefs.theme} run={p.run} open={open} />
           </Suspense>
         );
       case "Browser":

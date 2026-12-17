@@ -1,0 +1,16 @@
+{
+  "actions": [
+    {
+      "name": "Seed sample data",
+      "command": "node tasks.js seed",
+      "kind": "other",
+      "icon": "code"
+    },
+    {
+      "name": "Prepare",
+      "command": "node tasks.js prepare",
+      "kind": "setup",
+      "runOnWorktreeCreate": true
+    }
+  ]
+}
