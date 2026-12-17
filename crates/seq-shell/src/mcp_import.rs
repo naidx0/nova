@@ -594,9 +594,10 @@ mod tests {
                 ][..]
             )
         );
+        // The file holds the token itself: it is never copied, the person enters it (AGENTS.md rule 6).
         assert_eq!(
             plan(&s, "github"),
-            [("GITHUB_PERSONAL_ACCESS_TOKEN", "store", None)]
+            [("GITHUB_PERSONAL_ACCESS_TOKEN", "enter", None)]
         );
         // A header that names a set variable is kept with its value; the project's server says where it came from.
         assert_eq!(s.servers[1].kind, Kind::Http);
@@ -626,19 +627,21 @@ mod tests {
         );
         assert_eq!(s.servers[0].url, "https://mcp.figma.com/mcp");
         assert_eq!(plan(&s, "files"), []);
+        // A connection string with a password in it is a secret too.
         assert_eq!(
             plan(&s, "postgres"),
             [
-                ("DATABASE_URI", "store", None),
+                ("DATABASE_URI", "enter", None),
                 ("PGPASSFILE", "env", Some("PGPASSFILE"))
             ]
         );
         let c = scan(Source::Cursor, &fixture("cursor-mcp.json"), &env, &[]);
         assert_eq!(names(&c), [("slack", None), ("web", Some("The URL must start with https:// (or http://localhost for a server on this machine)."))]);
+        // The bot token is not copied; the team id is no secret and is kept.
         assert_eq!(
             plan(&c, "slack"),
             [
-                ("SLACK_BOT_TOKEN", "store", None),
+                ("SLACK_BOT_TOKEN", "enter", None),
                 ("SLACK_TEAM_ID", "store", None)
             ]
         );
@@ -665,6 +668,7 @@ mod tests {
             &path,
             &env,
             &["evil".into()],
+            &Typed::new(),
             &[],
         );
         let got = got.unwrap();
@@ -723,6 +727,32 @@ mod tests {
         assert!(!format!("{s:?}").contains(TOKEN));
         let store = Store::memory_db().unwrap();
         let vault = cx::MemSecrets::default();
+        // The token in the file is never copied (AGENTS.md rule 6): without the value the person types, the server
+        // is left out, and nothing reaches the credential store.
+        let untyped = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &fixture("claude.json"),
+            &env,
+            &["github".into()],
+            &Typed::new(),
+            &[],
+        )
+        .unwrap();
+        assert!(untyped.added.is_empty());
+        assert_eq!(
+            untyped.skipped[0].reason,
+            "Enter GITHUB_PERSONAL_ACCESS_TOKEN to import it."
+        );
+        assert!(vault.0.lock().unwrap().is_empty());
+        let typed = Typed::from([(
+            "github".to_string(),
+            BTreeMap::from([(
+                "GITHUB_PERSONAL_ACCESS_TOKEN".to_string(),
+                "typed-by-person".to_string(),
+            )]),
+        )]);
         let got = import(
             &store,
             &vault,
@@ -730,18 +760,20 @@ mod tests {
             &fixture("claude.json"),
             &env,
             &["github".into()],
+            &typed,
             &[],
         )
         .unwrap();
         assert!(!crate::json_to_string(&got).unwrap().contains(TOKEN));
         assert!(!format!("{got:?}").contains(TOKEN));
-        // The value went to the credential store, under the new connector's id.
+        // What the person typed went to the credential store, under the new connector's id; the file's token nowhere.
         assert_eq!(
             cx::Secrets::get(&vault, &got.added[0].id, "GITHUB_PERSONAL_ACCESS_TOKEN")
                 .unwrap()
                 .as_deref(),
-            Some(TOKEN)
+            Some("typed-by-person")
         );
+        assert!(!vault.0.lock().unwrap().values().any(|v| v.contains(TOKEN)));
     }
 
     #[test]
@@ -753,6 +785,10 @@ mod tests {
         let names: Vec<String> = ["github", "linear", "old-sse", "gone"]
             .map(String::from)
             .to_vec();
+        let typed = Typed::from([(
+            "github".to_string(),
+            BTreeMap::from([("GITHUB_PERSONAL_ACCESS_TOKEN".to_string(), "t".to_string())]),
+        )]);
         let got = import(
             &store,
             &vault,
@@ -760,6 +796,7 @@ mod tests {
             &path,
             &env,
             &names,
+            &typed,
             &["claude".into(), "codex".into()],
         )
         .unwrap();
@@ -806,6 +843,7 @@ mod tests {
             &path,
             &env,
             &["github".into()],
+            &typed,
             &[],
         )
         .unwrap();
@@ -825,24 +863,180 @@ mod tests {
     }
 
     #[test]
-    fn each_cli_keeps_its_file_where_the_cli_does() {
-        let home = Path::new("/h");
+    fn claude_desktop_and_vs_code_servers_are_read() {
+        let env = env_of(&[("GH_TOKEN", "gh_from_env")]);
+        let d = scan(
+            Source::ClaudeDesktop,
+            &fixture("claude-desktop.json"),
+            &env,
+            &[],
+        );
+        assert!(d.found && d.error.is_none(), "{d:?}");
+        assert_eq!(d.label, "Claude Desktop");
         assert_eq!(
-            Source::Claude.path(home, None),
-            Path::new("/h/.claude.json")
+            names(&d),
+            [
+                ("filesystem", None),
+                ("brave-search", None),
+                ("linear", None)
+            ]
+        );
+        assert_eq!(plan(&d, "brave-search"), [("BRAVE_API_KEY", "enter", None)]);
+        let v = scan(Source::VsCode, &fixture("vscode-mcp.json"), &env, &[]);
+        assert!(v.found && v.error.is_none(), "{v:?}");
+        assert_eq!(
+            names(&v),
+            [
+                ("perplexity", None),
+                ("github", None),
+                ("fetch", None),
+                (
+                    "events",
+                    Some("An SSE server: Nova runs commands and HTTP servers.")
+                ),
+            ]
+        );
+        // VS Code asks for an input when it starts the server: here the person enters it.
+        assert_eq!(
+            plan(&v, "perplexity"),
+            [("PERPLEXITY_API_KEY", "enter", None)]
+        );
+        let gh = v.servers.iter().find(|f| f.name == "github").unwrap();
+        assert_eq!(
+            (gh.kind, gh.url.as_str()),
+            (Kind::Http, "https://api.githubcopilot.com/mcp/")
         );
         assert_eq!(
-            Source::Codex.path(home, None),
-            Path::new("/h/.codex/config.toml")
+            plan(&v, "github"),
+            [("Authorization", "store", Some("GH_TOKEN"))]
+        );
+    }
+
+    /// What looks like a secret is never copied out of another app's file: by its name, or by its value's shape.
+    #[test]
+    fn a_secret_is_told_by_its_name_or_its_shape() {
+        for (key, value) in [
+            ("GITHUB_PERSONAL_ACCESS_TOKEN", "x"),
+            ("apiKey", "short"),
+            ("X-API-Key", "k"),
+            ("Authorization", "Bearer abc"),
+            ("DB_PASSWORD", "p"),
+            ("CLIENT_SECRET", "s"),
+            ("SESSION_COOKIE", "c"),
+            ("ANY", "ghp_0123456789abcdef"),
+            ("ANY", "sk-proj-abc"),
+            ("ANY", "xoxb-1-2"),
+            ("ANY", "postgresql://u:p@host/db"),
+            ("ANY", "eyJhbGciOiJIUzI1NiJ9.e30.x"),
+            ("ANY", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4"),
+        ] {
+            assert!(looks_secret(key, value), "{key}={value} is a secret");
+        }
+        for (key, value) in [
+            ("SLACK_TEAM_ID", "T0000FAKE"),
+            ("LOG_LEVEL", "debug"),
+            ("PATH_PREFIX", "/srv/data"),
+            ("ROOT", "C:/Users/dev/Documents/project2024files"),
+            ("BASE_URL", "https://example.com/api"),
+            ("KEYBOARD_LAYOUT", "us"),
+        ] {
+            assert!(!looks_secret(key, value), "{key}={value} is no secret");
+        }
+    }
+
+    /// The same server under another name, or in two apps' files, is found before anything is added.
+    #[test]
+    fn a_server_already_added_or_listed_by_another_app_is_marked() {
+        let env = env_of(&[]);
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let fetch = Draft {
+            name: "Web fetch".into(),
+            kind: Kind::Stdio,
+            command: "uvx".into(),
+            args: vec!["mcp-server-fetch".into()],
+            url: String::new(),
+        };
+        cx::add(&store, &vault, &fetch, &[]).unwrap();
+        let v = scan(
+            Source::VsCode,
+            &fixture("vscode-mcp.json"),
+            &env,
+            &store.connectors().unwrap(),
         );
         assert_eq!(
-            Source::Codex.path(home, Some(Path::new("/c"))),
+            v.servers
+                .iter()
+                .find(|f| f.name == "fetch")
+                .unwrap()
+                .skip
+                .as_deref(),
+            Some("Already in your connectors as Web fetch.")
+        );
+        // Across files: the later file's copy of a server is marked, the first one stays importable.
+        let dir = tempfile::tempdir().unwrap();
+        let cursor = dir.path().join("mcp.json");
+        std::fs::write(
+            &cursor,
+            r#"{"mcpServers": {"fs": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/dev/Documents"]}}}"#,
+        )
+        .unwrap();
+        let mut scans = vec![
+            scan(
+                Source::ClaudeDesktop,
+                &fixture("claude-desktop.json"),
+                &env,
+                &[],
+            ),
+            scan(Source::Cursor, &cursor, &env, &[]),
+        ];
+        mark_across(&mut scans);
+        assert_eq!(scans[0].servers[0].skip, None);
+        assert_eq!(
+            scans[1].servers[0].skip.as_deref(),
+            Some("Same server as filesystem in Claude Desktop.")
+        );
+    }
+
+    #[test]
+    fn each_app_keeps_its_file_where_the_app_does() {
+        let at = |codex: Option<&str>| Homes {
+            home: "/h".into(),
+            codex: codex.map(PathBuf::from),
+            config: "/cfg".into(),
+        };
+        let h = at(None);
+        assert_eq!(Source::Claude.path(&h), Path::new("/h/.claude.json"));
+        assert_eq!(
+            Source::ClaudeDesktop.path(&h),
+            Path::new("/cfg/Claude/claude_desktop_config.json")
+        );
+        assert_eq!(Source::Codex.path(&h), Path::new("/h/.codex/config.toml"));
+        assert_eq!(
+            Source::Codex.path(&at(Some("/c"))),
             Path::new("/c/config.toml")
         );
+        assert_eq!(Source::Cursor.path(&h), Path::new("/h/.cursor/mcp.json"));
         assert_eq!(
-            Source::Cursor.path(home, None),
-            Path::new("/h/.cursor/mcp.json")
+            Source::VsCode.path(&h),
+            Path::new("/cfg/Code/User/mcp.json")
         );
         assert_eq!(SOURCES.map(|s| Source::from_id(s.id())), SOURCES.map(Some));
+        // The app config folder is the one each system keeps it in.
+        let cfg = |os: &str, appdata: Option<&str>, xdg: Option<&str>| {
+            config_dir(
+                os,
+                Path::new("/h"),
+                appdata.map(PathBuf::from),
+                xdg.map(PathBuf::from),
+            )
+        };
+        assert_eq!(cfg("windows", Some("/r"), None), Path::new("/r"));
+        assert_eq!(
+            cfg("macos", None, None),
+            Path::new("/h/Library/Application Support")
+        );
+        assert_eq!(cfg("linux", None, Some("/x")), Path::new("/x"));
+        assert_eq!(cfg("linux", None, None), Path::new("/h/.config"));
     }
 }
