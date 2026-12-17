@@ -312,6 +312,9 @@ export function RoutineItem({
   const state = stateOf(row);
   const running = row.runs.find((x) => x.status !== "skipped")?.status === "running";
   const next = r.enabled ? nextWords(row.next_at, now, row.tz) : "";
+  const ask = row.needs_you;
+  // A question that asks for a choice is answered in its thread: Allow would send it an empty answer.
+  const answer = ask?.live && !ask.can_allow && !!ask.thread_id;
   return (
     <div className="routineItem" data-off={!r.enabled || undefined}>
       <div className="routineRow">
@@ -368,16 +371,25 @@ export function RoutineItem({
           />
         </span>
       </div>
-      {row.needs_you && (
+      {ask && (
         <div className="routineAsk" role="group" aria-label="Waits for you">
           <span>
-            <b>Waits for you:</b> {row.needs_you.label}
+            <b>Waits for you:</b> {ask.label}
           </span>
-          {row.needs_you.can_allow && (
+          {answer ? (
+            <button
+              type="button"
+              className="sq row solid"
+              title={ask.allow_unavailable_reason || undefined}
+              onClick={() => go("Thread", String(ask.thread_id))}
+            >
+              Answer
+            </button>
+          ) : ask.can_allow && (
             <button
               type="button"
               className="sq row"
-              onClick={() => act(rpc("routine_approval_answer", { id: row.needs_you!.id, allow: true }))}
+              onClick={() => act(rpc("routine_approval_answer", { id: ask.id, allow: true }))}
             >
               Allow
             </button>
@@ -385,12 +397,12 @@ export function RoutineItem({
           <button
             type="button"
             className="sq row"
-            onClick={() => act(rpc("routine_approval_answer", { id: row.needs_you!.id, allow: false }))}
+            onClick={() => act(rpc("routine_approval_answer", { id: ask.id, allow: false }))}
           >
             Decline
           </button>
-          {row.needs_you.thread_id && (
-            <button type="button" className="sq row" onClick={() => go("Thread", String(row.needs_you!.thread_id))}>
+          {ask.thread_id && !answer && (
+            <button type="button" className="sq row" onClick={() => go("Thread", String(ask.thread_id))}>
               Open
             </button>
           )}
