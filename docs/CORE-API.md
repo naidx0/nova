@@ -1691,8 +1691,9 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   failed), `waiting` (a check is pending or GitHub has not worked out whether it can merge), `blocked` (a review is
   required or asked for changes, or `merge_state` is BLOCKED or BEHIND), else `ready`. `{state:"none"}` when the
   session has no repo or gh reports no request, `{state:"unknown", why}` when gh cannot answer (not installed, signed
-  out, GitHub unreachable). A good read lands in `threads.pr_state` (and back-fills `pr`), emitting `action:"ship"` with
-  `pr_state` only when the state changed; a read of `merged` or `closed` settles the thread (`status: "done"`,
+  out, GitHub unreachable). A good read lands in `threads.pr_state` (and back-fills `pr`); only when the state changed it emits
+  `thread://pr {thread_id, pr_state, pr}` (every thread's row draws the number) and, for a thread with a worktree,
+  `thread://worktree` `action:"ship"` with `pr_state`; a read of `merged` or `closed` settles the thread (`status: "done"`,
   `thread://done` `{thread_id, pr_state}`) once and never while a run on it still works. `work_on_pr {thread_id}` ->
   `{thread_id, title, pr}` seeds a chat on the request: a new listed thread in the PR's worktree folder or its project,
   on the source thread's agent, carrying the URL and last read state (`threads.pr`, `pr_state`), its first message

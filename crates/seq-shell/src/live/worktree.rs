@@ -417,6 +417,11 @@ impl Live {
                     self.pr_wake.notify_one();
                 }
                 if changed {
+                    // Every thread's row draws its request's number, a thread with no worktree too.
+                    let _ = self.events.send(
+                        "thread://pr",
+                        json!({ "thread_id": tid, "pr_state": st.state, "pr": st.url }),
+                    );
                     if let Some(view) = self.worktree_view(tid) {
                         self.emit_worktree(tid, "ship", &view, json!({ "pr_state": st.state }));
                     }

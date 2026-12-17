@@ -408,6 +408,10 @@ async fn a_request_the_agent_opened_lands_on_its_thread() {
         s.create_thread_as("Found", "codex", None, "chat", Some(&folder))
             .unwrap()
     };
+    let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let h = heard.clone();
+    app.heard
+        .listen_any("thread://pr", move |v| h.lock().unwrap().push(v));
     gh.set(world(
         view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
         graphql(&[]),
@@ -434,6 +438,11 @@ async fn a_request_the_agent_opened_lands_on_its_thread() {
         gh.calls().iter().any(|c| c.starts_with("pr view --json")),
         "{:?}",
         gh.calls()
+    );
+    // Its row is told, though the thread has no worktree.
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [json!({ "thread_id": bare, "pr_state": "open", "pr": URL })]
     );
     let _ = tid;
     let _ = std::fs::remove_dir_all(&dir);
