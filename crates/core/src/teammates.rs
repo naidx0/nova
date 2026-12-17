@@ -3938,4 +3938,30 @@ mod tests {
         assert_eq!(next_run(&r, Some(0), now, &utc), Some(130 * 60_000));
         assert!(due(&r, Some(0), 130 * 60_000));
     }
+
+    #[test]
+    fn history_stays_within_its_limit_when_two_open_runs_end() {
+        let s = Store::memory_db().unwrap();
+        for _ in 0..ROUTINE_RUNS_KEPT {
+            let id = s
+                .begin_routine_run("juniper", "every", "running", "")
+                .unwrap();
+            s.end_routine_run(id, "done", "").unwrap();
+        }
+        let a = s
+            .begin_routine_run("juniper", "every", "running", "")
+            .unwrap();
+        let b = s
+            .begin_routine_run("juniper", "manual", "running", "")
+            .unwrap();
+        s.end_routine_run(a, "done", "").unwrap();
+        s.end_routine_run(b, "failed", "").unwrap();
+        let ended = s
+            .routine_runs(Some("juniper"), 500)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.ended_at.is_some())
+            .count();
+        assert_eq!(ended, ROUTINE_RUNS_KEPT);
+    }
 }
