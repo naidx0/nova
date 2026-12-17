@@ -69,6 +69,11 @@ const INTERPOSE: &str = "__DATA,__interpose";
 /// rule 1 for its one call only, and only while it calls the tool by absolute path and reads no environment.
 const RELEASE_KEY: &[&str] = &["scripts/release-key.mjs", "scripts/release-key.test.mjs"];
 const RELEASE_KEY_CALL: &str = "add-generic-password";
+/// The maintainer's reader of Nova's release key on Windows (docs/SIGNING.md), run by hand through scripts/release.mjs,
+/// never by the app or a debug-profile run. It is exempt from rule 1 for its one read only (a write or a delete there is
+/// still a hit), and only while release.mjs runs it with Windows PowerShell by absolute path.
+const RELEASE_CRED: &str = "scripts/release-cred.ps1";
+const RELEASE_CRED_CALL: &str = "CredReadW";
 const VAULT_MANIFEST: &str = "crates/seq-vault/Cargo.toml";
 const SCAN: &[&str] = &[
     "crates",
@@ -221,6 +226,7 @@ fn os_api_violations(rel: &str, text: &str) -> Vec<&'static str> {
         .into_iter()
         .map(|(a, _)| a)
         .filter(|a| !(RELEASE_KEY.contains(&rel) && *a == RELEASE_KEY_CALL))
+        .filter(|a| !(rel == RELEASE_CRED && *a == RELEASE_CRED_CALL))
         .collect()
 }
 
@@ -380,6 +386,36 @@ fn the_release_key_script_is_exempt_for_its_one_call_only() {
     assert_eq!(
         os_api_violations(RELEASE_KEY[0], "run(\"delete-generic-password\")"),
         ["delete-generic-password"]
+    );
+}
+
+#[test]
+fn the_release_credential_reader_is_exempt_for_its_one_read_only() {
+    let release =
+        std::fs::read_to_string(root().join("scripts/release.mjs")).expect("the release script");
+    assert!(
+        release.contains("\"WindowsPowerShell\", \"v1.0\", \"powershell.exe\"")
+            && release.contains("\"release-cred.ps1\""),
+        "scripts/release.mjs: does not run {RELEASE_CRED} with Windows PowerShell by absolute path, so no exemption"
+    );
+    let reader =
+        std::fs::read_to_string(root().join(RELEASE_CRED)).expect("the release key reader");
+    assert!(
+        reader.contains(RELEASE_CRED_CALL),
+        "{RELEASE_CRED} no longer reads with {RELEASE_CRED_CALL}: drop the exemption"
+    );
+    let read = "[DllImport(\"advapi32.dll\", EntryPoint = \"CredReadW\")]";
+    assert_eq!(
+        os_api_violations("scripts/other.ps1", read),
+        [RELEASE_CRED_CALL]
+    );
+    assert!(os_api_violations(RELEASE_CRED, read).is_empty());
+    assert_eq!(
+        os_api_violations(
+            RELEASE_CRED,
+            "[DllImport(\"advapi32.dll\", EntryPoint = \"CredWriteW\")]"
+        ),
+        ["CredWriteW"]
     );
 }
 

@@ -52,6 +52,44 @@ app it just built would not verify that signature. A release is always tagged `v
 numbers without a leading zero (release.mjs refuses any other): a later `FIRST_SIGNED` makes history only of a tag of that
 form.
 
+## Signing on Windows
+
+On a Windows PC, `scripts/release.mjs` reads the same key from Windows Credential Manager: the generic credential
+`nova-release-key` (user `nova`), whose password is the seed's 64 hex characters. `scripts/release-cred.ps1` reads it
+with `CredReadW` and hands it to release.mjs on a pipe, never as a file, an argument or a line on the terminal. Nothing
+in CI holds it.
+
+Store it once, at the PC itself:
+
+1. On the Mac, show the seed (macOS asks whether `security` may use the item):
+   `security find-generic-password -s nova-release-key -a nova -w`
+2. On the PC, in PowerShell, run `cmdkey /generic:nova-release-key /user:nova /pass` with no value after `/pass`. It
+   asks for the password: type the 64 characters, then Enter. `/pass:<seed>` would put the seed in the shell's
+   history and the process list. Do not move the seed through a file, a message or a synced clipboard.
+3. Clear the Mac's terminal and close its window.
+4. Check that the PC holds it without showing it: `cmdkey /list:nova-release-key` names `nova-release-key`, type
+   Generic, user `nova`.
+
+A wrong character is caught before anything is signed: release.mjs refuses a password that is not 64 hex characters,
+and a key that is not in `RELEASE_KEYS`. For a rotation, store the new key's seed the same way as
+`nova-release-key-2`, then sign with `--item nova-release-key-2`.
+
+Then, at the PC's own desktop and in PowerShell:
+
+```
+node scripts/release.mjs <version> --mac-dir <dir> --win-dir <dir>
+```
+
+`--mac-dir` names a folder holding `Nova-aarch64-apple-darwin.zip` (and any other Mac archives), and `--win-dir` one
+holding `Nova-x86_64-pc-windows-msvc.zip`. Take them from the Mac's `dist-release/` or from a `release.yml` run.
+release.mjs refuses to run on Windows without `--mac-dir`, because only a Mac builds those archives. It writes
+`dist-release/` as on the Mac, with `SHA256SUMS` and each `.sha256` written as `<sha256>  <name>` lines with LF line
+endings, the same bytes as on the Mac. It then signs, and prints the publish command for PowerShell: the draft is made
+public (`if ($LASTEXITCODE -eq 0)`) only when every file is up.
+
+A session over ssh signed in with a key has no credential store. There, release.mjs refuses with error 1312: run it
+at the computer itself.
+
 ## Rotation, loss and leaks
 
 A build trusts the keys in `RELEASE_KEYS` and treats a failing release tagged before `FIRST_SIGNED` as history: those

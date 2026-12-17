@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// One command to make a Nova release on the Mac, ready for naidx0/nova:
+// One command to make a Nova release on the Mac, or on a Windows PC with the archives handed in, ready for naidx0/nova:
 //
 //   node scripts/release.mjs 0.2.0
 //
@@ -8,8 +8,9 @@
 //    commit (sent as a git bundle of only what the PC lacks; nothing is pushed or fetched), and copies Nova-x86_64-pc-windows-msvc.zip back;
 // 3. writes nova.json (what the app's updater reads), a .sha256 for each archive, SHA256SUMS, the installers
 //    (install.sh, install.ps1, install-node.sh) and notes.md (docs/release-notes/v<version>.md) into dist-release/;
-// 4. prints the version and each sha256, signs nova.json with the release key in the login keychain (nova.json.sig,
-//    docs/SIGNING.md) and refuses to go on when the app it built would refuse that signature;
+// 4. prints the version and each sha256, signs nova.json with the release key in the login keychain, on Windows in
+//    Windows Credential Manager (nova.json.sig, docs/SIGNING.md), and refuses to go on when the app it built would refuse
+//    that signature;
 // 5. prints the commands that would publish it: a draft with every file, then made public. The draft is what keeps a
 //    publish cut short from installs: gh uploads several files at once, so no upload order can.
 //
@@ -19,12 +20,14 @@
 // tagged so (docs/SIGNING.md). Flags:
 //   --repo <owner/r>   default naidx0/nova
 //   --mac-dir <dir>    take Nova-aarch64-apple-darwin.zip (and the other Mac archives) from there instead of building
+//                      (on Windows always: only a Mac builds them)
 //   --win-dir <dir>    take Nova-x86_64-pc-windows-msvc.zip from there instead of building it on the PC
 //   --no-windows       a Mac-only release
 //   --base-url <url>   where the archives will be served (default https://github.com/<repo>/releases/download/<tag>);
 //                      a test's file:// folder
 //   --out <dir>        default dist-release/
-//   --item <name>      the keychain item holding the release key (default nova-release-key; docs/SIGNING.md, rotation)
+//   --item <name>      the keychain item, on Windows the generic credential, holding the release key (default
+//                      nova-release-key; docs/SIGNING.md, rotation)
 // NOVA_WIN_HOST (default pcuser@192.0.2.10) and NOVA_WIN_DIR (default C:/dev/wt-up) name the PC and its worktree.
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
@@ -110,6 +113,41 @@ export function keychainSeed(tool = KEYCHAIN, service = ITEM.service) {
   return Buffer.from(hex, "hex");
 }
 
+/** Windows PowerShell, by absolute path: a `powershell` earlier on PATH is never run. */
+const POWERSHELL = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+/** What reads the release key on Windows: one generic credential's secret, in hex, from Windows Credential Manager. */
+export const CREDMAN = path.join(ROOT, "scripts", "release-cred.ps1");
+/** Windows' errors for no such credential, and for a sign-in with no credential store (ssh with a key). */
+const [NOT_FOUND, NO_LOGON_SESSION] = [1168, 1312];
+
+/** The release key's seed from the generic credential `target` in Windows Credential Manager; `script` reads it
+ * (release-cred.ps1, or a test's stand-in). The secret comes back on a pipe only: never a file or an argument. */
+export function credentialSeed(script = CREDMAN, target = ITEM.service) {
+  const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Target", target];
+  return seedFromCredential(spawnSync(POWERSHELL, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }), target);
+}
+
+/** The seed in what release-cred.ps1 printed: the credential's bytes in hex, holding the seed's 64 hex characters in
+ * UTF-16, as Windows keeps a typed password (or UTF-8). No message carries the secret. */
+export function seedFromCredential(r, target) {
+  const store = "Windows Credential Manager";
+  if (r.error) throw new Error(`could not run Windows PowerShell to read ${target} (${r.error.code ?? r.error.message})`);
+  if (r.status === NOT_FOUND) throw new Error(`no release key in ${store} (${target}): store it once first (docs/SIGNING.md, Signing on Windows)`);
+  if (r.status === NO_LOGON_SESSION) {
+    throw new Error(`could not read ${target} from ${store}: this sign-in has no credential store (error 1312, a session over ssh with a key); run it at the computer itself`);
+  }
+  if (r.status !== 0) throw new Error(`could not read ${target} from ${store} (exit ${r.status ?? r.signal})`);
+  const out = r.stdout ?? "";
+  const blob = Buffer.from(/^(?:[0-9a-fA-F]{2})*$/.test(out) ? out : "", "hex");
+  const hex = blob.toString(blob.includes(0) ? "utf16le" : "utf8").trim();
+  blob.fill(0);
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error(`${target} in ${store} is not a release key: store its seed, 64 hex characters (docs/SIGNING.md, Signing on Windows)`);
+  return Buffer.from(hex, "hex");
+}
+
+/** Where this computer keeps the release key, and how its seed is read. */
+const STORE = process.platform === "win32" ? { name: "Windows Credential Manager", seed: credentialSeed } : { name: "your keychain", seed: keychainSeed };
+
 /** The files a release uploads, in a stable order, nova.json last. That helps only an upload one file at a time; gh
  * sends several at once, so the draft (ghCommand) is what keeps a publish cut short from installs. */
 export function uploads(out) {
@@ -118,14 +156,17 @@ export function uploads(out) {
   return readdirSync(out).filter(keep).sort((a, b) => last(a) - last(b) || (a < b ? -1 : 1)).map((n) => path.join(out, n));
 }
 
-/** The commands that would publish it: a draft (which installs never read) until every file is up, then public. */
-export function ghCommand({ repo, tag, version, out }) {
-  const q = (s) => (/^[\w./@:+=-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+/** The commands that would publish it: a draft (which installs never read) until every file is up, then public. Written
+ * for this computer's shell: a POSIX shell, or on Windows PowerShell, whose 5.1 has no `&&`. */
+export function ghCommand({ repo, tag, version, out, platform = process.platform }) {
+  const ps = platform === "win32";
+  const q = (s) => (/^[\w./@:+=-]+$/.test(s) ? s : ps ? `'${s.replace(/'/g, "''")}'` : `'${s.replace(/'/g, "'\\''")}'`);
   const real = (p) => { try { return realpathSync(p); } catch { return p; } };
-  const rel = (p) => path.relative(real(process.cwd()), real(p)) || p;
+  const rel = (p) => (path.relative(real(process.cwd()), real(p)) || p).split(path.sep).join("/");
   const files = uploads(out).map((f) => q(rel(f)));
-  const create = ["gh release create", q(tag), "--repo", q(repo), "--title", q(`Nova ${version}`), "--notes-file", q(rel(path.join(out, "notes.md"))), "--draft", ...files];
-  return [...create, "&& gh release edit", q(tag), "--repo", q(repo), "--draft=false --latest"].join(" ");
+  const create = ["gh release create", q(tag), "--repo", q(repo), "--title", q(`Nova ${version}`), "--notes-file", q(rel(path.join(out, "notes.md"))), "--draft", ...files].join(" ");
+  const edit = ["gh release edit", q(tag), "--repo", q(repo), "--draft=false --latest"].join(" ");
+  return ps ? `${create}; if ($LASTEXITCODE -eq 0) { ${edit} }` : `${create} && ${edit}`;
 }
 
 function parse(argv) {
@@ -140,7 +181,10 @@ function parse(argv) {
     else if (a === "--no-windows") o.windows = false;
     else if (a === "--base-url") o.baseUrl = val();
     else if (a === "--out") o.out = path.resolve(val());
-    else if (a === "--item") o.item = val();
+    else if (a === "--item") {
+      o.item = val();
+      if (!/^\w[\w.-]*$/.test(o.item)) throw new Error("--item takes a name of letters, digits, _, . and -, never first a -");
+    }
     else if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
     else rest.push(a);
   }
@@ -222,9 +266,11 @@ function buildWindows(dest) {
   }
 }
 
-/** `opts.keychain` and `opts.keys` are what a test hands in: a stand-in keychain tool and the keys its app would hold. */
+/** `opts.keychain` and `opts.keys` are what a test hands in: a stand-in key store tool (the keychain's, on Windows
+ * release-cred.ps1's) and the keys its app would hold. */
 export function main(argv, opts = {}) {
   const o = parse(argv);
+  if (process.platform === "win32" && !o.macDir) throw new Error("on Windows, hand in the Mac archives with --mac-dir <dir>: scripts/release-local.sh builds them only on a Mac (docs/SIGNING.md)");
   const declared = appVersion(readFileSync(path.join(ROOT, "Cargo.toml"), "utf8"));
   if (declared !== o.version) throw new Error(`the app is ${declared} (Cargo.toml); bump it to ${o.version} first`);
   const notesFile = path.join(ROOT, "docs/release-notes", `v${o.version}.md`);
@@ -263,15 +309,15 @@ export function main(argv, opts = {}) {
   const sigFile = path.join(o.out, "nova.json.sig");
   rmSync(sigFile, { force: true });
   const bytes = readFileSync(path.join(o.out, "nova.json"));
-  console.log(`\nNova ${o.version}, to be signed with ${o.item ?? ITEM.service} from your keychain:`);
+  console.log(`\nNova ${o.version}, to be signed with ${o.item ?? ITEM.service} from ${STORE.name}:`);
   for (const f of Object.values(files)) console.log(`  ${sha256(f)}  ${path.basename(f)}`);
   console.log(`  ${createHash("sha256").update(bytes).digest("hex")}  nova.json`);
-  const seed = keychainSeed(opts.keychain, o.item);
+  const seed = STORE.seed(opts.keychain, o.item);
   const sig = signManifest(bytes, seed);
   seed.fill(0);
   const keys = opts.keys ?? releaseKeys(readFileSync(path.join(ROOT, "crates/seq-shell/src/update.rs"), "utf8"));
   if (!verifies(bytes, sig, keys)) {
-    throw new Error("the app this release carries would refuse its nova.json: the key in your keychain is not in RELEASE_KEYS (crates/seq-shell/src/update.rs, docs/SIGNING.md). Nothing was signed.");
+    throw new Error(`the app this release carries would refuse its nova.json: the key in ${STORE.name} is not in RELEASE_KEYS (crates/seq-shell/src/update.rs, docs/SIGNING.md). Nothing was signed.`);
   }
   writeFileSync(sigFile, sig);
   console.log("Signed: nova.json.sig.");
