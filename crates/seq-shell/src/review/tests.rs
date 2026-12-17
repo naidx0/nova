@@ -361,7 +361,11 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
     crate::start_turn(&a.api, turn, emit, None).await.unwrap();
     a.settled(run).await;
     let said = a.said(run);
-    assert_eq!(said.matches("call 0 Edit: deny").count(), 2, "{said}");
+    // This turn's own calls: the fake quotes the first turn back in a <history> block, so a count over the whole thread
+    // depended on how much of that block survived its cut.
+    let own = said.rsplit("</history>").next().unwrap_or_default();
+    assert!(own.contains("Fix the first finding yourself."), "{said}");
+    assert!(own.contains("call 0 Edit: deny"), "{said}");
     assert_eq!(
         std::fs::read_to_string(wt.path.join("src").join("lib.rs")).unwrap(),
         NEW
