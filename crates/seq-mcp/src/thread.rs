@@ -867,7 +867,7 @@ mod tests {
         assert_eq!(wait.await.unwrap(), "Deny");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn mcp_card_deadline_recovers_a_pick_with_a_late_or_missing_notification() {
         let store = Store::memory_db().unwrap();
         let scope = Scope {
@@ -898,15 +898,16 @@ mod tests {
         assert!(futures::poll!(&mut late).is_pending());
         assert!(futures::poll!(&mut missing).is_pending());
         let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
-        // wait: commit before expiry but keep both tool futures parked until the deadline.
-        tokio::time::sleep_until(deadline - Duration::from_millis(250)).await;
+        // Commit before expiry, then deliver just one notification exactly at the deadline.
+        tokio::time::advance(Duration::from_millis(750)).await;
         server
             .store
             .lock()
             .unwrap()
             .card_answer(thread, ask, "Deny", "me")
             .unwrap();
-        tokio::time::sleep_until(deadline).await;
+        tokio::time::advance(Duration::from_millis(250)).await;
+        assert_eq!(tokio::time::Instant::now(), deadline);
         app.card.notify_one();
         let (a, b) = tokio::join!(late, missing);
         assert_eq!((a, b), (Ok("Deny".into()), Ok("Deny".into())));
