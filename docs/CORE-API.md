@@ -1052,6 +1052,7 @@ page the native Browser panel shows as that run's tab; `text` a read's page, `sr
 click on a ref clicked) and
 (v11) `links` (`{ title?, items: [{ label, href, note? }] }`, `href` http or https, opened in the system browser, or an in-app address (`sequence_core::applink`): `sequence://settings/<page slug>` `sequence://setting/<key>` (a `SETTING_CARD_KEYS` key or `tool.<slug>`), which opens that Settings page in the app when the person presses it, or `sequence://thread/<id>` (a stored thread, opened as its DM or thread); a card shown in a chat (the run is bound to a thread) may also name `sequence://ticket/<id>`, `sequence://page/<key>` or `sequence://file/<path>` (relative, inside the thread's project, no `..`), which open beside that thread (slice 7c); any other `sequence://` address is refused).
 `file` (`{path,title?}`) and `artifact` (`{id,artifact_id,title,language}`) are inline references in the reply.
+Both require an open chat in the app. The command-line harness refuses these kinds.
 A file uses the host thread's worktree or project. Its path is project-relative (up to 512 bytes, forward slashes,
 no empty, dot or parent components), its optional title at most 120 bytes. The host checks the first page with
 `thread_file` before posting. The viewer reads the current file through the same bounded route when displayed.
