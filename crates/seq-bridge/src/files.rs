@@ -884,6 +884,109 @@ mod tests {
             let _ = std::fs::remove_dir_all(d);
         }
     }
+    fn no_git_cache(root: &Path) {
+        let kept = Listings::with(EDITS);
+        for n in 1..=2 {
+            let answer = kept.get(root, |_| Ok(n)).unwrap();
+            assert_eq!(*answer, n, "invalid metadata must force a fresh Git lookup");
+        }
+        assert!(kept.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn git_metadata_rejects_unsafe_head_paths_before_joining_them() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("work");
+        std::fs::create_dir_all(root.join(".git/refs/heads")).unwrap();
+        let outside = t.path().join("outside");
+        std::fs::write(&outside, "outside the repository").unwrap();
+        for target in [
+            "../../outside",
+            "refs/heads/../../../../outside",
+            outside.to_str().unwrap(),
+            "refs/heads/topic..x",
+            "refs/heads/x\\y",
+            "refs/heads/x\0y",
+            "refs/heads//x",
+            "refs/heads/C:/x",
+        ] {
+            std::fs::write(root.join(".git/HEAD"), format!("ref: {target}\n")).unwrap();
+            assert_eq!(
+                sequence_core::worktree::branch_at(&root),
+                None,
+                "{target:?}"
+            );
+            let before = gits();
+            branch(&root);
+            assert_eq!(gits() - before, 1, "ask Git for {target:?}");
+            no_git_cache(&root);
+        }
+    }
+
+    #[test]
+    fn git_metadata_falls_back_for_oversized_and_non_regular_files() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let dot = root.join(".git");
+        let large = " ".repeat(64 * 1024 + 1);
+        std::fs::write(&dot, &large).unwrap();
+        let before = gits();
+        branch(root);
+        assert_eq!(gits() - before, 1, "oversized .git");
+        no_git_cache(root);
+        std::fs::remove_file(&dot).unwrap();
+        std::fs::create_dir_all(dot.join("refs/heads")).unwrap();
+        std::fs::create_dir(dot.join("reftable")).unwrap();
+        let head = dot.join("HEAD");
+        std::fs::write(&head, format!("ref: refs/heads/main{large}")).unwrap();
+        let before = gits();
+        branch(root);
+        assert_eq!(gits() - before, 1, "oversized HEAD");
+        no_git_cache(root);
+        std::fs::write(&head, "ref: refs/heads/main\n").unwrap();
+        for name in [
+            "commondir",
+            "refs/heads/main",
+            "reftable/tables.list",
+            "HEAD",
+        ] {
+            let path = dot.join(name);
+            std::fs::write(&path, &large).unwrap();
+            no_git_cache(root);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            no_git_cache(root);
+            std::fs::remove_dir(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn git_metadata_does_not_follow_a_redirected_refs_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("work");
+        let outside = t.path().join("outside");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(outside.join("heads")).unwrap();
+        std::fs::write(outside.join("heads/main"), "outside").unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let refs = root.join(".git/refs");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &refs).unwrap();
+        #[cfg(windows)]
+        {
+            let mut cmd = Command::new("cmd");
+            sequence_core::process::hide_console(&mut cmd);
+            let result = cmd
+                .args(["/C", "mklink", "/J"])
+                .arg(&refs)
+                .arg(&outside)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        }
+        no_git_cache(&root);
+    }
+
     /// A folder's changes are read once while nothing changes. A commit, a reset or another branch checked out is in the
     /// next answer at once, also in a linked worktree, whose git folder no watcher of the folder sees; so is a new
     /// repository.

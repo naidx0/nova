@@ -506,6 +506,48 @@ fn create_is_idempotent_and_refuses_bad_input() {
     assert!(key.len() <= 35, "{key}");
 }
 
+#[test]
+fn git_metadata_limits_apply_to_the_worktree_pointer_and_head() {
+    let t = Tmp::new("git-metadata");
+    let dot = t.0.join(".git");
+    let head = t.0.join("private/HEAD");
+    std::fs::create_dir(t.0.join("private")).unwrap();
+    let write = |path: &Path, text: &str, size: usize| {
+        std::fs::write(path, format!("{text:<size$}")).unwrap();
+    };
+    let limit = 64 * 1024;
+    write(&dot, "gitdir: private", limit);
+    write(&head, "ref: refs/heads/topic/x", limit);
+    assert_eq!(worktree::branch_at(&t.0).as_deref(), Some("topic/x"));
+    write(&dot, "gitdir: private", limit + 1);
+    assert_eq!(worktree::branch_at(&t.0), None, "oversized .git");
+    write(&dot, "gitdir: private", limit);
+    write(&head, "ref: refs/heads/topic/x", limit + 1);
+    assert_eq!(worktree::branch_at(&t.0), None, "oversized HEAD");
+}
+
+#[cfg(unix)]
+#[test]
+fn git_metadata_never_follows_a_head_link_or_waits_for_a_fifo() {
+    use std::os::unix::ffi::OsStrExt;
+    let t = Tmp::new("git-special");
+    std::fs::create_dir(t.0.join(".git")).unwrap();
+    let head = t.0.join(".git/HEAD");
+    std::fs::write(t.0.join("outside"), "ref: refs/heads/outside\n").unwrap();
+    std::os::unix::fs::symlink("../outside", &head).unwrap();
+    assert_eq!(worktree::branch_at(&t.0), None);
+    std::fs::remove_file(&head).unwrap();
+    let name = std::ffi::CString::new(head.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let root = t.0.clone();
+    std::thread::spawn(move || tx.send(worktree::branch_at(&root)).unwrap());
+    assert_eq!(
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(),
+        None
+    );
+}
+
 /// Windows: a junction inside the data folder (no administrator right needed to make one) is refused before git makes
 /// anything, and nothing is written where it points.
 #[cfg(windows)]
