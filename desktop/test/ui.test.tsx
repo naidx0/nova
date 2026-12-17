@@ -1446,6 +1446,18 @@ test("artifact launchers, approvals, the files card and the waiting line are fla
   assert.doesNotMatch(css, /\n\.transcript \.changed \{[^}]*(border-radius|background)/, "the files card takes the shared card");
 });
 
+test("Overview marks remote subagents and leaves local ones unmarked", () => {
+  const agents = [{ id: "7", title: "Check the build", machine_name: "Studio", running: true }, { id: "8", title: "Review", done: true }];
+  const html = renderToStaticMarkup(<bench.Overview thread={{}} machine="This computer" branch="main" changes={[]} agents={agents}
+    pending={[]} plans={[]} open={none} close={none} />);
+  assert.equal(html.match(/class="machineBadge"/g)?.length, 1);
+  assert.match(html, />Studio</);
+  for (const selector of [".machineBadge", ".machineBadge svg", ".overview .ovRow:has(.machineBadge)", ".waitingOn:has(.machineBadge)"]) {
+    assert.match(block(selector), /var\(--/);
+    assert.doesNotMatch(block(selector), /\dpx\b/);
+  }
+});
+
 test("Overview names each subagent's model first, then what it works on", () => {
   const agents = [{ id: "7", title: "Fix the flaky test", model: "Opus", running: true }, { id: "8", title: "", model: "Haiku", done: true }];
   const html = renderToStaticMarkup(<bench.Overview thread={{}} machine="This computer" branch="main" changes={[]} agents={agents}

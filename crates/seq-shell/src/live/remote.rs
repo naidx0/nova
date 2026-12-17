@@ -57,6 +57,83 @@ pub(super) fn remote_state_is_terminal(state: &str) -> bool {
     matches!(state, "completed" | "failed" | "stopped")
 }
 
+/// Where a lead's `delegate {machine}` runs ([`pick_machine`]): here, as a delegate always did, or on one linked
+/// computer, by its row on the device list.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MachinePick {
+    Here,
+    There(Box<crate::peers::devices::DeviceRow>),
+}
+
+/// The computer `wanted` names on the device list `rows` (this computer's row and its linked ones), by name in any
+/// case, by key, or by a key's first eight or more characters. Nothing named, `local`, `here`, `this computer` and
+/// this computer's own name or key are here. Fails closed, with a sentence a lead can act on: a name no linked computer
+/// has (the refusal lists the ones it has), a computer still waiting for its pairing yes, one turned off in Settings
+/// (`off`), one offline, and a name two computers share (the refusal gives each one's key).
+pub(crate) fn pick_machine(
+    rows: &[crate::peers::devices::DeviceRow],
+    off: impl Fn(&str) -> bool,
+    wanted: &str,
+) -> Result<MachinePick, String> {
+    let w = wanted.trim();
+    let lower = w.to_lowercase();
+    if w.is_empty() {
+        return Ok(MachinePick::Here);
+    }
+    let by_key = |key: &str| {
+        let key = key.to_lowercase();
+        key == lower
+            || (lower.len() >= 8
+                && lower.chars().all(|c| c.is_ascii_hexdigit())
+                && key.starts_with(&lower))
+    };
+    let names = |r: &&crate::peers::devices::DeviceRow| {
+        r.name.trim().to_lowercase() == lower || by_key(&r.key)
+    };
+    let linked = |r: &&crate::peers::devices::DeviceRow| !r.this && r.pair_number.is_none();
+    let here = seq_mcp::local_machine(w) || rows.iter().filter(|r| r.this).any(|r| names(&r));
+    let there: Vec<_> = rows.iter().filter(linked).filter(names).collect();
+    let short = |k: &str| k.chars().take(8).collect::<String>();
+    match (here, there.as_slice()) {
+        (true, []) => Ok(MachinePick::Here),
+        (false, []) => {
+            let all: Vec<&str> = rows
+                .iter()
+                .filter(linked)
+                .map(|r| r.name.as_str())
+                .collect();
+            Err(match all.is_empty() {
+                true => {
+                    format!("{w} is not a computer of yours: this computer has no linked computer.")
+                }
+                false => format!(
+                    "No linked computer is called {w}. Your linked computers: {}.",
+                    all.join(", ")
+                ),
+            })
+        }
+        (false, [one]) if off(&one.key) => Err(sequence_core::settings::device_off_line(&one.name)),
+        (false, [one]) if !one.online => Err(format!(
+            "{} is offline, so nothing was sent to it.",
+            one.name
+        )),
+        (false, [one]) => Ok(MachinePick::There(Box::new((*one).clone()))),
+        _ => {
+            let mut each: Vec<String> = there
+                .iter()
+                .map(|r| format!("{} {}", r.name, short(&r.key)))
+                .collect();
+            if here {
+                each.push("this computer".into());
+            }
+            Err(format!(
+                "More than one computer is called {w}: name the one you mean by its key ({}).",
+                each.join(", ")
+            ))
+        }
+    }
+}
+
 pub(super) fn fail_remote_waiter(r: &RemoteSide, task_id: &str, message: &str) {
     let mut result = TaskResult::new(task_id, TaskStatus::Failed, message);
     result.thread_id = Some(r.tid);
@@ -173,27 +250,26 @@ impl Live {
         });
         let (tid, task_id) = {
             let s = self.store.guard();
+            let provider = pick.map_or(agent, |p| p.provider.as_str());
+            if let Some(why) = sequence_core::workspace_rules::agent_barred(&s, parent, provider) {
+                return Err(why);
+            }
             let project = s
                 .thread(parent)
-                .ok()
-                .flatten()
+                .map_err(|e| e.to_string())?
                 .and_then(|t| t.project)
                 .filter(|p| !p.trim().is_empty());
-            let made = s
-                .create_remote_task(
-                    &title,
-                    agent,
-                    parent,
-                    project.as_deref(),
-                    prompt,
-                    &mate.map(crate::teammates::marker).unwrap_or_default(),
-                )
-                .map_err(|e| e.to_string())?;
-            if let Some(mark) = run.as_ref().and_then(model_marker) {
-                s.add_message(made.0, "agent", "model", &mark)
-                    .map_err(|e| e.to_string())?;
-            }
-            made
+            s.create_remote_task_on(
+                &title,
+                agent,
+                parent,
+                project.as_deref(),
+                prompt,
+                &mate.map(crate::teammates::marker).unwrap_or_default(),
+                device,
+                run.as_ref().and_then(model_marker).as_deref(),
+            )
+            .map_err(|e| e.to_string())?
         };
         let profile = mate.map(crate::teammates::view);
         let model = run

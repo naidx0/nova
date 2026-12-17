@@ -30,6 +30,10 @@ if os.environ.get("FAKE_ARG_CAPTURE"):  # whole file or none, as the probe below
     os.replace(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", os.environ["FAKE_ARG_CAPTURE"])
 if os.environ.get("FAKE_MODE_CAPTURE") and "--permission-mode" in a:  # one JSON line per start: the mode it was started in
     with open(os.environ["FAKE_MODE_CAPTURE"], "a", encoding="utf-8") as f: f.write(json.dumps({"agent": "claude", "mode": a[a.index("--permission-mode") + 1]}) + "\n")
+if os.environ.get("FAKE_DEPTH_LOG") and "--mcp-config" in a:
+    _depth_args = load_mcp_config_arg()["mcpServers"]["seq"]["args"]
+    with open(os.environ["FAKE_DEPTH_LOG"], "a", encoding="utf-8") as f:
+        print(_depth_args[_depth_args.index("--depth") + 1], file=f)
 if os.environ.get("FAKE_MCP_CAPTURE") and "--mcp-config" in a:  # the run's --mcp-config as Claude reads it (test secrets only)
     with open(os.environ["FAKE_MCP_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: json.dump(load_mcp_config_arg(), f)
     os.replace(os.environ["FAKE_MCP_CAPTURE"] + ".tmp", os.environ["FAKE_MCP_CAPTURE"])

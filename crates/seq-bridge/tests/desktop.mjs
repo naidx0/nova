@@ -77,6 +77,39 @@ async function session(t, registry = "") {
   return { call, project, events, socket, unasked, env };
 }
 
+test("child sessions and thread detail name only the remote computer", async (t) => {
+  const { call, env, project } = await session(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000");
+    const insert = db.prepare("INSERT INTO threads(title,agent,parent_id,created_at,updated_at,kind,status) VALUES(?,'claude',?,?,?,'chat','running')");
+    const now = Date.now();
+    const add = (title, parent = null) => insert.run(title, parent, now, now).lastInsertRowid;
+    const lead = add("Release checks");
+    const remote = add("Build", lead);
+    const local = add("Review", lead);
+    db.prepare("INSERT INTO app_kv(key,value) VALUES(?,?)").run(`runs_on_machine:${remote}`, "Studio");
+    const sessions = await call("thread_sessions", { thread_id: lead });
+    const { detail } = await call("detail", { thread: String(lead) });
+    for (const rows of [sessions, detail.subagents]) {
+      assert.equal(rows.find((r) => Number(r.id) === remote).machine_name, "Studio");
+      assert.equal(rows.find((r) => Number(r.id) === local).machine_name, undefined);
+    }
+    const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
+    const next = () => call("send", {
+      project, thread_id: String(remote), provider: "claude", model: model.id,
+      effort: model.recommended || model.efforts[0] || "", text: "Next step",
+    });
+    await assert.rejects(next(), /ran on Studio/);
+    assert.deepEqual(await call("queue_list", { thread_id: remote }), []);
+    db.prepare("UPDATE threads SET status='done' WHERE id=?").run(remote);
+    await assert.rejects(next(), /ran on Studio/);
+  } finally {
+    db.close();
+  }
+});
+
 test("file_locate offers the system app only for non-executable files with matching content", async (t) => {
   const { call, project } = await session(t);
   const locate = (path) => call("file_locate", { project, path });

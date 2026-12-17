@@ -62,6 +62,9 @@
   --r-ctl: 8px;
   --r-sm: 6px;
   --r-xs: 4px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --icon-sm: 14px;
   --pill: 999px;
   --f11: 11px;
   --f12: 12px;
@@ -2223,9 +2226,40 @@ article .fileRef:hover > code {
 .ovModel {
   margin-right: 8px;
 }
+.machineBadge {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 16ch;
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.machineBadge svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+.overview .ovRow:has(.machineBadge) {
+  height: auto;
+  padding-block: var(--space-4);
+}
+.ovLabel .machineBadge {
+  max-width: 100%;
+}
 .waitingOn .what {
   min-width: 0;
   flex: 1;
+}
+@container (max-width: 600px) {
+  .waitingOn:has(.machineBadge) {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-bottom: var(--space-6);
+  }
+  .waitingOn:has(.machineBadge) .verb { margin-right: auto; }
+  .waitingOn:has(.machineBadge) :is(.model, .what, .machineBadge) { order: 1; }
+  .waitingOn:has(.machineBadge) .what { flex-basis: 42%; }
 }
 .waitingOn button {
   flex: none;

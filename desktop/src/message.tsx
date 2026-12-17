@@ -16,6 +16,7 @@ import {
   FolderOpen,
   Globe,
   MessageSquare,
+  MachineBadge,
   ImageGlyph,
   Search,
   Sliders,
@@ -770,12 +771,13 @@ export type Background = {
   // What the command has printed so far.
   output?: string;
   model?: string;
+  machine?: string;
   // When it began (ms since the epoch).
   since?: number;
 };
 const sideWork = (a: Data): Background => ({
   id: a.id, kind: "thread", title: a.title || a.model || "Side thread", detail: a.title || "", model: a.model || undefined,
-  since: a.started_at_ms ?? undefined,
+  machine: a.machine_name, since: a.started_at_ms ?? undefined,
 });
 const callId = (row: Data): string | undefined => parsedBody(row)?.id;
 // The command a live turn is still running: its newest step runs a command that has not finished. It counts from the
@@ -814,6 +816,7 @@ export function WaitingLine({ work, now, details, stop }: {
       <Shimmer className="verb" text={verb} />
       {newest.model && <span className="model">{newest.model}</span>}
       <span className={command ? "what truncate cmd" : "what truncate"} title={newest.detail || newest.title}>{newest.title}</span>
+      <MachineBadge name={newest.machine} />
       {Number.isFinite(since) && <span className="clock">{elapsed(since, now)}</span>}
       <button type="button" aria-haspopup="dialog" onClick={details}>Details</button>
       {stop && <button type="button" onClick={stop}>Stop</button>}

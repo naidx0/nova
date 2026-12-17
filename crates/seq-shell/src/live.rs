@@ -1082,7 +1082,7 @@ impl Live {
         let vault = self.provider_vault.guard().clone();
         provider_env_into(&mut spec, &self.store.guard(), vault.as_ref(), agent);
         spec.setup_tools = self.hub.run_setup_tools(run_id);
-        let shaped = self.session_identity(
+        let mut shaped = self.session_identity(
             thread_id,
             agent,
             &account_id,
@@ -1091,6 +1091,10 @@ impl Live {
             strict,
             pilot,
         );
+        // The harness depth is fixed at launch. A shallower session must not supply a deeper turn's tools.
+        if let Some(key) = shaped.as_mut().filter(|_| depth > 0) {
+            key.config_id.push_str(&format!(":depth={depth}"));
+        }
         let resume = shaped
             .clone()
             .filter(|_| mate.is_none() && self.native_resume_on());
@@ -1281,14 +1285,21 @@ impl Live {
             run_id: run_id.to_string(),
             depth,
         };
-        let caps = seq_mcp::Harness::caps(&AppHarness(self.clone()), &caller).await;
+        let harness = AppHarness(self.clone());
+        let caps = seq_mcp::Harness::caps(&harness, &caller).await;
+        let machines = seq_mcp::Harness::machines(&harness, &caller).await;
         let store = self.store.guard();
         let thread_tools = Some(scope.read_only);
-        if with_card {
+        let mut text = if with_card {
             seq_mcp::environment_text(&store, scope, caps, depth, thread_tools)
         } else {
             seq_mcp::environment_notice(&store, scope, caps, depth, thread_tools)
+        };
+        if let Some(note) = seq_mcp::machines_note(&machines) {
+            text.push_str("\n\n");
+            text.push_str(&note);
         }
+        text
     }
 }
 

@@ -1628,6 +1628,7 @@ impl Api {
                     &crate::dm::with_picks(&prompt, picked.as_ref()),
                     mode,
                     pick,
+                    None,
                 )?;
                 return Ok(());
             }
@@ -1651,6 +1652,7 @@ impl Api {
                     &crate::dm::with_picks(&prompt, picked.as_ref()),
                     mode,
                     Some(&pick),
+                    None,
                 )?;
                 return Ok(());
             }
@@ -1742,6 +1744,7 @@ impl Api {
                     &crate::dm::with_picks(&prompt, picked.as_ref()),
                     mode,
                     direct.as_ref(),
+                    None,
                 )?;
                 return Ok(());
             }

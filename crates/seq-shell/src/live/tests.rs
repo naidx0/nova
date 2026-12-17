@@ -588,6 +588,7 @@ mod delegate;
 mod distinct_title;
 mod failover;
 mod group;
+mod machines;
 mod memory;
 mod models;
 mod pilots;

@@ -1114,7 +1114,7 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 | `thread_read`, `memory_query`, `settings_read` | a run whose turn has a thread scope (the `sequence` server's tools merged into `seq`, ticket 1053) |
 | `thread_post`, `thread_child`, `approval_ask`, `tickets_create`, `settings_change` | a thread-scoped run that is not read-only (`SEQUENCE_THREAD_READ_ONLY`, or the run's `Caps::read_only`: either leaves them out); a read-only run's call to one is refused. The standalone `sequence` server (`seqd mcp thread`) lists the same reads alone under the flag |
 
-A read only run (`Caps.read_only`, `approval::SEQ_ONLY_WRITES`) never lists the tools whose every call writes — `handoff`, `bot_create`, `request_tools`, `computer`, the `browser_*` set — and a call to one, or to a write `action` of a tool that also reads (`memory` write, `teammate_memory` add/remove, `worktree` commit/merge/discard, `thread` archive/stop, `team` add/claim/release/done/handoff), is refused in code, listed or not (`approval::seq_call_read` is the same boundary the hub judges `mcp__seq__` asks by). The tools that also read stay listed with the write actions removed from the descriptor — the description and `action`'s schema enum name the reads alone (`seq_mcp::read_only_descriptor`). `delegate`, `await` and `thread_message` stay: the child inherits read only — except a `delegate` whose `teammate` resolves to a Pilot on a linked computer, which is refused before anything is sent (`live.rs` `READ_ONLY_COMPUTER_REFUSED`): the device ask carries an approval mode, not the read-only hold, so it would run writable there. A run outside a coding thread still places its coding child on a linked computer; handing coding off is what it is for. A read only run's `thread_message` reaches only the side threads its own run started (recorded at spawn, `Live::thread_starts`): a later read only turn of the same lead cannot unarchive and re-queue an earlier run's finished child, and a thread no run claims is refused.
+A read only run (`Caps.read_only`, `approval::SEQ_ONLY_WRITES`) never lists the tools whose every call writes — `handoff`, `bot_create`, `request_tools`, `computer`, the `browser_*` set — and a call to one, or to a write `action` of a tool that also reads (`memory` write, `teammate_memory` add/remove, `worktree` commit/merge/discard, `thread` archive/stop, `team` add/claim/release/done/handoff), is refused in code, listed or not (`approval::seq_call_read` is the same boundary the hub judges `mcp__seq__` asks by). The tools that also read stay listed with the write actions removed from the descriptor — the description and `action`'s schema enum name the reads alone (`seq_mcp::read_only_descriptor`). `delegate`, `await` and `thread_message` stay: the child inherits read only — except a `delegate` to a linked computer by `machine` or through a Pilot, which is refused before anything is sent (`live.rs` `READ_ONLY_COMPUTER_REFUSED`): the device ask carries an approval mode, not the read-only hold, so it would run writable there. A run outside a coding thread still places its coding child on a linked computer; handing coding off is what it is for. A read only run's `thread_message` reaches only the side threads its own run started (recorded at spawn, `Live::thread_starts`): a later read only turn of the same lead cannot unarchive and re-queue an earlier run's finished child, and a thread no run claims is refused.
 
 Answered but never listed: `approve`, `threads`, `thread_read`, `thread_message`, `thread_archive`, `memory_read`, `memory_write`.
 
@@ -1425,7 +1425,7 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
 
 ```jsonc
 // delegate (seq-mcp DelegateArgs; also the `delegate` op of `seqd mcp`'s socket, which forwards title, model and effort)
-{ "agent"?: "claude", "prompt": "Summarize the diff", "title"?: "tree drawing", "model"?: "Claude Haiku 5.5", "effort"?: "low", "profile"?: "reviewer" }
+{ "agent"?: "claude", "prompt": "Summarize the diff", "title"?: "tree drawing", "model"?: "Claude Haiku 5.5", "effort"?: "low", "machine"?: "Studio" }
 // -> { "task_id": "thread-42" }  (the app: `thread-<child thread id>`, `team::task_id`; a linked computer's child is `remote-<id>`;
 //    `LocalHarness` in `seqd` still counts `task-<n>`)
 // title: the child thread's title; a blank or missing one falls back to the task's first sentence.
@@ -1439,7 +1439,24 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
 // (the CLI's default, as before).
 ```
 
-- An explicit `profile` is temporarily refused as unsupported before dispatch or child creation. Omitting it retains existing delegation behavior; profiles are not applied yet.
+- **Linked computers.** At session start an eligible lead gets a short list of linked computers in its instructions
+  (socket op `machines` returns `[{name, key, online, on}]`). The list shows up to 12 names with their status and
+  includes a public key prefix for duplicate or shortened names. A run with no linked computers gets no extra text.
+- `delegate.machine` accepts a case-insensitive name, a device public key or a unique prefix of at least eight hex
+  digits. Omit it for ordinary delegation. Blank, `local`, `here`, `this computer` and this computer's own unique
+  name or key select this computer. The app checks the live list at dispatch. Unknown, ambiguous, unpaired, offline
+  and disabled destinations are refused before creating a thread. The standalone harness refuses remote destinations.
+- The lead's workspace must allow the provider and the linked computer must offer it. The agent runs in the folder
+  selected there. Delegation counts across computers. A lead at depth 0 starts a child at depth 1, and a child at
+  depth 1 starts one at depth 2, where further delegation is refused. A remote request cannot
+  also specify a teammate, local folder or read-only child. A friend's run, a run from another computer and a run
+  restricted to reads cannot discover or select linked computers. The child, task, destination and model marker are stored together.
+  Even after the receipt expires, `thread message`, `session_prompt` and desktop `send` cannot queue or resume the
+  remote child locally. Delegate the next step to the linked computer.
+- For remote work, `await` includes `machine` and the rows in `v2_thread_detail.subagents[]` and `thread_sessions`
+  include `machine_name`. These fields keep the computer's name after restart and are omitted for local work.
+  The session row uses the same name for `runs_on`, or `this computer` locally.
+- An explicit `profile` is temporarily refused as unsupported before dispatch or child creation. Omitting it retains existing delegation behavior; profiles are not applied yet, so the tool's schema does not list it (it still parses, so a call that sends one is refused by name).
 - `Harness::delegate(&self, caller, &DelegateArgs)` (was `agent, prompt, account_id`); `LocalHarness`'s `Spawner` takes a
   `Spawn { agent, account_id, args }` whose `args` go to the CLI; `HarnessLog::Delegated` carries `model` and `effort`.
 - Polish 0.8: `delegate` takes no `account_id` (the field is gone from the tool schema, the
@@ -1545,7 +1562,7 @@ by Codex". Three causes, three fixes:
 - **A reply keeps the thread's model.** A turn the person types in a side thread (`run_agent` on a thread with a parent) runs
   on the model and effort in the thread's `model` marker (`team::reply_model`), not the model the thread composer sends (the agent's
   default); a side thread started with no model asked, and every other thread, run on what `run_agent` was given.
-- **Honest attribution.** `await` returns `{task_id, status, level?, meta?, result, thread_id, agent, model, artifacts}` (`status`:
+- **Honest attribution.** `await` returns `{task_id, status, level?, meta?, result, thread_id, agent, model, machine?, artifacts}` (`status`:
   `running`, `done`, `failed` or `stopped`, `runs::TaskStatus`; the continuation line names the same word): the side thread, the agent and
   model label that made the result, and the titles of the pages and documents it published (also copied into the lead's thread by
   `report_to_parent`, with a `report` marker that carries agent and model for the lead's chat to show next to the logo).
@@ -5756,7 +5773,12 @@ A Pilot's finished reply writes that log too. `Store::log_pilot_reply(thread_id)
 
 **`SignedPilotEnvelope`, `PilotEnvelope` and presence** (`seq_peer::pilot`, re-exported from `seq_peer`). A remote Pilot or Machine run rides as an optional typed `pilot_envelope` field on `Frame::Chat` (device-circle `MessageKind::Prompt` frames only; refused with `Refusal::BadPilotEnvelope` on the host and dropped with `MemberEvent::Dropped` on members for any other kind or failed check) and is propagated onto `PeerPrompt.pilot_envelope` by `prompt::route_mentions` only after `verify_for` succeeds for the local machine's key. `Frame::Chat::run` (`Option<RunSettings>`) remains unconditionally refused (`Refusal::HostSettings`).
 
-`SignedPilotEnvelope` signs `b"seq-peer/v1/pilot-envelope\n" || body.as_bytes()` with strict ed25519 (`ed25519_dalek::VerifyingKey::verify_strict` via `seq_peer::id::verify`) before JSON deserialization (`v == 1`, `body.len() <= 65536`, `sig` 128 lowercase hex chars, duplicate JSON object keys rejected). `signer` must equal the outer `SignedEnvelope.key`. Inside `body`, `chat_id` must match `env.chat_id`, `message_id` must match `env.id`, and `target_key` must match the executing machine's `KeyId` (and every mentioned chat agent must run on `target_key`). `PilotRoute` is `snake_case` (`pilot`, `machine`): `pilot` requires a canonical lowercase 36-char RFC 9562 UUIDv7 `pilot_id`; `machine` requires `pilot_id` to be absent. `name` is 1..=80 chars with no control or Unicode tag chars (`U+E0000..=U+E007F`); `provider` and `model` are non-empty; `instructions <= 32768` bytes; `memory_slice <= 64` entries with non-empty bodies `<= 4096` bytes; `skills <= 32`; `allowed_tools <= 64`; `origin_thread_uid` is a frame id (`device_id_ok`); `origin_title` is one plain line of at most 200 chars; no text field may contain Unicode tag chars. `mode` is `sequence_core::approval::Mode` (`ask`, `edits`, `auto`, `skip`). Optional fields and empty `skills` / `memory_slice` / `capabilities` / `active_runs` are omitted. `RunPresenceStatus` is `snake_case`: `working`, `needs_you`, `failed`, `idle`.
+`SignedPilotEnvelope` signs `b"seq-peer/v1/pilot-envelope\n" || body.as_bytes()` with strict ed25519 (`ed25519_dalek::VerifyingKey::verify_strict` via `seq_peer::id::verify`) before JSON deserialization (`v == 1`, `body.len() <= 65536`, `sig` 128 lowercase hex chars, duplicate JSON object keys rejected). `signer` must equal the outer `SignedEnvelope.key`. Inside `body`, `chat_id` must match `env.chat_id`, `message_id` must match `env.id`, and `target_key` must match the executing machine's `KeyId` (and every mentioned chat agent must run on `target_key`). `name` is 1..=80 chars with no control or Unicode tag chars (`U+E0000..=U+E007F`); `provider` and `model` are non-empty; `instructions <= 32768` bytes; `memory_slice <= 64` entries with non-empty bodies `<= 4096` bytes; `skills <= 32`; `allowed_tools <= 64`; `origin_thread_uid` is a frame id (`device_id_ok`); `origin_title` is one plain line of at most 200 chars; no text field may contain Unicode tag chars. `mode` is `sequence_core::approval::Mode` (`ask`, `edits`, `auto`, `skip`). Optional fields and empty `skills` / `memory_slice` / `capabilities` / `active_runs` are omitted. `RunPresenceStatus` is `snake_case`: `working`, `needs_you`, `failed`, `idle`.
+
+The signed `route` for an ordinary request is `"pilot"`, `"machine"` or `"continue"`. For delegated work it is
+`{"delegate_pilot":{"depth":1}}` or `{"delegate_machine":{"depth":1}}`. Both ends require child depth 1 or 2.
+Older receivers reject these routes. A Pilot route requires a lowercase RFC 9562 UUIDv7 `pilot_id`. Other routes
+omit it. A continuation requires `origin_thread_uid` and omits `work_folder`.
 
 ```jsonc
 // SignedPilotEnvelope on Frame::Chat::pilot_envelope and PeerPrompt::pilot_envelope (omitted when None).
