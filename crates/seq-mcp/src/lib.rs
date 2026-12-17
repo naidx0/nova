@@ -1416,7 +1416,7 @@ pub struct ProjectActionsArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ShowArgs {
-    // stats, table, explorer, chart, checklist, links, sources, page or voice_start; "help" lists their shapes.
+    // "help" lists the shapes in SHOW_CARDS.
     pub kind: String,
     /// The card's data.
     #[serde(default)]
@@ -1425,7 +1425,9 @@ pub struct ShowArgs {
 
 /// The data each `show` card takes (polish 1.5): given on demand (`kind: "help"`, an unknown kind, a wrong shape) instead
 /// of in every request's tool list. One line per `sequence_core::artifacts::SHOW_KINDS` kind.
-pub const SHOW_CARDS: [(&str, &str); 14] = [
+pub const SHOW_CARDS: [(&str, &str); 16] = [
+    ("file", "{path,title?}: preview a file inline, relative to the current project or worktree (forward slashes, no ..)"),
+    ("artifact", "{id}: preview the latest version inline, by the id artifact returned in this chat"),
     ("stats", "{items:[{k,v,d?,bars:number[]}]}"),
     ("table", "{cols:string[],rows:string[][]}"),
     (
@@ -2662,7 +2664,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "A card: stats, trend, compare, rows, table, explorer, chart, checklist, links, sources, page, voice_start, setting, inline; help gives shapes."
+        description = "In chat: file,artifact,stats,trend,compare,rows,table,explorer,chart,checklist,links,sources,page,voice_start,setting,inline. help: shapes."
     )]
     async fn show(&self, Parameters(a): Parameters<ShowArgs>) -> Result<CallToolResult, McpError> {
         if a.kind.trim() == "help" {
@@ -3725,8 +3727,16 @@ mod tool_count {
             actions: true,
             read_only: false,
         };
-        let bytes: usize = super::HarnessServer::tool_router()
-            .list_all()
+        let tools = super::HarnessServer::tool_router().list_all();
+        let show = tools.iter().find(|t| t.name == "show").unwrap();
+        for kind in ["file", "artifact"] {
+            assert!(
+                show.description.as_deref().unwrap().contains(kind),
+                "{kind}"
+            );
+            assert!(super::SHOW_CARDS.iter().any(|(k, _)| *k == kind));
+        }
+        let bytes: usize = tools
             .iter()
             .filter(|t| super::lists(&t.name, 0, super::DEFAULT_MAX_DEPTH, full))
             .map(|t| crate::json_to_string(t).unwrap().len())

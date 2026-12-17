@@ -476,3 +476,27 @@ test("a file changed after lookup cannot reach the system app", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("inline references keep their place, discard untrusted fields and load the viewer on demand", async () => {
+  const { workLog } = await import("../src/message");
+  const widget = (id: number, kind: string, data: unknown, role = "agent") =>
+    ({ id, role, kind: "widget", body: JSON.stringify({ type: "widget", kind, data }) });
+  const text = (delta: string) => ({ kind: "text", role: "agent", body: JSON.stringify({ type: "text", delta }) });
+  const { visuals, reply } = workLog([
+    text("Start"),
+    widget(1, "file", { path: "plan.md", title: "Plan", thread: "9", text: "injected" }),
+    text("End"),
+    widget(2, "artifact", { id: "doc", artifact_id: 17, language: "json", title: "Data" }),
+    widget(3, "file", { path: "../outside.md" }),
+    widget(4, "file", { path: "other.csv" }, "user"),
+    widget(5, "artifact", { id: "doc" }),
+  ], "");
+  assert.deepEqual(reply, ["Start", "End"]);
+  assert.deepEqual(visuals, [
+    { at: 1, key: "w1", data: { path: "plan.md", title: "Plan" } },
+    { at: 2, key: "w2", data: { artifact_id: 17, language: "json", title: "Data" } },
+  ]);
+  // Chat shares the pane's loader so both the code and stylesheet stay behind one dynamic import.
+  assert.match(source("src/thread.tsx"), /lazy\(\(\) => import\("\.\/workbench"\).*m\.filePreview\(\).*m\.InlineFile/);
+  assert.match(source("src/workbench.tsx"), /filePreview = .*import\("\.\/file_preview"\).*import\("\.\/file_preview\.css"\)/);
+});

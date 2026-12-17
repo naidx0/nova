@@ -1,6 +1,90 @@
 //! Artifacts and shown pages, proof rows and usage records.
 use super::*;
 
+#[tokio::test]
+async fn inline_references_only_show_files_and_published_versions_from_the_run() {
+    let dir = scratch("inline-files");
+    let app = live_app(&dir, vec![]);
+    let work = dir.join("branch");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::write(dir.join("outside.md"), "private").unwrap();
+    std::fs::write(work.join("notes.md"), "draft").unwrap();
+    std::fs::write(work.join("fake.png"), "text").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("outside.md"), work.join("link.md")).unwrap();
+    let (thread, latest) = {
+        let s = app.live.store.lock().unwrap();
+        let thread = s.create_thread("Draft", "claude", None).unwrap();
+        let other = s.create_thread("Other", "claude", None).unwrap();
+        s.set_thread_project(thread, dir.to_str()).unwrap();
+        s.set_thread_worktree(
+            thread,
+            Some((work.to_str().unwrap(), dir.to_str().unwrap())),
+        )
+        .unwrap();
+        s.add_artifact(other, "private", "Other", "", "code", "csv", "a")
+            .unwrap();
+        s.add_artifact(
+            thread, "disk", "File", "notes.md", "markdown", "markdown", "text",
+        )
+        .unwrap();
+        s.add_artifact(thread, "result", "Old", "", "code", "csv", "a")
+            .unwrap();
+        let latest = s
+            .add_artifact(thread, "result", "New", "", "code", "csv", "b")
+            .unwrap();
+        (thread, latest)
+    };
+    let caller = Caller {
+        run_id: "inline".into(),
+        depth: 0,
+    };
+    app.live
+        .runs
+        .lock()
+        .unwrap()
+        .insert(caller.run_id.clone(), thread);
+    app.live.hub.set_run_mode(&caller.run_id, Mode::Auto);
+    let (tx, mut rx) = mpsc::channel(16);
+    app.live.hub.attach(&caller.run_id, tx);
+    let h = AppHarness(app.live.clone());
+    for path in [
+        "outside.md",
+        "../outside.md",
+        "link.md",
+        "fake.png",
+        "missing.md",
+    ] {
+        assert!(
+            h.show(&caller, "file", &json!({"path":path}))
+                .await
+                .is_err(),
+            "{path}"
+        );
+    }
+    for id in ["private", "disk", "missing"] {
+        assert!(
+            h.show(&caller, "artifact", &json!({"id":id}))
+                .await
+                .is_err(),
+            "{id}"
+        );
+    }
+    assert!(rx.try_recv().is_err());
+    let file = json!({"path":"notes.md","title":"Notes"});
+    h.show(&caller, "file", &file).await.unwrap();
+    assert!(
+        matches!(rx.try_recv(), Ok(AgentEvent::Widget{kind,data}) if kind=="file" && data==file)
+    );
+    h.show(&caller, "artifact", &json!({"id":"result"}))
+        .await
+        .unwrap();
+    assert!(
+        matches!(rx.try_recv(), Ok(AgentEvent::Widget{kind,data}) if kind=="artifact"
+        && data==json!({"id":"result","artifact_id":latest.id,"title":"New","language":"csv"}))
+    );
+}
+
 #[test]
 fn artifact_events_keep_their_stored_identity_when_delivery_is_delayed() {
     let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
@@ -619,13 +703,14 @@ async fn a_published_artifact_is_stored_once_and_opens_in_the_runs_chat() {
     // Cards: a good one reaches the chat, a bad one or a run with no chat is refused.
     let card = json!({"title": "Launch", "items": [{"label": "Draft", "state": "done"}]});
     let _ = rx.recv().await; // the v2 artifact event
-    show_card(&hub, Some(thread), run_id, "checklist", &card)
+    show_card(&store, &hub, Some(thread), run_id, "checklist", &card)
         .await
         .unwrap();
     assert!(
         matches!(rx.recv().await, Some(AgentEvent::Widget { kind, .. }) if kind == "checklist")
     );
     assert!(show_card(
+        &store,
         &hub,
         Some(thread),
         run_id,
@@ -634,15 +719,15 @@ async fn a_published_artifact_is_stored_once_and_opens_in_the_runs_chat() {
     )
     .await
     .is_err());
-    assert!(show_card(&hub, None, "nobody", "checklist", &card)
+    assert!(show_card(&store, &hub, None, "nobody", "checklist", &card)
         .await
         .is_err());
     // Slice 7c: a link to a file opens beside the run's thread, so it is a place only when the card has one.
     let beside = json!({"items": [{"label": "Form", "href": "sequence://file/src/form.tsx"}]});
-    assert!(show_card(&hub, None, run_id, "links", &beside)
+    assert!(show_card(&store, &hub, None, run_id, "links", &beside)
         .await
         .is_err());
-    show_card(&hub, Some(thread), run_id, "links", &beside)
+    show_card(&store, &hub, Some(thread), run_id, "links", &beside)
         .await
         .unwrap();
     assert!(matches!(rx.recv().await, Some(AgentEvent::Widget { kind, .. }) if kind == "links"));

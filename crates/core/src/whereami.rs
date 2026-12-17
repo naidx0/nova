@@ -82,7 +82,7 @@ pub const GUIDE: &[(&str, &str)] = &[
     ("artifact", "the page/document route in Nova (kind html for a drawing or page); never a provider artifact or scratch file; open true shows it beside this chat; id set to a local .html path shows that file in Nova's own Preview; a page wears Nova's look by itself: plain semantic html, no fonts, colours, backgrounds or page widths of its own unless the person asks for another look (show help lists the pieces)"),
     ("delegate", "start a sub-agent in its own coding thread the person can open; await its result"),
     ("thread_child", "open an empty sub-thread for one goal; nothing runs in it"),
-    ("show", "a card in the thread: table, chart, checklist, links, or setting; for a missing connector use setting items [{key: \"tool.<id>\"}], and sequence://settings/tools/<id> opens that connector in Settings"),
+    ("show", "inline in chat: file {path}, artifact {id}, table, chart, checklist, links, or setting; for a missing connector use setting items [{key: \"tool.<id>\"}], and sequence://settings/tools/<id> opens that connector in Settings"),
     ("approval_ask", "ask the person when their answer or approval is required"),
 ];
 

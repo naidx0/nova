@@ -311,10 +311,10 @@ fn language_name(l: &str) -> &str {
     }
 }
 
-/// Widget kinds the harness `show` tool renders in the chat (app/ui/src/widgets.tsx, shapes in genui.ts). `page` (wave 11)
-/// is a whole page made of the other kinds plus heading, text and a view-only filter (app/ui/src/pages.ts): the app shows it as
-/// a card that opens in the pane, with versions.
-pub const SHOW_KINDS: [&str; 14] = [
+/// Kinds accepted by the harness `show` tool. A page is a versioned document made of [`PAGE_BLOCKS`].
+pub const SHOW_KINDS: [&str; 16] = [
+    "file",
+    "artifact",
     "stats",
     "table",
     "explorer",
@@ -696,8 +696,33 @@ pub fn check_widget_in(
             SHOW_KINDS.join(", ")
         ));
     }
-    if !data.is_object() {
+    let Some(fields) = data.as_object() else {
         return Err("widget data must be a JSON object".into());
+    };
+    if kind == "file" {
+        return need(
+            thread.is_some()
+                && fields.keys().all(|k| matches!(k.as_str(), "path" | "title"))
+                && data["path"].as_str().is_some_and(|p| p.trim() == p && crate::applink::rel_path(p))
+                && data.get("title").is_none_or(|v| {
+                    v.as_str().is_some_and(|t| {
+                        !t.trim().is_empty() && t.len() <= INLINE_TITLE_MAX && !t.chars().any(char::is_control)
+                    })
+                }),
+            "a chat, path relative to its project (forward slashes, no ..), title? (up to 120 bytes)",
+        );
+    }
+    if kind == "artifact" {
+        return need(
+            thread.is_some()
+                && fields.len() == 1
+                && data["id"].as_str().is_some_and(|id| {
+                    !id.trim().is_empty()
+                        && id.chars().count() <= 128
+                        && !id.chars().any(char::is_control)
+                }),
+            "a chat and the id returned by artifact in that chat",
+        );
     }
     if kind == "inline" {
         return check_inline(data);
@@ -893,6 +918,35 @@ mod tests {
         }
         // It is a chat card, never a page block (a page cannot start a recording).
         assert!(!PAGE_BLOCKS.contains(&"voice_start"));
+    }
+
+    #[test]
+    fn inline_references_need_a_chat_and_only_take_a_path_or_published_key() {
+        use serde_json::json;
+        for (kind, data) in [
+            ("file", json!({"path":"specs/v1.md","title":"Draft"})),
+            ("artifact", json!({"id":"report"})),
+        ] {
+            assert_eq!(check_widget_in(kind, &data, Some(7)), Ok(()));
+            assert!(check_widget(kind, &data).is_err());
+        }
+        for path in [
+            "", "../a", "x/../a", "x\\..\\a", "/a", "D:/a", " ../a", "a\0b",
+        ] {
+            assert!(
+                check_widget_in("file", &json!({"path":path}), Some(7)).is_err(),
+                "{path}"
+            );
+        }
+        for (kind, data) in [
+            ("file", json!({"path":"a","title":42})),
+            ("file", json!({"path":"a","thread":"9"})),
+            ("artifact", json!({"id":12})),
+            ("artifact", json!({"id":"  "})),
+            ("artifact", json!({"id":"report","artifact_id":1})),
+        ] {
+            assert!(check_widget_in(kind, &data, Some(7)).is_err(), "{data}");
+        }
     }
 
     #[test]

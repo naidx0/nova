@@ -24,7 +24,7 @@ pub enum AppLink {
 }
 
 /// A path inside a project: relative, forward slashes, no `..`, `.` or empty part, no drive or scheme.
-fn rel_path(s: &str) -> bool {
+pub(crate) fn rel_path(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 512
         && !s.contains(['\\', ':', '\0'])

@@ -1022,7 +1022,19 @@ export function turnReply(rows: Record<string, any>[], live: string): string[] {
 // A visual fence as an agent writes one: the opener alone on its line, at the start of the line.
 export const visualFence = /^(`{3,}|~{3,})(nova-ui|html-live)[ \t]*\r?$/m;
 // An inline visual in a turn: drawn before reply run `at` (after the last run when `at` is the run count).
-export type TurnVisual = { at: number; key: string; data: InlineV1 };
+export type PreviewRef = { path: string; title?: string } | { artifact_id: number; title: string; language: string };
+export type TurnVisual = { at: number; key: string; data: InlineV1 | PreviewRef };
+
+// Read only the reference. Scope always comes from the open thread, never from a stored widget.
+function previewRef(kind: string, data?: Data): PreviewRef | undefined {
+  if (!data || typeof data !== "object") return;
+  const { path, title, artifact_id, language } = data;
+  if (kind === "file" && typeof path === "string" && path.trim() === path && !/[\\:\x00-\x1f]/.test(path) &&
+      path.split("/").every((part) => part && part !== "." && part !== "..") &&
+      (title === undefined || typeof title === "string")) return { path, title };
+  if (kind === "artifact" && Number.isSafeInteger(artifact_id) && artifact_id > 0 &&
+      typeof title === "string" && typeof language === "string") return { artifact_id, title, language };
+}
 export function workLog(turn: Data[], live: string, { active = false, channel = false } = {}) {
   const rows = mergeSteps(turn);
   const runs = turnReply(rows, live);
@@ -1040,7 +1052,8 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
     lastAuthor = undefined;
     if (m.kind !== "widget" || m.role === "user" || typeof m.body !== "string" || m.body.length > WIDGET_MAX) continue;
     const event = parsedBody(m);
-    const data = event?.type === "widget" && event.kind === "inline" && inlineData(event.data);
+    if (event?.type !== "widget") continue;
+    const data = event.kind === "inline" ? inlineData(event.data) : previewRef(event.kind, event.data);
     if (data) visuals.push({ at: runsSoFar, key: "w" + m.id, data });
   }
   const shown = visuals.length > 0 || runs.some((r) => visualFence.test(r));

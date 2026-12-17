@@ -390,3 +390,43 @@ button.jsonToggle {
 .tok-number {
   color: var(--u0);
 }
+
+/* Keep small documents content-sized and long ones independently scrollable. */
+.inlineFile .genuiHead {
+  color: var(--t2);
+}
+.inlineFile .genuiHead button {
+  gap: 6px;
+  padding-inline: 8px;
+  font-size: var(--f12);
+}
+.inlineFile .genuiHead svg {
+  width: 16px;
+  height: 16px;
+}
+.inlineBody {
+  padding: 12px;
+  max-height: min(45vh, 400px);
+}
+.inlineBody .filePreview {
+  max-height: min(40vh, 360px);
+  overflow: hidden;
+}
+.inlineBody :is(.tablePane, .tableScroll, .jsonTree, .notebook, .artifactPage) {
+  flex: auto;
+}
+.inlineBody .picturePane, .inlineBody .pictureStage {
+  flex: auto;
+}
+.inlineBody .pictureStage:not([data-actual]) img {
+  max-height: min(30vh, 260px);
+}
+.inlineBody .filePreview[data-kind="video"] {
+  height: min(36vh, 320px);
+}
+.inlineBody article {
+  padding: 0;
+}
+.inlineBody article > :last-child {
+  margin-bottom: 0;
+}
