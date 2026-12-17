@@ -171,7 +171,7 @@ function Reviews({ status, detail }: { status: PrStatus; detail: PrDetail | { er
       })}
       {words.map((r) => (
         <button type="button" key={r.id} className="prComment" disabled={!r.url} onClick={() => r.url && open(r.url)}>
-          <span className="prWhere">Changes requested</span>
+          <span className="prWhere prKind">Changes requested</span>
           <span className="prSaid"><b>{r.author}</b> {r.body}</span>
         </button>
       ))}
@@ -326,23 +326,25 @@ export function PrView({ data, thread, refresh, note }: {
     );
   if (s.state === "unknown")
     return (
-      <div className="prEmpty">
-        <AlertCircle />
-        <b>GitHub could not be read</b>
-        <p>{s.why}. Nothing merges and the watch sends nothing until it can.</p>
-        <button type="button" className="sq row" onClick={() => refresh()}>
-          <RefreshCw />
-          Try again
-        </button>
+      <>
+        <div className="prEmpty">
+          <AlertCircle />
+          <b>GitHub could not be read</b>
+          <p>{s.why}. Nothing merges and the watch sends nothing until it can.</p>
+          <button type="button" className="sq row" onClick={() => refresh()}>
+            <RefreshCw />
+            Try again
+          </button>
+        </div>
         {data.watch.watching && <Watch watch={data.watch} thread={thread} done={refresh} />}
-      </div>
+      </>
     );
   const [word, tone] = stateWord(s);
   const detail = data.detail && "threads" in data.detail ? data.detail : undefined;
   const live = s.state === "open" || s.state === "draft";
   return (
     <>
-      <header className="prHead">
+      <div className="prHead">
         <button type="button" className="prTitle" title="Open on GitHub" onClick={() => open(s.url)}>
           <b>{s.title}</b>
           <span className="prQuiet">#{s.number}</span>
@@ -357,7 +359,7 @@ export function PrView({ data, thread, refresh, note }: {
             </span>
           )}
         </div>
-      </header>
+      </div>
       <div className="prState" data-tone={tone}>
         <b>{word}</b>
         <span>{stateNote(s)}</span>

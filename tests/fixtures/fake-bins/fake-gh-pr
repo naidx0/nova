@@ -19,6 +19,8 @@ import sys
 
 
 def main():
+    # gh writes UTF-8 whatever the console's code page; a log line may hold any character.
+    sys.stdout.reconfigure(encoding="utf-8")
     world_path, args = sys.argv[1], sys.argv[2:]
     with open(world_path + ".log", "a", encoding="utf-8") as log:
         log.write(" ".join(args) + "\n")
