@@ -655,14 +655,14 @@ pub fn lead_note(all: &[Teammate]) -> Option<String> {
     Some(s)
 }
 
-/// Whether an interval routine is due: its interval has passed since it last started, or — never run — since the
-/// interval was set (`since`; a row without one is owed at once, as before) (ms clock).
+/// Whether an interval routine is due: its interval has passed since the later of its last start and when the interval
+/// was set or switched on (`since`; a row with neither is owed at once, as before) (ms clock).
 pub fn due(r: &Routine, last_started: Option<i64>, now_ms: i64) -> bool {
     let Some(every) = r.every_minutes.filter(|_| r.enabled) else {
         return false;
     };
     last_started
-        .or(r.since)
+        .max(r.since)
         .is_none_or(|t| now_ms - t >= i64::from(every) * 60_000)
 }
 
@@ -782,7 +782,7 @@ fn owed_since(
     }
     let every = r.every_minutes.filter(|_| due(r, last_started, now_ms))?;
     last_started
-        .or(r.since)
+        .max(r.since)
         .map(|base| base + i64::from(every) * 60_000)
 }
 
@@ -816,7 +816,7 @@ pub fn next_run(
     }
     let every = r.every_minutes?;
     last_started
-        .or(r.since)
+        .max(r.since)
         .map(|base| base + i64::from(every) * 60_000)
 }
 
