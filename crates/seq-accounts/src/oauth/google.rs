@@ -27,7 +27,7 @@ use std::time::Duration;
 pub const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 /// Google's token endpoint.
 pub const TOKEN: &str = "https://oauth2.googleapis.com/token";
-/// The read-only scope, the default grant (plan rule 3); wider ones come with the grant row (slice 4).
+/// The read-only scope, the default grant (plan rule 3); wider ones come with the grant row.
 pub const GMAIL_READ: &str = "https://www.googleapis.com/auth/gmail.readonly";
 /// A token with less than this many seconds left is refreshed.
 pub const MARGIN_SECS: u64 = 300;
