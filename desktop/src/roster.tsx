@@ -431,8 +431,9 @@ export function modelOf(provider: Provider | undefined, id?: string) {
 // A Pilot's direct message works in one folder: the one chosen for it (on its page, or sent with a message), else Nova
 // Workspace. Its composer says which, so a folder is never assumed and then dropped.
 export function pilotPlaceholder(name: string, folder?: string | null) {
-  return "Message " + name + " in " + (folder?.split(/[\\/]/).filter(Boolean).at(-1) || "Nova Workspace");
+  return "Message " + name + " in " + pilotFolderName(folder);
 }
+export const pilotFolderName = (folder?: string | null) => folder?.split(/[\\/]/).filter(Boolean).at(-1) || "Nova Workspace";
 
 export function PilotModel({ pilot, provider, refresh, open, show }: {
   pilot: Pilot;

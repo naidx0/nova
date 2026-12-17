@@ -574,7 +574,10 @@ test("a Pilot's details: one model and effort pill, no unexplained token meter",
   assert.match(html, /Opus 5\.5/);
   assert.match(html, /class="meLevel">High</);
   assert.match(html, /Project folder/);
-  assert.match(html, /Choose project folder/);
+  // The folder is a row once its DM is read (pilot_live.test.tsx); until then the row holds its place, with no Choose
+  // button that a known folder would then replace.
+  assert.match(html, /class="folderRow" aria-busy="true"/);
+  assert.doesNotMatch(html, /Choose project folder/);
   // The week's run tally left the details beside a DM: it said nothing there and clipped at the pane's edge.
   assert.doesNotMatch(html, /This week/);
   assert.doesNotMatch(html, /tokens/i);

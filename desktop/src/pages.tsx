@@ -34,6 +34,7 @@ import {
   Palette,
   Clock,
   Reset,
+  FolderOpen,
 } from "./icons";
 import {
   call,
@@ -92,6 +93,7 @@ import {
   SEARCH_FROM,
   syncPilots,
   useScore,
+  pilotFolderName,
 } from "./roster";
 
 import { ProviderLogo, ServiceLogo } from "./connectors_logos";
@@ -2349,7 +2351,9 @@ function PilotSettings({ pilot, providers, refresh }: {
   );
 }
 
-function PilotFolder({ pilot, draft, change, refresh, rev }: {
+// The folder a Pilot's DM works in, as one row: its name, its whole path on hover, Change, and Clear back to the default.
+// Only a DM that cannot be read asks to choose one.
+export function PilotFolder({ pilot, draft, change, refresh, rev }: {
   pilot: Pilot;
   draft?: string | null;
   change?: (path: string | null) => void;
@@ -2357,7 +2361,8 @@ function PilotFolder({ pilot, draft, change, refresh, rev }: {
   rev?: number;
 }) {
   const dm = useQuery("dm", { id: pilot.id }, rev);
-  const path = draft === undefined ? dm.data?.project : draft;
+  // Undefined until the DM is read; null is the default folder.
+  const path: string | null | undefined = draft === undefined ? (dm.data ? dm.data.project ?? null : undefined) : draft;
   const [saving, setSaving] = useState(false);
   const [error, fail] = useState("");
   async function pick(clear: boolean) {
@@ -2380,11 +2385,31 @@ function PilotFolder({ pilot, draft, change, refresh, rev }: {
   return (
     <div className="pilotFolder">
       <span>Project folder</span>
-      <button type="button" className="pill" disabled={saving} onClick={() => pick(false)}>
-        {path ? "Change folder" : "Choose project folder"}
-      </button>
-      {path && <button type="button" disabled={saving} onClick={() => pick(true)}>Clear</button>}
-      <small className="muted">{path || "Nova Workspace"}</small>
+      {path === undefined && dm.error ? (
+        <button type="button" className="pill" disabled={saving} onClick={() => pick(false)}>
+          Choose project folder
+        </button>
+      ) : (
+        <div className="folderRow" aria-busy={path === undefined || undefined}>
+          <FolderOpen />
+          {path === undefined ? <span className="folderName" /> : (
+            <span className="folderName" title={path ?? pilotFolderName(null)}>
+              <b className="truncate">{pilotFolderName(path)}</b>
+              <small className={path ? "truncate path" : "truncate"}>{path ?? "Default"}</small>
+            </span>
+          )}
+          {path !== undefined && (
+            <button type="button" aria-label="Change project folder" disabled={saving} onClick={() => pick(false)}>
+              Change
+            </button>
+          )}
+          {path && (
+            <button type="button" aria-label="Clear project folder" title="Back to the default folder" disabled={saving} onClick={() => pick(true)}>
+              Clear
+            </button>
+          )}
+        </div>
+      )}
       {(error || dm.error) && <small role="alert">{error || dm.error}</small>}
     </div>
   );

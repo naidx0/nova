@@ -1610,6 +1610,7 @@ footer[inert] {
 .conversation .prompt,
 .conversation article {
   width: fit-content;
+  min-width: 0;
   max-width: 80%;
   padding: 8px 12px;
   font-size: var(--f14);
@@ -1627,6 +1628,14 @@ footer[inert] {
 }
 .conversation article > :last-child {
   margin-bottom: 0;
+}
+/* A reply with a code block or a table may use the whole column, and what is still wider scrolls inside the bubble
+   with a resting thumb, so a long line never looks cut off at the bubble's edge. */
+.conversation article:has(.code, table) {
+  max-width: 100%;
+}
+.conversation article :is(pre, table)::-webkit-scrollbar-thumb {
+  background: var(--line2);
 }
 @container (max-width: 500px) {
   .chat:not(.new) .composer {
@@ -2145,6 +2154,31 @@ article .fileRef:hover > code {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.pilotLive > .waitingOn {
+  margin: 8px 0;
+}
+/* A bubble that arrives while its conversation is open rises in once (main.tsx Transcript), as does the live block when
+   a turn starts: what was there when it opened, and every redraw or poll after, stays still. */
+@media (prefers-reduced-motion: no-preference) {
+  .conversation [data-rise],
+  .conversation .pilotLive:not([data-leaving]) {
+    animation: enter var(--med) var(--settle);
+  }
+}
+/* Its turn over, the live block folds away instead of vanishing, so the reply above it settles rather than drops. */
+.pilotLive[data-leaving] {
+  overflow: hidden;
+  pointer-events: none;
+  interpolate-size: allow-keywords;
+  animation: leave var(--t-fold) var(--soft) forwards;
+}
+@keyframes leave {
+  to {
+    height: 0;
+    padding-bottom: 0;
+    opacity: 0;
+  }
 }
 /* A turn waiting on its subagents: one calm line in the run's own place, the active ring, how many, the newest one,
    then Details and Stop. */
@@ -5087,6 +5121,55 @@ button.filehead .stats,
 }
 .pilotFolder > button {
   min-width: 0;
+}
+/* A Pilot's folder: one flat card with the folder glyph, its name over its whole path trimmed to the pane, and quiet
+   actions that never wrap. */
+.folderRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-basis: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 4px 0 12px;
+  border-radius: var(--r-xs);
+  background: var(--s1);
+}
+.folderRow > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--t2);
+}
+.folderName {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+.folderName > b {
+  font-size: var(--f13);
+  font-weight: 500;
+  color: var(--t1);
+}
+.folderName > small {
+  font-size: var(--f11);
+  color: var(--t3);
+}
+.folderName > .path {
+  font-family: var(--mono);
+}
+.folderRow > button {
+  flex: none;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--f12);
+  white-space: nowrap;
+}
+.folderRow > button:not(:disabled):hover {
+  background: var(--s2);
 }
 .pilotLook > div > small {
   grid-column: 1 / -1;

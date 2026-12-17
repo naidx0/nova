@@ -66,7 +66,7 @@ import {
   toneName,
   toolIcons,
 } from "./icons";
-import { setMotion } from "./motion";
+import { ms, setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
@@ -1019,10 +1019,26 @@ export function Transcript({
   const el = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const still = useRef(0);
+  // The column keeps to its end from its first paint and whenever it or its pane changes size (a streamed word, the
+  // live block coming or folding, a picture loading, the composer growing), in the frame it changes, so the bubble
+  // being written never drops out of view and jumps back. Scrolled up, it stays where the person put it.
   useLayoutEffect(() => {
-    if (follow.current && el.current && window.getSelection()?.isCollapsed)
-      el.current.scrollTop = el.current.scrollHeight;
-  }, [messages, live, changes]);
+    const pane = el.current;
+    const column = pane?.firstElementChild;
+    if (!pane || !column) return;
+    const keep = () => {
+      if (follow.current && window.getSelection()?.isCollapsed) pane.scrollTop = pane.scrollHeight;
+    };
+    keep();
+    const sizes = new ResizeObserver(keep);
+    sizes.observe(pane);
+    sizes.observe(column);
+    return () => sizes.disconnect();
+  }, []);
+  // A bubble rises in when it arrives while the conversation is open; what was there when it opened stays still.
+  const [opened] = useState(Date.now);
+  const arrived = (row?: Data) => !!conversation && !!row && row.created_at >= opened - SENT_SLACK_MS;
+  const leaving = useLeaving(working && !!conversation?.pilot);
   function byline(id?: string) {
     if (!conversation) return {};
     const member = conversation.members.find((m) => m.id === id);
@@ -1054,6 +1070,8 @@ export function Transcript({
   const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
   const now = ours ? last ?? [] : [];
   const verb = pilotVerb(now, !!live);
+  // This turn's reply has begun (streamed or stored): its byline carries the Pilot's mark, so the live line does not.
+  const replied = ours && writing;
   return (
     <div
       className="scroll transcript"
@@ -1080,9 +1098,12 @@ export function Transcript({
             (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
               (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
           ) : [];
+          const bylines = reply.map((_, i) => byline(authors[i]?.author || conversation?.speaker));
           return (
             <section key={first.id}>
-              {first.role === "user" && <Message user text={first.body} author={first.author} thread={thread} />}
+              {first.role === "user" && (
+                <Message user text={first.body} author={first.author} thread={thread} rise={arrived(first)} />
+              )}
               <Steps
                 rows={log}
                 hideThinking={!!conversation}
@@ -1105,16 +1126,18 @@ export function Transcript({
               <Suspense fallback={null}>
                 <Switches turn={turn} all={shown} />
               </Suspense>
-              {/* One keyed list: a visual keeps its frame when words arrive after it. */}
+              {/* One keyed list: a visual keeps its frame when words arrive after it. Bubbles in a row from one
+                  sender stack under its first byline. */}
               {reply.flatMap((text, i) => [
                 ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
                 <Message
                   key={i}
-                  {...byline(authors[i]?.author || conversation?.speaker)}
+                  {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
                   user={false}
                   inline={!conversation}
                   text={text}
                   streaming={active && !!live && i === reply.length - 1}
+                  rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
                 />,
               ])}
               {visuals.filter((v) => v.at >= reply.length).map((v) => <Visual key={v.key} data={v.data} />)}
@@ -1137,14 +1160,17 @@ export function Transcript({
           );
         })}
         {!groups.length && live && (
-          <Message {...byline(conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working} />
+          <Message {...byline(conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working}
+            rise={!!conversation} />
         )}
-        {working && conversation?.pilot ? (
+        {(working || leaving) && conversation?.pilot ? (
           <PilotLive
             turn={now}
-            writing={!!live}
+            writing={!!live || (leaving && replied)}
             since={now[0]?.created_at ?? sent}
-            face={<Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
+            leaving={leaving}
+            stop={stopTurn}
+            face={replied || live ? undefined : <Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
           />
         ) : working && (writing || conversation || !groups.length) && (
           <Working since={groups.at(-1)?.[0]?.created_at} verb={conversation ? "Working" : liveVerb(groups.at(-1) ?? [])} />
@@ -1160,6 +1186,21 @@ export function Transcript({
 }
 // A stored message's time and the moment it was sent are read from two clocks of one computer.
 const SENT_SLACK_MS = 2000;
+// The live block of a Pilot's DM stays a moment after its turn ends, folding away (theme.css .pilotLive[data-leaving]),
+// so the reply above it settles instead of dropping by the block's height. Under reduced motion it goes at once.
+function useLeaving(on: boolean) {
+  const [held, hold] = useState(on);
+  useEffect(() => {
+    if (on) return void hold(true);
+    if (!held) return;
+    const fold = matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? 0
+      : ms(getComputedStyle(document.documentElement).getPropertyValue("--t-fold"));
+    const timer = window.setTimeout(() => hold(false), fold);
+    return () => clearTimeout(timer);
+  }, [on, held]);
+  return held && !on;
+}
 function Thumbnail({ file }: { file: File }) {
   const img = useRef<HTMLImageElement>(null);
   useEffect(() => {
