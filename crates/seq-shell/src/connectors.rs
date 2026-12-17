@@ -6043,6 +6043,10 @@ mod rev1259;
 mod web_search_tests;
 
 #[cfg(test)]
+#[path = "connectors_try_tests.rs"]
+mod try_tests;
+
+#[cfg(test)]
 /// #1051: dedup keys on the connector, a failed post is forgotten, a re-attached
 /// run gets its card, concurrent refusals post one.
 mod rev1271_tests {

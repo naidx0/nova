@@ -1,0 +1,203 @@
+//! The add sheet's Test connection (`connector_try`) and each connector's state in the list (`connectors_list`'s
+//! `states`), on the fake MCP server: nothing is saved by a test, a failure says why, and each row says what its server
+//! last answered.
+use super::*;
+use sequence_core::Store;
+
+fn app() -> Api {
+    Api {
+        store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
+        trace_db_path: None,
+        hub: sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask).0,
+        socket: std::path::PathBuf::new(),
+        runs: Arc::default(),
+        events: Arc::new(crate::NoEvents),
+        live: Default::default(),
+    }
+}
+
+const SERVER: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/fake-mcp/server.mjs"
+);
+
+fn stdio(name: &str, command: &str, args: &[&str]) -> Draft {
+    Draft {
+        name: name.into(),
+        kind: cx::Kind::Stdio,
+        command: command.into(),
+        args: args.iter().map(|a| a.to_string()).collect(),
+        url: String::new(),
+    }
+}
+
+fn secret(key: &str, place: cx::Place, value: &str) -> SecretValue {
+    SecretValue {
+        key: key.into(),
+        place,
+        value: value.into(),
+    }
+}
+
+/// The fake server over HTTP, wanting header `want` when it is not empty; stopped when dropped.
+struct Http(std::process::Child, String);
+
+impl Http {
+    fn start(want: &str) -> Http {
+        use std::io::BufRead;
+        let mut cmd = std::process::Command::new("node");
+        cmd.args([SERVER, "--http", "--tools", "2"])
+            .env("FAKE_HEADER", want)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped());
+        sequence_core::process::hide_console(&mut cmd);
+        let mut child = cmd.spawn().expect("node starts the fake server");
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let port = line.trim().strip_prefix("PORT ").unwrap().to_string();
+        Http(child, format!("http://127.0.0.1:{port}/mcp"))
+    }
+}
+
+impl Drop for Http {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Test connection starts the draft's server with the values typed on the sheet, lists its tools and keeps nothing:
+/// no row, no secret.
+#[tokio::test]
+async fn a_draft_is_tested_without_saving_it() {
+    let app = app();
+    let d = stdio("Files", "node", &[SERVER, "--tools", "3"]);
+    let got = app
+        .connector_try(
+            d,
+            Some(vec![secret("FAKE_SECRET", cx::Place::Env, "typed-1")]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(got.error, None, "{got:?}");
+    assert_eq!(got.tools, ["tool_0", "tool_1", "tool_2"]);
+    assert!(!got.sign_in);
+    assert!(app.store.lock().unwrap().connectors().unwrap().is_empty());
+    assert_eq!(
+        seq_vault::connector_load("c-files", "FAKE_SECRET").unwrap(),
+        None
+    );
+}
+
+/// A server that does not start says why; one that wants a sign-in says so; the header typed on the sheet is sent.
+#[tokio::test]
+async fn a_draft_that_fails_says_why() {
+    let app = app();
+    let gone = app
+        .connector_try(stdio("Gone", "no-such-server-cmd", &[]), None)
+        .await
+        .unwrap();
+    assert!(gone.tools.is_empty());
+    let why = gone.error.unwrap_or_default();
+    assert!(why.contains("did not start"), "{why}");
+    let server = Http::start("X-Api-Key");
+    let http = |headers: Vec<SecretValue>| {
+        let d = Draft {
+            name: "Docs".into(),
+            kind: cx::Kind::Http,
+            url: server.1.clone(),
+            ..Draft::default()
+        };
+        app.connector_try(d, Some(headers))
+    };
+    let locked = http(vec![]).await.unwrap();
+    assert!(locked.sign_in, "{locked:?}");
+    assert!(locked.tools.is_empty());
+    let open = http(vec![secret("X-Api-Key", cx::Place::Header, "k-typed")])
+        .await
+        .unwrap();
+    assert_eq!(
+        (open.error, open.tools),
+        (None, vec!["tool_0".into(), "tool_1".into()])
+    );
+}
+
+/// The sheet's own checks run before anything starts.
+#[tokio::test]
+async fn a_draft_the_checks_refuse_starts_nothing() {
+    let app = app();
+    let no_name = app.connector_try(stdio(" ", "node", &[]), None).await;
+    assert_eq!(
+        no_name.unwrap_err(),
+        "Give the connector a name of 1 to 40 characters."
+    );
+    let header_on_command = app
+        .connector_try(
+            stdio("Files", "node", &[SERVER]),
+            Some(vec![secret("X-Api-Key", cx::Place::Header, "v")]),
+        )
+        .await;
+    assert!(header_on_command
+        .unwrap_err()
+        .contains("Headers are for HTTP servers"));
+}
+
+/// Each row in the list says what its server last answered: listed its tools, needs a sign-in (a secret it names is not
+/// kept, or a 401), failed with why, or never asked. The list carried none of it, so a server that never started read
+/// like one that worked.
+#[tokio::test]
+async fn each_connector_says_what_its_server_last_said() {
+    let app = app();
+    let row = |name: &str, f: &dyn Fn(&mut Connector)| {
+        let mut c = cx::validate(&stdio(name, "node", &[]), &[], &[]).unwrap();
+        f(&mut c);
+        app.store.lock().unwrap().put_connector(&c).unwrap();
+        c.id
+    };
+    let ok = row("Works", &|c| {
+        c.tool_count = Some(2);
+        c.checked_at = Some(1);
+    });
+    let broken = row("Broken", &|c| {
+        c.checked_at = Some(1);
+        c.last_error = Some("Broken did not start: this computer has no command named x.".into());
+    });
+    let fresh = row("Fresh", &|_| {});
+    let unkept = row("Unkept", &|c| {
+        c.checked_at = Some(1);
+        c.tool_count = Some(1);
+        c.secrets = vec![cx::SecretKey {
+            key: "API_TOKEN".into(),
+            place: cx::Place::Env,
+        }];
+    });
+    let wants = row("Wants", &|c| {
+        c.kind = cx::Kind::Http;
+        c.command.clear();
+        c.url = "https://mcp.example.test/mcp".into();
+        c.checked_at = Some(1);
+        c.last_error = Some(format!(
+            "{SIGN_IN_WANTED}; the connector needs a new sign-in"
+        ));
+    });
+    let v = app.connectors_list(None).unwrap();
+    let said = |id: &str| {
+        let s = &v.states[id];
+        (s.answer, s.error.as_deref())
+    };
+    assert_eq!(said(&ok), (Answer::Ok, None));
+    assert_eq!(
+        said(&broken),
+        (
+            Answer::Broken,
+            Some("Broken did not start: this computer has no command named x.")
+        )
+    );
+    assert_eq!(said(&fresh), (Answer::NotAsked, None));
+    assert_eq!(said(&unkept), (Answer::NeedsSignIn, None));
+    assert_eq!(said(&wants), (Answer::NeedsSignIn, None));
+    let json = crate::json_to_string(&v).unwrap();
+    assert!(json.contains(r#""states":{"#), "{json}");
+}
