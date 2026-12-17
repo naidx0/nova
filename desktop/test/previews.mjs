@@ -253,10 +253,12 @@ try {
   await files.locator(".tableRow").first().waitFor();
   assert.equal(await files.locator(".td").first().innerText(), "Lyon", "Preview reads the draft");
   await snap("files-cities-draft");
-  for (const name of ["wide.csv", "long.jsonl", "long.ipynb"]) {
+  // Wait for this file's notice, since the previous preview also has one.
+  for (const [name, kind] of [["wide.csv", "csv"], ["long.jsonl", "jsonl"], ["long.ipynb", "notebook"]]) {
     await pick(name);
-    await files.getByText(/Preview truncated/).waitFor();
-    if (name === "long.ipynb") assert.equal(await files.locator(".nbCell").count(), 200);
+    const pane = files.locator(".filePreview[data-kind=" + kind + "]");
+    await pane.getByText(/Preview truncated/).waitFor();
+    if (kind === "notebook") assert.equal(await pane.locator(".nbCell").count(), 200);
     await snap("files-" + name.replace(".", "-"));
   }
   // A picture whose bytes are text is never drawn; a table past the cap is not read and says its size.
