@@ -2208,7 +2208,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <SideThreads agents={children} pending={home.pending} open={open} />
             </Suspense>
           )}
-          {coding && !detail.data?.imported && !guest && scope.project && (
+          {!detail.data?.imported && coding && !guest && scope.project && (
             <Suspense fallback={null}>
               <ActionsButton scope={{ thread, project: scope.project }} open={open} mac={mac} />
             </Suspense>
