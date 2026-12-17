@@ -352,8 +352,8 @@ test("a PDF's bytes go to a private file of their own, and a file opens with the
   assert.deepEqual(calls, [["show", "C:/Studio/setup.exe"]], "a program is shown in its folder, never opened");
   assert.deepEqual(asked[0], { thread: "7", project: undefined, path: "setup.exe" }, "only the engine names the file");
   await assert.rejects(host.systemOpen({ thread: "7" }, true, request, shell), /Missing path/);
-  // The host rechecks the engine's answer against the live file, so the positive control needs a real PDF.
-  const project = realpathSync(mkdtempSync(join(tmpdir(), "open-test-")));
+  // Rust canonicalizes to long names. The JS realpath fallback can keep an 8.3 Windows temp alias.
+  const project = realpathSync.native(mkdtempSync(join(tmpdir(), "open-test-")));
   try {
     const path = join(project, "r.pdf");
     const bytes = fixture("report.pdf");
@@ -414,7 +414,7 @@ test("a large JSON Lines preview bounds parsing before rendering", (t) => {
 });
 
 test("a file changed after lookup cannot reach the system app", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "changed-file-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "changed-file-")));
   const project = join(root, "Studio");
   const path = join(project, "report.pdf");
   const bytes = fixture("report.pdf");
@@ -427,6 +427,7 @@ test("a file changed after lookup cannot reach the system app", async () => {
   try {
     mkdirSync(project);
     writeFileSync(path, Buffer.alloc(bytes.length, 65));
+    assert.equal(path, realpathSync.native(path), "the mock must start with a canonical path before any swap");
     await assert.rejects(open(), /changed/i, "same length and time, different header");
     writeFileSync(path, bytes);
     if (process.platform !== "win32") {
