@@ -20,6 +20,7 @@ g.nova = { call: async () => null, listen: () => () => {}, folder: async () => u
 const app = await import("../src/main");
 const { pilotVerb, PilotLive } = await import("../src/message");
 const pages = await import("../src/pages");
+const { Bot, pilotFolderName } = await import("../src/roster");
 
 const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const rule = (selector: string) => {
@@ -35,19 +36,21 @@ const said = (delta: string, at: number) =>
   ({ id: ++id, role: "agent", kind: "text", body: JSON.stringify({ type: "text", delta }), created_at: at });
 const step = (label: string, target: string, at: number, kind?: string) =>
   ({ id: ++id, role: "agent", kind: "step", body: JSON.stringify({ type: "step", label, target, kind }), created_at: at });
-const dm = (messages: any[], working: boolean, sent?: number) =>
+const dm = (messages: any[], working: boolean, sent?: number, live = "", stopTurn?: () => void) =>
   renderToStaticMarkup(
     <app.Transcript
       messages={messages}
-      live=""
+      live={live}
       working={working}
       sent={sent}
       changes={[]}
       artifacts={[]}
       open={() => {}}
+      stopTurn={stopTurn}
       conversation={{ pilot: scout, members: [], pilots: [scout] }}
     />,
   );
+const count = (html: string, pattern: RegExp) => (html.match(pattern) || []).length;
 
 test("a Pilot's DM shows its moving mark and Thinking the moment a message is sent, before the store has it", () => {
   const sent = Date.now();
@@ -146,6 +149,67 @@ test("a channel keeps its plain Working line", () => {
   assert.match(html, /<span class="shimmer">Working<\/span>/);
 });
 
+test("a bubble that arrives while its DM is open rises in once; what was there when it opened stays still", () => {
+  const opened = Date.now();
+  const before = [user("Hi", opened - 60_000), said("Hello.", opened - 59_000)];
+  assert.doesNotMatch(dm(before, false), /data-rise/, "opening a DM never replays its history");
+  // A poll brings the next turn: its prompt, the reply's byline and its bubble rise, and nothing before them.
+  const after = dm([...before, user("Check the build", opened + 1_000), said("All green.", opened + 2_000)], false);
+  assert.equal(count(after, /data-rise/g), 3);
+  assert.match(after, /<div class="prompt"[^>]*>(?:(?!<\/div>).)*Hi<\/div>/, "the old prompt is drawn");
+  assert.doesNotMatch(after, /<div class="prompt" data-rise="">(?:(?!<\/div>).)*Hi</, "and stays still");
+  assert.match(after, /<div class="prompt" data-rise=""><div class="promptText">Check the build<\/div>/);
+  assert.match(after, /<div class="author" data-rise="">[\s\S]*?<article data-rise=""[^>]*>[\s\S]*?All green\./);
+  // A reply that starts streaming in a turn already running when the DM opened still rises as it appears.
+  const running = dm([user("Go", opened - 10_000)], true, undefined, "On it");
+  assert.match(running, /<article class="streaming" data-rise="">/);
+});
+
+test("the bubbles rise and the live block folds away on the compositor's terms, and never under reduced motion", () => {
+  const motion = css.slice(css.indexOf("\n@media (prefers-reduced-motion: no-preference) {\n  .conversation [data-rise]"));
+  assert.match(motion, /^\n@media \(prefers-reduced-motion: no-preference\) \{\n  \.conversation \[data-rise\],\n  \.conversation \.pilotLive:not\(\[data-leaving\]\) \{\n    animation: enter var\(--med\) var\(--settle\);/);
+  assert.match(rule(".pilotLive[data-leaving]"), /animation: leave var\(--t-fold\) var\(--soft\) forwards;/);
+  assert.match(rule(".pilotLive[data-leaving]"), /interpolate-size: allow-keywords;/);
+  assert.match(css, /@keyframes leave \{\n  to \{\n    height: 0;\n    padding-bottom: 0;\n    opacity: 0;\n  \}\n\}/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\n  \*, \*::before, \*::after \{\n    animation: none !important;/);
+  const leaving = renderToStaticMarkup(<PilotLive face={null} turn={[user("Go", Date.now())]} leaving />);
+  assert.match(leaving, /^<div class="pilotLive" data-leaving="" aria-hidden="true">/, "a block on its way out is not read again");
+});
+
+test("once the reply streams in, the Pilot's mark sits on its bubble alone, not on the live line under it too", () => {
+  const sent = Date.now() - 5_000;
+  const turn = [user("Check the build", sent + 50), step("Ran", "npm test", sent + 1_000, "term")];
+  const thinking = dm(turn, true, sent);
+  assert.equal(count(thinking, /<svg class="bot /g), 1, "before words, the live line carries the mark");
+  const writing = dm(turn, true, sent, "All gre");
+  assert.equal(count(writing, /<svg class="bot /g), 1, "one mark, on the reply's byline");
+  assert.match(writing, /<div class="author"[^>]*><svg class="bot /);
+  assert.match(writing, /<div class="working"><span class="spin spn-ring"[\s\S]*?<span class="shimmer">Writing…<\/span>/);
+  const live = renderToStaticMarkup(<PilotLive face={<Bot id="scout" />} turn={turn} writing />);
+  assert.doesNotMatch(live, /<svg class="bot /);
+});
+
+test("a long command a Pilot runs in its DM is the waiting line: the whole command on hover, its clock, Details and Stop", () => {
+  const sent = Date.now() - 30_000;
+  const command = "npm run build --workspace=desktop -- --mode production --minify --sourcemap --outDir dist/release-candidate";
+  const term = (status: string, at: number) => ({
+    id: ++id, role: "agent", kind: "step", run_id: 1, created_at: at,
+    body: JSON.stringify({ type: "step", kind: "term", label: "Ran", target: command, status, id: "c1" }),
+  });
+  const turn = [user("Ship it", sent + 50), step("Searched", "build.log", sent + 1_000, "search"), term("running", sent + 2_000)];
+  const html = dm(turn, true, sent, "", () => {});
+  assert.match(html, /class="pilotLive"[\s\S]*<div class="waitingOn" role="status">/);
+  assert.match(html, /<span class="verb shimmer">Waiting<\/span>/);
+  assert.ok(html.includes('<span class="what truncate cmd" title="' + command + '">' + command + "</span>"));
+  assert.match(html, /<span class="clock">\d+s<\/span><button type="button" aria-haspopup="dialog">Details<\/button><button type="button">Stop<\/button>/);
+  assert.doesNotMatch(html, /class="shimmer">Running /, "the command never rides on the shimmering line, cut off at its edge");
+  assert.match(html, /class="step" data-kind="search"/, "the steps before it stay listed under it");
+  // The command finished: the line goes back to the Pilot's own.
+  const done = dm([...turn, term("done", sent + 9_000)], true, sent, "", () => {});
+  assert.doesNotMatch(done, /waitingOn/);
+  assert.match(done, /data-mood="working"/);
+});
+
 const home = {
   workbench: { threads: [], sessions: {} },
   projects: [],
@@ -210,6 +274,44 @@ test("the Project folder header puts its title on its own line so its buttons ne
   assert.match(rule(".pilotFolder > span"), /^(?![\s\S]*margin-right: auto)/);
   assert.match(rule(".pilotFolder"), /flex-wrap: wrap;/);
   assert.match(rule(".inspector"), /min-width: 0;/, "a long line never widens the pane past the window");
+  // Before the DM's folder is read, its row holds its place with no name and no action, so nothing flashes a
+  // Choose button that a known folder then replaces.
   const html = details({});
-  assert.match(html, /<div class="pilotFolder"><span>Project folder<\/span><button[^>]*>Choose project folder<\/button>/);
+  assert.match(html, /<div class="pilotFolder"><span>Project folder<\/span><div class="folderRow" aria-busy="true"><svg[^>]*>[\s\S]*?<\/svg><span class="folderName"><\/span><\/div><\/div>/);
+  assert.doesNotMatch(html, /Choose project folder/);
+});
+
+const folder = (draft?: string | null) =>
+  renderToStaticMarkup(<pages.PilotFolder pilot={scout as any} draft={draft} change={() => {}} />);
+
+test("a Pilot's chosen folder is one compact row: its name, its whole path on hover, Change and Clear", () => {
+  const path = "C:/Users/dana/Agent Work";
+  const html = folder(path);
+  assert.match(html, /^<div class="pilotFolder"><span>Project folder<\/span><div class="folderRow"><svg/);
+  assert.ok(html.includes('<span class="folderName" title="' + path + '"><b class="truncate">Agent Work</b><small class="truncate">' + path + "</small></span>"));
+  assert.match(html, /<button type="button" aria-label="Change project folder">Change<\/button>/);
+  assert.match(html, /<button type="button" aria-label="Clear project folder" title="Back to the default folder">Clear<\/button><\/div><\/div>$/);
+  assert.doesNotMatch(html, /Choose project folder/, "a folder is set, so nothing asks to choose one");
+  assert.equal(pilotFolderName("D:\\work\\Agent Work\\"), "Agent Work", "a Windows path names its last folder");
+});
+
+test("the default folder reads as chosen too: its name, Default under it, Change and no Clear", () => {
+  const html = folder(null);
+  assert.ok(html.includes('<span class="folderName" title="' + pilotFolderName(null) + '"><b class="truncate">' + pilotFolderName(null) + '</b><small class="truncate">Default</small></span>'));
+  assert.match(html, />Change<\/button><\/div><\/div>$/);
+  assert.doesNotMatch(html, />Clear</);
+  assert.doesNotMatch(html, /Choose project folder/);
+});
+
+test("the folder row is a flat card that fits the details pane: it trims its name and path, and its actions never wrap", () => {
+  assert.match(rule(".folderRow"), /flex-basis: 100%;/);
+  assert.match(rule(".folderRow"), /min-width: 0;/);
+  assert.match(rule(".folderRow"), /min-height: 40px;/);
+  assert.match(rule(".folderRow"), /border-radius: var\(--r-xs\);/);
+  assert.match(rule(".folderRow"), /background: var\(--s1\);/);
+  assert.match(rule(".folderName"), /flex: 1;/);
+  assert.match(rule(".folderName"), /min-width: 0;/);
+  assert.match(rule(".folderName > small"), /font: var\(--f11\) var\(--mono\);/);
+  assert.match(rule(".folderRow > button"), /flex: none;/);
+  assert.match(rule(".folderRow > button"), /white-space: nowrap;/);
 });

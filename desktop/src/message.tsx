@@ -199,6 +199,7 @@ export const Message = memo(function Message({
   author,
   face,
   thread,
+  rise = false,
 }: {
   text: string;
   user: boolean;
@@ -208,7 +209,11 @@ export const Message = memo(function Message({
   face?: React.ReactNode;
   // A prompt's thread: its pasted pictures are read from where that thread runs.
   thread?: string;
+  // It arrived while its conversation was open, so it rises in (theme.css [data-rise]). Read once: a later redraw never
+  // starts it again or cuts it short.
+  rise?: boolean;
 }) {
+  const [risen] = useState(rise || undefined);
   const [more, set] = useState(false);
   const [, loaded] = useState(!!markdown);
   const pasted = useMemo(() => (user && thread ? pastedPictures(text) : { text, paths: [] }), [user, thread, text]);
@@ -221,7 +226,7 @@ export const Message = memo(function Message({
     // A long prompt keeps every word: closed, it stops at six lines and its last two fade out (theme.css).
     const long = text.length > 700 || text.split("\n").length > 10;
     return (
-      <div className="prompt" data-fold={long ? (more ? "open" : "closed") : undefined}>
+      <div className="prompt" data-rise={risen && ""} data-fold={long ? (more ? "open" : "closed") : undefined}>
         {text && <div className="promptText">{text}</div>}
         {/* Read from where the thread runs; it comes with the Markdown renderer, loaded after first paint. */}
         {thread && Pasted && pasted.paths.map((path) => <Pasted key={path} thread={thread} path={path} />)}
@@ -236,12 +241,12 @@ export const Message = memo(function Message({
   return (
     <>
       {author && (
-        <div className="author">
+        <div className="author" data-rise={risen && ""}>
           {face}
           <span className="truncate">{author}</span>
         </div>
       )}
-      <article className={streaming ? "streaming" : undefined}>
+      <article className={streaming ? "streaming" : undefined} data-rise={risen && ""}>
         {markdown ? (
           <markdown.default text={text} inline={inline} streaming={streaming} />
         ) : (
@@ -946,13 +951,18 @@ export function pilotVerb(turn: Data[], writing = false) {
   return "Thinking…";
 }
 // A Pilot's DM while its turn is in flight, from the moment it is sent: the Pilot's mark moves, what it does now
-// shimmers beside the clock, and the last few steps it took this turn show under it as they land.
-export function PilotLive({ face, turn, since, writing = false }: {
+// shimmers beside the clock, and the last few steps it took this turn show under it as they land. Once the reply
+// streams in, its bubble's byline carries the mark, so the line under it takes the working ring instead.
+export function PilotLive({ face, turn, since, writing = false, waiting, leaving = false }: {
   face: React.ReactNode;
   turn: Data[];
   since?: number;
   // Words of the reply are streaming in now.
   writing?: boolean;
+  // A command it still runs: this line stands where the one happening now would.
+  waiting?: React.ReactNode;
+  // The turn is over: the block folds away (theme.css .pilotLive[data-leaving]) and is not read again.
+  leaving?: boolean;
 }) {
   const newest = mergeSteps(turn).findLast((r) => r.role !== "user");
   const steps = group(stepRows(turn).map(toStep)).filter((s) => s.kind !== "think");
@@ -962,8 +972,8 @@ export function PilotLive({ face, turn, since, writing = false }: {
   const done = onStep ? steps.slice(0, -1) : steps;
   const from = Math.max(0, done.length - 3);
   return (
-    <div className="pilotLive">
-      <Working since={since} verb={pilotVerb(turn, writing)} face={face} />
+    <div className="pilotLive" data-leaving={leaving ? "" : undefined} aria-hidden={leaving || undefined}>
+      {waiting ?? <Working since={since} verb={pilotVerb(turn, writing)} face={writing ? undefined : face} />}
       {!!done.length && (
         <div className="steps" aria-live="polite">
           <div className="stepList">

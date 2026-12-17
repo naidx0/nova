@@ -82,6 +82,9 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 - A one-line card is at least 40 px tall: artifact launchers, the waiting line, answer tiles.
 - Overview sections are the one translucent flat card (`--s1` at 70%), 12 px apart, with no dividers between them.
 - An agent's question floats over the composer, so it is the one flat card with depth: `--pop` and `--pop-shadow`.
+- A Pilot's folder (its details and Edit Pilot) is a one-line flat card: the folder glyph, its name over its whole path
+  in Geist Mono, both trimmed to the pane with the path on hover, then Change, and Clear back to the default. Only a DM
+  that cannot be read asks to choose a folder.
 
 ### List groups
 
@@ -132,6 +135,8 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | The launcher on hover | `.artifactChip:hover` | `background: var(--s2)` |
 | Flat card: the waiting line | `.waitingOn` | `min-height: 40px`, `border: 0`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
 | Flat card: an answer tile | `.ask .askOption` | `min-height: 40px`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
+| Flat card: a Pilot's folder | `.folderRow` | `min-height: 40px`, `padding: 0 4px 0 12px`, `border-radius: var(--r-xs)`, `background: var(--s1)` |
+| Its actions, never wrapping | `.folderRow > button` | `min-height: 28px`, `border-radius: var(--r-xs)`, `white-space: nowrap` |
 | An agent's question, floating | `.approval.ask` | `background: var(--pop)`, `box-shadow: var(--pop-shadow)` |
 | Overview section | `.overview .ovSection` | `margin-bottom: 12px`, `border-radius: var(--r-xs)`, `background: color-mix(in srgb, var(--s1) 70%, transparent)` |
 | List group | `.group` | `border-radius: var(--r-card)`, `border: 1px solid var(--line)`, `padding: 0 16px`, `background: var(--card18)` |
@@ -322,7 +327,13 @@ Never recolour it with an accent, stretch it or add effects.
   name in Geist Mono, its task, how long it has waited in tabular figures, then Details and Stop. A command the turn
   still runs takes the same line with the still terminal glyph, "Waiting" and the command in Geist Mono. Details opens
   Background work, a floating panel: each piece of work with its state and clock, its whole command or task on a quiet
-  `--s1` code surface, then Open (a side thread), Copy and Stop.
+  `--s1` code surface, then Open (a side thread), Copy and Stop. A Pilot's DM shows the same line, in place of its
+  shimmering phase, for a command its turn still runs.
+- **A bubble rises in once.** In a DM or channel, a bubble that arrives while the conversation is open rises and fades
+  in over `--med` on `--settle`, as does the live block when a turn starts; what was there when it opened, and every
+  redraw or poll after, stays still. Once the reply streams in, its byline carries the Pilot's mark and the live line
+  under it takes the Ring. When the turn ends, the live block folds away over `--t-fold`, so the reply above it
+  settles instead of dropping.
 - **Reduced motion** turns every animation and transition off (`prefers-reduced-motion: reduce`); the shimmer's words
   hold the peak ink.
 
@@ -330,6 +341,8 @@ Never recolour it with an accent, stretch it or add effects.
 |---|---|---|
 | The shimmer | `.shimmer` | `--sweep: 2400ms`, `animation: sweep var(--sweep) linear infinite`, `background-clip: text` |
 | The shimmer in low power | `:root[data-motion="low"] .shimmer` | `animation-timing-function: steps(48)` |
+| A bubble arriving | `.conversation [data-rise]` | `animation: enter var(--med) var(--settle)` |
+| A Pilot's live block folding away | `.pilotLive[data-leaving]` | `interpolate-size: allow-keywords`, `animation: leave var(--t-fold) var(--soft) forwards` |
 | Reduced motion | `*` | `animation: none !important`, `transition: none !important` |
 | The effort track | `.effortTrack` | `height: 28px`, `border-radius: var(--pill)`, `background: var(--s2)`, `touch-action: none` |
 | The effort fade | `.effortTrack .fill > i::before` | `background: linear-gradient(in oklch 90deg, var(--effort-start), var(--effort-mid) 60%, var(--effort-end))`, `will-change: transform`, `transition: transform var(--t-sheet) var(--soft)` |
