@@ -3312,7 +3312,8 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   The card's answers go back by field (`vendor_answer` adds `by_field: {"q0": words, "q1": [picked labels]}` for this
   tool), never by the question's words. Every field answered within its limits (`minimum` and `maximum`, `minLength` and
   `maxLength`, `format` email, uri, date or date-time, `minItems` and `maxItems`) is
-  `{"action": "accept", "content": {...}}`. A no, the card's timeout, a run nobody is at or an answer outside a limit is
+  `{"action": "accept", "content": {...}}`. Dates must exist on the calendar and date-times include seconds and
+  a UTC designator or offset. Integer limits compare exactly. Reversed limits are declined before asking. A no, the card's timeout, a run nobody is at or an answer outside a limit is
   `{"action": "decline"}`. So, with no card, is a form the card cannot draw: a link to open (`mode: "url"`), a field type
   it does not know, a list with nothing to pick from, two choices identical after trimming, a field marked secret (`format:
   "password"`, `writeOnly`, `isSecret` or `secret`), a `pattern`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`

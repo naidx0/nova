@@ -2,7 +2,7 @@
 //! picks, a short text or a toggle. There is no secret field: a token never passes through a card.
 
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map, Number, Value};
 
 pub const FIELD_TYPES: [&str; 4] = ["pick", "picks", "text", "toggle"];
 pub const MAX_FIELDS: usize = 8;
@@ -550,7 +550,7 @@ pub struct Asked {
     choices: Vec<(String, Value)>,
     /// The lowest and highest an answer may be: a number's `minimum` and `maximum`, a text's `minLength` and
     /// `maxLength` in characters, how many picks (`minItems`, `maxItems`).
-    bounds: (Option<f64>, Option<f64>),
+    bounds: (Option<Number>, Option<Number>),
     /// A text's `format`, one of [`FORMATS`].
     format: Option<&'static str>,
 }
@@ -579,10 +579,7 @@ fn formatted(format: &str, t: &str) -> bool {
         })
     };
     let date = |d: &str| {
-        d.len() == 10
-            && digits(d, &[4, 7], b'-')
-            && matches!(d[5..7].parse::<u8>(), Ok(1..=12))
-            && matches!(d[8..10].parse::<u8>(), Ok(1..=31))
+        d.len() == 10 && digits(d, &[4, 7], b'-') && d.parse::<jiff::civil::Date>().is_ok()
     };
     if t.is_empty() || t.chars().any(char::is_whitespace) {
         return false;
@@ -604,9 +601,30 @@ fn formatted(format: &str, t: &str) -> bool {
         }),
         "date" => date(t),
         "date-time" => {
-            t.get(..10).is_some_and(date)
+            let Some(rest) = t.get(19..) else {
+                return false;
+            };
+            let zone = match rest.strip_prefix('.') {
+                Some(frac) => {
+                    let suffix = frac.trim_start_matches(|c: char| c.is_ascii_digit());
+                    if suffix == frac {
+                        return false;
+                    }
+                    suffix
+                }
+                None => rest,
+            };
+            let offset = matches!(zone, "Z" | "z")
+                || (zone.len() == 6
+                    && zone.starts_with(['+', '-'])
+                    && digits(&zone[1..], &[2], b':')
+                    && &zone[1..3] < "24");
+            offset
+                && t.get(..10).is_some_and(date)
                 && matches!(t.as_bytes().get(10), Some(b'T' | b't'))
-                && t.get(11..19).is_some_and(|h| digits(h, &[2, 5], b':'))
+                && t.get(11..19)
+                    .is_some_and(|h| digits(h, &[2, 5], b':') && &h[6..] < "60")
+                && t.parse::<jiff::Timestamp>().is_ok()
         }
         _ => false,
     }
@@ -614,26 +632,33 @@ fn formatted(format: &str, t: &str) -> bool {
 
 /// What the card says of a field's limits, after its question: "(1 to 65535)", "(an email address)".
 fn limits(f: &Asked) -> Option<String> {
-    let n = |x: f64| x.to_string();
     let (unit, pick) = match f.kind {
         "text" => (" characters", ""),
         "picks" => ("", "pick "),
         _ => ("", ""),
     };
-    let range = match f.bounds {
-        (Some(lo), Some(hi)) => Some(format!("{pick}{} to {}{unit}", n(lo), n(hi))),
-        (Some(lo), None) => Some(format!("{pick}at least {}{unit}", n(lo))),
-        (None, Some(hi)) => Some(format!("{pick}at most {}{unit}", n(hi))),
+    let range = match &f.bounds {
+        (Some(lo), Some(hi)) => Some(format!("{pick}{lo} to {hi}{unit}")),
+        (Some(lo), None) => Some(format!("{pick}at least {lo}{unit}")),
+        (None, Some(hi)) => Some(format!("{pick}at most {hi}{unit}")),
         (None, None) => None,
     };
     let format = f.format.map(|k| match k {
         "email" => "an email address",
         "uri" => "a link",
         "date" => "a date, YYYY-MM-DD",
-        _ => "a date and time, YYYY-MM-DDTHH:MM:SS",
+        _ => "a date and time, YYYY-MM-DDTHH:MM:SSZ",
     });
     let said: Vec<String> = format.map(String::from).into_iter().chain(range).collect();
     (!said.is_empty()).then(|| format!("({})", said.join(", ")))
+}
+
+// JSON keeps both signed and unsigned integers. Converting either to a double loses adjacent values past 2^53.
+fn within_limit(a: &Number, b: &Number) -> bool {
+    match (a.as_i128(), b.as_i128()) {
+        (Some(a), Some(b)) => a <= b,
+        _ => a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a <= b),
+    }
 }
 
 /// A form elicitation's fields, or `None` for anything a card cannot ask (a URL, a type it does not know). No `mode` is a
@@ -721,14 +746,23 @@ fn elicited(params: &Value) -> Option<Vec<Asked>> {
             // A bound that is not a number cannot be kept.
             let bound = |k: &str| match s.get(k) {
                 None => Some(None),
-                Some(n) => n.as_f64().map(Some),
+                Some(Value::Number(n)) if kind == "number" || n.as_i128().is_some() => {
+                    Some(Some(n.clone()))
+                }
+                _ => None,
             };
+            let bounds = (bound(lo)?, bound(hi)?);
+            if let (Some(lo), Some(hi)) = &bounds {
+                if !within_limit(lo, hi) {
+                    return None;
+                }
+            }
             Some(Asked {
                 key: key.clone(),
                 question,
                 kind,
                 choices,
-                bounds: (bound(lo)?, bound(hi)?),
+                bounds,
                 format,
             })
         })
@@ -794,14 +828,16 @@ pub fn elicited_content(fields: &[Asked], message: Option<&str>) -> Option<Value
             _ => given.as_str()?.into(),
         };
         // The form's own limits hold: an answer outside them is not the person's answer to it.
-        let within =
-            |n: f64| f.bounds.0.is_none_or(|lo| n >= lo) && f.bounds.1.is_none_or(|hi| n <= hi);
+        let within = |n: &Number| {
+            f.bounds.0.as_ref().is_none_or(|lo| within_limit(lo, n))
+                && f.bounds.1.as_ref().is_none_or(|hi| within_limit(n, hi))
+        };
         let fits = match f.kind {
-            "integer" | "number" => value.as_f64().is_some_and(within),
-            "picks" => within(value.as_array().map_or(0, Vec::len) as f64),
+            "integer" | "number" => value.as_number().is_some_and(within),
+            "picks" => within(&value.as_array()?.len().into()),
             "text" => {
                 let t = value.as_str().unwrap_or_default();
-                within(t.chars().count() as f64) && f.format.is_none_or(|k| formatted(k, t))
+                within(&t.chars().count().into()) && f.format.is_none_or(|k| formatted(k, t))
             }
             _ => true,
         };

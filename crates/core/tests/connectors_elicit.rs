@@ -466,3 +466,76 @@ async fn choice_labels_use_the_cards_trimmed_words() {
         "a"
     );
 }
+
+#[tokio::test]
+async fn calendar_dates_and_entire_timestamps_are_checked() {
+    let asked = AtomicUsize::new(0);
+    for (format, good, bad) in [
+        ("date", "2024-02-29", "2026-02-31"),
+        (
+            "date-time",
+            "2024-02-29T12:00:00Z",
+            "2026-01-31T12:00:00junk",
+        ),
+        (
+            "date-time",
+            "2024-02-29T12:00:00.123+02:00",
+            "2024-02-29T25:00:00Z",
+        ),
+    ] {
+        let form = one("at", json!({"type":"string","format":format}));
+        assert_eq!(
+            answered(&form, json!({"q0":good}), &asked).await["action"],
+            "accept"
+        );
+        assert_eq!(
+            answered(&form, json!({"q0":bad}), &asked).await["action"],
+            "decline",
+            "{bad}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn integer_limits_keep_every_digit() {
+    let asked = AtomicUsize::new(0);
+    let form = one(
+        "n",
+        json!({"type":"integer","minimum":9007199254740993_i64,"maximum":9007199254740996_i64}),
+    );
+    for (value, action) in [
+        ("9007199254740993", "accept"),
+        ("9007199254740992", "decline"),
+        ("9007199254740997", "decline"),
+    ] {
+        assert_eq!(
+            answered(&form, json!({"q0":value}), &asked).await["action"],
+            action,
+            "{value}"
+        );
+    }
+    let form = one("n", json!({"type":"number"}));
+    for bad in ["NaN", "inf", "-inf"] {
+        assert_eq!(
+            answered(&form, json!({"q0":bad}), &asked).await["action"],
+            "decline"
+        );
+    }
+}
+
+#[tokio::test]
+async fn inverted_limits_never_open_a_card() {
+    let asked = AtomicUsize::new(0);
+    for schema in [
+        json!({"type":"integer","minimum":9007199254740993_i64,"maximum":9007199254740992_i64}),
+        json!({"type":"number","minimum":1.1,"maximum":1}),
+        json!({"type":"string","minLength":3,"maxLength":2}),
+        json!({"type":"array","minItems":2,"maxItems":1,"items":{"enum":["A","B"]}}),
+    ] {
+        assert_eq!(
+            answered(&one("x", schema), json!({"q0":"2"}), &asked).await["action"],
+            "decline"
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+    }
+}
