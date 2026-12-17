@@ -205,7 +205,7 @@ test("a delayed Stop before the first delta cannot finish the next turn", async 
   const stop = store.turn("1");
   store.dispatch("thread://event", { thread_id: 1, event: { type: "exit" } });
   store.dispatch("thread://event", { thread_id: 1, event: { type: "text", delta: "new" } });
-  store.finish("1", stop);
+  assert.equal(store.finish("1", stop), false);
   store.flush();
   answers[0].resolve(snapshot("1", "old"));
   await tick();
@@ -231,7 +231,7 @@ test("a final read flushes the last frame, survives errors and cannot clear a ne
   store.flush();
   answers[1].resolve(snapshot("1", "first"));
   await tick();
-  store.finish("1", stopped);
+  assert.equal(store.finish("1", stopped), false);
   assert.equal(live.getSnapshot()?.text, "next");
   assert.equal(answers.length, 2);
   event("exit");
