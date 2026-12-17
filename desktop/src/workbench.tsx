@@ -34,6 +34,7 @@ import {
   Play,
   Phone,
   Tablet,
+  ScanSearch,
   toolIcons,
 } from "./icons";
 import { SelectPill } from "./select_pill";
@@ -70,6 +71,9 @@ const FileCard = lazy(() => filePreview().then((m) => ({ default: m.FileCard }))
 const TeachPanel = lazy(async () => (await Promise.all([import("./teach_panel"), import("./teach.css")]))[0]);
 // The artifact pane's actions load with the first artifact, not at launch (the inline visuals' chunk shares them).
 const ArtifactActions = lazy(() => import("./artifact_actions").then((m) => ({ default: m.ArtifactActions })));
+// The Review tool and its stylesheet load the first time it opens.
+const ReviewPanel = lazy(() =>
+  Promise.all([import("./review_panel"), import("./review_panel.css")]).then(([m]) => ({ default: m.ReviewPanel })));
 function Editor(props: React.ComponentProps<typeof DiffEditor>) {
   return (
     <Suspense fallback={<small>Opening file...</small>}>
@@ -812,6 +816,8 @@ export function Workbench({
   const { tool, name } = panel;
   const artifact = panel.html != null || panel.markdown != null || tool === "Preview";
   const sideThread = tool === "Side thread";
+  // A thread this computer runs can be reviewed; a guest of a shared thread reads the host's and has none here.
+  const reviewable = !!scope.thread && !scope.session;
   const kit = tools.includes(tool) && !artifact;
   // The open tool tabs, each with the panel it last showed (a file, a diff, a page). A tab stays mounted while
   // another is in front, so a terminal keeps its session and a page its place.
@@ -846,12 +852,20 @@ export function Workbench({
               <span>
                 Working tree <Stats add={sum("add")} del={sum("del")} />
               </span>
-              <SelectPill
-                label="Diff layout"
-                value={prefs.split ? "Split" : "Unified"}
-                options={["Unified", "Split"]}
-                onChange={(v) => save({ split: v === "Split" })}
-              />
+              <span className="flex items-center gap-2">
+                {reviewable && (
+                  <button className="sq row" title="Review these changes before you merge" onClick={() => open({ tool: "Review" })}>
+                    <ScanSearch />
+                    Review
+                  </button>
+                )}
+                <SelectPill
+                  label="Diff layout"
+                  value={prefs.split ? "Split" : "Unified"}
+                  options={["Unified", "Split"]}
+                  onChange={(v) => save({ split: v === "Split" })}
+                />
+              </span>
             </div>
             <div className="seg diffOptions">
               <button title="Wrap long lines" aria-pressed={prefs.wrap} onClick={() => save({ wrap: !prefs.wrap })}>
@@ -904,6 +918,14 @@ export function Workbench({
               )}
             </div>
           </>
+        );
+      case "Review":
+        return reviewable ? (
+          <Suspense fallback={<small>Opening review...</small>}>
+            <ReviewPanel thread={scope.thread} open={open} prefs={prefs} />
+          </Suspense>
+        ) : (
+          <p>Open a thread on this computer to review its changes.</p>
         );
       case "Files":
         return <Files {...{ scope, prefs, rev, changes }} name={p.name} line={p.line} select={(n) => open({ tool: "Files", name: n })} hidden={hidden || !front} />;

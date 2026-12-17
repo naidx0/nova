@@ -152,6 +152,35 @@ export type Home = {
   pilots: Pilot[];
 };
 export type Change = { name: string; add: number | null; del: number | null };
+// A thread's code review (docs/CORE-API.md "Code review"): findings kept with the thread, P1 first.
+export type Severity = "P1" | "P2" | "P3";
+export type FindingStatus = "open" | "fixing" | "fixed" | "dismissed";
+export type ReviewFinding = {
+  id: string;
+  severity: Severity;
+  title: string;
+  why: string;
+  file: string;
+  start: number;
+  end: number;
+  fix?: string;
+  status: FindingStatus;
+  round: number;
+};
+export type Reviewer = { provider: string; model: string | null; effort?: string };
+export type CodeReview = {
+  state: "idle" | "running" | "done" | "failed";
+  error?: string;
+  reviewer: Reviewer | null;
+  run_thread: number | null;
+  scope: string | null;
+  round: number;
+  next: number;
+  findings: ReviewFinding[];
+  at_ms: number;
+  // The reviewer a new review starts on unless one is picked; null when no agent here can review.
+  suggested: Reviewer | null;
+};
 export type TurnArtifact = {
   id: number;
   turn_id: number | null;
@@ -271,7 +300,7 @@ const names: Record<string, string> = {
   monitor: "Desktop",
 };
 export const label = (s: string) => names[s] || s.charAt(0).toUpperCase() + s.slice(1);
-export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces"];
+export const tools = ["Files", "Changes", "Review", "Terminal", "Browser", "Traces"];
 
 export type ProjectScope = { thread?: string; project?: string };
 // A project's one-click action and a run of one (`actions.*`, docs/CORE-API.md).
@@ -945,6 +974,10 @@ export interface DesktopRpc {
   remote_jobs: [NoArgs, { available: boolean; jobs: RemoteJob[] }];
   machine_capabilities: [{ device: string }, CapabilityCard];
   job_review: [{ id: string }, JobReview];
+  code_review: [{ thread: string }, CodeReview];
+  "code_review.start": [{ thread: string; provider?: string; model?: string; effort?: string }, CodeReview];
+  "code_review.fix": [{ thread: string; ids: string[] }, CodeReview];
+  "code_review.dismiss": [{ thread: string; ids: string[] }, CodeReview];
   job_events: [{ id: string; after?: number }, JobState[]];
   audit: [{ limit?: number }, AuditRow[]];
   skills: [{ project?: string }, Skill[]];

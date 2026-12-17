@@ -321,6 +321,7 @@ export function Avatar({ profile }: { profile?: Profile }) {
 export const toolIcons: Record<string, React.ComponentType> = {
   Files: FolderOpen,
   Changes: GitCompare,
+  Review: ScanSearch,
   Terminal,
   Browser: Globe,
   Traces: Activity,

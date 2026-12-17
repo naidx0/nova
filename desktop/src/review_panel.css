@@ -1,0 +1,192 @@
+/* The Review tool (review_panel.tsx): the reviewer and its findings, P1 first. Tokens only, so light and dark follow
+   theme.css. Severity reads by colour and by its word: P1 red, P2 orange, P3 quiet. Rows are spaced, never ruled. */
+.review {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-height: 0;
+}
+.reviewHead,
+.reviewBar,
+.reviewState,
+.reviewFoot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.reviewHead {
+  min-height: 32px;
+  flex-wrap: wrap;
+}
+.reviewHead > b {
+  font-weight: 550;
+}
+.reviewCount {
+  color: var(--t3);
+  font-size: var(--f12);
+  font-variant-numeric: tabular-nums;
+}
+.reviewBar .model {
+  min-height: 32px;
+  max-width: none;
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+}
+.reviewBar .model svg {
+  margin-left: auto;
+}
+.reviewScope,
+.reviewEmpty {
+  margin: 0;
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.reviewEmpty {
+  color: var(--t2);
+  line-height: 1.5;
+}
+.reviewState {
+  min-height: 32px;
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.reviewState .sq {
+  margin-left: auto;
+}
+.reviewError {
+  margin: 0;
+  padding: var(--space-8) var(--space-10);
+  border-radius: var(--r-xs);
+  background: var(--badw);
+  color: var(--del-text);
+  font-size: var(--f12);
+  line-height: 1.5;
+}
+.reviewClean {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin: 0;
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.reviewClean svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--add-text);
+}
+.sev {
+  flex: none;
+  border-radius: var(--r-xs);
+  padding: 1px var(--space-6);
+  font: 500 var(--f11) / 1.5 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--t2);
+  background: var(--s1);
+}
+.sev[data-sev="P1"] {
+  color: var(--del-text);
+  background: var(--badw);
+}
+.sev[data-sev="P2"] {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.finding {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-8);
+  border-radius: var(--r-xs);
+  background: var(--s1);
+}
+.finding > input {
+  margin: 2px 0 0;
+}
+.finding > .sev {
+  margin-top: 1px;
+}
+.findingText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.findingText > b {
+  font-weight: 500;
+  color: var(--t1);
+}
+.findingText > p {
+  margin: 0;
+  font-size: var(--f12);
+  line-height: 1.5;
+  color: var(--t2);
+}
+.findingText > p.findingFix {
+  color: var(--t3);
+}
+button.findingPlace {
+  align-self: flex-start;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 400 var(--f12) / 1.5 var(--mono);
+  color: var(--t2);
+  text-decoration: underline;
+  text-decoration-color: var(--line2);
+  text-underline-offset: 2px;
+}
+button.findingPlace:hover {
+  color: var(--t1);
+  text-decoration-color: currentColor;
+}
+.findingStatus {
+  flex: none;
+  font-size: var(--f11);
+  color: var(--t3);
+}
+.finding[data-status="fixing"] .findingStatus {
+  color: var(--plan);
+}
+.finding[data-status="fixed"] .findingStatus {
+  color: var(--add-text);
+}
+.finding[data-status="fixed"],
+.finding[data-status="dismissed"] {
+  background: transparent;
+}
+.finding[data-status="fixed"] .findingText > b,
+.finding[data-status="dismissed"] .findingText > b {
+  color: var(--t3);
+}
+.findingsDone {
+  margin-top: var(--space-12);
+  padding: 0 var(--space-8);
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.reviewFoot {
+  flex: none;
+  padding-top: var(--space-8);
+}
+.selectAll {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin-right: auto;
+  font-size: var(--f12);
+  font-weight: 400;
+  color: var(--t2);
+}
