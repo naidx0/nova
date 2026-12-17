@@ -892,3 +892,50 @@ test("headless Connect registers a fresh proof and stops when the pending sessio
   assert.doesNotMatch(output, /Serving sealed/);
   assert.ok(![grant, sessionId, nonce].some((value) => output.includes(value)));
 });
+
+test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
+  const { call, project, env } = await session(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
+  t.after(() => db.close());
+  db.exec("PRAGMA busy_timeout=5000");
+  const add = () => String(db.prepare("INSERT INTO threads(title,agent,project,created_at,updated_at) VALUES('Draft','claude',?,1,1)").run(project).lastInsertRowid);
+  const thread = add(), other = add();
+  const widget = (path, role = "assistant") => db.prepare(
+    "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?,?,'widget',?,1)",
+  ).run(thread, role, JSON.stringify({ type: "widget", kind: "file", data: { path } })).lastInsertRowid;
+  const artifact = (path) => db.prepare(
+    "INSERT INTO artifacts(thread_id,key,version,title,path,kind,language,content,created_at) VALUES(?,?,1,'Notes',?,'markdown','markdown','Draft',1)",
+  ).run(thread, path, path).lastInsertRowid;
+  const lookup = (spec) => call("output_file", { thread, ...spec });
+  const file = join(project, "notes.md");
+  writeFileSync(file, "Draft");
+  const message_id = widget("notes.md"), artifact_id = artifact("notes.md");
+  for (const spec of [{ message_id }, { artifact_id }]) {
+    const found = await lookup(spec);
+    assert.equal(found.path, file);
+    assert.equal(found.root, project);
+    assert.equal(found.opens, true);
+    await assert.rejects(lookup({ ...spec, thread: other }));
+    await assert.rejects(lookup({ ...spec, path: "unrelated.md" }));
+  }
+  const stored = artifact("");
+  const saved = await lookup({ artifact_id: stored });
+  assert.equal(readFileSync(saved.path, "utf8"), "Draft");
+  assert.equal(saved.opens, true);
+  assert.equal((await lookup({ artifact_id: stored })).path, saved.path);
+  await assert.rejects(lookup({ message_id, artifact_id }));
+  await assert.rejects(lookup({ message_id: widget("notes.md", "user") }));
+  await assert.rejects(lookup({ path: "notes.md", project }));
+  const outside = join(project, "..", "outside.md");
+  writeFileSync(outside, "Private");
+  for (const path of ["../outside.md", outside, "sub/../notes.md", "sub\\..\\notes.md", "missing.md"])
+    await assert.rejects(lookup({ message_id: widget(path) }));
+  if (process.platform !== "win32") {
+    symlinkSync(outside, join(project, "escape.md"));
+    await assert.rejects(lookup({ artifact_id: artifact("escape.md") }));
+  }
+  db.prepare("INSERT INTO sync_thread_owner(id,device) VALUES(?,?)").run(thread, "Studio");
+  await assert.rejects(lookup({ artifact_id: stored }));
+  await assert.rejects(lookup({ message_id }));
+});

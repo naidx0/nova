@@ -575,3 +575,60 @@ test("inline preview dimensions and spacing use theme tokens", () => {
   assert.doesNotMatch(css, raw);
   assert.match(rules(".inlineFile button { gap: 6px; }"), raw);
 });
+
+test("output actions recheck the engine path for every handoff and never open scripts", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "output-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "notes.md");
+  writeFileSync(path, "Draft");
+  const ref = { thread: "1", artifact_id: 2 };
+  const file = { root, path, opens: true, size: 5, modified: null, probe: createHash("sha256").update("Draft").digest("hex") };
+  const calls: unknown[] = [];
+  const record = (name: string) => (...args: unknown[]) => { calls.push([name, ...args]); };
+  const os = {
+    platform: "darwin", shell: { openPath: record("open"), showItemInFolder: record("show") },
+    clipboard: { writeText: record("text"), writeBuffer: record("buffer") },
+    win: { previewFile: record("look") }, share: record("share"),
+    apps: async () => [{ name: "Reader", id: "reader" }], openWith: record("with"),
+  };
+  const act = (action: string, found = file, app?: string) =>
+    host.outputAction(ref, action, app, async (method: string, spec: unknown) => {
+      assert.equal(method, "output_file");
+      assert.deepEqual(spec, ref);
+      return found;
+    }, os);
+  assert.deepEqual(await act("apps"), [{ name: "Reader", id: "reader" }]);
+  await act("open");
+  await act("with", file, "reader");
+  await assert.rejects(act("with", file, "/unlisted"));
+  await act("show");
+  await act("path");
+  await act("look");
+  await act("share");
+  await act("copy");
+  assert.deepEqual(calls, [["open", path], ["with", path, "reader"], ["show", path], ["text", path],
+    ["look", path], ["share", path], ["buffer", "public.file-url", Buffer.from((await import("node:url")).pathToFileURL(path).href)]]);
+  calls.length = 0;
+  os.platform = "win32";
+  await act("look");
+  await assert.rejects(act("share"));
+  for (const action of ["open", "apps", "with", "show", "look", "share", "copy", "path"]) {
+    await assert.rejects(act(action, { ...file, root: join(root, "elsewhere") }));
+    await assert.rejects(act(action, { ...file, path: root + "/sub/../notes.md" }));
+  }
+  await assert.rejects(act("unknown"));
+  assert.deepEqual(calls, []);
+  for (const ext of ["app", "exe", "bat", "cmd", "sh", "command", "ps1", "js", "jar", "lnk"]) {
+    const script = join(root, "file." + ext);
+    writeFileSync(script, "Draft");
+    const unsafe = { ...file, path: script, opens: false };
+    await act("open", unsafe);
+    assert.deepEqual(await act("apps", unsafe), []);
+    await assert.rejects(act("with", unsafe, "reader"));
+    assert.deepEqual(calls.splice(0), [["show", script]]);
+  }
+  renameSync(path, join(root, "old.md"));
+  if (process.platform !== "win32") symlinkSync(join(root, "old.md"), path);
+  await assert.rejects(act("copy"));
+  assert.deepEqual(calls, []);
+});

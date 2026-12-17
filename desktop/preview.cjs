@@ -3,7 +3,8 @@ const { createHash } = require("node:crypto");
 const { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } = require("node:fs");
 const { mkdtemp, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
-const { join } = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { join, isAbsolute, relative } = require("node:path");
 
 // Device widths in CSS pixels. Desktop fills the pane.
 const VIEWPORTS = { desktop: 0, tablet: 768, phone: 390 };
@@ -198,6 +199,15 @@ async function systemOpen(spec, reveal, request, shell) {
   const found = await request("file_locate", { thread: spec.thread, project: spec.project, path });
   if (reveal) return shell.showItemInFolder(found.path);
   if (found.opens !== true) throw Error("Nova never opens a program or a script: it shows it in its folder instead");
+  return checkedFile(found, () => openDocument(shell, found.path));
+}
+
+async function openDocument(shell, path) {
+  const failed = await shell.openPath(path);
+  if (failed) throw Error(failed);
+}
+
+async function checkedFile(found, dispatch) {
   // shell.openPath takes a name, not a descriptor. Recheck synchronously up to dispatch, keeping
   // the handle open through the call. The OS still controls how the receiving app resolves the name.
   const changed = Error("The file changed. Show it in its folder instead.");
@@ -206,12 +216,14 @@ async function systemOpen(spec, reveal, request, shell) {
     if (realpathSync.native(found.path) !== found.path) throw changed;
     fd = openSync(found.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd, { bigint: true });
-    if (!stat.isFile() || Number(stat.size) !== found.size || (process.platform !== "win32" && (stat.mode & 0o111n)))
+    if (!stat.isFile() || Number(stat.size) !== found.size || (found.opens && process.platform !== "win32" && (stat.mode & 0o111n)))
       throw changed;
     if (found.modified !== null && Number(stat.mtimeMs) !== found.modified) throw changed;
-    const head = Buffer.alloc(Math.min(found.size, 8192));
-    if (readSync(fd, head, 0, head.length, 0) !== head.length || createHash("sha256").update(head).digest("hex") !== found.probe)
-      throw changed;
+    if (found.opens) {
+      const head = Buffer.alloc(Math.min(found.size, 8192));
+      if (readSync(fd, head, 0, head.length, 0) !== head.length || createHash("sha256").update(head).digest("hex") !== found.probe)
+        throw changed;
+    }
     const current = lstatSync(found.path, { bigint: true });
     if (current.dev !== stat.dev || current.ino !== stat.ino || current.ctimeNs !== stat.ctimeNs ||
         current.mode !== stat.mode || realpathSync.native(found.path) !== found.path) throw changed;
@@ -220,11 +232,57 @@ async function systemOpen(spec, reveal, request, shell) {
     throw changed;
   }
   try {
-    const failed = await shell.openPath(found.path);
-    if (failed) throw Error(failed);
+    return await dispatch();
   } finally {
     closeSync(fd);
   }
+}
+
+// Only stored ids cross IPC. Resolve afresh even after a system chooser or app lookup.
+async function outputAction(ref, action, app, request, os) {
+  const resolve = async () => {
+    const file = await request("output_file", ref);
+    const { root, path } = file;
+    const below = relative(root, path);
+    if (!isAbsolute(root) || !isAbsolute(path) || !below || isAbsolute(below) ||
+        /^(?:\.\.)(?:[\\/]|$)/.test(below) || path.split(/[\\/]/).includes("..") ||
+        realpathSync.native(root) !== root || realpathSync.native(path) !== path)
+      throw Error("Outside the output folder");
+    return file;
+  };
+  let file = await resolve();
+  const { path } = file;
+  if (action === "with") {
+    if (file.opens !== true) throw Error("Cannot open this file");
+    if (app === undefined) {
+      app = await os.choose(path);
+      if (!app) return;
+    } else if (!(await os.apps(path)).some(({ id }) => id === app)) throw Error("Unknown application");
+    file = await resolve();
+    if (file.path !== path || file.opens !== true) throw Error("The file changed");
+  }
+  return checkedFile(file, () => {
+    switch (action) {
+      case "open":
+        if (file.opens === true) return openDocument(os.shell, path);
+        return os.shell.showItemInFolder(path);
+      case "show": return os.shell.showItemInFolder(path);
+      case "apps": return file.opens === true ? os.apps(path).catch(() => []) : [];
+      case "with": return os.openWith(path, app);
+      case "path": return os.clipboard.writeText(path);
+      case "copy":
+        if (os.platform === "darwin") return os.clipboard.writeBuffer("public.file-url", Buffer.from(pathToFileURL(path).href));
+        if (os.platform === "win32") return os.copyFile(path);
+        break;
+      case "look":
+        if (os.platform === "darwin") return os.win.previewFile(path);
+        if (os.platform === "win32") return;
+        break;
+      case "share":
+        if (os.platform === "darwin") return os.share(path);
+    }
+    throw Error("Unsupported file action");
+  });
 }
 
 // An artifact's page for the system browser: a new folder only this user can read (mkdtemp makes it 0700) holding a
@@ -239,5 +297,5 @@ async function writePage(html, root = tmpdir()) {
 
 module.exports = {
   VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl,
-  admits, writeDocument, systemOpen,
+  admits, writeDocument, systemOpen, outputAction,
 };

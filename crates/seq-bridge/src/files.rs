@@ -554,11 +554,133 @@ pub fn thread_file(api: &Api, p: &Value) -> R<Value> {
 /// its folder: its real path here, size and last change, whatever its bytes, and whether the system's own app may open
 /// it. Never for a copy of another computer's thread ([`here`]): its file is there.
 pub fn locate(api: &Api, p: &Value) -> R<Value> {
-    use sequence_core::envapi::thread as at;
     let path = p["path"].as_str().ok_or("Missing path")?;
+    located(&folder(api, p)?, path)
+}
+
+/// Card actions take an identity, never a renderer-supplied path or project.
+pub fn output(api: &Api, p: &Value) -> R<Value> {
+    let tid = p["thread"]
+        .as_str()
+        .ok_or("Missing thread")?
+        .parse::<i64>()
+        .map_err(e)?;
+    let missing = "No such output in this thread";
+    if p.as_object().is_none_or(|o| o.len() != 2) {
+        return Err(missing.into());
+    }
+    let folder = {
+        let db = api.store.lock().map_err(e)?;
+        remote::local_folder(&db, tid)?
+    };
+    let path = if let Some(id) = p["artifact_id"].as_i64() {
+        let a = api
+            .reads(move |db| db.artifact(id).map_err(e))?
+            .filter(|a| a.thread_id == tid)
+            .ok_or(missing)?;
+        if a.path.is_empty() {
+            return stored_output(api, &a);
+        }
+        a.path
+    } else {
+        let id = p["message_id"].as_i64().ok_or(missing)?;
+        let rows = api.reads(move |db| {
+            db.messages_between(tid, id, id.saturating_add(1))
+                .map_err(e)
+        })?;
+        let row = rows
+            .first()
+            .filter(|m| m.kind == "widget" && m.role != "user")
+            .ok_or(missing)?;
+        let event: Value = serde_json::from_str(&row.body).map_err(e)?;
+        if event["type"] != "widget" || event["kind"] != "file" {
+            return Err(missing.into());
+        }
+        event["data"]["path"].as_str().ok_or(missing)?.to_owned()
+    };
+    if path.trim() != path || path.split(['/', '\\']).any(|part| part == "..") {
+        return Err(missing.into());
+    }
+    let root = PathBuf::from(folder.ok_or(missing)?)
+        .canonicalize()
+        .map_err(e)?;
+    located_output(&root, &path)
+}
+
+fn located_output(root: &Path, path: &str) -> R<Value> {
+    let root = root.to_str().ok_or("Invalid folder")?;
+    #[cfg(windows)]
+    let root = root.strip_prefix(r"\\?\").unwrap_or(root);
+    let mut found = located(Path::new(root), path)?;
+    found["root"] = json!(root);
+    Ok(found)
+}
+
+/// A published document may exist only in the store. Never overwrite a changed copy or follow a planted link.
+fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> {
+    use std::fs;
+    use std::io::Write;
+    let changed = "Stored output is unavailable";
+    if a.truncated {
+        return Err(changed.into());
+    }
+    let store = api
+        .trace_db_path
+        .as_deref()
+        .and_then(Path::parent)
+        .ok_or(changed)?
+        .canonicalize()
+        .map_err(e)?;
+    let digest = sequence_core::proof::sha256_hex(a.content.as_bytes());
+    let root = store.join(format!("output-{}-{}", a.id, digest));
+    match fs::create_dir(&root) {
+        Ok(()) => (),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(err) => return Err(e(err)),
+    }
+    if root.canonicalize().map_err(e)? != root {
+        return Err(changed.into());
+    }
+    let ext = match a.language.as_str() {
+        "markdown" | "md" => "md",
+        "html" | "svg" | "json" | "csv" | "tsv" => &a.language,
+        _ => "txt",
+    };
+    let title: String = a
+        .title
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " -_.".contains(*c))
+        .take(48)
+        .collect();
+    let stem = title
+        .trim()
+        .trim_end_matches(&format!(".{ext}"))
+        .trim_matches('.');
+    let name = format!("{}.{ext}", if stem.is_empty() { "Document" } else { stem });
+    let path = root.join(&name);
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(&path) {
+        Ok(mut file) => file.write_all(a.content.as_bytes()).map_err(e)?,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(err) => return Err(e(err)),
+    }
+    if path.canonicalize().map_err(e)? != path
+        || !path.is_file()
+        || fs::metadata(&path).map_err(e)?.len() != a.content.len() as u64
+        || fs::read(&path).map_err(e)? != a.content.as_bytes()
+    {
+        return Err(changed.into());
+    }
+    located_output(&root, &name)
+}
+
+fn located(root: &Path, path: &str) -> R<Value> {
+    use sequence_core::envapi::thread as at;
     let (_, own) = sequence_core::runfolder::own_folders()?;
-    let (real, meta, probe) =
-        at::thread_path(&folder(api, p)?, path, &own).map_err(|e| e.message)?;
+    let (real, meta, probe) = at::thread_path(root, path, &own).map_err(|e| e.message)?;
     let opens = probe.is_some();
     let modified = (meta.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())

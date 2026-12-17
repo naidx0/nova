@@ -813,6 +813,7 @@ pub fn dispatch(
         },
         "thread_file" => files::thread_file(api, &p)?,
         "file_locate" => files::locate(api, &p)?,
+        "output_file" => files::output(api, &p)?,
         "pasted_picture" => files::pasted_picture(
             api,
             &p,
