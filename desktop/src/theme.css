@@ -1605,6 +1605,7 @@ footer[inert] {
 .conversation .prompt,
 .conversation article {
   width: fit-content;
+  min-width: 0;
   max-width: 80%;
   padding: 8px 12px;
   font-size: var(--f14);
@@ -1622,6 +1623,14 @@ footer[inert] {
 }
 .conversation article > :last-child {
   margin-bottom: 0;
+}
+/* A reply with a code block or a table may use the whole column, and what is still wider scrolls inside the bubble
+   with a resting thumb, so a long line never looks cut off at the bubble's edge. */
+.conversation article:has(.code, table) {
+  max-width: 100%;
+}
+.conversation article :is(pre, table)::-webkit-scrollbar-thumb {
+  background: var(--line2);
 }
 @container (max-width: 500px) {
   .chat:not(.new) .composer {
@@ -5140,8 +5149,11 @@ button.filehead .stats,
   color: var(--t1);
 }
 .folderName > small {
-  font: var(--f11) var(--mono);
+  font-size: var(--f11);
   color: var(--t3);
+}
+.folderName > .path {
+  font-family: var(--mono);
 }
 .folderRow > button {
   flex: none;

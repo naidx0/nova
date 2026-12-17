@@ -127,6 +127,9 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 - The side-thread composer mirrors it: the same corners and inset, a 30 px round send, nothing under it.
 - A new chat's composer is a 16 px rounded box with its footer under it.
 - The composer's edge is a 1 px inset hairline that darkens on focus. It never takes the violet focus ring.
+- In a DM or channel, bubbles in a row from one sender stack under its first byline (mark and name), 4 px apart. A
+  bubble is at most 80% of the column; one holding a code block or a table may use all of it, and anything wider
+  scrolls inside the bubble with a resting thumb.
 
 | Part | Selector | `theme.css` sets |
 |---|---|---|
@@ -168,6 +171,9 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | Its text at one line | `.chat:not(.new) .composer textarea` | `min-height: 30px` |
 | Side-thread composer | `.sideComposer` | `--cz-in: 7px`, `padding: var(--cz-in)`, `border-radius: 22px` |
 | Its round send | `.sideComposer .send` | `width: 30px`, `height: 30px`, `border-radius: 50%` |
+| A bubble in a conversation | `.conversation article` | `margin: 4px 0`, `background: var(--s1)`, `border-radius: 6px 18px 18px` |
+| One holding code or a table | `.conversation article:has(.code, table)` | `max-width: 100%` |
+| Its scroll thumb, resting | `.conversation article :is(pre, table)::-webkit-scrollbar-thumb` | `background: var(--line2)` |
 
 ## Typography
 

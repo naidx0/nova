@@ -2395,7 +2395,7 @@ export function PilotFolder({ pilot, draft, change, refresh, rev }: {
           {path === undefined ? <span className="folderName" /> : (
             <span className="folderName" title={path ?? pilotFolderName(null)}>
               <b className="truncate">{pilotFolderName(path)}</b>
-              <small className="truncate">{path ?? "Default"}</small>
+              <small className={path ? "truncate path" : "truncate"}>{path ?? "Default"}</small>
             </span>
           )}
           {path !== undefined && (

@@ -1098,6 +1098,7 @@ export function Transcript({
             (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
               (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
           ) : [];
+          const bylines = reply.map((_, i) => byline(authors[i]?.author || conversation?.speaker));
           return (
             <section key={first.id}>
               {first.role === "user" && (
@@ -1125,12 +1126,13 @@ export function Transcript({
               <Suspense fallback={null}>
                 <Switches turn={turn} all={shown} />
               </Suspense>
-              {/* One keyed list: a visual keeps its frame when words arrive after it. */}
+              {/* One keyed list: a visual keeps its frame when words arrive after it. Bubbles in a row from one
+                  sender stack under its first byline. */}
               {reply.flatMap((text, i) => [
                 ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
                 <Message
                   key={i}
-                  {...byline(authors[i]?.author || conversation?.speaker)}
+                  {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
                   user={false}
                   inline={!conversation}
                   text={text}

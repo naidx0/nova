@@ -18,7 +18,7 @@ g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
 const app = await import("../src/main");
-const { pilotVerb, PilotLive } = await import("../src/message");
+const { pilotVerb, PilotLive, loadMarkdown } = await import("../src/message");
 const pages = await import("../src/pages");
 const { Bot, pilotFolderName } = await import("../src/roster");
 
@@ -189,6 +189,41 @@ test("once the reply streams in, the Pilot's mark sits on its bubble alone, not 
   assert.doesNotMatch(live, /<svg class="bot color\d+"/);
 });
 
+test("a Pilot's bubbles in a row stack under one byline; another sender starts a new one", () => {
+  const at = Date.now() - 60_000;
+  const html = dm([
+    user("Check the build", at), said("Looking now.", at + 1_000), step("Ran", "npm test", at + 2_000, "term"),
+    said("All green.", at + 3_000), step("Read", "notes.md", at + 4_000, "read"), said("Notes updated too.", at + 5_000),
+  ], false);
+  assert.equal(count(html, /<article/g), 3, "three bubbles");
+  assert.equal(count(html, /<div class="author"/g), 1, "under one byline");
+  assert.match(html, /<div class="author">[\s\S]*?Looking now\.[\s\S]*?<\/article><article>[\s\S]*?All green\.[\s\S]*?<\/article><article>[\s\S]*?Notes updated too\./);
+  // A channel: each Pilot's run of bubbles keeps its own byline.
+  const ember = { id: "ember", name: "Ember", agent: "claude", model: "default", role: "Writes notes" };
+  const by = (row: any, author: string) => ({ ...row, author });
+  const channel = renderToStaticMarkup(
+    <app.Transcript messages={[
+      user("Hi all", at), by(said("Scout here.", at + 1_000), "scout"), by(said("Ember here.", at + 2_000), "ember"),
+      by(step("Read", "notes.md", at + 3_000, "read"), "ember"), by(said("Notes look fine.", at + 4_000), "ember"),
+    ]} live="" working={false} changes={[]} artifacts={[]} open={() => {}} conversation={{ members: [], pilots: [scout, ember] }} />,
+  );
+  assert.equal(count(channel, /<article/g), 3);
+  assert.deepEqual([...channel.matchAll(/<div class="author">[\s\S]*?<span class="truncate">(\w+)<\/span>/g)].map((m) => m[1]), ["Scout", "Ember"]);
+});
+
+test("wide code and tables in a bubble use the whole column and scroll inside it, with a thumb to say so", async () => {
+  await loadMarkdown();
+  const reply = "Route:\n\n```\n" + "relay (via Tailscale) -> ".repeat(8) + "desktop\n```\n\n| Step | Where |\n|---|---|\n| Relay | relay host |";
+  const html = dm([user("How does a message reach you?", Date.now() - 9_000), said(reply, Date.now() - 8_000)], false);
+  assert.match(html, /<article[^>]*>[\s\S]*<div class="code">[\s\S]*<pre>[\s\S]*<\/pre><\/div>[\s\S]*<table>[\s\S]*<\/table>[\s\S]*<\/article>/);
+  assert.match(rule(".conversation .prompt,\n.conversation article"), /min-width: 0;/);
+  assert.match(rule(".conversation article:has(.code, table)"), /max-width: 100%;/);
+  assert.match(rule(".code pre"), /overflow: auto;/);
+  assert.match(rule("article table"), /overflow: auto;/);
+  assert.match(rule("article table"), /max-width: 100%;/);
+  assert.match(rule(".conversation article :is(pre, table)::-webkit-scrollbar-thumb"), /background: var\(--line2\);/);
+});
+
 test("a long command a Pilot runs in its DM is the waiting line: the whole command on hover, its clock, Details and Stop", () => {
   const sent = Date.now() - 30_000;
   const command = "npm run build --workspace=desktop -- --mode production --minify --sourcemap --outDir dist/release-candidate";
@@ -288,7 +323,7 @@ test("a Pilot's chosen folder is one compact row: its name, its whole path on ho
   const path = "D:/projects/Agent Work";
   const html = folder(path);
   assert.match(html, /^<div class="pilotFolder"><span>Project folder<\/span><div class="folderRow"><svg/);
-  assert.ok(html.includes('<span class="folderName" title="' + path + '"><b class="truncate">Agent Work</b><small class="truncate">' + path + "</small></span>"));
+  assert.ok(html.includes('<span class="folderName" title="' + path + '"><b class="truncate">Agent Work</b><small class="truncate path">' + path + "</small></span>"));
   assert.match(html, /<button type="button" aria-label="Change project folder">Change<\/button>/);
   assert.match(html, /<button type="button" aria-label="Clear project folder" title="Back to the default folder">Clear<\/button><\/div><\/div>$/);
   assert.doesNotMatch(html, /Choose project folder/, "a folder is set, so nothing asks to choose one");
@@ -311,7 +346,8 @@ test("the folder row is a flat card that fits the details pane: it trims its nam
   assert.match(rule(".folderRow"), /background: var\(--s1\);/);
   assert.match(rule(".folderName"), /flex: 1;/);
   assert.match(rule(".folderName"), /min-width: 0;/);
-  assert.match(rule(".folderName > small"), /font: var\(--f11\) var\(--mono\);/);
+  assert.match(rule(".folderName > small"), /font-size: var\(--f11\);/);
+  assert.match(rule(".folderName > .path"), /font-family: var\(--mono\);/, "a path reads in the code face; Default does not");
   assert.match(rule(".folderRow > button"), /flex: none;/);
   assert.match(rule(".folderRow > button"), /white-space: nowrap;/);
 });
