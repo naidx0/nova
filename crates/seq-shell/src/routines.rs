@@ -2412,7 +2412,8 @@ mod tests {
             ..Default::default()
         });
         let last = Some(ms("2026-10-26T09:00:10Z"));
-        // Before Tuesday's slot: nothing. Woken on Friday after sleeping through the week: one run.
+        // Before Tuesday's slot: nothing. Woken on Friday after sleeping through the week: one run. Changed contract: that
+        // run is "late", not "every", so its history says it ran for a slot missed while the computer slept.
         assert_eq!(
             wake_in(
                 &daily,
@@ -2437,7 +2438,7 @@ mod tests {
                 false,
                 &utc
             ),
-            Wake::Run("every")
+            Wake::Run("late")
         );
         // Started, so the next tick owes nothing.
         assert_eq!(
