@@ -3810,7 +3810,8 @@ The reviewer is told to answer with one fenced json block of this shape (`sequen
 {"findings":[{"severity":"P1","title":"Total ignores the discount","why":"total() adds the full price, so every discounted order is overcharged","file":"src/lib.rs","start":12,"end":18,"fix":"Subtract the discount before summing"}],"resolved":["f2"]}
 ```
 
-`parse_reply` reads it strictly: one fenced json block (or a reply that is one JSON object), no unknown field, severity
+`parse_reply` reads it strictly: one fenced json block with nothing after it (or a reply that is one JSON object), the
+reply and each finding a JSON object (an array is never read by position), no unknown field, severity
 `P1` (a bug, a security hole or data loss: must fix), `P2` (should fix) or `P3` (a nit or a test gap), a non-empty title
 of at most 120 characters and why of one line, a path from the repository root (not absolute, no `..`),
 `1 <= start <= end`, at most 50 findings, and `resolved` naming only earlier findings, each once. Anything else fails

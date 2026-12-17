@@ -138,7 +138,18 @@ pub const ASK: &str = "You review a code change before it is merged.";
 pub fn parse_reply(text: &str, earlier: &[&str]) -> Result<Reply, String> {
     let bad = |why: String| format!("{BAD_REPLY} {why}");
     let body = json_block(text).map_err(bad)?;
-    let mut reply: Reply = serde_json::from_str(body)
+    let value: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| bad(format!("it does not match the findings schema ({e}).")))?;
+    // Serde reads a struct from an array too, by position: the schema is objects, so an array is refused, not read.
+    if !value.is_object() {
+        return Err(bad("it is not a JSON object.".into()));
+    }
+    if let Some(found) = value.get("findings").and_then(serde_json::Value::as_array) {
+        if let Some(i) = found.iter().position(|f| !f.is_object()) {
+            return Err(bad(format!("finding {} is not a JSON object.", i + 1)));
+        }
+    }
+    let mut reply: Reply = serde_json::from_value(value)
         .map_err(|e| bad(format!("it does not match the findings schema ({e}).")))?;
     if reply.findings.len() > MAX_FINDINGS {
         return Err(bad(format!(
@@ -163,7 +174,7 @@ pub fn parse_reply(text: &str, earlier: &[&str]) -> Result<Reply, String> {
     Ok(reply)
 }
 
-/// The JSON of a reply: its one ```json block, or the whole reply when that is one object.
+/// The JSON of a reply: its one ```json block with nothing after it, or the whole reply when that is one object.
 fn json_block(text: &str) -> Result<&str, String> {
     const FENCE: &str = "```json";
     let mut blocks = vec![];
@@ -175,6 +186,7 @@ fn json_block(text: &str) -> Result<&str, String> {
         rest = &body[end + 3..];
     }
     match blocks.as_slice() {
+        [_] if !rest.trim().is_empty() => Err("it goes on after its ```json block.".into()),
         [one] => Ok(one),
         [] => {
             let t = text.trim();

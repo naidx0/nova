@@ -359,6 +359,35 @@ fn a_review_is_kept_with_its_thread_and_a_run_thread_is_marked() {
     assert!(!read_only(&s, t), "the reviewed thread itself still writes");
 }
 
+/// The schema is objects, not positions: a reply or a finding written as an array is refused, never read as a clean
+/// review. Nothing may follow the block: a reply that goes on after it is refused whole.
+#[test]
+fn a_reply_of_arrays_or_with_words_after_its_block_is_refused() {
+    let bad = |text: &str| {
+        let why = parse_reply(text, &[]).unwrap_err();
+        assert!(why.starts_with(BAD_REPLY), "{why}");
+        why
+    };
+    let why = bad("```json\n[[],[]]\n```");
+    assert!(why.contains("object"), "{why}");
+    let why = bad("[[],[]]");
+    assert!(why.contains("json"), "{why}");
+    let why = bad(
+        "```json\n{\"findings\":[[\"P1\",\"Title\",\"Why\",\"a.rs\",1,1,null,\"open\",1]]}\n```",
+    );
+    assert!(why.contains("finding 1") && why.contains("object"), "{why}");
+    let why = bad("```json\n{\"findings\":[]}\n```\nOn second thought, the P1 above stands.");
+    assert!(why.contains("after"), "{why}");
+    // Words before the block, and blank lines after it, are fine.
+    assert_eq!(
+        parse_reply("I read it.\n\n```json\n{\"findings\":[]}\n```\n\n", &[])
+            .unwrap()
+            .findings
+            .len(),
+        0
+    );
+}
+
 /// A review's side thread and every thread under it (what its runs delegate) only read; the reviewed thread and its
 /// other side threads do not. A thread whose parents cannot be read counts as under review.
 #[test]
