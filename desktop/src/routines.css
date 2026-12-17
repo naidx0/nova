@@ -170,15 +170,13 @@
 :root .templateCard:hover {
   background: var(--s2);
 }
-:root .templateCard[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1.5px var(--t1);
-}
 .templateCard b {
   font-size: var(--f13);
   font-weight: 500;
   color: var(--t1);
 }
 .templateCard small {
+  font-size: var(--f12);
   color: var(--t3);
 }
 :root .dialog.routineSheet {

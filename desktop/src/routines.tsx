@@ -198,9 +198,9 @@ type Data = { pilots: Pilot[]; rows: RoutineRow[]; templates: RoutineTemplate[];
 const useRoutines = (rev: number) => useQuery<Data>("routines", {}, rev);
 
 /** A template as a card: its name, when it runs and what it does. */
-function TemplateCard({ t, pressed, pick }: { t: RoutineTemplate; pressed?: boolean; pick: () => void }) {
+function TemplateCard({ t, pick }: { t: RoutineTemplate; pick: () => void }) {
   return (
-    <button type="button" className="templateCard" aria-pressed={pressed} onClick={pick}>
+    <button type="button" className="templateCard" onClick={pick}>
       <b>{t.name}</b>
       <small>{whenWords(t.routine)}</small>
       <span>{t.blurb}</span>
@@ -407,7 +407,7 @@ export function RoutinesPage({ home, rev, refresh, go, form, project }: PageProp
         </button>
       </div>
       <p className="muted routineLead">
-        Pilots run these on their own while the app is open on this computer. A question one asks waits for you here.
+        Pilots run these on their own while the app is open on this computer. A question a run asks waits for you here.
       </p>
       {error && (
         <p role="alert" className="red">
@@ -560,13 +560,14 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
       {adding && !!templates.length && (
         <fieldset className="sheetStep">
           <legend>Start from</legend>
-          <div className="templateGrid">
+          <div className="chips" role="group" aria-label="Templates">
             {templates.map((t) => (
-              <TemplateCard key={t.id} t={t} pressed={picked === t.id} pick={() => useTemplate(t)} />
+              <button key={t.id} type="button" title={t.blurb} aria-pressed={picked === t.id} onClick={() => useTemplate(t)}>
+                {t.name}
+              </button>
             ))}
-            <button type="button" className="templateCard blank" aria-pressed={picked === "blank"} onClick={() => useTemplate()}>
-              <b>Blank</b>
-              <span>Your own words and schedule.</span>
+            <button type="button" aria-pressed={picked === "blank"} onClick={() => useTemplate()}>
+              Blank
             </button>
           </div>
         </fieldset>
