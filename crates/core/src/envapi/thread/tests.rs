@@ -86,7 +86,7 @@ fn a_document_film_sound_or_picture_is_shown_only_when_its_bytes_are_that_type()
     assert_eq!(shown("r.pdf", b"%PDF-1.7\n%\xe2\xe3"), "application/pdf");
     assert_eq!(shown("a.avif", &ftyp(b"avif", b"mif1miaf")), "image/avif");
     assert_eq!(shown("a.AVIF", &ftyp(b"mif1", b"avifmiaf")), "image/avif");
-    assert_eq!(shown("a.bmp", b"BM6H\0\0\0\0\0\06\0\0\0("), "image/bmp");
+    assert_eq!(shown("a.bmp", b"BM6H\0\0\0\0\0\0\x36\0\0\0("), "image/bmp");
     assert_eq!(shown("a.ico", &[0, 0, 1, 0, 1, 0, 32, 32]), "image/x-icon");
     assert_eq!(shown("c.mp4", &ftyp(b"isom", b"iso2avc1")), "video/mp4");
     assert_eq!(shown("c.mov", &ftyp(b"qt  ", b"qt  ")), "video/quicktime");
