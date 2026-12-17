@@ -90,3 +90,33 @@ test("a streaming parser agrees with a fresh split at every partial line and aft
     }
   }
 });
+
+test("measuring history keeps the end pinned before the browser delivers scroll events", async () => {
+  // The live turn fills a screen. History starts at its estimated size, then the row refs measure it.
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function () {
+    const height = this.querySelector(".longList > div")?.style.height;
+    return (parseFloat(height) || 0) + 640;
+  });
+  const tops = new WeakMap();
+  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function () { return tops.get(this) ?? 0; });
+  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (top) {
+    tops.set(this, Math.min(top, this.scrollHeight - this.clientHeight));
+  });
+  await thread(100)("first");
+  const pane = host.querySelector(".transcript");
+  expect(pane.scrollTop).toBeGreaterThan(0);
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+});
+
+test("an expanded prompt stays expanded when the next turn begins", async () => {
+  const messages = [{ id: 1, role: "user", body: "long prompt ".repeat(80), created_at: 0 }];
+  const props = { working: true, changes: [], artifacts: [], open: vi.fn(), live: "reply" };
+  await act(async () => root.render(<Transcript {...props} messages={messages} />));
+  act(() => host.querySelector(".prompt button").click());
+  const prompt = host.querySelector(".prompt");
+  expect(prompt.dataset.fold).toBe("open");
+  const next = { id: 2, role: "user", body: "next", created_at: 1 };
+  await act(async () => root.render(<Transcript {...props} messages={[...messages, next]} />));
+  expect(host.querySelector(".prompt")).toBe(prompt);
+  expect(prompt.dataset.fold).toBe("open");
+});

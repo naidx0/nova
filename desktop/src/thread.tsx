@@ -1,6 +1,6 @@
 // The open thread's transcript and the questions over its composer. Both draw what the bridge sends after the
 // first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
-import { Suspense, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, type Change, type Data, type Panel, type TurnArtifact } from "./api";
 import { Avatar } from "./icons";
@@ -206,7 +206,7 @@ const TurnSection = memo(function TurnSection({
   ) : [];
   const bylines = reply.map((_, i) => byline(conversation, authors[i]?.author || conversation?.speaker));
   return (
-    <section>
+    <>
       {first.role === "user" && (
         <Message user text={first.body} author={first.author} thread={thread} rise={arrived(first)} />
       )}
@@ -258,32 +258,11 @@ const TurnSection = memo(function TurnSection({
         />
       ))}
       {switches && <Switches turn={turn} all={shown} late />}
-    </section>
+    </>
   );
 });
 
-// Only history is windowed. The live section stays in normal flow with its own stable key.
-const History = memo(function History({ items }: { items: React.ReactElement[] }) {
-  const host = useRef<HTMLDivElement>(null);
-  const rows = useVirtualizer({
-    count: items.length,
-    getScrollElement: () => host.current?.closest<HTMLElement>(".transcript") ?? null,
-    getItemKey: (i) => items[i].key!,
-    estimateSize: () => 240,
-    initialOffset: () => items.length * 240,
-    overscan: 2,
-  });
-  return (
-    <div ref={host} className="longList" style={{ "--total": rows.getTotalSize() + "px" } as React.CSSProperties}>
-      {rows.getVirtualItems().map((row) => (
-        <div key={row.key} ref={rows.measureElement} data-index={row.index} className="longRow"
-          style={{ "--at": row.start + "px" } as React.CSSProperties}>
-          {items[row.index]}
-        </div>
-      ))}
-    </div>
-  );
-});
+const estimatedTurnHeight = 240;
 
 export const Transcript = memo(function Transcript({
   messages,
@@ -305,6 +284,10 @@ export const Transcript = memo(function Transcript({
   const el = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const still = useRef(0);
+  const keep = useCallback(() => {
+    const pane = el.current;
+    if (pane && follow.current && window.getSelection()?.isCollapsed) pane.scrollTop = pane.scrollHeight;
+  }, []);
   // The column keeps to its end from its first paint and whenever it or its pane changes size (a streamed word, the
   // live block coming or folding, a picture loading, the composer growing), in the frame it changes, so the bubble
   // being written never drops out of view and jumps back. Scrolled up, it stays where the person put it.
@@ -312,15 +295,11 @@ export const Transcript = memo(function Transcript({
     const pane = el.current;
     const column = pane?.firstElementChild;
     if (!pane || !column) return;
-    const keep = () => {
-      if (follow.current && window.getSelection()?.isCollapsed) pane.scrollTop = pane.scrollHeight;
-    };
-    keep();
     const sizes = new ResizeObserver(keep);
     sizes.observe(pane);
     sizes.observe(column);
     return () => sizes.disconnect();
-  }, []);
+  }, [keep]);
   // A bubble rises in when it arrives while the conversation is open; what was there when it opened stays still.
   const [opened] = useState(Date.now);
   const conversation = useMemo(() => room, [room?.pilot, room?.members, room?.pilots, room?.speaker]);
@@ -338,9 +317,31 @@ export const Transcript = memo(function Transcript({
   }, [shown]);
   const shared = useMemo(() => ({ shown, opened, chips, edits, conversation, open, root, thread }),
     [shown, opened, chips, edits, conversation, open, root, thread]);
-  const history = useMemo(() => groups.slice(0, -1).map((turn) =>
-    <TurnSection key={turn[0].id} turn={turn} {...shared} />
-  ), [groups, shared]);
+  // Only history is windowed. The newest section stays in normal flow under the spacer.
+  const windowed = groups.length > 30;
+  const count = Math.max(0, groups.length - 1);
+  const rows = useVirtualizer({
+    enabled: windowed,
+    count,
+    getScrollElement: () => el.current,
+    getItemKey: useCallback((i: number) => groups[i][0].id, [groups]),
+    estimateSize: () => estimatedTurnHeight,
+    initialOffset: () => follow.current ? count * estimatedTurnHeight : el.current?.scrollTop ?? 0,
+    overscan: 2,
+  });
+  const height = rows.getTotalSize();
+  // A scroll event can precede ResizeObserver when measured rows replace their estimates.
+  useLayoutEffect(keep, [height, keep]);
+  const visible = rows.getVirtualItems();
+  const history = useMemo(() => {
+    const draw = (turn: Data[]) => <TurnSection turn={turn} {...shared} />;
+    return windowed ? visible.map((row) => (
+      <section key={row.key} ref={rows.measureElement} data-index={row.index} className="longRow"
+        style={{ "--at": row.start + "px" } as React.CSSProperties}>
+        {draw(groups[row.index])}
+      </section>
+    )) : groups.slice(0, -1).map((turn) => <section key={turn[0].id}>{draw(turn)}</section>);
+  }, [groups, shared, windowed, visible, rows]);
   const last = groups.at(-1);
   const channel = !!conversation;
   const parts = useMemo(() => last && workLog(last, live, { active: working, channel }), [last, live, working, channel]);
@@ -365,11 +366,13 @@ export const Transcript = memo(function Transcript({
         still.current = window.setTimeout(() => delete t.dataset.scrolling, 900);
       }}
     >
-      <div className="measure">
-        {groups.length > 30 ? <History items={history} /> : history}
-        {last && (
-          <TurnSection key={last[0].id} turn={last} {...shared} parts={parts} active={working} live={!!live}
-            agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
+      <div className={windowed ? "measure longList" : "measure"}>
+        {windowed && <div style={{ height }} />}
+        {last && history.concat(
+          <section key={last[0].id}>
+            <TurnSection turn={last} {...shared} parts={parts} active={working} live={!!live}
+              agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
+          </section>
         )}
         {!groups.length && live && (
           <Message {...byline(conversation, conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working}
