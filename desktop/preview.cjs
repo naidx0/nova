@@ -216,7 +216,9 @@ async function checkedFile(found, dispatch) {
     if (realpathSync.native(found.path) !== found.path) throw changed;
     fd = openSync(found.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd, { bigint: true });
-    if (!stat.isFile() || Number(stat.size) !== found.size || (found.opens && process.platform !== "win32" && (stat.mode & 0o111n)))
+    const bundle = process.platform === "darwin" && found.opens === false && /\.app$/i.test(found.path) && stat.isDirectory();
+    if ((!stat.isFile() && !bundle) || Number(stat.size) !== found.size ||
+        (found.opens && process.platform !== "win32" && (stat.mode & 0o111n)))
       throw changed;
     if (found.modified !== null && Number(stat.mtimeMs) !== found.modified) throw changed;
     if (found.opens) {
@@ -276,7 +278,7 @@ async function outputAction(ref, action, app, request, os) {
         break;
       case "look":
         if (os.platform === "darwin") return os.win.previewFile(path);
-        if (os.platform === "win32") return;
+        if (os.platform === "win32") return file.stored ? {} : { path };
         break;
       case "share":
         if (os.platform === "darwin") return os.share(path);

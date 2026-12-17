@@ -604,6 +604,25 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
     let root = PathBuf::from(folder.ok_or(missing)?)
         .canonicalize()
         .map_err(e)?;
+    // Finder treats an application bundle as a single item. Only a real bundle directory may be revealed.
+    #[cfg(target_os = "macos")]
+    if path.to_ascii_lowercase().ends_with(".app") {
+        let named = root.join(&path);
+        let (_, own) = sequence_core::runfolder::own_folders()?;
+        let roots = sequence_core::envapi::Roots::new(None, std::slice::from_ref(&root), &own);
+        let real = roots
+            .allows(named.to_str().ok_or(missing)?)
+            .map_err(|e| e.message)?;
+        let meta = real.symlink_metadata().map_err(e)?;
+        if real != named {
+            return Err(missing.into());
+        }
+        if meta.is_dir() {
+            return Ok(
+                json!({"root":root, "path":real, "size":meta.len(), "opens":false, "probe":null, "modified":null}),
+            );
+        }
+    }
     located_output(&root, &path)
 }
 
@@ -674,7 +693,9 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
     {
         return Err(changed.into());
     }
-    located_output(&root, &name)
+    let mut found = located_output(&root, &name)?;
+    found["stored"] = json!(true);
+    Ok(found)
 }
 
 fn located(root: &Path, path: &str) -> R<Value> {

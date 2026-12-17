@@ -456,3 +456,16 @@ test.each(["darwin", "win32"])("output menu on %s uses the card identity and key
   delete window.nova.outputAction;
   delete window.nova.platform;
 });
+
+test("dismissing Open With while handlers load cancels the chooser", async () => {
+  const handlers = Promise.withResolvers();
+  window.nova.outputAction = vi.fn(() => handlers.promise);
+  window.nova.call.mockResolvedValue('{"ok":true}');
+  await previews("Draft");
+  await act(async () => host.querySelector('.inlineFile [aria-haspopup="menu"]').click());
+  await act(async () => document.querySelector('[aria-label="Open With"]').click());
+  await act(async () => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+  await act(async () => handlers.resolve([]));
+  expect(window.nova.outputAction).toHaveBeenCalledTimes(1);
+  delete window.nova.outputAction;
+});

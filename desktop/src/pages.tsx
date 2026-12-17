@@ -1,3 +1,4 @@
+import { fileKind } from "./file_kind";
 import { OutputCard } from "./output_menu";
 import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, offeredSignIns, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
@@ -1218,7 +1219,9 @@ function Artifacts({
       >
         {rows.map((a) => (
           <OutputCard as="section" name={a.title || a.key} file={{ thread: String(a.thread_id), artifact_id: a.id }}
-            preview={() => preview(a)} key={a.id}
+            preview={(path) => path && fileKind(path)
+              ? open({ tool: "Preview", thread: String(a.thread_id), name: a.title || a.key, path })
+              : preview(a)} key={a.id}
             className="min-w-0 rounded-(--r-card) border border-[var(--line)] overflow-hidden bg-[var(--card18)] hover:border-[var(--line2)]"
           >
             {(trigger) => <>

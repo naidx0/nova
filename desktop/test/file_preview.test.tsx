@@ -590,6 +590,7 @@ test("output actions recheck the engine path for every handoff and never open sc
     platform: "darwin", shell: { openPath: record("open"), showItemInFolder: record("show") },
     clipboard: { writeText: record("text"), writeBuffer: record("buffer") },
     win: { previewFile: record("look") }, share: record("share"),
+    copyFile: record("file"), choose: async () => "chosen",
     apps: async () => [{ name: "Reader", id: "reader" }], openWith: record("with"),
   };
   const act = (action: string, found = file, app?: string) =>
@@ -611,7 +612,10 @@ test("output actions recheck the engine path for every handoff and never open sc
     ["look", path], ["share", path], ["buffer", "public.file-url", Buffer.from((await import("node:url")).pathToFileURL(path).href)]]);
   calls.length = 0;
   os.platform = "win32";
-  await act("look");
+  assert.deepEqual(await act("look"), { path });
+  await act("copy");
+  await act("with");
+  assert.deepEqual(calls.splice(0), [["file", path], ["with", path, "chosen"]]);
   await assert.rejects(act("share"));
   for (const action of ["open", "apps", "with", "show", "look", "share", "copy", "path"]) {
     await assert.rejects(act(action, { ...file, root: join(root, "elsewhere") }));
@@ -627,6 +631,12 @@ test("output actions recheck the engine path for every handoff and never open sc
     assert.deepEqual(await act("apps", unsafe), []);
     await assert.rejects(act("with", unsafe, "reader"));
     assert.deepEqual(calls.splice(0), [["show", script]]);
+  }
+  if (process.platform === "darwin") {
+    const bundle = join(root, "Editor.app");
+    mkdirSync(bundle);
+    await act("open", { ...file, opens: false, path: bundle, size: statSync(bundle).size });
+    assert.deepEqual(calls.splice(0), [["show", bundle]]);
   }
   renameSync(path, join(root, "old.md"));
   if (process.platform !== "win32") symlinkSync(join(root, "old.md"), path);

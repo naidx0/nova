@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { chmodSync, existsSync, linkSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -919,11 +919,31 @@ test("output_file resolves only this local thread's stored artifact or file widg
     await assert.rejects(lookup({ ...spec, thread: other }));
     await assert.rejects(lookup({ ...spec, path: "unrelated.md" }));
   }
+  if (process.platform === "darwin") {
+    const bundle = join(project, "Editor.app");
+    mkdirSync(bundle);
+    const app = await lookup({ artifact_id: artifact("Editor.app") });
+    assert.equal(app.path, bundle);
+    assert.equal(app.opens, false);
+    symlinkSync(project, join(project, "Alias.app"));
+    await assert.rejects(lookup({ artifact_id: artifact("Alias.app") }));
+  }
   const stored = artifact("");
   const saved = await lookup({ artifact_id: stored });
   assert.equal(readFileSync(saved.path, "utf8"), "Draft");
   assert.equal(saved.opens, true);
+  assert.equal(saved.stored, true);
   assert.equal((await lookup({ artifact_id: stored })).path, saved.path);
+  writeFileSync(saved.path, "Other");
+  await assert.rejects(lookup({ artifact_id: stored }));
+  assert.equal(readFileSync(saved.path, "utf8"), "Other");
+  const tree = join(project, "..", "writing");
+  mkdirSync(tree);
+  db.prepare("UPDATE threads SET worktree=? WHERE id=?").run(tree, thread);
+  await assert.rejects(lookup({ artifact_id }));
+  writeFileSync(join(tree, "notes.md"), "Tree");
+  assert.equal((await lookup({ artifact_id })).path, join(tree, "notes.md"));
+  db.prepare("UPDATE threads SET worktree=NULL WHERE id=?").run(thread);
   await assert.rejects(lookup({ message_id, artifact_id }));
   await assert.rejects(lookup({ message_id: widget("notes.md", "user") }));
   await assert.rejects(lookup({ path: "notes.md", project }));

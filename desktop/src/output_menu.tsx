@@ -1,14 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { reason, type OutputAction, type OutputApp, type OutputRef } from "./api";
 import { ArrowLeft, ChevronRight, Ellipsis } from "./icons";
 import { Item, Menu, pointOf, under, type Point } from "./menu";
-import { notify } from "./message_base";
+import { errorTime, notify } from "./message_base";
 
 // Keep the trigger beside the card's primary button. Both it and the card's context menu use the same identity.
 export function OutputCard({ file, name, preview, className, as: Tag = "div", children }: {
   file?: OutputRef;
   name: string;
-  preview: () => void;
+  preview: (path?: string) => void;
   className: string;
   as?: "div" | "section";
   children: (trigger: ReactNode) => ReactNode;
@@ -35,24 +35,28 @@ export function OutputCard({ file, name, preview, className, as: Tag = "div", ch
 }
 
 function Actions({ file, at, close, preview, label }: {
-  file: OutputRef; at: Point; close: () => void; preview: () => void; label: string;
+  file: OutputRef; at: Point; close: () => void; preview: (path?: string) => void; label: string;
 }) {
   const [apps, list] = useState<OutputApp[]>();
   const [back, returning] = useState(false);
+  const pending = useRef(0);
+  useEffect(() => () => { pending.current++; }, []);
   const mac = window.nova.platform === "darwin";
   const parent = () => { list(undefined); returning(true); };
   async function pick(action: OutputAction, id?: string) {
+    const request = ++pending.current;
     if (action !== "apps") close();
     try {
       const found = await window.nova.outputAction(file, action, id);
-      if (action === "apps" && found) {
+      if (action === "apps" && Array.isArray(found) && request === pending.current) {
         if (found.length) list(found);
         else await pick("with");
       }
-      if (action === "look" && !mac) preview();
+      if (action === "look" && !mac && found && !Array.isArray(found)) preview(found.path);
     } catch (error) {
       close();
-      notify((toast) => toast.error(reason(error)));
+      const message = reason(error);
+      notify((toast) => toast.error(message, { duration: errorTime(message) }));
     }
   }
   const item = (action: OutputAction, title: string) =>
