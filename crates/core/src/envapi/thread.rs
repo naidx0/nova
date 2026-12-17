@@ -22,6 +22,8 @@ pub const NOT_SHOWN: &str = "Only pictures, web pages and text open from another
 pub const TOO_LARGE: &str = "That file is too large to open from another computer.";
 /// What a file whose bytes are not the picture its name says is told.
 pub const NOT_A_PICTURE: &str = "That file is not the picture its name says.";
+/// What a document, film or sound whose bytes are not the type its name says is told.
+pub const NOT_ITS_TYPE: &str = "That file is not the type its name says.";
 
 /// What a picture no prompt of the thread pasted (or one outside the attachments folder) is told.
 pub const NOT_PASTED: &str = "That picture was not pasted into this thread.";
@@ -31,7 +33,7 @@ pub const NOT_PASTED: &str = "That picture was not pasted into this thread.";
 pub struct Page {
     /// The file's real path here, or the artifact's path.
     pub path: String,
-    /// `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `text/html` or `text/plain`.
+    /// What [`shown_as`] says: a picture, a PDF, a film, a sound, `text/html` or `text/plain`.
     pub mime: &'static str,
     pub offset: u64,
     pub total: u64,
@@ -61,12 +63,50 @@ pub fn thread_folder(store: &Store, uid: &str) -> Result<PathBuf, ApiError> {
         .ok_or_else(|| ApiError::not_found(NO_FOLDER))
 }
 
-/// What a file is shown as, by its name and its first bytes: a picture only when its bytes are the picture its name
-/// says, a page (`.html`, `.htm`) or text only with no zero byte in `head`.
+/// The brands of an ISO media file's `ftyp` box (MP4, QuickTime, M4A, AVIF), major first; none when `head` has none.
+fn brands(head: &[u8]) -> Vec<&[u8]> {
+    if head.len() < 16 || &head[4..8] != b"ftyp" {
+        return vec![];
+    }
+    let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+    if size < 16 || size > head.len() || !size.is_multiple_of(4) {
+        return vec![];
+    }
+    let (compatible, _) = head[16..size].as_chunks::<4>();
+    std::iter::once(&head[8..12])
+        .chain(compatible.iter().map(|b| b.as_slice()))
+        .collect()
+}
+
+/// What a file is shown as, by its name and its first bytes: a picture, a PDF, a film or a sound only when its bytes
+/// start as that format does, a page (`.html`, `.htm`) or text (a drawing, a table and a notebook among them) only
+/// with no zero byte in `head`.
 pub fn shown_as(name: &Path, head: &[u8]) -> Result<&'static str, ApiError> {
     let ext = (name.extension().and_then(|e| e.to_str()))
         .unwrap_or("")
         .to_ascii_lowercase();
+    let brands = brands(head);
+    let avif = brands.iter().any(|b| matches!(*b, b"avif" | b"avis"));
+    let iso = !avif
+        && brands.iter().any(|b| {
+            matches!(
+                *b,
+                b"isom"
+                    | b"iso2"
+                    | b"iso3"
+                    | b"iso4"
+                    | b"iso5"
+                    | b"iso6"
+                    | b"mp41"
+                    | b"mp42"
+                    | b"M4A "
+                    | b"M4V "
+                    | b"qt  "
+                    | b"avc1"
+                    | b"dash"
+            )
+        });
+    let riff = |kind: &[u8]| head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == kind;
     let picture = match ext.as_str() {
         "png" => Some(("image/png", head.starts_with(b"\x89PNG\r\n\x1a\n"))),
         "jpg" | "jpeg" => Some(("image/jpeg", head.starts_with(&[0xFF, 0xD8, 0xFF]))),
@@ -74,31 +114,53 @@ pub fn shown_as(name: &Path, head: &[u8]) -> Result<&'static str, ApiError> {
             "image/gif",
             head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a"),
         )),
-        "webp" => Some((
-            "image/webp",
-            head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP",
+        "webp" => Some(("image/webp", riff(b"WEBP"))),
+        "avif" => Some(("image/avif", avif)),
+        "bmp" => Some(("image/bmp", head.len() >= 14 && head.starts_with(b"BM"))),
+        // An icon directory with at least one image in it.
+        "ico" => Some((
+            "image/x-icon",
+            head.len() >= 6 && head.starts_with(&[0, 0, 1, 0]) && head[4..6] != [0, 0],
         )),
         _ => None,
     };
-    match picture {
-        Some((mime, true)) => Ok(mime),
-        Some(_) => Err(ApiError::refused(NOT_A_PICTURE)),
-        None if head.contains(&0) => Err(ApiError::refused(NOT_SHOWN)),
-        None if matches!(ext.as_str(), "html" | "htm") => Ok("text/html"),
-        None => Ok("text/plain"),
+    // A MOV may start with a QuickTime atom of its own in place of `ftyp`.
+    let atom = head.len() >= 8
+        && matches!(
+            &head[4..8],
+            b"moov" | b"mdat" | b"wide" | b"free" | b"skip" | b"pnot"
+        );
+    // An MP3 starts with its tags or with a frame's sync bits and a layer (an AAC stream's layer is 0).
+    let mp3 = head.starts_with(b"ID3")
+        || (head.len() >= 2 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0 && head[1] & 0x06 != 0);
+    let media = match ext.as_str() {
+        "pdf" => Some(("application/pdf", head.starts_with(b"%PDF-"))),
+        "mp4" | "m4v" => Some(("video/mp4", iso)),
+        "mov" => Some(("video/quicktime", iso || atom)),
+        "webm" => Some(("video/webm", head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]))),
+        "mp3" => Some(("audio/mpeg", mp3)),
+        "wav" => Some(("audio/wav", riff(b"WAVE"))),
+        "ogg" => Some(("audio/ogg", head.starts_with(b"OggS"))),
+        "m4a" => Some(("audio/mp4", iso)),
+        _ => None,
+    };
+    match (picture, media) {
+        (Some((mime, true)), _) | (_, Some((mime, true))) => Ok(mime),
+        (Some(_), _) => Err(ApiError::refused(NOT_A_PICTURE)),
+        (_, Some(_)) => Err(ApiError::refused(NOT_ITS_TYPE)),
+        _ if head.contains(&0) => Err(ApiError::refused(NOT_SHOWN)),
+        _ if matches!(ext.as_str(), "html" | "htm") => Ok("text/html"),
+        _ => Ok("text/plain"),
     }
 }
 
-/// A page of the file `path` names (relative to `folder`, or absolute) from byte `offset`: only a regular file inside
-/// `folder` once links are followed, never a secret nor inside one of Sequence's own folders (`own`) below it, at most
-/// [`FILE_MAX`] bytes, shown as [`shown_as`] says.
-pub fn thread_file(
+/// The file `path` names (relative to `folder`, or absolute), open: only a regular file inside `folder` once links are
+/// followed, checked again by the handle, never a secret nor inside one of Sequence's own folders (`own`) below it.
+fn open_in(
     folder: &Path,
     path: &str,
-    offset: u64,
     own: &[PathBuf],
-) -> Result<Page, ApiError> {
-    use std::io::{Read, Seek, SeekFrom};
+) -> Result<(PathBuf, std::fs::File, std::fs::Metadata), ApiError> {
     let root = real(folder).ok_or_else(|| ApiError::not_found(NO_FOLDER))?;
     // An own folder the thread runs inside (a worktree Sequence keeps) does not hide the thread's own files.
     let own: Vec<PathBuf> = (own.iter().filter_map(|o| real(o)))
@@ -114,6 +176,7 @@ pub fn thread_file(
         _ => e,
     };
     let named = Path::new(path.trim());
+    // Absolute paths are judged after resolution. Relative paths may never walk up.
     let joined = if named.is_absolute() {
         named.to_path_buf()
     } else if (named.components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
@@ -122,8 +185,96 @@ pub fn thread_file(
         return Err(ApiError::refused(NOT_IN_THREAD));
     };
     let real = roots.allows(&shown(&joined)).map_err(outside)?;
+    let (f, meta) = open_allowed(&roots, &real, path).map_err(outside)?;
+    Ok((real, f, meta))
+}
+
+/// Locate even a file that may only be revealed. For a system-open candidate, bind the decision to the bytes
+/// read from the validated handle so the host can check them again at the handoff.
+pub fn thread_path(
+    folder: &Path,
+    path: &str,
+    own: &[PathBuf],
+) -> Result<(PathBuf, std::fs::Metadata, Option<String>), ApiError> {
+    use std::io::Read;
+    let (real, mut file, meta) = open_in(folder, path, own)?;
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::mode(&meta) & 0o111 != 0 {
+        return Ok((real, meta, None));
+    }
+    let mut head = vec![0; meta.len().min(TEXT_PROBE as u64) as usize];
+    let probe = (file.read_exact(&mut head).is_ok()
+        && opened_path(&file).as_ref() == Some(&real)
+        && opens_with_system(&real, &head))
+    .then(|| crate::proof::sha256_hex(&head));
+    Ok((real, meta, probe))
+}
+
+/// Only a known extension with a matching header. Pages, scripts, shortcuts and unknown types are reveal-only.
+fn opens_with_system(name: &Path, head: &[u8]) -> bool {
+    let ext = name
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let text = head
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(head)
+        .trim_ascii_start();
+    if text.starts_with(b"#!") || text.starts_with(b"MZ") || text.starts_with(b"\x7fELF") {
+        return false;
+    }
+    let zip = head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06");
+    match ext.as_str() {
+        "txt" | "md" | "csv" | "tsv" | "json" | "jsonl" | "ipynb" | "gltf" => {
+            !head.contains(&0)
+                && match std::str::from_utf8(head) {
+                    Ok(_) => true,
+                    // The probe can end inside a multibyte character.
+                    Err(e) => head.len() == TEXT_PROBE && e.error_len().is_none(),
+                }
+        }
+        "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "ico" | "mp4"
+        | "m4v" | "mov" | "webm" | "mp3" | "wav" | "ogg" | "m4a" => shown_as(name, head).is_ok(),
+        "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "epub" | "pages" | "numbers" | "key"
+        | "zip" => zip,
+        "doc" | "xls" | "ppt" => head.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+        "rtf" => head.starts_with(b"{\\rtf"),
+        "tif" | "tiff" => head.starts_with(b"II*\0") || head.starts_with(b"MM\0*"),
+        "heic" => brands(head).iter().any(|b| matches!(*b, b"heic" | b"heix")),
+        "psd" => head.starts_with(b"8BPS"),
+        "mkv" => head.starts_with(b"\x1a\x45\xdf\xa3"),
+        "avi" => head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI "),
+        "flac" => head.starts_with(b"fLaC"),
+        "aac" => head.len() >= 2 && head[0] == 0xff && head[1] & 0xf6 == 0xf0,
+        "tar" => head.get(257..262) == Some(b"ustar"),
+        "gz" | "tgz" => head.starts_with(b"\x1f\x8b\x08"),
+        "7z" => head.starts_with(b"7z\xbc\xaf\x27\x1c"),
+        "rar" => head.starts_with(b"Rar!\x1a\x07"),
+        "parquet" => head.starts_with(b"PAR1"),
+        "sqlite" | "db" => head.starts_with(b"SQLite format 3\0"),
+        "stl" => text.starts_with(b"solid ") && !head.contains(&0),
+        "glb" => head.starts_with(b"glTF"),
+        "ttf" => head.starts_with(b"\0\x01\0\0"),
+        "otf" => head.starts_with(b"OTTO"),
+        "woff" => head.starts_with(b"wOFF"),
+        "woff2" => head.starts_with(b"wOF2"),
+        _ => false,
+    }
+}
+
+/// A page of the file `path` names (relative to `folder`, or absolute) from byte `offset`: only a regular file inside
+/// `folder` once links are followed, never a secret nor inside one of Sequence's own folders (`own`) below it, at most
+/// [`FILE_MAX`] bytes, shown as [`shown_as`] says.
+pub fn thread_file(
+    folder: &Path,
+    path: &str,
+    offset: u64,
+    own: &[PathBuf],
+) -> Result<Page, ApiError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let (real, mut f, meta) = open_in(folder, path, own)?;
     let unreadable = |e: std::io::Error| ApiError::invalid(format!("Could not read {path}: {e}"));
-    let (mut f, meta) = open_allowed(&roots, &real, path).map_err(outside)?;
     let total = meta.len();
     if total > FILE_MAX {
         return Err(ApiError::refused(TOO_LARGE));
@@ -230,6 +381,16 @@ pub fn guest_file(
     }
     if page.total > max {
         return Err(ApiError::refused(TOO_LARGE));
+    }
+    // A guest's window opens text only: it is shown the text and the pictures it always was, never a document,
+    // film or sound.
+    if !(page.mime.starts_with("text/")
+        || matches!(
+            page.mime,
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        ))
+    {
+        return Err(ApiError::refused(NOT_SHOWN));
     }
     page.path = path.to_owned();
     Ok(page)

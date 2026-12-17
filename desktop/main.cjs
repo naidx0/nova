@@ -6,15 +6,17 @@ const {
   ipcMain,
   dialog,
   Menu,
+  nativeImage,
   nativeTheme,
   Notification,
   session,
   shell,
+  systemPreferences,
 } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { mkdtempSync, mkdirSync, existsSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
-const { mkdir, readdir, unlink, writeFile } = require("node:fs/promises");
+const { mkdir, readdir, rm, unlink, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join, basename, dirname } = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -23,7 +25,10 @@ const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
-const { fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl } = require("./preview.cjs");
+const {
+  fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl,
+  admits, writeDocument, systemOpen,
+} = require("./preview.cjs");
 const { teachCapture } = require("./teach_capture.cjs");
 const updater = require("./updater.cjs");
 const { notifier } = require("./notices.cjs");
@@ -86,10 +91,38 @@ const teach = teachCapture(ipcMain, (event) => {
 let paneTeachView, paneTarget, teachPreload, failedTarget = "";
 // The thread whose Browser tab shows the page: a live coding thread's guests see only their own thread's preview.
 let paneThread = null;
+// The PDF the preview view may show (previewDocument): its private file's URL, and the folder that holds it.
+let documentUrl, documentFolder;
 const pending = new Map();
+let badge = 0;
+let badgeIcon;
+function taskbarBadge() {
+  const [red, green, blue] = Buffer.from(systemPreferences.getAccentColor().slice(0, 6), "hex");
+  const pixels = Buffer.alloc(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const opacity = Math.max(0, Math.min(1, 7.5 - Math.hypot(x - 7.5, y - 7.5)));
+      pixels.set([blue * opacity, green * opacity, red * opacity, 255 * opacity], (y * 16 + x) * 4);
+    }
+  }
+  return nativeImage.createFromBitmap(pixels, { width: 16, height: 16 });
+}
+function setBadge(count) {
+  if (!Number.isSafeInteger(count) || count < 0) return;
+  const next = Math.min(count, process.platform === "linux" ? 999 : 100);
+  if (badge === next) return;
+  const label = next > 99 ? "99+" : String(next);
+  if (process.platform === "darwin") app.dock?.setBadge(next ? label : "");
+  else if (process.platform === "win32") {
+    if (!win || win.isDestroyed()) return;
+    win.setOverlayIcon(next ? (badgeIcon ??= taskbarBadge()) : null, next ? label + " unread items" : "");
+  } else app.setBadgeCount?.(next);
+  badge = next;
+}
 function stop() {
   if (closing) return;
   closing = true;
+  setBadge(0);
   google?.cancel();
   for (const call of pending.values())
     call.reject(new Error("Engine disconnected"));
@@ -284,7 +317,10 @@ async function inspect({ id, what, gen } = {}) {
 async function preview(spec) {
   if (!spec) return dispose();
   const { url, html, rect, viewport: width = "desktop" } = spec;
-  const teachView = html == null ? spec.teachView : undefined;
+  // A PDF is shown by Chromium's own viewer from the private file previewDocument wrote, and only that one.
+  const doc = spec.doc == null ? undefined : String(spec.doc);
+  if (doc !== undefined && (doc !== documentUrl || html != null)) throw Error("No such document");
+  const teachView = html == null && !doc ? spec.teachView : undefined;
   // An artifact wears Nova's theme unless its own colours need a light page (preview.cjs `artifact`).
   const page = html != null ? artifact(String(html), !!spec.dark, nativeTheme.shouldUseDarkColors) : undefined;
   const dark = page ? page.dark : !!spec.dark;
@@ -294,8 +330,8 @@ async function preview(spec) {
   failedTarget = "";
   const target = page
     ? "data:text/html;charset=utf-8," + encodeURIComponent(page.html)
-    : new URL(requested).href;
-  if (html == null && !/^https?:\/\//.test(target))
+    : doc ?? new URL(requested).href;
+  if (html == null && !doc && !/^https?:\/\//.test(target))
     throw Error("Only HTTP and HTTPS pages are supported");
   const bg = SURFACES[dark ? "dark" : "light"].bg;
   if (!pane || paneTarget !== target || paneTeachView !== teachView) {
@@ -307,18 +343,16 @@ async function preview(spec) {
     }
     await Promise.all([sandbox.clearStorageData(), sandbox.clearCache()]);
     sandbox.webRequest.onBeforeRequest((d, next) => {
-      const safe =
-        /^https?:/.test(d.url) ||
-        d.url === target ||
-        /^(blob|data):/.test(d.url);
+      const safe = admits(d.url, target, !!doc);
       next({ cancel: !safe });
     });
     if (teachView) teachPreload = sandbox.registerPreloadScript({
       type: "frame",
       filePath: join(__dirname, "dist", "teach_preload.cjs"),
     });
+    // Chromium's PDF viewer is a plugin: only a PDF's view has plugins at all.
     pane = new WebContentsView({
-      webPreferences: { ...isolated, session: sandbox },
+      webPreferences: { ...isolated, session: sandbox, plugins: !!doc },
     });
     paneTeachView = teachView;
     paneTarget = target;
@@ -329,13 +363,20 @@ async function preview(spec) {
       logged = target;
       note();
     }
-    watch(pane.webContents);
-    pane.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
-      if (/^https?:\/\//.test(nextUrl) && pane)
-        pane.webContents.loadURL(nextUrl).catch(() => {});
+    const contents = pane.webContents;
+    watch(contents);
+    if (doc) {
+      // Inline navigations need not reach webRequest. Only the viewer's subframes need its resources.
+      const restrict = (navigation) => {
+        if (navigation.isMainFrame ? navigation.url !== target : !admits(navigation.url, target, true)) navigation.preventDefault();
+      };
+      contents.on("will-frame-navigate", restrict);
+      contents.on("will-redirect", restrict);
+    }
+    contents.setWindowOpenHandler(({ url: nextUrl }) => {
+      if (!doc && /^https?:\/\//.test(nextUrl)) contents.loadURL(nextUrl).catch(() => {});
       return { action: "deny" };
     });
-    const contents = pane.webContents;
     const reportUrl = (_, nextUrl) => {
       source = nextUrl;
       tell(true);
@@ -557,6 +598,7 @@ else app
       notices.clear();
       dispose();
       stop();
+      if (documentFolder) rmSync(documentFolder, { recursive: true, force: true });
     });
     // Back in front, the window's own toaster has the news: what is still in the notification centre goes.
     win.on("focus", notices.clear);
@@ -566,6 +608,9 @@ else app
     handle("connectCheck", (host) => roomLinks.checkConnect(host, fetch));
     handle("saveImage", saveImage);
     handle("notify", notices.show);
+    handle("setBadge", (count) => {
+      if (!closing) setBadge(count);
+    });
     handle("clipboardImage", () => {
       const image = clipboard.readImage();
       if (image.isEmpty()) return null;
@@ -585,6 +630,18 @@ else app
         if (google === flow) google = undefined;
       }
     });
+    // A PDF for the preview view: written to a private file of its own, which replaces the last one.
+    handle("previewDocument", async (bytes, name) => {
+      const file = await writeDocument(bytes, undefined, name);
+      const last = documentFolder;
+      documentFolder = dirname(file);
+      documentUrl = pathToFileURL(file).href;
+      if (last) await rm(last, { recursive: true, force: true }).catch(() => {});
+      return documentUrl;
+    });
+    // A thread's file opened by the system's own app, or shown in its folder: the engine names it (preview.cjs).
+    handle("openFile", (spec) => systemOpen(spec, false, request, shell));
+    handle("showFile", (spec) => systemOpen(spec, true, request, shell));
     // Previews run one at a time: a page is only shown once the last one's session is wiped.
     let shown = Promise.resolve();
     handle("preview", (spec) => (shown = shown.catch(() => {}).then(() => preview(spec))));

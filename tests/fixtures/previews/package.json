@@ -1,0 +1,19 @@
+{
+  "name": "nova-previews",
+  "version": 3,
+  "private": true,
+  "tags": [
+    "pdf",
+    "csv",
+    "ipynb"
+  ],
+  "owner": {
+    "team": "Desktop",
+    "since": 2026,
+    "reviewers": null
+  },
+  "limits": {
+    "text": 1048576,
+    "media": 8388608
+  }
+}

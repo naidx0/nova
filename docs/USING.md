@@ -44,6 +44,20 @@ you see its steps as they happen, and they fold into one line when it's done.
 server prints it; **Stop** ends it and everything it started. Switch the page between **Desktop**, **Tablet** and
 **Phone** widths, and open **Console** to see the page's errors and failed loads; the pill counts them.
 
+**Files** opens a file by its type, and so do a turn's changed files and its artifact chips: pictures (PNG, JPEG,
+GIF, WebP, AVIF, BMP, ICO) fitted or at **100%** over a checkerboard, SVG drawings, PDFs with their pages, zoom and
+search, films and sounds (MP4, WebM, MOV, MP3, WAV, Ogg, M4A) with their own controls, CSV and TSV tables, JSON as a
+tree and JSON Lines a record a row, Markdown, and Jupyter notebooks with their outputs. **Preview** and **Source**
+switch a drawing, table, JSON, Markdown or notebook to its text. In Files, Preview shows your unsaved edits. Switch
+back to Source to keep editing or save. Tables show up to 100 columns, 100,000 data rows, 250,000 cells and 4,096
+characters per cell. JSON Lines shows up to 2,000 records within the first 524,288 characters. Notebook previews
+show up to 200 cells, 16 outputs per cell and 64 HTML frames in total. A notice tells you when the preview
+is truncated. Previews open files up to 8 MB. A larger file or one with no preview shows its size.
+Local files offer **Show in folder**. **Open with system app** is available only for recognized files that pass
+the type and permission checks. A drawing appears as a picture, notebook HTML runs in a frame with scripts
+disabled, and the PDF viewer blocks external links. A
+thread another computer runs shows its files from that computer.
+
 **Actions** in a coding thread's header lists the commands the project is worked with: its install, dev server,
 tests, build and lint, found in `package.json` (through the package manager its lockfile names), `Cargo.toml`, a
 Makefile or justfile, `pyproject.toml`, `go.mod`, Gradle or Maven. Click one and it runs in the **Terminal**, in a tab

@@ -5536,7 +5536,8 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 
 | Desktop RPC | Params | Result |
 |---|---|---|
-| `thread_file` | `{thread,path}`, `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
+| `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
+| `file_locate` | `{thread?,project?,path}`, for a thread this computer runs or the chosen project | `{path,size,opens,modified,probe}` gives the canonical path, byte length, system-open eligibility, last change (milliseconds since 1970 or null), and SHA-256 of the first 8 KiB (or the whole file if shorter) as lowercase hex when eligible, otherwise null |
 | `pasted_picture` | `{thread,path}`, `path` a picture the thread's own prompt pasted (`@path` or `@"path"`), as written there | `{mime,data}`, the whole picture as base64 |
 | `artifact` | `{id,thread?}`; with the thread of a copy (the row's own `thread`), `id` is the host's artifact id | the content as a string |
 | `read` | as before; for a copy | `{before:null,after}`: the file as it is on the host; its git is not asked. The window opens it read-only |
@@ -5544,9 +5545,22 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 
 Only a regular file inside the thread's folder (its worktree, else its project) once links are followed is read, checked
 again by the handle once it is open; never a secret (`secret_paths`) nor inside one of Sequence's own folders below
-that folder; a `..` part is refused before anything is resolved (`envapi::thread::NOT_IN_THREAD`). A file is a picture
-(PNG, JPEG, GIF, WebP) only when its bytes start with that format's header (`NOT_A_PICTURE`), a page (`.html`, `.htm`)
-or text only with no zero byte in its first 8 KiB (`NOT_SHOWN`), and at most 8 MiB (`FILE_MAX`, `TOO_LARGE`). Each
+that folder. Relative paths containing `..` are refused before resolution. Absolute paths may contain `..` if the
+resolved file is still inside the folder (`envapi::thread::NOT_IN_THREAD` otherwise).
+
+`file_locate` allows reveal even for files that cannot open. Opening requires an allowed extension and matching
+header or text probe from the validated handle, and no execute bits on Unix. The host asks again on click and checks
+the probe, permissions, metadata, file identity and canonical path immediately before dispatch. The system app
+receives a path and can resolve it again after dispatch. This check does not inspect the full document.
+
+For `thread_file`, a picture (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO) must start with its format's header
+(`NOT_A_PICTURE`). The same applies to a PDF
+(`application/pdf`), a film (MP4, MOV, WebM) or a sound (MP3, WAV, Ogg, M4A)
+(`NOT_ITS_TYPE`, "That file is not the type its name says."). ISO media requires a recognized major or
+compatible brand and no AVIF brand. A MOV can also begin with a QuickTime atom. A page (`.html`, `.htm`) or text
+(including SVG, CSV and Jupyter notebooks) must have no zero byte in its first 8 KiB (`NOT_SHOWN`). All previews
+are limited to 8 MiB (`FILE_MAX`, `TOO_LARGE`). A guest of a shared coding thread
+(`session.files.read`) is shown only text and the PNG, JPEG, GIF and WebP pictures it always was. Each
 answer carries at most 256 KiB (`PAGE`); this computer asks page by page and refuses pages that do not follow on, change
 type or length, carry less than 64 KiB before the last (so a whole file takes at most 128 asks), or pass the cap, then checks the whole file's type against its bytes again. A copy whose computer has no
 link now, does not answer, or is not yet named reads `thread_files::HOST_OFFLINE` ("Host computer offline"); nothing is
@@ -5564,7 +5578,7 @@ again, and the window draws only a PNG, JPEG, GIF or WebP answer. A prompt shows
 paths; with its host off, each picture's place and a note at the top of the thread say "Host computer offline".
 
 A copy has no folder on this computer (`seq_bridge::files::here`): `files`, `changes`, `branch`, `branches`,
-`preview.detect`, `preview.run`, a terminal, `pilot.export` and `rules_save` (with `append` too) given its `thread`
+`preview.detect`, `preview.run`, a terminal, `pilot.export`, `rules_save` (with `append` too) and `file_locate` given its `thread`
 refuse with "That thread runs on another computer: its folder is there, not here." (`files::NOT_LOCAL`), whatever
 `project` they name; `search` lists no files for it, and `turnChanges` takes no line counts from this computer's git
 and names each file by its full path there. Nothing of a folder at the same

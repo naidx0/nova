@@ -1,0 +1,4 @@
+{"at": "2026-12-01T09:00:00Z", "kind": "start", "thread": 12}
+{"at": "2026-12-01T09:00:04Z", "kind": "step", "tool": "Read", "path": "src/app.ts"}
+{"at": "2026-12-01T09:00:09Z", "kind": "step", "tool": "Edit", "path": "src/app.ts", "lines": {"add": 4, "del": 1}}
+{"at": "2026-12-01T09:00:12Z", "kind": "done", "ok": true}

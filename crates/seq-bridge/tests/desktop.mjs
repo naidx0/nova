@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { existsSync, linkSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -108,6 +108,46 @@ test("child sessions and thread detail name only the remote computer", async (t)
   } finally {
     db.close();
   }
+});
+
+test("file_locate offers the system app only for non-executable files with matching content", async (t) => {
+  const { call, project } = await session(t);
+  const locate = (path) => call("file_locate", { project, path });
+  const check = async (path, bytes, opens) => {
+    writeFileSync(join(project, path), bytes);
+    assert.equal((await locate(path)).opens, opens, path);
+  };
+  await check("notes.txt", "review", true);
+  await check("report.pdf", "%PDF-1.7\n", true);
+  await check("bundle.zip", Buffer.from([80, 75, 3, 4, 0]), true);
+  const { systemOpen } = createRequire(import.meta.url)("../../../desktop/preview.cjs");
+  const calls = [];
+  const shell = {
+    openPath: async (path) => (calls.push(["open", path]), ""),
+    showItemInFolder: (path) => calls.push(["show", path]),
+  };
+  const act = (path, reveal = false) => systemOpen({ project, path }, reveal, call, shell);
+  await act("report.pdf");
+  await check("large.csv", "a,b\n".repeat(3000), true);
+  await act("large.csv");
+  await check("fake.pdf", "#!/bin/sh\n", false);
+  await check("fake.zip", "MZ", false);
+  await check("fake.txt", "#!/bin/sh\n", false);
+  await check("fake.csv", "MZ\x90\0", false);
+  await check("fake.docx", "<html>", false);
+  await check("fake.png", "%PDF-1.7\n", false);
+  if (process.platform !== "win32") {
+    chmodSync(join(project, "report.pdf"), 0o701);
+    assert.equal((await locate("report.pdf")).opens, false);
+    await assert.rejects(act("report.pdf"), /shows it in its folder/);
+  }
+  await assert.rejects(act("fake.pdf"), /shows it in its folder/);
+  await act("fake.pdf", true);
+  assert.deepEqual(calls, [
+    ["open", join(project, "report.pdf")],
+    ["open", join(project, "large.csv")],
+    ["show", join(project, "fake.pdf")],
+  ]);
 });
 
 test("room state is local until explicit consent, even without a registry", async (t) => {

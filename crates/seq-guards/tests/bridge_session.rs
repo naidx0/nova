@@ -111,9 +111,16 @@ const ELECTRON_FACTS: &[&str] = &[
     "win.webContents.on(\"render-process-gone\", () => app.quit());",
     // request() refuses a closed socket: no answer travels after the loss.
     "if (socket.readyState !== WebSocket.OPEN) throw Error(\"Engine unavailable\");",
-    // The preview: its own session, no shell preload, nothing but web, blob and data URLs.
+    // The preview: its own session, no shell preload, nothing but web, blob and data URLs, and for a PDF only its own
+    // file and Chromium's viewer (preview.cjs `admits`). Only a PDF's view has plugins: the viewer is one.
+    "if (doc !== undefined && (doc !== documentUrl || html != null)) throw Error(\"No such document\");",
+    "const safe = admits(d.url, target, !!doc);",
     "next({ cancel: !safe });",
-    "webPreferences: { ...isolated, session: sandbox },",
+    r#"contents.on("will-frame-navigate", restrict);"#,
+    r#"contents.on("will-redirect", restrict);"#,
+    "if (navigation.isMainFrame ? navigation.url !== target : !admits(navigation.url, target, true)) navigation.preventDefault();",
+    r#"if (!doc && /^https?:\/\//.test(nextUrl)) contents.loadURL(nextUrl).catch(() => {});"#,
+    "webPreferences: { ...isolated, session: sandbox, plugins: !!doc },",
     "if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);",
 ];
 
@@ -260,6 +267,9 @@ fn each_planted_drift_is_caught() {
     let electron = read(ELECTRON);
     for (from, to) in [
         ("randomBytes(32)", "randomBytes(4)"),
+        ("!doc && /^https?", "/^https?"),
+        ("!admits(navigation.url, target, true)", "false"),
+        ("|| html != null", ""),
         ("next({ cancel: !safe })", "next({ cancel: false })"),
         ("child?.stdin.end();", ""),
         ("event.preventDefault();", ""),

@@ -784,6 +784,7 @@ pub fn dispatch(
             None => files::read(&folder()?, &s("name")?)?,
         },
         "thread_file" => files::thread_file(api, &p)?,
+        "file_locate" => files::locate(api, &p)?,
         "pasted_picture" => files::pasted_picture(
             api,
             &p,
