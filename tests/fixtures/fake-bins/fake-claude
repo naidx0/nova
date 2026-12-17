@@ -443,8 +443,12 @@ for line in turns:
     for k, (name, raw) in enumerate(_tools if _tools_first else []):
         out({"type": "assistant", "message": {"id": f"msg_{n}x{k}", "content": [{"type": "tool_use", "id": f"tu_tool_{n}_{k}", "name": name, "input": json.loads(raw)}]}})
         out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"tu_tool_{n}_{k}", "content": "ok"}]}})
-    # A code review's prompt carries the change under review: no word of its diff is a switch for the hooks below.
-    _review = "You review a code change before it is merged." in text
+    # A code review's prompt carries the change under review: no word of its diff is a switch for the hooks below. It is
+    # a review only when the prompt opens with the reviewer's ask (core review.rs ASK) after Nova's setting block, never
+    # when a diff quotes it.
+    _review = _re.sub(r"^\s*<sequence>.*?</sequence>\s*", "", text, count=1, flags=_re.S).startswith(
+        "You review a code change before it is merged.")
+    _review_reply = None
     receipt = fake_shot.pilot_receipt(text, "Claude") if hasattr(fake_shot, "pilot_receipt") else None
     if receipt:
         assert "--tools=" not in a and "--mcp-config" in a
@@ -471,7 +475,8 @@ for line in turns:
                  "file": _f, "start": 3, "end": 3}]
             _reply = "I read the diff and the files it touches.\n\n```json\n" + json.dumps(
                 {"findings": _found, "resolved": [i for i, sev in _earlier if sev != "P3"]}) + "\n```"
-        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _reply}]}})
+        # Said last, after any FAKE_ASKS_FILE call it tries: a reviewer reads first and ends on its findings.
+        _review_reply = {"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _reply}]}}
     elif "Name this chat in 2 to 6 words" in text:
         # Like a cheap model naming a chat (app naming.rs): the request's words that say what the work is, never a greeting.
         import re
@@ -762,6 +767,8 @@ for line in turns:
                 f = os.path.realpath(inp["command"].split()[-1])
                 if f.startswith(root + os.sep) and os.path.isfile(f):
                     os.remove(f)
+    if _review_reply:
+        out(_review_reply)
     # "ASK <tool> <command>" lines (the completion bench of Oct 29 2026): the agent asks to run each command with that tool
     # (Bash, PowerShell) the way the real CLI asks under its permission prompt, and says what it was told, in order:
     # "ask <k> <tool>: allow|deny", and after a deny what it was told: " told <k>: <message>". Nothing is run.
