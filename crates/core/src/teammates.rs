@@ -3255,4 +3255,127 @@ mod tests {
         assert!(s.resume_intents().unwrap().is_empty());
         assert_eq!(s.held_pending_count().unwrap(), 1, "still waiting");
     }
+
+    /// Versions whose Pilot DM could start a coding task left a pending return (`pilot_task.pending.<task>` is
+    /// `<dm>:<run>`). Nothing starts one now, but a store can still hold one: on start each is settled once from the
+    /// run's saved settlement, and a write that fails keeps it pending.
+    #[test]
+    fn a_pending_pilot_task_from_an_earlier_version_returns_its_outcome_once() {
+        use crate::settle::{RunOutputEvidence, RunStatus, SettleSummary};
+        let s = Store::memory_db().unwrap();
+        let ada = validate(&draft("Ada"), None, &[]).unwrap();
+        s.put_teammate(&ada).unwrap();
+        let legacy = |request: &str, run: &str| {
+            let dm = s.create_thread("Ada", "claude", None).unwrap();
+            s.set_kv(&dm_thread_key(dm), &ada.id).unwrap();
+            s.add_message(dm, "user", "text", request).unwrap();
+            let task = s
+                .create_thread_as(request, "claude", None, "chat", Some("/studio"))
+                .unwrap();
+            s.add_message(task, "agent", "teammate", &marker(&ada))
+                .unwrap();
+            s.set_kv(
+                &format!("pilot_task.pending.{task}"),
+                &format!("{dm}:{run}"),
+            )
+            .unwrap();
+            (dm, task)
+        };
+        let settle = |task: i64, run: &str, status: RunStatus, text: &str| {
+            let mut summary = SettleSummary::build(status, vec![], vec![], vec![]);
+            summary.run_output = Some(RunOutputEvidence {
+                text: text.into(),
+                evidence_ids: vec![],
+                detail: String::new(),
+            });
+            s.record_settle_summary(task, run, &summary).unwrap();
+        };
+        let said = |dm: i64| {
+            s.transcript(dm, 10)
+                .unwrap()
+                .into_iter()
+                .map(|m| (m.role, m.author, m.body))
+                .collect::<Vec<_>>()
+        };
+        let pilot = Some(crate::groupchat::mate_member_id(&ada.id));
+        let request = "Check the maple layout";
+
+        let (dm, done) = legacy(request, "run-ok");
+        settle(
+            done,
+            "run-ok",
+            RunStatus::Finished,
+            "got: the layout holds.",
+        );
+        s.conn
+            .execute_batch(&format!(
+                "CREATE TRIGGER interrupted BEFORE INSERT ON messages WHEN NEW.thread_id={dm}
+                 AND NEW.role='agent' AND NEW.kind='text' BEGIN SELECT RAISE(ABORT,'interrupted'); END;"
+            ))
+            .unwrap();
+        assert!(
+            s.finish_pilot_task(done).is_err(),
+            "a failed write keeps the return pending"
+        );
+        assert!(s
+            .kv(&format!("pilot_task.pending.{done}"))
+            .unwrap()
+            .is_some());
+        s.conn.execute_batch("DROP TRIGGER interrupted").unwrap();
+
+        let lead = "Review ".repeat(85);
+        let long_request = "Review the settings migration";
+        let (long_dm, long) = legacy(long_request, "run-long");
+        settle(
+            long,
+            "run-long",
+            RunStatus::Finished,
+            &format!("{lead}shortcuts before launch."),
+        );
+        let (failed_dm, failed) = legacy(request, "run-fail");
+        settle(failed, "run-fail", RunStatus::Failed, "got: half an answer");
+        let (lost_dm, lost) = legacy(request, "run-lost");
+
+        s.recover_pilot_tasks().unwrap();
+        s.recover_pilot_tasks().unwrap();
+        let user = |body: &str| ("user".to_string(), None, body.to_string());
+        let reply = |body: String| ("agent".to_string(), pilot.clone(), body);
+        assert_eq!(
+            said(dm),
+            [
+                user(request),
+                reply(format!("{request}\ngot: the layout holds."))
+            ]
+        );
+        assert_eq!(
+            said(long_dm),
+            [
+                user(long_request),
+                reply(format!("{long_request}\n{}…", lead.trim_end()))
+            ]
+        );
+        assert_eq!(
+            said(failed_dm),
+            [
+                user(request),
+                reply(format!(
+                    "{request}\nThis task failed. Open the thread for details."
+                ))
+            ]
+        );
+        assert_eq!(
+            said(lost_dm),
+            [
+                user(request),
+                reply(format!(
+                    "{request}\nThis task failed before I could confirm a result."
+                ))
+            ]
+        );
+        let status = |t: i64| s.thread(t).unwrap().unwrap().status;
+        assert_eq!(
+            [status(done), status(long), status(failed), status(lost)],
+            ["done", "done", "failed", "failed"]
+        );
+    }
 }
