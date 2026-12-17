@@ -359,25 +359,29 @@ pub fn branch_prefix(setting: &str) -> String {
 /// The branch checked out in the worktree that holds `dir` (or a folder under it), read from git's own files with no
 /// process: `None` for a folder outside a Git checkout, or a detached HEAD.
 pub fn branch_at(dir: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(git_dir(dir)?.join("HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(str::to_string)
+}
+
+/// The git folder of the checkout `dir` is in (the nearest `.git` at or above it): that folder, or the one a linked
+/// worktree's `.git` file names. `None` outside a checkout.
+pub fn git_dir(dir: &Path) -> Option<PathBuf> {
     let dot = dir
         .ancestors()
         .map(|d| d.join(".git"))
         .find(|g| g.exists())?;
-    let gitdir = if dot.is_dir() {
-        dot
+    if dot.is_dir() {
+        return Some(dot);
+    }
+    let link = std::fs::read_to_string(&dot).ok()?;
+    let gitdir = PathBuf::from(link.trim().strip_prefix("gitdir:")?.trim());
+    Some(if gitdir.is_absolute() {
+        gitdir
     } else {
-        let link = std::fs::read_to_string(&dot).ok()?;
-        let gitdir = PathBuf::from(link.trim().strip_prefix("gitdir:")?.trim());
-        if gitdir.is_absolute() {
-            gitdir
-        } else {
-            dot.parent()?.join(gitdir)
-        }
-    };
-    let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
-    head.trim()
-        .strip_prefix("ref: refs/heads/")
-        .map(str::to_string)
+        dot.parent()?.join(gitdir)
+    })
 }
 
 fn check_thread(id: &str) -> Result<(), String> {
