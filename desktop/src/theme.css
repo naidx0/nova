@@ -491,6 +491,9 @@ main,
   .split[data-snapping]:not([data-resizing]) > [data-panel] {
     transition: flex-grow var(--t-snap) var(--soft);
   }
+  :root[data-platform="macos"] .split[data-snapping] header {
+    transition: padding-left var(--t-snap) var(--soft);
+  }
 }
 main,
 .chat,
@@ -1069,11 +1072,22 @@ header button,
 }
 /* macOS: its lights sit in a strip of their own at the window's top left. The rail starts under it and the strip
    drags the window; the sidebar's title and, with no sidebar, the header's first button start past the lights. There
-   are no window controls on the right to leave room for. The rail's border would fall between the second and third
-   light, so the strip covers it in the colour beside it. A sidebar folded to nothing (its edge's aria-valuenow is 0)
-   reads as no sidebar, and its edge, which would fall between the same two lights, starts at the strip's foot. */
+   are no window controls on the right. Reserve the border's pixel so the buttons stay put, but only draw it below
+   the lights. */
 :root[data-platform="macos"] .rail {
   padding-top: var(--mac-bar);
+  padding-right: 1px;
+  border-right: 0;
+}
+:root[data-platform="macos"] .rail button.identity {
+  margin-top: var(--space-6);
+  margin-bottom: var(--space-4);
+}
+:root[data-platform="macos"] .rail::after {
+  content: "";
+  position: absolute;
+  inset: var(--mac-bar) 0 0 auto;
+  border-right: 1px solid var(--line);
 }
 :root[data-platform="macos"] .rail::before {
   content: "";
@@ -1087,6 +1101,12 @@ header button,
 :root[data-platform="macos"] .shell:not(:has(.sidebar)) .rail::before {
   background: var(--bg);
 }
+/* The edge reports its destination before it moves. Keep the same surface behind all three lights as it passes. */
+:root[data-platform="macos"] .shell:has(.split[data-snapping]) .rail::before {
+  right: -28px;
+  z-index: 5;
+}
+:root[data-platform="macos"] .split[data-snapping] > .edge,
 :root[data-platform="macos"] .split > .edge[aria-valuenow="0"] {
   clip-path: inset(var(--mac-bar) 0 0);
 }

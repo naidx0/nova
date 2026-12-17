@@ -724,11 +724,11 @@ test("on macOS the traffic lights sit in a strip of their own above the rail, le
   assert.match(rule(':root[data-platform="macos"] .rail'), /\n\s*padding-top: var\(--mac-bar\);/);
   assert.match(rule(':root[data-platform="macos"] .rail::before'), /-webkit-app-region: drag;/);
   // Nothing in the strip parts the lights. The rail's 1px border falls between the second and third light, so the
-  // strip reaches over it and wears the colour beside it: the sidebar's, or with no sidebar, the window's.
+  // strip reaches past it and wears the colour beside it: the sidebar's, or with no sidebar, the window's.
   const edge = px(rule(".rail"), "width") - 1;
   assert.ok(edge > x + 2 * 12 + 8 && edge < x + 2 * 12 + 2 * 8, `control: the border (${edge}px) falls between the lights`);
   const top = rule(':root[data-platform="macos"] .rail::before');
-  assert.match(top, /\n\s*inset: 0 -1px auto 0;/, "the strip covers the rail's border");
+  assert.match(top, /\n\s*inset: 0 -1px auto 0;/, "the drag strip reaches past the rail's divider");
   const bg = (block: string) => block.match(/\n\s*background: (var\(--[\w-]+\));/)?.[1];
   assert.equal(bg(top), bg(rule(".rail,\n.sidebar")), "beside the sidebar the strip is the sidebar's colour");
   const alone = rule(':root[data-platform="macos"] .shell:not(:has(.sidebar)) .rail::before');
@@ -744,6 +744,33 @@ test("on macOS the traffic lights sit in a strip of their own above the rail, le
   // Windows and Linux keep the rail and header they had: every macOS rule is scoped to it.
   assert.match(rule(".rail"), /\n\s*padding: 10px 0 12px;/);
   assert.match(rule("header"), /\n\s*padding: 0 152px 0 12px;/);
+});
+
+test("on macOS the rail draws its divider only below the traffic lights, even if the drag strip is clipped", () => {
+  const rail = ':root[data-platform="macos"] .rail';
+  assert.match(rule(".rail,\n.sidebar"), /border-right: 1px solid var\(--line\);/);
+  assert.match(rule(rail), /border-right: 0;/);
+  const divider = rule(rail + "::after");
+  assert.match(divider, /position: absolute;/);
+  assert.match(divider, /inset: var\(--mac-bar\) 0 0 auto;/);
+  assert.match(divider, /border-right: 1px solid var\(--line\);/);
+});
+
+test("on macOS the workspace icon clears the strip without shifting the other rail buttons", () => {
+  const icon = rule(':root[data-platform="macos"] .rail button.identity');
+  assert.match(icon, /margin-top: var\(--space-6\);/);
+  assert.match(icon, /margin-bottom: var\(--space-4\);/);
+  assert.equal(px(rule(":root"), "--space-6") + px(rule(":root"), "--space-4"), px(rule(".rail button.identity"), "margin-bottom"));
+});
+
+test("on macOS the sidebar edge clears the lights while expanding from zero", () => {
+  // aria-valuenow already reports the expanded size while the edge is still at the rail.
+  const mac = ':root[data-platform="macos"]';
+  const edge = rule(`${mac} .split[data-snapping] > .edge,\n${mac} .split > .edge[aria-valuenow="0"]`);
+  assert.match(edge, /clip-path: inset\(var\(--mac-bar\) 0 0\);/);
+  const strip = rule(`${mac} .shell:has(.split[data-snapping]) .rail::before`);
+  assert.match(strip, /right: -28px;/);
+  assert.match(strip, /z-index: 5;/);
 });
 
 test("on macOS a sidebar folded to nothing leaves the lights' strip as clear as no sidebar does", () => {
