@@ -1618,8 +1618,9 @@ export async function connectGitHub(
 const McpInspector = lazy(() => import("./mcp_inspector").then((m) => ({ default: m.McpInspector })));
 const AddServer = lazy(() => import("./connector_sheets").then((m) => ({ default: m.AddServer })));
 const ImportServers = lazy(() => import("./connector_sheets").then((m) => ({ default: m.ImportServers })));
+const SetHeaders = lazy(() => import("./connector_sheets").then((m) => ({ default: m.SetHeaders })));
 
-type Status = { tone: "ok" | "ask" | "err" | "off" | "idle"; text: string; act?: "retry" | "sign_in" | "turn_on" };
+type Status = { tone: "ok" | "ask" | "err" | "off" | "idle"; text: string; act?: "retry" | "sign_in" | "turn_on" | "headers" };
 
 /** What an installed server's row says, from what its server last answered, and the one thing to do about it. A
  * server that works but no agent has is off; one that never answered can be checked. */
@@ -1628,9 +1629,12 @@ export function serverStatus(c: Data, state?: { answer: string; error?: string |
     case "broken":
       return { tone: "err", text: state.error || "Its server did not answer.", act: "retry" };
     case "needs_sign_in":
-      return c.kind === "http"
-        ? { tone: "ask", text: "Needs sign-in", act: "sign_in" }
-        : { tone: "ask", text: "A value it needs is not in the credential store. Remove it and add it again." };
+      if (c.kind !== "http")
+        return { tone: "ask", text: "A value it needs is not in the credential store. Remove it and add it again." };
+      // Sign-in needs https: a server on plain http takes the header it wants instead.
+      return /^http:\/\//i.test(c.url || "")
+        ? { tone: "ask", text: "Needs a header", act: "headers" }
+        : { tone: "ask", text: "Needs sign-in", act: "sign_in" };
     case "ok": {
       const on = !!c.all_agents || [c.providers, c.teammates].some((m) => Object.values(m || {}).some(Boolean));
       if (!on) return { tone: "off", text: "Off for every agent", act: "turn_on" };
@@ -1654,7 +1658,7 @@ export function Connectors({
   const [row, select] = useState<Data>();
   const [busy, working] = useState(false);
   const [error, report] = useState("");
-  const [sheet, openSheet] = useState<{ add?: string; import?: true }>();
+  const [sheet, openSheet] = useState<{ add?: string; import?: true; headers?: Data }>();
   const [checking, check] = useState("");
   const [waiting, wait] = useState("");
   const [said, say] = useState<Record<string, string>>({});
@@ -1865,9 +1869,19 @@ export function Connectors({
               ) : act && (
                 <button
                   disabled={!!checking || !!waiting}
-                  onClick={() => (act === "turn_on" ? expand(c.id) : rowDo(c.id, act))}
+                  onClick={() =>
+                    act === "turn_on" ? expand(c.id) : act === "headers" ? openSheet({ headers: c }) : rowDo(c.id, act)
+                  }
                 >
-                  {act === "turn_on" ? "Turn on" : act === "sign_in" ? "Sign in" : status.tone === "idle" ? "Check" : "Retry"}
+                  {act === "turn_on"
+                    ? "Turn on"
+                    : act === "sign_in"
+                      ? "Sign in"
+                      : act === "headers"
+                        ? "Add header"
+                        : status.tone === "idle"
+                          ? "Check"
+                          : "Retry"}
                 </button>
               )}
               <button aria-label={"Inspect " + c.name} onClick={() => inspect({ id: c.id, name: c.name })}>
@@ -1968,7 +1982,16 @@ export function Connectors({
       )}
       {sheet && (
         <Suspense fallback={null}>
-          {sheet.import ? (
+          {sheet.headers ? (
+            <SetHeaders
+              c={sheet.headers}
+              close={() => openSheet(undefined)}
+              saved={() => {
+                openSheet(undefined);
+                refresh();
+              }}
+            />
+          ) : sheet.import ? (
             <ImportServers
               close={() => openSheet(undefined)}
               imported={(names) => {

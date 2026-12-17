@@ -1331,6 +1331,52 @@ pub fn add(
     Ok(c)
 }
 
+/// Give HTTP connector `id` these headers in place of the ones it kept: each value into the credential store under its
+/// id, a header it no longer has deleted from there; its id, who has it, its grant and its sign-in stay. The checks are
+/// [`validate`]'s (names, values, the sign-in's refresh name). A server that wants a header and cannot sign in (plain
+/// http) is set up so.
+pub fn set_headers(
+    store: &Store,
+    vault: &dyn Secrets,
+    id: &str,
+    secrets: &[SecretValue],
+) -> Result<Connector, String> {
+    let mut c = store
+        .connector(id)
+        .map_err(|e| e.to_string())?
+        .ok_or("That connector is gone.")?;
+    if c.kind != Kind::Http || secrets.iter().any(|s| s.place != Place::Header) {
+        return Err("Headers are for HTTP servers; a command gets environment variables.".into());
+    }
+    let others: Vec<Connector> = store
+        .connectors()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|o| o.id != c.id)
+        .collect();
+    let d = Draft {
+        name: c.name.clone(),
+        kind: Kind::Http,
+        command: String::new(),
+        args: vec![],
+        url: c.url.clone(),
+    };
+    let checked = validate(&d, secrets, &others)?;
+    for s in secrets {
+        vault
+            .put(&c.id, &s.key, &s.value)
+            .map_err(|e| format!("The credential store did not keep {}: {e}", s.key))?;
+    }
+    for old in &c.secrets {
+        if !checked.secrets.iter().any(|k| k.key == old.key) {
+            vault.delete(&c.id, &old.key)?;
+        }
+    }
+    c.secrets = checked.secrets;
+    store.put_connector(&c).map_err(|e| e.to_string())?;
+    Ok(c)
+}
+
 /// The key an HTTP connector's sign-in token is kept under (`Sequence connector/<id>/Authorization`, the header).
 pub const OAUTH_KEY: &str = "Authorization";
 /// Its refresh token, kept beside it with the issuer and client it belongs to (`seq_accounts::oauth::mcp::refresh`);

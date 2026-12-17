@@ -150,6 +150,22 @@ impl Api {
             .unwrap_or(c))
     }
 
+    /// Give an HTTP connector the headers its server wants ([`cx::set_headers`]), then count its tools again: a server on
+    /// plain http that answered 401 takes its key so, as it cannot sign in.
+    pub async fn connector_headers(&self, id: String, secrets: Vec<SecretValue>) -> R<Connector> {
+        {
+            let s = lock(&self.store);
+            cx::set_headers(&s, &Vault, &id, &secrets)?;
+            forget_401(&s, &id);
+        }
+        changed(self);
+        let _ = count(self, &id).await;
+        lock(&self.store)
+            .connector(&id)
+            .map_err(e)?
+            .ok_or_else(|| "That connector is gone.".into())
+    }
+
     /// Remove a connector, its secrets and (#1051) its "Always allow" rules in the live hub, under the store lock, so
     /// one added again under the same id asks its first call.
     pub fn connector_remove(&self, id: String) -> R<bool> {

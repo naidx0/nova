@@ -140,21 +140,27 @@ try {
   });
   const row = (name) => page.locator("section.group").filter({ has: page.locator("b", { hasText: new RegExp("^" + name + "$") }) });
   await row("Broken").getByText("did not start", { exact: false }).waitFor();
-  await row("Locked").getByText("Needs sign-in").waitFor();
+  await row("Locked").getByText("Needs a header").waitFor();
   await row("Docs").getByText("Off for every agent").waitFor();
   const states = (await call("tools", {})).states;
   assert.deepEqual(Object.values(states).map((s) => s.answer).sort(), ["broken", "needs_sign_in", "ok"]);
   await both("rows");
-  // Turn on opens who has access; Retry asks again and says so on the row; Sign in's refusal lands on the row.
+  // Turn on opens who has access; Retry asks again and says so on the row; a server on plain http that wants a sign-in
+  // takes the header it wants on its row (sign-in needs https).
   await row("Docs").getByRole("button", { name: "Turn on" }).click();
   await row("Docs").locator(".accessBody").waitFor();
   await row("Docs").locator(".accessBody").getByRole("switch").first().click();
   await row("Docs").getByText("Connected, 2 tools").waitFor();
   await row("Broken").getByRole("button", { name: "Retry" }).click();
   await row("Broken").getByText("did not start", { exact: false }).waitFor();
-  await row("Locked").getByRole("button", { name: "Sign in" }).click();
-  await row("Locked").getByRole("alert").waitFor();
-  assert.match(await row("Locked").getByRole("alert").innerText(), /^Sign-in did not start: /);
+  await row("Locked").getByRole("button", { name: "Add header" }).click();
+  const headers = page.getByRole("dialog", { name: "Headers for Locked" });
+  await headers.getByLabel("Header name").fill("X-Api-Key");
+  await headers.getByLabel("Header value").fill("k-0000");
+  await both("headers-sheet");
+  await headers.getByRole("button", { name: "Save headers" }).click();
+  await headers.waitFor({ state: "detached" });
+  await row("Locked").getByText("Off for every agent").waitFor({ timeout: 30000 });
   await both("rows-acted");
 
   // Import: what each app's file lists, a token never copied, a duplicate across files marked.

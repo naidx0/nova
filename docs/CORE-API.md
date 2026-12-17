@@ -3118,6 +3118,7 @@ Service with the same attributes); the profile keeps their names.
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
 | `connector_try` | `{ draft: { name, kind, command, args, url }, secrets: [{ key, place, value }] }` | `{ tools, error?, sign_in }`: the add sheet's Test connection, nothing saved |
+| `connector_headers` | `{ id, secrets: [{ key, place: "header", value }] }` | `Connector`: an HTTP row's headers in place of the ones it kept (`connectors::set_headers`: values to the credential store, a dropped one deleted; id, who has it, grant and sign-in unchanged; `validate`'s checks), its tools counted again. A row on plain `http://` that answered 401 offers this (Add header), as sign-in needs https |
 | `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
 | `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
 | `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip?, digest }] }]` |
