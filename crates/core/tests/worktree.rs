@@ -2236,25 +2236,26 @@ fn a_pull_requests_url_names_its_repository() {
 /// that said something, the people, and what the repository allows.
 #[test]
 fn a_pull_requests_detail_keeps_what_is_still_open() {
+    // The wire id is the GraphQL node id even when the database id is null.
     let v = serde_json::json!({"data": {"repository": {
         "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
         "deleteBranchOnMerge": true, "viewerDefaultMergeMethod": "REBASE",
         "pullRequest": {
             "participants": {"nodes": [{"login": "ana"}, {"login": "rui"}]},
             "reviews": {"nodes": [
-                {"databaseId": 7, "state": "CHANGES_REQUESTED", "body": "Rename the helper.", "url": "u7", "author": {"login": "rui"}},
-                {"databaseId": 8, "state": "COMMENTED", "body": "  ", "url": "u8", "author": {"login": "rui"}}
+                {"id": "PRR_7", "databaseId": null, "state": "CHANGES_REQUESTED", "body": "Rename the helper.", "url": "u7", "author": {"login": "rui"}},
+                {"id": "PRR_8", "databaseId": null, "state": "COMMENTED", "body": "  ", "url": "u8", "author": {"login": "rui"}}
             ]},
             "reviewThreads": {"nodes": [
                 {"isResolved": false, "isOutdated": false, "path": "src/form.ts", "line": 12,
                  "comments": {"nodes": [
-                    {"databaseId": 101, "body": "Off by one here.", "url": "u101", "authorAssociation": "MEMBER", "author": {"login": "rui"}},
-                    {"databaseId": 102, "body": "Agreed.", "url": "u102", "author": {"login": "ana"}}
+                    {"id": "PRRC_101", "databaseId": null, "body": "Off by one here.", "url": "u101", "authorAssociation": "MEMBER", "author": {"login": "rui"}},
+                    {"id": "PRRC_102", "databaseId": null, "body": "Agreed.", "url": "u102", "author": {"login": "ana"}}
                  ]}},
                 {"isResolved": true, "isOutdated": false, "path": "src/done.ts", "line": 3,
-                 "comments": {"nodes": [{"databaseId": 103, "body": "Fixed.", "url": "u103", "author": {"login": "rui"}}]}},
+                 "comments": {"nodes": [{"id": "PRRC_103", "databaseId": null, "body": "Fixed.", "url": "u103", "author": {"login": "rui"}}]}},
                 {"isResolved": false, "isOutdated": true, "path": "src/old.ts", "line": null,
-                 "comments": {"nodes": [{"databaseId": 104, "body": "Stale?", "url": "u104", "author": {"login": "rui"}}]}}
+                 "comments": {"nodes": [{"id": "PRRC_104", "databaseId": null, "body": "Stale?", "url": "u104", "author": {"login": "rui"}}]}}
             ]}
         }
     }}});
@@ -2274,7 +2275,7 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
             .iter()
             .map(|c| (c.id.as_str(), c.author.as_str()))
             .collect::<Vec<_>>(),
-        [("comment:101", "rui"), ("comment:102", "ana")]
+        [("PRRC_101", "rui"), ("PRRC_102", "ana")]
     );
     // Contract change: a watch no longer trusts `authorAssociation` (it proves no write access); it trusts GitHub's
     // permission for an author whose words are their own: a person's, edited by nobody else.
@@ -2283,10 +2284,10 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
         &serde_json::json!({"data": {"repository": {"pullRequest": {
             "reviewThreads": {"nodes": [{"isResolved": false, "isOutdated": false, "path": "a.ts", "line": 1,
                 "comments": {"nodes": [
-                    {"databaseId": 1, "body": "b", "author": {"__typename": "Bot", "login": "helper"}},
-                    {"databaseId": 2, "body": "g", "author": null},
-                    {"databaseId": 3, "body": "e", "author": {"__typename": "User", "login": "rui"}, "editor": {"login": "mal"}},
-                    {"databaseId": 4, "body": "s", "author": {"__typename": "User", "login": "rui"}, "editor": {"login": "rui"}}
+                    {"id": "PRRC_1", "databaseId": null, "body": "b", "author": {"__typename": "Bot", "login": "helper"}},
+                    {"id": "PRRC_2", "databaseId": null, "body": "g", "author": null},
+                    {"id": "PRRC_3", "databaseId": null, "body": "e", "author": {"__typename": "User", "login": "rui"}, "editor": {"login": "mal"}},
+                    {"id": "PRRC_4", "databaseId": null, "body": "s", "author": {"__typename": "User", "login": "rui"}, "editor": {"login": "rui"}}
                 ]}}]}
         }}}}),
     );
@@ -2307,7 +2308,7 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
     assert_eq!(d.reviews.len(), 1, "a review without words is left out");
     assert_eq!(
         (d.reviews[0].id.as_str(), d.reviews[0].state.as_str()),
-        ("review:7", "CHANGES_REQUESTED")
+        ("PRR_7", "CHANGES_REQUESTED")
     );
     assert_eq!(d.participants, ["ana", "rui"]);
     use worktree::MergeMethod::*;

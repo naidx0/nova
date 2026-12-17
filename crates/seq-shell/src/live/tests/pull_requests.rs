@@ -1028,3 +1028,52 @@ async fn failed_watch_writes_and_queue_inserts_never_claim_a_send() {
     drop(raw);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn the_watch_reads_all_pages_once_and_deduplicates_node_ids() {
+    let (dir, app, tid, gh) = pr_thread("pr-pages");
+    let live = &app.live;
+    let more = |cursor: &str| json!({"hasNextPage":true,"endCursor":cursor});
+    let node = |id: u64| {
+        let mut c = comment(id, "rui", &format!("Word {id}."));
+        c["databaseId"] = Value::Null;
+        c
+    };
+    let mut thread = thread_at(7, vec![node(1)]);
+    thread["comments"]["pageInfo"] = more("comments");
+    let mut data = world(view(HEAD_A, "MERGEABLE", &[]), graphql_of(vec![thread]));
+    let pr = &mut data["graphql"]["data"]["repository"]["pullRequest"];
+    pr["reviewThreads"]["pageInfo"] = more("threads");
+    pr["reviews"]["pageInfo"] = more("reviews");
+    data["pages"] = json!({
+        "threads":{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[thread_at(8, vec![node(2)])]}}}}},
+        "comments":{"data":{"node":{"comments":{"nodes":[node(1),node(3)]}}}},
+        "reviews":{"data":{"repository":{"pullRequest":{"reviews":{"nodes":[node(4)]}}}}}
+    });
+    gh.set(data.clone());
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    let calls = gh.calls().len();
+    let panel = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(panel["detail"]["threads"][1]["comments"][0]["id"], "PRRC_2");
+    assert_eq!(panel["detail"]["threads"][0]["comments"][1]["id"], "PRRC_3");
+    assert_eq!(panel["detail"]["reviews"][0]["id"], "PRRC_4");
+    assert_eq!(
+        gh.calls()[calls..]
+            .iter()
+            .filter(|c| c.starts_with("api graphql"))
+            .count(),
+        4
+    );
+    let q = queued(live, tid);
+    assert_eq!(q.len(), 1);
+    for id in 1..=4 {
+        assert_eq!(q[0].text.matches(&format!("Word {id}.")).count(), 1);
+    }
+    data["pages"]["comments"] = Value::Null;
+    data["view"] = view(HEAD_B, "MERGEABLE", &[("build", "FAILURE")]);
+    gh.set(data);
+    let panel = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert!(panel["detail"]["error"].is_string());
+    assert_eq!(queued(live, tid).len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
