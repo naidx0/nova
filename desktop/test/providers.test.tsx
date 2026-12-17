@@ -16,7 +16,10 @@ register(
 const g = globalThis as any;
 g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+const bridge = {
+  nova: { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} },
+};
+Object.assign(g, bridge);
 
 const pages = await import("../src/pages");
 const api = await import("../src/api");
@@ -225,7 +228,7 @@ test("Settings > Providers draws every provider as a card in a two-column grid, 
 
 test("Remove from list survives a reload in Settings and both model pickers, then Add provider restores it", async () => {
   const { JSDOM } = createRequire(import.meta.url)("jsdom");
-  const dom = new JSDOM("<main></main>", { url: "https://nova.test" });
+  const dom = new JSDOM("<main></main>", { url: "https://example.test" });
   const { document, localStorage } = dom.window as Window;
   const host = document.querySelector("main")!;
   const machines = [{ this: true, providers: withEfforts }];
@@ -242,7 +245,7 @@ test("Remove from list survives a reload in Settings and both model pickers, the
     await React.act(async () => button.click());
   };
   const previous = g.window;
-  g.window = Object.assign(dom.window, { nova: g.nova });
+  g.window = Object.assign(dom.window, bridge);
   g.document = document;
   g.IS_REACT_ACT_ENVIRONMENT = true;
   const { createRoot } = await import("react-dom/client");
