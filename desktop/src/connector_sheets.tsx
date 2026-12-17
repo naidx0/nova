@@ -405,7 +405,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
             const on = picked.has(key);
             const where = f.kind === "http" ? f.url : [f.command, ...(f.args || [])].join(" ");
             return (
-              <div className="connFound" key={key + "#" + i} data-skip={f.skip ? "" : undefined}>
+              <div className="connFound" key={key + ":" + i} data-skip={f.skip ? "" : undefined}>
                 <label className="connPick">
                   <input type="checkbox" checked={on && !f.skip} disabled={!!f.skip || busy} onChange={() => toggle(key)} />
                   <b>{f.name}</b>
