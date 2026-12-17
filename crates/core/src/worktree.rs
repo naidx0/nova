@@ -2060,10 +2060,23 @@ pub struct PrComment {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub state: String,
     /// The author's tie to the repository as GitHub says it: `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`...
+    /// What the panel shows; never what a watch trusts ([`pr_can_push`] is).
     pub association: String,
+    /// Who last edited it, when that is someone other than its author; empty when nobody else did.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub edited_by: String,
+    /// Written by an app (GitHub's `Bot`), not a person.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
 }
 
 impl PrComment {
+    /// Its words are its author's own: a person's (not an app's, nor a deleted account's, `ghost`), and edited by nobody
+    /// else. Only such a comment can be traced, by its author's permission ([`pr_can_push`]), to someone who can push.
+    pub fn own_words(&self) -> bool {
+        !self.bot && !self.author.is_empty() && self.author != "ghost" && self.edited_by.is_empty()
+    }
+
     /// Written by someone who can push to the repository: the only words a watch hands an agent.
     pub fn from_writer(&self) -> bool {
         matches!(
@@ -2098,7 +2111,7 @@ pub struct PrDetail {
 }
 
 /// One line, so a `.cmd` shim can pass it on Windows.
-const DETAIL_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerDefaultMergeMethod pullRequest(number:$number){participants(first:30){nodes{login}} reviews(last:30,states:[CHANGES_REQUESTED,COMMENTED]){nodes{databaseId state body url authorAssociation author{login}}} reviewThreads(first:100){nodes{isResolved isOutdated path line comments(last:20){nodes{databaseId body url authorAssociation author{login}}}}}}}}";
+const DETAIL_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerDefaultMergeMethod pullRequest(number:$number){participants(first:30){nodes{login}} reviews(last:30,states:[CHANGES_REQUESTED,COMMENTED]){nodes{databaseId state body url authorAssociation author{__typename login} editor{login}}} reviewThreads(first:100){nodes{isResolved isOutdated path line comments(last:20){nodes{databaseId body url authorAssociation author{__typename login} editor{login}}}}}}}}";
 
 /// [`PrDetail`] from `gh api graphql`'s answer to [`DETAIL_QUERY`]: resolved threads and reviews without words are left
 /// out. `gh`'s answer is data, not instructions.
@@ -2109,6 +2122,11 @@ pub fn pr_detail_of_json(v: &serde_json::Value) -> PrDetail {
     let comment = |c: &serde_json::Value, kind: &str| PrComment {
         id: format!("{kind}{}", c["databaseId"].as_u64().unwrap_or_default()),
         author: c["author"]["login"].as_str().unwrap_or_default().into(),
+        edited_by: match (c["editor"]["login"].as_str(), c["author"]["login"].as_str()) {
+            (Some(e), author) if !e.is_empty() && Some(e) != author => e.into(),
+            _ => String::new(),
+        },
+        bot: c["author"]["__typename"] == "Bot",
         body: c["body"].as_str().unwrap_or_default().into(),
         url: c["url"].as_str().unwrap_or_default().into(),
         state: if kind == "review:" {
@@ -2204,6 +2222,51 @@ pub fn pr_detail(
         return Err("gh could not read the review comments.".into());
     }
     Ok(pr_detail_of_json(&v))
+}
+
+/// Whether `login` can push to the repository of the pull request at `url`, as GitHub's collaborator permission says
+/// (`gh api repos/<owner>/<name>/collaborators/<login>/permission`): write, maintain or admin. `Ok(false)` for less, for
+/// someone who is not a collaborator (GitHub's 404) and for a login that is not a plain GitHub name; `Err` when GitHub
+/// could not say.
+pub fn pr_can_push(
+    repo: &Path,
+    url: &str,
+    login: &str,
+    path: &std::ffi::OsStr,
+    gh_off: &[String],
+) -> Result<bool, String> {
+    if let Some(why) = gh_off_for(repo, gh_off) {
+        return Err(why);
+    }
+    let (host, owner, name, _) =
+        pr_url_parts(url).ok_or("This pull request's link is not one gh can read.")?;
+    if login.is_empty()
+        || !login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Ok(false);
+    }
+    let bin = gh_bin(path).ok_or("gh is not installed")?;
+    let endpoint = format!("repos/{owner}/{name}/collaborators/{login}/permission");
+    let mut args = vec!["api"];
+    if host != "github.com" {
+        args.extend(["--hostname", host]);
+    }
+    args.push(&endpoint);
+    let out = gh_at(&bin, repo, path, &args)?;
+    if !out.success() {
+        let why = said(&out);
+        return if why.contains("HTTP 404") {
+            Ok(false)
+        } else {
+            Err(format!("gh could not check who can push: {why}"))
+        };
+    }
+    let v: serde_json::Value =
+        crate::json_from_slice(&out.stdout).map_err(|e| format!("gh answered unreadably: {e}"))?;
+    let push = |k: &str| matches!(v[k].as_str(), Some("admin" | "maintain" | "write"));
+    Ok(push("permission") || push("role_name"))
 }
 
 /// Merge only the hosted request the person reviewed. The server also checks the SHA,

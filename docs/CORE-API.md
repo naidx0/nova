@@ -1710,7 +1710,9 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   outdated, comments: [{id, author, body, url}]}] (the unresolved review threads, `line` null on an outdated one),
   reviews: [{id, author, state, body, url}] (reviews that asked for changes or commented with words), participants:
   [login], methods: ["merge"|"squash"|"rebase"] (what the repository allows), default_method, delete_branch (the
-  repository deletes merged branches)}`; each comment also carries `association`, the author's tie to the repository. The panel re-reads on a backoff: 15 s after a read that changed something,
+  repository deletes merged branches)}`; each comment also carries `association`, the author's tie to the repository as
+  GitHub states it (shown, never trusted), `edited_by` when someone other than its author last edited it, and `bot`
+  when an app wrote it. The panel re-reads on a backoff: 15 s after a read that changed something,
   doubling to 2 min while nothing changes, never while the window or the panel is hidden, and not at all once the
   request is merged or closed; a `thread://pr_watch` or `thread://worktree` for its thread reads at once. `pr_check_log
   {thread_id, url}` -> `{log}`: the end of the check's GitHub Actions job log (`gh run view --job <id> --log-failed`,
@@ -1736,7 +1738,11 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   and run as any turn of that thread is (its approval mode; queued behind a working thread), when the verdict turns
   `red` (each failing check named with its page, and the end of the first failing GitHub Actions job's log, 4 KB at
   most), turns `conflict` (merge the base in), or a review comment or review not sent before arrives from someone who can push to the
-  repository (`authorAssociation` OWNER, MEMBER or COLLABORATOR) other than the request's author (each with `path:line`
+  repository now, other than the request's author. Who can push is GitHub's effective permission, never the comment's
+  association: `gh api repos/<owner>/<name>/collaborators/<login>/permission` answering write, maintain or admin, asked
+  once per head commit for each new author (a 404 is no); a bot, a deleted account (`ghost`), a comment someone else
+  edited, or an author whose permission cannot be read is never sent, and a permission read that fails sends nothing that
+  read (each with `path:line`
   and its words; a comment is sent once, by its id, and a resolved or outdated thread is not sent). Everything GitHub
   says (the request's link and branches, each check's name and page, the log, each comment with where it points and who
   wrote it) is quoted as data, each piece in a fence one backtick longer than the longest run of backticks in it, under

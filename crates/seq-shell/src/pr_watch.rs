@@ -41,6 +41,10 @@ struct Watch {
     /// The ids of the review comments and reviews already sent.
     #[serde(default)]
     sent: Vec<String>,
+    /// The head `perms` were asked for: who can push is asked again after a push.
+    perms_head: String,
+    /// Who can push to the repository, as GitHub's permission check answered for `perms_head`.
+    perms: Vec<(String, bool)>,
     #[serde(default)]
     log: Vec<Did>,
 }
@@ -60,6 +64,30 @@ impl Watch {
         self.log.push(Did { at, text });
         let over = self.log.len().saturating_sub(LOG_MAX);
         self.log.drain(..over);
+    }
+
+    /// Whether `login` can push, as GitHub answered for `head`; `None` when it was not asked for this head.
+    fn can_push(&self, head: &str, login: &str) -> Option<bool> {
+        if self.perms_head != head {
+            return None;
+        }
+        self.perms
+            .iter()
+            .find(|(l, _)| l == login)
+            .map(|(_, can)| *can)
+    }
+
+    /// GitHub's `answers` for `head`: a new head forgets what was answered for the last.
+    fn knew(&mut self, head: &str, answers: &[(String, bool)]) {
+        if self.perms_head != head {
+            self.perms_head = head.to_string();
+            self.perms.clear();
+        }
+        for (login, can) in answers {
+            if self.can_push(head, login).is_none() {
+                self.perms.push((login.clone(), *can));
+            }
+        }
     }
 }
 
@@ -131,10 +159,20 @@ struct Plan {
     landed: bool,
 }
 
-/// The comments in `detail` the watch has not sent: in an unresolved thread that still points at code, or a review's
-/// words, from someone who can push to the repository other than the request's author.
+/// The comments in `detail` the watch has not sent whose author GitHub said can push to the repository, asked for this
+/// head ([`candidates`] are the rest of the rule).
 fn unsent(w: &Watch, st: &PrStatus, detail: &PrDetail) -> Vec<Said> {
-    let fresh = |c: &PrComment| c.author != st.author && c.from_writer() && !w.sent.contains(&c.id);
+    candidates(w, st, detail)
+        .into_iter()
+        .filter(|s| w.can_push(&st.head_sha, &s.comment.author) == Some(true))
+        .collect()
+}
+
+/// The comments in `detail` that could go to the agent once GitHub says their author can push: in an unresolved
+/// thread that still points at code, or a review's words; its author's own words ([`PrComment::own_words`]: no app,
+/// no deleted account, nobody else's edit), not the request author's, and not sent before.
+fn candidates(w: &Watch, st: &PrStatus, detail: &PrDetail) -> Vec<Said> {
+    let fresh = |c: &PrComment| c.own_words() && c.author != st.author && !w.sent.contains(&c.id);
     let threads = detail.threads.iter().filter(|t| !t.outdated).flat_map(|t| {
         let at = match t.line {
             Some(l) => format!("{}:{l}", t.path),
@@ -386,6 +424,19 @@ impl Live {
 
     /// A read of thread `tid`'s request failed: nothing is sent (fail closed), and a watch says so once.
     pub(crate) fn pr_watch_unread(&self, tid: i64) {
+        self.pr_watch_note(
+            tid,
+            "Could not read the pull request from GitHub. Nothing sent.",
+        );
+    }
+
+    /// Thread `tid`'s watch, if it is watched, logs `text`.
+    fn pr_watch_note(&self, tid: i64, text: &str) {
+        self.watch_change(tid, |w| w.did(seq_accounts::now_ms(), text.into()));
+    }
+
+    /// Change thread `tid`'s watch row by `f`, under the store's lock; an unwatched thread is left alone.
+    fn watch_change(&self, tid: i64, f: impl FnOnce(&mut Watch)) {
         let s = self.store.guard();
         let Some(mut w) = s
             .kv(&key(tid))
@@ -395,10 +446,7 @@ impl Live {
         else {
             return;
         };
-        w.did(
-            seq_accounts::now_ms(),
-            "Could not read the pull request from GitHub. Nothing sent.".into(),
-        );
+        f(&mut w);
         self.save_watch(&s, tid, Some(&w));
     }
 
@@ -431,6 +479,46 @@ impl Live {
         } else {
             None
         };
+        // Who can push, asked once per head for each author of a comment that could go: none can go until GitHub says.
+        if let (Some(d), false) = (detail.as_ref(), st.cross_repo) {
+            let Some(w) = self.watch_row(tid) else {
+                return;
+            };
+            let mut logins: Vec<String> = candidates(&w, st, d)
+                .into_iter()
+                .map(|s| s.comment.author)
+                .filter(|a| w.can_push(&st.head_sha, a).is_none())
+                .collect();
+            logins.sort();
+            logins.dedup();
+            let mut answers = vec![];
+            for login in logins {
+                let (dir, url, path, off, who) = (
+                    dir.to_path_buf(),
+                    st.url.clone(),
+                    path.to_owned(),
+                    self.gh_off(),
+                    login.clone(),
+                );
+                let read = crate::rt::spawn_blocking(move || {
+                    worktree::pr_can_push(&dir, &url, &who, &path, &off)
+                })
+                .await;
+                match read {
+                    Ok(Ok(can)) => answers.push((login, can)),
+                    _ => {
+                        self.pr_watch_note(
+                            tid,
+                            "Could not check who can push to the repository. Nothing sent.",
+                        );
+                        return;
+                    }
+                }
+            }
+            if !answers.is_empty() {
+                self.watch_change(tid, |w| w.knew(&st.head_sha, &answers));
+            }
+        }
         let now = seq_accounts::now_ms();
         let (plan, fixes, tries) = {
             let s = self.store.guard();
@@ -618,6 +706,8 @@ mod tests {
             url: String::new(),
             state: String::new(),
             association: association.into(),
+            edited_by: String::new(),
+            bot: false,
         }
     }
 
@@ -640,11 +730,12 @@ mod tests {
         }
     }
 
-    /// Each comment is handed on once, by its id; the author's own replies, a reader without write access and an
+    /// Each comment is handed on once, by its id; the author's own replies, someone GitHub says cannot push and an
     /// outdated thread are not handed on at all.
     #[test]
     fn a_review_comment_is_sent_once() {
         let mut w = Watch::default();
+        w.knew("a1", &[("rui".into(), true), ("mal".into(), false)]);
         let st = pr("a1", "MERGEABLE", &[("build", "pass")]);
         let first = detail(vec![
             (
@@ -750,6 +841,7 @@ mod tests {
     #[test]
     fn what_arrives_together_is_one_follow_up() {
         let mut w = Watch::default();
+        w.knew("a1", &[("rui".into(), true)]);
         let st = pr("a1", "MERGEABLE", &[("build", "fail")]);
         let d = detail(vec![(
             Some(7),
