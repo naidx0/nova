@@ -316,3 +316,33 @@ async fn a_fields_limits_are_said_on_its_question() {
         "{card}"
     );
 }
+
+/// A form a card cannot draw is declined at once, never left waiting on a card the app cannot show: more fields than a
+/// card holds (9), a pick of one choice, a question longer than a card says.
+#[tokio::test]
+async fn a_form_bigger_than_a_card_is_declined_unasked() {
+    let nine: serde_json::Map<String, Value> = (0..9)
+        .map(|n| {
+            (
+                format!("f{n}"),
+                json!({"type": "string", "title": format!("Field {n}")}),
+            )
+        })
+        .collect();
+    let nine =
+        json!({"message": "Set up", "requestedSchema": {"type": "object", "properties": nine}});
+    let one_choice = one(
+        "plan",
+        json!({"type": "string", "title": "Plan", "enum": ["team"]}),
+    );
+    let long = one("x", json!({"type": "string", "title": "Why? ".repeat(50)}));
+    for form in [nine, one_choice, long] {
+        let asked = AtomicUsize::new(0);
+        assert_eq!(
+            answered(&form, json!({"q0": "team"}), &asked).await,
+            json!({"action": "decline"}),
+            "{form}"
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "no card for {form}");
+    }
+}
