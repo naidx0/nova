@@ -520,6 +520,9 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
         {
             return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
         }
+    } else if v["op"] == "connector_elicit" {
+        // A server's question asks the person in the app's name: only its connector's own wrapper may put one.
+        return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
     }
     let operation = async {
         let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();

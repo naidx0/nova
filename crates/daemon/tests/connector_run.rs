@@ -535,6 +535,19 @@ struct Answering(sequence_core::sync::Mutex<Vec<Value>>);
 
 #[async_trait::async_trait]
 impl seq_mcp::Harness for Answering {
+    /// The wrapper speaks with its connector's own scoped secret, as the app mints it; only that may ask.
+    fn begin_run_call(
+        &self,
+        run_id: &str,
+        _: &str,
+    ) -> Result<seq_mcp::RunCall, seq_mcp::HarnessError> {
+        Ok(seq_mcp::RunCall::unmanaged_scoped(
+            seq_mcp::TokenScope::Connector {
+                run_id: run_id.into(),
+                connector_id: "c-track".into(),
+            },
+        ))
+    }
     async fn approve(&self, _: &seq_mcp::Caller, _: &str, _: &Value) -> seq_mcp::Decision {
         seq_mcp::Decision::Allow
     }
