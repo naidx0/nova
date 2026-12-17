@@ -125,8 +125,10 @@ import {
 // the window (no Suspense), so a question and the column it shortens change together and the column keeps to its end.
 let view: typeof import("./thread") | undefined;
 const loadThread = () => import("./thread").then((m) => (view = m));
-const Transcript = (props: React.ComponentProps<typeof import("./thread").Transcript>) =>
-  view ? <view.Transcript {...props} /> : <div className="scroll transcript"><div className="measure" /></div>;
+function Transcript({ liveId, ...props }: Omit<React.ComponentProps<typeof import("./thread").Transcript>, "live"> & { liveId: string }) {
+  const live = useLive(liveId, (text) => text || "");
+  return view ? <view.Transcript {...props} live={live} /> : <div className="scroll transcript"><div className="measure" /></div>;
+}
 const Approval = (props: React.ComponentProps<typeof import("./thread").Approval>) =>
   view ? <view.Approval {...props} /> : null;
 // The resizable panes are not needed for the first paint: it lays the same panes out with plain CSS widths, and the
@@ -751,7 +753,7 @@ function App() {
   useEffect(() => queries.forget(), [workspace]);
   const identity = { workspace, session: shared || undefined };
   const detail = useQuery(thread ? "detail" : "", { thread }, 0, identity);
-  const stream = useLive(thread);
+  const streaming = useLive(thread, Boolean);
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
   const lands = pickScope(thread, task, page === "New thread");
@@ -819,7 +821,6 @@ function App() {
       ? children.find((a) => a.id === panel.name)
       : undefined;
   const sideData = useQuery(child ? "detail" : "", { thread: child?.id }, 0, identity);
-  const sideStream = useLive(child?.id);
   const sideQuestions = home.pending.filter(
     (q) => child && String(q.item.thread_id) === child.id,
   );
@@ -876,7 +877,7 @@ function App() {
   opened.current = thread;
   const running = threadRunning(thread, {
     status: current?.status,
-    streaming: !!stream,
+    streaming,
     asked: !!asking[thread || ""],
     detail: detail.data?.detail,
   });
@@ -1081,6 +1082,8 @@ function App() {
     setMotion(!!(prefs as Data).lowPower);
   }, [prefs, theme]);
   useEffect(() => {
+    let frame = 0;
+    const schedule = (flush: () => void) => { frame = requestAnimationFrame(flush); };
     const takeLink = () => window.nova.roomLink?.().then((url) => {
       if (url) {
         form("Join room");
@@ -1111,7 +1114,7 @@ function App() {
       // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
       if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
       if (topic === "offline") report("Engine disconnected. Restart Nova.");
-      const ended = queries.dispatch(topic, payload);
+      const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
     });
     const onError = (e: PromiseRejectionEvent) => {
@@ -1147,6 +1150,8 @@ function App() {
     window.addEventListener("mouseup", mouse);
     return () => {
       unlisten();
+      cancelAnimationFrame(frame);
+      queries.flush();
       window.removeEventListener("unhandledrejection", onError);
       window.removeEventListener("keydown", key);
       window.removeEventListener("mouseup", mouse);
@@ -1629,7 +1634,7 @@ function App() {
                   <Transcript
                     key={child.id}
                     messages={sideData.data?.messages || []}
-                    live={sideStream?.text || ""}
+                    liveId={child.id}
                     position={sideData.position}
                     working={child.running && !sideQuestions.length}
                     changes={[]}
@@ -2153,7 +2158,7 @@ function App() {
                       pilot, members: detail.data?.members || [], pilots: home.pilots,
                       speaker: queries.speakers[thread!],
                     } : undefined}
-                    live={stream?.text || ""}
+                    liveId={thread!}
                     position={detail.position}
                     working={running && !questions.length}
                     sent={asking[thread!]}

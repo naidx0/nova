@@ -14,10 +14,10 @@ function fixture() {
   const store = new QueryStore(async (method, params) => {
     reads.push(method + (params.thread ? "/" + params.thread : ""));
     return snapshot(params.thread, "stored");
-  }, (fn) => frames.push(fn));
+  });
   const watch = (method: string, thread?: string) => store.query(method, { thread }).subscribe(listen);
   const event = (thread_id: number, type: string, delta?: string) =>
-    store.dispatch("thread://event", { thread_id, event: { type, delta } });
+    store.dispatch("thread://event", { thread_id, event: { type, delta } }, (fn) => frames.push(fn));
   return { store, reads, watch, event, frames };
 }
 
@@ -72,7 +72,7 @@ test("an approval bypasses paused frames and pending message timers", async (t) 
 function delayed() {
   const answers: { thread: string; resolve: (data: Data) => void; reject: (e: Error) => void }[] = [];
   const store = new QueryStore((_, { thread }) => new Promise<Data>((resolve, reject) =>
-    answers.push({ thread, resolve, reject })), () => 1);
+    answers.push({ thread, resolve, reject })));
   return { answers, store, detail: (thread: string) => store.query("detail", { thread }) };
 }
 
@@ -163,6 +163,41 @@ test("archive and delete prevent an outstanding read from repopulating the cache
   }
 });
 
+test("the delete RPC has no bridge event and evicts only on success", async () => {
+  let deleted = false;
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false }),
+    window: { nova: { call: async (method: string) => method === "thread_delete" ? deleted : snapshot("1", "stored") } },
+  });
+  const { queries, rpc } = await import("../src/api");
+  const a = queries.query("detail", { thread: "1" });
+  const leave = a.subscribe(listen);
+  await tick();
+  leave();
+  assert.equal(await rpc("thread_delete", { thread_id: 1 }), false);
+  assert.ok(a.getSnapshot());
+  deleted = true;
+  assert.equal(await rpc("thread_delete", { thread_id: 1 }), true);
+  assert.equal(a.getSnapshot(), undefined);
+});
+
+test("a step overtakes a slow progress timer and approval does not wait for either", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { store, watch, event, reads } = fixture();
+  watch("detail", "1");
+  watch("home");
+  await tick();
+  reads.length = 0;
+  event(1, "text", "hello");
+  store.dispatch("thread://messages", { thread_id: 1 });
+  event(1, "step");
+  t.mock.timers.tick(100);
+  assert.deepEqual(reads, ["detail/1"]);
+  await tick();
+  event(1, "approval");
+  assert.deepEqual(reads, ["detail/1", "detail/1", "home"]);
+});
+
 test("a delayed Stop before the first delta cannot finish the next turn", async () => {
   const { store, answers, detail } = delayed();
   detail("1").subscribe(listen);
@@ -221,7 +256,7 @@ test("a final read flushes the last frame, survives errors and cannot clear a ne
 
 test("LRU bounds include UTF-8 bytes, keep the active detail and isolate guest and workspace", async () => {
   const store = new QueryStore(async (_, { thread }) => snapshot(thread, thread === "big" ? "界".repeat(200) : "hi"),
-    () => 1, 500, 2);
+    500, 2);
   const query = (thread: string, workspace = "a", session = "host") => store.query("detail", { thread }, { workspace, session });
   const visit = async (id: string) => {
     const off = query(id).subscribe(listen);

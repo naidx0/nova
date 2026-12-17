@@ -14,8 +14,9 @@ type Entry = {
   generation: number;
   reading?: boolean;
   timer?: ReturnType<typeof setTimeout>;
+  delay?: number;
   bytes?: number;
-  suspended?: boolean;
+  suspended?: "archived" | "offline";
 };
 type Stream = { text: string; finished?: boolean };
 const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
@@ -36,7 +37,6 @@ export class QueryStore {
 
   constructor(
     private call: (method: string, params: Data) => Promise<any>,
-    private schedule = (fn: () => void) => requestAnimationFrame(fn),
     private maxBytes = 6 * 1024 * 1024,
     private maxThreads = 12,
   ) {}
@@ -52,7 +52,7 @@ export class QueryStore {
         this.entries.set(key, entry);
       }
       this.removeRecent(entry);
-      if (!entry.listeners.size) entry.suspended = false;
+      if (!entry.listeners.size) entry.suspended = undefined;
       entry.listeners.add(fn);
       if (entry.listeners.size === 1 && !entry.reading) this.invalidate(entry);
       return () => {
@@ -132,9 +132,10 @@ export class QueryStore {
       if (entry.reading) ++entry.generation;
       return;
     }
-    if (entry.timer && delay) return;
+    if (entry.timer && delay && entry.delay! <= delay) return;
     ++entry.generation;
     clearTimeout(entry.timer);
+    entry.delay = delay;
     const run = () => {
       entry.timer = undefined;
       if (!entry.reading) void this.read(entry);
@@ -153,11 +154,17 @@ export class QueryStore {
   }
 
   forget(id?: string, active = false) {
+    if (id) {
+      this.pending.delete(id);
+      this.turns.delete(id);
+      this.publish(id);
+      delete this.speakers[id];
+    }
     for (const entry of this.entries.values()) {
       if (entry.method !== "detail" || (id && entry.params.thread !== id)) continue;
       if (entry.listeners.size) {
         if (!id && !active) continue;
-        entry.suspended = true;
+        entry.suspended = id ? "archived" : "offline";
         clearTimeout(entry.timer);
         entry.timer = undefined;
         ++entry.generation;
@@ -192,6 +199,7 @@ export class QueryStore {
   }
 
   flush() {
+    this.frame = false;
     this.pending.forEach((stream, id) => this.publish(id, stream));
     this.pending.clear();
   }
@@ -212,7 +220,7 @@ export class QueryStore {
     return true;
   }
 
-  dispatch(topic: string, payload: Data = {}) {
+  dispatch(topic: string, payload: Data = {}, schedule?: (flush: () => void) => void) {
     const id = payload?.thread_id == null ? undefined : String(payload.thread_id);
     const event = payload?.event;
     if (topic === "thread://event" && id) {
@@ -221,12 +229,9 @@ export class QueryStore {
         const prior = this.pending.get(id) ?? this.streams.get(id);
         if (prior?.finished) this.turns.delete(id);
         this.pending.set(id, { text: (prior?.finished ? "" : prior?.text ?? "") + event.delta });
-        if (!this.frame) {
+        if (schedule && !this.frame) {
           this.frame = true;
-          this.schedule(() => {
-            this.frame = false;
-            this.flush();
-          });
+          schedule(() => this.flush());
         }
         return;
       }
@@ -254,10 +259,11 @@ export class QueryStore {
       this.speakers = {};
       if (topic === "offline") return;
     }
-    if (topic === "online" || account || (topic === "thread://archived" && payload.archived === false)) {
+    const restored = topic === "thread://archived" && payload.archived === false;
+    if (topic === "online" || account || restored) {
       for (const entry of this.entries.values()) {
-        if (entry.suspended && (!id || entry.params.thread === id)) {
-          entry.suspended = false;
+        if (entry.suspended === (restored ? "archived" : "offline") && (!id || entry.params.thread === id)) {
+          entry.suspended = undefined;
           if (topic !== "online") this.invalidate(entry);
         }
       }
@@ -267,7 +273,7 @@ export class QueryStore {
       return this.refresh(topic === "online" ? undefined : [...threadState, "archived_threads"]);
     }
     if (topic === "thread://archived" || topic === "thread://deleted") {
-      if (id && payload.archived !== false) this.forget(id);
+      if (id && !restored) this.forget(id);
       return this.refresh(["home", "archived_threads"]);
     }
     if (topic === "thread://settlement" || topic === "thread://done" || topic === "thread://worktree")

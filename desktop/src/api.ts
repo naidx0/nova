@@ -202,9 +202,10 @@ declare global {
 }
 export const { call } = window.nova;
 export const queries = new QueryStore(call);
-export function useLive(thread?: string) {
+export function useLive<T>(thread: string | undefined, select: (text?: string) => T) {
   const live = useMemo(() => queries.live(thread || ""), [thread]);
-  return useSyncExternalStore(live.subscribe, live.getSnapshot, live.getSnapshot);
+  const read = () => select(live.getSnapshot()?.text);
+  return useSyncExternalStore(live.subscribe, read, read);
 }
 
 export function useQuery<T = Data>(
@@ -1465,7 +1466,13 @@ export function rpc<K extends keyof DesktopRpc>(
     ? [params?: DesktopRpc[K][0]]
     : [params: DesktopRpc[K][0]]
 ): Promise<DesktopRpc[K][1]> {
-  return call(method, args[0]);
+  const result = call(method, args[0]);
+  // Unlike archive, discard_thread emits no event.
+  if (method === "thread_delete") return result.then((deleted) => {
+    if (deleted) queries.dispatch("thread://deleted", args[0]);
+    return deleted;
+  });
+  return result;
 }
 
 export const connect = {
