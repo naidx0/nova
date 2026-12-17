@@ -142,6 +142,37 @@ impl Live {
         }
     }
 
+    /// A chat turn of `thread_id` begins. Its exit marks the thread ended before its task writes what the next turn reads
+    /// (the seat failover moved the thread to, the warm session it parks): until the guard drops, a turn that starts on the
+    /// thread once it reads as ended waits ([`Live::after_ended_turns`]).
+    pub(crate) fn turn_tail(self: &Arc<Self>, thread_id: i64) -> TurnTail {
+        *self.tails.guard().entry(thread_id).or_default() += 1;
+        TurnTail {
+            live: self.clone(),
+            thread_id,
+        }
+    }
+
+    /// Wait while `thread_id` reads as ended and a turn of it has not yet written its tail ([`Live::turn_tail`]). A thread
+    /// that still reads as working is not waited for: a send to it goes on as before.
+    pub(crate) async fn after_ended_turns(&self, thread_id: i64) {
+        loop {
+            let done = self.tails_done.notified();
+            tokio::pin!(done);
+            done.as_mut().enable();
+            if !self.tails.guard().contains_key(&thread_id) {
+                return;
+            }
+            let working = (self.store.guard().thread(thread_id).ok().flatten())
+                .and_then(|t| ThreadStatus::parse(&t.status))
+                .is_some_and(ThreadStatus::is_working);
+            if working {
+                return;
+            }
+            done.await;
+        }
+    }
+
     /// Keep a finished chat turn's session warm for the thread's next turn when `ok` (it finished and its records are
     /// stored), else close it. Sessions past the cap close here, and idle ones close when their time is up.
     pub async fn park(self: &Arc<Self>, parked: Option<Parked>, ok: bool) {
@@ -353,6 +384,27 @@ impl Drop for Unclaimed<'_> {
         if let Some((live, identity)) = self.0.take() {
             live.release_identity(&identity);
         }
+    }
+}
+
+/// [`Live::turn_tail`]'s guard: dropped once the turn wrote what the thread's next turn reads, or on any way out.
+pub(crate) struct TurnTail {
+    live: Arc<Live>,
+    thread_id: i64,
+}
+
+impl Drop for TurnTail {
+    fn drop(&mut self) {
+        {
+            let mut tails = self.live.tails.guard();
+            if let Some(n) = tails.get_mut(&self.thread_id) {
+                *n -= 1;
+                if *n == 0 {
+                    tails.remove(&self.thread_id);
+                }
+            }
+        }
+        self.live.tails_done.notify_waiters();
     }
 }
 
