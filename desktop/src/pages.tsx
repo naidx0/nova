@@ -846,7 +846,7 @@ export function ContinuityView({
   const failover = prefs.auto_failover === true;
   const first = prefs.failover_order?.find((p) => providers.includes(p)) || "";
   return (
-    <section className="group continuity mt-3" aria-label="Continuity">
+    <section className="group continuity mt-3 [&>.line]:py-3" aria-label="Continuity">
       <div className="line continuityHead">
         <b>Continuity</b>
         <span className="muted">When a plan runs out mid-turn</span>
@@ -5256,7 +5256,7 @@ export function ProviderSettings({
                 />
                 {hide && (
                   <button
-                    className="absolute right-2 top-2 text-(--quiet)"
+                    className="absolute right-2 top-3 text-(--quiet)"
                     aria-label={"Hide " + nameOf(item) + " from list"}
                     title="Hide from Providers and model pickers. Keep accounts and restore with Add provider."
                     disabled={!!busy}

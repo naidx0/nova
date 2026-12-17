@@ -247,9 +247,9 @@ test("Remove from list survives a reload in Settings and both model pickers, the
   g.IS_REACT_ACT_ENVIRONMENT = true;
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(host);
-  function Settings() {
+  function Settings({ catalog = withEfforts }) {
     const [hidden, set] = React.useState<string[]>(load);
-    return <pages.ProviderSettings providers={withEfforts} accounts={accounts} refresh={() => {}} hidden={hidden}
+    return <pages.ProviderSettings providers={catalog} accounts={accounts} refresh={() => {}} hidden={hidden}
       hide={(hidden) => {
         localStorage.setItem("appearance", JSON.stringify({ hidden }));
         set(hidden);
@@ -267,8 +267,12 @@ test("Remove from list survives a reload in Settings and both model pickers, the
     check(["claude", "codex", "kiro"]);
     assert.deepEqual(load(), original, "individual model choices survive");
     await click("Hide Claude Code from list");
+    // An account can outlive the CLI that supplied its models.
+    await React.act(async () => root.render(<Settings key="account-only" catalog={[]} />));
+    assert.deepEqual(grid(host.innerHTML), []);
     await click("Add provider");
-    await click("Restore Claude Code");
+    await click("Restore " + api.label("claude"));
+    assert.deepEqual(grid(host.innerHTML), ["claude"]);
     assert.match(host.textContent!, /2 accounts/);
     assert.deepEqual(load(), original);
   } finally {
