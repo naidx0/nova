@@ -1571,7 +1571,9 @@ fn hosted_merge_checks_the_reviewed_target_and_leaves_local_git_alone() {
     let url = "https://example.test/o/r/pull/9";
     let sha = "0123456789abcdef0123456789abcdef01234567";
     let view = serde_json::json!({
-        "number":9, "url":url, "state":"OPEN", "baseRefName":"main", "headRefOid":sha
+        // The success case needs an explicit ready verdict on the reviewed head.
+        "number":9, "url":url, "state":"OPEN", "baseRefName":"main", "headRefOid":sha,
+        "mergeable":"MERGEABLE", "mergeStateStatus":"CLEAN"
     });
     let (bin, log) = fake_gh_pr(&t, 0, Some(&view.to_string()));
     let path = path_with(&bin);
