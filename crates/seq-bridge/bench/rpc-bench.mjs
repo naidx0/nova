@@ -46,6 +46,20 @@ const stats = (xs) => {
 };
 
 const world = mkdtempSync(join(tmpdir(), "nova-bench-"));
+// A run that throws leaves nothing behind: the bridge and what it started are stopped, then the throwaway world goes.
+let bridge;
+process.on("uncaughtException", (e) => {
+  console.error(e);
+  if (bridge?.exitCode === null) {
+    if (process.platform === "win32") {
+      try {
+        execFileSync("taskkill", ["/pid", String(bridge.pid), "/t", "/f"], { stdio: "ignore", windowsHide: true });
+      } catch {}
+    } else bridge.kill();
+  }
+  rmSync(world, { recursive: true, force: true, maxRetries: 10 });
+  process.exit(1);
+});
 const project = join(world, "Studio");
 const env = makeWorld({ world, evidence: join(world, "proof") }, { env: [] }, fileURLToPath(import.meta.url));
 // The real git, as a person's machine has it: status, diffs and branches run it.
@@ -77,6 +91,7 @@ if (!PROVIDER) throw new Error(`--provider claude|codex|acp, not ${o.provider}`)
 const report = { bin: o.bin, provider: o.provider, rpc: {}, turn: {} };
 const t0 = now();
 const child = spawn(resolve(o.bin), [], { env, windowsHide: true });
+bridge = child;
 const exited = once(child, "exit");
 if (o.trace)
   createInterface({ input: child.stderr }).on("line", (l) => {
@@ -276,12 +291,15 @@ for (const [method, params] of Object.entries(hot)) {
   report.window_open_burst_ms = stats(xs);
 }
 {
+  // The bridge runs 16 calls at once and answers any more as busy (Admission in crates/seq-bridge/src/main.rs), so a
+  // burst keeps 16 in flight, as many as it admits.
+  const burst = (n, fn) => Promise.all(Array.from({ length: 16 }, async () => { while (n-- > 0) await fn(); }));
   const N = 400;
   const a = now();
-  await Promise.all(Array.from({ length: N }, () => call("thread", { thread: String(lastTid) })));
+  await burst(N, () => call("thread", { thread: String(lastTid) }));
   report.thread_burst_ops_per_sec = Math.round((N / (now() - a)) * 1000);
   const b = now();
-  await Promise.all(Array.from({ length: 100 }, () => call("home")));
+  await burst(100, () => call("home"));
   report.home_burst_ops_per_sec = Math.round((100 / (now() - b)) * 1000);
 }
 
