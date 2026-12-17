@@ -1,4 +1,6 @@
 // The Browser tool's build preview, as rules main.cjs applies and tests read without Electron.
+const { createHash } = require("node:crypto");
+const { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } = require("node:fs");
 const { mkdtemp, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -196,8 +198,33 @@ async function systemOpen(spec, reveal, request, shell) {
   const found = await request("file_locate", { thread: spec.thread, project: spec.project, path });
   if (reveal) return shell.showItemInFolder(found.path);
   if (found.opens !== true) throw Error("Nova never opens a program or a script: it shows it in its folder instead");
-  const failed = await shell.openPath(found.path);
-  if (failed) throw Error(failed);
+  // shell.openPath takes a name, not a descriptor. Recheck synchronously up to dispatch, keeping
+  // the handle open through the call. The OS still controls how the receiving app resolves the name.
+  const changed = Error("The file changed. Show it in its folder instead.");
+  let fd;
+  try {
+    if (realpathSync.native(found.path) !== found.path) throw changed;
+    fd = openSync(found.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || Number(stat.size) !== found.size || (process.platform !== "win32" && (stat.mode & 0o111n)))
+      throw changed;
+    if (found.modified !== null && Number(stat.mtimeMs) !== found.modified) throw changed;
+    const head = Buffer.alloc(Math.min(found.size, 8192));
+    if (readSync(fd, head, 0, head.length, 0) !== head.length || createHash("sha256").update(head).digest("hex") !== found.probe)
+      throw changed;
+    const current = lstatSync(found.path, { bigint: true });
+    if (current.dev !== stat.dev || current.ino !== stat.ino || current.ctimeNs !== stat.ctimeNs ||
+        current.mode !== stat.mode || realpathSync.native(found.path) !== found.path) throw changed;
+  } catch {
+    if (fd !== undefined) closeSync(fd);
+    throw changed;
+  }
+  try {
+    const failed = await shell.openPath(found.path);
+    if (failed) throw Error(failed);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 // An artifact's page for the system browser: a new folder only this user can read (mkdtemp makes it 0700) holding a

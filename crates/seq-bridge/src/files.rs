@@ -458,13 +458,14 @@ pub fn locate(api: &Api, p: &Value) -> R<Value> {
     use sequence_core::envapi::thread as at;
     let path = p["path"].as_str().ok_or("Missing path")?;
     let (_, own) = sequence_core::runfolder::own_folders()?;
-    let (real, meta) = at::thread_path(&folder(api, p)?, path, &own).map_err(|e| e.message)?;
-    let opens = at::opens_with_system(&real);
+    let (real, meta, probe) =
+        at::thread_path(&folder(api, p)?, path, &own).map_err(|e| e.message)?;
+    let opens = probe.is_some();
     let modified = (meta.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64);
     Ok(
-        json!({"path": real.to_string_lossy(), "size": meta.len(), "opens": opens, "modified": modified}),
+        json!({"path": real.to_string_lossy(), "size": meta.len(), "opens": opens, "modified": modified, "probe": probe}),
     )
 }
 

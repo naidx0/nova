@@ -51,9 +51,10 @@ tree and JSON Lines a record a row, Markdown, and Jupyter notebooks with their o
 switch a drawing, table, JSON, Markdown or notebook to its text. In Files, Preview shows your unsaved edits. Switch
 back to Source to keep editing or save. Tables show up to 100 columns, 100,000 data rows, 250,000 cells and 4,096
 characters per cell. JSON Lines shows up to 2,000 records within the first 524,288 characters. A notice tells you
-when the preview is truncated. Previews open files up to 8 MB. A larger file, or one
-with no preview, says its size and offers **Open with system app** and **Show in folder**. Nothing a file holds runs:
-a drawing is shown as a picture, a notebook's HTML in a frame that runs no script, and a PDF in a locked view. A
+when the preview is truncated. Previews open files up to 8 MB. A larger file or one with no preview shows its size.
+Local files offer **Show in folder**. **Open with system app** is available only for recognized files that pass
+the type and permission checks. A drawing appears as a picture, notebook HTML runs in a frame with scripts
+disabled, and the PDF viewer blocks external links. A
 thread another computer runs shows its files from that computer.
 
 ![A coding thread: the request, the Pilot's steps, and the diff of three changed files](images/thread.png#gh-light-mode-only)

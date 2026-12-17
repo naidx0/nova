@@ -886,7 +886,7 @@ export interface DesktopRpc {
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
-  file_locate: [ProjectScope & { path: string }, { path: string; size: number; opens: boolean }];
+  file_locate: [ProjectScope & { path: string }, { path: string; size: number; opens: boolean; modified: number | null; probe: string | null }];
   pasted_picture: [{ thread: string; path: string }, { mime: string; data: string }];
   turnChanges: [{ thread: string }, TurnChanges[]];
   search: [ProjectScope & { query: string; commands?: string[] }, SearchResult];

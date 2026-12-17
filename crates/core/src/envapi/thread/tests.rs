@@ -90,6 +90,7 @@ fn a_document_film_sound_or_picture_is_shown_only_when_its_bytes_are_that_type()
     assert_eq!(shown("a.ico", &[0, 0, 1, 0, 1, 0, 32, 32]), "image/x-icon");
     assert_eq!(shown("c.mp4", &ftyp(b"isom", b"iso2avc1")), "video/mp4");
     assert_eq!(shown("c.mov", &ftyp(b"qt  ", b"qt  ")), "video/quicktime");
+    assert_eq!(shown("c.mp4", &ftyp(b"xxxx", b"mp42")), "video/mp4");
     assert_eq!(
         shown("c.mov", b"\0\0\0\x08wide\0\0\x13\xb3mdat"),
         "video/quicktime"
@@ -112,6 +113,11 @@ fn a_document_film_sound_or_picture_is_shown_only_when_its_bytes_are_that_type()
         ("r.pdf", &b"<html><script>alert(1)</script>"[..]),
         ("c.mp4", b"%PDF-1.7"),
         ("c.mp4", &ftyp(b"avif", b"mif1")),
+        ("c.mp4", &ftyp(b"junk", b"fake")),
+        ("c.mov", &ftyp(b"heic", b"mif1")),
+        ("t.m4a", &ftyp(b"fake", b"")),
+        ("c.mp4", &ftyp(b"isom", b"avif")),
+        ("c.mp4", b"\0\0\0\x08ftypisom0000"),
         ("c.mov", b"<svg onload=alert(1)>"),
         ("c.webm", b"RIFF\0\0\0\0WAVEfmt "),
         ("t.wav", b"RIFF\0\0\0\0WEBPVP8 "),
@@ -191,7 +197,8 @@ fn every_file_the_previews_fixture_holds_is_shown_as_its_own_type() {
 fn a_thread_file_is_found_for_the_system_by_the_same_rules_whatever_its_bytes() {
     let f = folder();
     std::fs::write(f.root.join("bundle.zip"), b"PK\x03\x04\0\0\0").unwrap();
-    let (path, meta) = thread_path(&f.root, "bundle.zip", &[]).unwrap();
+    let (path, meta, probe) = thread_path(&f.root, "bundle.zip", &[]).unwrap();
+    assert!(probe.is_some());
     assert_eq!(
         (real(&path), meta.len()),
         (real(&f.root.join("bundle.zip")), 7)
@@ -214,18 +221,20 @@ fn a_thread_file_is_found_for_the_system_by_the_same_rules_whatever_its_bytes() 
 
 #[test]
 fn only_a_document_opens_with_the_systems_own_app() {
-    for n in [
-        "r.pdf",
-        "deck.PPTX",
-        "sheet.xlsx",
-        "notes.docx",
-        "a.png",
-        "c.mp4",
-        "bundle.zip",
-        "n.ipynb",
-        "data.parquet",
+    // The extension alone no longer authorizes opening. Each positive needs its format's bytes.
+    for (n, head) in [
+        ("r.pdf", &b"%PDF-1.7"[..]),
+        ("deck.PPTX", b"PK\x03\x04"),
+        ("sheet.xlsx", b"PK\x03\x04"),
+        ("notes.docx", b"PK\x03\x04"),
+        ("a.png", PNG),
+        ("c.mp4", &ftyp(b"isom", b"mp41")),
+        ("bundle.zip", b"PK\x03\x04"),
+        ("n.ipynb", b"{}"),
+        ("data.parquet", b"PAR1"),
     ] {
-        assert!(opens_with_system(Path::new(n)), "{n}");
+        assert!(opens_with_system(Path::new(n), head), "{n}");
+        assert!(!opens_with_system(Path::new(n), b"MZ\0"), "{n}");
     }
     // A program, a script, a shortcut or a file with no type runs code when the system opens it.
     for n in [
@@ -250,7 +259,7 @@ fn only_a_document_opens_with_the_systems_own_app() {
         "report.pdf.exe",
         ".bashrc",
     ] {
-        assert!(!opens_with_system(Path::new(n)), "{n}");
+        assert!(!opens_with_system(Path::new(n), b"%PDF-1.7"), "{n}");
     }
 }
 
@@ -327,6 +336,12 @@ fn a_path_out_of_the_threads_folder_is_refused() {
     );
     let elsewhere = shown(&f.beside.join("plans.png"));
     assert_eq!(refused(thread_file(&f.root, &elsewhere, 0, &[])), out);
+    // Only an absolute path can include a parent component when it resolves inside.
+    assert!(thread_path(&f.root, &shown(&f.root.join("shots/../index.html")), &[]).is_ok());
+    assert_eq!(
+        refused(thread_file(&f.root, "shots/../index.html", 0, &[])),
+        out
+    );
     // An absolute path that walks up out of the folder is resolved before it is judged.
     let up = shown(&f.root.join("..").join("beside").join("plans.png"));
     assert_eq!(refused(thread_file(&f.root, &up, 0, &[])), out);

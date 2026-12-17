@@ -1,7 +1,8 @@
 import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, mkdtempSync, rmSync, statSync, realpathSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, symlinkSync, writeFileSync, readFileSync, readdirSync, mkdtempSync, rmSync, statSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createRequire, register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -108,6 +109,9 @@ test("a preview read again keeps its view while the file is unchanged, and reads
   const same = engine({ file_locate: found, thread_file: file });
   assert.equal(await view.loadFile(local, "report.pdf", false, same.ask, first), first);
   assert.deepEqual(same.asked.map(([m]) => m), ["file_locate"], "an unchanged file on this computer is not read again");
+  const locked = engine({ file_locate: { ...found, opens: false }, thread_file: file });
+  const restricted = await view.loadFile(local, "report.pdf", false, locked.ask, first);
+  assert.equal(restricted.local?.opens, false, "permission changes refresh the action even without a new mtime");
   // Touched but the same: read once, its bytes kept (the view's input), and its new time known from then on.
   const touched = engine({ file_locate: { ...found, modified: found.modified + 1 }, thread_file: file });
   const again = await view.loadFile(local, "report.pdf", false, touched.ask, first);
@@ -277,7 +281,7 @@ test("a code cell is coloured by its language: keywords, strings, comments and n
 });
 
 test("a narrow pane keeps the bar whole: the view toggle never shrinks, the system's ways are icons named for what they do", () => {
-  const local = { path: "C:/Studio/report.pdf", size: 9, opens: true };
+  const local = { path: "C:/Studio/report.pdf", size: 9, opens: true, modified: null, probe: null };
   const scope = { thread: "7" };
   const bar = renderToStaticMarkup(<view.SystemActions scope={scope} path="report.pdf" local={local} icons />);
   assert.match(bar, /<button type="button" class="artAct" title="Open with system app" aria-label="Open with system app"><svg/);
@@ -348,9 +352,19 @@ test("a PDF's bytes go to a private file of their own, and a file opens with the
   assert.deepEqual(calls, [["show", "C:/Studio/setup.exe"]], "a program is shown in its folder, never opened");
   assert.deepEqual(asked[0], { thread: "7", project: undefined, path: "setup.exe" }, "only the engine names the file");
   await assert.rejects(host.systemOpen({ thread: "7" }, true, request, shell), /Missing path/);
-  const doc = async () => ({ path: "C:/Studio/r.pdf", size: 4, opens: true });
-  await host.systemOpen({ project: "C:/Studio", path: "r.pdf" }, false, doc, shell);
-  assert.deepEqual(calls.at(-1), ["open", "C:/Studio/r.pdf"]);
+  // The host rechecks the engine's answer against the live file, so the positive control needs a real PDF.
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "open-test-")));
+  try {
+    const path = join(project, "r.pdf");
+    const bytes = fixture("report.pdf");
+    writeFileSync(path, bytes);
+    const doc = async () => ({ path, size: bytes.length, modified: Number(statSync(path, { bigint: true }).mtimeMs),
+      probe: createHash("sha256").update(bytes).digest("hex"), opens: true });
+    await host.systemOpen({ project, path: "r.pdf" }, false, doc, shell);
+    assert.deepEqual(calls.at(-1), ["open", path]);
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
 });
 
 test("films and sounds play only from the window's own blob: URLs; pictures stay data: or the app's own", () => {
@@ -397,4 +411,35 @@ test("a large JSON Lines preview bounds parsing before rendering", (t) => {
   assert.ok(decode.mock.callCount() <= 2000, "decoded lines: " + decode.mock.callCount());
   assert.match(markup, /truncated/i);
   assert.ok(performance.now() - start < 2000);
+});
+
+test("a file changed after lookup cannot reach the system app", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "changed-file-")));
+  const project = join(root, "Studio");
+  const path = join(project, "report.pdf");
+  const bytes = fixture("report.pdf");
+  const calls: string[] = [];
+  const shell = { openPath: async (name: string) => (calls.push(name), "") };
+  const open = () => host.systemOpen({ project, path: "report.pdf" }, false, async () => ({
+    path, opens: true, size: bytes.length, modified: Number(statSync(path, { bigint: true }).mtimeMs),
+    probe: createHash("sha256").update(bytes).digest("hex"),
+  }), shell);
+  try {
+    mkdirSync(project);
+    writeFileSync(path, Buffer.alloc(bytes.length, 65));
+    await assert.rejects(open(), /changed/i, "same length and time, different header");
+    writeFileSync(path, bytes);
+    if (process.platform !== "win32") {
+      chmodSync(path, 0o601);
+      await assert.rejects(open(), /changed/i, "executable bit set after lookup");
+      chmodSync(path, 0o600);
+    }
+    const outside = join(root, "outside");
+    renameSync(project, outside);
+    symlinkSync(outside, project, "junction");
+    await assert.rejects(open(), /changed/i, "a parent directory became a link");
+    assert.deepEqual(calls, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

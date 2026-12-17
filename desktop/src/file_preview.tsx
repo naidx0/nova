@@ -4,7 +4,7 @@
 // their bytes against their names; a thread another computer runs is read from there, never from this disk.
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { call, reason, type Data } from "./api";
+import { call, reason, type Data, type DesktopRpc } from "./api";
 import { Host, Message } from "./message";
 import { Browser } from "./workbench";
 import { binaryKind, fileKind, fileType, type FileKind } from "./file_kind";
@@ -30,7 +30,7 @@ import {
   type Notebook,
 } from "./file_parse";
 
-export type Located = { path: string; size: number; opens: boolean; modified?: number };
+export type Located = DesktopRpc["file_locate"][1];
 export type Loaded =
   | { state: "ready"; bytes: Uint8Array<ArrayBuffer>; local?: Located }
   | { state: "large"; local: Located }
@@ -48,9 +48,11 @@ const where = (scope: Data) => ({ thread: scope.thread, project: scope.project }
 export async function loadFile(scope: Data, path: string, elsewhere: boolean, ask: Ask = call, last?: Loaded): Promise<Loaded> {
   const kind = fileKind(path);
   const shown = last?.state === "ready" ? last : undefined;
+  const sameFile = (local?: Located) => shown?.local?.path === local?.path && shown?.local?.modified === local?.modified
+    && shown?.local?.opens === local?.opens && shown?.local?.probe === local?.probe;
   const kept = (bytes: Uint8Array<ArrayBuffer>, local?: Located): Loaded =>
     !shown || !sameBytes(shown.bytes, bytes) ? { state: "ready", bytes, local }
-      : shown.local?.modified === local?.modified ? shown : { ...shown, local };
+      : sameFile(local) ? shown : { ...shown, local };
   let local: Located | undefined;
   try {
     if (scope.session) {
@@ -60,7 +62,7 @@ export async function loadFile(scope: Data, path: string, elsewhere: boolean, as
     }
     if (!elsewhere) local = await ask("file_locate", { ...where(scope), path });
     if (local && local.size > PREVIEW_MAX) return { state: "large", local };
-    if (local?.modified != null && shown?.local?.modified === local.modified && shown.local.size === local.size)
+    if (local?.modified != null && sameFile(local) && shown?.local?.size === local.size)
       return shown;
     const file = await ask("thread_file", { ...where(scope), path });
     if (file.mime !== fileType(path)) return { state: "failed", error: NOT_ITS_TYPE, local };

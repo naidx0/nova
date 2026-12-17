@@ -69,10 +69,10 @@ fn brands(head: &[u8]) -> Vec<&[u8]> {
         return vec![];
     }
     let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-    let (compatible, _) = head
-        .get(16..size.min(head.len()))
-        .unwrap_or(&[])
-        .as_chunks::<4>();
+    if size < 16 || size > head.len() || !size.is_multiple_of(4) {
+        return vec![];
+    }
+    let (compatible, _) = head[16..size].as_chunks::<4>();
     std::iter::once(&head[8..12])
         .chain(compatible.iter().map(|b| b.as_slice()))
         .collect()
@@ -87,7 +87,25 @@ pub fn shown_as(name: &Path, head: &[u8]) -> Result<&'static str, ApiError> {
         .to_ascii_lowercase();
     let brands = brands(head);
     let avif = brands.iter().any(|b| matches!(*b, b"avif" | b"avis"));
-    let iso = !brands.is_empty() && !avif;
+    let iso = !avif
+        && brands.iter().any(|b| {
+            matches!(
+                *b,
+                b"isom"
+                    | b"iso2"
+                    | b"iso3"
+                    | b"iso4"
+                    | b"iso5"
+                    | b"iso6"
+                    | b"mp41"
+                    | b"mp42"
+                    | b"M4A "
+                    | b"M4V "
+                    | b"qt  "
+                    | b"avc1"
+                    | b"dash"
+            )
+        });
     let riff = |kind: &[u8]| head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == kind;
     let picture = match ext.as_str() {
         "png" => Some(("image/png", head.starts_with(b"\x89PNG\r\n\x1a\n"))),
@@ -158,6 +176,7 @@ fn open_in(
         _ => e,
     };
     let named = Path::new(path.trim());
+    // Absolute paths are judged after resolution. Relative paths may never walk up.
     let joined = if named.is_absolute() {
         named.to_path_buf()
     } else if (named.components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
@@ -170,89 +189,78 @@ fn open_in(
     Ok((real, f, meta))
 }
 
-/// The real path and metadata (size, last change) of the file `path` names, by [`thread_file`]'s rules but whatever
-/// its bytes: what the system is asked to open or show in its folder.
+/// Locate even a file that may only be revealed. For a system-open candidate, bind the decision to the bytes
+/// read from the validated handle so the host can check them again at the handoff.
 pub fn thread_path(
     folder: &Path,
     path: &str,
     own: &[PathBuf],
-) -> Result<(PathBuf, std::fs::Metadata), ApiError> {
-    let (real, _, meta) = open_in(folder, path, own)?;
-    Ok((real, meta))
+) -> Result<(PathBuf, std::fs::Metadata, Option<String>), ApiError> {
+    use std::io::Read;
+    let (real, mut file, meta) = open_in(folder, path, own)?;
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::mode(&meta) & 0o111 != 0 {
+        return Ok((real, meta, None));
+    }
+    let mut head = vec![0; meta.len().min(TEXT_PROBE as u64) as usize];
+    let probe = (file.read_exact(&mut head).is_ok()
+        && opened_path(&file).as_ref() == Some(&real)
+        && opens_with_system(&real, &head))
+    .then(|| crate::proof::sha256_hex(&head));
+    Ok((real, meta, probe))
 }
 
-/// Whether the system's own app may open a file of this name: a document, a picture, a film, a sound, a table, an
-/// archive or a notebook. A program, a script, a shortcut, a page or a file with no type is shown in its folder
-/// instead, since opening it can run code.
-pub fn opens_with_system(name: &Path) -> bool {
-    let ext = (name.extension().and_then(|e| e.to_str()))
+/// Only a known extension with a matching header. Pages, scripts, shortcuts and unknown types are reveal-only.
+fn opens_with_system(name: &Path, head: &[u8]) -> bool {
+    let ext = name
+        .extension()
+        .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(
-        ext.as_str(),
-        "pdf"
-            | "doc"
-            | "docx"
-            | "odt"
-            | "rtf"
-            | "txt"
-            | "md"
-            | "epub"
-            | "pages"
-            | "xls"
-            | "xlsx"
-            | "ods"
-            | "csv"
-            | "tsv"
-            | "numbers"
-            | "ppt"
-            | "pptx"
-            | "odp"
-            | "key"
-            | "png"
-            | "jpg"
-            | "jpeg"
-            | "gif"
-            | "webp"
-            | "avif"
-            | "bmp"
-            | "ico"
-            | "tif"
-            | "tiff"
-            | "heic"
-            | "psd"
-            | "mp4"
-            | "m4v"
-            | "mov"
-            | "webm"
-            | "mkv"
-            | "avi"
-            | "mp3"
-            | "wav"
-            | "ogg"
-            | "m4a"
-            | "flac"
-            | "aac"
-            | "zip"
-            | "tar"
-            | "gz"
-            | "tgz"
-            | "7z"
-            | "rar"
-            | "json"
-            | "jsonl"
-            | "ipynb"
-            | "parquet"
-            | "sqlite"
-            | "db"
-            | "stl"
-            | "glb"
-            | "gltf"
-            | "ttf"
-            | "otf"
-            | "woff"
-            | "woff2"
-    )
+    let text = head
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(head)
+        .trim_ascii_start();
+    if text.starts_with(b"#!") || text.starts_with(b"MZ") || text.starts_with(b"\x7fELF") {
+        return false;
+    }
+    let zip = head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06");
+    match ext.as_str() {
+        "txt" | "md" | "csv" | "tsv" | "json" | "jsonl" | "ipynb" | "gltf" => {
+            !head.contains(&0)
+                && match std::str::from_utf8(head) {
+                    Ok(_) => true,
+                    // The probe can end inside a multibyte character.
+                    Err(e) => head.len() == TEXT_PROBE && e.error_len().is_none(),
+                }
+        }
+        "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "ico" | "mp4"
+        | "m4v" | "mov" | "webm" | "mp3" | "wav" | "ogg" | "m4a" => shown_as(name, head).is_ok(),
+        "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "epub" | "pages" | "numbers" | "key"
+        | "zip" => zip,
+        "doc" | "xls" | "ppt" => head.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+        "rtf" => head.starts_with(b"{\\rtf"),
+        "tif" | "tiff" => head.starts_with(b"II*\0") || head.starts_with(b"MM\0*"),
+        "heic" => brands(head).iter().any(|b| matches!(*b, b"heic" | b"heix")),
+        "psd" => head.starts_with(b"8BPS"),
+        "mkv" => head.starts_with(b"\x1a\x45\xdf\xa3"),
+        "avi" => head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI "),
+        "flac" => head.starts_with(b"fLaC"),
+        "aac" => head.len() >= 2 && head[0] == 0xff && head[1] & 0xf6 == 0xf0,
+        "tar" => head.get(257..262) == Some(b"ustar"),
+        "gz" | "tgz" => head.starts_with(b"\x1f\x8b\x08"),
+        "7z" => head.starts_with(b"7z\xbc\xaf\x27\x1c"),
+        "rar" => head.starts_with(b"Rar!\x1a\x07"),
+        "parquet" => head.starts_with(b"PAR1"),
+        "sqlite" | "db" => head.starts_with(b"SQLite format 3\0"),
+        "stl" => text.starts_with(b"solid ") && !head.contains(&0),
+        "glb" => head.starts_with(b"glTF"),
+        "ttf" => head.starts_with(b"\0\x01\0\0"),
+        "otf" => head.starts_with(b"OTTO"),
+        "woff" => head.starts_with(b"wOFF"),
+        "woff2" => head.starts_with(b"wOF2"),
+        _ => false,
+    }
 }
 
 /// A page of the file `path` names (relative to `folder`, or absolute) from byte `offset`: only a regular file inside
