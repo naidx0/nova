@@ -811,7 +811,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const preferredModel = preferred?.models.find((m) => m.id === defaults?.model);
   const model = preferredModel || provider?.models[0];
   const allHidden = !provider && providers.some((p) => p.models.length);
-  const modelName = (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
+  const modelName = allHidden ? "Manage providers" : (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
   const effort = preferredModel?.efforts.includes(defaults?.effort)
     ? defaults.effort
     : model?.recommended || model?.efforts[0] || "";
@@ -2640,15 +2640,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
                     )}
-                    {(coding || (channel && task)) && (allHidden ? (
-                      <button className="model" onClick={() => openSettings("Providers")}>Manage providers</button>
-                    ) : (
+                    {(coding || (channel && task)) && (
                       <button
                         className="model"
-                        disabled={!provider || !model}
+                        disabled={!allHidden && !model}
                         data-trigger
-                        aria-expanded={popup === "Models"}
+                        aria-expanded={allHidden ? undefined : popup === "Models"}
                         onClick={() => {
+                          if (allHidden) return openSettings("Providers");
                           showModes(false);
                           menu(popup ? "" : "Models");
                         }}
@@ -2656,7 +2655,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         {modelName}{" "}
                         {effort && <span>{effortLabel(effort, model.efforts)}</span>}
                       </button>
-                    ))}
+                    )}
                     {running && !text ? (
                       <button
                         className="primary send"
