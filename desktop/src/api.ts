@@ -284,7 +284,7 @@ export type PrStatus = {
   url: string;
   author?: string;
   cross_repo: boolean;
-  head_repo: string;
+  head_repo?: string;
   head: string;
   head_sha: string;
   base: string;
